@@ -72,6 +72,9 @@ type Run struct {
 	// Stalled comes from the scheduler too: the fact that makes a session
 	// stalled (domain.Stall), empty when it is not.
 	Stalled string `json:"stalled,omitempty"`
+	// Warning comes from the scheduler too: what an Enhanced session could
+	// not record for a member to see, shown beside Reason.
+	Warning string `json:"warning,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`

@@ -183,7 +183,9 @@ type derived struct {
 	reason   string
 	cause    events.RunStatusCause
 	workers  bool
-	wait     *domain.RunWait
+	// warning is the session's warning the run shows beside reason.
+	warning string
+	wait    *domain.RunWait
 	// stalled names the fact that made the run need a member, and under is
 	// the raw reason it would show without it.
 	stalled domain.Stall
@@ -354,6 +356,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
 	}
+	if entry != nil {
+		d.warning = entry.warning
+	}
 	return d, nil
 }
 
@@ -384,7 +389,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	if err != nil {
 		return err
 	}
-	if d.activity == entry.activity && d.reason == entry.reason && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
+	if d.activity == entry.activity && d.reason == entry.reason && d.warning == entry.warned && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
 		// Recovery restores the activity from the row but not its cause or
 		// what stalled it.
 		entry.cause, entry.stalled, entry.stalledOver = d.cause, d.stalled, d.under

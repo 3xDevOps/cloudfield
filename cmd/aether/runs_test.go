@@ -373,6 +373,9 @@ func TestRunViewCarriesTheLoginASessionIsOn(t *testing.T) {
 		{protocol.Run{ID: "r2", Status: "running", AccountMemberID: "m1", AccountLogin: "lgn-test2"},
 			map[string]any{"account_login": "lgn-test2"},
 			"login      lgn-test2\n"},
+		{protocol.Run{ID: "r3", Status: "needs-attention", Reason: "turn interrupted", Warning: "Codex dismissed questions that could not be recorded for you to see: no space left on device"},
+			map[string]any{"reason": "turn interrupted", "warning": "Codex dismissed questions that could not be recorded for you to see: no space left on device"},
+			"warning    Codex dismissed questions that could not be recorded for you to see: no space left on device\n"},
 	} {
 		v := viewOf(tc.run, "demo", nil, nil)
 		var buf bytes.Buffer

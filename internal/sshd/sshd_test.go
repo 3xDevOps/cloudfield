@@ -353,6 +353,7 @@ type fakeRuns struct {
 	// function it returns as the hold is released.
 	onHold          func(domain.RunID) (func(), bool)
 	stalls          map[domain.RunID]domain.Stall
+	warnings        map[domain.RunID]string
 	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
 	held            []domain.RunID
 	loginProblem    string
@@ -861,7 +862,14 @@ func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall 
 	defer f.mu.Unlock()
 	return f.stalls[run]
 }
-func (f *fakeRuns) UsageLimited(domain.RunID) bool                        { return false }
+func (f *fakeRuns) UsageLimited(domain.RunID) bool { return false }
+
+func (f *fakeRuns) Warning(run domain.RunID, _ domain.RunActivity) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.warnings[run]
+}
+
 func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {

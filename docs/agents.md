@@ -986,7 +986,8 @@ sessions <session-id>` prints that for one session on stdout. With `--json` a
 session carries its `agent`, its `mode`
 (`standard`, `enhanced` or `background`, as `--mode` takes it),
 `unacked_messages` (agent mail it has not acknowledged) and, when set,
-`stalled` (the rule's name), `needs_you_since` (when the oldest request it
+`stalled` (the rule's name), `warning` (an
+[Enhanced session's](enhanced-sessions.md) warning), `needs_you_since` (when the oldest request it
 waits on a person for opened), `parent_run_id` (on a subsession, with `detached` once it runs on its own),
 `wait_conditions` and `controller_member_id`. `cloudfield messages <session-id>` prints
 the messages the session sent to or received from other agents, bodies

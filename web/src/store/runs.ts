@@ -42,6 +42,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         ...snapshot,
         status: previous.status,
         reason: previous.reason,
+        warning: previous.warning,
         state: previous.state,
         cause: previous.cause,
         stalled: previous.stalled,
@@ -439,7 +440,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         deletingRuns: pruneRuns(s.deletingRuns, other),
       }
     }),
-  applyRunStatus: (runID, { to, reason, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
+  applyRunStatus: (runID, { to, reason, warning, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || status_seq <= current.status_seq) return {}
@@ -450,6 +451,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         ...current,
         status: to,
         reason,
+        warning,
         state,
         cause,
         stalled,

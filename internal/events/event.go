@@ -129,6 +129,9 @@ type RunStatusPayload struct {
 	To   domain.RunStatus `json:"to"`
 	// Reason is an optional human-readable cause, e.g. "agent exited 1".
 	Reason string `json:"reason,omitempty"`
+	// Warning is what an Enhanced session could not record for a member to
+	// see, shown beside Reason; only the scheduler sets it.
+	Warning string `json:"warning,omitempty"`
 	// OutcomeUnseen is the run's outcome_unseen flag after this transition.
 	OutcomeUnseen bool `json:"outcome_unseen,omitempty"`
 	// FinishUnopened is the run's finish_unopened flag after this transition.

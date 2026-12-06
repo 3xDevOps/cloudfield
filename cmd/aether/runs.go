@@ -59,6 +59,8 @@ type runView struct {
 	Status      string `json:"status"`
 	State       string `json:"state"`
 	Reason      string `json:"reason,omitempty"`
+	// Warning is what an Enhanced session could not record for you to see.
+	Warning string `json:"warning,omitempty"`
 	// Stalled names the rule a stalled session is held by; NeedsYouSince
 	// is when the oldest request it waits on a person for opened.
 	Stalled       string  `json:"stalled,omitempty"`
@@ -120,7 +122,7 @@ type runReport struct {
 func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, reports map[string]runReport) runView {
 	v := runView{
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
-		Reason: r.Reason, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
+		Reason: r.Reason, Warning: r.Warning, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
 		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, AsleepInMemory: r.AsleepInMemory, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
 		Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
@@ -242,6 +244,9 @@ func statusLine(v runView) string {
 	if v.Reason != "" {
 		line += ": " + printable(v.Reason)
 	}
+	if v.Warning != "" {
+		line += "\n  warning: " + printable(v.Warning)
+	}
 	if v.WaitText != "" {
 		line += "\n  " + printable(v.WaitText)
 	}
@@ -254,6 +259,9 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	_, _ = fmt.Fprintf(tw, "status\t%s\n", v.Status)
 	if v.Reason != "" {
 		_, _ = fmt.Fprintf(tw, "reason\t%s\n", printable(v.Reason))
+	}
+	if v.Warning != "" {
+		_, _ = fmt.Fprintf(tw, "warning\t%s\n", printable(v.Warning))
 	}
 	if v.WaitText != "" {
 		_, _ = fmt.Fprintf(tw, "wait\t%s\n", printable(v.WaitText))
@@ -554,7 +562,7 @@ func runRuns(args []string) error {
 	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
 	archived := fs.Bool("archived", false, "list only archived sessions")
 	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
-	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, and on an added login account_login, account_login_name, account_login_per_use")
+	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, and on an added login account_login, account_login_name, account_login_per_use")
 	runID := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		runID, args = args[0], args[1:]

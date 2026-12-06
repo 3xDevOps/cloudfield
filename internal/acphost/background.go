@@ -444,7 +444,7 @@ func (s *Session) openAutonomousLocked() {
 	}
 	s.proj.closeText()
 	s.turn++
-	s.autonomous, s.resulted, s.origin, s.holdIdle = true, false, "", false
+	s.autonomous, s.resulted, s.origin, s.holdIdle, s.warning = true, false, "", false, ""
 	s.turnAt = time.Now()
 	s.lastUpdate, s.owedUntil = time.Now(), time.Time{}
 	s.emitLocked(Item{Kind: KindTurnStart, Autonomous: true})
@@ -542,7 +542,7 @@ func (s *Session) endAutonomousLocked(stop string) {
 	if len(s.queue) > 0 && !s.closingLocked() {
 		next := s.queue[0]
 		s.queue = s.queue[1:]
-		s.startTurnLocked(next.blocks, next.delivered, next.tag)
+		s.startQueuedLocked(next, next.delivered)
 		return
 	}
 	s.followUpLocked()
@@ -552,7 +552,10 @@ func (s *Session) stateLocked(st TurnState) {
 	s.reported = st
 	s.reported.Failed = nil
 	if s.cfg.OnState != nil {
-		st.TurnStartedAt, st.Turn = s.turnAt.UTC(), s.turn
+		st.TurnStartedAt, st.Turn, st.Warning = s.turnAt.UTC(), s.turn, s.warning
+		if s.warning != "" {
+			s.shown = s.warnings
+		}
 		s.callback(func() { s.cfg.OnState(st) })
 	}
 }

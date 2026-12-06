@@ -75,6 +75,9 @@ type ChangeStatus struct {
 	Cause string `json:"cause,omitempty"`
 	// Wait is the kind of evidence behind a reported wait (domain.RunWait).
 	Wait string `json:"wait,omitempty"`
+	// Warning is what an Enhanced session could not record for a member to
+	// see (protocol.Run.Warning).
+	Warning string `json:"warning,omitempty"`
 }
 
 // ChangeInput is a run.input update: how many input requests are open.

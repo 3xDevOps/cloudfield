@@ -127,7 +127,9 @@ type connEvents interface {
 	deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (string, error)
 	requestOpened(r Request)
 	requestClosed(r Request)
-	// notice writes a notice item into the session.
+	// notice writes the notice of dismissed Codex questions into the
+	// session. When it cannot, the session's TurnState.Warning says so, with
+	// the error.
 	notice(n Notice) error
 }
 

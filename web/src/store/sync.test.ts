@@ -1039,23 +1039,24 @@ describe('applyEvent', () => {
     const store = createRootStore()
     await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ state: 'working', status_seq: 3 })] })) }))
     const held = () => {
-      const { status, state, reason, status_seq } = store.getState().runs.run_1
-      return { status, state, reason, status_seq }
+      const { status, state, reason, warning, status_seq } = store.getState().runs.run_1
+      return { status, state, reason, warning, status_seq }
     }
     const status = (seq: number, payload: Event['payload']) =>
       applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, payload }), fakeApi())
+    const warning = 'Codex dismissed questions that could not be recorded for you to see: no space left on device'
 
-    await status(10, { from: 'running', to: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', status_seq: 5 })
-    expect(held()).toEqual({ status: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', status_seq: 5 })
+    await status(10, { from: 'running', to: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', warning, status_seq: 5 })
+    expect(held()).toEqual({ status: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', warning, status_seq: 5 })
     // Delivered out of order: the stream's seq is newer, the run's status_seq is not.
     await status(11, { from: 'running', to: 'needs-attention', state: 'idle', reason: 'agent idle', status_seq: 4 })
     await status(12, { from: 'needs-attention', to: 'needs-attention', state: 'idle', reason: 'agent idle', status_seq: 5 })
-    expect(held()).toMatchObject({ state: 'waiting-agents', status_seq: 5 })
+    expect(held()).toMatchObject({ state: 'waiting-agents', warning, status_seq: 5 })
     store.getState().upsertRun(run({ state: 'working', status_seq: 3 }))
-    expect(held()).toMatchObject({ status: 'needs-attention', state: 'waiting-agents', status_seq: 5 })
+    expect(held()).toMatchObject({ status: 'needs-attention', state: 'waiting-agents', warning, status_seq: 5 })
 
     await status(13, { from: 'needs-attention', to: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', status_seq: 6 })
-    expect(held()).toEqual({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', status_seq: 6 })
+    expect(held()).toEqual({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', warning: undefined, status_seq: 6 })
   })
 
   it('forgets the finish time and runtime grace when a relaunch reopens a finished run', async () => {

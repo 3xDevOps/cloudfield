@@ -301,3 +301,14 @@ func (s *Scheduler) Stalled(run domain.RunID, activity domain.RunActivity) domai
 	}
 	return ""
 }
+
+// Warning is the Enhanced session's warning run shows beside its reason
+// while it shows activity, empty when it shows none.
+func (s *Scheduler) Warning(run domain.RunID, activity domain.RunActivity) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil && entry.activity == activity {
+		return entry.warned
+	}
+	return ""
+}

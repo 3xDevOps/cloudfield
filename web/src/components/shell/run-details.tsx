@@ -2,6 +2,7 @@ import { Tooltip as TooltipPrimitive } from 'radix-ui'
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement } from 'react'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
+import { ReasonWarning } from '@/components/reason-warning'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
@@ -142,6 +143,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
             {stateTitle({ state, reason, next, cause, wait }, since)}
           </span>
         </p>
+        <ReasonWarning warning={run.warning} textClassName={squeeze < peopleLines ? 'line-clamp-3' : 'line-clamp-1'} />
       </div>
       <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-1 [&_dt]:text-muted">
         <dt>Workspace</dt>

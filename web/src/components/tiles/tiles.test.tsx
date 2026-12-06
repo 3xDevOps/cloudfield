@@ -512,6 +512,25 @@ describe('the header row', () => {
     expect(await screen.findByRole('dialog', { name: 'Session tree' })).toBeDefined()
   })
 
+  it('shows the run\'s warning apart from its reason, under the header and in Details', () => {
+    const warning = 'Codex dismissed questions that could not be recorded for you to see: no space left on device'
+    useStore.setState((s) => ({
+      detailsOpen: true,
+      runs: { ...s.runs, run_1: toRecord(run({ ...enhanced, status: 'running', state: 'idle', reason: 'turn ended without a report', warning })) },
+    }))
+    sized(1600, 900)
+    show()
+    expect(within(header(1)).getAllByText('Turn ended')).not.toHaveLength(0)
+    expect(header(1).textContent).not.toContain('Codex dismissed')
+    const line = header(1).nextElementSibling!
+    expect(line.textContent).toBe(warning)
+    expect(line.className).toContain('text-state-needs-you')
+    expect(line.querySelector('svg')).not.toBeNull()
+    const reason = within(screen.getByRole('complementary', { name: 'Session details' })).getByText('Last reason').nextElementSibling!
+    expect(reason.firstChild?.textContent).toBe('Turn ended without a report')
+    expect(reason.querySelector('p')?.textContent).toBe(warning)
+  })
+
   it('docks Details beside a lone or maximized tile and opens it as a sheet between tiles', async () => {
     sized(1600, 900)
     useStore.setState({ detailsOpen: true })

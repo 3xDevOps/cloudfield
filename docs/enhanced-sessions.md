@@ -1146,9 +1146,34 @@ prints, a secret included, can be in it
 - Codex's async questions, which it asks without pausing its turn, are
   dismissed: the session shows a notice that says so and quotes them, and
   you can answer one by sending your answer as a message (#1928). Its
-  ordinary questions still wait for you. Only when the session cannot append
-  to its item log (a full disk or a closed log) is a dismissal visible just
-  in the server log, as an error naming the questions (#1963).
+  ordinary questions still wait for you. When the session cannot append to
+  its item log (a full disk or a closed log), the server logs an error naming
+  the questions, and the session gets the warning `Codex dismissed questions
+  that could not be recorded for you to see: <error>`, without the log's
+  path. The warning is recorded separately from the session's reason: the
+  `warning` field of the session's `run.status` events and of every session
+  the server returns. It shows from
+  the turn's end or the next change in its background work, not the moment
+  it happens, and stays beside whatever reason the session shows, a
+  question or outcome the agent reported included, until a message you sent
+  after it was shown starts a turn or an autonomous turn starts. A message
+  you sent before it was shown, such as a follow-up queued behind the turn
+  that raised it, keeps it and shows it through its own turn, as does a turn
+  the server starts, such as the [report reminder](#report-reminder) or a
+  wake for mail.
+  The dashboard shows it on a line of its own, with a warning icon in the
+  warning colour, under the session's header, under the state in the
+  sidebar row's hover box and under **Last reason** in Details;
+  `attention.list` shows it after the reason, past a dash;
+  `cfd sessions <session-id>` prints it on a `warning` line, `cfd wait`
+  under the status line, and both as `warning` with `--json`;
+  `cfd timeline` and `cfd changes` add it to the status change as
+  `warning: <text>`, and `aether_changes` as the change's
+  `status.warning`. It shows only in the server log for a dismissal while the
+  session is idle, with no turn or background work to report, and in a
+  [Background session](#background-sessions) once its turn ends, since that
+  ends the session. The server keeps it in memory only: a server restart
+  drops it.
 - Only Claude Code and OpenCode 2 report background work, and OpenCode 2
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
