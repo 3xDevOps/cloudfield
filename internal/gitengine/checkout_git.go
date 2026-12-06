@@ -256,7 +256,7 @@ func (e *Engine) storeLocksOf(run domain.RunID) *storeLocks {
 // of the copy. It is the store's copy while the store reads the checkout's
 // objects, and a temporary one before the store exists or once it borrows
 // a workspace repository.
-func (e *Engine) checkoutIndexCopy(run domain.RunID, checkout string) (index string, present bool, release func(), err error) {
+func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checkout string) (index string, present bool, release func(), err error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", false, nil, err
@@ -267,7 +267,9 @@ func (e *Engine) checkoutIndexCopy(run domain.RunID, checkout string) (index str
 	}
 	present = read.data != nil
 	locks := e.storeLocksOf(run)
-	locks.alternates.Lock()
+	if err = locks.alternates.LockContext(ctx); err != nil {
+		return "", false, nil, fmt.Errorf("gitengine: wait for the index copy of session %s: %w", run, err)
+	}
 	defer locks.alternates.Unlock()
 	borrowed, err := e.borrowedRepo(store)
 	if err != nil {
@@ -390,7 +392,7 @@ func (e *Engine) holdIndexCopies(run domain.RunID) (unlock func()) {
 // dst, so nothing else is left beside dst. A checkout without an index
 // writes nothing.
 func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checkout, dst string) error {
-	src, present, release, err := e.checkoutIndexCopy(run, checkout)
+	src, present, release, err := e.checkoutIndexCopy(ctx, run, checkout)
 	if err != nil {
 		return err
 	}

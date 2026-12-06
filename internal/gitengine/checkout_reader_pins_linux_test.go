@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -386,5 +387,47 @@ func TestRemovingAHistoryKeepsReaderFilesOpenUntilItsReadsEnd(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReadWaitingForItsIndexCopyStopsAtItsDeadline(t *testing.T) {
+	const deadline, slack = 2 * time.Second, 2 * time.Second
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	readerSnapshot(t, e, checkout)
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	runCheckoutGit(t, checkout, "add", "new.txt")
+	locks := e.storeLocksOf(readerRun)
+	held := make(chan struct{})
+	objectLinked = func(string) {
+		objectLinked = nil
+		go func() {
+			locks.alternates.Lock()
+			close(held)
+		}()
+		// A goroutine queued on a full channel takes it at the next
+		// release, ahead of any later Lock.
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Cleanup(func() { objectLinked = nil })
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	defer cancel()
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := e.gitCheckout(ctx, readerRun, checkout, "rev-parse", "HEAD")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		<-held
+		locks.alternates.Unlock()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a read behind a held index copy lock = %v, want its deadline", err)
+		}
+	case <-time.After(deadline + slack):
+		<-held
+		locks.alternates.Unlock()
+		<-done
+		t.Fatalf("a read with a %s deadline still waited for its index copy after %s", deadline, time.Since(start).Round(time.Millisecond))
 	}
 }

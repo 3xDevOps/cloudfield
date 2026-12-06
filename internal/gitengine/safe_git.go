@@ -479,7 +479,7 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return "", false, err
 	}
-	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	index, _, release, err := e.checkoutIndexCopy(ctx, run, checkout)
 	if err != nil {
 		return "", false, err
 	}
@@ -501,7 +501,7 @@ func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout str
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return gitCall{}, nil, err
 	}
-	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	index, _, release, err := e.checkoutIndexCopy(ctx, run, checkout)
 	if err != nil {
 		return gitCall{}, nil, err
 	}
