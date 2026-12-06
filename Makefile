@@ -282,7 +282,8 @@ test-integration:
 	$(INTEGRATION_GO_TEST) $(INTEGRATION_PKGS) \
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
 		$(if $(INTEGRATION_SKIP_ALL),-skip '$(INTEGRATION_SKIP_ALL)')$(if $(WATCHDOG_APART),; status=$$?; \
-		$(INTEGRATION_GO_TEST) ./internal/hostfreeze -run '$(WATCHDOG_TEST)' || status=1; \
+		$(INTEGRATION_GO_TEST) ./internal/hostfreeze -run '$(WATCHDOG_TEST)' \
+			$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)') || status=1; \
 		exit $$status)
 
 # One package's integration tests, each top-level test in a process of its
