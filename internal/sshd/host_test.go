@@ -366,7 +366,7 @@ func TestSecondCopyOfHostKeyIsRefused(t *testing.T) {
 
 func TestRemovedHostIsClosed(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 	signer, h := e.joinHost(t)
 	client := e.linkHost(t, signer)
 	pc, err := openControl(t, client)
