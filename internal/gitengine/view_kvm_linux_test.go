@@ -707,7 +707,7 @@ func TestKVMGitViewStagesWhatOnlyTheSessionUserMayRead(t *testing.T) {
 
 // TestKVMGitViewStagesHeldFilesUnderALimit stages, under a small
 // limit, 200 changed-looking files the workspace repository already holds:
-// the checkout's objects are read-write in the view, so git writes no copies
+// the checkout's reader is read-write in the view, so git writes no copies
 // of them into the store and the snapshot is not refused.
 func TestKVMGitViewStagesHeldFilesUnderALimit(t *testing.T) {
 	e, checkout, _, _ := viewCheckout(t, true)

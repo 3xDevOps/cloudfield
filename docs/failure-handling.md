@@ -2559,10 +2559,11 @@ free`; free space on that disk and the next one succeeds. Files the checkout
 no longer holds leave the reader before anything is copied. One update, with
 its wait for another update of the same session, stops after 30 seconds,
 failing that operation, and the next goes on from there, inside a copy too.
-Removing a session's checkout or history waits for its reads in progress
-only until the removal's own deadline, then fails with `wait for the reads
-of the index copies of session <run-id>: context deadline exceeded` and
-leaves what it had not yet removed; the next removal finishes it. A file
+Removing a session's checkout or history waits for its reads and its
+reader update in progress only until the removal's own deadline, then fails
+with `wait for the reads of the index copies of session <run-id>: context
+deadline exceeded` or `wait for the checkout reader of session <run-id>:
+context deadline exceeded` and leaves what it had not yet removed; the next removal finishes it. A file
 with as many names as its filesystem allows (`too many links`) and an
 `objects/pack` of more than 65,536 files fail the operation with that
 error. An object file the server cannot open without waiting fails it with
