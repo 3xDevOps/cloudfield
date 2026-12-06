@@ -41,6 +41,7 @@ type Coordinator interface {
 	Provision(ctx context.Context, run domain.RunID, files map[string][]byte) (string, error)
 	WriteCoAuthors(run domain.RunID, trailers []string) error
 	WriteFiles(run domain.RunID, files map[string][]byte) error
+	RemoveFile(run domain.RunID, name string) error
 	Release(run domain.RunID) error
 	WakeIdle(run domain.RunID)
 	EnhancedSessionOpened(run domain.RunID)
@@ -225,6 +226,9 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		}
 		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions); perr != nil {
 			return perr
+		}
+		if p != nil {
+			contextFiles(launch.files, p)
 		}
 		if dir != "" {
 			if perr = c.svc.WriteFiles(run.ID, launch.files); perr != nil {

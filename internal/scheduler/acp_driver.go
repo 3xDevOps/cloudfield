@@ -470,6 +470,9 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		return err
 	}
 	if !packed {
+		if err = d.s.removeContext(run.ID); err != nil {
+			return err
+		}
 		return d.unpackInstructions(ctx, run.ID, reason)
 	}
 	release, err := d.s.tryHoldOwnership(run.ID)
@@ -509,8 +512,8 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		if perr != nil {
 			return perr
 		}
-		d.s.openPack(ctx, owned, openRoute(acpChannel(profile), true))
-		return nil
+		_, err = d.s.openPack(ctx, owned, openRoute(acpChannel(profile), true))
+		return err
 	}
 	d.s.mu.Lock()
 	oneShot, cid := entry.launchMode == domain.LaunchHeadless, entry.containerID
@@ -526,7 +529,11 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	}
 	route := openRoute(channelFirstMessage, false)
 	instructions, pending := card, (*pendingPack)(nil)
-	if pack := d.s.openPack(ctx, owned, route); pack != nil {
+	pack, err := d.s.openPack(ctx, owned, route)
+	if err != nil {
+		return err
+	}
+	if pack != nil {
 		instructions, pending = d.s.armPack(ctx, owned, card, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 	}
 	d.mu.Lock()
@@ -906,6 +913,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		if !packed {
 			notGiven = cmp.Or(cause, notGivenAt(how))
 		}
+		// The agent runs again only once its context file holds no pack
+		// it must not read; an open that gives one writes it again.
+		if err = d.s.removeContext(run.ID); err != nil {
+			return err
+		}
 	}
 	// Each delivery carries the pack of the owner the store has now, read
 	// and given under the ownership a handoff takes. A launch's open has
@@ -1021,7 +1033,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if reopen && profile.ACPSystemPrompt {
 		route := openRoute(channelSystemPrompt, adopt != nil)
 		route.atStart = adopt == nil
-		pack = d.s.openPack(ctx, owned, route)
+		if pack, err = d.s.openPack(ctx, owned, route); err != nil {
+			if keeper != nil {
+				(&acpRun{keeper: keeper, bridge: bridge}).release()
+			}
+			return err
+		}
 		instructions = withPack(instructions, pack)
 	}
 	// A system prompt's pack is given once the agent's start opens the
@@ -1298,7 +1315,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if reopen && !profile.ACPSystemPrompt {
 		reached := !oneShot && !inFlight && !acphost.Answered(sess.Log())
 		route := openRoute(channelFirstMessage, !reached)
-		if pack = d.s.openPack(ctx, owned, route); reached && pack != nil {
+		var packErr error
+		if pack, packErr = d.s.openPack(ctx, owned, route); packErr != nil {
+			d.s.publishTimeline(ctx, owned.WorkspaceID, owned.ID, "", events.TimelineNote, "context pack not given: "+packErr.Error())
+		}
+		if reached && pack != nil {
 			instructions, pending = d.s.armPack(ctx, owned, instructions, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 		}
 	}

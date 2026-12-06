@@ -318,6 +318,29 @@ func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID
 	if err := s.refreshCoAuthorsErr(ctx, run); err != nil {
 		return err
 	}
+	return s.dropHandedOffContext(ctx, run)
+}
+
+// dropHandedOffContext takes out of run's context file a pack recorded
+// for a member other than its owner, as after a handoff; the next open
+// gives the new owner's.
+func (s *Scheduler) dropHandedOffContext(ctx context.Context, run domain.RunID) error {
+	unlock := s.lockPackFiles(run)
+	defer unlock()
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: resolve session after handoff: %w", err)
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: read the session's context pack after handoff: %w", err)
+	}
+	if latest == nil || latest.Member == r.MemberID {
+		return nil
+	}
+	if err = s.removeContextLocked(run); err != nil {
+		return fmt.Errorf("scheduler: take the previous owner's context pack out after handoff: %w", err)
+	}
 	return nil
 }
 

@@ -25,10 +25,9 @@ workspace admin turns it on with `workspace.settings` and
 control does yet. Send it only to a server that has the switch: a server
 from before it ignores `knowledge` and, given no other setting in the
 call, resets message-others to everyone. A member's own calls over SSH
-are not gated by it. With the switch on, a session's launch gives it the
-[context pack](#the-context-pack) in place of the team memory brief;
-every later open, and every launch with the switch off, gives the brief
-as before.
+are not gated by it. With the switch on, a session's launch and every
+later open give it the [context pack](#the-context-pack) in place of the
+team memory brief; with it off, they give the brief as before.
 
 ## Items
 
@@ -271,6 +270,34 @@ A launch whose agent has no route, such as a Gemini, Cursor, Antigravity
 or custom launch with no task, or whose command has no `{task}`, gets
 what it gets with the switch off, and no pack is recorded.
 
+The session's `/run/aether/context.md` holds the whole pack the session
+was given last, as `knowledge.context` renders it, whatever its route
+carried. The launch writes it with the route, and every open that
+records a pack rewrites it. The session-start hook
+(`cloudfield-internal hook <agent> SessionStart` or `sessionStart`)
+prints it when the agent names the start's source `resume` or
+`compact`, as Claude Code does, and prints it in place of the brief
+where it prints the role card. The
+file holds only a pack of the session's owner, and none with the switch
+off:
+
+- A launch with the switch off, or with no route, writes none.
+- An open that finds the switch off, gives no pack because it cannot
+  build one, or cannot write the file removes it.
+- A handoff removes the previous owner's pack; the next open writes the
+  new owner's.
+- An open whose agent did not run while it was stopped (a resume after a
+  pause, the wake of a VM kept in memory, a relaunch, a switch between
+  Standard and Enhanced) removes it, as needed, before the agent runs
+  again. One that cannot remove it fails with the error and leaves the
+  session as it was: paused, asleep, closed or in its mode.
+
+The server writes a session's packs one at a time, recording each before
+it writes it and fencing the write against a purge after it: a pack a
+purge refuses there is resolved again and its bytes replaced. A failed
+write records the pack not given with the error, such as
+`write the session's context file: <error>`.
+
 Every later open of an Enhanced session (a server restart, a wake, a
 resume after a pause, a switch from Standard, a move to another account)
 records its own pack, resolved for the owner the session has then, and
@@ -311,9 +338,9 @@ is not given:
 A background session's move runs the agent as the container's own
 process, so its start is the container's. A purge after the command
 went out does not change what it records.
-An open whose agent keeps running (a server restart, the wake of a VM
-kept in memory or restored from its save, the relaunch of a frozen
-session) gives the agent nothing on a system prompt or developer
+An open whose agent keeps running (a server restart, a resume after a
+pause, the wake of a VM kept in memory or restored from its save, the
+relaunch of a frozen session) gives the agent nothing on a system prompt or developer
 instructions route, so its pack is recorded with no route bytes and
 owes the agent a notice. A task the agent was launched with is never
 sent again, so an open of such a session records its pack the same way.
@@ -326,14 +353,18 @@ Enhanced first message, so a pack still waiting for one when the
 session switches to Standard is not given, with `a newer pack replaced
 it before the first message`. Copilot and opencode read their
 instructions file while they run: an open whose agent keeps running
-rewrites that file with the pack, given once written. A wake or
-relaunch that cannot rewrite the file fails. Before the guest of a VM
-restored from its save runs again, a file holding a pack made for
-another member than the owner, any pack once the switch is off, or any
-pack while a handoff holds the session, gets the role card alone, or
-what the switch off writes; a wake that cannot write it fails. A restart that cannot
-leaves the agent running on the pack it had and adds the timeline note
-`instructions file not rewritten: <error>`. With the switch off, a
+rewrites that file with the pack, given once written. A resume, wake or
+relaunch that cannot rewrite the file fails. Before the agent of a
+paused session, a halted VM or a VM restored from its save runs again,
+a file holding a pack made for another member than the owner, any pack
+once the switch is off, or any pack while a handoff holds the session,
+gets the role card alone, or what the switch off writes; one that cannot
+write it fails. A restart that cannot rewrite it removes it, leaves the
+agent running without it and adds the timeline note
+`instructions file not rewritten: <error>`. One that cannot remove it
+either does not take the session up: it keeps the container, adds
+`session not taken up after the restart: <error>`, and the next server
+start tries again. With the switch off, a
 Standard open gives what it gives without the pack, and such a file
 gets what the switch off writes; nothing is recorded.
 
@@ -370,10 +401,13 @@ already has opens at once without the pack, and records the pack for
 the owner the session has once the hold is let go. A Standard open
 holds it from reading the owner until the agent's command started, and
 one that finds it held starts the command with the role card alone, or
-leaves the instructions file as it is, and records the pack, or
-rewrites the file, for the owner the session has once the hold is let
-go, under the switch as the open read it: a switch turned off in
-between applies from the next open. An Enhanced agent
+leaves the instructions file as it is after a restart, and records the
+pack, or rewrites the file, for the owner the session has once the hold
+is let go, under the switch as the open read it: a switch turned off in
+between applies from the next open. A resume, a wake or a relaunch that
+finds it held first removes the context file and gives the instructions
+file the role card alone. A handoff removes the previous owner's pack
+from the context file without the hold. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
 with that message: the new owner's when the session was handed off
 before it. A message sent while the hold is taken is not

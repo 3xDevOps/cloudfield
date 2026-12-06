@@ -28,6 +28,8 @@ type haltRuntime struct {
 	// beforeHalt, when set, runs in each Halt before the VM stops, and
 	// its error fails the Halt with the VM still running.
 	beforeHalt func() error
+	// onUnhalt, when set, runs as each Unhalt starts.
+	onUnhalt func()
 	// recovered counts the RecoverExec calls by exec ID.
 	recovered sync.Map
 }
@@ -49,6 +51,9 @@ func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error {
 
 func (r *haltRuntime) Unhalt(ctx context.Context, id runtime.ID) error {
 	r.unhalts.Add(1)
+	if r.onUnhalt != nil {
+		r.onUnhalt()
+	}
 	if !r.Halted(ctx, id) {
 		if c, err := r.get(id); err != nil || containerState(c) != "running" {
 			return errors.New("unhalt: the VM does not run")

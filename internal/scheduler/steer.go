@@ -655,6 +655,16 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
 	s.mu.Unlock()
+	// The agent runs again only on files that hold its owner's pack; a
+	// session whose files cannot be set right stays paused.
+	if err := s.clearForeignPack(ctx, entry); err != nil {
+		return fmt.Errorf("the session stays paused: %w", err)
+	}
+	if !acp {
+		if err := s.packStandardSurviving(ctx, entry, false); err != nil {
+			return fmt.Errorf("the session stays paused: %w", err)
+		}
+	}
 	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
 		return err
 	}

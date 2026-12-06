@@ -63,12 +63,17 @@ func (s *Scheduler) standardRoute(ctx context.Context, run *domain.Run, profile 
 func (s *Scheduler) openStandard(ctx context.Context, run *domain.Run, profile harness.Profile) (*standardOpen, error) {
 	o := &standardOpen{run: run, release: func() {}}
 	packed, err := s.carriesPack(ctx, run.WorkspaceID)
-	if err != nil || !packed {
-		return o, err
+	if err != nil {
+		return nil, err
 	}
-	channel, err := s.standardRoute(ctx, run, profile)
-	if err != nil || channel == "" {
-		return o, err
+	var channel string
+	if packed {
+		if channel, err = s.standardRoute(ctx, run, profile); err != nil {
+			return nil, err
+		}
+	}
+	if channel == "" {
+		return o, s.removeContext(run.ID)
 	}
 	o.packed = true
 	release, err := s.tryHoldOwnership(run.ID)
@@ -89,7 +94,10 @@ func (s *Scheduler) openStandard(ctx context.Context, run *domain.Run, profile h
 	reached := profile.CarriesInstructions()
 	route := openRoute(channel, !reached)
 	route.atStart = reached
-	o.pack = s.openPack(ctx, o.run, route)
+	if o.pack, err = s.openPack(ctx, o.run, route); err != nil {
+		release()
+		return nil, err
+	}
 	return o, nil
 }
 
@@ -135,6 +143,9 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 			return err
 		}
 		if !packed {
+			if err = s.removeContext(run.ID); err != nil {
+				return err
+			}
 			return s.restoreInstructionsFile(ctx, entry)
 		}
 	}
@@ -160,35 +171,55 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 		return err
 	}
 	if channel != channelFile {
-		s.openPack(ctx, owned, openRoute(channel, true))
-		return nil
+		_, err = s.openPack(ctx, owned, openRoute(channel, true))
+		return err
 	}
 	write := func(p *contextPack) error { return s.writeInstructionsFile(ctx, entry, owned, profile, true, p) }
 	pack, err := s.resolvePack(ctx, owned, openRoute(channelFile, false), write)
-	if pack != nil {
+	if err == nil {
 		s.notePack(ctx, owned, pack)
-		return err
+		return nil
 	}
 	s.publishTimeline(ctx, owned.WorkspaceID, owned.ID, "", events.TimelineNote, "context pack not given: "+err.Error())
-	return write(nil)
+	if pack != nil {
+		// The file the agent reads must not keep the pack it had.
+		return s.dropInstructionsFile(owned.ID, profile, err)
+	}
+	if err = write(nil); err != nil {
+		return s.dropInstructionsFile(owned.ID, profile, err)
+	}
+	return nil
 }
 
-// clearForeignPack, before the guest of entry's saved VM runs again,
-// takes out of its instructions file a pack the guest must not read: any
-// once the switch is off, one recorded for a member other than the owner,
-// and any while a handoff holds the session's ownership. The file then
-// carries what the switch off writes, or the role card alone until the
-// reattach gives the owner's pack.
+// dropInstructionsFile takes run's instructions file out after writeErr
+// kept it from being rewritten, so the running agent no longer reads the
+// pack it held. It returns writeErr, joined with errContextStayed when the
+// file could not be taken out either.
+func (s *Scheduler) dropInstructionsFile(run domain.RunID, profile harness.Profile, writeErr error) error {
+	if err := s.coordinationSeam().svc.RemoveFile(run, profile.InstructionsFile); err != nil {
+		return errors.Join(writeErr, fmt.Errorf("%w: remove the instructions file: %w", errContextStayed, err))
+	}
+	return writeErr
+}
+
+// clearForeignPack, before entry's agent runs again after a pause, a
+// halt or a save, takes out of its context file and its Standard
+// instructions file a pack the agent must not read: any once the switch
+// is off, one recorded for a member other than the owner, and any while a
+// handoff holds the session's ownership, which it tries once. The context
+// file is then taken out, and the instructions file carries what the
+// switch off writes, or the role card alone until the open gives the
+// owner's pack.
 func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) error {
 	c := s.coordinationSeam()
-	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
+	if c == nil || c.svc == nil {
 		return nil
 	}
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
 	if err != nil {
 		return fmt.Errorf("read the session's context pack: %w", err)
 	}
-	if latest == nil || latest.Channel != channelFile {
+	if latest == nil {
 		return nil
 	}
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
@@ -213,6 +244,12 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 		case !errors.Is(holdErr, errHandoffInProgress):
 			return holdErr
 		}
+	}
+	if err = s.removeContext(run.ID); err != nil {
+		return err
+	}
+	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return nil
 	}
 	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
 	if err != nil {

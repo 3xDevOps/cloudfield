@@ -131,9 +131,14 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	ctx = context.WithoutCancel(ctx)
 	s.publishMode(ctx, entry, actor, events.RunModePayload{Mode: mode, Previous: from, Switching: mode, Reason: "Switching to " + modeName(mode) + "…"})
 	sw := modeSwitch{s: s, c: c, entry: entry, run: r, profile: profile, cid: cid, session: session}
-	if mode == domain.LaunchTUI {
+	// Before either agent stops: a context file that cannot be taken out
+	// refuses the switch with the session as it was. The new mode's open
+	// writes it again.
+	switch err = s.removeContext(run); {
+	case err != nil:
+	case mode == domain.LaunchTUI:
 		err = sw.toStandard(ctx)
-	} else {
+	default:
 		err = sw.toEnhanced(ctx)
 	}
 	s.mu.Lock()
