@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
@@ -33,6 +35,10 @@ const (
 	// saves of the others. A frozen VM's save took about a second on a
 	// 29 GiB host.
 	memorySaveHold = 30 * time.Second
+	// frozenLockLimit is how long the brake keeps a VM frozen while its
+	// monitor holds a home file lock before the guard saves it ahead of the
+	// others: the locks' lease, which a running VM silent that long loses.
+	frozenLockLimit = home.LockLease
 )
 
 const (
@@ -338,7 +344,7 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 // whether it saved one or left its save going on alone, which ends the
 // check: memory is measured again before another save.
 func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
-	for _, c := range s.memoryCandidates(ctx) {
+	for _, c := range s.lockHoldersFirst(s.memoryCandidates(ctx), working) {
 		if !working && !c.idle {
 			break
 		}
@@ -350,6 +356,61 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 		}
 	}
 	return false
+}
+
+// lockHoldersFirst moves ahead of the other candidates those whose VM the
+// brake has kept frozen for frozenLockLimit or longer while it holds a
+// home file lock, the longest frozen first; without working, only idle
+// ones, as only those are saved. A frozen guest cannot be asked, so the
+// runtime reads the marker its file service keeps, for such VMs only. A
+// read that fails counts as no lock, and is logged once for each VM until
+// a read of it succeeds or it has no run. Caller holds vmMemoryMu.
+func (s *Scheduler) lockHoldersFirst(candidates []memoryCandidate, working bool) []memoryCandidate {
+	locks, ok := s.cfg.Runtime.(runtime.HomeLockRuntime)
+	if !ok {
+		return candidates
+	}
+	now := time.Now()
+	since := map[runtime.ID]time.Time{}
+	s.vmFreezes.mu.Lock()
+	for _, c := range candidates {
+		if at, braked := s.vmFreezes.since[c.cid]; braked && now.Sub(at) >= frozenLockLimit && (working || c.idle) {
+			since[c.cid] = at
+		}
+	}
+	s.vmFreezes.mu.Unlock()
+	if len(s.vmLockReadFailing) > 0 {
+		known := map[runtime.ID]bool{}
+		s.mu.Lock()
+		for _, e := range s.runs {
+			known[e.containerID] = true
+		}
+		s.mu.Unlock()
+		maps.DeleteFunc(s.vmLockReadFailing, func(cid runtime.ID, _ bool) bool { return !known[cid] })
+	}
+	for cid := range since {
+		holds, err := locks.HoldsHomeLock(cid)
+		switch {
+		case err == nil:
+			delete(s.vmLockReadFailing, cid)
+		case !s.vmLockReadFailing[cid]:
+			slog.Warn("scheduler: memory guard: read whether a frozen VM holds a home file lock; saving it in the usual order", "container", cid, "error", err)
+			if s.vmLockReadFailing == nil {
+				s.vmLockReadFailing = map[runtime.ID]bool{}
+			}
+			s.vmLockReadFailing[cid] = true
+		}
+		if !holds {
+			delete(since, cid)
+		}
+	}
+	if len(since) == 0 {
+		return candidates
+	}
+	holds := func(c memoryCandidate) bool { _, ok := since[c.cid]; return ok }
+	first := slices.DeleteFunc(slices.Clone(candidates), func(c memoryCandidate) bool { return !holds(c) })
+	slices.SortStableFunc(first, func(a, b memoryCandidate) int { return since[a.cid].Compare(since[b.cid]) })
+	return append(first, slices.DeleteFunc(candidates, holds)...)
 }
 
 // saveFits reports whether the ledger admits c's saved memory on the data

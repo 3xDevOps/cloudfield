@@ -472,7 +472,7 @@ func TestServeGatesBeforeKept(t *testing.T) {
 	}
 	served := make(chan error, 1)
 	go func() {
-		served <- Serve(l, Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
+		served <- Serve(l, Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1}, "")
 	}()
 	t.Cleanup(func() { _ = l.Close(); <-served })
 	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))

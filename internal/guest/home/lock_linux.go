@@ -228,6 +228,7 @@ func (s *server) locked(req *guestpb.HomeLockRequest, pin **openFile, fn func(*o
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.noteLocks()
 	f, _ := s.held(req.GetHandle())
 	switch {
 	case f == nil, pin != nil && *pin != nil && *pin != f:
