@@ -26,7 +26,7 @@ test('header navigation preserves destinations and focus across resize and text-
     await page.getByRole('option', { name, exact: true }).click()
   }
 
-  // 880px holds every destination at the default text size and not at Larger.
+  // 840px holds every destination at the default text size and not at Larger.
   await textSize('Larger')
   await activity.focus()
   await page.setViewportSize({ width: 800, height: 844 })
@@ -46,7 +46,7 @@ test('header navigation preserves destinations and focus across resize and text-
   await expect(activity).toBeFocused()
   await expect(more).toBeHidden()
 
-  await page.setViewportSize({ width: 880, height: 900 })
+  await page.setViewportSize({ width: 840, height: 900 })
   await expect(activity).toBeHidden()
   await textSize('Default')
   await expect(activity).toBeVisible()
