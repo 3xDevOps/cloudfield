@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -505,6 +506,61 @@ func TestReleaseOfAnUnlockedHandleSkipsTheRecovery(t *testing.T) {
 	recoverNow(t, f.fsys)
 	if errno := answeredWithin(t, "the locked handle's close", locked); errno != 0 {
 		t.Errorf("the locked handle's close = %v, want 0", errno)
+	}
+}
+
+// Closes of handles that never locked, one always out and the next begun
+// before the last is answered, as a parallel build's, do not hold a
+// recovery open: recover decides with them out.
+func TestUnlockedReleasesDoNotHoldARecoveryOpen(t *testing.T) {
+	tab := lockTableFor(t)
+	tab.opened(1, 0, 7)
+	take(tab, lockID{node: 7, owner: 5}, 1, 1, 0, 9, unix.F_RDLCK)
+	if lost, _ := tab.heard(lockRun, 1, 2); !lost {
+		t.Fatal("the lapse began no recovery")
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	var seq atomic.Uint64
+	seq.Store(1)
+	tab.opened(100, 0, 100)
+	prev := testReleasing(tab, 100)
+	go func() {
+		defer close(stopped)
+		for h := uint64(101); ; h++ {
+			tab.opened(h, 0, h)
+			c, err := tab.releasing(context.Background(), h)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			time.Sleep(time.Millisecond)
+			tab.released(prev, answer(seq.Add(1), 2))
+			prev = c
+			select {
+			case <-stop:
+				tab.released(prev, answer(seq.Add(1), 2))
+				return
+			default:
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, retakes, err := tab.recover(ctx)
+	if err != nil {
+		t.Fatalf("recover with only Releases of unlocked handles out = %v, want it to decide", err)
+	}
+	if len(retakes) != 1 {
+		t.Fatalf("retakes %+v, want the read", retakes)
+	}
+	rt := retakes[0]
+	tab.ranged(rt.c, answer(seq.Add(1), 2), rt.h, rt.start, rt.end, unix.F_RDLCK, rt.pid)
+	if !tab.recovered() {
+		t.Error("the recovery did not end with only Releases of unlocked handles out")
 	}
 }
 

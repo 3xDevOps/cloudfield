@@ -1403,8 +1403,10 @@ func TestReleaseOfAFlockOnlyHandleIsOut(t *testing.T) {
 	}
 }
 
-// A Release out counts for recover but does not make a guest that holds no
-// lock renew its lease or stamp its calls.
+// The Release of a handle that holds nothing, begun before a loss, does not
+// make a guest that holds no lock renew its lease or stamp its calls, and
+// no recovery waits for it: nothing is taken again through that handle. Its
+// answer still forgets the handle.
 func TestReleaseOfAnUnlockedHandleHoldsNothing(t *testing.T) {
 	tab := lockTableFor(t)
 	tab.opened(1, 0, 7)
@@ -1413,11 +1415,11 @@ func TestReleaseOfAnUnlockedHandleHoldsNothing(t *testing.T) {
 		t.Error("holding with only a Release out")
 	}
 	tab.heard(lockRun, 1, 2)
-	if _, _, err := tab.recover(noWait()); err == nil {
-		t.Error("recover decided with a Release out")
+	if _, retakes, err := tab.recover(noWait()); err != nil || len(retakes) != 0 || !tab.recovered() {
+		t.Errorf("recover with the Release out = retakes %+v, %v; want none and the recovery ended", retakes, err)
 	}
 	tab.released(closing, answer(2, 2))
-	if _, _, err := tab.recover(noWait()); err != nil || !tab.recovered() {
-		t.Errorf("recover after the Release: %v", err)
+	if tab.files[1] != nil || callsOut(tab) != 0 {
+		t.Error("the answered Release left the handle's entry or a call out")
 	}
 }

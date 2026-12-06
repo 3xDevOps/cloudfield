@@ -32,7 +32,7 @@ type lockCall struct {
 	// nothing the table holds.
 	fenced bool
 	// closing: c is the Release of h, out on h's flock so that a recovery
-	// waits for it, without holding a lock.
+	// waits for it unless h held nothing (releasing), without holding a lock.
 	closing bool
 }
 
@@ -282,8 +282,11 @@ func (t *lockTable) beginRecord(id lockID) *lockCall {
 // releasing counts a Release of h, sent after every call through h was
 // answered, on each record h may be linked to and on h's flock, so a
 // recovery waits for it. A Release of a fenced handle is never refused: it
-// ends what the service holds through the handle. During a recovery only
-// the Release of a handle with no record and no flock begins.
+// ends what the service holds through the handle. The Release of a handle
+// with no record and no flock is counted nowhere: it ends no lock, and h
+// cannot gain one while it is out, as no call through h follows it and
+// recovery takes nothing through a handle that holds nothing. It begins
+// during a recovery too, and no recovery waits for it.
 func (t *lockTable) releasing(ctx context.Context, h uint64) (*lockCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -292,15 +295,21 @@ func (t *lockTable) releasing(ctx context.Context, h uint64) (*lockCall, error) 
 	}
 	c := t.call(nil, h)
 	c.closing = true
+	f := t.files[h]
+	if f != nil {
+		f.closing = true
+	}
+	if t.unlocked(h) {
+		return c, nil
+	}
 	for id, r := range t.records {
 		if r.linked(h) {
 			c.ids = append(c.ids, id)
 			r.out[c] = struct{}{}
 		}
 	}
-	if f := t.files[h]; f != nil {
+	if f != nil {
 		f.flock.out[c] = struct{}{}
-		f.closing = true
 	}
 	return c, nil
 }
