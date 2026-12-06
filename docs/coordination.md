@@ -26,13 +26,18 @@ manual bridge, use the `/tmp` configuration example in
 
 Inside a Docker container, the session directory appears at both
 `/run/cloudfield` and `/run/aether`, two read-only binds of the same host
-directory, so a file the server writes shows at both paths. A session micro
-VM, and a container created by an older server, has only `/run/aether`. The
-paths the server gives an agent (its launch arguments such as `--settings`,
-the co-author rule, and the supervisor's `next-command` file) name
-`/run/cloudfield` only in a container whose read-only bind there has the same
-host directory as its bind at `/run/aether`, and `/run/aether` everywhere
-else. Programs in the session, including the CLI and the MCP bridge, read
+directory, so a file the server writes shows at both paths. In a session
+micro VM the guest helper binds the directory it mounts at `/run/aether` at
+`/run/cloudfield` too, read-only, with `coord3.sock` working at both
+([Forwarded sockets](vm-guest.md#forwarded-sockets)). A container created
+by an older server, and a VM still running an older server's helper (one
+saved before the update, until its next cold boot), has only
+`/run/aether`. The paths the server gives an agent (its launch arguments
+such as `--settings`, the co-author rule, and the supervisor's
+`next-command` file) name `/run/cloudfield` only in a container whose
+read-only bind there has the same host directory as its bind at
+`/run/aether`, and `/run/aether` everywhere else, including every VM: a
+VM's next cold boot may run an older server's helper after a downgrade. Programs in the session, including the CLI and the MCP bridge, read
 `/run/aether`; anything else that reads `/run/cloudfield` must fall back to
 `/run/aether`, which every session has. Only `coord3.sock` is served. A socket from an older wire version is not rebound;
 affected sessions must be reopened with the current server.

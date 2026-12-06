@@ -3,8 +3,13 @@ package acphost
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 )
 
 func wakeupCall(id, tool string, input map[string]any) *ToolCall {
@@ -21,7 +26,7 @@ func cronCall(id string, input map[string]any, output string) *ToolCall {
 func TestAgentWakeupsArePendingUntilTheyFire(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
-	w := newAgentWakeups()
+	w := newAgentWakeups(nil)
 	w.note(&ToolCall{ID: "w0", ToolName: "ScheduleWakeup", Status: "in_progress", RawInput: json.RawMessage(`{"delaySeconds":1200}`)}, at)
 	if w.pending(at) {
 		t.Fatal("a wakeup counted before its tool call completed")
@@ -51,7 +56,7 @@ func TestAgentWakeupsArePendingUntilTheyFire(t *testing.T) {
 func TestOneShotCronWithABareZonePrefixSetsNoWakeup(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
-	w := newAgentWakeups()
+	w := newAgentWakeups(nil)
 	for _, spec := range []string{"TZ=UTC", "CRON_TZ=Europe/Berlin", "TZ=UTC\t0\t9\t*\t*\t*"} {
 		w.note(cronCall(spec, map[string]any{"cron": spec, "recurring": false}, "Scheduled one-shot job"), at)
 	}
@@ -79,11 +84,90 @@ func TestAgentWakeupsAreReadBackFromTheLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	w, err := scanAgentWakeups(log)
+	w, err := scanAgentWakeups(log, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !w.pending(at.Add(time.Hour)) || len(w.crons) != 1 || !w.at.IsZero() {
 		t.Fatalf("scanned wakeups = %+v, want the recurring cron after the reset only", w)
+	}
+}
+
+// TestDenyToolsRefusesTimersAndSetsNoWakeup has the scripted agent ask for
+// and then complete ScheduleWakeup and CronCreate: with them denied, both
+// requests are rejected before AutoAllow and the session records no wakeup.
+func TestDenyToolsRefusesTimersAndSetsNoWakeup(t *testing.T) {
+	for _, tc := range []struct {
+		deny    []string
+		reply   string
+		pending bool
+	}{
+		{[]string{"ScheduleWakeup", "CronCreate"}, "ScheduleWakeup: reject\nCronCreate: reject", false},
+		{nil, "ScheduleWakeup: allow\nCronCreate: allow", true},
+	} {
+		s, rec := startReal(t, Config{AutoAllow: true, DenyTools: tc.deny})
+		if _, err := s.Prompt(t.Context(), textPrompt(acpmock.PromptSetTimers), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		if reason := rec.waitIdle(t); reason != "end_turn" {
+			t.Fatalf("deny %v: turn ended with %q", tc.deny, reason)
+		}
+		its := items(t, s)
+		if got := messageText(its, "assistant"); got != tc.reply {
+			t.Errorf("deny %v: agent replied %q, want %q", tc.deny, got, tc.reply)
+		}
+		if got := s.State().WakeupPending; got != tc.pending {
+			t.Errorf("deny %v: wakeup pending %v, want %v", tc.deny, got, tc.pending)
+		}
+	}
+}
+
+// TestDenyToolsDecidesByTheToolCallsName asks permission for tool calls
+// named Bash and ScheduleWakeup and for one whose name never arrives: with
+// ScheduleWakeup denied, the first is allowed, the second refused, and the
+// third refused once the wait for its name ends, each refusal with a notice
+// that says why.
+func TestDenyToolsDecidesByTheToolCallsName(t *testing.T) {
+	shortenAnnounceWait(t)
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	got := make(chan string, 3)
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		for id, tool := range map[string]string{"bash-1": "Bash", "wake-1": "ScheduleWakeup"} {
+			m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": tool, "kind": "other", "status": "pending",
+				"_meta": map[string]any{"claudeCode": map[string]any{"toolName": tool}}})
+		}
+		for _, id := range []string{"bash-1", "wake-1", "unnamed-1"} {
+			res, err := m.request(call.ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
+				"sessionId": m.sessionID(),
+				"toolCall":  map[string]any{"toolCallId": id, "title": id, "kind": "other", "status": "pending"},
+				"options": []any{
+					map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+					map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+				},
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			got <- string(res)
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{AutoAllow: true, DenyTools: []string{"ScheduleWakeup", "CronCreate"}, DenyReason: "no timers here"})
+	if _, err := s.Prompt(t.Context(), textPrompt("go"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"allow", "reject", "reject"} {
+		if res := <-got; res != `{"outcome":{"optionId":"`+want+`","outcome":"selected"}}` {
+			t.Errorf("answer %s, want %s", res, want)
+		}
+	}
+	rec.waitIdle(t)
+	var notices []string
+	for _, it := range ofKind(items(t, s), KindNotice) {
+		notices = append(notices, it.Notice.Title)
+	}
+	want := []string{"ScheduleWakeup is refused: no timers here", "A permission request is refused: its tool call unnamed-1 named no tool within 50ms"}
+	if !slices.Equal(notices, want) {
+		t.Errorf("notices %q, want %q", notices, want)
 	}
 }

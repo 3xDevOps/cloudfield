@@ -19,15 +19,17 @@ type agentWakeups struct {
 	// ID, with the output that names the job: a recurring job runs until a
 	// CronDelete names it.
 	crons map[string]string
+	// denied are tools whose calls set nothing: Config.DenyTools.
+	denied map[string]bool
 }
 
-func newAgentWakeups() agentWakeups {
-	return agentWakeups{crons: map[string]string{}}
+func newAgentWakeups(denied map[string]bool) agentWakeups {
+	return agentWakeups{crons: map[string]string{}, denied: denied}
 }
 
 // note records a completed tool call that set or deleted a wakeup at time at.
 func (w *agentWakeups) note(c *ToolCall, at time.Time) {
-	if c == nil || c.Status != "completed" {
+	if c == nil || c.Status != "completed" || w.denied[c.ToolName] {
 		return
 	}
 	var in struct {
@@ -76,8 +78,8 @@ var wakeupTools = map[string]bool{"ScheduleWakeup": true, "CronCreate": true, "C
 
 // scanAgentWakeups reads the wakeups the log records since its last reset,
 // replaying its tool calls oldest first, as a delete must follow its job.
-func scanAgentWakeups(log *Log) (agentWakeups, error) {
-	w := newAgentWakeups()
+func scanAgentWakeups(log *Log, denied map[string]bool) (agentWakeups, error) {
+	w := newAgentWakeups(denied)
 	var calls []Item
 	replay := func() {
 		for i := len(calls) - 1; i >= 0; i-- {
