@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -78,12 +79,12 @@ const maxSessionFiles = 128
 // copied from that file is a link to it; a copy cut short stays there as a
 // partial file, one per file copied from (parts, by copyKey), the next copy
 // of the same file goes on from. With copyLoose set, loose objects are
-// copied, not linked. With pins set, every pack file of dst that pinSource,
-// when set, reports for its name in the folder linked from is kept open in
+// copied, not linked. With pins set, every pack file of dst is kept open in
 // pins from before git can read it, so no other process can take a write
 // lease on it; a file another process holds a lease on is left out, and the
 // update fails naming it (leasedFile). A pack file pins have no room for
-// is copied instead.
+// is copied instead. With lent set, pins open nothing: a pack file whose
+// name in the folder linked from lent gives a held file for shares it.
 type objectCopies struct {
 	bytes     int64
 	reserve   func(size int64) (release func(), err error)
@@ -91,7 +92,33 @@ type objectCopies struct {
 	parts     map[string]string
 	copyLoose bool
 	pins      *filePins
-	pinSource func(name string) bool
+	lent      func(name string) *heldFile
+}
+
+// heldFile is a file pins keep open, shared by every pins that holds it. It
+// closes, and its count goes back, when the last of them lets go.
+type heldFile struct {
+	mu   sync.Mutex
+	f    *os.File
+	refs int
+	give func()
+}
+
+func (h *heldFile) share() {
+	h.mu.Lock()
+	h.refs++
+	h.mu.Unlock()
+}
+
+func (h *heldFile) let() {
+	h.mu.Lock()
+	h.refs--
+	last := h.refs == 0
+	h.mu.Unlock()
+	if last {
+		_ = h.f.Close()
+		h.give()
+	}
 }
 
 // filePins are files kept open by path, counted in session, which the pins
@@ -99,7 +126,7 @@ type objectCopies struct {
 // and in total, which all of the server's pins share and maxHeldFiles
 // bounds. copied names the files put in as copies, which need no pin.
 type filePins struct {
-	files   map[string]*os.File
+	files   map[string]*heldFile
 	copied  map[string]bool
 	session *atomic.Int64
 	total   *atomic.Int64
@@ -107,7 +134,7 @@ type filePins struct {
 
 func (e *Engine) newFilePins(run domain.RunID) *filePins {
 	parent, _ := domain.ParentRun(run)
-	return &filePins{files: make(map[string]*os.File), copied: make(map[string]bool), session: &e.storeLocksOf(parent).heldFiles, total: &e.heldFiles}
+	return &filePins{files: make(map[string]*heldFile), copied: make(map[string]bool), session: &e.storeLocksOf(parent).heldFiles, total: &e.heldFiles}
 }
 
 // release closes every file p holds and forgets its copies.
@@ -119,10 +146,9 @@ func (p *filePins) release() {
 }
 
 func (p *filePins) close(path string) {
-	if f := p.files[path]; f != nil {
-		_ = f.Close()
+	if h := p.files[path]; h != nil {
 		delete(p.files, path)
-		p.give()
+		h.let()
 	}
 }
 
@@ -154,19 +180,19 @@ func (p *filePins) open(dst string) error {
 		}
 		return err
 	}
-	p.files[dst] = f
+	p.files[dst] = &heldFile{f: f, refs: 1, give: p.give}
 	return nil
 }
 
-// pinned reports whether dst, linked from name, is to be held open.
-func (c *objectCopies) pinned(name, dst string) bool {
-	return c.pins != nil && strings.HasPrefix(filepath.Base(dst), "pack-") && (c.pinSource == nil || c.pinSource(name))
+// pinned reports whether dst is to be held open.
+func (c *objectCopies) pinned(dst string) bool {
+	return c.pins != nil && c.lent == nil && strings.HasPrefix(filepath.Base(dst), "pack-")
 }
 
-// keep holds open dst, linked from name by an earlier update, unless it is
-// held or a copy already; without room it puts a copy of dst in its place.
-func (c *objectCopies) keep(ctx context.Context, name, dst string) error {
-	if !c.pinned(name, dst) || c.pins.files[dst] != nil || c.pins.copied[dst] {
+// keep holds open dst, linked by an earlier update, unless it is held or a
+// copy already; without room it puts a copy of dst in its place.
+func (c *objectCopies) keep(ctx context.Context, dst string) error {
+	if !c.pinned(dst) || c.pins.files[dst] != nil || c.pins.copied[dst] {
 		return nil
 	}
 	if c.pins.take() {
@@ -712,7 +738,7 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		return false, err
 	}
 	if _, err = os.Lstat(dst); err == nil {
-		return false, copies.keep(ctx, name, dst)
+		return false, copies.keep(ctx, dst)
 	}
 	in, err := rootfs.Open(src, name)
 	if errors.Is(err, syscall.EAGAIN) {
@@ -725,7 +751,7 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		return false, err
 	}
 	defer func() { _ = in.Close() }()
-	pin := copies.pinned(name, dst)
+	pin := copies.pinned(dst)
 	copied := pin && !copies.pins.take()
 	if copied {
 		pin, link = false, false
@@ -743,6 +769,12 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		if err = copies.pins.open(dst); err != nil {
 			_ = removeFile(dst)
 			return false, err
+		}
+	}
+	if copies.lent != nil && copies.pins.files[dst] == nil {
+		if h := copies.lent(name); h != nil {
+			h.share()
+			copies.pins.files[dst] = h
 		}
 	}
 	if objectLinked != nil {

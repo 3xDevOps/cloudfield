@@ -2569,9 +2569,9 @@ finishes it. A file with as many names as its filesystem allows
 (`too many links`), an `objects/pack` of more than 65,536 files, and
 more than 64 packs fail the operation with that error; `git repack -ad` in
 the checkout joins packs. The server keeps at most 128 pack files open for
-one session's checkout and its extra repositories together, counting
-the scratch repositories a publish or capture checks the session's objects
-in, and at most 8,192 for all sessions. Each subsession counts as a session
+one session's checkout and its extra repositories together, and at most
+8,192 for all sessions; the scratch repositories a publish or capture checks
+the session's objects in share those files and open none of their own. Each subsession counts as a session
 of its own. Past either limit it copies the pack file instead, as above,
 so the operation needs the free disk a copy does and is never refused for
 what other sessions hold open. A pack or loose object that another process holds

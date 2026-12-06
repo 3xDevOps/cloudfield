@@ -290,9 +290,9 @@ func copiedPackUnderLease(t *testing.T, closed bool) {
 	}
 }
 
-// TestSessionFilesGoBackWhenItsReaderGoes counts an ownership check's
-// scratch against its session, has it copy once the session holds all it
-// may, and drops the reader.
+// TestSessionFilesGoBackWhenItsReaderGoes has an ownership check share its
+// reader's files, runs one with the session at its limit, and drops the
+// reader.
 func TestSessionFilesGoBackWhenItsReaderGoes(t *testing.T) {
 	e, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
@@ -311,8 +311,8 @@ func TestSessionFilesGoBackWhenItsReaderGoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held.Load() <= reader {
-		t.Errorf("the session counts %d held files with an ownership check open, its reader alone holds %d", held.Load(), reader)
+	if held.Load() != reader || int64(readerFiles(t, e, readerRun)) != reader {
+		t.Errorf("with an ownership check open the session counts %d held files and holds %d open, its reader alone %d", held.Load(), readerFiles(t, e, readerRun), reader)
 	}
 	release()
 	_ = os.RemoveAll(scratch)
@@ -333,5 +333,76 @@ func TestSessionFilesGoBackWhenItsReaderGoes(t *testing.T) {
 	}
 	if held.Load() != 0 || e.heldFiles.Load() != 0 {
 		t.Fatalf("after the drop the session counts %d held files and the server %d", held.Load(), e.heldFiles.Load())
+	}
+}
+
+// plantPacks gives checkout's one pack n names in all.
+func plantPacks(t *testing.T, checkout string, n int) {
+	t.Helper()
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	pack, _, dir := readerPack(t, checkout)
+	base := strings.TrimSuffix(filepath.Base(pack), ".pack")
+	files, err := filepath.Glob(filepath.Join(dir, base+".*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < n; i++ {
+		for _, file := range files {
+			if err = os.Link(file, filepath.Join(dir, fmt.Sprintf("pack-%040x", i)+filepath.Ext(file))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// ownershipCopies runs an ownership check's setup for run within bound and
+// returns how many files its scratch copied.
+func ownershipCopies(t *testing.T, e *Engine, run domain.RunID, checkout string, bound time.Duration) int {
+	t.Helper()
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	ctx, cancel := context.WithTimeout(t.Context(), bound)
+	defer cancel()
+	start := time.Now()
+	scratch, release, err := e.ownObjectsScratch(ctx, run, store, checkout, len(head))
+	if err != nil {
+		t.Fatalf("an ownership check after %s: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	defer func() { release(); _ = os.RemoveAll(scratch) }()
+	copies, err := os.ReadDir(filepath.Join(scratch, "copies"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return len(copies)
+}
+
+func TestOwnershipChecksOfASessionWithManyPacksCopyNothing(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	plantPacks(t, checkout, 30)
+	readerSnapshot(t, e, checkout)
+	for i := range 2 {
+		if n := ownershipCopies(t, e, readerRun, checkout, 20*time.Second); n != 0 {
+			t.Fatalf("ownership check %d copied %d files", i+1, n)
+		}
+	}
+}
+
+func TestOwnershipChecksWithTheServerFullCopyNothing(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	readerSnapshot(t, e, checkout)
+	if readerFiles(t, e, readerRun) == 0 {
+		t.Fatal("the reader holds no file open")
+	}
+	full := maxHeldFiles - e.heldFiles.Load()
+	e.heldFiles.Add(full)
+	defer e.heldFiles.Add(-full)
+	for i := range 2 {
+		if n := ownershipCopies(t, e, readerRun, checkout, 20*time.Second); n != 0 {
+			t.Fatalf("ownership check %d copied %d files", i+1, n)
+		}
 	}
 }

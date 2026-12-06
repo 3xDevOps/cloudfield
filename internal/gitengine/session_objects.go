@@ -420,9 +420,9 @@ func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store,
 // and, when there is a checkout, of run's checkout reader, brought up to
 // date first, within snapshotTimeout, which includes the wait for the
 // reader: its callers may hold repoMaintenanceMu. The scratch's pack files
-// that the reader holds open, the checkout's own, stay open until release,
-// or are copied when the session's pins have no room, so no write lease
-// delays a git reading them.
+// that the reader holds open, the checkout's own, stay open until release
+// on the reader's own descriptors, so no write lease delays a git reading
+// them; the rest are the server's own.
 func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, checkout, scratch string) (release func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
@@ -448,8 +448,11 @@ func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, ch
 		readerPins = locks.readerPins
 	}
 	for i, dir := range dirs {
-		copies.pinSource = func(name string) bool {
-			return i > 0 && readerPins != nil && readerPins.files[filepath.Join(dir, "pack", name)] != nil
+		copies.lent = func(name string) *heldFile {
+			if i == 0 || readerPins == nil {
+				return nil
+			}
+			return readerPins.files[filepath.Join(dir, "pack", name)]
 		}
 		objects, openErr := os.OpenRoot(dir)
 		if openErr == nil {
