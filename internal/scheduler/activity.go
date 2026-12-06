@@ -138,6 +138,15 @@ func (e *supervised) waits() bool {
 	return activity != ""
 }
 
+// showsIdle reports whether public, the run's public reason, is the summary
+// of its idle report. A report replacing a shown one is not marked shown, yet
+// the run already shows that summary when its reason is an earlier report's
+// equal summary. The caller must hold s.mu.
+func (e *supervised) showsIdle(public string) bool {
+	return (e.idleShown || e.activity.ShowsSummary() && e.cause == events.CauseReport) &&
+		public == publicRunStatusReason(e.idleReason)
+}
+
 // answered reports whether the run's outcome is an answered report. The
 // caller must hold s.mu.
 func (e *supervised) answered() bool {
@@ -203,7 +212,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	waiting, stale, _ := cutWaiting(strings.TrimSpace(reason))
 	summary := waiting != ""
 	if waiting == "" && entry != nil && entry.waits() {
-		shown := entry.idleShown && public == publicRunStatusReason(entry.idleReason)
+		shown := entry.showsIdle(public)
 		if shown || strings.HasPrefix(public, waitBrokenReasonPrefix) {
 			waiting, stale, _ = cutWaiting(entry.idleReason)
 			summary = shown
@@ -372,7 +381,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	case entry.stalled == domain.StallMessageBehindTurn:
 		// The turn is still in progress, whatever it reported on the way.
 		reason = entry.stalledOver
-	case entry.waits() && (entry.idleShown && (publicRunStatusReason(entry.idleReason) == reason || reason == turnEndedReason) ||
+	case entry.waits() && (entry.showsIdle(reason) || entry.idleShown && reason == turnEndedReason ||
 		strings.HasPrefix(reason, waitBrokenReasonPrefix)):
 		// A shown wait that another state outranks shows turnEndedReason.
 		reason = entry.idleReason

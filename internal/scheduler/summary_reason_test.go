@@ -53,6 +53,42 @@ func TestASummaryEqualToARunningReasonKeepsTheTurnRunning(t *testing.T) {
 	}
 }
 
+// TestAReportWithTheShownSummaryReplacesTheShownWait: on a harness that
+// reports no turn end, a waiting report that repeats the summary of the wait
+// a parked run shows replaces that wait.
+func TestAReportWithTheShownSummaryReplacesTheShownWait(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchOn(t, "fake")
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if err := e.sched.ReportWaiting(ctx, run.ID, "report-1", protocol.CoordWaitingForCI, "the build", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	quietFor(t, e)
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Activity != domain.ActivityWaitingCI || row.Reason != "the build" {
+		t.Fatalf("the turn ended: got %s %q, want waiting-ci %q", row.Activity, row.Reason, "the build")
+	}
+
+	if err = e.sched.ReportWaiting(ctx, run.ID, "report-2", "", "the build", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.WaitChanged(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row, err = e.db.GetRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row.Activity != domain.ActivityWaitingAgents || row.Reason != "the build" || e.sched.Wait(run.ID, row.Activity) == nil {
+		t.Fatalf("the second report: got %s %q wait %+v, want waiting-agents %q with its wait",
+			row.Activity, row.Reason, e.sched.Wait(run.ID, row.Activity), "the build")
+	}
+}
+
 // TestASummaryIsTheReasonOnlyInItsOwnState: a waiting or answered summary
 // shows as the run's reason only while the run shows that wait or answer.
 // When a request for a member outranks it, the reason is the server's, so a
