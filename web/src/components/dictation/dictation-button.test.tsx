@@ -314,6 +314,22 @@ describe('DictationButton with live text', () => {
     expect(greyed()).toBeNull()
   })
 
+  it('puts back the selection the words replaced when it is cancelled after something else wrote the box', async () => {
+    stream.mockImplementation(words)
+    const box = mount()
+    box.setSelectionRange(4, 11)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix hello world 1'))
+    act(() => useStore.getState().setAssistantDraft(`${box.value}\n\nRetry: the import`))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe('fix the bug\n\nRetry: the import')
+  })
+
   it('keeps what was typed while the microphone was starting', async () => {
     stream.mockImplementation(words)
     let allow = (_: { getTracks: () => typeof track[] }) => {}

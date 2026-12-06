@@ -101,17 +101,19 @@ export function DictationButton({ textarea, onInsert, hints }: {
     live.current = next
     setVeil(next)
   }
-  // Something else wrote the box while the words were live, such as an inserted template: its text stays, the live
-  // words come out where they still stand, and dictation carries on from there, or at the end when they are gone.
+  // Something else wrote the box while the words were live, such as an inserted template: its text stays, what the
+  // words replaced goes back where they still stand, and dictation carries on there, or at the end when they are gone.
   const rebase = () => {
     const shown = live.current
     if (!shown || shown.box.value === shown.body) return
     const now = shown.box.value
-    const words = shown.body.slice(shown.start, shown.end)
-    const at = now.startsWith(words, shown.start) ? shown.start : now.indexOf(words)
+    const { value, start, end } = selection.current
+    const span = shown.body.slice(start, shown.body.length - (value.length - end))
+    const replaced = value.slice(start, end)
+    const at = now.startsWith(span, start) ? start : now.indexOf(span)
     selection.current = at < 0
       ? { value: now, start: now.length, end: now.length }
-      : { value: now.slice(0, at) + now.slice(at + words.length), start: at, end: at }
+      : { value: now.slice(0, at) + replaced + now.slice(at + span.length), start: at, end: at + replaced.length }
   }
   const showLive = (box: HTMLTextAreaElement, words: string) => {
     rebase()

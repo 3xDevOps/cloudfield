@@ -163,8 +163,8 @@ once a second while you speak, with the same callers allowed as
   carries the previous `seq` plus 1. A repeat of the last `seq` gets the same
   answer and its audio is not added twice, so `cfd gui` may resend a call.
   A repeat that arrives after a `final` or `cancel` ended the dictation is
-  answered `has ended`; the dashboard then transcribes the whole recording
-  with `dictation.transcribe`.
+  answered `has ended`; after a `final` the dashboard then transcribes the
+  whole recording with `dictation.transcribe`.
 - `audio_base64` is raw PCM, 16-bit little-endian, mono, 16000 Hz, with no WAV
   header: the samples after those already sent, at most 44,000 bytes (1.375 s)
   per call. `hints` are read at `seq` 0 only.
