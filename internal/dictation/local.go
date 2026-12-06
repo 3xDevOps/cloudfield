@@ -65,6 +65,13 @@ func (b *local) Open(ctx context.Context, _ domain.MemberID, hints []string) (Li
 	if _, err := ReadManifest(b.dir); err != nil {
 		return nil, unavailable(err.Error())
 	}
+	// Warm replaces an engine it finds dead or reinstalled, so it waits
+	// until nothing decodes on the one there is.
+	release, err := b.hold(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, protocol.DictationTimeout)
 	defer cancel()
 	if err := b.engine.Warm(ctx); err != nil {

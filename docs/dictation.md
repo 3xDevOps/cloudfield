@@ -180,8 +180,10 @@ quietest 0.3 s from 2 s in, and cuts there when it is quieter than 0.15 of the
 median loudness, or anyway once the piece reaches 10 s. A closed piece is
 decoded once and joins `committed`; the open piece is decoded again on each
 call. A piece under 3 s is padded to 3 s with silence first: alone, a pause
-that short makes the engine write a word nobody said, such as "Okay.". A call that decodes waits for the same one-at-a-time slot as
-`dictation.transcribe`, without its queue limit.
+that short makes the engine write a word nobody said, such as "Okay.". The
+first call and each call that decodes wait for the same one-at-a-time slot as
+`dictation.transcribe`, without its queue limit, so the engine is checked and
+restarted only while nothing decodes on it.
 
 Limits: a dictation holds at most 120 s of audio; a member has one dictation
 at a time, and a new one replaces the old; at most 16 dictations exist at

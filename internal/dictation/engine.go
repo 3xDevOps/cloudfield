@@ -196,6 +196,8 @@ func (s *sidecar) running(ctx context.Context) (containerruntime.ID, error) {
 			return s.id, nil
 		case stateErr == nil && st.Running:
 			return s.id, s.awaitReady(ctx)
+		case ctx.Err() != nil:
+			return "", unavailable("dictation request ended: " + ctx.Err().Error())
 		}
 		s.stop(s.id)
 	}

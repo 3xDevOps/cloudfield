@@ -139,8 +139,14 @@ func (e *recordingEngine) Transcribe(_ context.Context, pcm []byte) (string, err
 
 func (e *recordingEngine) Warm(context.Context) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.warms++
+	e.active++
+	e.most = max(e.most, e.active)
+	e.mu.Unlock()
+	time.Sleep(time.Millisecond)
+	e.mu.Lock()
+	e.active--
+	e.mu.Unlock()
 	return nil
 }
 
@@ -200,17 +206,18 @@ func TestLiveCutsAtPauses(t *testing.T) {
 }
 
 // Live dictations and clips share the one decoding slot, so the engine
-// never decodes two at once.
+// never decodes two at once, and is never warmed while it decodes.
 func TestLiveDecodesOneAtATime(t *testing.T) {
 	engine := &recordingEngine{}
 	b := NewLocal(installedDir(t), engine)
 	var wg sync.WaitGroup
 	for _, member := range []domain.MemberID{"m1", "m2"} {
-		l, err := b.Open(t.Context(), member, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
 		wg.Go(func() {
+			l, err := b.Open(t.Context(), member, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
 			for range 5 {
 				l.Add(tone(1))
 				if _, _, terr := l.Text(t.Context()); terr != nil {
@@ -226,6 +233,6 @@ func TestLiveDecodesOneAtATime(t *testing.T) {
 	})
 	wg.Wait()
 	if engine.most != 1 {
-		t.Fatalf("the engine decoded %d clips at once; want 1", engine.most)
+		t.Fatalf("the engine did %d things at once; want 1", engine.most)
 	}
 }
