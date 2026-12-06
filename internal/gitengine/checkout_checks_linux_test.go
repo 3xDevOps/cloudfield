@@ -508,6 +508,73 @@ func TestARefreshUnderTheEngineLocksChecksNothingItself(t *testing.T) {
 	}
 }
 
+// TestADiffWatchShowsNoDiffOlderThanTheLastCheck has a watched session
+// repack again and again. While a check waits for its turn, the newest
+// run.diff says the diff is not current; once it ends, the newest is a diff
+// holding that round's file.
+func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e.cfg.Bus = bus
+	e.cfg.QuietPeriod, e.cfg.MinInterval = 50*time.Millisecond, 100*time.Millisecond
+	sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunDiff}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	if err = e.StartDiffWatch(t.Context(), readerWS, readerRun); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.StopDiffWatch(readerRun) })
+	holds := func(p events.RunDiffPayload, path string) bool {
+		return slices.ContainsFunc(p.Files, func(f events.FileDiffStat) bool { return f.Path == path })
+	}
+	// until reads run.diff events until done says the newest is the one
+	// wanted, failing on any that check refuses.
+	until := func(what string, check, done func(events.RunDiffPayload) bool) {
+		t.Helper()
+		timeout := time.After(30 * time.Second)
+		for {
+			select {
+			case ev := <-sub.Events():
+				p := ev.Payload.(events.RunDiffPayload)
+				if !check(p) {
+					t.Fatalf("%s: run.diff %+v", what, p)
+				}
+				if done(p) {
+					return
+				}
+			case <-timeout:
+				t.Fatalf("%s: no such run.diff in 30s", what)
+			}
+		}
+	}
+	any := func(events.RunDiffPayload) bool { return true }
+	putFile(t, filepath.Join(checkout, "first.txt"), "first\n")
+	until("first change", any, func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "first.txt") })
+	for round := range 3 {
+		name := fmt.Sprintf("big-%d.bin", round)
+		release := holdCheckTurns(t, e)
+		randomFile(t, filepath.Join(checkout, name), 1<<10)
+		runCheckoutGit(t, checkout, "add", name)
+		runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-q", "-m", name)...)
+		runCheckoutGit(t, checkout, "repack", "-adq")
+		until(name+" while its pack waits",
+			func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || !holds(p, name) },
+			func(p events.RunDiffPayload) bool {
+				return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, errObjectsChecking.Error())
+			})
+		release()
+		until(name+" once its pack passed",
+			func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || holds(p, name) },
+			func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, name) })
+	}
+}
+
 // TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every
 // turn is taken, then frees one turn at a time.
 func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
