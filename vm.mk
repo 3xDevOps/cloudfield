@@ -20,12 +20,14 @@ KVM_PKGS = $(filter-out $(KVM_SKIP),$(shell \
 # KVM_SHARD runs one part of `test-kvm`; CI runs each on a runner of its own
 # (kvm.yml). The first five take tests of KVM_VM_PKG by name, as alternatives
 # after ^TestKVM. vm-rest runs every other test of that package, which is
-# where a test with a new name lands, and packages runs every other package.
+# where a test with a new name lands, scheduler runs KVM_SCHEDULER_PKG, and
+# packages runs every other package.
 # scripts/kvm-shards-test.sh fails unless each test is in exactly one. The
 # table under "VM tests" in docs/testing.md spells the lists out: change
 # both together.
-KVM_SHARDS := sleepwake checkout memory mid state vm-rest packages
+KVM_SHARDS := sleepwake checkout memory mid state vm-rest scheduler packages
 KVM_VM_PKG := ./internal/runtime/vm
+KVM_SCHEDULER_PKG := ./internal/scheduler
 KVM_TESTS_sleepwake := SleepWakeChain
 KVM_TESTS_checkout  := BootForCaptureCommitsAStoppedVMsWork|CheckoutLivesOnTheVMDisk|GitServiceBesideAFullSession|PreparedCheckoutDiskOutlivesItsLastCheckout|DockerAnswersRightAfterLaunch
 KVM_TESTS_memory    := ColdMemoryReturnsToTheHost|BuildCacheReturnsToTheHost|SaveWritesOnlyWhatTheSessionUses
@@ -36,7 +38,9 @@ ifeq ($(filter $(KVM_SHARD),$(KVM_SHARDS)),)
 $(error KVM_SHARD is $(KVM_SHARD); it is one of: $(KVM_SHARDS))
 endif
 ifeq ($(KVM_SHARD),packages)
-KVM_SKIP += $(KVM_VM_PKG)
+KVM_SKIP += $(KVM_VM_PKG) $(KVM_SCHEDULER_PKG)
+else ifeq ($(KVM_SHARD),scheduler)
+KVM_PKGS := $(KVM_SCHEDULER_PKG)
 else
 KVM_PKGS := $(KVM_VM_PKG)
 ifeq ($(KVM_SHARD),vm-rest)
