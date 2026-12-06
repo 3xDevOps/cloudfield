@@ -3,6 +3,7 @@
 package edgetest
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -47,6 +48,8 @@ func (q *qualify) startRelay(tls qualifyTLS, img edgeImage, key ed25519.PublicKe
 	if err != nil {
 		q.t.Fatal(err)
 	}
+	// An edge configured with the AETHER_EDGE_ names must survive the update.
+	compose = bytes.ReplaceAll(compose, []byte("CLOUDFIELD_EDGE_"), []byte("AETHER_EDGE_"))
 	q.write(filepath.Join(dir, "compose.yaml"), compose, 0o644)
 	// The edge reaches the relay on the test network, so it publishes no
 	// port. The updater execs into the edge's container by its fixed name,

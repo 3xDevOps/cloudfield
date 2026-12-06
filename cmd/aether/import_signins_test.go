@@ -25,7 +25,7 @@ func (s *importSignInsServer) replies() map[string]*fakeReply {
 		{Agent: "claude", Login: "work", Kind: "subscription", Account: "team, ada@example.com, Work Org", Moves: true, Outcome: protocol.SignInAdd},
 		{Agent: "codex", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin"},
 		{Agent: "github", Login: "octo-test", Kind: "gh token", Outcome: protocol.SignInSkip, Reason: "sign in again here: run cloudfield github connect"},
-		{Agent: "linear", Login: "default", Kind: "API key", Outcome: protocol.SignInSkip, Reason: "Linear keys are not imported yet; connect it in Settings, Connections, Linear"},
+		{Agent: "linear", Login: "default", Kind: "API key", Outcome: protocol.SignInAdd},
 	}
 	return map[string]*fakeReply{protocol.MethodMemberSignInsImport: {byParams: func(raw json.RawMessage) any {
 		var p protocol.MemberSignInsImportParams
@@ -59,22 +59,22 @@ func TestImportLoginsPreviewsThenAdds(t *testing.T) {
 		"claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login \"work\", not shared; MOVES\n" +
 		"codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin\n" +
 		"github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect\n" +
-		"linear   default    API key  would skip: Linear keys are not imported yet; connect it in Settings, Connections, Linear\n" +
+		"linear   default    API key  would save as your Linear key\n" +
 		"sign in again here: codex, github\n" +
 		"Import only a file you made: a sign-in from someone else runs your sessions on their account.\n" +
-		"Import 2 sign-ins? [y/N]: "
+		"Import 3 sign-ins? [y/N]: "
 	wantDone := "claude   imported   subscription; the file says max, ada@example.com  added as login \"imported\", not shared; MOVES\n" +
 		"claude   work       subscription; the file says team, ada@example.com, Work Org  failed: the name \"work\" was taken meanwhile; nothing was added\n" +
 		"codex    default    API key  skipped: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin\n" +
 		"github   octo-test  gh token  skipped: sign in again here: run cloudfield github connect\n" +
-		"linear   default    API key  skipped: Linear keys are not imported yet; connect it in Settings, Connections, Linear\n" +
+		"linear   default    API key  saved as your Linear key\n" +
 		"added as logins: imported (claude)\n" +
 		"moved here: claude imported. The vendor replaces these at each refresh, so each works on one server at a time: stop using them on the old server.\n" +
 		"sign in again here: codex, github\n"
 	if out.String() != wantPreview+wantDone {
 		t.Fatalf("output =\n%s\nwant\n%s", out.String(), wantPreview+wantDone)
 	}
-	if err == nil || err.Error() != "1 sign-in of 5 failed; 1 added, 3 skipped" {
+	if err == nil || err.Error() != "1 sign-in of 5 failed; 2 added, 2 skipped" {
 		t.Fatalf("err = %v, want the failed sign-in counted", err)
 	}
 	if len(srv.sent) != 2 || !srv.sent[0].DryRun || srv.sent[1].DryRun || srv.sent[1].Plan != "plan-test" || srv.sent[1].Passphrase != pass || string(srv.sent[1].Content) != "sealed-test" {
@@ -98,11 +98,11 @@ func TestImportLoginsPreviewsThenAdds(t *testing.T) {
 	}
 }
 
-// --logins only adds logins, so --overwrite is refused before the file is
-// read.
+// --logins adds logins and a Linear key and replaces nothing, so --overwrite
+// is refused before the file is read.
 func TestImportLoginsRefusesOverwrite(t *testing.T) {
 	err := runImport([]string{filepath.Join(t.TempDir(), "absent.age"), "--logins", "--overwrite"})
-	if err == nil || !strings.Contains(err.Error(), "--overwrite do not apply") {
-		t.Fatalf("import --logins --overwrite = %v; want --overwrite refused", err)
+	if err == nil || !strings.Contains(err.Error(), "adds logins and a Linear key, nothing else") || !strings.Contains(err.Error(), "--overwrite do not apply") {
+		t.Fatalf("import --logins --overwrite = %v; want --overwrite refused, naming the Linear key", err)
 	}
 }

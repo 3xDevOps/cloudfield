@@ -194,3 +194,24 @@ func TestRateLimitKey(t *testing.T) {
 		t.Fatal("RateLimitKey(zero) is valid")
 	}
 }
+
+// Released clients and agents match these texts byte for byte: the CLI
+// reads RefusalClaimed, RefusalNotAttached and RefusalNotConnected
+// (cmd/aether/link.go, internal/cli/edgepath.go, internal/cli/edge.go),
+// and nightly agents read the close reasons (internal/edge/agent/session.go).
+// None names a program; none changes with a rename.
+func TestTextsReleasedPeersMatchStay(t *testing.T) {
+	for got, want := range map[string]string{
+		string(RefusalClaimed):      "server is already claimed",
+		string(RefusalNotAttached):  "server did not attach",
+		string(RefusalNotConnected): "server is not connected to the edge",
+		CloseUnenrolled:             "server is no longer enrolled at this edge",
+		CloseReplaced:               "replaced by a newer connection of this server",
+		CloseForgetFailed:           "relay: forget server ",
+		CloseLeaveRefused:           "leave refused: ",
+	} {
+		if got != want {
+			t.Errorf("text %q, want %q: a released peer matches it", got, want)
+		}
+	}
+}

@@ -155,7 +155,7 @@ func (r *Relay) probeRegional(ctx context.Context, origin string) (uint64, error
 	skew := time.Until(info.Time)
 	switch err := info.Check(origin, r.pub); {
 	case errors.Is(err, edgeproto.ErrOtherEdgeKey):
-		return 0, fmt.Errorf("%w; set the relay's AETHER_EDGE_PUBLIC_KEY to the key field of %s", err, r.origin+edgeproto.PathEdgeInfo)
+		return 0, fmt.Errorf("%w; set the relay's CLOUDFIELD_EDGE_PUBLIC_KEY to the key field of %s", err, r.origin+edgeproto.PathEdgeInfo)
 	case err != nil:
 		return 0, err
 	case skew > edgeproto.ClockSkew || skew < -edgeproto.ClockSkew:

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -248,8 +249,8 @@ func TestRunCoAuthorsFileTracksSteerers(t *testing.T) {
 	if got := coord.trailers(run.ID); len(got) != 0 {
 		t.Fatalf("co-authors at launch = %v, want empty", got)
 	}
-	if !strings.Contains(container.spec.Command[len(container.spec.Command)-1], coAuthorsPath) {
-		t.Errorf("task prompt %q does not name %s", container.spec.Command, coAuthorsPath)
+	if !strings.Contains(container.spec.Command[len(container.spec.Command)-1], "/run/cloudfield/co-authors") {
+		t.Errorf("task prompt %q does not name /run/cloudfield/co-authors", container.spec.Command)
 	}
 
 	e.sched.RecordSteer(t.Context(), run.ID, bob.ID)
@@ -534,7 +535,7 @@ func TestRunInstructionsCarryTheReportRuleOnlyWithLifecycleReporting(t *testing.
 	for _, enabled := range []bool{false, true} {
 		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), enabled)
 		got := e.sched.runInstructions(coordhooks.Guide{RunID: "run-1", Role: coordhooks.RoleInteractive})
-		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction) || strings.Contains(got, "--outcome") != enabled {
+		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction(coordtransport.MountDir)) || strings.Contains(got, "--outcome") != enabled {
 			t.Fatalf("enabled=%v instructions %q", enabled, got)
 		}
 	}

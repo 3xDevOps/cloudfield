@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
@@ -313,6 +314,75 @@ func TestCommitAcrossARepack(t *testing.T) {
 		t.Fatalf("new.txt in the commit = %q", got)
 	}
 	runCheckoutGit(t, checkout, "fsck", "--strict", "--no-dangling")
+}
+
+// TestACommitChecksObjectsPackedWhileAFolderIsListed repacks the checkout
+// after the session-end commit's check opens a loose-object folder and
+// before it lists it, so git removes that folder: the session's own objects,
+// now packed, are still found and the commit carries them, and an object the
+// session does not hold is still refused.
+func TestACommitChecksObjectsPackedWhileAFolderIsListed(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		t.Run(map[bool]string{true: "held", false: "not held"}[held], func(t *testing.T) {
+			e, checkout := writeCheckout(t, "ws-folder", "run-folder")
+			repo, err := e.repoPath("ws-folder")
+			if err != nil {
+				t.Fatal(err)
+			}
+			putFile(t, filepath.Join(checkout, "own.txt"), "made-up own content "+rand.Text()+"\n")
+			runCheckoutGit(t, checkout, "add", "own.txt")
+			runCheckoutGit(t, checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "own")
+			own := runCheckoutGit(t, checkout, "rev-parse", "HEAD:own.txt")
+			putFile(t, filepath.Join(checkout, "new.txt"), "made-up new content\n")
+			var id string
+			if !held {
+				hash := exec.Command("git", "--git-dir", repo, "hash-object", "-w", "--stdin")
+				hash.Stdin = strings.NewReader("made-up held only by the workspace repository " + rand.Text() + "\n")
+				out, hashErr := hash.Output()
+				if hashErr != nil {
+					t.Fatalf("git hash-object: %v", hashErr)
+				}
+				id = strings.TrimSpace(string(out))
+				putUnder(t, checkout, id, false)
+				runCheckoutGit(t, checkout, "update-index", "--add", "--info-only", "--cacheinfo", "100644,"+id+",held.txt")
+				runCheckoutGit(t, checkout, "update-index", "--skip-worktree", "held.txt")
+			}
+			gone := ""
+			looseFolderOpened = func(dst string) {
+				if gone != "" || !strings.Contains(dst, ".held-") {
+					return
+				}
+				runCheckoutGit(t, checkout, "repack", "-adq")
+				if _, statErr := os.Stat(filepath.Join(checkout, ".git", "objects", filepath.Base(dst))); errors.Is(statErr, fs.ErrNotExist) {
+					gone = filepath.Base(dst)
+				}
+			}
+			t.Cleanup(func() { looseFolderOpened = nil })
+			commit, err := e.CommitAll(t.Context(), "run-folder", "server commit", domain.GitIdentity{}, nil)
+			if gone == "" {
+				t.Fatal("no loose-object folder the check opened went before it was listed")
+			}
+			if !held {
+				if err == nil || !strings.Contains(err.Error(), "which it does not hold under that id") {
+					t.Fatalf("CommitAll = %v, want a refusal naming %s", err, id)
+				}
+				if reached := runCheckoutGit(t, repo, "rev-list", "--objects", "--all"); strings.Contains(reached, id) {
+					t.Fatalf("a ref of the workspace repository reaches %s", id)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CommitAll: %v", err)
+			}
+			if got := runCheckoutGit(t, checkout, "rev-parse", commit+":own.txt"); got != own {
+				t.Fatalf("own.txt in the commit is %s, want %s", got, own)
+			}
+			if got := runCheckoutGit(t, checkout, "show", commit+":new.txt"); got != "made-up new content" {
+				t.Fatalf("new.txt in the commit = %q", got)
+			}
+			runCheckoutGit(t, checkout, "fsck", "--strict", "--no-dangling")
+		})
+	}
 }
 
 func TestLinkingObjectsStopsWhenCancelled(t *testing.T) {

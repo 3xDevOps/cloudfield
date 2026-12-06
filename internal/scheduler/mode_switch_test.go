@@ -264,7 +264,7 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "unset "+coordtransport.EnhancedEnv+" CLOUDFIELD_ENHANCED\n") ||
 		!strings.Contains(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") ||
 		!strings.Contains(bodies[0], "export CLOUDFIELD_IDLE_WAKE='1'\n") ||
-		!strings.Contains(bodies[0], "exec 'omp' '--auto-approve' '--resume="+session+"' '-e' '/run/aether/status.ts'") {
+		!strings.Contains(bodies[0], "exec 'omp' '--auto-approve' '--resume="+session+"' '-e' '/run/cloudfield/status.ts'") {
 		t.Fatalf("supervisor ran %q", bodies)
 	}
 	if got := e.coord.fileBody(run.ID, "status.ts"); got == "" {

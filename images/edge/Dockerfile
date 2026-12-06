@@ -39,8 +39,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # shell or package manager.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
 LABEL org.opencontainers.image.title="aether-edge" \
-      org.opencontainers.image.description="Aether edge: GitHub sign-in and relay for Aether servers" \
-      org.opencontainers.image.source="https://github.com/3xDevOps/Aether" \
+      org.opencontainers.image.description="Cloudfield edge: GitHub sign-in and relay for Cloudfield servers" \
+      org.opencontainers.image.source="https://github.com/3xDevOps/cloudfield" \
       org.opencontainers.image.licenses="GPL-3.0"
 # aether-edge stays beside cloudfield-edge: installed updaters run it with
 # docker exec. A directory copy keeps the link.

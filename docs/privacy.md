@@ -542,7 +542,13 @@ that could not be built (`knowledge_resolves`). A pack is a record and is
 never given again. Deleting a session deletes its packs and the packs of
 other sessions that name it; removing or purging a note or rule version
 deletes every pack holding it, keeping the list of what the pack named.
-The rest goes with the session or its workspace.
+The rest goes with the session or its workspace. A member who may view
+the session reads what its newest pack named, each item and session only
+if they may read it, in its
+[Context section](knowledge.md#the-context-section). Workspace admins
+read the pack's text, and the session's owner reads it only if the
+session was never handed off; either only when they may read everything
+it named.
 
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
@@ -1105,10 +1111,10 @@ claude   imported   subscription; the file says max, ada@example.com  would add 
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
 codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin
 github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
-linear   default    API key  would skip: Linear keys are not imported yet; connect it in Settings, Connections, Linear
+linear   default    API key  would save as your Linear key
 sign in again here: codex, github
 Import only a file you made: a sign-in from someone else runs your sessions on their account.
-Import 2 sign-ins? [y/N]: 
+Import 3 sign-ins? [y/N]: 
 ```
 
 `--dry-run` stops after the preview and `--yes` skips the question;
@@ -1150,9 +1156,16 @@ What happens to each sign-in:
   `codex login --with-api-key` in `cfd terminal`
   ([harnesses.md](harnesses.md#codex)), and GitHub with
   `cfd github connect`.
-- **Linear**: the file carries your Linear key, but an import does not
-  write it yet (`Linear keys are not imported yet; connect it in Settings,
-  Connections, Linear`).
+- **Linear**: the file's key is saved as your Linear key
+  ([linear.md](linear.md#save-your-api-key)) when you have none here,
+  without asking Linear first; **Settings**, **Connections**, **Linear**
+  shows whether Linear accepts it. A key you have here is kept and the
+  file's skipped (`you have a Linear key saved here, which is kept; to use
+  the file's instead, disconnect Linear in Settings, Connections, Linear
+  and import again`). A key you save between the preview and the start of
+  the import changes the plan, so the import is refused with `-32003` and
+  adds nothing; preview again. A key saved after the import's plan check
+  is kept, and the file's row is then skipped while the logins are added.
 
 An added login is never your default login, the one in your home. To have
 it tried first, put it first in your order, naming every login once, as in

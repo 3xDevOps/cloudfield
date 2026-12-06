@@ -61,13 +61,13 @@ func TestProtectedRunGuideHasNoAskOwnerRule(t *testing.T) {
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "")); !strings.Contains(card, coordhooks.AskOwnerRule) {
+	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "", "")); !strings.Contains(card, coordhooks.AskOwnerRule) {
 		t.Fatalf("unprotected guide %q, want the ask-the-owner rule; the test shows nothing", card)
 	}
 	if err := e.db.SetRunProtected(ctx, run.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "")); strings.Contains(card, coordhooks.AskOwnerRule) || strings.Contains(card, "ask --owner") {
+	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "", "")); strings.Contains(card, coordhooks.AskOwnerRule) || strings.Contains(card, "ask --owner") {
 		t.Fatalf("protected guide %q names ask --owner, which coord refuses", card)
 	}
 }

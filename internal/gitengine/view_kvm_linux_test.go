@@ -211,55 +211,68 @@ func TestKVMGitViewCommitsOnlyTheCheckout(t *testing.T) {
 
 // TestKVMGitViewRefusesACommitWhoseIndexNamesAnObjectTheCheckoutLacks
 // commits a checkout whose index names, at a path git does not read from
-// the work tree, a blob only the workspace repository holds: the commit is
-// refused, and neither the checkout, its history nor the workspace
-// repository's branches reach that blob.
+// the work tree, a blob only the workspace repository holds, which the
+// checkout lacks or holds other content under: the commit is refused, and
+// neither the checkout, its history nor the workspace repository's branches
+// reach that blob.
 func TestKVMGitViewRefusesACommitWhoseIndexNamesAnObjectTheCheckoutLacks(t *testing.T) {
-	e, checkout, _, marker := viewCheckout(t, true)
-	ctx := t.Context()
-	repo, err := e.existingRepoPath("ws-view")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hash := exec.Command("git", "--git-dir", repo, "hash-object", "-w", "--stdin")
-	hash.Stdin = bytes.NewReader(marker)
-	out, err := hash.Output()
-	if err != nil {
-		t.Fatalf("git hash-object: %v", err)
-	}
-	id := strings.TrimSpace(string(out))
-	gitOutput(t, checkout, "update-index", "--add", "--info-only", "--cacheinfo", "100644,"+id+",held.txt")
-	gitOutput(t, checkout, "update-index", "--skip-worktree", "held.txt")
-	head := gitOutput(t, checkout, "rev-parse", "HEAD")
-	commit, err := e.CommitAll(ctx, "run-view", "work", domain.GitIdentity{}, nil)
-	if err == nil {
-		t.Fatalf("committed %s, whose index names an object the checkout lacks", commit)
-	}
-	t.Logf("commit: %v", err)
-	if got := gitOutput(t, checkout, "rev-parse", "HEAD"); got != head {
-		t.Fatalf("HEAD moved from %s to %s", head, got)
-	}
-	if _, err = e.PublishRunBranch(ctx, "run-view"); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	if reached := gitOutput(t, repo, "rev-list", "--objects", "--all"); strings.Contains(reached, id) {
-		t.Fatalf("a branch of the workspace repository reaches %s", id)
-	}
-	store, err := e.snapshotStorePath("run-view")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{store, filepath.Join(checkout, ".git")} {
-		if _, statErr := os.Stat(filepath.Join(dir, "objects")); errors.Is(statErr, fs.ErrNotExist) {
-			continue
-		}
-		objects, readErr := exec.Command("git", "--git-dir", dir, "cat-file", "--batch-all-objects", "--batch").Output()
-		if readErr != nil {
-			t.Fatalf("read the objects of %s: %v", dir, readErr)
-		}
-		if bytes.Contains(objects, marker) {
-			t.Fatalf("the commit put the workspace repository's object into %s", dir)
-		}
+	for _, c := range []struct {
+		name string
+		put  func(t *testing.T, checkout, id string)
+	}{
+		{"absent", func(*testing.T, string, string) {}},
+		{"loose", func(t *testing.T, checkout, id string) { putUnder(t, checkout, id, false) }},
+		{"packed", func(t *testing.T, checkout, id string) { putUnder(t, checkout, id, true) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, checkout, _, marker := viewCheckout(t, true)
+			ctx := t.Context()
+			repo, err := e.existingRepoPath("ws-view")
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash := exec.Command("git", "--git-dir", repo, "hash-object", "-w", "--stdin")
+			hash.Stdin = bytes.NewReader(marker)
+			out, err := hash.Output()
+			if err != nil {
+				t.Fatalf("git hash-object: %v", err)
+			}
+			id := strings.TrimSpace(string(out))
+			c.put(t, checkout, id)
+			gitOutput(t, checkout, "update-index", "--add", "--info-only", "--cacheinfo", "100644,"+id+",held.txt")
+			gitOutput(t, checkout, "update-index", "--skip-worktree", "held.txt")
+			head := gitOutput(t, checkout, "rev-parse", "HEAD")
+			commit, err := e.CommitAll(ctx, "run-view", "work", domain.GitIdentity{}, nil)
+			if err == nil {
+				t.Fatalf("committed %s, whose index names an object the checkout lacks", commit)
+			}
+			t.Logf("commit: %v", err)
+			if got := gitOutput(t, checkout, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("HEAD moved from %s to %s", head, got)
+			}
+			if _, err = e.PublishRunBranch(ctx, "run-view"); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			if reached := gitOutput(t, repo, "rev-list", "--objects", "--all"); strings.Contains(reached, id) {
+				t.Fatalf("a branch of the workspace repository reaches %s", id)
+			}
+			store, err := e.snapshotStorePath("run-view")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, dir := range []string{store, filepath.Join(checkout, ".git")} {
+				if _, statErr := os.Stat(filepath.Join(dir, "objects")); errors.Is(statErr, fs.ErrNotExist) {
+					continue
+				}
+				objects, readErr := exec.Command("git", "--git-dir", dir, "cat-file", "--batch-all-objects", "--batch").Output()
+				if readErr != nil {
+					t.Fatalf("read the objects of %s: %v", dir, readErr)
+				}
+				if bytes.Contains(objects, marker) {
+					t.Fatalf("the commit put the workspace repository's object into %s", dir)
+				}
+			}
+		})
 	}
 }
 

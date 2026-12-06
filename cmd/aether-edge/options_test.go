@@ -111,12 +111,14 @@ func TestClientSecrets(t *testing.T) {
 	if err != nil || o.github.ClientSecret != "fake-secret-from-env" {
 		t.Fatalf("secret from the environment: %+v %v", o.github, err)
 	}
-	if _, err := parseOptions(base, envOf(nil)); err == nil {
-		t.Error("client id without a secret accepted")
+	if _, err := parseOptions(base, envOf(nil)); err == nil || !strings.Contains(err.Error(), "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE") {
+		t.Errorf("client id without a secret: %v", err)
 	}
-	if _, err := parseOptions(append(base, "--github-client-secret-file", file),
-		envOf(map[string]string{"AETHER_EDGE_GITHUB_CLIENT_SECRET": "fake"})); err == nil {
-		t.Error("secret from both the environment and a file accepted")
+	for _, name := range []string{"AETHER_EDGE_GITHUB_CLIENT_SECRET", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"} {
+		if _, err := parseOptions(append(base, "--github-client-secret-file", file),
+			envOf(map[string]string{name: "fake"})); err == nil || !strings.Contains(err.Error(), "both "+name+" and") {
+			t.Errorf("secret from both %s and a file: %v", name, err)
+		}
 	}
 	// A secret is never a flag: its value would show in the process list.
 	if _, err := parseOptions(append(base, "--github-client-secret", "fake"), envOf(nil)); err == nil {
@@ -254,7 +256,7 @@ func TestEnvExampleListsEveryVariable(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range variable.FindAllSubmatch(src, -1) {
-			if !regexp.MustCompile(`(?m)^#?` + string(m[1]) + `=`).Match(example) {
+			if !regexp.MustCompile(`(?m)^#?` + envname.New(string(m[1])) + `=`).Match(example) {
 				t.Errorf("%s reads %s, which packaging/edge/aether-edge.env.example does not list", name, m[1])
 			}
 		}
@@ -389,7 +391,7 @@ func TestRetiringPairs(t *testing.T) {
 		t.Errorf("plain HTTP origin on port 443: %+v, %v", o.retiring, err)
 	}
 	_, err = parseOptions(append(slices.Clone(origins), "--retiring-pairs", "https://edge.example.test https://edge2.example.net"), envOf(nil))
-	if err == nil || err.Error() != "--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (AETHER_EDGE_ORIGIN_PAIRS)" {
+	if err == nil || err.Error() != "--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (CLOUDFIELD_EDGE_ORIGIN_PAIRS)" {
 		t.Errorf("one pair: %v", err)
 	}
 }
@@ -529,8 +531,7 @@ func TestRegionalRelaysOption(t *testing.T) {
 }
 
 // Every AETHER_EDGE_ variable is also read as CLOUDFIELD_EDGE_, which wins
-// when both are set and falls back when it is empty, as serve reads them
-// through envname.Getenv.
+// when both are set and falls back when it is empty.
 func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 	dir := t.TempDir()
 	secretFile := filepath.Join(dir, "secret")
@@ -603,7 +604,7 @@ func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 		err string
 	}
 	parse := func(env map[string]string) parsed {
-		o, err := parseOptions(nil, func(name string) string { return envname.Get(func(k string) string { return env[k] }, name) })
+		o, err := parseOptions(nil, envOf(env))
 		return parsed{o, fmt.Sprint(err)}
 	}
 	for i, c := range configs {
@@ -779,7 +780,7 @@ func TestOlderImageServes(t *testing.T) {
 		env := maps.Clone(newer)
 		maps.Copy(env, tt.env)
 		raw := func(k string) string { return env[k] }
-		o, err := parseOptions(tt.args, func(name string) string { return envname.Get(raw, name) })
+		o, err := parseOptions(tt.args, raw)
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}

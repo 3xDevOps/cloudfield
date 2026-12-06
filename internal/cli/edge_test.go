@@ -273,13 +273,13 @@ func TestDialLinkedKeepsDirectRefusalBannerForFailure(t *testing.T) {
 			if !strings.Contains(out, addr) || !strings.Contains(out, "through "+edge.URL) {
 				t.Fatalf("stderr %q lacks the address or the edge", out)
 			}
-			if strings.Contains(out, "aether device approve") {
+			if strings.Contains(out, "device approve ABCD-EFGH") {
 				t.Fatalf("stderr %q repeats the refusal banner though the edge admitted the device", out)
 			}
 
 			down := w.edge(t, edgeproto.RefusalNotConnected)
 			_, err = Dial(Config{Addr: addr, EdgeURL: down.URL, ServerID: w.serverID()})
-			if err == nil || !strings.Contains(err.Error(), "aether device approve ABCD-EFGH") {
+			if err == nil || !strings.Contains(err.Error(), "device approve ABCD-EFGH") {
 				t.Fatalf("Dial with both paths refused = %v, want the server's banner", err)
 			}
 		})

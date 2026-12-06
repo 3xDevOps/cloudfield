@@ -72,3 +72,27 @@ test('a pin and a removal whose Activity event failed say so beside the action',
   expect(items).toEqual([])
   expect(errors).toEqual([])
 })
+
+test('an add whose Activity event failed says so in a warning toast', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  await page.route('**/api/v1/memory.add', async (route) => {
+    const response = await route.fetch()
+    const stored = await response.json()
+    await route.fulfill({ response, json: { ...stored, warnings: [`Activity may not show that ${stored.item.id} was added: bus down`] } })
+  })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto(`${alice.url}${alice.url.includes('?') ? '&' : '?'}page=memory`)
+
+  const title = 'The CI runner needs Docker.'
+  await page.getByRole('button', { name: 'Add note' }).click()
+  const form = page.getByRole('region', { name: 'Add a note' })
+  await form.getByLabel('Note', { exact: true }).fill(title)
+  await form.getByRole('button', { name: 'Add note' }).click()
+  await expect(form).toBeHidden()
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: /Activity may not show that note-\w+ was added: bus down/ })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Notes' }).getByRole('button', { name: title })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('add-warning.png'), animations: 'disabled' })
+  expect(errors).toEqual([])
+})

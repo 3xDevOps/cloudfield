@@ -186,6 +186,23 @@ func TestDashboardKnowledgeIsTheRulesTabOnASwitchedOnWorkspace(t *testing.T) {
 	}
 }
 
+// The Context section's knowledge.delivery names only a session, and the
+// server answers it with the switch, so the gateway passes it on as is.
+func TestDashboardServesKnowledgeDeliveryByRunAlone(t *testing.T) {
+	backend := &switchBackend{}
+	g, err := New(Config{Authorize: admitAll(backend)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+	if rec := post(g, "/api/v1/"+protocol.MethodKnowledgeDelivery, `{"run_id":"r1"}`); rec.Code != http.StatusOK {
+		t.Errorf("knowledge.delivery with only run_id = %d %s; want it served", rec.Code, rec.Body)
+	}
+	if !slices.Equal(backend.calls, []string{protocol.MethodKnowledgeDelivery}) {
+		t.Fatalf("calls = %+v, want only knowledge.delivery", backend.calls)
+	}
+}
+
 // An import request carrying a 4 MiB export file in base64 reaches the
 // server; a larger body does not.
 func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
