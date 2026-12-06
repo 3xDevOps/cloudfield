@@ -167,6 +167,9 @@ var ErrDenied = errors.New("watch: access denied")
 
 // Create starts watching a target for member.
 func (s *Service) Create(ctx context.Context, memberID domain.MemberID, p protocol.WatchCreateParams) (protocol.WatchResult, error) {
+	if strings.HasPrefix(p.IdempotencyKey, followKeyPrefix) {
+		return protocol.WatchResult{}, invalid("idempotency_key %q: keys starting %q are the server's own", p.IdempotencyKey, followKeyPrefix)
+	}
 	return s.create(ctx, memberID, p, false)
 }
 
@@ -574,6 +577,18 @@ func (s *Service) Get(ctx context.Context, member domain.MemberID, id string) (p
 
 // Update pauses, resumes or changes one of member's watches.
 func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams) (protocol.WatchResult, error) {
+	return s.update(ctx, member, p, false)
+}
+
+// AssistantUpdate is Update made by member's assistant. One that sets
+// relay_to, or makes a watch that relays active again, makes the watch an
+// assistant watch, adopted if the member made it, so its relays get the
+// assistant's checks.
+func (s *Service) AssistantUpdate(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams) (protocol.WatchResult, error) {
+	return s.update(ctx, member, p, true)
+}
+
+func (s *Service) update(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams, assistant bool) (protocol.WatchResult, error) {
 	for range 4 {
 		w, err := s.owned(ctx, member, p.WatchID)
 		if err != nil {
@@ -586,6 +601,7 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 			return protocol.WatchResult{}, s.heldRefusal(ctx, w, "take an end date")
 		}
 		now := s.now()
+		was := w.State
 		if len(p.Conditions) > 0 {
 			if w.Conditions, err = s.normalize(w.TargetKind, p.Conditions); err != nil {
 				return protocol.WatchResult{}, err
@@ -622,6 +638,10 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 			case w.State == protocol.WatchPaused:
 				w.State = protocol.WatchActive
 			}
+		}
+		resumed := w.State == protocol.WatchActive && was != protocol.WatchActive
+		if assistant && len(w.RelayTo) > 0 && (p.RelayTo != nil || resumed) && w.Source != protocol.WatchSourceAssistant {
+			w.Source, w.Adopted = protocol.WatchSourceAssistant, true
 		}
 		w.UpdatedAt = now
 		if w.State == protocol.WatchActive {

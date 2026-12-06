@@ -404,7 +404,16 @@ or `assistant`; neither offers the preferences methods.
 | `notify.prefs.get` | none | preferences |
 | `notify.prefs.set` | preferences | preferences |
 
+The built-in assistant's calls take their `source` from its connection:
+`watch.create` from it is always `assistant`, and naming another `source`
+is refused. Its `watch.update` that sets `relay_to`, or makes a watch that
+relays active again, makes the watch an assistant watch, adopted if you
+made it. An assistant watch of a member who uses
+[grants](assistant.md#grants-and-pause) relays nothing while they are paused
+and nothing into another member's session.
+
 `watch.create` with an `idempotency_key` you used before returns that watch.
+Keys starting `assistant:` are the server's own and are refused.
 Without one, an existing live watch on the same target with the same
 conditions and `relay_to` is returned, and resumed if paused; with `source` `assistant` it
 becomes an assistant watch, so its notices also reach your assistant
