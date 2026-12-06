@@ -183,18 +183,40 @@ type derived struct {
 	reason   string
 	cause    events.RunStatusCause
 	workers  bool
-	wait     *domain.RunWait
+	// warning is the session's warning the run shows after reason.
+	warning string
+	wait    *domain.RunWait
 	// stalled names the fact that made the run need a member, and under is
 	// the raw reason it would show without it.
 	stalled domain.Stall
 	under   string
 }
 
+// shown is the reason the run shows: reason, then the warning, both within
+// maxPublicRunStatusReason. The warning keeps at least half of it, cut at
+// its end, so it still says what the session could not show.
+func (d derived) shown() string {
+	if d.warning == "" {
+		return d.reason
+	}
+	reason, warning := []rune(d.reason), []rune("; "+d.warning)
+	if len(reason)+len(warning) > maxPublicRunStatusReason {
+		if room := max(maxPublicRunStatusReason-len(reason), maxPublicRunStatusReason/2); len(warning) > room {
+			warning = append(warning[:room-3:room-3], []rune("...")...)
+		}
+		if room := maxPublicRunStatusReason - len(warning); len(reason) > room {
+			head := room * 2 / 5
+			tail := room - head - 5
+			reason = append(append(reason[:head:head], []rune(" ... ")...), reason[len(reason)-tail:]...)
+		}
+	}
+	return string(reason) + string(warning)
+}
+
 // activityLocked derives the activity of run moving to status to with
 // reason, raw or public. entry is the run's supervised state, nil when it
 // has none. Caller holds s.mu.
 func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry *supervised, to domain.RunStatus, reason string) (derived, error) {
-	reason, warning := domain.CutUnshownWarning(reason)
 	public := publicRunStatusReason(reason)
 	if !to.Live() {
 		return derived{reason: public}, nil
@@ -348,8 +370,11 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
 	}
-	if warning != "" && d.reason == public && !d.workers {
-		d.reason = withCleanupNote(public, publicRunStatusReason(warning))
+	// A question or an outcome the agent reported replaces the warning.
+	reported := waiting != "" || written == reportedSuccessReason || strings.HasPrefix(written, reportedFailureReason) ||
+		strings.HasPrefix(written, needsInputReasonPrefix) || strings.HasPrefix(written, blockedReasonPrefix)
+	if entry != nil && (!reported || d.reason != public) {
+		d.warning = entry.warning
 	}
 	return d, nil
 }
@@ -362,7 +387,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	}
 	// A shown wait's public reason is the agent's summary alone; deriving
 	// from it would read the summary as a reason.
-	reason := entry.reason
+	reason, _ := domain.CutUnshownWarning(entry.reason)
 	switch {
 	case entry.stalled == domain.StallMessageBehindTurn:
 		// The turn is still in progress, whatever it reported on the way.
@@ -379,7 +404,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	if err != nil {
 		return err
 	}
-	if d.activity == entry.activity && d.reason == entry.reason && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
+	if d.activity == entry.activity && d.shown() == entry.reason && sameWait(d.wait, entry.wait) && !readSince(d.wait, entry.wait) {
 		// Recovery restores the activity from the row but not its cause or
 		// what stalled it.
 		entry.cause, entry.stalled, entry.stalledOver = d.cause, d.stalled, d.under

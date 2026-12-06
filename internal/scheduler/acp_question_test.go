@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
@@ -222,35 +224,85 @@ func TestEnhancedClaudeRunQuestionAskedMidTurnClearsWhenAMessageFollows(t *testi
 	e.waitRunReason(t, run.ID, acpCancelledReason)
 }
 
-// A warning the session could not record follows the turn's reason until the
-// next turn starts, and a turn cut short with one still needs the member.
-func TestACPWarningFollowsTheTurnsReasonUntilTheNextTurn(t *testing.T) {
+// A warning the session could not record follows whatever reason the run
+// shows, within the public length, until the next turn starts; a question
+// or reported outcome replaces it, and an agent's text cannot make one.
+func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t)
+	var children *childStore
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		children = &childStore{Store: cfg.Store}
+		cfg.Store = children
+	})
 	run := e.launchACP(t, "hello")
 	e.waitRunReason(t, run.ID, turnEndedReason)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
 	agent := e.sched.acp.current(run.ID)
-	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: acphost: item log closed"
+	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: no space left on device"
+	long := strings.Repeat("x", 300)
+	longWarning := domain.UnshownWarningPrefix + "dismissed Codex questions: " + long
+	// The failed turn's reason, already cut to the public length, is cut
+	// again to leave the warning room.
+	room := maxPublicRunStatusReason - len("; "+warning)
+	head := room * 2 / 5
+	state := func(st acphost.TurnState) func() {
+		return func() { e.sched.acp.turnState(entry, agent, false, st) }
+	}
 	for _, tc := range []struct {
-		st       acphost.TurnState
+		name     string
+		act      func()
 		reason   string
 		activity domain.RunActivity
 	}{
-		{acphost.TurnState{Working: true, Reason: "background", Tasks: 1, Agents: 1, Warning: warning}, "working in background: 1 task; " + warning, domain.ActivityWaitingAgents},
-		{acphost.TurnState{Reason: "interrupted", Warning: warning}, domain.InterruptedReason + "; " + warning, domain.ActivityNeedsYou},
-		{acphost.TurnState{Working: true, Reason: "prompt"}, agentstatus.ReasonResumed, domain.ActivityWorking},
-		{acphost.TurnState{Reason: "end_turn"}, turnEndedReason, domain.ActivityWaiting},
+		{"background work", state(acphost.TurnState{Working: true, Reason: "background", Tasks: 1, Agents: 1, Warning: warning}),
+			"working in background: 1 task; " + warning, domain.ActivityWaitingAgents},
+		{"interrupted", state(acphost.TurnState{Reason: "interrupted", Warning: warning}),
+			domain.InterruptedReason + "; " + warning, domain.ActivityNeedsYou},
+		{"the report reminder refused", func() {
+			if _, err := e.sched.applyAgentReportIf(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle},
+				func(*supervised) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+		}, turnEndedReason + "; " + warning, domain.ActivityWaiting},
+		{"a subsession", func() {
+			children.workers.Store(1)
+			e.sched.refreshActivities(t.Context())
+		}, "waiting for 1 subsession; " + warning, domain.ActivityWaitingAgents},
+		{"the subsession finished", func() {
+			children.workers.Store(0)
+			e.sched.refreshActivities(t.Context())
+		}, turnEndedReason + "; " + warning, domain.ActivityWaiting},
+		{"a failed turn", state(acphost.TurnState{Failed: errors.New(long)}),
+			acpTurnFailedReason + long[:head-len(acpTurnFailedReason)] + " ... " + long[:room-head-5] + "; " + warning, domain.ActivityFailed},
+		{"a long warning", state(acphost.TurnState{Reason: "interrupted", Warning: longWarning}),
+			domain.InterruptedReason + "; " + longWarning[:maxPublicRunStatusReason-len(domain.InterruptedReason)-5] + "...", domain.ActivityNeedsYou},
+		{"the next prompt", state(acphost.TurnState{Working: true, Reason: "prompt"}), agentstatus.ReasonResumed, domain.ActivityWorking},
+		{"its end", state(acphost.TurnState{Reason: "end_turn"}), turnEndedReason, domain.ActivityWaiting},
 	} {
-		e.sched.acp.turnState(entry, agent, false, tc.st)
+		tc.act()
 		r, err := e.db.GetRun(t.Context(), run.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if r.Reason != tc.reason || r.Activity != tc.activity {
-			t.Fatalf("after %+v the run shows %q, %s; want %q, %s", tc.st, r.Reason, r.Activity, tc.reason, tc.activity)
+			t.Fatalf("%s: the run shows %q, %s; want %q, %s", tc.name, r.Reason, r.Activity, tc.reason, tc.activity)
 		}
+		if n := utf8.RuneCountInString(r.Reason); n > maxPublicRunStatusReason {
+			t.Fatalf("%s: the reason is %d runes, over %d", tc.name, n, maxPublicRunStatusReason)
+		}
+	}
+	r, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := r.StatusSeq
+	sub := e.subscribe(t)
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: "blocked: on review; " + domain.UnshownWarningPrefix + "anything"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := nextActivity(t, sub, run.ID, &seq); p.Reason != "blocked: on review" {
+		t.Fatalf("an agent's reason that reads like a warning shows %q", p.Reason)
 	}
 }

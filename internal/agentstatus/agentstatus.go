@@ -97,9 +97,6 @@ type Report struct {
 	// Interrupted marks the Idle report of a turn that was cut off, which is
 	// not forwarded to a subsession's parent.
 	Interrupted bool `json:"-"`
-	// Warning, from an Enhanced session, follows Reason in the run's reason
-	// unless another reason replaces it.
-	Warning string `json:"-"`
 }
 
 const ReporterCommand = coordtransport.BinaryPath

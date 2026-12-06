@@ -313,6 +313,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if !legalTransition(from, to) {
 		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, from, to)
 	}
+	// The warning comes from the entry alone: one in an agent's text is cut.
+	// The warning comes from the entry alone: one in an agent's text is cut.
+	reason, _ = domain.CutUnshownWarning(reason)
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
 	if to == domain.RunRunning && from == domain.RunProvisioning {
@@ -337,14 +340,14 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		unsettle()
 		return err
 	}
-	public, activity := d.reason, d.activity
+	public, activity := d.shown(), d.activity
 	// The child-runs reason Aether wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
 		switch {
 		case d.workers:
-			workersReason = public
-		case public == e.workersReason:
+			workersReason = d.reason
+		case d.reason == e.workersReason:
 			workersReason = e.workersReason
 		}
 		// A stale marker is harmless: it only claims the reason it names.

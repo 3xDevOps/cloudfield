@@ -88,11 +88,16 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	}
 	d.s.mu.Lock()
 	entry.betweenTurns = st.Working && st.Reason == "background" && !st.Autonomous
+	// A new session's first state carries no warning, though no turn
+	// started: only a turn start clears it.
+	if st.Warning != "" || st.Working && (st.Reason != "background" || st.Autonomous) {
+		entry.warning = st.Warning
+	}
 	d.s.mu.Unlock()
 	report := agentstatus.Report{State: agentstatus.Working}
 	switch {
 	case st.Working && st.Reason == "background":
-		report.Reason, report.Tools, report.Warning = agentstatus.BackgroundReason(st.Tasks), st.Tasks > 0 && st.Agents == 0, st.Warning
+		report.Reason, report.Tools = agentstatus.BackgroundReason(st.Tasks), st.Tasks > 0 && st.Agents == 0
 		if st.Autonomous {
 			report.StartedAt = st.TurnStartedAt
 		}
@@ -103,7 +108,7 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		// on a turn that failed.
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpTurnFailedReason + st.Failed.Error()}
 	default:
-		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.Reason), Warning: st.Warning}
+		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.Reason)}
 	}
 	d.report(entry.runID, report)
 	// Between turns a mail prompt can start one; PromptIdle refuses while a
