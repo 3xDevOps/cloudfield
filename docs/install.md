@@ -447,7 +447,7 @@ script, or `install -m 0755 ... aether` by hand, writes a file at `aether`
 and leaves `cloudfield` on the release before. If the filesystem refuses the
 link, the script prints the `ln` error and the install still succeeds.
 `next:` names a command on this machine by its new name only where that
-link exists and its directory is on `PATH`.
+name, link or file, runs the CLI just installed and `PATH` finds it there.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
   the command that sets the server up from flags
