@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -159,6 +161,54 @@ func TestPinnedLoginsAreMarkedOnlyOnVMServers(t *testing.T) {
 				t.Errorf("VM %v: pin of %s at %d in %+v, want kind %q", vm, rel, i, pins, want)
 			}
 		}
+	}
+}
+
+// A terminal VM kept from a server that did not mark pinned logins starts
+// again at its next open instead of being replaced; one made now carries
+// the mark.
+func TestAKeptTerminalOutlivesThePinnedMark(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)} })
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, home, ".claude/.credentials.json", `{"made":"up"}`)
+	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatalf("StopTerminal: %v", err)
+	}
+	c, err := e.rt.get(runtime.ID(first.ContainerID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	pin := slices.IndexFunc(c.spec.Mounts, func(m runtime.Mount) bool { return m.Subpath == ".claude/.credentials.json" })
+	marked := pin >= 0 && c.spec.Mounts[pin].Kind == runtime.MountPinned
+	// The spec the terminal's fingerprint was taken from, before
+	// createContainer added the CLOUDFIELD_ names.
+	spec := c.spec
+	spec.Mounts, spec.Env = slices.Clone(spec.Mounts), maps.Clone(spec.Env)
+	maps.DeleteFunc(spec.Env, func(k, _ string) bool { return strings.HasPrefix(k, "CLOUDFIELD_") })
+	standard := e.sched.legacyImageName(e.cfg.StandardImage)
+	same := terminalFingerprint(spec, standard) == c.spec.Fingerprint
+	for i := range spec.Mounts {
+		if spec.Mounts[i].Kind == runtime.MountPinned {
+			spec.Mounts[i].Kind = ""
+		}
+	}
+	c.spec.Mounts, c.spec.Fingerprint = spec.Mounts, terminalFingerprint(spec, standard)
+	e.rt.mu.Unlock()
+	if !marked || !same {
+		t.Fatalf("a terminal made now pins %+v (marked %v), its fingerprint taken again matches: %v", c.spec.Mounts, marked, same)
+	}
+	reopened, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil || reopened.ContainerID != first.ContainerID {
+		t.Fatalf("reopen = %+v, %v, want the kept terminal %q", reopened, err, first.ContainerID)
 	}
 }
 
