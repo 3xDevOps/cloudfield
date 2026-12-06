@@ -98,11 +98,11 @@ func TestImportLoginsPreviewsThenAdds(t *testing.T) {
 	}
 }
 
-// --logins only adds logins, so --overwrite is refused before the file is
-// read.
+// --logins adds logins and a Linear key and replaces nothing, so --overwrite
+// is refused before the file is read.
 func TestImportLoginsRefusesOverwrite(t *testing.T) {
 	err := runImport([]string{filepath.Join(t.TempDir(), "absent.age"), "--logins", "--overwrite"})
-	if err == nil || !strings.Contains(err.Error(), "--overwrite do not apply") {
-		t.Fatalf("import --logins --overwrite = %v; want --overwrite refused", err)
+	if err == nil || !strings.Contains(err.Error(), "adds logins and a Linear key, nothing else") || !strings.Contains(err.Error(), "--overwrite do not apply") {
+		t.Fatalf("import --logins --overwrite = %v; want --overwrite refused, naming the Linear key", err)
 	}
 }
