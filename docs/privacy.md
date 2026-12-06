@@ -1162,9 +1162,9 @@ What happens to each sign-in:
   shows whether Linear accepts it. A key you have here is kept and the
   file's skipped (`you have a Linear key saved here, which is kept; to use
   the file's instead, disconnect Linear in Settings, Connections, Linear
-  and import again`). A key you save between the preview and the import
-  changes the plan, so the import is refused with `-32003` and adds
-  nothing; preview again. Only a key saved after the import's final check
+  and import again`). A key you save between the preview and the start of
+  the import changes the plan, so the import is refused with `-32003` and
+  adds nothing; preview again. A key saved after the import's plan check
   is kept, and the file's row is then skipped while the logins are added.
 
 An added login is never your default login, the one in your home. To have
