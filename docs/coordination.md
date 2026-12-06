@@ -49,8 +49,19 @@ paths:
 The first path serves the hidden MCP entry point and the existing agent
 lifecycle hook. The other two are the agent-facing coordination CLI, which
 behaves the same at either path. Containers created before this release lack
-`/usr/local/bin/cloudfield-internal`, so the server's own commands and every
-file written into a member's home call `/usr/local/bin/aether-internal`.
+`/usr/local/bin/cloudfield-internal`, and a member's home is shared by
+containers of every age, so every file written into it calls
+`/usr/local/bin/aether-internal`.
+
+The server runs the keeper of an Enhanced session's agent and the bridge to
+it as `/usr/local/bin/cloudfield-internal` only where it finds its own mount
+at that path: in a container, a read-only bind from the same host file as the
+bind at `/usr/local/bin/aether-internal`; in a micro VM, a mount in its stored
+record. In a micro VM every command the server runs through the CLI follows
+the same rule. Everywhere else, including a container it cannot inspect, it
+runs `/usr/local/bin/aether-internal`. In a container the `dev-exec` wrapper
+around these commands still runs as `/usr/local/bin/aether-internal`, so
+`ps` shows both names.
 
 The text an agent reads names `cloudfield-internal` only where the container
 has that path, and `aether-internal` everywhere else. That text is the role

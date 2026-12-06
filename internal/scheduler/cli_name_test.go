@@ -42,6 +42,100 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 	}
 }
 
+// A keeper runs as cloudfield-internal only where the server put that path
+// there: in a container, a read-only bind from the source of the old path's
+// bind; in a session VM, a mount in its stored record. A container or VM an
+// older server created, one where an image or workspace put something else
+// at the path, and one never inspected run aether-internal.
+func TestKeeperCLIIsThePathTheContainerHas(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime()
+	const staged = "/staged/aether-server"
+	cli := func(p string) runtime.Mount {
+		return runtime.Mount{HostPath: staged, ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary}
+	}
+	info := func(name string, mounts ...runtime.Mount) runtime.ContainerInfo {
+		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := rt.Inspect(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	both := info("both", cli(coordtransport.CLIPath), cli(coordtransport.CloudfieldCLIPath))
+	old := info("old", cli(coordtransport.CLIPath))
+	workspace := info("workspace", cli(coordtransport.CLIPath), runtime.Mount{HostPath: "/srv/tools/cloudfield-internal", ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true})
+	volume := info("volume", cli(coordtransport.CLIPath), runtime.Mount{HostPath: "/var/lib/docker/volumes/v/_data", ContainerPath: coordtransport.CloudfieldCLIPath})
+	elsewhere := info("elsewhere", cli(coordtransport.CLIPath), runtime.Mount{HostPath: "/srv/tools", ContainerPath: "/opt/tools", ReadOnly: true})
+	container := &Scheduler{cfg: Config{Runtime: rt}}
+	for name, tc := range map[string]struct {
+		info runtime.ContainerInfo
+		want string
+	}{
+		"new": {both, coordtransport.CloudfieldCLIPath}, "old": {old, coordtransport.CLIPath},
+		"workspace mount": {workspace, coordtransport.CLIPath}, "image volume": {volume, coordtransport.CLIPath},
+		"file elsewhere": {elsewhere, coordtransport.CLIPath}, "not inspected": {runtime.ContainerInfo{}, coordtransport.CLIPath},
+	} {
+		if got := container.keeperCLI(tc.info); got != tc.want {
+			t.Errorf("container %s: keeperCLI = %s, want %s", name, got, tc.want)
+		}
+	}
+	vm := &Scheduler{cfg: Config{Runtime: vmFakeRuntime{rt}}}
+	vmInfo := func(i runtime.ContainerInfo) runtime.ContainerInfo {
+		i.ReadOnlyBinds = nil
+		return i
+	}
+	for name, tc := range map[string]struct {
+		info runtime.ContainerInfo
+		want string
+	}{
+		"new": {vmInfo(both), coordtransport.CloudfieldCLIPath}, "old record": {vmInfo(old), coordtransport.CLIPath},
+		"file elsewhere": {vmInfo(elsewhere), coordtransport.CLIPath}, "not inspected": {runtime.ContainerInfo{}, coordtransport.CLIPath},
+	} {
+		if got := vm.keeperCLI(tc.info); got != tc.want {
+			t.Errorf("VM %s: keeperCLI = %s, want %s", name, got, tc.want)
+		}
+	}
+}
+
+// An Enhanced session's keeper and its bridge run as cloudfield-internal in
+// the container this server made; an agent restarted in a container that
+// has only aether-internal, as one an older server made, gets them run as
+// that.
+func TestEnhancedRunStartsItsKeeperAsTheCommandItsContainerHas(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	started := func(n int) bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return len(rt.specs) == n && len(rt.bridges) == n
+	}
+	ranAs := func(i int, want string) {
+		t.Helper()
+		rt.mu.Lock()
+		keeper, bridge := rt.specs[i].Argv[0], rt.bridges[i].Argv[0]
+		rt.mu.Unlock()
+		if keeper != want || bridge != want {
+			t.Errorf("keeper %d ran as %s and its bridge as %s, want %s", i, keeper, bridge, want)
+		}
+	}
+	waitFor(t, "the keeper and its bridge", func() bool { return started(1) })
+	ranAs(0, coordtransport.CloudfieldCLIPath)
+	c := e.rt.byName(string(run.ID))
+	c.mu.Lock()
+	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool { return m.ContainerPath == coordtransport.CloudfieldCLIPath })
+	c.mu.Unlock()
+	killAgent(t, rt.all()[0])
+	waitFor(t, "the agent restarted", func() bool { return started(2) })
+	ranAs(1, coordtransport.CLIPath)
+}
+
 // The server runs its binary from the new path only in a container or
 // session VM whose mounts include it: one an older server created, which
 // has only the old path, gets the old one, and so does one it cannot

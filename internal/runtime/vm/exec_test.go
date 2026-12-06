@@ -6,11 +6,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -367,6 +369,53 @@ func TestExecAttachedEndsWithItsContextOnASilentGuest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("execAttached outlived its context on a silent guest")
+	}
+}
+
+// The server runs the staged CLI as cloudfield-internal only in a VM whose
+// record mounts that path from what it mounts aether-internal from, as in
+// a VM this server creates. A VM an older server created has only
+// aether-internal, and a workspace file at the new path is not the CLI.
+func TestExecRunsTheStagedCLIUnderTheNameTheVMHas(t *testing.T) {
+	h := newHarness(t)
+	cli := func(p string) runtime.Mount {
+		return runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary}
+	}
+	other := filepath.Join(t.TempDir(), "cloudfield-internal")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for key, tc := range map[string]struct {
+		mounts []runtime.Mount
+		want   string
+	}{
+		"run-new":       {[]runtime.Mount{cli(coordtransport.CLIPath), cli(coordtransport.CloudfieldCLIPath)}, coordtransport.CloudfieldCLIPath},
+		"run-old":       {[]runtime.Mount{cli(coordtransport.CLIPath)}, coordtransport.CLIPath},
+		"run-workspace": {[]runtime.Mount{cli(coordtransport.CLIPath), {HostPath: other, ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true}}, coordtransport.CLIPath},
+	} {
+		spec := sessionSpec(key)
+		spec.Mounts = tc.mounts
+		h.createStarted(key, spec)
+		if _, err := h.engine.execAttached(t.Context(), key, runtime.AttachedExec{Argv: []string{"true"}, Stdout: io.Discard, Stderr: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+		m, err := h.engine.startManagedExec(t.Context(), key, runtime.ExecSpec{Argv: []string{"cat"}, CreationKey: key + "-ssh"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = m.Attachment().Stdin().Close()
+		spawned := h.guest(key).spawned()
+		for _, last := range []string{"true", "cat"} {
+			i := slices.IndexFunc(spawned, func(p guest.ProcessSpec) bool {
+				return len(p.Argv) > 2 && p.Argv[1] == devexec.Command && p.Argv[len(p.Argv)-1] == last
+			})
+			if i < 0 {
+				t.Fatalf("%s: %s never ran", key, last)
+			}
+			if got := spawned[i].Argv[0]; got != tc.want {
+				t.Errorf("%s: %s ran under %s, want %s", key, last, got, tc.want)
+			}
+		}
 	}
 }
 
