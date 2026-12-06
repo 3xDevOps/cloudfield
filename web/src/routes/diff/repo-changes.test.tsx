@@ -89,6 +89,25 @@ it('counts the primary repo from its patch while its diff is not current', async
   await waitFor(() => expect(tabs[0]!.textContent).toBe('main-repo1'))
 })
 
+it('gives the primary repo no count while its diff is not current and its patch fails', async () => {
+  vi.mocked(api.runPatch).mockImplementation(async (runID, _range, repo) => {
+    if (!repo) throw new Error('git diff: exit status 128')
+    return { run_id: runID, base: 'basesha0', patch: docsPatch, truncated: false }
+  })
+  seed()
+  useStore.setState({ identityKey: 'patch-fails' })
+  act(() => useStore.getState().noteDiffSnapshot(multi.id, {
+    time: '2026-08-14T10:02:00Z', files: [], notCurrent: { since: '2026-08-14T10:02:00Z', error: 'git diff: exit status 128' },
+  }))
+  renderDiff()
+
+  const tabs = within(screen.getByRole('tablist', { name: 'Repos' })).getAllByRole('tab')
+  await waitFor(() => expect(tabs[1]!.textContent).toBe('docs-site2'))
+  await waitFor(() => expect(vi.mocked(api.runPatch).mock.calls.some((call) => !call[2])).toBe(true))
+  await act(async () => {})
+  expect(tabs[0]!.textContent).toBe('main-repo')
+})
+
 it('opens Publish for the repo, naming it', async () => {
   seed({ repo: docs.id })
   renderDiff()

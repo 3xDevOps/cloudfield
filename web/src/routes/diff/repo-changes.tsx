@@ -63,7 +63,7 @@ export function RepoTabs({ run, selected }: { run: RunRecord; selected: string }
 
 function RepoTab({ repo, run, knownCount }: { repo: RunRepo; run: ScopedRecord; knownCount: number | undefined }) {
   const patch = useRepoPatch(run.id, repo.primary ? '' : repo.workspace_id, knownCount === undefined)
-  const count = knownCount ?? (patch.loading ? undefined : patch.files.length)
+  const count = knownCount ?? (patch.loading || patch.error ? undefined : patch.files.length)
   return (
     <TabsTrigger value={repo.workspace_id}>
       {repo.name}
