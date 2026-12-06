@@ -108,6 +108,8 @@ type Host interface {
 	RemoveAssistant(ctx context.Context, member domain.MemberID) error
 	PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error
 	ReleaseReadyAssistantContainers(ctx context.Context) error
+	StopAssistantContainers(ctx context.Context, member domain.MemberID) error
+	AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error)
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
@@ -374,7 +376,7 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 		Agents: agents, Error: failure, Confirmations: cards, Queue: queue,
 		AutoApprove: settings.AutoApprove, SuggestAutoApprove: settings.SuggestAutoApprove, ShareView: settings.ShareView,
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
-		SignInRecorded: recorded,
+		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,
 	}
 	switch {
 	case live != nil:
@@ -442,6 +444,9 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 	}
 	if m.removing {
 		return nil, ErrRemoving
+	}
+	if err := s.refuseOff(ctx, id); err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	cur := m.sess
@@ -541,7 +546,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 	s.spawn(func() {
 		ctx, cancel := context.WithTimeout(s.ctx, startTimeout)
 		defer cancel()
-		if err := s.cfg.Host.PrepareAssistantContainer(ctx, m.id); err != nil && s.ctx.Err() == nil {
+		if err := s.prepare(ctx, m.id); err != nil && s.ctx.Err() == nil {
 			slog.Warn("assistant: prepare a container for the next start; it creates its own", "member", m.id, "error", err)
 		}
 	})
@@ -679,7 +684,13 @@ func stopExec(exec runtime.ManagedExec) error {
 	defer cancel()
 	defer func() { _ = exec.Detach() }()
 	if _, err := exec.Stop(ctx, stopGrace); err != nil {
-		if state, statusErr := exec.Status(ctx); statusErr == nil && !state.Running {
+		// ErrNotFound means its container is gone or stopped, so the
+		// adapter in it has ended.
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		state, statusErr := exec.Status(ctx)
+		if errors.Is(statusErr, runtime.ErrNotFound) || statusErr == nil && !state.Running {
 			return nil
 		}
 		return fmt.Errorf("assistant: stop the adapter: %w", err)

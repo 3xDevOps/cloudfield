@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,5 +180,104 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 	}
 	if !e.gone(ready) || !e.gone(running) || e.sched.readyAssistant(e.member.ID) != nil {
 		t.Fatal("RemoveAssistant left a container")
+	}
+}
+
+// TestTurningTheAssistantOffRemovesItsContainers: the container the
+// assistant ran in, the ready one and an install's are destroyed, the
+// install's even while an install holds the lock, and its home stays.
+func TestTurningTheAssistantOffRemovesItsContainers(t *testing.T) {
+	t.Parallel()
+	e, start := newReadyEnv(t)
+	running := start()
+	ready := e.prepareAssistant(t)
+	install, err := e.rt.Create(t.Context(), runtime.Spec{Name: "install", Image: "busybox", Command: assistantIdle, CreationKey: assistantInstallCreationKey(e.member.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(AssistantHomeDir(e.sched.cfg.AssistantDir, e.member.ID), ".claude/.credentials.json")
+	lock := e.sched.assistantLock(e.member.ID)
+	lock.Lock()
+	unlock := sync.OnceFunc(lock.Unlock)
+	defer unlock()
+	done := make(chan error, 1)
+	go func() { done <- e.sched.StopAssistantContainers(t.Context(), e.member.ID) }()
+	waitFor(t, "the install's container to go while the lock is held", func() bool { return e.gone(install) })
+	unlock()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !e.gone(running) || !e.gone(ready) || e.sched.readyAssistant(e.member.ID) != nil {
+		t.Fatalf("turned off: running gone %v, ready gone %v; want both gone", e.gone(running), e.gone(ready))
+	}
+	if _, err := os.Stat(assistantReadyRecord(e.sched.cfg.AssistantDir, e.member.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the released container is still recorded: %v", err)
+	}
+	if _, err := os.Stat(home); err != nil {
+		t.Fatalf("the home lost its files: %v", err)
+	}
+}
+
+// TestTurningTheAssistantOffOutlastsAnInstall: a turn-off whose deadline
+// ends while a cold start's install holds the lock still destroys the
+// container the start creates once the install is done.
+func TestTurningTheAssistantOffOutlastsAnInstall(t *testing.T) {
+	t.Parallel()
+	e, _ := newReadyEnv(t)
+	lock := e.sched.assistantLock(e.member.ID)
+	lock.Lock()
+	unlock := sync.OnceFunc(lock.Unlock)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- e.sched.StopAssistantContainers(ctx, e.member.ID) }()
+	time.Sleep(50 * time.Millisecond)
+	install, err := e.rt.Create(t.Context(), runtime.Spec{Name: "install", Image: "busybox", Command: assistantIdle, CreationKey: assistantInstallCreationKey(e.member.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ctx.Done()
+	if err = e.rt.Destroy(t.Context(), install); err != nil {
+		t.Fatal(err)
+	}
+	signIn, err := e.rt.Create(t.Context(), runtime.Spec{Name: "sign-in", Image: "busybox", Command: assistantIdle, CreationKey: assistantCreationKey(e.member.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !e.gone(signIn) {
+		t.Fatal("the container the start created after its install outlived turning the assistant off")
+	}
+}
+
+// TestAnAssistantContainerIsRemovedOnlyWhenTheRuntimeHasNoRecord: only a
+// container the runtime does not find counts as removed; one it cannot
+// inspect does not.
+func TestAnAssistantContainerIsRemovedOnlyWhenTheRuntimeHasNoRecord(t *testing.T) {
+	t.Parallel()
+	e, start := newReadyEnv(t)
+	cid := start()
+	if removed, err := e.sched.AssistantContainerRemoved(t.Context(), cid); removed || err != nil {
+		t.Fatalf("a running container: removed %v, %v", removed, err)
+	}
+	daemon := errors.New("Cannot connect to the Docker daemon")
+	e.rt.mu.Lock()
+	e.rt.waitErr = daemon
+	e.rt.mu.Unlock()
+	if removed, err := e.sched.AssistantContainerRemoved(t.Context(), cid); removed || !errors.Is(err, daemon) {
+		t.Fatalf("a container the runtime cannot inspect: removed %v, %v; want not removed and the error", removed, err)
+	}
+	e.rt.mu.Lock()
+	e.rt.waitErr = nil
+	e.rt.mu.Unlock()
+	if err := e.rt.Destroy(t.Context(), cid); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := e.sched.AssistantContainerRemoved(t.Context(), cid); !removed || err != nil {
+		t.Fatalf("a destroyed container: removed %v, %v; want removed", removed, err)
 	}
 }

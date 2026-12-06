@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
-import { useAssistantAvailable } from '@/components/assistant/button'
+import { useAssistantAllowed } from '@/components/assistant/button'
 import { ChevronLeft } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -64,7 +64,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const cap = useCapability()
   const admin = useIsAdmin()
   const superAdmin = useIsSuperAdmin()
-  const assistant = useAssistantAvailable()
+  const assistant = useAssistantAllowed()
   const member = useStore((s) => s.info?.member !== undefined)
   const workspace = useStore((s) => s.activeWorkspace !== '')
   const autoUpdate = useStore((s) => s.serverUpdate?.auto_update !== undefined)

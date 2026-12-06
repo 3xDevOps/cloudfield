@@ -49,6 +49,7 @@ import { sameIdentity, useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
 import { optimistic, optimisticDeadlineMs, refusedByServer, type Mutation, type Outcome } from '@/store/optimistic'
 import type { PaletteDialog } from '@/store/palette'
+import { assistantSwitchOn } from '@/store/assistant'
 import { isTerminal, toRecord, type PredictionMarker, type RunRecord } from '@/store/runs'
 import type { Theme } from '@/store/ui'
 
@@ -622,7 +623,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   }
 
   const ask = assistantAsk(run)
-  if (ask && cap.hasMethod('assistant.status') && canLaunch({ cap, role: self.role })) {
+  if (ask && cap.hasMethod('assistant.status') && canLaunch({ cap, role: self.role }) && assistantSwitchOn(useStore.getState())) {
     list.push({
       id: 'ask-assistant',
       label: ask.label,
@@ -724,7 +725,7 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
       perform: (d) => d.navigate('settings', { section: 'connectors' }),
     })
   }
-  if (ctx.cap.hasMethod('assistant.status') && canLaunch({ cap: ctx.cap, role })) {
+  if (ctx.cap.hasMethod('assistant.status') && canLaunch({ cap: ctx.cap, role }) && assistantSwitchOn(useStore.getState())) {
     list.push({
       id: 'assistant',
       label: 'Ask Cloudfield',

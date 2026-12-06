@@ -156,6 +156,8 @@ export function PhoneTabBar() {
             onClick={() => setAssistantOpen(!assistantOpen)}
           />
         )}
+        {/* Where the Assistant tab was, so New stays on the centre line with two tabs either side. */}
+        {attention && canLaunch({ cap, role }) && !assistant && <li aria-hidden className="flex-1" />}
         <Tab
           id="sidebar-drawer-trigger"
           label="More"

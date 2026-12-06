@@ -2941,6 +2941,8 @@ export interface Watch {
   error?: string
   label?: string
   source: 'dashboard' | 'assistant' | 'mcp'
+  /** An assistant watch the member asked for too: it keeps notifying while they have the assistant off. */
+  adopted?: boolean
   created_at: string
   updated_at: string
   expires_at: string

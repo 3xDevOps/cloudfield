@@ -27,6 +27,7 @@ import type {
   UsageResult,
   Workspace,
 } from '@/lib/types'
+import type { AssistantStatus } from '@/lib/assistant-types'
 import type { StateContext } from '@/lib/needs-you'
 import { toRecord, type RunRecord, type RunsLeft } from '@/store/runs'
 
@@ -1070,3 +1071,6 @@ export function systemStats(over: Partial<SystemStatsResult> = {}): SystemStatsR
     ...over,
   }
 }
+
+/** An idle assistant whose Use the Assistant switch is on, so its surfaces show. */
+export const assistantOn: AssistantStatus = { state: 'idle', agents: [], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }

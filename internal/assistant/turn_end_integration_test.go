@@ -61,7 +61,7 @@ done
 
 // backgroundHost runs the assistant's adapter, the acpmock agent, under the real
 // dev-exec supervisor in a busybox container. Like the scheduler, every start
-// replaces the container.
+// replaces the container, and turning the assistant off destroys it.
 type backgroundHost struct {
 	d                  *runtime.Docker
 	dir, server, agent string
@@ -107,6 +107,12 @@ func (h *backgroundHost) StartAssistantExec(ctx context.Context, member domain.M
 	return h.d.StartExecPipe(ctx, cid, spec)
 }
 
+func (h *backgroundHost) container() runtime.ID {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cid
+}
+
 func (h *backgroundHost) removeLocked(ctx context.Context) error {
 	if h.cid == "" {
 		return nil
@@ -144,6 +150,18 @@ func (h *backgroundHost) PrepareAssistantContainer(context.Context, domain.Membe
 }
 
 func (h *backgroundHost) ReleaseReadyAssistantContainers(context.Context) error { return nil }
+
+func (h *backgroundHost) StopAssistantContainers(ctx context.Context, m domain.MemberID) error {
+	return h.DiscardAssistantState(ctx, m)
+}
+
+func (h *backgroundHost) AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error) {
+	_, err := h.d.Inspect(ctx, id)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
+}
 
 func (h *backgroundHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return true, nil }
 

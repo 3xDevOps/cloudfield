@@ -864,8 +864,27 @@ member's own environment; the server side is
 [the assistant plan](plans/2026-10-14-assistant.md). `AssistantPanel`
 (`components/assistant/panel.tsx`) is mounted by `AppShell` as a flex sibling
 after `main`, so it is available on every route, onboarding included. It
-renders nothing unless the server lists `assistant.status` and the member can
-launch sessions (`useAssistantAvailable`); the same check gates every entry point.
+renders nothing unless the server lists `assistant.status`, the member can
+launch sessions (`useAssistantAllowed`) and their **Use the Assistant** switch
+is on (`useAssistantAvailable`); the same check gates every entry point. The
+switch is `use_assistant` in `assistant.status` and `assistant.settings`, read
+by `assistantSwitchOn` in `store/assistant.ts`. Until the first status read
+succeeds, every entry point stays hidden, so none shows and then vanishes for a
+member who turned the assistant off; a failed read keeps them hidden and
+Settings → Assistant shows its error under **Use the Assistant** with **Try
+again**, and a server that sends no `use_assistant` reads as on. A status read
+that fails on the assistant stream keeps the switch last read; before one was
+read the stream sends no status. With
+the switch off the panel, the sidebar and top-bar buttons, the phone tab, the
+session menu's **Assistant** item, the shortcut, the palette's assistant
+commands, `AskAssistantButton`, the empty board's **Ask Cloudfield** and
+setup's **Stuck? Ask Cloudfield** render nothing; the actions beside each stay.
+The panel still reads the status, which is how it learns the switch, and
+reads it again whenever the window regains focus or becomes visible, so a
+switch turned in another tab or on another device shows here without a
+reload; a draft stays in the store while the panel is hidden. With the
+switch off and New shown beside Needs you, the phone tab bar keeps an empty
+cell where the Assistant tab was, so **New** stays on the centre line.
 
 - **Desktop, docked:** an `aside` named "Assistant", 400px by default and
   resizable from 320px to 640px by a `separator` on its left edge (same keys
@@ -2931,7 +2950,7 @@ to it** (`pull.switch`, which refuses a dirty checkout with git's own
 reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open the board**, **Open
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
-serves `assistant.status`), **New session…**, **Launch from a template…**,
+serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
 **Archive finished sessions…**, **Free retained sandboxes…** and the three theme
 commands. Each verb is offered only when the server would allow it: the gates
 ask the same questions `internal/permissions` does. `useCommandRunner()`
@@ -8616,7 +8635,24 @@ Categories:
   quiet-hours save leaves `push` out so the server keeps its value; a
   refused change shows its error on that row. See
   [Watches](#watches).
-- **Assistant**, where the assistant is available (`useAssistantAvailable`):
+- **Assistant**, where the member may use the assistant (`useAssistantAllowed`),
+  with the switch on or off: **On or off** holds **Use the Assistant**, a
+  checkbox like its neighbours that reads and sets `assistant.settings`
+  `use_assistant`. Its help names what it hides (the Assistant button and
+  phone tab, the panel, the shortcut from `shortcutLabel('assistant')`, the
+  Ask Cloudfield and Fix this buttons); the On text says turning it off ends
+  a running turn and keeps the conversation. It shows the new position while it
+  saves, and a refusal shows under the row and re-reads the stored value, since
+  a turn-off that failed to stop the assistant is still stored. The page reads
+  the settings again when the window regains focus or becomes visible, so a
+  switch turned on another device shows here. Its saved
+  settings update `assistantStatus`, so every entry point appears or goes at
+  once. While it is off, **Sign-in** is hidden, and with no agent yet the
+  Model row reads **Turn on Use the Assistant above to choose its agent and
+  sign in.** With an agent, the Model row shows the stored model as muted `Model: …` text and
+  reads **Turn on Use the Assistant above to change the model.**, since listing
+  the models (`agent.models`) can start the member's environment; the picker
+  comes back once it is on. Approvals stay settable.
   **Model the assistant uses** is the launch dialog's `ModelPicker` for the
   assistant's agent (`assistantStatus.agent`), reading and setting
   `assistant.settings` `model` with `model_agent`; a model stored for
@@ -8949,7 +8985,9 @@ conditions are in [watches.md](watches.md). The dashboard's parts:
   server's clock), it toasts the notice's title and body with **Open**,
   which follows the notice's link: a dashboard link in place, a GitHub link
   in a new tab. A watch the assistant made (`source: assistant`) toasts
-  through its `assistant.notice` instead, here and in the desktop app.
+  through its `assistant.notice` instead, here and in the desktop app; one
+  you asked for too (`adopted`) notifies on its own, here and in the desktop
+  app, while the assistant is off, since no `assistant.notice` is sent then.
 - **Desktop app**: `desktop/notify.js` shows each new watch notice natively
   and opens its link on click. A session's needs-you or finished notice shares
   the session's five-second duplicate window with `run.status`, so one need or

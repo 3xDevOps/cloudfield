@@ -38,9 +38,19 @@ type queueWorld struct {
 	from int
 	// crash ends the service as a server that stops at once does.
 	crash func()
+	// wrap, when set before boot, stands between the service and db.
+	wrap func(Store) Store
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
+	t.Helper()
+	w := newIdleWorld(t)
+	w.start()
+	return w
+}
+
+// newIdleWorld is a queueWorld whose service has not started yet.
+func newIdleWorld(t *testing.T) *queueWorld {
 	t.Helper()
 	// The tool socket's path must fit in a sockaddr_un.
 	dir, err := os.MkdirTemp("", "queue-")
@@ -59,15 +69,27 @@ func newQueueWorld(t *testing.T) *queueWorld {
 		t.Fatal(err)
 	}
 	w.db, w.member = db, ada.ID
-	w.start()
 	return w
 }
 
 // start starts the service as a server start does, with a fresh agent.
 func (w *queueWorld) start() {
 	w.t.Helper()
+	w.boot()
+	if live, err := w.svc.ensure(w.t.Context(), w.member, "claude"); err != nil || live == nil {
+		w.t.Fatalf("start the assistant = %v, %v", live, err)
+	}
+}
+
+// boot starts the service as a server start does, and starts no agent.
+func (w *queueWorld) boot() {
+	w.t.Helper()
 	w.from = len(w.host.started())
-	svc := New(Config{Dir: w.dir, Store: w.db, Host: w.host,
+	var st Store = w.db
+	if w.wrap != nil {
+		st = w.wrap(st)
+	}
+	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
 		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }})
 	w.svc = svc
 	w.crash = func() {
@@ -85,9 +107,6 @@ func (w *queueWorld) start() {
 	// would send a waiting entry before Resume marks the lost turns.
 	if err := svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
-	}
-	if live, err := svc.ensure(w.t.Context(), w.member, "claude"); err != nil || live == nil {
-		w.t.Fatalf("start the assistant = %v, %v", live, err)
 	}
 }
 
@@ -112,21 +131,66 @@ type mockHost struct {
 	execs []*mockExec
 	// hold, when set, runs before each adapter starts.
 	hold func()
-	// prepared counts the containers asked for the next start.
-	prepared int
+	// prepared counts the containers asked for the next start. running
+	// and ready model the container the adapters run in and the one kept
+	// ready: a start takes the ready one, and StopAssistantContainers
+	// destroys both.
+	prepared       int
+	running, ready bool
 	// lastModel is the model last set on any adapter, which a loaded
 	// session reports.
 	lastModel atomic.Pointer[string]
 	// holdSetOption, when set, keeps the options of adapters started after
 	// unanswered until it is closed.
 	holdSetOption chan struct{}
+	// removeErr, when set, is what every adapter's Stop and Status return
+	// once StopAssistantContainers removed its container, which ends the
+	// adapter too: the runtime forgets an exec with its container.
+	// keepRecord keeps the container's record and the adapter's connection
+	// instead, as a stopped VM keeps its record.
+	removeErr  error
+	keepRecord bool
+	removed    bool
+}
+
+func (h *mockHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.removed, nil
 }
 
 func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.prepared++
+	h.ready = true
 	return nil
+}
+
+func (h *mockHost) StopAssistantContainers(ctx context.Context, _ domain.MemberID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.running, h.ready, h.removed = false, false, !h.keepRecord
+	if h.removeErr != nil {
+		for _, e := range h.execs {
+			e.goneErr = h.removeErr
+			e.gone.Store(true)
+			if !h.keepRecord {
+				_ = e.agentOut.Close()
+				_ = e.agentIn.Close()
+			}
+		}
+	}
+	return nil
+}
+
+func (h *mockHost) containers() (running, ready bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.running, h.ready
 }
 
 func (h *mockHost) preparedCount() int {
@@ -164,6 +228,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ st
 	}()
 	h.mu.Lock()
 	h.execs = append(h.execs, e)
+	h.running, h.ready, h.removed = true, false, false
 	h.mu.Unlock()
 	return e, nil
 }
@@ -182,6 +247,11 @@ type mockExec struct {
 	agentIn  *io.PipeReader
 	agentOut *io.PipeWriter
 	done     chan struct{}
+	// goneErr is what Stop and Status return once gone is set.
+	goneErr error
+	gone    atomic.Bool
+	// stopErr, when set, is what Stop returns, leaving the adapter running.
+	stopErr error
 }
 
 func (e *mockExec) Identity() runtime.ExecIdentity           { return e.identity }
@@ -194,6 +264,9 @@ func (e *mockExec) Close() error                             { return nil }
 func (e *mockExec) Detach() error                            { return nil }
 
 func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
+	if e.gone.Load() {
+		return runtime.ExecState{}, e.goneErr
+	}
 	select {
 	case <-e.done:
 		return runtime.ExecState{Exited: true}, nil
@@ -221,6 +294,12 @@ func (e *mockExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
 }
 
 func (e *mockExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatus, error) {
+	if e.gone.Load() {
+		return runtime.ExitStatus{}, e.goneErr
+	}
+	if e.stopErr != nil {
+		return runtime.ExitStatus{}, e.stopErr
+	}
 	_ = e.agentOut.Close()
 	_ = e.agentIn.Close()
 	return e.Wait(ctx)

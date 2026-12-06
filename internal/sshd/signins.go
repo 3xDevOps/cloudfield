@@ -441,8 +441,8 @@ func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID
 
 // tellSignIns tells member n on their devices and in Slack, then in the
 // assistant panel as a notice with no session. The panel is tried only for
-// a member with a stored assistant session, which is what the Assistant
-// being on means; no failure of it is returned as err.
+// a member with a stored assistant session who has the assistant on; no
+// failure of it is returned as err.
 func (s *Server) tellSignIns(ctx context.Context, member domain.MemberID, n push.Notice) (slackErr, panelErr, err error) {
 	if svc := s.cfg.Services.Push; svc != nil {
 		if slackErr, err = svc.Inform(ctx, member, "sign-ins", n); err != nil {
@@ -457,6 +457,11 @@ func (s *Server) tellAssistantPanel(ctx context.Context, member domain.MemberID,
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("look up the assistant conversation: %w", err)
+	}
+	if st, err := s.cfg.Store.AssistantSettings(ctx, member); err != nil {
+		return fmt.Errorf("read whether the assistant is on: %w", err)
+	} else if st.Off {
+		return nil
 	}
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: events.ServerScope, ActorID: member,
 		Payload: events.AssistantNoticePayload{MemberID: member, Kind: events.AssistantNoticeNeedsAttention, Title: n.Title, Body: n.Body}}); err != nil {

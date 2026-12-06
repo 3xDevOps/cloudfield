@@ -36,6 +36,9 @@ func (h *fakeHost) RemoveAssistant(_ context.Context, member domain.MemberID) er
 
 func (*fakeHost) PrepareAssistantContainer(context.Context, domain.MemberID) error { return nil }
 func (*fakeHost) ReleaseReadyAssistantContainers(context.Context) error            { return nil }
+func (*fakeHost) StopAssistantContainers(context.Context, domain.MemberID) error {
+	return nil
+}
 
 func (*fakeHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return false, nil }
 func (*fakeHost) AssistantSignInRecorded(domain.MemberID) (bool, error)     { return false, nil }
@@ -47,7 +50,7 @@ func (*fakeHost) AssistantAccount(context.Context, domain.MemberID, string) (pro
 // TestSignInWaitsOutRemoval refuses a sign-in for a member whose removal
 // has begun, and runs it otherwise.
 func TestSignInWaitsOutRemoval(t *testing.T) {
-	s := New(Config{Dir: t.TempDir(), Host: &fakeHost{}})
+	s := New(Config{Dir: t.TempDir(), Host: &fakeHost{}, Store: newMemStore()})
 	started := 0
 	start := func(context.Context) error {
 		started++
@@ -62,4 +65,8 @@ func TestSignInWaitsOutRemoval(t *testing.T) {
 	if err := s.SignIn(t.Context(), "m1", start); !errors.Is(err, ErrRemoving) || started != 1 {
 		t.Fatalf("SignIn during removal = %v, started %d; want ErrRemoving", err, started)
 	}
+}
+
+func (*fakeHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {
+	return false, nil
 }

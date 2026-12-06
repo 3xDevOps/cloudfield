@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func (h *harness) follow(member *domain.Member, run *domain.Run) protocol.Watch 
 func TestAssistantWatchWritesNewsToTheConversationAndPushesOnlyWhatTheRunDoesNot(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.level(h.ada, protocol.NotifyAll)
+	h.notifyAll(h.ada)
 	h.assistant = &conversation{}
 	_ = h.svc.Close()
 	h.start()
@@ -495,5 +496,193 @@ func TestAFollowNeverAnnouncesASubsessionOutcome(t *testing.T) {
 	h.settle()
 	if got := append(h.notices(followed.ID), h.notices(failedFollow.ID)...); len(got) != 0 {
 		t.Fatalf("follow notices once the parent stopped = %q, want none", bodies(got))
+	}
+}
+
+func (h *harness) useAssistant(member *domain.Member, on bool) {
+	h.t.Helper()
+	st, err := h.db.AssistantSettings(h.ctx, member.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	st.Off = !on
+	if err = h.db.PutAssistantSettings(h.ctx, member.ID, st); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// TestAssistantOffPausesItsWatches: while Ada has the assistant off, its
+// watch records, writes and pushes nothing, though it still runs; what
+// happened meanwhile counts as seen, so turning the assistant on delivers
+// only what happens after.
+func TestAssistantOffPausesItsWatches(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.notifyAll(h.ada)
+	talk := &conversation{}
+	h.assistant = talk
+	_ = h.svc.Close()
+	h.start()
+	phone := h.subscribe(h.ada)
+	run := h.run(h.bob, "Rotate the keys")
+	w := h.follow(h.ada, run)
+
+	h.useAssistant(h.ada, false)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: no credentials")
+	h.eventually("the need evaluated", func() bool {
+		stored, err := h.db.GetWatch(h.ctx, w.ID)
+		return err == nil && stored.Fired[protocol.WatchNeedsYou] != ""
+	})
+	h.settle()
+	if n, got, pushed := h.notices(w.ID), talk.written(), phone.received.Load(); len(n) != 0 || len(got) != 0 || pushed != 0 {
+		t.Fatalf("while off: %d notices, %d written, %d pushed; want none", len(n), len(got), pushed)
+	}
+	if st := h.watchState(w.ID).State; st != protocol.WatchActive {
+		t.Fatalf("watch while off = %s, want it still active", st)
+	}
+
+	h.useAssistant(h.ada, true)
+	h.clock.advance(time.Minute)
+	h.settle()
+	if n := h.notices(w.ID); len(n) != 0 {
+		t.Fatalf("notices after turning it on = %q, want nothing from while it was off", bodies(n))
+	}
+	h.runs.answer(run.ID)
+	h.status(run, domain.RunAbandoned, "", "closed")
+	h.eventually("the end in the conversation", func() bool { return len(talk.written()) == 1 })
+	if got := talk.written()[0]; got.Condition != protocol.WatchFinished {
+		t.Fatalf("written after turning it on = %+v, want the end only", got)
+	}
+}
+
+// TestAssistantNoticePendingWhenTurnedOffIsSkipped: a notice still to be
+// written when Ada turns the assistant off is never written, and says why.
+func TestAssistantNoticePendingWhenTurnedOffIsSkipped(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.assistant = &conversation{stall: true}
+	_ = h.svc.Close()
+	h.start()
+	run := h.run(h.bob, "Rotate the keys")
+	w := h.follow(h.ada, run)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: no credentials")
+	h.eventually("the notice", func() bool { return len(h.notices(w.ID)) == 1 })
+
+	h.useAssistant(h.ada, false)
+	_ = h.svc.Close()
+	talk := &conversation{}
+	h.assistant = talk
+	h.start()
+	h.eventually("the skipped delivery", func() bool {
+		return deliveryOf(h.notices(w.ID)[0], protocol.WatchChannelAssistant).Status == protocol.WatchStatusSkipped
+	})
+	if d := deliveryOf(h.notices(w.ID)[0], protocol.WatchChannelAssistant); d.Detail != errAssistantOff.Error() {
+		t.Fatalf("skipped delivery = %+v, want the reason", d)
+	}
+	if got := talk.written(); len(got) != 0 {
+		t.Fatalf("written while off = %+v, want nothing", got)
+	}
+}
+
+// TestAssistantOffDropsItsQueuedPush: a push of an assistant watch that
+// quiet hours held for the digest is not sent once Ada turns the assistant
+// off, and says why.
+func TestAssistantOffDropsItsQueuedPush(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	h.quiet(h.ada)
+	run := h.run(h.bob, "Rotate the keys")
+	w := h.follow(h.ada, run)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: no credentials")
+	h.eventually("the push held", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+	h.queued(h.ada.ID, 1)
+
+	h.useAssistant(h.ada, false)
+	h.digest(h.ada.ID)
+	if d := pushOf(h.notices(w.ID)[0]); d.Status != protocol.WatchStatusCleared || d.Detail != errAssistantOff.Error() {
+		t.Fatalf("held push after turning the assistant off = %+v, want it dropped with the reason", d)
+	}
+	if n := phone.received.Load(); n != 0 {
+		t.Fatalf("device received %d pushes, want none", n)
+	}
+}
+
+// TestAssistantOffDropsItsPendingRelay: a relay of an assistant watch
+// still to be written when Ada turns the assistant off is not written.
+func TestAssistantOffDropsItsPendingRelay(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	build, integrate := h.run(h.ada, "Build"), h.run(h.ada, "Integrate")
+	res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(build), Conditions: []string{protocol.WatchFinished},
+		RelayTo: []string{string(integrate.ID)}, Source: protocol.WatchSourceAssistant})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	h.inbox.fail.Store(true)
+	h.status(build, domain.RunFailed, "", "tests failed")
+	h.eventually("a failed relay attempt", func() bool {
+		notes := h.notices(res.Watch.ID)
+		return len(notes) == 1 && strings.HasPrefix(relayOf(notes[0], integrate.ID).Detail, "Retry")
+	})
+
+	h.useAssistant(h.ada, false)
+	h.inbox.fail.Store(false)
+	h.clock.advance(time.Hour)
+	h.eventually("the relay dropped", func() bool {
+		return relayOf(h.notices(res.Watch.ID)[0], integrate.ID).Status == protocol.WatchStatusSkipped
+	})
+	if d := relayOf(h.notices(res.Watch.ID)[0], integrate.ID); d.Detail != "Not relayed: "+errAssistantOff.Error() {
+		t.Fatalf("relay = %+v, want the reason", d)
+	}
+	if n := len(h.inbox.messages(integrate.ID)); n != 0 {
+		t.Fatalf("%d messages written while the assistant is off, want none", n)
+	}
+}
+
+// TestAssistantOffKeepsAdoptedWatchesNotifying: a watch Ada asked for
+// herself, before or after the assistant asked for the same one, keeps
+// recording and pushing its notices while she has the assistant off; only
+// the conversation is skipped.
+func TestAssistantOffKeepsAdoptedWatchesNotifying(t *testing.T) {
+	t.Parallel()
+	for _, order := range [][2]string{
+		{protocol.WatchSourceDashboard, protocol.WatchSourceAssistant},
+		{protocol.WatchSourceAssistant, protocol.WatchSourceDashboard},
+		{protocol.WatchSourceAssistant, protocol.WatchSourceMCP},
+	} {
+		t.Run(order[0]+" then "+order[1], func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.notifyAll(h.ada)
+			talk := &conversation{}
+			h.assistant = talk
+			_ = h.svc.Close()
+			h.start()
+			phone := h.subscribe(h.ada)
+			run := h.run(h.bob, "Rotate the keys")
+			conditions := []string{protocol.WatchNeedsYou}
+			first, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Conditions: conditions, Source: order[0]})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			second, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Conditions: conditions, Source: order[1]})
+			if err != nil || second.Watch.ID != first.Watch.ID || second.Watch.Source != protocol.WatchSourceAssistant {
+				t.Fatalf("the second ask = %+v, %v; want the one assistant watch", second.Watch, err)
+			}
+
+			h.useAssistant(h.ada, false)
+			h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: no credentials")
+			h.eventually("the push", func() bool { return phone.received.Load() == 1 })
+			if notes := h.notices(first.Watch.ID); len(notes) != 1 {
+				t.Fatalf("%d notices, want the need", len(notes))
+			}
+			h.eventually("the conversation skipped", func() bool {
+				return deliveryOf(h.notices(first.Watch.ID)[0], protocol.WatchChannelAssistant).Status == protocol.WatchStatusSkipped
+			})
+			if got := talk.written(); len(got) != 0 {
+				t.Fatalf("written while off = %+v, want nothing", got)
+			}
+		})
 	}
 }

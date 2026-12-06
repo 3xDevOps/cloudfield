@@ -98,6 +98,9 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 		if notes, err = s.notifications(ctx, w, r.notices, now); err != nil {
 			return err
 		}
+		if notes, err = s.pausedForAssistant(ctx, w, notes); err != nil {
+			return err
+		}
 		fired := map[string][]string{}
 		for _, n := range r.notices {
 			fired[n.Condition] = append(fired[n.Condition], n.Key)

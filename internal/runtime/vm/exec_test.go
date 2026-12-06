@@ -627,3 +627,39 @@ func TestRestoreAfterAServerStoppedMidWake(t *testing.T) {
 		t.Errorf("restore of a saved state whose configuration is gone = %v; want the real error", err)
 	}
 }
+
+// Inspect says not found only once a VM's record is gone: the assistant
+// counts its adapter stopped on that alone, never on a VM that stopped,
+// died or was saved.
+func TestInspectIsNotFoundOnlyForARemovedVM(t *testing.T) {
+	h := newHarness(t)
+	r := &Runtime{vms: h.engine}
+	inspect := func(key string) error {
+		_, err := r.Inspect(t.Context(), runtime.ID(idPrefix+key))
+		return err
+	}
+	h.createStarted("run-died", sessionSpec("run-died"))
+	if err := h.units.Stop(t.Context(), unitName("run-died")); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-stopped", sessionSpec("run-stopped"))
+	if err := h.engine.stop(t.Context(), "run-stopped", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-saved", sessionSpec("run-saved"))
+	if err := h.engine.save(t.Context(), "run-saved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"run-died", "run-stopped", "run-saved"} {
+		if err := inspect(key); errors.Is(err, runtime.ErrNotFound) {
+			t.Errorf("inspect %s = %v, want its record found", key, err)
+		}
+	}
+	h.createStarted("run-removed", sessionSpec("run-removed"))
+	if err := h.engine.destroy(t.Context(), "run-removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspect("run-removed"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("inspect a destroyed VM = %v, want not found", err)
+	}
+}

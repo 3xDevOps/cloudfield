@@ -192,6 +192,25 @@ func (s *Scheduler) releaseReadyAssistant(ctx context.Context, member domain.Mem
 	return removeRecord(assistantReadyRecord(s.cfg.AssistantDir, member))
 }
 
+// StopAssistantContainers destroys the member's assistant containers, the
+// one the assistant ran in, the ready one and an adapter install's, as when
+// they turn the assistant off. Their home, and with it the conversation,
+// stays. The install's goes first, outside the lock: an install holds the
+// lock for as long as it runs, and losing its container ends it. A failed
+// removal does not skip the others.
+func (s *Scheduler) StopAssistantContainers(ctx context.Context, member domain.MemberID) error {
+	install := s.removeByCreationKey(ctx, assistantInstallCreationKey(member))
+	lock := s.assistantLock(member)
+	lock.Lock()
+	defer lock.Unlock()
+	// Waiting for the lock through an install must not spend the deadline
+	// of the removals.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	defer cancel()
+	return errors.Join(install, s.releaseReadyAssistant(ctx, member), s.removeAssistantContainer(ctx, member),
+		s.removeByCreationKey(ctx, assistantInstallCreationKey(member)))
+}
+
 // ReleaseReadyAssistantContainers destroys every member's ready assistant
 // container, those an earlier server process recorded included.
 func (s *Scheduler) ReleaseReadyAssistantContainers(ctx context.Context) error {

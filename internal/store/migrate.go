@@ -3454,6 +3454,13 @@ ALTER TABLE assistant_settings ADD COLUMN model TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_settings ADD COLUMN model_agent TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_sessions ADD COLUMN default_model TEXT NOT NULL DEFAULT '';
 `,
+	// v150: the member turned the assistant off (store/assistant.go); a
+	// member who never did keeps it on. A watch the member made that the
+	// assistant adopted keeps notifying while it is off (store/watch.go).
+	`
+ALTER TABLE assistant_settings ADD COLUMN assistant_off INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE watches ADD COLUMN adopted INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -70,6 +70,7 @@ beforeEach(() => {
   localStorage.clear()
   useStore.setState({
     ...useStore.getInitialState(),
+    assistantStatus: status(),
     info: serverInfo,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },

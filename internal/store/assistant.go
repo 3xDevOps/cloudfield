@@ -62,6 +62,9 @@ type AssistantSettings struct {
 	// empty leaves the agent's default.
 	Model      string
 	ModelAgent string
+	// Off means the member turned the assistant off: nothing of it starts
+	// for them.
+	Off bool
 }
 
 // AssistantStore persists each member's assistant session. Removing a member
@@ -91,6 +94,8 @@ type AssistantStore interface {
 	// zero value but for ShareView and PreferencesEnabled, which are on.
 	AssistantSettings(ctx context.Context, member domain.MemberID) (AssistantSettings, error)
 	PutAssistantSettings(ctx context.Context, member domain.MemberID, settings AssistantSettings) error
+	// AssistantOffMembers lists the members who turned the assistant off.
+	AssistantOffMembers(ctx context.Context) ([]domain.MemberID, error)
 	AssistantRules(ctx context.Context, member domain.MemberID) ([]AssistantRule, error)
 	AddAssistantRule(ctx context.Context, member domain.MemberID, key AssistantRuleKey, wording, summary string) (AssistantRule, error)
 	DeleteAssistantRule(ctx context.Context, member domain.MemberID, id string) error
@@ -221,10 +226,10 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 	var until int64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled, rule_streak_key, rule_streak,
-		   approval_chosen, model, model_agent
+		   approval_chosen, model, model_agent, assistant_off
 		 FROM assistant_settings WHERE member_id = ?`, member).
 		Scan(&settings.AutoApprove, &settings.Approvals, &settings.Snoozes, &until, &settings.NoSuggest, &settings.ShareView, &settings.PreferencesEnabled,
-			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent)
+			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantSettings{ShareView: true, PreferencesEnabled: true}, nil
 	}
@@ -237,6 +242,26 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 	return settings, nil
 }
 
+func (d *DB) AssistantOffMembers(ctx context.Context) ([]domain.MemberID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT member_id FROM assistant_settings WHERE assistant_off ORDER BY member_id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list the members with the assistant off: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []domain.MemberID
+	for rows.Next() {
+		var id domain.MemberID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: list the members with the assistant off: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list the members with the assistant off: %w", err)
+	}
+	return out, nil
+}
+
 func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, settings AssistantSettings) error {
 	var until int64
 	if !settings.SnoozedUntil.IsZero() {
@@ -244,17 +269,17 @@ func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, s
 	}
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO assistant_settings (member_id, auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled,
-		   rule_streak_key, rule_streak, approval_chosen, model, model_agent, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
+		   rule_streak_key, rule_streak, approval_chosen, model, model_agent, assistant_off, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET auto_approve = excluded.auto_approve,
 		   manual_approvals = excluded.manual_approvals, suggest_snoozes = excluded.suggest_snoozes,
 		   suggest_after = excluded.suggest_after, suggest_off = excluded.suggest_off,
 		   share_view = excluded.share_view, preferences_enabled = excluded.preferences_enabled,
 		   rule_streak_key = excluded.rule_streak_key, rule_streak = excluded.rule_streak,
 		   approval_chosen = excluded.approval_chosen, model = excluded.model, model_agent = excluded.model_agent,
-		   updated_at = excluded.updated_at`,
+		   assistant_off = excluded.assistant_off, updated_at = excluded.updated_at`,
 		member, settings.AutoApprove, settings.Approvals, settings.Snoozes, until, settings.NoSuggest, settings.ShareView, settings.PreferencesEnabled,
-		settings.RuleStreakKey, settings.RuleStreak, settings.ApprovalChosen, settings.Model, settings.ModelAgent)
+		settings.RuleStreakKey, settings.RuleStreak, settings.ApprovalChosen, settings.Model, settings.ModelAgent, settings.Off)
 	if err != nil {
 		return fmt.Errorf("store: put assistant settings: %w", mapConstraint(err, ErrNotFound))
 	}

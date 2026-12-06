@@ -206,6 +206,17 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	return s.takeAssistantContainer(ctx, member)
 }
 
+// AssistantContainerRemoved reports whether the container or VM an
+// assistant adapter ran in no longer exists: Docker has no such container,
+// or the VM's record is gone. A stopped or saved VM keeps its record.
+func (s *Scheduler) AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error) {
+	_, err := s.cfg.Runtime.Inspect(ctx, id)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
+}
+
 // StopAssistantExec stops an adapter an earlier session or server process
 // started. Only an exec the runtime proves gone counts as stopped.
 func (s *Scheduler) StopAssistantExec(ctx context.Context, identity runtime.ExecIdentity) error {

@@ -238,6 +238,11 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 	} else if err != nil {
 		return nil, "", "", err
 	}
+	if off, perr := s.assistantPaused(ctx, w); perr != nil {
+		return nil, "", "", perr
+	} else if off {
+		return w, protocol.WatchStatusSkipped, errAssistantOff.Error(), nil
+	}
 	if n.Condition != protocol.WatchNeedsYou {
 		return w, "", "", nil
 	}

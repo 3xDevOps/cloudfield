@@ -5,7 +5,7 @@ import { AssistantButton } from '@/components/assistant/button'
 import type { AssistantNoticePayload, Event } from '@/lib/types'
 import { useStore } from '@/store'
 import { applyEvent, hydrate } from '@/store/sync'
-import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { alice, assistantOn, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 
 const now = new Date('2026-10-15T12:00:00Z')
 
@@ -49,6 +49,7 @@ beforeEach(() => {
     hydrated: true,
     route: { name: 'board', params: {} },
     capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] },
+    assistantStatus: assistantOn,
   }, true)
   render(<><Toaster /><AssistantButton /></>)
 })

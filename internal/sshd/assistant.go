@@ -308,7 +308,7 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	// first: a refused request changes nothing.
 	var settings protocol.AssistantSettings
 	var err error
-	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil
+	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil || p.UseAssistant != nil
 	if set {
 		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)
@@ -416,7 +416,7 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoConfirmation), errors.Is(err, assistant.ErrNoSuchRule), errors.Is(err, assistant.ErrNoEntry):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
-	case errors.Is(err, assistant.ErrNoRule):
+	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrUnknownModel):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
@@ -479,10 +479,19 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 		ack.State, _ = json.Marshal(stream.State)
 	}
 	var lastStatus []byte
+	var used *bool
 	sendStatus := func() error {
 		status, err := svc.Status(ctx, member)
 		if err != nil {
-			status = protocol.AssistantStatus{State: protocol.AssistantStateFailed, Error: err.Error(), Agents: []protocol.AssistantAgent{}, Confirmations: []protocol.AssistantConfirmation{}}
+			// A failed read does not say whether the member has the
+			// assistant on: the error goes with the switch last read, and
+			// before any was read the dashboard's own status read reports it.
+			if used == nil {
+				return nil
+			}
+			status = protocol.AssistantStatus{State: protocol.AssistantStateFailed, Error: err.Error(), UseAssistant: *used, Agents: []protocol.AssistantAgent{}, Confirmations: []protocol.AssistantConfirmation{}}
+		} else {
+			used = &status.UseAssistant
 		}
 		b, err := json.Marshal(status)
 		if err != nil || bytes.Equal(b, lastStatus) {

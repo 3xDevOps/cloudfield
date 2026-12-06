@@ -81,6 +81,9 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // failure returned; a caller that leaves meanwhile does not stop it, and
 // gets the entry as queued.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+	if err := s.refuseOff(ctx, id); err != nil {
+		return Entry{}, err
+	}
 	m := s.member(id)
 	a, first := m.begin(key)
 	if !first {

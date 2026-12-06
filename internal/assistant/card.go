@@ -648,6 +648,17 @@ func (s *Service) Resume(ctx context.Context) error {
 	if err := s.cfg.Host.ReleaseReadyAssistantContainers(ctx); err != nil {
 		slog.Warn("assistant: remove the ready containers an earlier server left", "error", err)
 	}
+	// A server that stopped between storing "off" and its cleanup, or during
+	// an install, left the containers; not fatal either, as above.
+	off, offErr := s.cfg.Store.AssistantOffMembers(ctx)
+	if offErr != nil {
+		slog.Warn("assistant: list the members who turned it off", "error", offErr)
+	}
+	for _, id := range off {
+		if offErr = s.turnOff(ctx, id); offErr != nil {
+			slog.Warn("assistant: finish turning it off for a member", "member", id, "error", offErr)
+		}
+	}
 	if err := s.resumeQueue(ctx); err != nil {
 		return err
 	}

@@ -222,8 +222,10 @@ async function showWatchNotice(p) {
   }
   const got = await readWatch(p.watch_id)
   const notice = got && (got.notifications || []).find((n) => n.id === p.notification_id)
-  // The assistant's own watches notify through assistant.notice.
-  if (!notice || got.watch.source === 'assistant') return
+  // The assistant's own watches notify through assistant.notice, which is not
+  // sent while the member has the assistant off; one they asked for too
+  // (adopted) still notifies then, so it shows here.
+  if (!notice || (got.watch.source === 'assistant' && !(got.watch.adopted && (await assistantOff())))) return
   const target = got.watch.target || {}
   const runId = target.kind === 'run' ? target.run_id : ''
   const need = runId && notice.condition === 'needs_you'
@@ -352,6 +354,23 @@ async function decline(card) {
   const notification = new Notification({ title: 'Assistant card', body: clip(body, 240), silent: true, ...(failed ? { timeoutType: 'never' } : {}) })
   notification.on('click', () => openLink(cardLinkOf(card.id)))
   notification.show()
+}
+
+// assistantOff is whether the member has the assistant off. A failed read
+// counts as off, so an adopted watch's notice shows rather than vanishes.
+async function assistantOff() {
+  try {
+    const res = await fetch(`${gateway.origin}/api/v1/assistant.status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
+      body: '{}',
+    })
+    if (res.ok) return (await res.json()).use_assistant === false
+    console.log(`notify: assistant.status: ${res.status}`)
+  } catch (err) {
+    console.log(`notify: assistant.status: ${err.message}`)
+  }
+  return true
 }
 
 async function readWatch(watchId) {

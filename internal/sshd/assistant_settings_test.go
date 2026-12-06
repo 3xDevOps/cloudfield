@@ -42,3 +42,37 @@ func TestAssistantSettingsRefusalChangesNothing(t *testing.T) {
 	default:
 	}
 }
+
+// offService records the settings it is given and has the assistant off.
+type offService struct {
+	AssistantService
+	got chan protocol.AssistantSettingsParams
+}
+
+func (a offService) SetSettings(_ context.Context, _ domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
+	a.got <- p
+	return protocol.AssistantSettings{}, nil
+}
+
+func (offService) Start(context.Context, domain.MemberID, protocol.AssistantStartParams) (protocol.AssistantStatus, error) {
+	return protocol.AssistantStatus{}, assistant.ErrOff
+}
+
+// use_assistant reaches the service, and a start it refuses for the switch
+// answers with the error that names the setting.
+func TestAssistantUseSwitchReachesTheService(t *testing.T) {
+	t.Parallel()
+	svc := offService{got: make(chan protocol.AssistantSettingsParams, 1)}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	local := e.srv.Local(e.member.ID)
+	if _, perr := local.Call(context.Background(), protocol.MethodAssistantSettings, json.RawMessage(`{"use_assistant":false}`)); perr != nil {
+		t.Fatal(perr)
+	}
+	if p := <-svc.got; p.UseAssistant == nil || *p.UseAssistant {
+		t.Fatalf("settings given = %+v, want use_assistant false", p)
+	}
+	_, perr := local.Call(context.Background(), protocol.MethodAssistantStart, json.RawMessage(`{}`))
+	if perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != assistant.ErrOff.Error() {
+		t.Fatalf("start while off = %v, want invalid state with %q", perr, assistant.ErrOff)
+	}
+}

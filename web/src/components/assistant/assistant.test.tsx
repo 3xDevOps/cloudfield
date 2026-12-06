@@ -5,8 +5,11 @@ import { AppShell } from '@/components/shell/app-shell'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import type { AssistantConfirmation, AssistantSettings, AssistantStatus } from '@/lib/assistant-types'
+import { AskAssistantButton } from '@/components/assistant/ask'
 import { stopTimeout } from '@/components/assistant/composer'
 import { hearBack } from '@/components/assistant/launch-summary'
+import { capability } from '@/lib/capability'
+import { boardCommands } from '@/lib/commands'
 import { useStore, createRootStore } from '@/store'
 import { loadWholeItem } from '@/store/session-stream'
 import { viewSyncDelay } from '@/store/view-context'
@@ -64,6 +67,7 @@ beforeEach(() => {
   localStorage.clear()
   useStore.setState({
     ...useStore.getInitialState(),
+    assistantStatus: status(),
     info: serverInfo,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },
@@ -92,7 +96,7 @@ function assistantSocket(): ScriptedSession {
 
 async function openPanel() {
   render(<AppShell />)
-  await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Assistant' }))
   return panel()
 }
 
@@ -212,6 +216,7 @@ describe('entry points', () => {
 
 describe('states', () => {
   it('explains setup and lists each agent with its reason', async () => {
+    useStore.setState({ assistantStatus: null })
     vi.mocked(api.assistantStatus).mockResolvedValue(status({
       state: 'setup',
       agent: undefined,
@@ -946,6 +951,7 @@ describe('on a phone', () => {
 
 describe('while closed', () => {
   it('badges the button and keeps the stream up while an approval is pending', async () => {
+    useStore.setState({ assistantStatus: null })
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ confirmations: [stop] }))
     render(<AppShell />)
     expect(await screen.findByRole('button', { name: 'Assistant, 1 request waiting' })).toBeDefined()
@@ -968,6 +974,7 @@ describe('while closed', () => {
   })
 
   it('stays disconnected while idle with nothing pending', async () => {
+    useStore.setState({ assistantStatus: null })
     render(<AppShell />)
     await waitFor(() => expect(api.assistantStatus).toHaveBeenCalledTimes(1))
     expect(StubSocket.opened).toHaveLength(0)
@@ -1280,5 +1287,56 @@ describe('approval rules', () => {
     acpOpen()
     await within(aside).findByRole('region', { name: 'Suggestions' })
     expect(within(aside).queryByRole('group', { name: 'How should your assistant act?' })).toBeNull()
+  })
+})
+
+describe('with Use the Assistant off', () => {
+  const off = () => status({ use_assistant: false })
+  const assistantCommands = () => boardCommands({ cap: capability(useStore.getState().capabilities), self: { id: alice.id, role: 'collaborator' } })
+    .filter((command) => command.id.startsWith('assistant'))
+
+  it('shows no button, panel, shortcut, ask button or palette command, and starts nothing', async () => {
+    useStore.setState({ assistantStatus: off(), assistantOpen: true })
+    vi.mocked(api.assistantStatus).mockResolvedValue(off())
+    render(<><AppShell /><AskAssistantButton ask={{ draft: 'Fix this' }}>Fix this</AskAssistantButton></>)
+    await waitFor(() => expect(api.assistantStatus).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix this' })).toBeNull()
+    await userEvent.keyboard('{Control>}{Shift>} {/Shift}{/Control}')
+    expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull()
+    expect(assistantCommands()).toEqual([])
+    expect(api.assistantStart).not.toHaveBeenCalled()
+    expect(StubSocket.opened).toHaveLength(0)
+  })
+
+  it('follows a switch turned elsewhere when the window comes back, keeping the draft', async () => {
+    useStore.setState({ assistantOpen: true })
+    render(<AppShell />)
+    const box = await within(await panel()).findByRole('textbox')
+    await userEvent.type(box, 'Why is the build red?')
+    vi.mocked(api.assistantStatus).mockResolvedValue(off())
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(useStore.getState().assistantDraft).toBe('Why is the build red?')
+    vi.mocked(api.assistantStatus).mockResolvedValue(status())
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(await within(await screen.findByRole('complementary', { name: 'Assistant' })).findByDisplayValue('Why is the build red?')).toBeDefined()
+  })
+
+  it('hides every surface until the first status read says the switch is on', async () => {
+    useStore.setState({ assistantStatus: null })
+    let answer: (s: AssistantStatus) => void = () => {}
+    vi.mocked(api.assistantStatus).mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    render(<><AppShell /><AskAssistantButton ask={{ draft: 'Fix this' }}>Fix this</AskAssistantButton></>)
+    await waitFor(() => expect(api.assistantStatus).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix this' })).toBeNull()
+    act(() => answer(status()))
+    expect(await screen.findByRole('button', { name: 'Assistant' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Fix this' })).toBeDefined()
+    expect(assistantCommands().map((command) => command.id)).toEqual(['assistant', 'assistant-page'])
+    expect(api.assistantStart).not.toHaveBeenCalled()
   })
 })
