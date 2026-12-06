@@ -149,9 +149,15 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 	r.until = time.Now()
 	r.timer.Reset(0)
 	lock.Unlock()
+	// The release runs under the lock, so a free lock means it finished.
 	waitFor(t, "the window's end to release the ready container", func() bool {
-		return e.gone(ready) && e.sched.readyAssistant(e.member.ID) == nil
+		lock.Lock()
+		defer lock.Unlock()
+		return e.sched.readyAssistant(e.member.ID) == nil
 	})
+	if !e.gone(ready) {
+		t.Fatal("the released container still exists")
+	}
 	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the released container is still recorded: %v", err)
 	}
