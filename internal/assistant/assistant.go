@@ -603,7 +603,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 	}
 	if agent == "claude" {
-		cfg.DenyTools = scheduler.AssistantDeniedTools
+		cfg.DenyTools, cfg.DenyReason = scheduler.AssistantDeniedTools, "the Assistant has no timers of its own"
 	}
 	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), cfg)
 	own.Store(acpSess)

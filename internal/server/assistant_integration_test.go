@@ -686,7 +686,8 @@ func TestIntegrationAssistantRemoveDuringStart(t *testing.T) {
 // TestIntegrationAssistantRefusesTimers has the scripted agent ask for and
 // then complete ScheduleWakeup and CronCreate in the person's assistant
 // session: the container gets managed settings that deny both, and the
-// server rejects both requests itself instead of asking the person.
+// server rejects both requests itself instead of asking the person, with a
+// notice in the conversation that says why.
 func TestIntegrationAssistantRefusesTimers(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -704,13 +705,20 @@ func TestIntegrationAssistantRefusesTimers(t *testing.T) {
 	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptSetTimers, IdempotencyKey: "timers"}, nil); perr != nil {
 		t.Fatalf("assistant.prompt: %v", perr)
 	}
-	var reply bool
+	wants := []string{`ScheduleWakeup: reject\nCronCreate: reject`,
+		`"title":"ScheduleWakeup is refused: the Assistant has no timers of its own"`,
+		`"title":"CronCreate is refused: the Assistant has no timers of its own"`}
+	seen := map[string]bool{}
 	frames.until(t, "the turn to end", func(f protocol.AssistantFrame) bool {
-		reply = reply || strings.Contains(string(f.Item), `ScheduleWakeup: reject\nCronCreate: reject`)
+		for _, want := range wants {
+			seen[want] = seen[want] || strings.Contains(string(f.Item), want)
+		}
 		return strings.Contains(string(f.Item), `"turn_end"`)
 	})
-	if !reply {
-		t.Fatal("the agent's timer requests were not both rejected")
+	for _, want := range wants {
+		if !seen[want] {
+			t.Errorf("no item in the conversation holds %s", want)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package acphost
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -121,17 +122,21 @@ func TestDenyToolsRefusesTimersAndSetsNoWakeup(t *testing.T) {
 	}
 }
 
-// TestDenyToolsDecidesByTheToolCallsName asks permission for a tool call
-// named Bash and for one whose name never arrives: with tools denied, the
-// first is allowed and the second refused once the wait for its name ends.
+// TestDenyToolsDecidesByTheToolCallsName asks permission for tool calls
+// named Bash and ScheduleWakeup and for one whose name never arrives: with
+// ScheduleWakeup denied, the first is allowed, the second refused, and the
+// third refused once the wait for its name ends, each refusal with a notice
+// that says why.
 func TestDenyToolsDecidesByTheToolCallsName(t *testing.T) {
 	shortenAnnounceWait(t)
 	m := newMockAgent(t, loadFixture(t, "claude"))
-	got := make(chan string, 2)
+	got := make(chan string, 3)
 	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
-		m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "bash-1", "title": "ls", "kind": "execute", "status": "pending",
-			"_meta": map[string]any{"claudeCode": map[string]any{"toolName": "Bash"}}})
-		for _, id := range []string{"bash-1", "unnamed-1"} {
+		for id, tool := range map[string]string{"bash-1": "Bash", "wake-1": "ScheduleWakeup"} {
+			m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": tool, "kind": "other", "status": "pending",
+				"_meta": map[string]any{"claudeCode": map[string]any{"toolName": tool}}})
+		}
+		for _, id := range []string{"bash-1", "wake-1", "unnamed-1"} {
 			res, err := m.request(call.ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
 				"sessionId": m.sessionID(),
 				"toolCall":  map[string]any{"toolCallId": id, "title": id, "kind": "other", "status": "pending"},
@@ -147,13 +152,22 @@ func TestDenyToolsDecidesByTheToolCallsName(t *testing.T) {
 		}
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}
-	s, _ := startMock(t, m, Config{AutoAllow: true, DenyTools: []string{"ScheduleWakeup", "CronCreate"}})
+	s, rec := startMock(t, m, Config{AutoAllow: true, DenyTools: []string{"ScheduleWakeup", "CronCreate"}, DenyReason: "no timers here"})
 	if _, err := s.Prompt(t.Context(), textPrompt("go"), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"allow", "reject"} {
+	for _, want := range []string{"allow", "reject", "reject"} {
 		if res := <-got; res != `{"outcome":{"optionId":"`+want+`","outcome":"selected"}}` {
 			t.Errorf("answer %s, want %s", res, want)
 		}
+	}
+	rec.waitIdle(t)
+	var notices []string
+	for _, it := range ofKind(items(t, s), KindNotice) {
+		notices = append(notices, it.Notice.Title)
+	}
+	want := []string{"ScheduleWakeup is refused: no timers here", "A permission request is refused: its tool call unnamed-1 named no tool within 50ms"}
+	if !slices.Equal(notices, want) {
+		t.Errorf("notices %q, want %q", notices, want)
 	}
 }

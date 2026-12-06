@@ -75,6 +75,9 @@ type Config struct {
 	// tool within childAnnounceWait is rejected too, so it suits only an
 	// agent that names every tool call, as Claude's adapter does.
 	DenyTools []string
+	// DenyReason completes "<tool> is refused: ", the notice a refusal of
+	// a DenyTools tool writes into the conversation.
+	DenyReason string
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string
@@ -926,14 +929,15 @@ func (s *Session) authStatus(raw json.RawMessage) {
 	s.emitLocked(Item{Kind: KindAuthStatus, Auth: raw})
 }
 
-// deniedTool reports whether tool call toolCallID is of a denied tool. The
-// SDK runs each request on its own goroutine while notifications queue in
-// order, so the tool call that names the tool may not be handled yet: it
-// waits for the name, and refuses a call still unnamed after
-// childAnnounceWait. It returns errRequestCancelled once cancelled is closed.
-func (s *Session) deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (bool, error) {
+// deniedTool returns why tool call toolCallID is refused, empty for a tool
+// call of a tool not denied. The SDK runs each request on its own goroutine
+// while notifications queue in order, so the tool call that names the tool
+// may not be handled yet: it waits for the name, and refuses a call still
+// unnamed after childAnnounceWait. It returns errRequestCancelled once
+// cancelled is closed.
+func (s *Session) deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (string, error) {
 	if len(s.denied) == 0 {
-		return false, nil
+		return "", nil
 	}
 	deadline := time.NewTimer(childAnnounceWait)
 	defer deadline.Stop()
@@ -941,17 +945,20 @@ func (s *Session) deniedTool(ctx context.Context, toolCallID string, cancelled <
 		s.mu.Lock()
 		name, updated := s.proj.toolName(toolCallID), s.updated
 		s.mu.Unlock()
+		if name != "" && !s.denied[name] {
+			return "", nil
+		}
 		if name != "" {
-			return s.denied[name], nil
+			return name + " is refused: " + s.cfg.DenyReason, nil
 		}
 		select {
 		case <-updated:
 		case <-deadline.C:
-			return true, nil
+			return fmt.Sprintf("A permission request is refused: its tool call %s named no tool within %s", toolCallID, childAnnounceWait), nil
 		case <-cancelled:
-			return false, errRequestCancelled
+			return "", errRequestCancelled
 		case <-ctx.Done():
-			return false, errRequestCancelled
+			return "", errRequestCancelled
 		}
 	}
 }
