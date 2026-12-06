@@ -239,7 +239,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	var copies objectCopies
+	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
 	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &copies); err != nil {
 		return "", err
 	}

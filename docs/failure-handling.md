@@ -2550,11 +2550,21 @@ While the checkout is there, git reads its objects from
 brings up to date before each read with hard links to the checkout's object
 files. A file it cannot hard-link, as when the checkout is on another
 filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
-the server's user does not own, it copies; each copy needs its size plus
+the server's user does not own, it copies into `checkout-reader/copies/`,
+once per file however many names the file has; each copy needs its size plus
 128 MiB, and more than 256 MiB, free on that disk beyond other writes in
 progress. Otherwise snapshots, diffs and publishes of the session fail with
 `snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
-free`; free space on that disk and the next one succeeds.
+free`; free space on that disk and the next one succeeds. Files the checkout
+no longer holds leave the reader before anything is copied. One update stops
+after 30 seconds, failing that operation, and the next goes on from there,
+inside a copy too. A file with as many names as its filesystem allows
+(`too many links`) and an `objects/pack` of more than 65,536 files fail
+the operation with that error. At start the server points each
+`.diffsnap/` whose `objects/info/alternates` names its checkout's
+`.git/objects`, as an earlier version wrote it, at `checkout-reader/`; one
+it cannot rewrite stops the start with `gitengine: diff history of session
+<run-id>:` and the file error.
 
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an

@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,23 +60,14 @@ func (e *Engine) openCheckoutGit(checkout string) (_ *os.Root, err error) {
 		return nil, fmt.Errorf("gitengine: open %s/.git/objects: %w", checkout, err)
 	}
 	defer func() { _ = objectsRoot.Close() }()
-	dir, err := objectsRoot.Open(".")
-	if err != nil {
-		return nil, fmt.Errorf("gitengine: read %s/.git/objects: %w", checkout, err)
-	}
-	entries, err := dir.ReadDir(-1)
-	_ = dir.Close()
-	if err != nil {
-		return nil, fmt.Errorf("gitengine: read %s/.git/objects: %w", checkout, err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		_, hexErr := strconv.ParseUint(name, 16, 8)
-		folder := len(name) == 2 && hexErr == nil && strings.ToLower(name) == name
-		if name != "info" && name != "pack" && !folder {
+	for _, name := range append([]string{"info", "pack"}, looseFolders...) {
+		info, lerr := objectsRoot.Lstat(name)
+		if errors.Is(lerr, fs.ErrNotExist) {
 			continue
+		} else if lerr != nil {
+			return nil, fmt.Errorf("gitengine: inspect %s/.git/objects/%s: %w", checkout, name, lerr)
 		}
-		if entry.Type()&fs.ModeSymlink != 0 || !entry.IsDir() {
+		if !info.IsDir() {
 			return nil, fmt.Errorf("%w: %s/.git/objects/%s is not a directory", ErrInvalidPath, checkout, name)
 		}
 	}
@@ -494,11 +484,13 @@ func sharedIndexName(data []byte, hashSize int) string {
 	return ""
 }
 
-// checkedStore returns run's snapshot store after the check scratchObjects
-// runs, for a reader that resolves objects through the store's alternate,
-// the checkout reader. A store detached onto the workspace repository, a VM
-// session's store and a store whose checkout is gone read no checkout.
-func (e *Engine) checkedStore(run domain.RunID) (string, error) {
+// checkedStore returns run's snapshot store, for a reader that resolves
+// objects through the store's alternate, after scratchObjects brought the
+// store's checkout reader up to date and pointed the store at it. A store
+// detached onto the workspace repository, a VM session's store and a store
+// whose checkout is gone read no checkout; a store that does not exist is
+// not made.
+func (e *Engine) checkedStore(ctx context.Context, run domain.RunID) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", err
@@ -513,7 +505,10 @@ func (e *Engine) checkedStore(run domain.RunID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = e.checkoutGitFiles(checkout); err != nil {
+	if _, err = os.Stat(store); errors.Is(err, fs.ErrNotExist) {
+		return store, e.checkoutGitFiles(checkout)
+	}
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
 		return "", err
 	}
 	return store, nil

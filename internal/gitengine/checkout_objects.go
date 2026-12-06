@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -38,15 +39,23 @@ var (
 	maxObjectCopyBytes = int64(MaxSnapshotInputBytes)
 )
 
+// listBatch is how many directory entries are read at a time.
+const listBatch = 256
+
+// maxPackFolderFiles bounds the files a checkout's objects/pack may hold.
+const maxPackFolderFiles = 1 << 16
+
 // objectCopies is what one operation has copied of a checkout's objects
 // that it could not link, across all of its passes, within
 // maxObjectCopyBytes. With reserve set, each copy takes its size from
-// reserve instead, released once it is written. kept, when set, collects
-// every destination path the operation linked, copied or found in place.
+// reserve instead, released once it is written. dir holds each copy once,
+// named by the file it was copied from (copyKey), and every object file
+// copied from that file is a link to it; a copy cut short stays there as a
+// partial file the next copy of the same file goes on from.
 type objectCopies struct {
 	bytes   int64
 	reserve func(size int64) (release func(), err error)
-	kept    map[string]bool
+	dir     string
 }
 
 // linkCheckoutObjects puts the loose objects and the complete packs of a
@@ -73,12 +82,13 @@ func linkCheckoutObjects(ctx context.Context, objects *os.Root, dst string, copi
 const checkoutReaderDir = "checkout-reader"
 
 // checkoutReader brings run's checkout reader up to date with the object
-// files checkout holds now (linkCheckoutObjects), within snapshotTimeout,
-// and returns its objects folder. A file the checkout no longer holds
-// leaves it. A copy takes free disk as a VM receive does (reserveCopy). A
-// store that borrows a workspace repository's objects already holds the
-// history on its own, so its objects folder is returned instead. The caller
-// holds run's alternates lock.
+// files checkout holds now, within snapshotTimeout, and returns its objects
+// folder. What the checkout no longer holds leaves first (pruneReader), then
+// what it holds is linked (linkCheckoutObjects); work done before the
+// deadline stays for the next call. A copy takes free disk as a VM receive
+// does (reserveCopy). A store that borrows a workspace repository's objects
+// already holds the history on its own, so its objects folder is returned
+// instead. The caller holds run's alternates lock.
 func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout string) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -87,51 +97,215 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	if repo, borrowErr := e.borrowedRepo(store); borrowErr != nil || repo != "" {
 		return filepath.Join(store, "objects"), borrowErr
 	}
+	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
 	gitDir, objects, err := e.openCheckoutDirs(checkout)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
-	dst := filepath.Join(store, checkoutReaderDir, "objects")
-	if err = os.MkdirAll(dst, 0o700); err != nil {
-		return "", fmt.Errorf("gitengine: checkout reader of session %s: %w", run, err)
+	reader := filepath.Join(store, checkoutReaderDir)
+	dst := filepath.Join(reader, "objects")
+	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies")}
+	if err = os.MkdirAll(dst, 0o700); err == nil {
+		err = pruneReader(ctx, objects, dst, copies.dir)
 	}
-	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
-	defer cancel()
-	copies := objectCopies{reserve: e.reserveCopy(dst), kept: make(map[string]bool)}
-	if err = linkCheckoutObjects(ctx, objects, dst, &copies); err != nil {
-		return "", fmt.Errorf("gitengine: checkout reader of session %s: %w", run, err)
+	if err == nil {
+		err = linkCheckoutObjects(ctx, objects, dst, &copies)
 	}
-	if err = pruneObjects(dst, copies.kept); err != nil {
+	if err != nil {
 		return "", fmt.Errorf("gitengine: checkout reader of session %s: %w", run, err)
 	}
 	return dst, nil
 }
 
-// pruneObjects removes from each folder of dst every file not in kept.
-func pruneObjects(dst string, kept map[string]bool) error {
-	folders, err := os.ReadDir(dst)
+// retireCheckoutAlternates points every snapshot store whose alternates name
+// its checkout's objects, as an earlier server wrote them, at its checkout
+// reader, which the next operation on the store fills.
+func (e *Engine) retireCheckoutAlternates() error {
+	entries, err := os.ReadDir(e.cfg.CheckoutsDir)
+	if err != nil {
+		return fmt.Errorf("gitengine: list diff history: %w", err)
+	}
+	var errs []error
+	for _, entry := range entries {
+		key, ok := strings.CutSuffix(entry.Name(), snapshotStoreSuffix)
+		if !ok || !entry.IsDir() || validateID(key) != nil {
+			continue
+		}
+		store := filepath.Join(e.cfg.CheckoutsDir, entry.Name())
+		data, readErr := os.ReadFile(filepath.Join(store, "objects", "info", "alternates"))
+		if errors.Is(readErr, fs.ErrNotExist) || readErr == nil && filepath.Clean(strings.TrimSpace(string(data))) != filepath.Join(e.cfg.CheckoutsDir, key, ".git", "objects") {
+			continue
+		}
+		reader := filepath.Join(store, checkoutReaderDir, "objects")
+		if readErr == nil {
+			readErr = os.MkdirAll(reader, 0o700)
+		}
+		if readErr == nil {
+			_, readErr = borrowObjects(store, reader, domain.RunID(key))
+		}
+		if readErr != nil {
+			errs = append(errs, fmt.Errorf("gitengine: diff history of session %s: %w", key, readErr))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pruneReader removes from dst every file whose name the checkout's objects
+// no longer hold as an object file, and from copies every copy no file of
+// dst is a link to and every partial copy of a file that changed or went.
+func pruneReader(ctx context.Context, objects *os.Root, dst, copies string) error {
+	packs, err := checkoutPacks(ctx, objects)
 	if err != nil {
 		return err
 	}
-	for _, folder := range folders {
+	err = eachEntry(ctx, dst, func(folder fs.DirEntry) error {
+		path := filepath.Join(dst, folder.Name())
 		if !folder.IsDir() {
-			continue
+			return removeFile(path)
 		}
-		dir := filepath.Join(dst, folder.Name())
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			return err
+		var src *os.Root
+		if isHex(folder.Name(), 2) {
+			var openErr error
+			src, openErr = rootfs.OpenRoot(objects, folder.Name())
+			if openErr != nil && !errors.Is(openErr, fs.ErrNotExist) {
+				return openErr
+			}
+			if src != nil {
+				defer func() { _ = src.Close() }()
+			}
 		}
-		for _, file := range files {
-			if path := filepath.Join(dir, file.Name()); !kept[path] {
-				if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return err
+		return eachEntry(ctx, path, func(file fs.DirEntry) error {
+			name := file.Name()
+			switch {
+			case folder.Name() == "pack" && packs[name] != "":
+				return nil
+			case src != nil && (isHex(name, 38) || isHex(name, 62)):
+				if info, statErr := src.Lstat(name); statErr == nil && info.Mode().IsRegular() {
+					return nil
 				}
+			}
+			return removeFile(filepath.Join(path, name))
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return eachEntry(ctx, copies, func(file fs.DirEntry) error {
+		path := filepath.Join(copies, file.Name())
+		info, statErr := os.Lstat(path)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		} else if statErr != nil {
+			return statErr
+		}
+		if part, ok := strings.CutSuffix(file.Name(), ".part"); ok {
+			if partWanted(objects, dst, packs, part) {
+				return nil
+			}
+		} else if linkCount(info) > 1 {
+			return nil
+		}
+		return removeFile(path)
+	})
+}
+
+// partWanted reports whether a partial copy, named by partName, is of a file
+// the checkout holds now, unchanged, that dst does not have yet.
+func partWanted(objects *os.Root, dst string, packs map[string]string, part string) bool {
+	folder, rest, _ := strings.Cut(part, ".")
+	cut := strings.LastIndexByte(rest, '.')
+	if cut < 0 {
+		return false
+	}
+	name, key := rest[:cut], rest[cut+1:]
+	src := folder + "/" + name
+	if folder == "pack" {
+		src = "pack/" + packs[name]
+	}
+	if _, err := os.Lstat(filepath.Join(dst, folder, name)); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	info, err := objects.Lstat(src)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	have, err := copyKey(info)
+	return err == nil && have == key
+}
+
+// partName is the partial copy's name, in a copies folder, of the file to
+// become dst, copied from the file key names.
+func partName(dst, key string) string {
+	return filepath.Base(filepath.Dir(dst)) + "." + filepath.Base(dst) + "." + key + ".part"
+}
+
+// checkoutPacks maps the name of each object file of a complete pack in the
+// checkout's objects/pack, as linkPacks names it in dst, to its name there.
+func checkoutPacks(ctx context.Context, objects *os.Root) (map[string]string, error) {
+	src, err := rootfs.OpenRoot(objects, "pack")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer func() { _ = src.Close() }()
+	listed, err := packFiles(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	packs := make(map[string]string)
+	for base, id := range completePacks(listed) {
+		for _, ext := range packExtensions {
+			if listed[base+ext] {
+				packs["pack-"+id+ext] = base + ext
 			}
 		}
 	}
+	return packs, nil
+}
+
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return nil
+}
+
+// eachEntry calls fn with each entry of the folder at path, read listBatch
+// at a time, until ctx ends. A missing folder has none.
+func eachEntry(ctx context.Context, path string, fn func(fs.DirEntry) error) error {
+	dir, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return eachOpenEntry(ctx, dir, fn)
+}
+
+func eachOpenEntry(ctx context.Context, dir *os.File, fn func(fs.DirEntry) error) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(listBatch)
+		for _, entry := range entries {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if fnErr := fn(entry); fnErr != nil {
+				return fnErr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 }
 
 // reserveCopy is objectCopies.reserve for copies into dir: each takes its
@@ -151,7 +325,7 @@ func (e *Engine) reserveCopy(dir string) func(int64) (func(), error) {
 		e.vmReceiveMu.Lock()
 		reserved := e.vmReceiveReserved
 		e.vmReceiveMu.Unlock()
-		return nil, fmt.Errorf("%w: the disk of %s has %d bytes free, %d of them held for writes in progress; copying a %d-byte object file of the checkout, which cannot be hard-linked, needs %d bytes free beyond those writes",
+		return nil, fmt.Errorf("%w: the disk of %s has %d bytes free, %d of them held for writes in progress; copying %d bytes of an object file of the checkout, which cannot be hard-linked, needs %d bytes free beyond those writes",
 			ErrSnapshotStorageLimit, dir, free, reserved, size, max(size, maxVMPackBytes+1)+maxVMPackBytes)
 	}
 }
@@ -196,26 +370,24 @@ func (e *Engine) sameCheckoutDirs(checkout string, gitDir, objects *os.Root) err
 	return nil
 }
 
+// looseFolders are the names of git's loose-object folders.
+var looseFolders = func() []string {
+	names := make([]string, 256)
+	for i := range names {
+		names[i] = fmt.Sprintf("%02x", i)
+	}
+	return names
+}()
+
 func linkObjectsPass(ctx context.Context, objects *os.Root, dst string, copies *objectCopies) (changed bool, err error) {
-	folders, err := fs.ReadDir(objects.FS(), ".")
-	if err != nil {
-		return false, fmt.Errorf("gitengine: list checkout objects: %w", err)
-	}
-	names := []string{}
-	for _, folder := range folders {
-		if isHex(folder.Name(), 2) {
-			names = append(names, folder.Name())
-		}
-	}
 	// Packs go last: git moves loose objects into a pack before it deletes
 	// them, so a pack written during the loose walk is still found.
-	for _, name := range append(names, "pack") {
+	for _, name := range append(looseFolders, "pack") {
 		src, err := rootfs.OpenRoot(objects, name)
 		if err != nil {
 			info, statErr := objects.Lstat(name)
 			switch {
 			case errors.Is(statErr, fs.ErrNotExist):
-				changed = changed || name != "pack"
 				continue
 			case statErr == nil && !info.IsDir():
 				continue
@@ -241,26 +413,30 @@ func linkObjectsPass(ctx context.Context, objects *os.Root, dst string, copies *
 }
 
 func linkLoose(ctx context.Context, src *os.Root, dst string, copies *objectCopies) (changed bool, err error) {
-	files, err := fs.ReadDir(src.FS(), ".")
+	dir, err := src.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = dir.Close() }()
+	made := false
+	err = eachOpenEntry(ctx, dir, func(file fs.DirEntry) error {
+		if !file.Type().IsRegular() || !isHex(file.Name(), 38) && !isHex(file.Name(), 62) {
+			return nil
+		}
+		if !made {
+			if mkErr := os.MkdirAll(dst, 0o700); mkErr != nil {
+				return mkErr
+			}
+			made = true
+		}
+		gone, linkErr := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies)
+		changed = changed || gone
+		return linkErr
+	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
-	} else if err != nil {
-		return false, err
 	}
-	if err = os.MkdirAll(dst, 0o700); err != nil {
-		return false, err
-	}
-	for _, file := range files {
-		if !file.Type().IsRegular() || !isHex(file.Name(), 38) && !isHex(file.Name(), 62) {
-			continue
-		}
-		gone, err := linkObjectFile(ctx, src, file.Name(), filepath.Join(dst, file.Name()), copies)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || gone
-	}
-	return changed, nil
+	return changed, err
 }
 
 // maxPackBaseName bounds the name of a pack taken from a checkout.
@@ -269,30 +445,55 @@ const maxPackBaseName = 200
 // packExtensions are the files of one pack that are linked, the .pack first.
 var packExtensions = []string{".pack", ".idx", ".rev", ".bitmap"}
 
-// linkPacks links every pack whose .pack and .idx are both listed under a
-// safe base name, with that pack's .rev and .bitmap, under a server-made
-// name. A pack that lost a file meanwhile is taken out again.
-func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopies) (changed bool, err error) {
-	files, err := fs.ReadDir(src.FS(), ".")
+// packFiles lists the regular files of a checkout's objects/pack, refusing
+// more than maxPackFolderFiles entries.
+func packFiles(ctx context.Context, src *os.Root) (map[string]bool, error) {
+	dir, err := src.Open(".")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if err = os.MkdirAll(dst, 0o700); err != nil {
-		return false, err
-	}
+	defer func() { _ = dir.Close() }()
 	listed := make(map[string]bool)
-	for _, file := range files {
+	entries := 0
+	err = eachOpenEntry(ctx, dir, func(file fs.DirEntry) error {
+		if entries++; entries > maxPackFolderFiles {
+			return fmt.Errorf("gitengine: the checkout's objects/pack holds more than %d files", maxPackFolderFiles)
+		}
 		if file.Type().IsRegular() {
 			listed[file.Name()] = true
 		}
-	}
+		return nil
+	})
+	return listed, err
+}
+
+// completePacks maps the base name of every pack whose .pack and .idx are
+// both listed under a safe base name to the id its files take in dst.
+func completePacks(listed map[string]bool) map[string]string {
+	packs := make(map[string]string)
 	for name := range listed {
 		base, ok := strings.CutSuffix(name, ".pack")
 		if !ok || base == "" || len(base) > maxPackBaseName || strings.HasPrefix(base, ".") || !listed[base+".idx"] {
 			continue
 		}
 		sum := sha256.Sum256([]byte(base))
-		id := hex.EncodeToString(sum[:])
+		packs[base] = hex.EncodeToString(sum[:])
+	}
+	return packs
+}
+
+// linkPacks links every complete pack (completePacks), with that pack's .rev
+// and .bitmap, under a server-made name. A pack that lost a file meanwhile
+// is taken out again.
+func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopies) (changed bool, err error) {
+	listed, err := packFiles(ctx, src)
+	if err != nil {
+		return false, err
+	}
+	if err = os.MkdirAll(dst, 0o700); err != nil {
+		return false, err
+	}
+	for base, id := range completePacks(listed) {
 		for _, ext := range packExtensions {
 			if !listed[base+ext] {
 				continue
@@ -305,10 +506,9 @@ func linkPacks(ctx context.Context, src *os.Root, dst string, copies *objectCopi
 				// git is removing this pack; the next pass takes what replaced it.
 				changed = true
 				for _, ext := range packExtensions {
-					if err = os.Remove(filepath.Join(dst, "pack-"+id+ext)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					if err = removeFile(filepath.Join(dst, "pack-"+id+ext)); err != nil {
 						return false, err
 					}
-					delete(copies.kept, filepath.Join(dst, "pack-"+id+ext))
 				}
 				break
 			}
@@ -324,7 +524,6 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		return false, err
 	}
 	if _, err = os.Lstat(dst); err == nil {
-		copies.keep(dst)
 		return false, nil
 	}
 	in, err := rootfs.Open(src, name)
@@ -337,64 +536,94 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 	}
 	gone, err = linkOrCopy(ctx, in, dst, copies)
 	_ = in.Close()
-	if err == nil && !gone {
-		copies.keep(dst)
-		if objectLinked != nil {
-			objectLinked(name)
-		}
+	if err == nil && !gone && objectLinked != nil {
+		objectLinked(name)
 	}
 	return gone, err
 }
 
-func (c *objectCopies) keep(dst string) {
-	if c.kept != nil {
-		c.kept[dst] = true
-	}
-}
-
-// linkOrCopy links in to dst, or copies it when it cannot be linked. A copy
-// is written aside and linked into place whole, so dst never holds part of
-// a file. A file deleted since it was opened is gone.
+// linkOrCopy links in to dst, or, when the link is refused, links dst to
+// the copy of in in copies.dir, making that copy first. A file whose names
+// already reach the file system's limit is refused. A copy is written aside
+// and linked into place whole, so dst never holds part of a file. A file
+// deleted since it was opened is gone.
 func linkOrCopy(ctx context.Context, in *os.File, dst string, copies *objectCopies) (gone bool, err error) {
 	err = linkObject(in, dst)
-	if err == nil || errors.Is(err, fs.ErrExist) {
+	switch {
+	case err == nil || errors.Is(err, fs.ErrExist):
 		return false, nil
-	}
-	if errors.Is(err, errDeletedFile) {
+	case errors.Is(err, errDeletedFile):
 		return true, nil
+	case errors.Is(err, syscall.EMLINK):
+		return false, err
 	}
 	info, err := in.Stat()
 	if err != nil {
 		return false, err
 	}
-	size := info.Size()
-	if copies.reserve != nil {
-		release, reserveErr := copies.reserve(size)
-		if reserveErr != nil {
-			return false, reserveErr
-		}
-		defer release()
-	} else if copies.bytes += size; copies.bytes > maxObjectCopyBytes {
-		return false, fmt.Errorf("%w: checkout objects to copy exceed %d bytes", ErrSnapshotStorageLimit, maxObjectCopyBytes)
-	}
-	out, err := os.CreateTemp(filepath.Dir(dst), ".copy-")
+	key, err := copyKey(info)
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = os.Remove(out.Name()) }()
-	n, err := io.Copy(out, io.LimitReader(contextReader{ctx, in}, size))
+	whole := filepath.Join(copies.dir, key)
+	if err = os.Link(whole, dst); err == nil || errors.Is(err, fs.ErrExist) {
+		return false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if err = os.MkdirAll(copies.dir, 0o700); err != nil {
+		return false, err
+	}
+	part := filepath.Join(copies.dir, partName(dst, key))
+	out, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return false, err
+	}
+	err = copyRest(ctx, in, out, info.Size(), copies)
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && n != size {
-		err = fmt.Errorf("gitengine: %s changed while it was copied", filepath.Base(dst))
+	if err == nil {
+		err = os.Rename(part, whole)
 	}
 	if err == nil {
-		if err = os.Link(out.Name(), dst); errors.Is(err, fs.ErrExist) {
+		if err = os.Link(whole, dst); errors.Is(err, fs.ErrExist) {
 			err = nil
 		}
 	}
 	return false, err
+}
+
+// copyRest copies into out what in holds beyond out's size, size bytes in
+// all, within copies.
+func copyRest(ctx context.Context, in, out *os.File, size int64, copies *objectCopies) error {
+	have, err := out.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if have > size {
+		if err = out.Truncate(0); err != nil {
+			return err
+		}
+		if have, err = out.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	want := size - have
+	if copies.reserve != nil {
+		release, reserveErr := copies.reserve(want)
+		if reserveErr != nil {
+			return reserveErr
+		}
+		defer release()
+	} else if copies.bytes += want; copies.bytes > maxObjectCopyBytes {
+		return fmt.Errorf("%w: checkout objects to copy exceed %d bytes", ErrSnapshotStorageLimit, maxObjectCopyBytes)
+	}
+	n, err := io.Copy(out, contextReader{ctx, io.NewSectionReader(in, have, want)})
+	if err == nil && n != want {
+		err = fmt.Errorf("gitengine: %s changed while it was copied", filepath.Base(in.Name()))
+	}
+	return err
 }
 
 // contextReader reads r until ctx ends.

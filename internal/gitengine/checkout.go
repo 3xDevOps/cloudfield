@@ -429,7 +429,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	// Taken after the index and the refs are read, so the objects they name,
 	// which git writes first, are there.
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{}); err != nil {
+	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{dir: filepath.Join(scratch, "copies")}); err != nil {
 		return "", err
 	}
 	commits, err := e.fetchCheckoutCommits(ctx, reader, source, repo, wanted)

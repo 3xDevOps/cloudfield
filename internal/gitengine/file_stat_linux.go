@@ -1,6 +1,8 @@
 package gitengine
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"syscall"
 )
@@ -22,4 +24,14 @@ func linkCount(info fs.FileInfo) uint64 {
 		return uint64(sys.Nlink) //nolint:unconvert // Nlink is narrower on some architectures.
 	}
 	return 0
+}
+
+// copyKey names the file info describes among the files a copies folder
+// holds: its device, inode, size and modification time.
+func copyKey(info fs.FileInfo) (string, error) {
+	sys, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.ErrUnsupported
+	}
+	return fmt.Sprintf("%x-%x-%x-%x", sys.Dev, sys.Ino, info.Size(), info.ModTime().UnixNano()), nil
 }

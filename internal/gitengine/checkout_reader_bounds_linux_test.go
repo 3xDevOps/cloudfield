@@ -1,0 +1,355 @@
+package gitengine
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
+)
+
+// refuseCheckoutLinks makes every link of a file under a checkout's
+// .git/objects fail, as when the server's user may not hard-link a file the
+// session owns, and lowers the cap on copies that take no free disk to one
+// byte, until the test ends.
+func refuseCheckoutLinks(t *testing.T, err error) {
+	t.Helper()
+	linkObject = func(f *os.File, dst string) error {
+		if path, readErr := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd()))); readErr == nil && strings.Contains(path, "/.git/objects/") {
+			return &os.LinkError{Op: "linkat", Old: path, New: dst, Err: err}
+		}
+		return linkOpenFile(f, dst)
+	}
+	maxObjectCopyBytes = 1
+	t.Cleanup(func() { linkObject, maxObjectCopyBytes = linkOpenFile, MaxSnapshotInputBytes })
+}
+
+func refreshReader(ctx context.Context, e *Engine, checkout string) (string, error) {
+	locks := e.storeLocksOf(readerRun)
+	locks.alternates.Lock()
+	defer locks.alternates.Unlock()
+	return e.checkoutReader(ctx, readerRun, checkout)
+}
+
+// readerBytes is the size of the distinct files under the run's checkout
+// reader.
+func readerBytes(t *testing.T, e *Engine) int64 {
+	t.Helper()
+	store, err := e.snapshotStorePath(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[uint64]bool{}
+	var total int64
+	err = filepath.WalkDir(filepath.Join(store, checkoutReaderDir), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if ino := statOf(info).ino; !seen[ino] {
+			seen[ino] = true
+			total += info.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total
+}
+
+func randomFile(t *testing.T, path string, size int) {
+	t.Helper()
+	data := make([]byte, size)
+	_, _ = rand.Read(data)
+	if err := os.WriteFile(path, data, 0o444); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRangeOfAStoreNamingItsCheckoutReadsThroughTheReader(t *testing.T) {
+	for _, plant := range readerPlants {
+		if plant.refusable {
+			continue
+		}
+		t.Run(plant.name, func(t *testing.T) {
+			h := newReaderHost(t)
+			e, checkout := writeCheckout(t, readerWS, readerRun)
+			runCheckoutGit(t, checkout, "repack", "-adq")
+			from, to := snapshotRange(t, e, readerRun, checkout)
+			store, err := e.snapshotStorePath(readerRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			putFile(t, filepath.Join(store, "objects", "info", "alternates"), filepath.Join(checkout, ".git", "objects")+"\n")
+			opens := watchOpens(t, plant.plant(t, e, checkout, "", h))
+			ctx, cancel := context.WithTimeout(t.Context(), readerDeadline)
+			defer cancel()
+			start := time.Now()
+			patch, err := e.RunPatch(ctx, readerRun, PatchRequest{From: from, To: to})
+			if took := time.Since(start); err != nil || took >= readerDeadline || !strings.Contains(patch.Text, "+two") {
+				t.Fatalf("range after %s = %q, %v; want the second edit", took.Round(time.Millisecond), patch.Text, err)
+			}
+			if got := opens(); len(got) > 0 {
+				t.Fatalf("the range opened %s", strings.Join(got, ", "))
+			}
+		})
+	}
+}
+
+func TestServerStartPointsStoresNamingTheirCheckoutAtTheReader(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	readerSnapshot(t, e, checkout)
+	store, err := e.snapshotStorePath(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternates := filepath.Join(store, "objects", "info", "alternates")
+	putFile(t, alternates, filepath.Join(checkout, ".git", "objects")+"\n")
+	again, err := New(e.cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if data, readErr := os.ReadFile(alternates); readErr != nil || strings.TrimSpace(string(data)) != filepath.Join(store, checkoutReaderDir, "objects") {
+		t.Fatalf("the store's alternates after a start = %q, %v; want its checkout reader", data, readErr)
+	}
+	if patch, patchErr := again.RunPatch(t.Context(), readerRun, PatchRequest{}); patchErr != nil || !strings.Contains(patch.Text, "+new") {
+		t.Fatalf("RunPatch = %q, %v", patch.Text, patchErr)
+	}
+}
+
+// TestCheckoutReaderCopiesAFileOnceWhateverItsNames gives one file ten pack
+// names, each with its own index, and then an eleventh.
+func TestCheckoutReaderCopiesAFileOnceWhateverItsNames(t *testing.T) {
+	const size = 8 << 20
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	_, idx, dir := readerPack(t, checkout)
+	randomFile(t, filepath.Join(dir, "pack-a0.pack"), size)
+	name := func(i int) {
+		if i > 0 {
+			if err := os.Link(filepath.Join(dir, "pack-a0.pack"), filepath.Join(dir, fmt.Sprintf("pack-a%d.pack", i))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		readerCopy(t, idx, filepath.Join(dir, fmt.Sprintf("pack-a%d.idx", i)))
+	}
+	for i := range 10 {
+		name(i)
+	}
+	refuseCheckoutLinks(t, syscall.EPERM)
+	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if got := readerBytes(t, e); got > 2*size {
+		t.Fatalf("the reader holds %d bytes for one %d-byte file", got, size)
+	}
+	name(10)
+	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if got := readerBytes(t, e); got > 2*size {
+		t.Fatalf("the reader holds %d bytes for one %d-byte file after another name", got, size)
+	}
+}
+
+func TestCheckoutReaderRefusesAFileAtTheLinkLimit(t *testing.T) {
+	const size = 8 << 20
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	_, idx, dir := readerPack(t, checkout)
+	randomFile(t, filepath.Join(dir, "pack-a0.pack"), size)
+	readerCopy(t, idx, filepath.Join(dir, "pack-a0.idx"))
+	refuseCheckoutLinks(t, syscall.EMLINK)
+	if _, err := refreshReader(t.Context(), e, checkout); !errors.Is(err, syscall.EMLINK) {
+		t.Fatalf("refresh = %v, want %v", err, syscall.EMLINK)
+	}
+	if got := readerBytes(t, e); got >= size {
+		t.Fatalf("the reader copied %d bytes of a file it may not link", got)
+	}
+}
+
+// TestCheckoutReaderStopsAtItsDeadline gives a refresh a checkout with many
+// loose objects, many other entries in its objects folder, then a reader
+// with many objects the checkout no longer holds, and each a short deadline.
+func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
+	const files, deadline, slack = 300000, 200 * time.Millisecond, time.Second
+	plant := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := range files {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%038x", i)), nil, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		plant func(t *testing.T, e *Engine, checkout string)
+	}{
+		{"loose objects", func(t *testing.T, _ *Engine, checkout string) {
+			plant(t, filepath.Join(checkout, ".git", "objects", "ee"))
+		}},
+		{"entries beside the object folders", func(t *testing.T, _ *Engine, checkout string) {
+			plant(t, filepath.Join(checkout, ".git", "objects"))
+		}},
+		{"obsolete links", func(t *testing.T, e *Engine, _ string) {
+			store, err := e.snapshotStorePath(readerRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plant(t, filepath.Join(store, checkoutReaderDir, "objects", "ee"))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, checkout := writeCheckout(t, readerWS, readerRun)
+			putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+			readerSnapshot(t, e, checkout)
+			c.plant(t, e, checkout)
+			ctx, cancel := context.WithTimeout(t.Context(), deadline)
+			defer cancel()
+			start := time.Now()
+			_, err := e.RunPatch(ctx, readerRun, PatchRequest{})
+			if took := time.Since(start); took > deadline+slack {
+				t.Fatalf("RunPatch with a %s deadline took %s: %v", deadline, took.Round(time.Millisecond), err)
+			}
+			for name, free := range map[string]func() bool{
+				"snapshot":   e.snapshotLock(readerRun).TryLock,
+				"alternates": e.storeLocksOf(readerRun).alternates.TryLock,
+			} {
+				if !free() {
+					t.Fatalf("the %s lock is still held", name)
+				}
+			}
+			e.snapshotLock(readerRun).Unlock()
+			e.storeLocksOf(readerRun).alternates.Unlock()
+			ctx, cancel = context.WithTimeout(t.Context(), readerDeadline)
+			defer cancel()
+			if _, err = refreshReader(ctx, e, checkout); err != nil {
+				t.Fatalf("a refresh after the cut-short one: %v", err)
+			}
+		})
+	}
+}
+
+// TestCheckoutReaderFreesWhatItNoLongerNeedsFirst leaves an obsolete copy
+// and crash-left files in the reader, then refreshes with no free disk.
+func TestCheckoutReaderFreesWhatItNoLongerNeedsFirst(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	refuseCheckoutLinks(t, syscall.EPERM)
+	dst, err := refreshReader(t.Context(), e, checkout)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	old, err := filepath.Glob(filepath.Join(dst, "pack", "*.pack"))
+	if err != nil || len(old) != 1 {
+		t.Fatalf("the reader holds packs %v, %v", old, err)
+	}
+	crashed := []string{
+		filepath.Join(dst, "pack", ".copy-123"),
+		filepath.Join(filepath.Dir(dst), "copies", "pack.pack-x.pack.1-2-3-4.part"),
+	}
+	for _, path := range crashed {
+		putFile(t, path, "left by a crash\n")
+	}
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	runCheckoutGit(t, checkout, "add", "new.txt")
+	runCheckoutGit(t, checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "new")
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	free, err := disk.Free(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.vmReceiveReserved = int64(free)
+	if _, err = refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("refresh with no free disk = %v, want %v", err, ErrSnapshotStorageLimit)
+	}
+	for _, path := range append(old, crashed...) {
+		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("%s is still in the reader: %v", path, statErr)
+		}
+	}
+}
+
+// TestCheckoutReaderFinishesACopyLongerThanItsDeadline gives each refresh
+// a deadline shorter than one copy of a large pack.
+func TestCheckoutReaderFinishesACopyLongerThanItsDeadline(t *testing.T) {
+	const size, deadline, attempts = 256 << 20, 20 * time.Millisecond, 200
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	_, idx, dir := readerPack(t, checkout)
+	randomFile(t, filepath.Join(dir, "pack-big.pack"), size)
+	readerCopy(t, idx, filepath.Join(dir, "pack-big.idx"))
+	refuseCheckoutLinks(t, syscall.EPERM)
+	for i := range attempts {
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		dst, err := refreshReader(ctx, e, checkout)
+		cancel()
+		if err == nil {
+			if i == 0 {
+				t.Fatalf("one refresh copied %d bytes within %s", size, deadline)
+			}
+			packs, globErr := filepath.Glob(filepath.Join(dst, "pack", "*.pack"))
+			for _, pack := range packs {
+				if info, statErr := os.Stat(pack); globErr != nil || statErr != nil || info.Size() == size && !sameBytes(t, pack, filepath.Join(dir, "pack-big.pack")) {
+					t.Fatalf("%s is not a copy of the checkout's pack: %v, %v", pack, globErr, statErr)
+				}
+			}
+			return
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("refresh: %v", err)
+		}
+	}
+	t.Fatalf("%d refreshes with a %s deadline never finished copying %d bytes", attempts, deadline, size)
+}
+
+func sameBytes(t *testing.T, a, b string) bool {
+	t.Helper()
+	x, err := os.ReadFile(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := os.ReadFile(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Equal(x, y)
+}
+
+func TestOwnershipCheckLinksFromTheCheckoutReader(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	putFile(t, filepath.Join(checkout, "own.txt"), "own content\n")
+	runCheckoutGit(t, checkout, "add", "own.txt")
+	runCheckoutGit(t, checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "own")
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	runCheckoutGit(t, checkout, "repack", "-adq")
+	refuseCheckoutLinks(t, syscall.EPERM)
+	readerSnapshot(t, e, checkout)
+	store, err := e.snapshotStorePath(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := e.sessionHolds(t.Context(), readerRun, store, checkout, []string{head})
+	if err != nil || !held[head] {
+		t.Fatalf("sessionHolds = %v, %v; want %s held", held, err, head)
+	}
+}
