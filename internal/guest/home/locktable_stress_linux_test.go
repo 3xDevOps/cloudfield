@@ -133,6 +133,8 @@ type stressHandle struct {
 	kind    int
 	busy    bool
 	closing bool
+	// released is the run the table began the handle's last Release under.
+	released string
 }
 
 // stressRecord is one owner's lock on a file at the service: its type and
@@ -548,10 +550,15 @@ func (st *stress) beginAgain() error {
 	return nil
 }
 
-// closing reports whether each of hs is closing: what the table believes
-// through them may be gone at a new run, which their Releases end.
+// closing reports whether each of hs is closed, or closing with its
+// Release begun under an older run than the table's: the new run forgot
+// that Release out, and what the table believes through the handle may be
+// gone until the Release, sent again, ends it.
 func (st *stress) closing(hs ...uint64) bool {
-	return len(hs) > 0 && !slices.ContainsFunc(hs, func(h uint64) bool { sh := st.handles[h]; return sh != nil && !sh.closing })
+	return len(hs) > 0 && !slices.ContainsFunc(hs, func(h uint64) bool {
+		sh := st.handles[h]
+		return sh != nil && (!sh.closing || sh.released == st.tab.run)
+	})
 }
 
 // forgetEnded forgets each pending release whose record the table forgot:
@@ -762,6 +769,9 @@ func (st *stress) program() error {
 		return fmt.Errorf("a program call began during a recovery: %+v", *c)
 	}
 	sh.busy, sh.closing = true, c.kind == callRelease
+	if sh.closing {
+		sh.released = c.c.run
+	}
 	st.send(c)
 	return nil
 }
@@ -1339,7 +1349,7 @@ func (st *stress) drain() (bool, error) {
 	if c.c, err = st.tab.releasing(noWait(), h); err != nil {
 		return false, fmt.Errorf("a Release waited with no recovery running: %w", err)
 	}
-	sh.busy = true
+	sh.busy, sh.released = true, c.c.run
 	st.send(c)
 	return false, nil
 }
