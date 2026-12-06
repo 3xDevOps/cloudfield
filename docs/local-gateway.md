@@ -2260,7 +2260,10 @@ merges or rebases onto newer upstream work is therefore charged only for its
 own changes, as in a GitHub pull request. The base never moves behind the
 fork point (the `aether.base` commit its identity record pins): when the
 tracking ref is missing, unreadable, or not a descendant of the fork point,
-or the checkout predates the recorded base branch, the fork point is the base.
+shares no history with `HEAD`, or lies behind the history of a shallow
+checkout, or the checkout predates the recorded base branch, the fork point
+is the base. Any other failure to read the history fails the diff with git's
+error.
 The server reads the tracking ref as plain data and never runs Git against the
 checkout's own repository. Rendering leaves the checkout alone: the
 worktree is staged into a scratch index with its own scratch object directory,

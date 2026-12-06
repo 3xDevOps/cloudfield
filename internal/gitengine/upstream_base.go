@@ -2,6 +2,8 @@ package gitengine
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"strings"
 	"unicode/utf8"
 
@@ -15,28 +17,40 @@ const snapshotUpstreamRef = "refs/aether/upstream"
 // HEAD and the checkout's origin/<baseBranch>. A run that merged or rebased
 // onto newer upstream work is then charged only for its own changes. The
 // result never precedes forkPoint: whenever the merge base is not a
-// descendant of it, or any input is missing or invalid, forkPoint is used.
+// descendant of it, there is none, the ref is missing or invalid, or a
+// shallow checkout's history ends before it, forkPoint is used. Any other
+// failure is returned.
 //
 // head is the checkout's validated HEAD commit, empty when it could not be
 // read. The tracking ref is read as inert data and validated in the
 // server-owned scratch store; Git never reads the checkout's own repository.
-func (e *Engine) effectiveBase(ctx context.Context, run domain.RunID, checkout, head, forkPoint, baseBranch string) string {
+func (e *Engine) effectiveBase(ctx context.Context, run domain.RunID, checkout, head, forkPoint, baseBranch string) (string, error) {
 	tip := e.upstreamTip(checkout, baseBranch)
 	if tip == "" || head == "" {
-		return forkPoint
+		return forkPoint, nil
 	}
 	store, err := e.checkedStore(ctx, run)
 	if err != nil {
-		return forkPoint
+		return "", err
 	}
 	base, err := e.git(ctx, store, "merge-base", head, tip)
-	if err != nil || !validObjectID(base) {
-		return forkPoint
+	if err == nil && validObjectID(base) {
+		if _, err = e.git(ctx, store, "merge-base", "--is-ancestor", forkPoint, base); err == nil {
+			return base, nil
+		}
 	}
-	if _, ancestorErr := e.git(ctx, store, "merge-base", "--is-ancestor", forkPoint, base); ancestorErr != nil {
-		return forkPoint
+	var exit *exec.ExitError
+	if err == nil || errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return forkPoint, nil
 	}
-	return base
+	if gitDir, openErr := e.openCheckoutGit(checkout); openErr == nil {
+		shallow, _ := checkoutShallow(gitDir)
+		_ = gitDir.Close()
+		if shallow != nil {
+			return forkPoint, nil
+		}
+	}
+	return "", err
 }
 
 // upstreamTip is the commit the checkout's origin/<baseBranch> names, read as
@@ -56,20 +70,20 @@ func (e *Engine) upstreamTip(checkout, baseBranch string) string {
 // publishedBaseTree is the tree of the base the published snapshot's stats
 // were measured against: refs/aether/upstream, or the fork-point tree for a
 // store written before it was recorded. Empty when nothing is published.
-func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) string {
+func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) (string, error) {
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
 	store, err := e.checkedStore(ctx, run)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for _, ref := range []string{snapshotUpstreamRef, "refs/aether/base"} {
 		if tree, _, refErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", ref); refErr == nil {
-			return strings.TrimSpace(tree)
+			return strings.TrimSpace(tree), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // maxHeadSubjectBytes bounds the commit subject a run.diff event carries.

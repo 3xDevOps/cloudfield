@@ -2564,8 +2564,11 @@ once per file however many names the file has; each copy needs what it
 still has to write plus 128 MiB free on that disk beyond other writes in
 progress. Otherwise snapshots, diffs and publishes of the session fail with
 `snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
-free`; free space on that disk and the next one succeeds. Files the checkout
-no longer holds leave the reader before anything is copied. One update, with
+free`; free space on that disk and the next one succeeds. Unused copies
+leave the reader before anything is copied. Files the checkout no longer
+holds leave after what it holds now is in place, so a git reading the
+reader meanwhile finds every object; when the disk refuses a copy they
+leave at once and the operation fails. One update, with
 its wait for another update of the same session, stops after 30 seconds,
 failing that operation, and the next goes on from there, inside a copy too.
 Removing a session's checkout or history waits for its reads and its

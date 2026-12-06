@@ -96,9 +96,12 @@ const checkoutReaderDir = "checkout-reader"
 
 // checkoutReader brings run's checkout reader up to date with the object
 // files checkout holds now, within snapshotTimeout, and returns its objects
-// folder. What the checkout no longer holds leaves first (pruneReader), then
-// what it holds is linked (linkCheckoutObjects); work done before the
-// deadline stays for the next call. A copy takes free disk (reserveCopy). A store that borrows a workspace repository's objects
+// folder. Unused copies and partial copies leave first, then what the
+// checkout holds is linked (linkCheckoutObjects), and only then does what it
+// no longer holds leave (pruneReader), so a git reading the reader meanwhile
+// finds every object; when the disk refuses a copy, that leaves too and the
+// update fails. Work done before the deadline stays for the next call. A
+// copy takes free disk (reserveCopy). A store that borrows a workspace repository's objects
 // already holds the history on its own, so its objects folder is returned
 // instead. The caller holds run's alternates lock.
 func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout string) (string, error) {
@@ -120,10 +123,13 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	dst := filepath.Join(reader, "objects")
 	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies")}
 	if err = os.MkdirAll(dst, 0o700); err == nil {
-		err = pruneReader(ctx, objects, dst, &copies)
+		err = pruneReader(ctx, objects, dst, &copies, false)
 	}
 	if err == nil {
 		err = linkCheckoutObjects(ctx, objects, dst, &copies)
+		if err == nil || errors.Is(err, ErrSnapshotStorageLimit) {
+			err = errors.Join(err, pruneReader(ctx, objects, dst, &copies, true))
+		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("gitengine: checkout reader of session %s: %w", run, err)
@@ -175,13 +181,16 @@ func (e *Engine) retireCheckoutAlternates() error {
 	return nil
 }
 
-// pruneReader removes from dst every file whose name the checkout's objects
-// no longer hold as an object file, and from copies.dir every copy no file
-// of dst is a link to and every partial copy of a file that changed or went.
-func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *objectCopies) error {
+// pruneReader removes, with links set, from dst every file whose name the
+// checkout's objects no longer hold as an object file, and then from
+// copies.dir every copy no file of dst is a link to and every partial copy
+// of a file that changed or went.
+func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *objectCopies, links bool) error {
 	packs, err := checkoutPacks(ctx, objects)
 	if err != nil {
 		return err
+	} else if !links {
+		return pruneCopies(ctx, objects, dst, packs, copies)
 	}
 	err = eachEntry(ctx, dst, func(folder fs.DirEntry) error {
 		path := filepath.Join(dst, folder.Name())
@@ -215,6 +224,10 @@ func pruneReader(ctx context.Context, objects *os.Root, dst string, copies *obje
 	if err != nil {
 		return err
 	}
+	return pruneCopies(ctx, objects, dst, packs, copies)
+}
+
+func pruneCopies(ctx context.Context, objects *os.Root, dst string, packs map[string]string, copies *objectCopies) error {
 	return eachEntry(ctx, copies.dir, func(file fs.DirEntry) error {
 		path := filepath.Join(copies.dir, file.Name())
 		info, statErr := os.Lstat(path)
