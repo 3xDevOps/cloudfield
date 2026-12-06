@@ -262,6 +262,14 @@ func TestAStageHeldOnlyByAReaderIsNotTheFile(t *testing.T) {
 	w.release()
 	r.fsync()
 	expectWhole(t, "a reader's fsync after the writer closed", home, rel, b, old)
+	if got := readVia(t, a, pinnedShare(rel)); got != old {
+		t.Errorf("a reader opened after the writer closed reads %.40q, want the file", got)
+	}
+	w = openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+	w.write(0, "X")
+	w.fsync()
+	expectWhole(t, "a later writer's partial overwrite", home, rel, b, "X"+old[1:])
+	w.release()
 	r.release()
 
 	w = openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
