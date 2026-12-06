@@ -147,6 +147,79 @@ func TestKnowledgeAHeldFirstMessageCarriesThePackAsItStands(t *testing.T) {
 	}
 }
 
+// A taskless session launched, or resumed, with the switch off sends its
+// first message what the switch off gives the owner when it is sent: none
+// of a note removed after the launch or resume, or after a first message
+// the agent refused, and none of a previous owner's own pins once a
+// handoff moved it.
+func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *testing.T) {
+	const marker, own = "RESUME-MARKER-4K1 name the lock", "OWN-MARKER-9Q2 keep my notes"
+	for _, opened := range []string{"launched", "resumed", "refused"} {
+		for _, name := range []string{"purge", "handoff"} {
+			t.Run(opened+", "+name, func(t *testing.T) {
+				e := newHandoffEnv(t)
+				withCoordination(t, e.testEnv)
+				add := func(text, scope string) string {
+					res, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{WorkspaceID: string(e.ws.ID), Kind: "convention", Text: text, Scope: scope, Pin: true})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return res.Item.ID
+				}
+				note := add(marker, "workspace")
+				add(own, "member")
+				if opened != "resumed" {
+					switchOff(t, e.testEnv)
+					run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+					if err != nil {
+						t.Fatal(err)
+					}
+					e.run = run
+					waitFor(t, "the agent's session, open", func() bool { return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) })
+				} else {
+					e.launch(t)
+					if err := e.sched.Pause(t.Context(), e.run.ID, e.member.ID); err != nil {
+						t.Fatal(err)
+					}
+					switchOff(t, e.testEnv)
+					if err := e.sched.Resume(t.Context(), e.run.ID, e.member.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if opened == "refused" {
+					// A first message the agent refused gives its instructions back.
+					c, settle := e.sched.acp.claimInstructions(e.run.ID, e.sched.acp.session(e.run.ID), false)
+					release, err := e.sched.acp.ownInstructions(t.Context(), e.run.ID, c)
+					if err != nil {
+						t.Fatal(err)
+					}
+					release()
+					settle(errors.New("refused"))
+				}
+				if name == "purge" {
+					if _, err := e.mem.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: note}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					<-handOff(t, e.sched, e.testEnv, e.run.ID, e.to.ID, func() bool { return true })
+				}
+				e.prompt(t, e.sched, e.run.ID, "hello")
+				waitFor(t, "the first message", func() bool { return len(e.prompts(t)) == 1 })
+				got := e.prompts(t)[0]
+				if !strings.Contains(got, "You are Cloudfield session") || strings.Contains(got, "<cloudfield-context") {
+					t.Fatalf("first message %q; want the instructions, without a pack", got)
+				}
+				if name == "purge" && strings.Contains(got, "RESUME-MARKER-4K1") {
+					t.Fatalf("first message %q; want none of the removed note", got)
+				}
+				if name == "handoff" && (strings.Contains(got, "OWN-MARKER-9Q2") || !strings.Contains(got, "RESUME-MARKER-4K1")) {
+					t.Fatalf("first message %q; want the new owner's brief, without the previous owner's own pin", got)
+				}
+			})
+		}
+	}
+}
+
 // An open that gives the agent what the switch off gives before the first
 // message, as every open does once the switch is off, leaves the pack
 // waiting for it not given, with the reason, and that message carries the

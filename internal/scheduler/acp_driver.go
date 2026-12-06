@@ -115,6 +115,9 @@ type acpRun struct {
 	// sendingPack is a prompt that took instructions carrying a pack and
 	// has not yet settled them: the agent may have the pack.
 	sendingPack bool
+	// claimed is closed once the prompt holding the instructions sends
+	// them or gives them back; nil while no prompt holds them.
+	claimed chan struct{}
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
@@ -329,6 +332,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		// the callback.
 		settle(err)
 	}
+	instructions.done()
 	if err == nil {
 		d.continued(sess, run.ID)
 	}
@@ -341,10 +345,10 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	return receipt.Outcome, err
 }
 
-// pendingPack is what undelivered first-message instructions need while
-// they carry a launch's or an open's pack: the owner it was resolved for,
-// its delivery and the route that recorded it, the guide that builds them
-// again for another, and what the switch off gives.
+// pendingPack is what undelivered first-message instructions need to be
+// built again when they are sent: the route a pack they get records and
+// the guide. While they carry a launch's or an open's pack, also the owner
+// it was resolved for, its delivery, and what the switch off gives.
 type pendingPack struct {
 	owner    domain.MemberID
 	delivery int64
@@ -353,34 +357,74 @@ type pendingPack struct {
 	unpacked string
 }
 
+func (p *pendingPack) carries() bool {
+	return p != nil && p.delivery != 0
+}
+
 // claimedInstructions are the run instructions one prompt took, with
 // what they need while they carry a launch's pack.
 type claimedInstructions struct {
 	text    string
 	pending *pendingPack
+	sent    func()
 }
+
+// done says the prompt that took c has handed it to the agent's session.
+func (c *claimedInstructions) done() {
+	if c.sent != nil {
+		c.sent()
+	}
+}
+
+// claimWait bounds how long a prompt waits for another prompt that took
+// the instructions to send them or give them back.
+const claimWait = 10 * time.Second
 
 // claimInstructions takes the run instructions sess still owes for one
 // prompt, onlyPacked only those that carry a pack. settle gives them
 // back, as the prompt left them, when that prompt never reached the
 // agent, and records a pack they carry as given when it did; only its
-// first call counts.
+// first call counts. Instructions another prompt took and has neither
+// sent nor given back are waited for, up to claimWait.
 func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, onlyPacked bool) (*claimedInstructions, func(error)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.runs[run]
-	if r == nil || r.session != sess || r.instructions == "" || onlyPacked && r.pending == nil {
+	for limit := time.After(claimWait); r != nil && r.instructions == "" && r.claimed != nil; r = d.runs[run] {
+		claimed := r.claimed
+		d.mu.Unlock()
+		select {
+		case <-claimed:
+		case <-limit:
+		}
+		d.mu.Lock()
+		if claimed == r.claimed {
+			break
+		}
+	}
+	if r == nil || r.session != sess || r.instructions == "" || onlyPacked && !r.pending.carries() {
 		return &claimedInstructions{}, func(error) {}
 	}
 	c := &claimedInstructions{text: r.instructions, pending: r.pending}
-	carried := r.pending != nil
+	carried := r.pending.carries()
 	r.instructions, r.pending, r.sendingPack = "", nil, carried
+	claimed := make(chan struct{})
+	r.claimed = claimed
+	c.sent = sync.OnceFunc(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if r.claimed == claimed {
+			r.claimed = nil
+		}
+		close(claimed)
+	})
 	var once sync.Once
 	return c, func(err error) {
+		defer c.done()
 		once.Do(func() {
 			// The pack stays the prompt's until it is recorded given or
 			// handed back, so a resume never finds it unsent in between.
-			if err == nil && c.pending != nil {
+			if err == nil && c.pending.carries() {
 				if serr := d.s.cfg.Store.SettleKnowledgeFirstMessage(context.Background(), c.pending.delivery, true, ""); serr != nil {
 					slog.Warn("scheduler: record the context pack given with the first message", "run", run, "error", serr)
 				}
@@ -404,8 +448,9 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 // ownership a handoff takes, which the caller releases once the prompt
 // carrying c is sent: a pack resolved for an earlier owner is resolved
 // again for the new one, and so is one packWithdrawn finds no longer
-// standing. With the switch off c becomes what the switch off gives the
-// owner now. A withdrawn pack is recorded as not given, for its reason.
+// standing, and instructions that carry none get one once the switch is
+// on. With the switch off c becomes what the switch off gives the owner
+// now. A withdrawn pack is recorded as not given, for its reason.
 // Its callers may hold the session's control, so it never waits for a
 // handoff: it fails with errHandoffInProgress, and the caller gives c
 // back for the delivery after the handoff.
@@ -422,17 +467,21 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		release()
 		return nil, fmt.Errorf("read the session's owner: %w", err)
 	}
+	var held *contextPack
+	if c.pending.carries() {
+		held = &contextPack{delivery: &store.KnowledgeDelivery{ID: c.pending.delivery}}
+	}
 	unlock := d.s.lockPackFiles(run)
-	packed, why, err := d.s.packWithdrawn(ctx, owned, &contextPack{delivery: &store.KnowledgeDelivery{ID: c.pending.delivery}})
+	packed, why, err := d.s.packWithdrawn(ctx, owned, held)
 	unlock()
-	if err == nil && why != nil {
+	if err == nil && why != nil && held != nil {
 		err = d.s.cfg.Store.SettleKnowledgeFirstMessage(ctx, c.pending.delivery, false, fmt.Errorf("%w: %w", errPackWithdrawn, why).Error())
 	}
 	if err != nil {
 		release()
 		return nil, err
 	}
-	if packed && owned.MemberID == c.pending.owner && why == nil {
+	if held != nil && packed && owned.MemberID == c.pending.owner && why == nil {
 		return release, nil
 	}
 	var pack *contextPack
@@ -456,7 +505,7 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		return nil, err
 	}
 	if !packed {
-		c.text, c.pending = unpacked, nil
+		c.text, c.pending = unpacked, &pendingPack{route: c.pending.route, guide: c.pending.guide}
 		return release, nil
 	}
 	c.text = text
@@ -595,14 +644,14 @@ func (d *acpDriver) packAfterOwnership(entry *supervised, reason string) {
 
 // unpackInstructions gives a surviving session's open what the switch off
 // gives: undelivered first-message instructions that carry the launch's
-// pack become those it would carry without one, and the pack is recorded
-// as not given, for reason.
+// pack become those it would carry without one, built again when they
+// are sent, and the pack is recorded as not given, for reason.
 func (d *acpDriver) unpackInstructions(ctx context.Context, run domain.RunID, reason string) error {
 	d.mu.Lock()
 	var unpacked *pendingPack
-	if r := d.runs[run]; r != nil && r.pending != nil {
+	if r := d.runs[run]; r != nil && r.pending.carries() {
 		unpacked = r.pending
-		r.instructions, r.pending = r.pending.unpacked, nil
+		r.instructions, r.pending = r.pending.unpacked, &pendingPack{route: unpacked.route, guide: unpacked.guide}
 	}
 	d.mu.Unlock()
 	if unpacked == nil {
@@ -1352,6 +1401,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	if systemPrompt == "" && (task == "" && (fresh || !acphost.Answered(sess.Log())) || pending != nil) {
+		if pending == nil && !packed {
+			route := launchRoute(channelFirstMessage)
+			if !fresh {
+				route = openRoute(channelFirstMessage, false)
+			}
+			pending = &pendingPack{route: route, guide: guide}
+		}
 		// Under the lock: a spare's agent is published while it waits.
 		d.mu.Lock()
 		r.instructions, r.pending = instructions, pending

@@ -1790,6 +1790,56 @@ func TestEnhancedTasklessRunAppendsInstructionsOnceToConcurrentPrompts(t *testin
 	}
 }
 
+// A message that arrives while a wake holds the instructions it has not
+// sent yet waits for that wake, so one of the two prompts carries them.
+func TestEnhancedAMessageWaitsForAWakeHoldingTheInstructions(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	run := e.launchACP(t, "")
+	waitFor(t, "idle session", func() bool { return e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID) })
+	// The wake stalls inside ownInstructions, after its claim.
+	unlock := e.sched.lockPackFiles(run.ID)
+	woke := make(chan error, 1)
+	go func() { woke <- e.sched.WakeEnhanced(t.Context(), run.ID, "inbox hint") }()
+	waitFor(t, "the wake's claim", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.runs[run.ID].instructions == ""
+	})
+	injected := make(chan error, 1)
+	go func() {
+		_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskPermission}, false, nil)
+		injected <- err
+	}()
+	select {
+	case <-injected:
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	if err := <-woke; err != nil {
+		t.Fatalf("WakeEnhanced: %v", err)
+	}
+	instructions := "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
+	var prompts [][]string
+	waitFor(t, "both prompts", func() bool {
+		prompts = nil
+		for _, p := range rt.all()[0].wire.prompts(t) {
+			prompts = append(prompts, textOf(p))
+		}
+		return len(prompts) == 2
+	})
+	count := 0
+	for _, p := range prompts {
+		if slices.Contains(p, instructions) {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("prompts %q: %d carry the instructions, want one", prompts, count)
+	}
+}
+
 func TestEnhancedTasklessRunGetsInstructionsBackFromABusyWake(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
@@ -1801,11 +1851,18 @@ func TestEnhancedTasklessRunGetsInstructionsBackFromABusyWake(t *testing.T) {
 	if instructions.text != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}) {
 		t.Fatalf("claimed %q, want the session instructions", instructions.text)
 	}
-	if again, _ := e.sched.acp.claimInstructions(run.ID, sess, false); again.text != "" {
-		t.Fatalf("a second claim got %q, want none while the first is out", again.text)
+	again := make(chan string, 1)
+	go func() {
+		c, _ := e.sched.acp.claimInstructions(run.ID, sess, false)
+		again <- c.text
+	}()
+	select {
+	case got := <-again:
+		t.Fatalf("a second claim got %q while the first was out, want it to wait", got)
+	case <-time.After(100 * time.Millisecond):
 	}
 	settle(errACPBusy)
-	if got, _ := e.sched.acp.claimInstructions(run.ID, sess, false); got.text != instructions.text {
-		t.Fatalf("claim after a busy wake = %q, want the instructions back", got.text)
+	if got := <-again; got != instructions.text {
+		t.Fatalf("claim after a busy wake = %q, want the instructions back", got)
 	}
 }
