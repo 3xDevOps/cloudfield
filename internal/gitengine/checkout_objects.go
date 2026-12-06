@@ -115,7 +115,9 @@ func linkObjectsPass(ctx context.Context, objects *os.Root, dst string, copies *
 
 func linkLoose(ctx context.Context, src *os.Root, dst string, copies *objectCopies) (changed bool, err error) {
 	files, err := fs.ReadDir(src.FS(), ".")
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	} else if err != nil {
 		return false, err
 	}
 	if err = os.MkdirAll(dst, 0o700); err != nil {

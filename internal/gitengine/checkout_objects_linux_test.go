@@ -315,6 +315,25 @@ func TestCommitAcrossARepack(t *testing.T) {
 	runCheckoutGit(t, checkout, "fsck", "--strict", "--no-dangling")
 }
 
+func TestLinkingObjectsListsAgainWhenAFolderGoes(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "81")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.OpenRoot(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Close() }()
+	if err = os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := linkLoose(t.Context(), src, filepath.Join(t.TempDir(), "81"), &objectCopies{})
+	if err != nil || !changed {
+		t.Fatalf("linkLoose = %v, %v; want true, nil", changed, err)
+	}
+}
+
 func TestLinkingObjectsStopsWhenCancelled(t *testing.T) {
 	_, checkout := writeCheckout(t, "ws-cancel", "run-cancel")
 	objects, err := os.OpenRoot(filepath.Join(checkout, ".git", "objects"))
