@@ -219,7 +219,7 @@ Open the **dashboard**, the web app where you work with Cloudfield. The desktop
 app shows it, and so does `cfd gui`, which serves it in a browser tab from
 your computer. It shows **Onboarding** (**Connect**, **Repository**, **Agent**,
 **First session**, which match steps 3 to 6 here) until you finish. If you linked
-in a terminal, it opens at the **Board** instead; click **Add your repository**
+in a terminal, it opens at **Home** instead; click **Add your repository**
 there. **Settings → General → Setup guide → Open guide** reopens onboarding.
 
 ### GitHub repository
@@ -379,7 +379,7 @@ returns the same session instead of starting another. Ctrl-C while the
 command waits for room on a full server cancels the launch instead
 ([Launch the first session](agents.md#6-launch-the-first-session)).
 
-It worked if the session is under **Working** on the **Board**, the dashboard's
+It worked if the session is under **Working** on **Home**, the dashboard's
 page of sessions, and `cfd sessions` lists it.
 
 ### Working across repos
@@ -421,7 +421,7 @@ merge. A subsession inherits its parent's extra repos ([teams.md](teams.md#subse
 
 ## 7. Watch it
 
-The **Board** groups sessions into **Needs you**, **Working** and **Finished**.
+**Home** groups sessions into **Needs you**, **Working** and **Finished**.
 Open a session to see its views:
 
 | View | Shows |

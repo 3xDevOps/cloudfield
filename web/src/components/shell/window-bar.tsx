@@ -55,7 +55,7 @@ export function WindowControls() {
   return (
     <div
       data-slot="window-controls"
-      className="ml-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+      className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
     >
       <Button variant="ghost" size="icon" label="Minimize" onClick={() => controls.minimize()}>
         <Minus />

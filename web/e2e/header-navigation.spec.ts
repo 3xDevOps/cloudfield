@@ -10,8 +10,8 @@ test('header navigation preserves destinations and focus across resize and text-
   await page.evaluate(() => document.fonts.ready)
 
   const navigation = page.getByRole('navigation', { name: 'Main navigation' })
-  const board = navigation.getByRole('button', { name: 'Board', exact: true })
-  const templates = navigation.getByRole('button', { name: 'Templates', exact: true })
+  const home = navigation.getByRole('button', { name: 'Home', exact: true })
+  const activity = navigation.getByRole('button', { name: 'Activity', exact: true })
   const more = navigation.getByRole('button', { name: 'More navigation' })
   const menu = page.getByRole('menu', { name: 'More navigation' })
   const textSize = async (name: string) => {
@@ -20,39 +20,40 @@ test('header navigation preserves destinations and focus across resize and text-
     await page.getByRole('option', { name, exact: true }).click()
   }
 
-  // With the sidebar open, every destination fits at the default text size
-  // from 768px up, and below that a phone has the tab bar instead of this row.
+  // The version beside the mark takes a build's own width: 880px holds every
+  // destination at the default text size and not at Larger, whether the
+  // build reports a bare commit or one with -dirty.
   await textSize('Larger')
-  await templates.focus()
+  await activity.focus()
   await page.setViewportSize({ width: 800, height: 844 })
   await expect(more).toBeFocused()
-  await expect(board).toBeVisible()
-  await expect(templates).toBeHidden()
+  await expect(home).toBeVisible()
+  await expect(activity).toBeHidden()
 
   await more.press('Enter')
-  await menu.getByRole('menuitem', { name: 'Templates', exact: true }).click()
+  await menu.getByRole('menuitem', { name: 'Activity', exact: true }).click()
   await expect(menu).toBeHidden()
-  await expect(page.getByRole('heading', { level: 1, name: 'Templates', exact: true })).toBeFocused()
+  await expect(page.getByRole('heading', { level: 1, name: 'Activity', exact: true })).toBeFocused()
 
   await more.press('Enter')
-  await menu.getByRole('menuitem', { name: 'Templates', exact: true }).focus()
+  await menu.getByRole('menuitem', { name: 'Activity', exact: true }).focus()
   await page.setViewportSize({ width: 1280, height: 900 })
   await expect(menu).toBeHidden()
-  await expect(templates).toBeFocused()
+  await expect(activity).toBeFocused()
   await expect(more).toBeHidden()
 
-  await page.setViewportSize({ width: 800, height: 900 })
-  await expect(templates).toBeHidden()
+  await page.setViewportSize({ width: 880, height: 900 })
+  await expect(activity).toBeHidden()
   await textSize('Default')
-  await expect(templates).toBeVisible()
+  await expect(activity).toBeVisible()
   await expect(more).toBeHidden()
 
   await page.getByLabel('Text size', { exact: true }).click()
   await page.getByRole('option', { name: 'Larger', exact: true }).click()
-  await expect(templates).toBeHidden()
-  await expect(board).toBeVisible()
+  await expect(activity).toBeHidden()
+  await expect(home).toBeVisible()
   await more.press('Enter')
-  await expect(menu.getByRole('menuitem', { name: 'Templates', exact: true })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Activity', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(more).toBeFocused()
 })
