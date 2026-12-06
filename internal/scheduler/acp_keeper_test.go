@@ -242,6 +242,37 @@ func TestEnhancedRunRestartsAnAgentASignalKilled(t *testing.T) {
 	}
 }
 
+// A server that shuts down while it restarts a killed agent waits for the
+// restart, so nothing the restart writes outlives Close.
+func TestCloseWaitsForAKilledAgentsRestart(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	restarting, closed, held := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	rt.mu.Lock()
+	rt.onAttach = func() error {
+		defer close(held)
+		close(restarting)
+		<-e.sched.superCtx.Done()
+		// The window in which a Close that does not wait returns.
+		select {
+		case <-closed:
+			t.Error("Close returned while the killed agent's restart was under way")
+		case <-time.After(time.Second):
+		}
+		return nil
+	}
+	rt.mu.Unlock()
+	killAgent(t, rt.all()[0])
+	<-restarting
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(closed)
+	<-held
+}
+
 func TestAKilledAgentIsNotRestartedOnAHostShortOfMemory(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t, hostMemoryAvailable(1<<30))

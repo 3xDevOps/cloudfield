@@ -252,8 +252,20 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 
 // restartKilled starts the agent a signal killed again and restores its
 // conversation, under the run's op lock. watch's acpLostAgain guard keeps an
-// agent that is killed on every start from restarting in a loop.
+// agent that is killed on every start from restarting in a loop. Close
+// waits for the restart; a server already shutting down leaves the dead
+// agent to the next server's open, which restores the session.
 func (d *acpDriver) restartKilled(entry *supervised, sig int) {
+	d.s.mu.Lock()
+	closing := d.s.superCtx.Err() != nil
+	if !closing {
+		d.s.wg.Add(1)
+	}
+	d.s.mu.Unlock()
+	if closing {
+		return
+	}
+	defer d.s.wg.Done()
 	why := "The agent's ACP server was killed"
 	// The kernel's OOM killer sends signal 9.
 	if sig == 9 {

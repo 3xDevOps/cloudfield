@@ -1223,7 +1223,7 @@ func (s *Scheduler) Close() error {
 		})
 	}
 	step("github sign-ins", "GitHub sign-ins under way to end", s.closeGitHubOAuth)
-	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, and the start of an Enhanced session's agent", s.wg.Wait)
+	step("background work", "what the scheduler started on its own to return: the supervision of each session and terminal, sleeps under way, spare sessions being made or removed, account moves, the start of an Enhanced session's agent, and the restart of a killed one", s.wg.Wait)
 	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
 	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
 	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
