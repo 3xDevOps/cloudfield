@@ -117,6 +117,30 @@ func (sp *space) truncate(fd int, size int64) syscall.Errno {
 	return errnoOf(unix.Ftruncate(fd, size))
 }
 
+// cutWrite is what a WriteCut of n bytes to fd's file must fail with: what
+// a write of n bytes at 0 would fail with after a truncate to zero, which
+// records the file's bound as its first cut.
+func (sp *space) cutWrite(fd int, n int64) syscall.Errno {
+	low := sp.low()
+	if low == 0 {
+		return 0
+	}
+	st, errno := statFD(fd)
+	if errno != 0 {
+		return errno
+	}
+	id := nodeID(&st)
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if _, cut := sp.held[id]; !cut && st.Size > 0 {
+		sp.held[id] = int64(st.Blocks) * 512
+	}
+	if n > sp.held[id] {
+		return low
+	}
+	return 0
+}
+
 // avail is how many free blocks of st's filesystem, the one holding root, a
 // VM can fill: on the data filesystem, those above the reserve.
 func (sp *space) avail(root int, st *unix.Statfs_t) (uint64, syscall.Errno) {

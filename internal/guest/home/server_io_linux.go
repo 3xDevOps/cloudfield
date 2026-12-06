@@ -286,6 +286,45 @@ func (s *server) Write(_ context.Context, req *guestpb.HomeWriteRequest) (*guest
 	return &guestpb.HomeWriteReply{Written: uint32(n)}, nil
 }
 
+// WriteCut writes first, so a reader elsewhere never finds the file empty;
+// one that reads between the two calls can find the new bytes before the
+// old tail.
+func (s *server) WriteCut(_ context.Context, req *guestpb.HomeWriteRequest) (*guestpb.HomeWriteReply, error) {
+	data := req.GetData()
+	if len(data) == 0 || len(data) > maxIO || req.GetOffset() != 0 {
+		return &guestpb.HomeWriteReply{Errno: int32(unix.EINVAL)}, nil
+	}
+	f, errno := s.handle(req.GetPath(), req.GetHandle())
+	if errno != 0 {
+		return &guestpb.HomeWriteReply{Errno: int32(errno)}, nil
+	}
+	n := 0
+	errno = withFD(f, func(fd int) syscall.Errno {
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		switch {
+		case err != nil:
+			return errnoOf(err)
+		case flags&unix.O_APPEND != 0:
+			return unix.EINVAL
+		}
+		if refused := s.space.cutWrite(fd, int64(len(data))); refused != 0 {
+			return refused
+		}
+		if n, err = unix.Pwrite(fd, data, 0); err != nil {
+			return errnoOf(err)
+		}
+		st, errno := statFD(fd)
+		if errno != 0 || int64(st.Size) <= int64(n) {
+			return errno
+		}
+		return errnoOf(unix.Ftruncate(fd, int64(n)))
+	})
+	if errno != 0 {
+		return &guestpb.HomeWriteReply{Errno: int32(errno)}, nil
+	}
+	return &guestpb.HomeWriteReply{Written: uint32(n)}, nil
+}
+
 func (s *server) Fsync(_ context.Context, req *guestpb.HomeHandleRequest) (*guestpb.HomeErrnoReply, error) {
 	f, errno := s.handle(req.GetPath(), req.GetHandle())
 	if errno == 0 {

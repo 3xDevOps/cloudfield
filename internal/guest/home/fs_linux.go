@@ -49,19 +49,20 @@ const (
 
 // Mount mounts the service at dir and serves it from this process until the
 // VM powers off. dial connects to the service; it runs again whenever the
-// connection drops, as it does across a save and restore.
-func Mount(dir string, dial func(context.Context) (net.Conn, error)) error {
-	return mount(dir, dial, false)
+// connection drops, as it does across a save and restore. pinned are the
+// shares that are one file each mounted over its own path.
+func Mount(dir string, dial func(context.Context) (net.Conn, error), pinned []int) error {
+	return mount(dir, dial, false, pinned)
 }
 
 // mount with locks forwards the programs' flock and fcntl locks to the
 // service; without, the guest kernel holds them, inside the VM only.
-func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool) error {
+func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool, pinned []int) error {
 	o, err := newOps()
 	if err != nil {
 		return err
 	}
-	fsys := &filesystem{ops: o}
+	fsys := &filesystem{ops: o, pins: newPins(pinned)}
 	if locks {
 		o.locks, o.runs = newLockTable(), map[string]bool{}
 		fsys.lockOn(o.locks)
@@ -161,6 +162,7 @@ type filesystem struct {
 	api     guestpb.HomeClient
 	handles atomic.Uint64
 	ops     *ops
+	pins    *pins
 	// locks is nil on a mount without locks.
 	locks *lockTable
 	// flushing maps each FLUSH in flight to its lock owner, writebacks
@@ -393,8 +395,12 @@ func ino(share int, node uint64) uint64 {
 	return fuse.FUSE_ROOT_ID + 1
 }
 
-func fill(out *fuse.Attr, a *guestpb.HomeAttr, inode uint64) {
+// fill answers size 0 for a file whose truncate is held.
+func (fsys *filesystem) fill(out *fuse.Attr, a *guestpb.HomeAttr, inode uint64) {
 	out.Ino, out.Size, out.Blocks, out.Mode, out.Nlink = inode, a.GetSize(), a.GetBlocks(), a.GetMode(), a.GetNlink()
+	if fsys.pins.held(a.GetNode()) != nil {
+		out.Size, out.Blocks = 0, 0
+	}
 	out.Owner = fuse.Owner{Uid: a.GetUid(), Gid: a.GetGid()}
 	out.Blksize = 4096
 	atime, mtime, ctime := time.Unix(0, a.GetAtimeNs()), time.Unix(0, a.GetMtimeNs()), time.Unix(0, a.GetCtimeNs())
@@ -411,7 +417,7 @@ func (n *node) inode(share int, a *guestpb.HomeAttr) uint64 {
 func (n *node) newChild(ctx context.Context, name string, a *guestpb.HomeAttr, out *fuse.EntryOut) *fs.Inode {
 	share := n.childShare(name)
 	id := n.inode(share, a)
-	fill(&out.Attr, a, id)
+	n.fsys.fill(&out.Attr, a, id)
 	return n.NewInode(ctx, &node{fsys: n.fsys, share: share, opened: versionOf(a)}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: id})
 }
 
@@ -435,7 +441,7 @@ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) 
 	req := &guestpb.HomeNodeRequest{Path: n.path(), Handle: handleOf(f)}
 	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Getattr(ctx, req) })
 	if errno == 0 {
-		fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
+		n.fsys.fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
 	}
 	return errno
 }
@@ -465,9 +471,13 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 		ns := int64(in.Mtime)*1e9 + int64(in.Mtimensec)
 		req.MtimeNs = &ns
 	}
-	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Setattr(ctx, req) })
+	fh, _ := f.(*file)
+	n.mu.Lock()
+	host := n.opened.node
+	n.mu.Unlock()
+	r, errno := n.fsys.setattr(ctx, n.share, host, fh, req)
 	if errno == 0 {
-		fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
+		n.fsys.fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
 	}
 	return errno
 }
@@ -561,6 +571,10 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	if errno = f.opened(ctx); errno != 0 {
 		return nil, nil, 0, errno
 	}
+	if errno = n.fsys.opened(ctx, f); errno != 0 {
+		_ = f.Release(ctx)
+		return nil, nil, 0, errno
+	}
 	return child, f, fuse.FOPEN_KEEP_CACHE, 0
 }
 
@@ -589,6 +603,10 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	f := &file{handle: h, inode: n.EmbeddedInode(), fsys: n.fsys, share: uint32(n.share)}
 	h.Share = &f.share
 	if errno = f.opened(ctx); errno != 0 {
+		return nil, 0, errno
+	}
+	if errno = n.fsys.opened(ctx, f); errno != 0 {
+		_ = f.Release(ctx)
 		return nil, 0, errno
 	}
 	n.mu.Lock()
@@ -665,6 +683,9 @@ func (f *file) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResul
 	if f.fenced() {
 		return nil, syscall.EIO
 	}
+	if f.fsys.pins.held(f.handle.GetNode()) != nil {
+		return fuse.ReadResultData(nil), 0
+	}
 	req := &guestpb.HomeReadRequest{Path: f.path(), Handle: f.handle, Offset: off, Size: uint32(len(dest))}
 	r, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeReadReply, error) { return f.fsys.api.Read(ctx, req) })
 	if errno != 0 {
@@ -678,7 +699,7 @@ func (f *file) Write(ctx context.Context, data []byte, off int64) (uint32, sysca
 	errno := syscall.EIO
 	if !f.fenced() {
 		req := &guestpb.HomeWriteRequest{Path: f.path(), Handle: f.handle, Offset: off, Data: data}
-		r, errno = call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeWriteReply, error) { return f.fsys.api.Write(ctx, req) })
+		r, errno = f.fsys.write(ctx, f, req)
 	}
 	if _, back := f.fsys.writebacks.Load(ctx.(*fuse.Context).Cancel); back && errno != 0 {
 		n := f.inode.Operations().(*node)
@@ -692,9 +713,7 @@ func (f *file) Fsync(ctx context.Context, flags uint32) syscall.Errno {
 	if f.fenced() {
 		return syscall.EIO
 	}
-	req := &guestpb.HomeHandleRequest{Path: f.path(), Handle: f.handle, Datasync: flags&1 != 0}
-	_, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) { return f.fsys.api.Fsync(ctx, req) })
-	return errno
+	return f.fsys.fsync(ctx, f, &guestpb.HomeHandleRequest{Path: f.path(), Handle: f.handle, Datasync: flags&1 != 0})
 }
 
 // Flush has no data to send: every write already reached the host. With
@@ -707,6 +726,9 @@ func (f *file) Flush(ctx context.Context) syscall.Errno {
 }
 
 func (f *file) Release(ctx context.Context) syscall.Errno {
+	if f.fsys.released(f) {
+		_ = f.inode.NotifyContent(-1, 0)
+	}
 	if f.fsys.locks != nil {
 		return f.release(ctx)
 	}
