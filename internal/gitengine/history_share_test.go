@@ -798,6 +798,9 @@ func TestARemovalInADataFolderWithGlobCharacters(t *testing.T) {
 	if c.borrows(t) != c.repo || !c.pinned(t) {
 		t.Fatalf("the history borrows %q, pinned %v", c.borrows(t), c.pinned(t))
 	}
+	if packs := c.packs(t); !slices.ContainsFunc(packs, func(name string) bool { return strings.HasSuffix(name, ".pack") }) {
+		t.Fatalf("the history's packs are %v", packs)
+	}
 }
 
 // TestAVMDetachKeepsAFinalTreeRecordedWhileItBuilds records, while the share
