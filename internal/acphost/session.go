@@ -155,8 +155,8 @@ type TurnState struct {
 	// connected.
 	Failed error
 	// Warning says what the session could not record for the member to see
-	// since the last Prompt or autonomous turn started; a PromptIdle turn
-	// keeps it.
+	// since the last Prompt or autonomous turn started; a PromptIdle turn,
+	// and the turn of a prompt queued before the warning, keeps it.
 	Warning string
 	// TurnStartedAt is when the turn the state belongs to started, before
 	// its prompt reached the agent: the state's callback can run after the
@@ -326,8 +326,10 @@ type Session struct {
 	reported TurnState
 	idleStop string
 	holdIdle bool
-	// warning is what each state reports as TurnState.Warning.
-	warning string
+	// warning is what each state reports as TurnState.Warning; warnings
+	// counts the warnings set, which a queued prompt is told apart by.
+	warning  string
+	warnings int
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -652,6 +654,7 @@ func (s *Session) notice(n Notice) error {
 			shown = pathErr.Err.Error()
 		}
 		s.warning = "Codex dismissed questions that could not be recorded for you to see: " + shown
+		s.warnings++
 	}
 	return err
 }
