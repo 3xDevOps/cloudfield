@@ -107,7 +107,7 @@ ok "release-check through the entrypoint still starts aether-edge: $(head -n 1 "
 # 2. Without configuration it refuses to start and says why.
 status=0
 rt run --rm "$image" >"$work/out" 2>&1 || status=$?
-if [ "$status" -ne 1 ] || ! grep -q -- '^aether-edge: --signin-origin must be https://host\[:port\], not ""; set it or AETHER_EDGE_SIGNIN_ORIGIN' "$work/out"; then
+if [ "$status" -ne 1 ] || ! grep -q -- '^aether-edge: --signin-origin must be https://host\[:port\], not ""; set it or CLOUDFIELD_EDGE_SIGNIN_ORIGIN' "$work/out"; then
 	fail "with no configuration: exit $status, want 1 naming --signin-origin: $(cat "$work/out")"
 fi
 ok "no configuration: $(cat "$work/out")"
@@ -130,12 +130,12 @@ $(rt logs "$1" 2>&1)"
 start() {
 	containers="$containers $1"
 	rt run -d --name "$1" --read-only \
-		-e AETHER_EDGE_SIGNIN_ORIGIN=https://auth.example.test \
-		-e AETHER_EDGE_RELAY_ORIGIN=https://edge.example.test \
-		-e AETHER_EDGE_PROXY_LISTEN=:8443 \
-		-e AETHER_EDGE_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1/128 \
-		-e AETHER_EDGE_GITHUB_CLIENT_ID=fake-github-client-id \
-		-e AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
+		-e CLOUDFIELD_EDGE_SIGNIN_ORIGIN=https://auth.example.test \
+		-e CLOUDFIELD_EDGE_RELAY_ORIGIN=https://edge.example.test \
+		-e CLOUDFIELD_EDGE_PROXY_LISTEN=:8443 \
+		-e CLOUDFIELD_EDGE_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1/128 \
+		-e CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=fake-github-client-id \
+		-e CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
 		-v "$work/github-client-secret:/run/secrets/github-client-secret:ro" \
 		-v "$2:/var/lib/aether-edge" \
 		-p 127.0.0.1::8443 \
@@ -238,7 +238,7 @@ ok "a restore keeps the edge key $first"
 # last fingerprint call left in edge.json.
 status=0
 rt run --rm "$image" relay >"$work/out" 2>&1 || status=$?
-if [ "$status" -ne 1 ] || ! grep -q -- '--regional-origin must be https://host\[:port\], not ""; set it or AETHER_EDGE_REGIONAL_ORIGIN' "$work/out"; then
+if [ "$status" -ne 1 ] || ! grep -q -- '--regional-origin must be https://host\[:port\], not ""; set it or CLOUDFIELD_EDGE_REGIONAL_ORIGIN' "$work/out"; then
 	fail "relay with no configuration: exit $status, want 1 naming --regional-origin: $(cat "$work/out")"
 fi
 ok "relay with no configuration: $(cat "$work/out")"

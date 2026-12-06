@@ -28,7 +28,7 @@ import (
 )
 
 // relayOptions is the configuration of aether-edge relay. As for serve,
-// every option is a flag whose default comes from an AETHER_EDGE_*
+// every option is a flag whose default comes from a CLOUDFIELD_EDGE_*
 // environment variable.
 type relayOptions struct {
 	listen        string
@@ -112,7 +112,7 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 		scheme = "http://"
 	}
 	if *origin == "" {
-		return relayOptions{}, fmt.Errorf("--regional-origin must be %shost[:port], not \"\"; set it or AETHER_EDGE_REGIONAL_ORIGIN", scheme)
+		return relayOptions{}, fmt.Errorf("--regional-origin must be %shost[:port], not \"\"; set it or CLOUDFIELD_EDGE_REGIONAL_ORIGIN", scheme)
 	}
 	if err := checkOrigin("--regional-origin", *origin, scheme); err != nil {
 		return relayOptions{}, err
@@ -120,21 +120,21 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 	o.origin = edgeproto.CanonicalOrigin(*origin)
 	listed := strings.Split(*keys, ",")
 	if len(listed) > 2 {
-		return relayOptions{}, fmt.Errorf("--public-key holds %d keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma", len(listed))
+		return relayOptions{}, fmt.Errorf("--public-key holds %d keys; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two separated by a comma", len(listed))
 	}
 	// Base64 decoding skips CR and LF, which a single key has always been
 	// allowed to carry.
 	if len(listed) == 2 && strings.ContainsAny(*keys, "\r\n") {
-		return relayOptions{}, fmt.Errorf("--public-key %q holds a line break; set it or AETHER_EDGE_PUBLIC_KEY to two keys separated by a comma alone, on one line", *keys)
+		return relayOptions{}, fmt.Errorf("--public-key %q holds a line break; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to two keys separated by a comma alone, on one line", *keys)
 	}
 	for _, key := range listed {
 		raw, err := base64.StdEncoding.DecodeString(key)
 		if err != nil || !edgeproto.ValidEdgeKey(raw) {
-			return relayOptions{}, fmt.Errorf("--public-key %q is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY "+
+			return relayOptions{}, fmt.Errorf("--public-key %q is not an Ed25519 public key in base64; set it or CLOUDFIELD_EDGE_PUBLIC_KEY "+
 				"to the key field that GET https://<edge relay host>/v1/edge answers", key)
 		}
 		if slices.ContainsFunc(o.edgeKeys, func(k ed25519.PublicKey) bool { return k.Equal(ed25519.PublicKey(raw)) }) {
-			return relayOptions{}, fmt.Errorf("--public-key names the key %s twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys",
+			return relayOptions{}, fmt.Errorf("--public-key names the key %s twice; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two different keys",
 				edgeproto.EdgeKeyFingerprint(raw))
 		}
 		o.edgeKeys = append(o.edgeKeys, raw)
@@ -156,7 +156,7 @@ func relayCmd(args []string) error {
 	for _, name := range []string{"edge.db", keyFile} {
 		if _, err = os.Lstat(filepath.Join(o.dataDir, name)); err == nil {
 			return fmt.Errorf("data directory %s holds %s, a file of the edge's sign-in service, aether-edge serve; a regional relay "+
-				"holds no database or signing key: give it a data directory of its own (--data, AETHER_EDGE_DATA)", o.dataDir, name)
+				"holds no database or signing key: give it a data directory of its own (--data, CLOUDFIELD_EDGE_DATA)", o.dataDir, name)
 		}
 	}
 	if err = checkDataDir(o.dataDir); err != nil {

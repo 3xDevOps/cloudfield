@@ -1532,7 +1532,7 @@ assert_out "AETHER_EDGE_UPDATE_SERVER_WAIT and AETHER_EDGE_UPDATE_PUBLIC_WAIT ta
 reset
 echo 'CLOUDFIELD_EDGE_UPDATE_RELAY_URL=' >"$tmp/order.env"
 AETHER_EDGE_UPDATE_RELAY_URL="" CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 1
-assert_out "AETHER_EDGE_UPDATE_RELAY_URL is not set; set it in $tmp/order.env"
+assert_out "CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set; set it in $tmp/order.env"
 
 # Bad settings are refused before anything runs.
 for bad in x 10%% %; do

@@ -64,7 +64,7 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
 | Edge with protocol 4: the sign-in assertion bound to the browser and kept out of URLs and logs ([Security notes](#security-notes)) | aether-edge, server | No: #590 open | No | n/a | n/a |
 | Per-method scope enforcement: every connector call checked against its granted scopes. The listing's scope sentences are true only once it is deployed | Server | No: #591 open | No | n/a | n/a |
 | `scopes_supported` in the protected resource metadata. OpenAI lists it under "Key fields you must populate" as an "optional list that helps ChatGPT explain the permissions it is going to ask the user for" ([authentication](https://developers.openai.com/plugins/build/auth)); the live document has only `resource` and `authorization_servers` | aether-edge | No: pending code change (edge metadata) | No | n/a | n/a |
-| Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `aether-edge serve --openai-challenge <token>` or `AETHER_EDGE_OPENAI_CHALLENGE` | aether-edge | Yes | No: answers 404 at `edge.onaether.dev` (2026-10-26) | No | No |
+| Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `aether-edge serve --openai-challenge <token>` or `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | aether-edge | Yes | No: answers 404 at `edge.onaether.dev` (2026-10-26) | No | No |
 | Business verification for 3xDevOps | OpenAI organization settings | n/a | n/a | No | No |
 | Privacy policy at a public URL, from [legal/privacy-connectors.md](legal/privacy-connectors.md) | `privacyPolicyURL` | Draft | No | No | No |
 | Terms of service at a public URL, from [legal/terms-connectors.md](legal/terms-connectors.md) | `termsOfServiceURL` | Draft | No | No | No |
@@ -85,7 +85,7 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
    the package and upload again.
 4. In **MCPs**, select `aether`, then **Connect**. Check the URL and that
    authentication is OAuth with CIMD. Set the token the portal shows as
-   `AETHER_EDGE_OPENAI_CHALLENGE` (or `aether-edge serve --openai-challenge`)
+   `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` (or `aether-edge serve --openai-challenge`)
    on the project edge, restart it, and verify the domain. The edge serves
    the one token on every relay host, `edge.cloudfield.ai` included. Connect and sign in as the reviewer account.
 5. Wait for **Scan Tools** to list the tools. Fix findings on the server,
@@ -207,7 +207,7 @@ Set it up, with the demo server's id from `cloudfield-server edge status` or
    prints, the only copy. `<random-login>` is a login nobody would guess,
    such as `review-` and eight random letters:
    `sudo -u aether-edge aether-edge reviewer --login <random-login> --server-id <server id> /var/lib/aether-edge/reviewer.json`.
-2. Set `AETHER_EDGE_REVIEWER_ACCOUNT_FILE=/var/lib/aether-edge/reviewer.json`
+2. Set `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE=/var/lib/aether-edge/reviewer.json`
    in `/etc/aether-edge/aether-edge.env` (or pass
    `--reviewer-account-file`) and restart the edge. Its log says
    `aether-edge: reviewer account on`.

@@ -384,7 +384,7 @@ func edgeDB(dataDir string) (string, error) {
 	path := filepath.Join(dataDir, "edge.db")
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("no edge database: %w; name the data directory with --data or AETHER_EDGE_DATA", err)
+		return "", fmt.Errorf("no edge database: %w; name the data directory with --data or CLOUDFIELD_EDGE_DATA", err)
 	}
 	return path, checkOwner(path, info)
 }
