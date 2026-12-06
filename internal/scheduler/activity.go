@@ -202,10 +202,12 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	// reason Aether wrote.
 	waiting, stale, _ := cutWaiting(strings.TrimSpace(reason))
 	summary := waiting != ""
-	if waiting == "" && entry != nil && entry.waits() &&
-		(public == publicRunStatusReason(entry.idleReason) || strings.HasPrefix(public, waitBrokenReasonPrefix)) {
-		waiting, stale, _ = cutWaiting(entry.idleReason)
-		summary = public == publicRunStatusReason(entry.idleReason)
+	if waiting == "" && entry != nil && entry.waits() {
+		shown := entry.idleShown && public == publicRunStatusReason(entry.idleReason)
+		if shown || strings.HasPrefix(public, waitBrokenReasonPrefix) {
+			waiting, stale, _ = cutWaiting(entry.idleReason)
+			summary = shown
+		}
 	}
 	written := public
 	if waiting != "" {
@@ -370,8 +372,8 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	case entry.stalled == domain.StallMessageBehindTurn:
 		// The turn is still in progress, whatever it reported on the way.
 		reason = entry.stalledOver
-	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix) ||
-		entry.idleShown && reason == turnEndedReason):
+	case entry.waits() && (entry.idleShown && (publicRunStatusReason(entry.idleReason) == reason || reason == turnEndedReason) ||
+		strings.HasPrefix(reason, waitBrokenReasonPrefix)):
 		// A shown wait that another state outranks shows turnEndedReason.
 		reason = entry.idleReason
 	case entry.stalled != "":
