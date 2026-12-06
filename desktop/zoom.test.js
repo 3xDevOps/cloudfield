@@ -87,7 +87,7 @@ test('leaves a maximized window its size', () => {
   assert.deepEqual(win.bounds, { x: 0, y: 0, width: 1920, height: 1080 })
 })
 
-test('keeps the macOS traffic lights centred and clear of the logo', () => {
+test('keeps the macOS traffic lights centred and clear of Home', () => {
   on('darwin')
   workArea = { x: 0, y: 25, width: 1920, height: 1055 }
   const win = fakeWindow({ x: 0, y: 25, width: 1280, height: 840 })

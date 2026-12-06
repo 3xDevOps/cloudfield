@@ -553,7 +553,7 @@ checkout flow · Agent working · 15 minutes ago · Bob's session · Vera contro
 you watching"). Its description is the exact time the age counts from.
 
 A Needs you row offers the condition's primary action on hover, focus and a
-coarse pointer, the same one its board card shows (see [Home](#home)):
+coarse pointer, the same one its board card shows (see [Home page](#home-page)):
 **Reply** opens the session's Chat view with the composer focused, and every
 other action goes to the view the condition names. Session rows share one tab stop (roving `tabindex`);
 Arrow keys, Home and End move within them. `j` and `k` move from anywhere (starting at the open
@@ -1474,7 +1474,7 @@ What gives way first:
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
 - **The board** places its three columns side by side when its own width
-  fits them and otherwise stacks them into one list (see [Home](#home)).
+  fits them and otherwise stacks them into one list (see [Home page](#home-page)).
 
 ## Data flow
 
@@ -1935,7 +1935,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
 
-## Home
+## Home page
 
 `src/routes/board/` is **Home**, the default center view and the triage surface,
 reached through **Home** in the app header; the sidebar owns the session

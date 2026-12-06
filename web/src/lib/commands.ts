@@ -706,6 +706,7 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
     {
       id: 'board',
       label: 'Open Home',
+      value: 'board',
       Icon: House,
       perform: (d) => d.navigate('board'),
     },

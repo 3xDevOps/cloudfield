@@ -5,6 +5,12 @@ test('header navigation preserves destinations and focus across resize and text-
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server.addr, repo)
+  // A clone with tags builds a longer version than CI's bare commit, and the
+  // version beside the mark takes its own width, so it is pinned to CI's.
+  await page.route('**/api/v1/server.info', async (route) => {
+    const info = await (await route.fetch()).json()
+    await route.fulfill({ json: { ...info, server_version: 'abc1234' } })
+  })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(alice.url)
   await page.evaluate(() => document.fonts.ready)
@@ -20,9 +26,7 @@ test('header navigation preserves destinations and focus across resize and text-
     await page.getByRole('option', { name, exact: true }).click()
   }
 
-  // The version beside the mark takes a build's own width: 880px holds every
-  // destination at the default text size and not at Larger, whether the
-  // build reports a bare commit or one with -dirty.
+  // 880px holds every destination at the default text size and not at Larger.
   await textSize('Larger')
   await activity.focus()
   await page.setViewportSize({ width: 800, height: 844 })
