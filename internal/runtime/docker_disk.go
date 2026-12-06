@@ -88,7 +88,7 @@ func (d *Docker) ContainerSizes(ctx context.Context) (map[string]uint64, error) 
 		All: true, Size: true, Filters: make(client.Filters).Add("label", labelCreationKey),
 	}
 	list, err := d.cli.ContainerList(ctx, opts)
-	for read := 1; read < dockerUsageReads && err != nil && dockerVanishedSnapshot.MatchString(err.Error()); read++ {
+	for read := 1; read < dockerUsageReads && err != nil && dockerVanishedObject.MatchString(err.Error()); read++ {
 		select {
 		case <-ctx.Done():
 			read = dockerUsageReads
@@ -122,14 +122,15 @@ const (
 	dockerUsageRereadPause = 300 * time.Millisecond
 )
 
-var dockerVanishedSnapshot = regexp.MustCompile(`rw layer snapshot not found for container|snapshot (\S+ )?does not exist`)
+var dockerVanishedObject = regexp.MustCompile(`rw layer snapshot not found for container|snapshot (\S+ )?does not exist|content digest \S+: not found`)
 
 // A container removed while the daemon measures it fails the whole reading
 // with a flattened 500 on daemons before moby#53921, and gets a negative size
-// on later ones. The next reading no longer lists it.
+// on later ones. An image removed while the daemon measures it fails the whole
+// reading on its missing content. The next reading no longer lists either.
 func dockerUsageRacedRemoval(usage client.DiskUsageResult, err error) bool {
 	if err != nil {
-		return dockerVanishedSnapshot.MatchString(err.Error())
+		return dockerVanishedObject.MatchString(err.Error())
 	}
 	return slices.ContainsFunc(usage.Containers.Items, func(c container.Summary) bool { return c.SizeRw < 0 })
 }
