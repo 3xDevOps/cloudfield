@@ -407,9 +407,10 @@ func (s *Scheduler) containerServer(ctx context.Context, cid runtime.ID) string 
 }
 
 // createdDir is the path of the session directory for text and commands
-// in a container or session VM this server creates. A session VM has only
-// the old path: a second share and socket would lengthen its kernel
-// command line, which has a hard limit.
+// in a container or session VM this server creates. A session VM is told
+// the old path: its helper binds the new one too, but the VM keeps the
+// helper it booted with across a save, and its next cold boot may run an
+// older server's helper, which has only the old path.
 func (s *Scheduler) createdDir() string {
 	if s.sessionVMs() {
 		return coordtransport.MountDir
