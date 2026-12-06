@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -149,7 +150,8 @@ func TestRecoveredTerminalUsesCapturedUserAndHomeForImages(t *testing.T) {
 	if closeErr := e.sched.Close(); closeErr != nil {
 		t.Fatalf("Close before recovery: %v", closeErr)
 	}
-	recovered := e.newScheduler(t, e.rt, newFakePTY())
+	recoveredPTY := newFakePTY()
+	recovered := e.newScheduler(t, e.rt, recoveredPTY)
 	startScheduler(t, recovered)
 	waitFor(t, "terminal recovery", func() bool {
 		return recovered.lookupTerminal(e.member.ID) != nil
@@ -158,6 +160,10 @@ func TestRecoveredTerminalUsesCapturedUserAndHomeForImages(t *testing.T) {
 	adoptedTerminal, err := recovered.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
 		t.Fatalf("EnsureTerminal adoption: %v", err)
+	}
+	mainTab := ptyhost.TerminalSession(e.member.ID, terminalTabMain)
+	if !e.pty.startedFresh(mainTab) || recoveredPTY.startedFresh(mainTab) {
+		t.Fatalf("main shell fresh: started %v, adopted %v; want only the started one fresh", e.pty.startedFresh(mainTab), recoveredPTY.startedFresh(mainTab))
 	}
 	adopted := recovered.lookupTerminal(e.member.ID)
 	if adoptedTerminal.ContainerID != first.ContainerID || adopted == nil || adopted.runUser != wantUser || adopted.home != "/home/actual" {
@@ -573,6 +579,9 @@ func TestEnsureTerminalTabRetriesShellFallback(t *testing.T) {
 	}
 	if execCalls[1].cols != 120 || execCalls[1].rows != 40 || execCalls[1].workDir != "/root" {
 		t.Fatalf("fallback call = %+v", execCalls[1])
+	}
+	if !e.pty.startedFresh(ptyhost.TerminalSession(e.member.ID, "logs")) {
+		t.Fatal("a new tab's shell did not start fresh")
 	}
 }
 

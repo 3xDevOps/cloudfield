@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	xterm "github.com/gitpod-io/xterm-go"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -126,6 +127,9 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 	reattached := openTerminal(t, client, "main")
 	reattached.stdin.Write([]byte("echo back-again\n"))
 	reattached.waitOutput(t, "back-again")
+	// A program that exits with mouse tracking on, as a killed TUI does.
+	reattached.stdin.Write([]byte("printf '\\033[?1003h\\033[?1006h'; echo mouse-$((6*7))\n"))
+	reattached.waitOutput(t, "mouse-42")
 	reattached.close()
 
 	// terminal.stop stops the container and keeps it; status reports not running.
@@ -137,6 +141,21 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 	}
 	if status.Running {
 		t.Fatalf("status after stop = %+v, want stopped", status)
+	}
+
+	// Reopening starts a new shell, which must not inherit mouse tracking.
+	reopened := openTerminal(t, client, "main")
+	reopened.stdin.Write([]byte("echo reopened-$((2*3))\n"))
+	reopened.waitOutput(t, "reopened-6")
+	reopened.close()
+	screen := xterm.New(xterm.WithCols(120), xterm.WithRows(30))
+	defer screen.Dispose()
+	screen.WriteString(reopened.output())
+	if mode := screen.DecPrivateModes().MouseTrackingMode; mode != "" && mode != "NONE" {
+		t.Fatalf("reopened terminal tracks the mouse (%s) for its new shell", mode)
+	}
+	if err := ctrl.Call(protocol.MethodTerminalStop, struct{}{}, nil); err != nil {
+		t.Fatalf("terminal.stop after reopen: %v", err)
 	}
 
 	stopServer2()

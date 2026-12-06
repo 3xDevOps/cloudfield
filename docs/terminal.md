@@ -27,7 +27,11 @@ navigation** on a narrow screen), or press `g` then `e`. The first open reads
 server's error if the start fails. **Add terminal tab** (`+`) opens another tab,
 up to six. Closing a tab only detaches it. A shell that exits closes its tab.
 When the `main` shell exits, the environment stops, and opening it starts the
-same sandbox again.
+same sandbox again. Each open replays the tab's scrollback and the terminal
+modes its program turned on, such as mouse reporting, so a full-screen program
+keeps working. A new shell keeps the scrollback but starts with those modes off
+and on the normal screen. If a program killed under a running shell leaves
+mouse movement printing text at the prompt, run `reset`.
 
 **Stop environment…** stops the container and every tab process. Your home,
 saved image and unsaved changes remain. Saving, resetting and installing tools
