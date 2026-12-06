@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // packedCopilot launches a running Standard Copilot session given a pack,
@@ -155,4 +156,83 @@ func TestKnowledgeTheNextCommandKeepsNoPackAfterTheSwitch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sessionFiles reads a file of a session's coordination directory.
+type sessionFiles interface {
+	fileBody(run domain.RunID, name string) string
+}
+
+// plantNote stores a pinned workspace note holding text straight in the
+// store, past the checks memory.add makes, and returns its id.
+func plantNote(t *testing.T, e *testEnv, text string) string {
+	t.Helper()
+	note := &store.Memory{WorkspaceID: e.ws.ID, Kind: store.MemoryKind(protocol.MemoryKindConvention), Source: store.MemoryFromMember, Body: text, AuthorID: e.member.ID}
+	if _, err := e.db.InsertMemory(t.Context(), note, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.PinMemory(t.Context(), e.ws.ID, note.ID, e.member.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	return note.ID
+}
+
+// A removed note leaves no copy of its text in a live session's files:
+// not in a Standard Copilot session's context file or instructions file,
+// and not in a switched session's context file or next-command file.
+func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
+	// The gitleaks generic-api-key sample internal/memory's tests use.
+	const value = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	text := "Configure the client with token=" + value
+	remove := func(t *testing.T, e *testEnv, h *hookedMemory, note string) {
+		t.Helper()
+		if _, err := h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: note}); err != nil {
+			t.Fatal(err)
+		}
+		e.sched.ClearWithdrawnPacks(t.Context(), "")
+	}
+	files := func(t *testing.T, rc sessionFiles, run domain.RunID, names ...string) {
+		t.Helper()
+		for _, name := range append(names, coordtransport.ContextName) {
+			if body := rc.fileBody(run, name); strings.Contains(body, value) {
+				t.Fatalf("%s after the note was removed %q; want none of its text", name, body)
+			}
+		}
+	}
+	t.Run("Standard Copilot", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newTestEnv(t, func(cfg *Config) {
+			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+			withHookedMemory(t, h)(cfg)
+		})
+		rc := recordingCoordination(t, e)
+		seedKnowledge(t, e, h.Service, true)
+		note := plantNote(t, e, text)
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, _ := harness.Lookup("copilot")
+		if got := rc.fileBody(run.ID, profile.InstructionsFile); !strings.Contains(got, value) {
+			t.Fatalf("instructions file after the launch %q; want the note in its pack", got)
+		}
+		remove(t, e, h, note)
+		files(t, rc, run.ID, profile.InstructionsFile)
+	})
+	t.Run("switched to Standard", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		note := plantNote(t, e.testEnv, text)
+		run := e.launch(t, "say pong", domain.LaunchACP)
+		waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
+		if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+			t.Fatalf("switch to Standard: %v", err)
+		}
+		if got, _ := contextFile(e.coord.root, run.ID); !strings.Contains(got, value) {
+			t.Fatalf("context file after the switch %q; want the note in its pack", got)
+		}
+		remove(t, e.testEnv, h, note)
+		files(t, e.coord, run.ID, coordtransport.NextCommandName)
+	})
 }
