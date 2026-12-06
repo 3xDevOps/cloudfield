@@ -330,6 +330,25 @@ describe('DictationButton with live text', () => {
     expect(box.value).toBe('fix the bug\n\nRetry: the import')
   })
 
+  it.each([
+    { caret: 4, live: 'fix hello world 1 the bug', written: 'fix hello world 1T', left: 'fix T' },
+    { caret: 11, live: 'fix the bug hello world 1', written: 'fix the Thello world 1', left: 'fix the T' },
+  ])('takes the words out when something else wrote over the space beside them, leaving "$left"', async ({ caret, live, written, left }) => {
+    stream.mockImplementation(words)
+    const box = mount()
+    box.setSelectionRange(caret, caret)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe(live))
+    act(() => useStore.getState().setAssistantDraft(written))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe(left)
+  })
+
   it('keeps what was typed while the microphone was starting', async () => {
     stream.mockImplementation(words)
     let allow = (_: { getTracks: () => typeof track[] }) => {}

@@ -108,12 +108,16 @@ export function DictationButton({ textarea, onInsert, hints }: {
     if (!shown || shown.box.value === shown.body) return
     const now = shown.box.value
     const { value, start, end } = selection.current
-    const span = shown.body.slice(start, shown.body.length - (value.length - end))
+    const words = shown.body.slice(shown.start, shown.end)
+    const lead = shown.body.slice(start, shown.start)
+    const trail = shown.body.slice(shown.end, shown.body.length - (value.length - end))
     const replaced = value.slice(start, end)
-    const at = now.startsWith(span, start) ? start : now.indexOf(span)
+    const at = now.startsWith(words, shown.start) ? shown.start : now.indexOf(words)
+    const from = now.slice(0, at).endsWith(lead) ? at - lead.length : at
+    const to = at + words.length + (now.startsWith(trail, at + words.length) ? trail.length : 0)
     selection.current = at < 0
       ? { value: now, start: now.length, end: now.length }
-      : { value: now.slice(0, at) + replaced + now.slice(at + span.length), start: at, end: at + replaced.length }
+      : { value: now.slice(0, from) + replaced + now.slice(to), start: from, end: from + replaced.length }
   }
   const showLive = (box: HTMLTextAreaElement, words: string) => {
     rebase()
