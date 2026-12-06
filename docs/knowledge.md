@@ -270,7 +270,9 @@ being handed off at that moment leaves the role card without the brief.
 An Enhanced Claude Code conversation restored with its system prompt,
 not adopted, is checked the same way once its agent has started and just
 before the restore sends it: a pack withdrawn by then is left out and
-recorded as not written, and a brief is built again for the owner then. A delivery
+recorded as not written, and a brief is built again for the owner then.
+A Background session restored into a conversation whose turn did not end
+is sent its task again with instructions checked the same way. A delivery
 whose command was written stays given: a later purge or switch-off takes
 the pack out of the files but never changes it. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
@@ -323,7 +325,10 @@ off:
   file and its `instruction-arg` file get the role card alone, or what
   the switch off writes. A Standard session never given a pack gets
   them each time too: the role card alone with the switch on, and with
-  it off what the switch off writes, the brief as it stands. An
+  it off what the switch off writes, the brief as it stands. A Standard
+  launch or move does the same once its session's files are set up, so a
+  note removed meanwhile is not in them, and a task that carries the
+  brief is built again, as it stands, as its container is created. An
   instructions file that cannot be rewritten is removed, with the
   timeline note
   `instructions file not rewritten: <error>`. A session whose files

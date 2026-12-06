@@ -745,7 +745,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(ctx, entry, owned, argv, packed)
+	argv, taskErr := s.taskPack(ctx, entry, owned, argv, packed, move == nil)
 	if taskErr != nil {
 		return nil, taskErr
 	}
@@ -1024,8 +1024,9 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 // them only there; otherwise argv as command built it, under packed,
 // the knowledge switch the launch read. One whose provision found the
 // switch off, or whose task-route pack standingLaunchPack takes out, is
-// built again as the switch off builds it.
-func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed bool) ([]string, error) {
+// built again as the switch off builds it now, and so is a launch's task
+// built with the switch off; a move's command is not.
+func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed, launch bool) ([]string, error) {
 	s.mu.Lock()
 	pack, still := entry.launchPack, entry.packed
 	s.mu.Unlock()
@@ -1039,7 +1040,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 		}
 		still = still && pack != nil
 	}
-	if run.Task != "" && packed && !still {
+	if run.Task != "" && (packed && !still || !packed && launch) {
 		off, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...)
 		return off, err
 	}

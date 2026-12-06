@@ -1563,7 +1563,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if coordDir != "" && fresh {
 		d.noteInstructions(ctx, run, systemPrompt != "")
 	}
-	if fresh && task != "" && !profile.ACPSystemPrompt {
+	if (fresh || oneShot) && task != "" && !profile.ACPSystemPrompt {
 		if standErr := standing(); standErr != nil {
 			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
 				slog.Warn("scheduler: stop the ACP server", "run", runID, "error", stopErr)
