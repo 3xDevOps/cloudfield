@@ -377,22 +377,22 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 	var once sync.Once
 	return c, func(err error) {
 		once.Do(func() {
-			d.mu.Lock()
-			if d.runs[run] == r && c.pending != nil {
-				r.sendingPack = false
-			}
-			d.mu.Unlock()
-			if err == nil {
-				if c.pending != nil {
-					if serr := d.s.cfg.Store.SettleKnowledgeFirstMessage(context.Background(), c.pending.delivery, true, ""); serr != nil {
-						slog.Warn("scheduler: record the context pack given with the first message", "run", run, "error", serr)
-					}
+			// The pack stays the prompt's until it is recorded given or
+			// handed back, so a resume never finds it unsent in between.
+			if err == nil && c.pending != nil {
+				if serr := d.s.cfg.Store.SettleKnowledgeFirstMessage(context.Background(), c.pending.delivery, true, ""); serr != nil {
+					slog.Warn("scheduler: record the context pack given with the first message", "run", run, "error", serr)
 				}
-				return
 			}
 			d.mu.Lock()
 			defer d.mu.Unlock()
-			if d.runs[run] == r && r.instructions == "" {
+			if d.runs[run] != r {
+				return
+			}
+			if c.pending != nil {
+				r.sendingPack = false
+			}
+			if err != nil && r.instructions == "" {
 				r.instructions, r.pending = c.text, c.pending
 			}
 		})
