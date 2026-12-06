@@ -210,15 +210,15 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		channel = standardChannel(profile, slot)
 		packed = channel != ""
 	}
-	cli := s.createdCLI()
+	cli, runDir := s.createdCLI(), s.createdDir()
 	var instructions, dir string
 	var launch coordinationLaunch
 	publish := func(p *contextPack) error {
 		var perr error
-		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, coordtransport.CloudfieldMountDir, packed, p); perr != nil {
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, packed, p); perr != nil {
 			return perr
 		}
-		if launch, perr = newCoordinationLaunch(c.enabled, coordtransport.CloudfieldMountDir, run, profile, native, instructions); perr != nil {
+		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions); perr != nil {
 			return perr
 		}
 		if dir != "" {
@@ -265,9 +265,10 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		m.Kind = runtime.MountServerBinary
 		mounts = append(mounts, m)
 	}
-	mounts = append(mounts,
-		runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true},
-		runtime.Mount{HostPath: dir, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
+	mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true})
+	if !s.sessionVMs() {
+		mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
+	}
 	if run.Permission != domain.PermissionRoot {
 		mounts = append(mounts, runtime.Mount{HostPath: bin, ContainerPath: coordtransport.SudoPath, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
@@ -405,16 +406,32 @@ func (s *Scheduler) containerServer(ctx context.Context, cid runtime.ID) string 
 	return coordtransport.CloudfieldBinaryPath
 }
 
+// createdDir is the path of the session directory for text and commands
+// in a container or session VM this server creates. A session VM has only
+// the old path: a second share and socket would lengthen its kernel
+// command line, which has a hard limit.
+func (s *Scheduler) createdDir() string {
+	if s.sessionVMs() {
+		return coordtransport.MountDir
+	}
+	return coordtransport.CloudfieldMountDir
+}
+
 // containerDir is the path of the session directory for text and commands
 // the server gives the existing container or session VM cid: the new path
-// only where its mounts, a VM's from its stored record, include it, as a
-// session's do since it was added.
+// only in a container whose read-only bind there has the same host source
+// as its bind at the old path. An image may declare a volume at the new
+// path, and a container an older server created has no bind there.
 func (s *Scheduler) containerDir(ctx context.Context, cid runtime.ID) string {
-	if cid == "" {
+	if cid == "" || s.sessionVMs() {
 		return coordtransport.MountDir
 	}
 	info, err := s.cfg.Runtime.Inspect(ctx, cid)
-	if err != nil || !slices.Contains(info.MountTargets, coordtransport.CloudfieldMountDir) {
+	if err != nil {
+		return coordtransport.MountDir
+	}
+	source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldMountDir]
+	if !ok || source != info.ReadOnlyBinds[coordtransport.MountDir] {
 		return coordtransport.MountDir
 	}
 	return coordtransport.CloudfieldMountDir

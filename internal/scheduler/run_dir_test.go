@@ -1,63 +1,173 @@
 package scheduler
 
 import (
+	"fmt"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// The server names the new session directory only in a container or
-// session VM whose mounts include it: one an older server created gets the
-// old path, and so does one it cannot inspect.
-func TestContainerDirFollowsTheContainersMounts(t *testing.T) {
+type vmACPRuntime struct{ *acpRuntime }
+
+func (vmACPRuntime) SessionVMs() {}
+
+type vmSaveRuntime struct{ *saveRuntime }
+
+func (vmSaveRuntime) SessionVMs() {}
+
+// The server names the new session directory only in a Docker container
+// whose read-only bind there has the source of its bind at the old path.
+// A container an older server created, one whose image put a volume at the
+// new path, one it cannot inspect and every session VM get the old path.
+func TestContainerDirNeedsTheSessionsOwnBindAtTheNewPath(t *testing.T) {
 	t.Parallel()
 	rt := newFakeRuntime()
-	created := func(name string, paths ...string) runtime.ID {
-		var mounts []runtime.Mount
-		for _, p := range paths {
-			mounts = append(mounts, runtime.Mount{HostPath: "/data/coord/run", ContainerPath: p, ReadOnly: true})
-		}
+	const session = "/data/coord/run"
+	created := func(name string, mounts ...runtime.Mount) runtime.ID {
 		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
-	both := created("both", coordtransport.MountDir, coordtransport.CloudfieldMountDir)
-	old := created("old", coordtransport.MountDir, coordtransport.CloudfieldCLIPath, coordtransport.CloudfieldBinaryPath)
-	for name, s := range map[string]*Scheduler{"container": {cfg: Config{Runtime: rt}}, "VM": {cfg: Config{Runtime: vmFakeRuntime{rt}}}} {
-		for cid, want := range map[runtime.ID]string{both: coordtransport.CloudfieldMountDir, old: coordtransport.MountDir, "": coordtransport.MountDir, "gone": coordtransport.MountDir} {
-			if got := s.containerDir(t.Context(), cid); got != want {
-				t.Errorf("%s: containerDir(%q) = %s, want %s", name, cid, got, want)
-			}
+	old := runtime.Mount{HostPath: session, ContainerPath: coordtransport.MountDir, ReadOnly: true}
+	both := created("both", old, runtime.Mount{HostPath: session, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
+	oldOnly := created("old", old, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true, Kind: runtime.MountServerBinary})
+	volume := created("volume", old, runtime.Mount{HostPath: "/var/lib/docker/volumes/team/_data", ContainerPath: coordtransport.CloudfieldMountDir})
+	other := created("other", old, runtime.Mount{HostPath: "/srv/team-files", ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
+	alone := created("alone", runtime.Mount{HostPath: session, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
+	containers := map[runtime.ID]string{both: coordtransport.CloudfieldMountDir, oldOnly: coordtransport.MountDir, volume: coordtransport.MountDir, other: coordtransport.MountDir, alone: coordtransport.MountDir, "": coordtransport.MountDir, "gone": coordtransport.MountDir}
+	s := &Scheduler{cfg: Config{Runtime: rt}}
+	for cid, want := range containers {
+		if got := s.containerDir(t.Context(), cid); got != want {
+			t.Errorf("container: containerDir(%q) = %s, want %s", cid, got, want)
+		}
+	}
+	vm := &Scheduler{cfg: Config{Runtime: vmFakeRuntime{rt}}}
+	for cid := range containers {
+		if got := vm.containerDir(t.Context(), cid); got != coordtransport.MountDir {
+			t.Errorf("VM: containerDir(%q) = %s, want %s", cid, got, coordtransport.MountDir)
 		}
 	}
 }
 
-// A new session gets its directory at both paths, from one host directory,
-// and its supervisor reads the next command under the new one.
+// A new Docker session gets its directory at both paths, from one host
+// directory, and its supervisor reads the next command under the new one.
+// A new session VM gets only the old path.
 func TestNewSessionMountsItsDirectoryAtBothPaths(t *testing.T) {
 	t.Parallel()
-	e := newSwitchEnv(t)
+	for name, tc := range map[string]struct {
+		vm   bool
+		want string
+	}{"container": {false, coordtransport.CloudfieldMountDir}, "VM": {true, coordtransport.MountDir}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newSwitchEnv(t, func(cfg *Config) {
+				if tc.vm {
+					cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)}
+				}
+			})
+			run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
+			c := e.rt.byName(string(run.ID))
+			c.mu.Lock()
+			spec := c.spec
+			c.mu.Unlock()
+			old, ok := mountFor(spec, coordtransport.MountDir)
+			if !ok || !old.ReadOnly {
+				t.Fatalf("no read-only mount at %s in %+v", coordtransport.MountDir, spec.Mounts)
+			}
+			m, ok := mountFor(spec, coordtransport.CloudfieldMountDir)
+			if tc.vm && ok {
+				t.Fatalf("a session VM has a mount at %s: %+v", coordtransport.CloudfieldMountDir, m)
+			}
+			if !tc.vm && (!ok || m != (runtime.Mount{HostPath: old.HostPath, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})) {
+				t.Fatalf("mount at %s = %+v, want %s read-only", coordtransport.CloudfieldMountDir, m, old.HostPath)
+			}
+			if want := wrapTUICommand(tc.want, nil); len(spec.Command) < len(want) || !slices.Equal(spec.Command[:len(want)], want) {
+				t.Fatalf("command %q, want the supervisor reading %s/%s", spec.Command, tc.want, coordtransport.NextCommandName)
+			}
+		})
+	}
+}
+
+// vmCmdlineBase is runtime/vm's cmdlineBase (engine.go).
+const vmCmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
+
+// sessionVMKernelArgs is the kernel command line runtime/vm builds for a
+// VM with spec's mounts and checkouts checkout disks, as bootLaunch and
+// planMounts (share.go) map them; the session directory, coordDir, holds
+// the coordination socket, which planMounts forwards beside the share.
+func sessionVMKernelArgs(spec runtime.Spec, coordDir string, checkouts int) (string, error) {
+	cfg := guest.Config{Hostname: spec.Name, MemoryLimit: 8 << 30, Swap: 2 << 30}
+	homes := 0
+	for _, m := range spec.Mounts {
+		switch m.Kind {
+		case runtime.MountScratch:
+			cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeData, Source: strings.TrimPrefix(m.ContainerPath, "/"), Target: m.ContainerPath})
+			continue
+		case runtime.MountCache:
+			cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeCache, Source: ".", Target: m.ContainerPath})
+			continue
+		case runtime.MountState:
+			cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeState, Source: m.Subpath, Target: m.ContainerPath})
+			continue
+		case runtime.MountSeed:
+			for i := len(cfg.Mounts) - 1; i >= 0; i-- {
+				if rel, ok := strings.CutPrefix(m.ContainerPath, cfg.Mounts[i].Target+"/"); ok && cfg.Mounts[i].Volume == guest.VolumeState {
+					cfg.Mounts[i].Seed = append(cfg.Mounts[i].Seed, rel)
+					break
+				}
+			}
+			continue
+		case runtime.MountServerBinary:
+			cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeHelper, Source: ".", Target: m.ContainerPath, ReadOnly: true})
+			continue
+		}
+		if m.HostPath == coordDir {
+			cfg.Sockets = append(cfg.Sockets, guest.Socket{Port: uint32(1025 + len(cfg.Sockets)), Path: path.Join(m.ContainerPath, coordtransport.SocketName)})
+		}
+		cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(homes), Target: m.ContainerPath, ReadOnly: m.ReadOnly})
+		homes++
+	}
+	for i := range checkouts {
+		cfg.Checkouts = append(cfg.Checkouts, guest.CheckoutMount{Serial: "repo" + strconv.Itoa(i), Key: fmt.Sprintf("run-%010d", i), Target: fmt.Sprintf("/repos/platform-service-%02d", i)})
+	}
+	return cfg.KernelArgs(vmCmdlineBase)
+}
+
+// A session VM's kernel command line has a hard limit (guest.maxCmdline),
+// and a workspace with many repositories nears it, so the session's own
+// mounts must not lengthen it: this pins its length for a VM with 17
+// checkout disks at what it was before /run/cloudfield.
+func TestSessionVMKernelCommandLineKeepsItsLength(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t, func(cfg *Config) {
+		cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)}
+	})
 	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
 	c := e.rt.byName(string(run.ID))
 	c.mu.Lock()
 	spec := c.spec
 	c.mu.Unlock()
-	old, ok := mountFor(spec, coordtransport.MountDir)
-	if !ok || !old.ReadOnly {
-		t.Fatalf("no read-only mount at %s in %+v", coordtransport.MountDir, spec.Mounts)
+	coord, ok := mountFor(spec, coordtransport.MountDir)
+	if !ok {
+		t.Fatalf("no mount at %s in %+v", coordtransport.MountDir, spec.Mounts)
 	}
-	if m, ok := mountFor(spec, coordtransport.CloudfieldMountDir); !ok || m != (runtime.Mount{HostPath: old.HostPath, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true}) {
-		t.Fatalf("mount at %s = %+v, want %s read-only", coordtransport.CloudfieldMountDir, m, old.HostPath)
+	spec.Name = "vm-0123456789abcdef"
+	cmdline, err := sessionVMKernelArgs(spec, coord.HostPath, 17)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if want := wrapTUICommand(coordtransport.CloudfieldMountDir, nil); len(spec.Command) < len(want) || !slices.Equal(spec.Command[:len(want)], want) {
-		t.Fatalf("command %q, want the supervisor reading %s/%s", spec.Command, coordtransport.CloudfieldMountDir, coordtransport.NextCommandName)
+	if want := 1997; len(cmdline) != want {
+		t.Fatalf("the kernel command line is %d bytes, want %d:\n%s", len(cmdline), want, cmdline)
 	}
 }
 
@@ -103,24 +213,17 @@ func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 	}
 }
 
-// A session VM an older server created has only the old path on its
-// record, and Relaunch starts it with a supervisor that reads the next
-// command there.
-func TestRelaunchedOldVMReadsTheNextCommandAtTheOldPath(t *testing.T) {
+// A session VM has only the old path, and Relaunch starts it with a
+// supervisor that reads the next command there.
+func TestRelaunchedVMReadsTheNextCommandAtTheOldPath(t *testing.T) {
 	t.Parallel()
 	var sr *saveRuntime
 	e := newSwitchEnv(t, func(cfg *Config) {
 		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
-		cfg.Runtime = sr
+		cfg.Runtime = vmSaveRuntime{sr}
 	})
 	run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
 	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-	c := e.rt.byName(string(run.ID))
-	c.mu.Lock()
-	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
-		return m.ContainerPath == coordtransport.CloudfieldMountDir
-	})
-	c.mu.Unlock()
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +233,6 @@ func TestRelaunchedOldVMReadsTheNextCommandAtTheOldPath(t *testing.T) {
 	command := sr.command(e.cid(t, run.ID))
 	want := wrapTUICommand(coordtransport.MountDir, nil)
 	if len(command) < len(want) || !slices.Equal(command[:len(want)], want) || strings.Contains(strings.Join(command, " "), coordtransport.CloudfieldMountDir+"/") {
-		t.Fatalf("the old VM starts from its disk with %q, want the supervisor reading %s/%s", command, coordtransport.MountDir, coordtransport.NextCommandName)
+		t.Fatalf("the VM starts from its disk with %q, want the supervisor reading %s/%s", command, coordtransport.MountDir, coordtransport.NextCommandName)
 	}
 }

@@ -291,6 +291,9 @@ type ContainerInfo struct {
 	Env []string
 	// MountTargets are the container paths of the container's mounts.
 	MountTargets []string
+	// ReadOnlyBinds maps the container path of each read-only bind mount
+	// to its host source. Only Docker reports it.
+	ReadOnlyBinds map[string]string
 	// Fingerprint is the Spec.Fingerprint the container was created with.
 	Fingerprint string
 	// Exited reports that the container's main process has ended; ExitCode is

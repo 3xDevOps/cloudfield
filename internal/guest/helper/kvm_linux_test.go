@@ -149,7 +149,7 @@ func TestKVMHelper(t *testing.T) {
 	signing := filepath.Join(dir, "signing.sock")
 	echoSocket(t, signing, "signing")
 	vsockPath := filepath.Join(dir, "vsock.sock")
-	for port, target := range map[int]string{1025: coord, 1026: signing, 1027: coord} {
+	for port, target := range map[int]string{1025: coord, 1026: signing} {
 		if err = os.Symlink(target, fmt.Sprintf("%s_%d", vsockPath, port)); err != nil {
 			t.Fatal(err)
 		}
@@ -161,11 +161,10 @@ func TestKVMHelper(t *testing.T) {
 		Mounts: []guest.Mount{
 			{Volume: guest.VolumeShare, Source: "workspace", Target: "/workspace"},
 			{Volume: guest.VolumeShare, Source: "run-aether", Target: "/run/aether", ReadOnly: true},
-			{Volume: guest.VolumeShare, Source: "run-aether", Target: "/run/cloudfield", ReadOnly: true},
 			{Volume: guest.VolumeShare, Source: "bin/aether-internal", Target: "/usr/local/bin/aether-internal", ReadOnly: true},
 			{Volume: guest.VolumeData, Source: "tmp", Target: "/tmp"},
 		},
-		Sockets: []guest.Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}, {Port: 1027, Path: "/run/cloudfield/coord3.sock"}},
+		Sockets: []guest.Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}},
 	}
 	cmdline, err := cfg.KernelArgs("console=ttyS0 root=/dev/vda ro rootfstype=ext4 init=/init")
 	if err != nil {
@@ -260,7 +259,7 @@ func TestKVMHelper(t *testing.T) {
 	}
 	t.Logf("Boot returned after %v; dockerd answered docker info %v after Boot was called", booted.Round(time.Millisecond), time.Since(start).Round(time.Millisecond))
 	mounts, _ := run("mounts", "", "/bin/sh", "-c", `cat /tmp/setup; hostname; cat /proc/1/comm; cut -d" " -f5,6 /proc/self/mountinfo; echo pids.max=$(cat /sys/fs/cgroup/session/procs/pids.max)`)
-	for _, want := range []string{"set up\n", "kvm-helper\n", "/workspace rw,nosuid,nodev", "/run/aether ro,nosuid,nodev", "/run/cloudfield ro,nosuid,nodev", "/usr/local/bin/aether-internal ro,nosuid,nodev", "/tmp rw", "/run/aether/coord3.sock", "/run/cloudfield/coord3.sock", "pids.max=128"} {
+	for _, want := range []string{"set up\n", "kvm-helper\n", "/workspace rw,nosuid,nodev", "/run/aether ro,nosuid,nodev", "/usr/local/bin/aether-internal ro,nosuid,nodev", "/tmp rw", "/run/aether/coord3.sock", "pids.max=128"} {
 		if !strings.Contains(mounts, want) {
 			t.Errorf("the VM lacks %q:\n%s", want, mounts)
 		}
@@ -298,9 +297,6 @@ func TestKVMHelper(t *testing.T) {
 
 	if out, code := run("coord", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/aether/coord3.sock"); code != 0 || !strings.Contains(out, "coord answers hello from the VM") {
 		t.Errorf("coordination socket: exit %d: %s", code, out)
-	}
-	if out, code := run("coord-cloudfield", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/cloudfield/coord3.sock"); code != 0 || !strings.Contains(out, "coord answers hello from the VM") {
-		t.Errorf("coordination socket at /run/cloudfield: exit %d: %s", code, out)
 	}
 	nnp, err := client.Spawn(ctx, guest.ProcessSpec{ID: "nnp", Env: env, User: "1000:1000", NoNewPrivileges: true, Argv: []string{"/bin/sh", "-c", "grep NoNewPrivs /proc/self/status"}})
 	if err != nil {

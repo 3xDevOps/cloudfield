@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // The container half of coordination, which the in-process scenarios in
@@ -278,6 +279,15 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 			t.Errorf("run %s mount %s is writable", run, target)
 			valid = false
 		}
+	}
+	// The scheduler names /run/cloudfield only on this evidence.
+	info, err := e.rt.Inspect(ctx, runtime.ID(insp.Container.ID))
+	if err != nil {
+		t.Fatalf("runtime inspect of run %s's container: %v", run, err)
+	}
+	if got := info.ReadOnlyBinds[coordtransport.CloudfieldMountDir]; got == "" || got != info.ReadOnlyBinds[coordtransport.MountDir] {
+		t.Errorf("run %s read-only binds %v: want %s and %s from one source", run, info.ReadOnlyBinds, coordtransport.CloudfieldMountDir, coordtransport.MountDir)
+		valid = false
 	}
 	return valid
 }

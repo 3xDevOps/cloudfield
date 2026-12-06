@@ -552,8 +552,12 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 
 		Fingerprint: c.spec.Fingerprint,
 	}
+	info.ReadOnlyBinds = map[string]string{}
 	for _, m := range c.spec.Mounts {
 		info.MountTargets = append(info.MountTargets, m.ContainerPath)
+		if m.ReadOnly && m.Kind == "" {
+			info.ReadOnlyBinds[m.ContainerPath] = m.HostPath
+		}
 	}
 	c.mu.Lock()
 	if c.exit != nil {
