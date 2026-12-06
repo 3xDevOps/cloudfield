@@ -102,24 +102,14 @@ func (s *Scheduler) openStandard(ctx context.Context, run *domain.Run, profile h
 }
 
 // finishStandard records the write of o's pack once the command carrying
-// it started, or failed with startErr, and lets go of the hold. A pack the
-// switch-off or a purge withdrew since its command was written is recorded
-// as not given. An open that found the hold taken gives entry the pack
-// once it is let go.
+// it started, or failed with startErr, and lets go of the hold. An open
+// that found the hold taken gives entry the pack once it is let go.
 func (s *Scheduler) finishStandard(ctx context.Context, entry *supervised, o *standardOpen, startErr error) {
 	if o == nil {
 		return
 	}
 	if o.carried() {
-		recorded := startErr
-		if recorded == nil {
-			unlock := s.lockPackFiles(o.run.ID)
-			if _, why, err := s.packWithdrawn(ctx, o.run, o.pack); err == nil && why != nil && !errors.Is(why, errPackReplaced) {
-				recorded = fmt.Errorf("%w: %w", errPackWithdrawn, why)
-			}
-			unlock()
-		}
-		s.startedPack(ctx, o.run, o.pack, recorded)
+		s.startedPack(ctx, o.run, o.pack, startErr)
 	}
 	o.release()
 	if o.later && startErr == nil {
@@ -343,6 +333,8 @@ func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervi
 // "context pack not taken out of the session's files: <error>"; the
 // change that withdrew the pack stands.
 func (s *Scheduler) ClearWithdrawnPacks(ctx context.Context, workspace domain.WorkspaceID) {
+	// The caller leaving must not leave a pack it withdrew in the files.
+	ctx = context.WithoutCancel(ctx)
 	c := s.coordinationSeam()
 	if c == nil || c.svc == nil {
 		return

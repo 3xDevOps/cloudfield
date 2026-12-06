@@ -249,9 +249,9 @@ launches and at every later open. A launch or open reads the switch as it
 starts and again as it writes the pack: one the switch went off for in
 between writes what the switch off gives, records the pack as not given with
 `withdrawn: the knowledge switch is off`, and leaves no context file;
-a switch turned on in between applies from the next open.
-A pack a purge or the switch-off took out of the files before the agent
-ran is recorded as not given too. The server resolves the pack
+a switch turned on in between applies from the next open. A delivery
+whose command was written stays given: a later purge or switch-off takes
+the pack out of the files but never changes it. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
 would be, on the agent's route in
 [Agents](harnesses.md#agent-instructions-and-the-team-memory-brief): the

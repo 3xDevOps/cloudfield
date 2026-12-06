@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -447,10 +448,9 @@ func TestKnowledgeARolledBackSwitchKeepsTheNotice(t *testing.T) {
 	}
 }
 
-// A purge after the switch's command was written, before the agent runs
-// it, takes the pack out of what the command reads, and the switch
-// records the pack as not given.
-func TestKnowledgeAPurgeBeforeTheSwitchsAgentRunsIsNotGiven(t *testing.T) {
+// A purge while the switch's terminal settles leaves what the switch
+// records: the command already carried the pack.
+func TestKnowledgeAPurgeDuringASwitchKeepsItsOutcome(t *testing.T) {
 	h := &hookedMemory{}
 	e := newSwitchEnv(t, withHookedMemory(t, h))
 	seed := seedKnowledge(t, e.testEnv, h.Service, true)
@@ -465,8 +465,9 @@ func TestKnowledgeAPurgeBeforeTheSwitchsAgentRunsIsNotGiven(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow) }()
 	d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
-	purgePin(t, e.testEnv, h, seed)
-	e.sched.ClearWithdrawnPacks(t.Context(), "")
+	if _, err := h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
+		t.Fatal(err)
+	}
 	e.sup.mu.Lock()
 	e.sup.hold = nil
 	e.sup.mu.Unlock()
@@ -478,10 +479,7 @@ func TestKnowledgeAPurgeBeforeTheSwitchsAgentRunsIsNotGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.File != store.KnowledgeFileFailed || got.FileError != "withdrawn: a purge deleted its text" {
-		t.Fatalf("switch's delivery after the purge %+v; want it not given, for the purge", got)
-	}
-	if ran := e.sup.ran(); len(ran) != 1 || strings.Contains(ran[0], seed.pinTitle) {
-		t.Fatalf("terminal command %q; want it to run without the purged text", ran)
+	if got.File != store.KnowledgeFileWritten {
+		t.Fatalf("switch's delivery after the purge %+v; want it given", got)
 	}
 }

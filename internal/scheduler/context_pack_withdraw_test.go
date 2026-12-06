@@ -78,6 +78,14 @@ func TestKnowledgeAWithdrawnPackLeavesTheRunningSessionsFiles(t *testing.T) {
 			t.Fatalf("after the switch-off: context file %q (exists %v), instructions file %q; want no pack in either", got, ok, file)
 		}
 	})
+	t.Run("purge whose caller left", func(t *testing.T) {
+		e, rc, h, seed, run, name := packedCopilot(t)
+		purgePin(t, e, h, seed)
+		left, cancel := context.WithCancel(t.Context())
+		cancel()
+		e.sched.ClearWithdrawnPacks(left, "")
+		assertNoPack(t, rc, run, name, seed, "after the purge whose caller left")
+	})
 	t.Run("pack still allowed", func(t *testing.T) {
 		e, rc, _, seed, run, _ := packedCopilot(t)
 		e.sched.ClearWithdrawnPacks(t.Context(), "")
