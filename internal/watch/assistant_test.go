@@ -443,6 +443,34 @@ func TestAssistantNoticeWithoutItsToastIsDeliveredWithTheReason(t *testing.T) {
 // A subsession's outcome is for its parent agent only: the assistant's own
 // follow of the subsession never announces it, whatever the parent does,
 // while a watch someone asked for on that subsession hears of it at once.
+// TestAFollowLeavesAnotherClientsWatchUnderItsKeyAlone: a watch stored
+// under the follow key by another client is neither returned nor renewed.
+func TestAFollowLeavesAnotherClientsWatchUnderItsKeyAlone(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	run := h.run(h.ada, "Fix the login redirect")
+	other, err := h.svc.create(h.ctx, h.ada.ID, protocol.WatchCreateParams{
+		Target:         runTarget(run),
+		Source:         protocol.WatchSourceDashboard,
+		IdempotencyKey: followKeyPrefix + string(run.ID),
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := h.watchState(other.Watch.ID)
+	stored.State = protocol.WatchExpired
+	if err := h.db.UpdateWatch(h.ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	w := h.follow(h.ada, run)
+	if w.ID == other.Watch.ID || w.Source != protocol.WatchSourceAssistant || w.State != protocol.WatchActive {
+		t.Fatalf("follow = %+v, want a new active assistant watch", w)
+	}
+	if got := h.watchState(other.Watch.ID); got.Source != protocol.WatchSourceDashboard || got.State != protocol.WatchExpired {
+		t.Fatalf("the other watch = %s %s, want it left dashboard and expired", got.Source, got.State)
+	}
+}
+
 func TestAFollowNeverAnnouncesASubsessionOutcome(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
