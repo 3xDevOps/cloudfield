@@ -778,11 +778,13 @@ func TestKVMGitViewKeepsARemovedCheckoutsHistory(t *testing.T) {
 			c := viewHistory(t)
 			c.snapshot(t)
 			c.oldOwnCopy(t)
+			var id, content string
+			var before []string
 			if planted {
-				id, content := heldOnlyByTheRepository(t, c.repo)
+				id, content = heldOnlyByTheRepository(t, c.repo)
 				newListedPack(t, false).put(t, filepath.Join(c.store, "objects"), id)
 				c.refTo(t, id)
-				defer readsNot(t, c.store, id, content)
+				before = c.packs(t)
 			}
 			err := c.shareAtStart(t)
 			if planted != (err != nil) {
@@ -790,6 +792,17 @@ func TestKVMGitViewKeepsARemovedCheckoutsHistory(t *testing.T) {
 			}
 			if want := map[bool]string{false: c.repo, true: ""}[planted]; c.borrows(t) != want {
 				t.Fatalf("planted %v: the history borrows %q", planted, c.borrows(t))
+			}
+			// A refused share keeps the history's own packs, the planted one
+			// among them, so the history still reads its own content under
+			// id, never the workspace repository's.
+			if planted {
+				if c.pinned(t) || !slices.Equal(c.packs(t), before) {
+					t.Fatalf("a refused share changed the history: pinned %v, packs %v", c.pinned(t), c.packs(t))
+				}
+				if got := gitOutput(t, c.store, "cat-file", "-p", id); strings.Contains(got+"\n", content) {
+					t.Fatalf("the history reads the workspace repository's %s", id)
+				}
 			}
 			c.readsNew(t)
 		}
