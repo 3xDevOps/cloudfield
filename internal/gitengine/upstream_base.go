@@ -25,7 +25,7 @@ func (e *Engine) effectiveBase(ctx context.Context, run domain.RunID, checkout, 
 	if tip == "" || head == "" {
 		return forkPoint
 	}
-	store, err := e.checkedStore(run)
+	store, err := e.checkedStore(ctx, run)
 	if err != nil {
 		return forkPoint
 	}
@@ -60,7 +60,7 @@ func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) string
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
-	store, err := e.checkedStore(run)
+	store, err := e.checkedStore(ctx, run)
 	if err != nil {
 		return ""
 	}
@@ -78,7 +78,7 @@ const maxHeadSubjectBytes = 200
 // headSubject reads the subject line of a validated commit in the run's
 // snapshot store, cut to maxHeadSubjectBytes on a rune boundary.
 func (e *Engine) headSubject(ctx context.Context, run domain.RunID, head string) (string, error) {
-	store, err := e.checkedStore(run)
+	store, err := e.checkedStore(ctx, run)
 	if err != nil {
 		return "", err
 	}

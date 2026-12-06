@@ -176,7 +176,22 @@ func (e *Engine) PublishKeptBranch(ctx context.Context, run domain.RunID) error 
 }
 
 func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {
-	return errors.Join(e.removeRunCheckout(ctx, run), e.eachExtra(run, false, func(key domain.RunID) error {
+	return errors.Join(e.removeRunCheckout(ctx, run), e.eachExtra(run, true, func(key domain.RunID) error {
+		checkout, err := e.checkoutPath(key)
+		if err != nil {
+			return err
+		}
+		store, err := e.snapshotStorePath(key)
+		if err != nil {
+			return err
+		}
+		// An extra whose checkout went before its reader did is finished
+		// here; one with only its history left is not touched.
+		if _, err = os.Lstat(checkout); errors.Is(err, os.ErrNotExist) {
+			if _, err = os.Lstat(filepath.Join(store, checkoutReaderDir)); errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+		}
 		return e.removeRunCheckout(ctx, key)
 	}))
 }
@@ -239,7 +254,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	var copies objectCopies
+	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
 	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &copies); err != nil {
 		return "", err
 	}

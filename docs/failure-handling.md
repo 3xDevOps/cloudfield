@@ -2554,6 +2554,49 @@ server will not read, such as one where `.git` is a file or `.git/objects` is a
 symlink, is removed together with its recorded history: that history is read
 through the checkout.
 
+While the checkout is there, git reads its objects from
+`checkouts/<run-id>.diffsnap/checkout-reader/objects/`, which the server
+brings up to date before each read with hard links to the checkout's object
+files. A file it cannot hard-link, as when the checkout is on another
+filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
+the server's user does not own, it copies into `checkout-reader/copies/`,
+once per file however many names the file has; each copy needs what it
+still has to write plus 128 MiB free on that disk beyond other writes in
+progress. Otherwise snapshots, diffs and publishes of the session fail with
+`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
+free`; free space on that disk and the next one succeeds. Unused copies
+leave the reader before anything is copied. Files the checkout no longer
+holds leave after what it holds now is in place. A pack the update saw is
+kept even if the checkout dropped it since, and a loose object the
+checkout no longer holds is dropped only while the checkout's packs are
+still the ones the update linked, so a git reading the reader meanwhile
+finds every object the checkout's history needs; what is kept leaves on a
+later update. When the disk refuses a copy they leave at once and the
+operation fails, and a git reading the reader then may not find every
+object. One update, with
+its wait for another update of the same session, stops after 30 seconds,
+failing that operation, and the next goes on from there, inside a copy too.
+Removing a session's checkout or history waits for its reads and its
+reader update in progress only until the removal's own deadline, then fails
+with `wait for the reads of the index copies of session <run-id>: context
+deadline exceeded` or `wait for the checkout reader of session <run-id>:
+context deadline exceeded` and leaves what it had not yet removed; the next removal finishes it. A file
+with as many names as its filesystem allows (`too many links`) and an
+`objects/pack` of more than 65,536 files fail the operation with that
+error. An object file the server cannot open without waiting fails it with
+`gitengine: the session holds a file lease on <path in .git/objects>; it was
+left out of the server's copy for this pass`. At start the server points each
+`.diffsnap/` whose `objects/info/alternates` names its checkout's
+`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. An
+alternates file it cannot read is logged as `gitengine: cannot read the
+alternates of a diff history` and left as it is. When it cannot rewrite one
+that names the checkout it logs `gitengine: cannot point a diff history at
+its checkout reader; removing its alternates` with `run=<run-id>` and the
+error, and removes the file: until the session's next snapshot or diff
+rewrites it, git reading that history fails with its own missing-object
+error. A file it cannot remove either is logged as `gitengine: cannot remove
+the alternates of a diff history`, and the start goes on.
+
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an
 extra repository, the repository of that one's workspace), where the ref

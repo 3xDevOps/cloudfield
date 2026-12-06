@@ -613,7 +613,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	}
 	// A .git the server refuses to read holds nothing a publish could ever
 	// carry, so it is no reason to keep the checkout.
-	if _, gitErr := e.checkoutGitFiles(checkout); errors.Is(gitErr, ErrInvalidPath) {
+	if gitErr := e.checkoutGitFiles(checkout); errors.Is(gitErr, ErrInvalidPath) {
 		return nil
 	}
 	var repo, tip, head, store string

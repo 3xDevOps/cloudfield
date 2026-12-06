@@ -82,7 +82,7 @@ func (e *Engine) FinishWatch(key domain.RunID) {
 // ForgetCheckoutHistory stops the diff watch of key's checkout without a
 // last snapshot and removes its snapshot store, for a checkout about to
 // move to another base: what was recorded of it counts from the old one.
-func (e *Engine) ForgetCheckoutHistory(key domain.RunID) error {
+func (e *Engine) ForgetCheckoutHistory(ctx context.Context, key domain.RunID) error {
 	e.stopDiffWatch(key, false)
 	lock := e.snapshotLock(key)
 	lock.Lock()
@@ -91,6 +91,11 @@ func (e *Engine) ForgetCheckoutHistory(key domain.RunID) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := e.holdIndexCopies(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	e.mu.Lock()
 	delete(e.captureIDs, key)
 	e.mu.Unlock()

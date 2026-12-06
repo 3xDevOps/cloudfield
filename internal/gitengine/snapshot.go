@@ -557,7 +557,7 @@ func storeLooseObjects(store string) (map[string]int64, error) {
 
 // copiedBytes is the size of the loose objects staging wrote into store
 // since before that held's repository already holds: copies git writes
-// when a view keeps the checkout's objects read-only, which the count of
+// when a view keeps it from refreshing an object's time, which the count of
 // new content does not see. With nothing held, every staged file was
 // counted already. Without a view git writes no such copies; a server that
 // cannot say what it holds leaves them uncounted rather than refusing.
@@ -796,7 +796,10 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	// The checkout goes after every git reading its index copy; the store
 	// locks are let go before the fence, which a fence holder may take them
 	// under.
-	unlock := e.holdIndexCopies(run)
+	unlock, err := e.holdIndexCopies(ctx, run)
+	if err != nil {
+		return err
+	}
 	removeErr := e.cfg.RemoveCheckout(ctx, checkout)
 	unlock()
 	if removeErr != nil {
@@ -822,7 +825,9 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	if unpinErr := e.unpinHistory(ctx, run, lender); unpinErr != nil {
 		return fmt.Errorf("gitengine: release the fork point of session %s: %w", run, unpinErr)
 	}
-	unlock = e.holdIndexCopies(run)
+	if unlock, err = e.holdIndexCopies(ctx, run); err != nil {
+		return err
+	}
 	removeErr = os.RemoveAll(store)
 	unlock()
 	if removeErr != nil {
@@ -869,25 +874,29 @@ func (e *Engine) requireSnapshotTree(ctx context.Context, store, id string) erro
 // touches it. Both the patch renderer's temporary store and a run's
 // persistent snapshot store use this layout.
 //
-// The checkout's own database is linked in through the scratch directory's
-// alternates file, not GIT_ALTERNATE_OBJECT_DIRECTORIES: that env var is
-// colon-split with no quoting, so a data dir containing ':' would break it
-// apart. Nothing under the checkout's .git is written - crucial because run
-// provisioning chowned it to the run's user, and objects or fan-out
-// directories created here as the server user would leave the agent unable
-// to commit.
+// The checkout's objects are read from its reader (checkoutReader), brought
+// up to date first, which the scratch directory's alternates file names,
+// not GIT_ALTERNATE_OBJECT_DIRECTORIES: that env var is colon-split with no
+// quoting, so a data dir containing ':' would break it apart. Nothing under
+// the checkout's .git is written - crucial because run provisioning chowned
+// it to the run's user, and objects or fan-out directories created here as
+// the server user would leave the agent unable to commit.
 //
 // A store that borrows a workspace repository's objects is the history of a
 // removed checkout and is left as it is: a checkout read racing that removal
 // must not point it at objects that are about to go.
-func (e *Engine) scratchObjects(dir, checkout string, run domain.RunID) (string, error) {
+func (e *Engine) scratchObjects(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
 	locks := e.storeLocksOf(run)
-	locks.alternates.Lock()
+	if err := locks.alternates.LockContext(ctx); err != nil {
+		return "", fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
+	}
 	defer locks.alternates.Unlock()
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
-	objects, err := e.checkoutGitFiles(checkout)
+	objects, err := e.checkoutReader(ctx, run, checkout)
 	if err != nil {
 		return "", err
 	}
@@ -932,7 +941,7 @@ func borrowObjects(dir, borrowed string, run domain.RunID) (string, error) {
 // scratchIndex is scratchObjects plus a staging index, for the commands
 // that write one.
 func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
-	index, err := e.scratchObjects(dir, checkout, run)
+	index, err := e.scratchObjects(ctx, dir, checkout, run)
 	if err != nil {
 		return "", err
 	}
@@ -944,7 +953,7 @@ func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run dom
 	// Seeding from the checkout's own index carries git's stat cache over,
 	// so staging costs a scan of the worktree rather than a rehash of every
 	// tracked file. A checkout without one still works.
-	if _, err := e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	if err := e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
 		return "", err
 	}
 	return index, nil

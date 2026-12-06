@@ -405,7 +405,7 @@ func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store,
 		format = "sha256"
 	}
 	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, scratch); err == nil {
-		err = e.linkOwnObjects(ctx, store, checkout, filepath.Join(scratch, "objects"))
+		err = e.linkOwnObjects(ctx, run, store, checkout, scratch)
 	}
 	if err != nil {
 		_ = os.RemoveAll(scratch)
@@ -414,24 +414,38 @@ func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store,
 	return scratch, nil
 }
 
-func (e *Engine) linkOwnObjects(ctx context.Context, store, checkout, dst string) error {
-	stored, err := os.OpenRoot(filepath.Join(store, "objects"))
-	if err == nil {
-		err = linkCheckoutObjects(ctx, stored, dst, &objectCopies{})
-		_ = stored.Close()
+// linkOwnObjects links into scratch's objects the object files of store
+// and, when there is a checkout, of run's checkout reader, brought up to
+// date first, within snapshotTimeout, which includes the wait for the
+// reader: its callers may hold repoMaintenanceMu.
+func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, checkout, scratch string) error {
+	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
+	dirs := []string{filepath.Join(store, "objects")}
+	if checkout != "" {
+		locks := e.storeLocksOf(run)
+		if err := locks.alternates.LockContext(ctx); err != nil {
+			return fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
+		}
+		defer locks.alternates.Unlock()
+		reader, err := e.checkoutReader(ctx, run, checkout)
+		if err != nil {
+			return err
+		}
+		dirs = append(dirs, reader)
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("gitengine: link the history's objects: %w", err)
+	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
+	for _, dir := range dirs {
+		objects, err := os.OpenRoot(dir)
+		if err == nil {
+			err = linkCheckoutObjects(ctx, objects, filepath.Join(scratch, "objects"), &copies)
+			_ = objects.Close()
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: link the objects of %s: %w", dir, err)
+		}
 	}
-	if checkout == "" {
-		return nil
-	}
-	gitDir, objects, err := e.openCheckoutDirs(checkout)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
-	return linkCheckoutObjects(ctx, objects, dst, &objectCopies{})
+	return nil
 }
 
 // ownObjects marks in held the ids found in objects itself, as loose files

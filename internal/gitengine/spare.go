@@ -161,7 +161,13 @@ func (e *Engine) restartSpareHistory(ctx context.Context, run domain.RunID, repo
 	if err = e.unpinHistory(ctx, run, repo); err != nil {
 		return err
 	}
-	if err = os.RemoveAll(store); err != nil {
+	unlock, err := e.holdIndexCopies(ctx, run)
+	if err != nil {
+		return err
+	}
+	err = os.RemoveAll(store)
+	unlock()
+	if err != nil {
 		return err
 	}
 	e.mu.Lock()

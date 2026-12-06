@@ -267,20 +267,26 @@ where git is the only process it sees and the mount namespace's root holds
 only the checkout read-only but for its `.git/objects` (read-write to the
 git that creates the checkout, before the session starts), the checkout's
 history store and the command's scratch folders read-write, the object
-folders they borrow read-only (the checkout's own, and the workspace
+folders they borrow read-only (the checkout reader, and the workspace
 repository's for evidence, for the session-end commit and for a history
 whose checkout is removed), git with its loader and libraries, `/dev/null`
-and `/dev/urandom`. A git that reads the checkout's work tree borrows only
-the checkout's own objects and the command's scratch folders: the
+and `/dev/urandom`. Git reads the checkout's objects only through the
+checkout reader, `checkouts/<run-id>.diffsnap/checkout-reader/objects/`:
+before each read the server brings it up to date with hard links to the
+checkout's loose objects and complete packs (`.pack` with its `.idx`, and
+that pack's `.rev` and `.bitmap`), each opened without following a link
+and only when it is a regular file, or with a copy where a link is refused.
+A git that reads the checkout's work tree borrows only
+the checkout reader and the command's scratch folders: the
 session-end commit stages there and moves the tree it wrote, as a pack, to
 the repository that borrows the workspace repository's objects and makes the
 commit. A read of a checkout whose history borrows the workspace
 repository's objects is refused. Each folder of the checkout is mounted so
 that opening a path through a link in it fails with `ELOOP`, while git
 still reads the link itself, so a link in the checkout is staged as a link.
-The checkout's `.git/objects` is read-write where the view borrows it, so
-git refreshes the time of an object the checkout holds rather than write a
-copy into the history store. Both mounts need Linux 5.14, so the view
+The checkout reader is read-write where the view borrows it, so git
+refreshes the time of an object the checkout holds rather than write a copy
+into the history store. Both mounts need Linux 5.14, so the view
 staging git runs in (`git-view`, on by default) needs Linux 5.14 or newer.
 On an older kernel the server does not start, and its error ends: "the view
 staging git runs in needs Linux 5.14 or newer; this host runs Linux

@@ -387,10 +387,10 @@ func TestRemovingAStoreWaitsForAGitReadingIt(t *testing.T) {
 			t.Cleanup(release)
 			removed := make(chan error, 1)
 			go func() { removed <- remove(t.Context(), e, run) }()
-			// A pending writer makes TryRLock fail.
-			copies := &e.storeLocksOf(run).copies
-			for deadline := time.Now().Add(30 * time.Second); copies.TryRLock(); time.Sleep(10 * time.Millisecond) {
-				copies.RUnlock()
+			// A removal waiting for the git holds alternates.
+			alternates := e.storeLocksOf(run).alternates
+			for deadline := time.Now().Add(30 * time.Second); alternates.TryLock(); time.Sleep(10 * time.Millisecond) {
+				alternates.Unlock()
 				select {
 				case err := <-removed:
 					t.Fatalf("the removal finished while a git read the store: %v", err)

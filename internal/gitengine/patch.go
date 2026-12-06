@@ -62,8 +62,8 @@ type PatchRequest struct {
 //
 // It is read-only from the agent's point of view: the worktree is staged
 // into a scratch index, and the blobs staging hashes go to a scratch object
-// directory beside it, with the checkout's own objects readable as an
-// alternate (and the snapshot store's, for a render that starts at a tree).
+// directory beside it, with the checkout reader (checkoutReader) readable as
+// an alternate (and the snapshot store's, for a render that starts at a tree).
 // Nothing under the checkout's .git is written.
 func (e *Engine) RunPatch(ctx context.Context, run domain.RunID, req PatchRequest) (Patch, error) {
 	checkout, err := e.checkoutPath(run)
@@ -218,7 +218,7 @@ func (e *Engine) recordedStoreLocked(ctx context.Context, run domain.RunID, chec
 			return "", fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	store, err := e.checkedStore(run)
+	store, err := e.checkedStore(ctx, run)
 	if err != nil {
 		return "", err
 	}

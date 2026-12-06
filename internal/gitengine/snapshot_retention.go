@@ -31,7 +31,7 @@ func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checko
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return err
 	}
-	if _, err := e.scratchObjects(store, checkout, run); err != nil {
+	if _, err := e.scratchObjects(ctx, store, checkout, run); err != nil {
 		return err
 	}
 	meta, err := e.readRunMeta(run)
@@ -186,14 +186,14 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err = e.shareHistory(ctx, run, store, repo); err != nil {
 		return err
 	}
-	return e.removeIndexCopies(run, store)
+	return e.removeIndexCopies(ctx, run, store)
 }
 
 // removeUnreadableStore removes a store that still reads the checkout's
 // objects when the checkout's .git fails the check, or when the store has
 // recorded no snapshot (no refs/aether/base), and reports whether it did.
 func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, checkout, store string) (bool, error) {
-	_, err := e.checkoutGitFiles(checkout)
+	err := e.checkoutGitFiles(checkout)
 	if errors.Is(err, ErrInvalidPath) {
 		slog.Debug("gitengine: remove snapshot store with checkout", "run", string(run), "error", err)
 	} else if err != nil {
@@ -209,7 +209,10 @@ func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, ch
 			return false, statErr
 		}
 	}
-	unlock := e.holdIndexCopies(run)
+	unlock, err := e.holdIndexCopies(ctx, run)
+	if err != nil {
+		return false, err
+	}
 	err = os.RemoveAll(store)
 	unlock()
 	if err != nil {
@@ -315,7 +318,9 @@ func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
 // objects directory. One that git does not follow leaves the store as it was.
 func (e *Engine) switchAlternates(ctx context.Context, store, repo string, key domain.RunID) error {
 	locks := e.storeLocksOf(key)
-	locks.alternates.Lock()
+	if err := locks.alternates.LockContext(ctx); err != nil {
+		return fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", key, err)
+	}
 	defer locks.alternates.Unlock()
 	alternates := filepath.Join(store, "objects", "info", "alternates")
 	if repo == "" {

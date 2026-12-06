@@ -262,7 +262,7 @@ func New(cfg Config) (*Engine, error) {
 		view = cfg.View.git
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
-	return &Engine{
+	e := &Engine{
 		cfg:                cfg,
 		checkoutsRoot:      checkoutsRoot,
 		noExecDir:          noExecDir,
@@ -288,7 +288,11 @@ func New(cfg Config) (*Engine, error) {
 		refused:            make(map[domain.RunID]packRefusal),
 		publishIdle:        publishIdleTimeout,
 		publishIndexing:    publishIndexingTimeout,
-	}, nil
+	}
+	if err = e.retireCheckoutAlternates(); err != nil {
+		return nil, errors.Join(err, e.Close())
+	}
+	return e, nil
 }
 
 // Close stops all diff watchers and evidence prunes and waits for them to

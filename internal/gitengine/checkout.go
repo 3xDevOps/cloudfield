@@ -408,7 +408,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		}
 	}
 	index := filepath.Join(work, "index")
-	if _, err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	if err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
 		return "", err
 	}
 	ref, head, err := e.checkoutHEADRef(checkout)
@@ -429,7 +429,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	// Taken after the index and the refs are read, so the objects they name,
 	// which git writes first, are there.
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{}); err != nil {
+	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{dir: filepath.Join(scratch, "copies")}); err != nil {
 		return "", err
 	}
 	commits, err := e.fetchCheckoutCommits(ctx, reader, source, repo, wanted)
@@ -770,6 +770,11 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want st
 	if err != nil {
 		return "", err
 	}
+	// The store's published tip is read through its alternates, so they
+	// name the up-to-date checkout reader first.
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
+		return "", err
+	}
 	// The branch moves only from the tip the session published, or forward.
 	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, run, meta, store, before))
 }
@@ -859,6 +864,13 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	}
 	if checkoutErr := e.cfg.RemoveCheckout(ctx, checkout); checkoutErr != nil {
 		return fmt.Errorf("gitengine: remove checkout for session %s: %w", run, checkoutErr)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	if err = e.dropCheckoutReader(ctx, run, store); err != nil {
+		return fmt.Errorf("gitengine: remove the checkout reader of session %s: %w", run, err)
 	}
 	e.mu.Lock()
 	delete(e.captureIDs, run)
