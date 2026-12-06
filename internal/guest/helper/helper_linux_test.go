@@ -282,7 +282,13 @@ func TestConnectReachesASocketWithoutAProcess(t *testing.T) {
 		t.Fatal("a second connection took a used ID")
 	}
 	a := p.Attach(true)
-	waitFor(t, a.Stdout(), "welcome")
+	// Leaving "\n" unread keeps this client from asking for the next offset,
+	// which would acknowledge "welcome" and drop it before client two attaches.
+	seen := make([]byte, len("welcome"))
+	within(t, `reading "welcome"`, func() { _, err = io.ReadFull(a.Stdout(), seen) })
+	if err != nil || string(seen) != "welcome" {
+		t.Fatalf("read %q, then %v", seen, err)
+	}
 	_ = a.Close()
 	_ = first.Close()
 
