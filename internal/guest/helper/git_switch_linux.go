@@ -108,7 +108,7 @@ func (s *gitService) switchCheckout(ctx context.Context, id guest.Checkout, from
 		return err
 	}
 	at = steps.end("diff", at)
-	if err = s.engine.ForgetCheckoutHistory(domain.RunID(id.Key)); err != nil {
+	if err = s.engine.ForgetCheckoutHistory(ctx, domain.RunID(id.Key)); err != nil {
 		return err
 	}
 	at = steps.end("forget", at)

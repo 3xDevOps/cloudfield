@@ -2561,7 +2561,11 @@ succeeds. Files the checkout
 no longer holds leave the reader before anything is copied. One update, with
 its wait for another update of the same session, stops after 30 seconds,
 failing that operation, and the next goes on from there,
-inside a copy too. A file with as many names as its filesystem allows
+inside a copy too. Removing a session's checkout or history waits for its
+reads in progress only until the removal's own deadline, then fails with
+`wait for the reads of the index copies of session <run-id>: context
+deadline exceeded` and leaves what it had not yet removed; the next removal
+finishes it. A file with as many names as its filesystem allows
 (`too many links`), an `objects/pack` of more than 65,536 files, and
 more than 64 packs fail the operation with that error; `git repack -ad` in
 the checkout joins packs. The server holds at most 8,192 files of all

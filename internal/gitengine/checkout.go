@@ -869,7 +869,7 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if err != nil {
 		return err
 	}
-	if err = e.dropCheckoutReader(run, store); err != nil {
+	if err = e.dropCheckoutReader(ctx, run, store); err != nil {
 		return fmt.Errorf("gitengine: remove the checkout reader of session %s: %w", run, err)
 	}
 	e.mu.Lock()

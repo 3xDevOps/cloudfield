@@ -796,7 +796,10 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	// The checkout goes after every git reading its index copy; the store
 	// locks are let go before the fence, which a fence holder may take them
 	// under.
-	unlock := e.holdIndexCopies(run)
+	unlock, err := e.holdIndexCopies(ctx, run)
+	if err != nil {
+		return err
+	}
 	removeErr := e.cfg.RemoveCheckout(ctx, checkout)
 	unlock()
 	if removeErr != nil {
@@ -822,7 +825,9 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	if unpinErr := e.unpinHistory(ctx, run, lender); unpinErr != nil {
 		return fmt.Errorf("gitengine: release the fork point of session %s: %w", run, unpinErr)
 	}
-	unlock = e.holdIndexCopies(run)
+	if unlock, err = e.holdIndexCopies(ctx, run); err != nil {
+		return err
+	}
 	removeErr = os.RemoveAll(store)
 	unlock()
 	if removeErr != nil {

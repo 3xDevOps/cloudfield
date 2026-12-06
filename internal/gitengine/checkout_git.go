@@ -360,8 +360,11 @@ func removeOlderIndexCopies(store, keep string) error {
 
 // removeIndexCopies removes all of store's index copy directories once no
 // git reads them.
-func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
-	unlock := e.holdIndexCopies(run)
+func (e *Engine) removeIndexCopies(ctx context.Context, run domain.RunID, store string) error {
+	unlock, err := e.holdIndexCopies(ctx, run)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	return removeOlderIndexCopies(store, "")
 }
@@ -372,18 +375,30 @@ func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
 // seeding a copy to read-locking it, then the copies write lock, which waits
 // for the gits reading a copy. Once those are done it closes the files the
 // run's checkout reader holds open, which the reader's next update opens
-// again; a git still reading may need them.
-func (e *Engine) holdIndexCopies(run domain.RunID) (unlock func()) {
+// again; a git still reading may need them. Both waits end with ctx, and
+// then nothing is held or closed.
+func (e *Engine) holdIndexCopies(ctx context.Context, run domain.RunID) (unlock func(), err error) {
 	locks := e.storeLocksOf(run)
-	locks.alternates.Lock()
-	locks.copies.Lock()
+	if err = locks.alternates.LockContext(ctx); err != nil {
+		return nil, fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
+	}
+	// No git takes a read lock on copies without alternates, so polling
+	// under alternates waits only for the reads already started.
+	for !locks.copies.TryLock() {
+		select {
+		case <-ctx.Done():
+			locks.alternates.Unlock()
+			return nil, fmt.Errorf("gitengine: wait for the reads of the index copies of session %s: %w", run, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	if locks.readerPins != nil {
 		locks.readerPins.release()
 	}
 	return func() {
 		locks.copies.Unlock()
 		locks.alternates.Unlock()
-	}
+	}, nil
 }
 
 // seedCheckoutIndex copies the checkout's index, by way of its copy that

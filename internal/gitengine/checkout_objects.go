@@ -441,9 +441,11 @@ func (e *Engine) reserveCopy(dir string) func(int64) (func(), error) {
 
 // dropCheckoutReader removes run's checkout reader from store, with the
 // store's alternates file when that names it, for a checkout that is gone.
-func (e *Engine) dropCheckoutReader(run domain.RunID, store string) error {
+func (e *Engine) dropCheckoutReader(ctx context.Context, run domain.RunID, store string) error {
 	locks := e.storeLocksOf(run)
-	locks.alternates.Lock()
+	if err := locks.alternates.LockContext(ctx); err != nil {
+		return fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
+	}
 	defer locks.alternates.Unlock()
 	if locks.readerPins != nil {
 		locks.readerPins.release()
