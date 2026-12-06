@@ -192,8 +192,9 @@ func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []s
 	return commit, subject, nil
 }
 
-// packObjects writes a pack of what wants reach in repo and haves do not.
-func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []string, w io.Writer) error {
+// packObjects writes a pack of what wants reach in repo and haves do not;
+// args go to git pack-objects.
+func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []string, w io.Writer, args ...string) error {
 	var input strings.Builder
 	for _, id := range wants {
 		input.WriteString(id + "\n")
@@ -201,7 +202,7 @@ func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []st
 	for _, id := range haves {
 		input.WriteString("^" + id + "\n")
 	}
-	cmd, err := e.repoCommand(ctx, repo, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q")
+	cmd, err := e.repoCommand(ctx, repo, append([]string{"-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q"}, args...)...)
 	if err != nil {
 		return err
 	}
