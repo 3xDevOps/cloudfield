@@ -38,13 +38,14 @@ type DictationTranscribeResult struct {
 // DictationStreamParams is one call of a live dictation. Session names the
 // dictation: 8 to 64 characters of A-Z, a-z, 0-9, _ and -. Seq 0 opens it,
 // each later call carries the previous seq plus 1, and a repeat of the last
-// seq gets the same answer without adding its audio again. AudioBase64 is
-// raw PCM, 16-bit little-endian, mono, 16000 Hz, with no WAV header: the
-// samples that follow those already sent, at most 44000 bytes (1.375 s)
-// decoded, so the request line stays under the server's 64 KiB frame. More
-// stores the audio and answers with the text the server already had; Final
-// decodes the rest and ends the dictation; Cancel ends it with no text.
-// Hints, as in DictationTranscribeParams, are read at seq 0 only.
+// seq gets the same answer without adding its audio again, until Final or
+// Cancel ends the dictation. AudioBase64 is raw PCM, 16-bit little-endian,
+// mono, 16000 Hz, with no WAV header: the samples that follow those already
+// sent, at most 44000 bytes (1.375 s) decoded, so the request line stays
+// under the server's 64 KiB frame. More stores the audio and answers with
+// the text the server already had; Final decodes the rest and ends the
+// dictation; Cancel ends it with no text. Hints, as in
+// DictationTranscribeParams, are read at seq 0 only.
 type DictationStreamParams struct {
 	Session     string   `json:"session"`
 	Seq         int      `json:"seq"`

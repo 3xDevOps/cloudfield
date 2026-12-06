@@ -4874,7 +4874,9 @@ background painted behind the box at 40%. It takes no pointer events and is
 `aria-hidden`. While live words show, the box cancels `beforeinput`, so
 typing, pasting, cutting and dropping do nothing while the caret still moves;
 it is not made read-only, which means "sending" to the composers and drops a
-phone's keyboard.
+phone's keyboard. When something else writes the box meanwhile, such as an
+inserted template, its text stays: the live words come out where they still
+stand and dictation carries on from there, or at the end when they are gone.
 
 Stop sends what is left with `final` and shows "Finishing…"; the committed
 text replaces the live words as plain text and the caret lands after it. An

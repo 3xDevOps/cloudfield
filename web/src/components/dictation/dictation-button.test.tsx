@@ -298,6 +298,38 @@ describe('DictationButton with live text', () => {
     await waitFor(() => expect(stream.mock.calls.at(-1)![0]).toEqual({ session: expect.any(String), seq: 2, cancel: true }))
   })
 
+  it('keeps what something else writes into the box while the words are live', async () => {
+    stream.mockImplementation((params) => params.final ? Promise.resolve({ committed: 'Hello world.', tentative: '' }) : words(params))
+    const box = mount()
+    const stop = await record(box)
+    act(() => useStore.getState().setAssistantDraft(`${box.value}\n\nRetry: the import`))
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix hello world 2 the bug\n\nRetry: the import'))
+    expect(greyed()).toBe('hello world 2')
+
+    act(() => useStore.getState().setAssistantDraft('Retry: the import'))
+    fireEvent.click(stop)
+    await waitFor(() => expect(box.value).toBe('Retry: the import Hello world.'))
+    expect(greyed()).toBeNull()
+  })
+
+  it('keeps what was typed while the microphone was starting', async () => {
+    stream.mockImplementation(words)
+    let allow = (_: { getTracks: () => typeof track[] }) => {}
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve }))
+    const box = mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    fireEvent.change(box, { target: { value: 'fix the bug and the lexer' } })
+    box.setSelectionRange(25, 25)
+    await act(async () => allow({ getTracks: () => [track] }))
+    await waitFor(() => expect(box.value).toBe('fix the bug and the lexer Listening…'))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe('fix the bug and the lexer')
+  })
+
   it('transcribes the whole recording after a failed stream request, showing no error for it', async () => {
     stream.mockImplementation((params) => params.seq === 2 ? Promise.reject(new Error('dictation.stream: dictation is busy')) : words(params))
     vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello world' })

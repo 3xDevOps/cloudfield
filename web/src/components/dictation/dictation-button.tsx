@@ -101,7 +101,20 @@ export function DictationButton({ textarea, onInsert, hints }: {
     live.current = next
     setVeil(next)
   }
+  // Something else wrote the box while the words were live, such as an inserted template: its text stays, the live
+  // words come out where they still stand, and dictation carries on from there, or at the end when they are gone.
+  const rebase = () => {
+    const shown = live.current
+    if (!shown || shown.box.value === shown.body) return
+    const now = shown.box.value
+    const words = shown.body.slice(shown.start, shown.end)
+    const at = now.startsWith(words, shown.start) ? shown.start : now.indexOf(words)
+    selection.current = at < 0
+      ? { value: now, start: now.length, end: now.length }
+      : { value: now.slice(0, at) + now.slice(at + words.length), start: at, end: at }
+  }
   const showLive = (box: HTMLTextAreaElement, words: string) => {
+    rebase()
     const text = words || 'Listening…'
     const { value, start, end } = selection.current
     const next = insertTranscript(value, text, start, end)
@@ -113,6 +126,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
     stream.current?.cancel()
     stream.current = null
     if (!live.current) return false
+    rebase()
     putLive(null)
     latest.current.onInsert(selection.current.value)
     return true
@@ -147,7 +161,11 @@ export function DictationButton({ textarea, onInsert, hints }: {
       setMeter({ elapsed: 0, levels: [] })
       show({ kind: 'recording', since: performance.now() })
       setStatus('Recording. Press again to stop, Escape to cancel.')
-      if (streams && box) beginLive(box, opened)
+      if (streams && box) {
+        // Typing during the microphone prompt moved the text and the caret.
+        selection.current = { value: box.value, start: box.selectionStart, end: box.selectionEnd }
+        beginLive(box, opened)
+      }
     } catch (err) {
       if (run !== generation.current) return
       const { text, hint } = micError(err)
@@ -192,6 +210,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
         dropLive()
         return fail('No speech was recognized.', false)
       }
+      rebase()
       const box = latest.current.textarea.current
       const value = live.current ? selection.current.value : box?.value ?? ''
       // Text edited while recording moves the words: the caret the member left wins, else the end.

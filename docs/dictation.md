@@ -162,6 +162,9 @@ once a second while you speak, with the same callers allowed as
   engine if it is not running and waits until it is ready; each later call
   carries the previous `seq` plus 1. A repeat of the last `seq` gets the same
   answer and its audio is not added twice, so `cfd gui` may resend a call.
+  A repeat that arrives after a `final` or `cancel` ended the dictation is
+  answered `has ended`; the dashboard then transcribes the whole recording
+  with `dictation.transcribe`.
 - `audio_base64` is raw PCM, 16-bit little-endian, mono, 16000 Hz, with no WAV
   header: the samples after those already sent, at most 44,000 bytes (1.375 s)
   per call. `hints` are read at `seq` 0 only.
@@ -199,7 +202,7 @@ numbers, the session cap and expiry) stays the same for another backend.
 | Code | Message starts with | Meaning |
 | --- | --- | --- |
 | `-32602` | `audio is 48000 Hz; dictation needs 16000 Hz mono PCM16 WAV`, `audio is 130.0 s; ...`, `audio is not a RIFF WAVE file`, `hints has 201 entries` | The request is wrong; the message names the problem. |
-| `-32602` | `seq 5 is out of order: dictation session <id> expects seq 4`, `audio would make the dictation 121.0 s long; dictation takes at most 120 s`, `audio is 44002 bytes; one dictation.stream call carries at most 44000 bytes, 1.375 s` | A live dictation call is wrong; the message names the problem. |
+| `-32602` | `seq 5 is out of order: dictation session <id> expects seq 4`, `audio would make the dictation 121.0 s long; dictation takes at most 120 s`, `audio_base64 is 58672 bytes; 44000 bytes of audio, the most one call carries, is 58668 in base64` | A live dictation call is wrong; the message names the problem. |
 | `-32000` | `dictation session <id> has ended, or the server restarted; start dictating again` | The dictation was finished, cancelled, replaced by a newer one, or idle for 30 s, or the server restarted. |
 | `-32004` | `dictation is busy: 16 people are dictating; try again` | Wait for someone to finish. |
 | `-32004` | `dictation is not installed: /var/lib/aether/dictation/install.json is missing; run: sudo cloudfield-server dictation install` | Install it. |
