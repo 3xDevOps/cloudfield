@@ -235,7 +235,7 @@ func turnStateReport(params json.RawMessage) bool {
 	if json.Unmarshal(params, &p) != nil {
 		return false
 	}
-	if _, legacyTasks := agentstatus.Legacy(agentstatus.State(p.State), p.Reason); p.State == string(agentstatus.Idle) || p.TurnStart ||
+	if _, legacyTasks := agentstatus.Legacy(agentstatus.State(p.State), reportReason(p.Reason)); p.State == string(agentstatus.Idle) || p.TurnStart ||
 		(p.State == string(agentstatus.Working) && (p.Tasks > 0 || legacyTasks > 0)) {
 		return true
 	}
