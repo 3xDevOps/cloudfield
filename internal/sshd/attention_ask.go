@@ -126,7 +126,7 @@ func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.Attentio
 }
 
 func waitsOnInput(run *domain.Run) bool {
-	return !run.Status.Terminal() && strings.HasPrefix(run.Reason, needsInputPrefix)
+	return !run.Status.Terminal() && !run.Activity.ShowsSummary() && strings.HasPrefix(run.Reason, needsInputPrefix)
 }
 
 // replacesNeedsInput reports whether run's needs-input row is one of its

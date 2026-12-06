@@ -2101,11 +2101,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	// A broken wait's reason stands in for a shown wait, never for another
-	// outcome.
+	// A broken wait's reason, or the turnEndedReason of an outranked one,
+	// stands in for a shown wait, never for another outcome.
 	shownWait, _, _ := cutWaiting(sc.IdleReason)
 	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
-		r.Reason != publicRunStatusReason(sc.IdleReason) && (shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix))) {
+		r.Reason != publicRunStatusReason(sc.IdleReason) &&
+			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && r.Reason != turnEndedReason)) {
 		sc.IdleShown = false
 	}
 	var asleepSince time.Time
