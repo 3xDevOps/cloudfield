@@ -88,8 +88,8 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 					if !bytes.Equal(coord.file(run.ID, "copilot-hooks.json"), want) || coord.file(run.ID, "plugin.json") == nil {
 						t.Fatal("copilot run was not staged the plugin manifest and hooks")
 					}
-					if i := slices.Index(argv, "--plugin-dir"); countOf(argv, "--plugin-dir") != 1 || argv[i+1] != coordtransport.MountDir {
-						t.Fatalf("copilot argv = %v, want one --plugin-dir %s", argv, coordtransport.MountDir)
+					if i := slices.Index(argv, "--plugin-dir"); countOf(argv, "--plugin-dir") != 1 || argv[i+1] != coordtransport.CloudfieldMountDir {
+						t.Fatalf("copilot argv = %v, want one --plugin-dir %s", argv, coordtransport.CloudfieldMountDir)
 					}
 					if spec.Env[coordtransport.ManagedHooksEnv] != "1" {
 						t.Fatalf("copilot run lacks %s", coordtransport.ManagedHooksEnv)
@@ -100,7 +100,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 					if want := claudeNativeSettings(t); !bytes.Equal(settings, want) {
 						t.Fatalf("claude settings = %s, want %s", settings, want)
 					}
-					if i := slices.Index(argv, "--settings"); countOf(argv, "--settings") != 1 || argv[i+1] != coordtransport.MountDir+"/"+agentstatus.ClaudeSettingsName {
+					if i := slices.Index(argv, "--settings"); countOf(argv, "--settings") != 1 || argv[i+1] != coordtransport.CloudfieldMountDir+"/"+agentstatus.ClaudeSettingsName {
 						t.Fatalf("claude argv = %v, want one --settings pointing at the merged document", argv)
 					}
 					if spec.Env[coordtransport.ManagedHooksEnv] != "1" {
@@ -112,7 +112,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 					t.Fatalf("%s run lacks %s", name, coordtransport.ManagedHooksEnv)
 				}
 				if name == "opencode" {
-					if asset == nil || !slices.Contains(argv, coordtransport.MountDir+"/opencode-native-launch.sh") {
+					if asset == nil || !slices.Contains(argv, coordtransport.CloudfieldMountDir+"/opencode-native-launch.sh") {
 						t.Fatalf("opencode argv = %v, want the version wrapper and the staged mailbox plugin", argv)
 					}
 					return
@@ -128,9 +128,9 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 				if !ok || !mount.ReadOnly {
 					t.Fatalf("native integration has no read-only run asset mount: %+v", spec.Mounts)
 				}
-				wantPath := coordtransport.MountDir + "/aether.ts"
+				wantPath := coordtransport.CloudfieldMountDir + "/aether.ts"
 				if name == "omp" {
-					wantPath = coordtransport.MountDir
+					wantPath = coordtransport.CloudfieldMountDir
 				}
 				if len(argv) < 2 || argv[len(argv)-2] != "-e" || argv[len(argv)-1] != wantPath {
 					t.Fatalf("native loader path = %v; want directory-filtered OMP or pi file path %s", argv, wantPath)

@@ -1017,16 +1017,21 @@ func (d *Docker) Inspect(ctx context.Context, id ID) (ContainerInfo, error) {
 		return ContainerInfo{}, fmt.Errorf("runtime: inspect container %q: missing config", id)
 	}
 	targets := make([]string, len(info.Container.Mounts))
+	binds := make(map[string]string)
 	for i, m := range info.Container.Mounts {
 		targets[i] = m.Destination
+		if m.Type == mount.TypeBind && !m.RW {
+			binds[m.Destination] = m.Source
+		}
 	}
 	out := ContainerInfo{
-		Image:        info.Container.Config.Image,
-		ImageID:      info.Container.Image,
-		User:         info.Container.Config.User,
-		Env:          append([]string(nil), info.Container.Config.Env...),
-		MountTargets: targets,
-		Fingerprint:  info.Container.Config.Labels[labelFingerprint],
+		Image:         info.Container.Config.Image,
+		ImageID:       info.Container.Image,
+		User:          info.Container.Config.User,
+		Env:           append([]string(nil), info.Container.Config.Env...),
+		MountTargets:  targets,
+		ReadOnlyBinds: binds,
+		Fingerprint:   info.Container.Config.Labels[labelFingerprint],
 	}
 	if st := info.Container.State; st != nil && (st.Status == container.StateExited || st.Status == container.StateDead) {
 		out.Exited, out.ExitCode = true, st.ExitCode

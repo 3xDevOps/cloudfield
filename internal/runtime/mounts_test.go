@@ -132,6 +132,12 @@ func TestValidateMountsRejects(t *testing.T) {
 		{"reserved run subpath", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/run/aether/mailbox"},
 		}, e.policy(), "reserved"},
+		{"reserved cloudfield run target", []Mount{
+			{HostPath: e.credDir, ContainerPath: "/run/cloudfield"},
+		}, e.policy(), "reserved"},
+		{"reserved cloudfield run subpath", []Mount{
+			{HostPath: e.credDir, ContainerPath: "/run/cloudfield/co-authors"},
+		}, e.policy(), "reserved"},
 		{"reserved opt subpath", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/opt/aether/bin"},
 		}, e.policy(), "reserved"},
