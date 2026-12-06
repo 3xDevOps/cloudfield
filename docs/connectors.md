@@ -1138,7 +1138,7 @@ call fails with
 ## Attribution
 
 A session launched through a connector shows **Launched via ChatGPT** (or Claude)
-in its header, and a message sent through one shows `<member> via ChatGPT` as its author. The server logs one
+in its header, and a message sent through one shows `<member> via ChatGPT` as its author, in the dashboard and in `cloudfield timeline`. A client named `the Assistant`, which marks [messages your assistant sends](assistant.md#what-it-can-do), cannot post or answer a question. The server logs one
 line per write call:
 
 ```

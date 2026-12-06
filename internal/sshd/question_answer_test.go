@@ -291,6 +291,50 @@ func TestQuestionsSettingKeepsControl(t *testing.T) {
 
 // An answer to a needs-input question that the session's terminal did not
 // take is refused with why, and the question is open again.
+// An answer the member's assistant gives stays the member's: the message it
+// delivers carries no via, unlike the assistant's run.inject.
+func TestAssistantQuestionAnswerCarriesNoVia(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if state, perr := answerQuestion(t, e.srv.AssistantLocal(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr != nil || state != protocol.QuestionAnswered {
+		t.Fatalf("assistant answer = %q, %v", state, perr)
+	}
+	page, err := e.db.ListRoomMessages(t.Context(), e.ws.ID, e.run.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Body != "eu-west" || page.Items[0].ActorID != e.member.ID || page.Items[0].Via != "" {
+		t.Fatalf("delivered answer = %+v, want one message from the member with no via", page.Items)
+	}
+}
+
+// A connector whose client name reads as the assistant's mark cannot
+// deliver a question's answer under it.
+func TestConnectorNamedTheAssistantCannotAnswer(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	named := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "the assistant", []string{ConnectorScopeRead, ConnectorScopeWrite})
+	if _, perr := answerQuestion(t, named, protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil ||
+		!strings.Contains(perr.Message, "marks the messages your assistant sends") {
+		t.Fatalf("answer from a connector named the assistant = %v, want it refused", perr)
+	}
+	page, err := e.db.ListRoomMessages(t.Context(), e.ws.ID, e.run.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 0 {
+		t.Fatalf("room = %+v, want nothing delivered", page.Items)
+	}
+}
+
 func TestNeedsInputAnswerNotSentReopensTheQuestion(t *testing.T) {
 	e, _ := newQuestionEnv(t)
 	e.srv.cfg.Services.Rooms = &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptNotSent, Message: &store.RoomMessage{

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
@@ -54,6 +55,26 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		ev := protocol.Event{Type: string(tc.payload.EventType()), Payload: raw}
 		if got := timelineDetail(ev, func(id string) string { return id }); got != tc.want {
 			t.Fatalf("detail = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestTimelineActorShowsWhatAMessageCameVia(t *testing.T) {
+	for _, tc := range []struct {
+		via, want string
+	}{
+		{domain.ViaAssistant, "Ada via the Assistant"},
+		{"ChatGPT", "Ada via ChatGPT"},
+		{domain.ViaAgentMail, "Ada"},
+		{"", "Ada"},
+	} {
+		raw, err := json.Marshal(events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: tc.via})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		ev := protocol.Event{Type: string(events.TypeRoomMessage), ActorID: "mem-ada", Payload: raw}
+		if got := timelineActor(ev, func(string) string { return "Ada" }); got != tc.want {
+			t.Errorf("via %q: actor = %q, want %q", tc.via, got, tc.want)
 		}
 	}
 }

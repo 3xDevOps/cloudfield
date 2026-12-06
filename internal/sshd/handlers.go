@@ -741,6 +741,9 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 	if perr = assistantLease(ctx, protocol.MethodRunInject, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
 		return nil, perr
 	}
+	if ctx, perr = messageVia(ctx); perr != nil {
+		return nil, perr
+	}
 	out, run, posted, perr := s.inject(ctx, rooms, member, p)
 	if perr != nil {
 		return nil, perr
@@ -763,6 +766,9 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 		return protocol.RunRoomPostResult{}, nil, time.Time{}, invalidParams("idempotency_key is too long")
 	}
 	if perr := validateCollaborationAttachments(p.Attachments); perr != nil {
+		return protocol.RunRoomPostResult{}, nil, time.Time{}, perr
+	}
+	if perr := refuseAssistantVia(ctx); perr != nil {
 		return protocol.RunRoomPostResult{}, nil, time.Time{}, perr
 	}
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))

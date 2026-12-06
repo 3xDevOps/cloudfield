@@ -107,6 +107,12 @@ describe('sticky note rail', () => {
     expect(animate.mock.calls.length).toBe(2)
   })
 
+  it('marks a note your assistant posted', () => {
+    seed([note(1, { actor_id: alice.id, body: 'check the port', via: 'the Assistant' })])
+    render(<NotesRail run={record} room={fakeRoom(applyingResolve('ok'))} />)
+    expect(screen.getByText(/via the Assistant/)).toBeDefined()
+  })
+
   it('shows who sent it, the connector it came through, and disables actions until it is saved', () => {
     seed([note(1, { body: 'typing…', id: 'prov1', idempotency_key: 'prov1', via: 'ChatGPT' })])
     render(<NotesRail run={record} room={fakeRoom(applyingResolve('ok'))} />)

@@ -1093,6 +1093,11 @@ func ViaFrom(ctx context.Context) string {
 // No connector client posts under it.
 const ViaAgentMail = "agent mail"
 
+// ViaAssistant is the Via of a message the member's assistant sent into a
+// session or posted to its room. The server sets it from the assistant's
+// connection, and no connector client posts under it.
+const ViaAssistant = "the Assistant"
+
 type wakeApprovedKey struct{}
 
 // WithWakeApproved marks ctx as the member in control of a session asking

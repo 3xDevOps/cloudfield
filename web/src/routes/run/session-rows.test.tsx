@@ -45,6 +45,14 @@ it('shows your own queued message without a decision', () => {
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
 })
 
+it('names you as the sender of a message your assistant sent', () => {
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
+  const sent: SessionRow = { kind: 'user', id: 'own', at: '2026-08-14T10:00:00Z', body: 'rebase first', authorID: alice.id, via: 'the Assistant' }
+  render(<TimelineRow item={{ kind: 'row', key: sent.id, row: sent, open: false }} ctx={ctx} />)
+  expect(screen.getByText('Alice via the Assistant')).toBeDefined()
+})
+
 it('shows why a teammate message was not approved or denied on its row', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, roomActionError: {} })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {}, steer: { decide: vi.fn(async () => {}) } }

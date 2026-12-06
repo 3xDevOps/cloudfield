@@ -291,6 +291,26 @@ func (s *Server) runRoomStatus(ctx context.Context, member domain.MemberID, raw 
 
 func collaborationTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// messageVia marks a message the member's assistant sends with
+// domain.ViaAssistant, and refuses any other caller whose via would read as
+// that mark.
+func messageVia(ctx context.Context) (context.Context, *protocol.Error) {
+	if fromAssistant(ctx) {
+		return domain.WithVia(ctx, domain.ViaAssistant), nil
+	}
+	return ctx, refuseAssistantVia(ctx)
+}
+
+// refuseAssistantVia refuses a caller other than the member's assistant
+// whose via, such as a connector client's name, reads as
+// domain.ViaAssistant.
+func refuseAssistantVia(ctx context.Context) *protocol.Error {
+	if via := domain.ViaFrom(ctx); !fromAssistant(ctx) && strings.EqualFold(strings.TrimSpace(via), domain.ViaAssistant) {
+		return invalidParams(fmt.Sprintf("a connector client named %q cannot post: the name marks the messages your assistant sends", via))
+	}
+	return nil
+}
+
 func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	rooms, perr := s.rooms()
 	if perr != nil {
@@ -351,6 +371,10 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	}
 	if p.Anchor != nil {
 		input.Anchor = &store.RoomAnchor{Kind: p.Anchor.Kind, Path: p.Anchor.Path, StartLine: p.Anchor.StartLine, EndLine: p.Anchor.EndLine, TranscriptOffset: p.Anchor.TranscriptOffset}
+	}
+	ctx, perr = messageVia(ctx)
+	if perr != nil {
+		return nil, perr
 	}
 	result, err := rooms.Post(ctx, input)
 	if err != nil {
