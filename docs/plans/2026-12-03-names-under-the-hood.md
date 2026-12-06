@@ -121,6 +121,17 @@ That review's three findings on the swap are the trial's requirements:
   (a rename between two names of one file does nothing); it should resume
   at the symlink step.
 
+Trial 03 ran on 2026-12-06 over hand-made layouts: every released and merged
+binary runs and updates a swapped layout, but every installer, `install.sh`
+on `main` included, wrote `aether` as a new file over it and left
+`cloudfield` on the old release. The order is therefore: CLI-3 first and
+alone, so that every installer leaves all names on one version over the old
+and the swapped layout, with a test per installer for both, and it must be
+in a verified nightly before anything swaps; then CLI-2, which adds the
+name check that proves `cloudfield` once it is the real file. The swap
+itself stays behind a switch that is off by default, and waits for a second
+trial with the real swapper on Linux, macOS and Windows.
+
 The counts below do not change: CLI-2 and CLI-3 stay in the first build and
 wait.
 
@@ -290,7 +301,7 @@ CFD-3 two).
 | server `AETHER_*` variables (`AETHER_BROWSER_IMAGE`, `AETHER_AGENT_DEFINITIONS`, `AETHER_NO_UPDATE_CHECK`) | `serve --help`, the env file | alias and stop: help names `CLOUDFIELD_*`, both read forever | low | 1 | R1 | - | yes |
 | `sysbox-mgr.service.d/aether.conf` -> `cloudfield.conf` | `systemctl status sysbox-mgr` | rename | low | 1 | R1 | - | |
 | **Laptop (CLI)** | | | | | | | |
-| real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand`, daemon unit | `ls -l`, `which -a`, `ps`, the macOS admin dialog | rename; `aether` a link | medium | 3 | R1 | server binaries | yes; PRs 2 and 3 (CLI-2, CLI-3) wait for trial 03 |
+| real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand`, daemon unit | `ls -l`, `which -a`, `ps`, the macOS admin dialog | rename; `aether` a link | medium | 3 | R1 | server binaries | yes; PR 3 (CLI-3) first, PR 2 (CLI-2) after it with its swap behind a default-off switch |
 | Windows `aether.exe`, `aether.exe.old`, `OriginalFilename` | Task Manager, the install folder, Properties | alias and stop: `cloudfield.exe` added, `aether.exe` stays the real file | medium | 1 | R1 | Windows folder | |
 | `%LOCALAPPDATA%\Programs\Aether` and its PATH entry | Explorer, the Environment Variables dialog | rename; rerunning `install.ps1` moves it and leaves a junction | medium | 2 | R1->R2 | daemon task, desktop app | |
 | CLI config directory `~/.config/aether` (macOS, Windows equivalents) | `cloudfield status`, install and uninstall docs | rename; `aether` a link | medium | 1 | R1 | - | |
@@ -2025,8 +2036,10 @@ directory other than `/usr/local/bin`;
 `daemon_test.go` for both paths; the client upgrade test. No workflow runs on
 macOS (`grep -l macos .github/workflows/*.yml` finds none).
 **Cost and risk.** 3 PRs, R1: (1) `selfPath`, daemon unit, recogniser; (2)
-swap in the CLI updater; (3) `install.sh` layout; (2) and (3) wait for
-trial 03. Medium: moves the running
+swap in the CLI updater; (3) `install.sh` layout; after trial 03, (3)
+goes first and only makes the installers keep both layouts, and (2)'s swap
+stays behind a default-off switch (see [The CLI swap waits for a
+trial](#the-cli-swap-waits-for-a-trial)). Medium: moves the running
 program, with a link as fallback.
 **Moves with.** Server binaries (server-host); the Windows rows. **Release
 note.** On Linux and macOS the program file is now `cloudfield`; `aether` is a
