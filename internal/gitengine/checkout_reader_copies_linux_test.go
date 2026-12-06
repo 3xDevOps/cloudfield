@@ -173,11 +173,19 @@ func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	info, err := os.Stat(filepath.Join(dir, "pack-a0.pack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := copyKey(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for range 100 {
 		ctx, cancel := context.WithTimeout(t.Context(), deadline)
 		_, err = refreshReader(ctx, e, checkout)
 		cancel()
-		parts, _ := filepath.Glob(filepath.Join(store, checkoutReaderDir, "copies", "*.part"))
+		parts, _ := filepath.Glob(filepath.Join(store, checkoutReaderDir, "copies", "*."+key+".part"))
 		if len(parts) > 1 {
 			t.Fatalf("the reader keeps %d partial copies of one file: %v", len(parts), parts)
 		}
