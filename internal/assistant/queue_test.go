@@ -117,6 +117,9 @@ type mockHost struct {
 	// lastModel is the model last set on any adapter, which a loaded
 	// session reports.
 	lastModel atomic.Pointer[string]
+	// holdSetOption, when set, keeps the options of adapters started after
+	// unanswered until it is closed.
+	holdSetOption chan struct{}
 }
 
 func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
@@ -140,7 +143,7 @@ func (*mockHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { re
 
 func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
 	h.mu.Lock()
-	hold := h.hold
+	hold, holdSetOption := h.hold, h.holdSetOption
 	h.mu.Unlock()
 	if hold != nil {
 		hold()
@@ -149,7 +152,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ st
 	if err != nil {
 		return nil, err
 	}
-	fix.LastModel = &h.lastModel
+	fix.LastModel, fix.HoldSetOption = &h.lastModel, holdSetOption
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &mockExec{agent: acpmock.New(fix), stdin: hostOut, stdout: hostIn, agentIn: agentIn, agentOut: agentOut, done: make(chan struct{}),

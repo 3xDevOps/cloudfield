@@ -656,7 +656,8 @@ list is refused with the list it offers. A model chosen earlier that the list
 no longer has stays chosen, marked `not in <agent>'s list now`, and is still
 asked for. If the agent refuses the model when a turn starts, the assistant
 still answers, on the model it runs, and a **Model not set** notice in the
-conversation gives the agent's error, once per conversation and choice.
+conversation gives the agent's error, once per conversation and choice; an
+agent that does not answer the change within 30 seconds counts as refusing it.
 
 ## Conversations
 

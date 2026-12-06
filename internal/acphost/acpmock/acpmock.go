@@ -201,6 +201,9 @@ type Fixture struct {
 	// session/resume report it as current, as an adapter that keeps the
 	// model with the conversation does.
 	LastModel *atomic.Pointer[string] `json:"-"`
+	// HoldSetOption, when set, keeps every session/set_config_option
+	// unanswered until it is closed.
+	HoldSetOption chan struct{} `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -454,6 +457,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		return nil, acp.NewInvalidParams(map[string]any{"modelId": p.ModelID})
 	case acp.AgentMethodSessionSetConfigOption:
+		if a.fix.HoldSetOption != nil {
+			select {
+			case <-a.fix.HoldSetOption:
+			case <-ctx.Done():
+				return nil, acp.NewInternalError(map[string]any{"details": ctx.Err().Error()})
+			}
+		}
 		var o struct {
 			ConfigID string `json:"configId"`
 			Value    any    `json:"value"`

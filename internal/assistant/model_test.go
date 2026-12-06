@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -47,8 +48,53 @@ func TestModelChoiceReachesTheAgent(t *testing.T) {
 	}
 	w.until(w.prompt("run echo three", "k3").ID, protocol.AssistantQueueDone)
 	if live.acp.Model() != live.defaultModel || live.defaultModel == "" {
-		t.Fatalf("model after choosing the default = %q, want the agent's default %q", live.acp.Model(), live.defaultModel)
+		t.Fatalf("model of the turn after choosing the default = %q, want the agent's default %q", live.acp.Model(), live.defaultModel)
 	}
+	if next := w.nextLive(live); next.acp.Model() != live.defaultModel {
+		t.Fatalf("model of the adapter after it = %q, want the agent's default %q", next.acp.Model(), live.defaultModel)
+	}
+}
+
+// An adapter that never answers the model change holds no turn: the change
+// gives up, says why, and the prompt goes on.
+func TestModelChangeThatNeverAnswersIsBounded(t *testing.T) {
+	was := modelTimeout
+	modelTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { modelTimeout = was })
+	w := newQueueWorld(t)
+	sonnet := "sonnet"
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &sonnet, ModelAgent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	w.host.mu.Lock()
+	w.host.holdSetOption = held
+	w.host.mu.Unlock()
+	w.crash()
+	w.start()
+	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+	notes := w.modelNotices()
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], `Setting "sonnet" failed, so the assistant answers on `) || !strings.Contains(notes[0], "deadline exceeded") {
+		t.Fatalf("notices = %q, want one with the timeout", notes)
+	}
+}
+
+// modelNotices are the descriptions of the Model not set notices in the
+// member's conversation.
+func (w *queueWorld) modelNotices() []string {
+	w.t.Helper()
+	page, err := w.svc.History(w.member, 0, 200)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var notes []string
+	for _, it := range page.Items {
+		if it.Kind == acphost.KindNotice && it.Notice.Title == "Model not set" {
+			notes = append(notes, it.Notice.Description)
+		}
+	}
+	return notes
 }
 
 // An adapter that loads the conversation reports the model last set on it;
@@ -113,6 +159,29 @@ func TestDefaultNeedsNoModelList(t *testing.T) {
 	if got, err := svc.SetSettings(t.Context(), member, protocol.AssistantSettingsParams{Model: &none}); err != nil || got.Model != "" {
 		t.Fatalf("choose the default with the list failing = %+v, %v", got, err)
 	}
+}
+
+// A list kept from before a failed listing still decides, and a refusal
+// says the listing failed.
+func TestUnknownModelNamesAFailedListing(t *testing.T) {
+	svc := New(Config{Dir: t.TempDir(), Store: newMemStore(), Caller: func(domain.MemberID) tools.Caller { return staleModels{} }})
+	t.Cleanup(func() { _ = svc.Close() })
+	member := domain.MemberID("mem-a")
+	for model, want := range map[string]string{
+		"sonnet": "",
+		"gpt-9":  `assistant: unknown model: claude does not offer "gpt-9" in the list it last gave (opus, sonnet), and listing it again failed: claude models: no answer`,
+	} {
+		_, err := svc.SetSettings(t.Context(), member, protocol.AssistantSettingsParams{Model: &model, ModelAgent: "claude"})
+		if got := fmt.Sprint(err); want == "" && err != nil || want != "" && got != want {
+			t.Errorf("choose %q = %v, want %q", model, err, want)
+		}
+	}
+}
+
+type staleModels struct{}
+
+func (staleModels) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return json.RawMessage(`{"models":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}],"source":"agent","error":"claude models: no answer"}`), nil
 }
 
 type failingModels struct{}

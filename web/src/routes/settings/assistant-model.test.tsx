@@ -104,4 +104,14 @@ describe('assistant model setting', () => {
     await waitFor(() => expect(trigger().textContent).toBe('Agent default'))
     expect(screen.queryByText(/not in Claude Code’s list now/)).toBeNull()
   })
+
+  it('saves the model shown again, which another tab may have changed since', async () => {
+    const user = userEvent.setup()
+    const client = show('claude', { model: 'sonnet', model_agent: 'claude' })
+    await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
+    vi.mocked(client.assistantSettings).mockResolvedValue({ ...settings, model: 'sonnet', model_agent: 'claude' })
+    await user.click(trigger())
+    await user.click(await screen.findByRole('option', { name: /^Sonnet 5.5/ }))
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ model: 'sonnet', model_agent: 'claude' })
+  })
 })

@@ -137,7 +137,7 @@ function ModelSection({ client, settings, onSaved }: { client: Api; settings: As
   const listed = useStore((s) => (agent ? s.agentModels[`/${agent}`]?.result?.models : undefined))
   const unlisted = Boolean(value) && saving === null && Boolean(listed?.length) && !listed?.some((model) => model.id === value)
   const pick = (model: string) => {
-    if (!agent || model === value) return
+    if (!agent) return
     setSaving(model)
     setError(null)
     client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setSaving(null))

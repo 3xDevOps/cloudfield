@@ -9,10 +9,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
+
+// modelTimeout bounds setting the model, so an adapter that does not
+// answer holds no prompt behind it.
+var modelTimeout = 30 * time.Second
 
 // modelUnchecked is a session's applied choice before applyModel first ran.
 const modelUnchecked = "\x00unchecked"
@@ -58,6 +63,10 @@ func (s *Service) checkModel(ctx context.Context, id domain.MemberID, agent, mod
 		}
 		return fmt.Errorf("%w: %q cannot be checked against the models of %s: %s", ErrUnknownModel, model, agent, reason)
 	}
+	if listed.Error != "" {
+		return fmt.Errorf("%w: %s does not offer %q in the list it last gave (%s), and listing it again failed: %s", ErrUnknownModel, agent, model,
+			strings.Join(ids, ", "), listed.Error)
+	}
 	return fmt.Errorf("%w: %s does not offer %q; it offers %s", ErrUnknownModel, agent, model, strings.Join(ids, ", "))
 }
 
@@ -91,9 +100,13 @@ func (s *Service) applyModel(ctx context.Context, m *member, live *session) {
 		target = live.defaultModel
 	}
 	if target == "" || live.acp.Model() == target {
+		m.modelNoted = ""
 		return
 	}
-	if err = live.acp.SetModel(ctx, target); err != nil {
+	setCtx, cancel := context.WithTimeout(ctx, modelTimeout)
+	err = live.acp.SetModel(setCtx, target)
+	cancel()
+	if err != nil {
 		chosen := "the agent's default model"
 		if want != "" {
 			chosen = strconv.Quote(want)
@@ -110,10 +123,11 @@ func (s *Service) noteModel(m *member, live *session, key, body string) {
 	if m.modelNoted == key {
 		return
 	}
-	m.modelNoted = key
 	if err := live.acp.Notice("error", "Model not set", body); err != nil {
 		slog.Warn("assistant: record the model notice", "member", m.id, "notice", body, "error", err)
+		return
 	}
+	m.modelNoted = key
 }
 
 // runningOn names the model live runs; Claude Code's adapter reports its
