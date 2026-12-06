@@ -59,9 +59,9 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
           {navigation && <HeaderNavigation />}
           {navigation && collapsed && <AssistantButton />}
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <img src="/cloudfield-mark.svg" alt="Cloudfield" width={28} height={28} className="hidden dark:block" />
-            <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={28} height={28} className="dark:hidden" />
-            {version && <span className="text-ui-xs text-muted tabular-nums">{version}</span>}
+            <img src="/cloudfield-mark.svg" alt="Cloudfield" width={24} height={24} className="hidden dark:block" />
+            <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={24} height={24} className="dark:hidden" />
+            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums">{version}</span>}
           </div>
           <WindowControls />
         </div>

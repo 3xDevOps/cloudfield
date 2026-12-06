@@ -54,8 +54,10 @@ Other scripts and symbols outside those ranges still use platform fallbacks.
 The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
-The header shows the Cloudfield mark at its right end, beside the server's
-version, 28px square with no tile behind it: `web/public/cloudfield-mark.svg`,
+The header shows the Cloudfield mark at its right end, 24px square with no
+tile behind it, beside the server's version, which is cut to 112px with the
+whole of it on hover; the desktop app's window controls follow past a seam.
+The mark is `web/public/cloudfield-mark.svg`,
 white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
 black, in the light one. Both draw
 the c with nine outer and seven inner segments, alternating solid and hollow,
