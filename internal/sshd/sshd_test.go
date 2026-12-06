@@ -348,7 +348,8 @@ func (p *fakePTY) setErr(err error) {
 }
 
 type fakeRuns struct {
-	mu sync.Mutex
+	handoffOps map[string]bool
+	mu         sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold          func(domain.RunID) (func(), bool)
@@ -932,7 +933,17 @@ func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference st
 	return readImage(ctx, run, reference)
 }
 
-func (f *fakeRuns) RecordHandoffOperation(_ context.Context, run domain.RunID, from domain.MemberID, _ string, _ time.Time) error {
+func (f *fakeRuns) RecordHandoffOperation(_ context.Context, run domain.RunID, from domain.MemberID, operationID string, _ time.Time) error {
+	f.mu.Lock()
+	if f.handoffOps == nil {
+		f.handoffOps = map[string]bool{}
+	}
+	seen := f.handoffOps[operationID]
+	f.handoffOps[operationID] = true
+	f.mu.Unlock()
+	if seen {
+		return nil
+	}
 	_ = f.record(fmt.Sprintf("handoff-operation:%s:%s", run, from))
 	return nil
 }
