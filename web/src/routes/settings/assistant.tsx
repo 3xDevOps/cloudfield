@@ -130,37 +130,43 @@ export function AssistantSection({ client }: { client: Api }) {
 function ModelSection({ client, settings, onSaved }: { client: Api; settings: AssistantSettings | null; onSaved: (s: AssistantSettings) => void }) {
   const agent = useStore((s) => s.assistantStatus?.agent)
   const name = useStore((s) => s.assistantStatus?.agents.find((a) => a.name === agent)?.display_name) ?? agent
-  const [busy, setBusy] = useState(false)
+  // The pick shows at once while it saves; a refusal goes back to the stored value.
+  const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const value = agent && settings?.model_agent === agent ? (settings.model ?? '') : ''
+  const listed = useStore((s) => (agent ? s.agentModels[`/${agent}`]?.result?.models : undefined))
+  const unlisted = Boolean(value) && saving === null && Boolean(listed?.length) && !listed?.some((model) => model.id === value)
   const pick = (model: string) => {
     if (!agent || model === value) return
-    setBusy(true)
+    setSaving(model)
     setError(null)
-    client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setBusy(false))
+    client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setSaving(null))
   }
   const help = !agent
     ? 'Choose the assistant’s agent first: open the assistant and sign in.'
     : settings === null
       ? 'Reading the setting…'
-      : `${name} uses it from the assistant’s next turn. If ${name} refuses it, the assistant answers on its current model and says why.`
+      : `Applies from the assistant’s next turn, while it runs ${name}. If ${name} refuses the model, the assistant answers on its current model and says why.`
   return (
     <SettingsSection title="Model" id="assistant-model" scope="Your account">
       <SettingRow
         label="Model the assistant uses"
         labelFor="settings-assistant-model"
         help={help}
+        stackControl
         control={agent && (
           <ModelPicker
             id="settings-assistant-model"
             harness={agent}
-            value={value}
+            value={saving ?? value}
             onChange={pick}
-            disabled={settings === null || busy}
+            disabled={settings === null || saving !== null}
+            align="end"
             className="w-full sm:w-64"
           />
         )}
       >
+        {unlisted && <p className="text-ui-sm text-muted">{`${value} — not in ${name}’s list now. The assistant still asks ${name} for it and says why if ${name} refuses.`}</p>}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
       </SettingRow>
     </SettingsSection>

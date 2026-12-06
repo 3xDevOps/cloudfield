@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,6 +114,9 @@ type mockHost struct {
 	hold func()
 	// prepared counts the containers asked for the next start.
 	prepared int
+	// lastModel is the model last set on any adapter, which a loaded
+	// session reports.
+	lastModel atomic.Pointer[string]
 }
 
 func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
@@ -145,6 +149,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ st
 	if err != nil {
 		return nil, err
 	}
+	fix.LastModel = &h.lastModel
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &mockExec{agent: acpmock.New(fix), stdin: hostOut, stdout: hostIn, agentIn: agentIn, agentOut: agentOut, done: make(chan struct{}),

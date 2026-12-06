@@ -1,6 +1,7 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { api } from '@/lib/api'
+import type { AssistantSettings } from '@/lib/assistant-types'
 import { AssistantSection } from '@/routes/settings/assistant'
 import { useStore } from '@/store'
 import { alice, fakeApi, serverInfo } from '@/test/fixtures'
@@ -48,19 +49,25 @@ describe('assistant model setting', () => {
     const user = userEvent.setup()
     const client = show('claude')
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
-    expect(trigger().textContent).toBe('Agent default')
-    vi.mocked(client.assistantSettings).mockResolvedValue({ ...settings, model: 'sonnet', model_agent: 'claude' })
+    expect(trigger().textContent).toBe('Agent default · Opus 5.5')
+    let answer = (_: AssistantSettings) => {}
+    vi.mocked(client.assistantSettings).mockReturnValue(new Promise((resolve) => { answer = resolve }))
     await user.click(trigger())
     await user.click(await screen.findByRole('option', { name: /^Sonnet 5.5/ }))
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ model: 'sonnet', model_agent: 'claude' })
-    await waitFor(() => expect(trigger().textContent).toBe('Sonnet 5.5'))
+    // The pick shows while it saves.
+    expect(trigger().textContent).toBe('Sonnet 5.5')
+    expect(trigger()).toHaveProperty('disabled', true)
+    act(() => answer({ ...settings, model: 'sonnet', model_agent: 'claude' }))
+    await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
+    expect(trigger().textContent).toBe('Sonnet 5.5')
     expect(api.agentModels).toHaveBeenCalledWith('claude', undefined, false)
   })
 
   it('ignores a model stored for another agent', async () => {
     show('claude', { model: 'gpt-5', model_agent: 'codex' })
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
-    expect(trigger().textContent).toBe('Agent default')
+    expect(trigger().textContent).toBe('Agent default · Opus 5.5')
   })
 
   it('shows the server’s refusal', async () => {
@@ -73,6 +80,28 @@ describe('assistant model setting', () => {
     await user.type(await screen.findByLabelText('Search models'), 'opus-9')
     await user.click(await screen.findByRole('option', { name: 'Use “opus-9”' }))
     expect((await screen.findByRole('alert')).textContent).toBe(refusal.replace('assistant: ', ''))
-    expect(trigger().textContent).toBe('Agent default')
+    expect(trigger().textContent).toBe('Agent default · Opus 5.5')
+  })
+
+  it('keeps a stored model the agent no longer lists, with a note', async () => {
+    show('claude', { model: 'claude-retired-4', model_agent: 'claude' })
+    await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
+    expect(trigger().textContent).toBe('claude-retired-4')
+    expect(await screen.findByText('claude-retired-4 — not in Claude Code’s list now. The assistant still asks Claude Code for it and says why if Claude Code refuses.')).toBeDefined()
+  })
+
+  it('goes back to Agent default while the model list fails', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.agentModels).mockRejectedValue(new Error('agent.models: probe failed'))
+    const client = show('claude', { model: 'sonnet', model_agent: 'claude' })
+    await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
+    expect(trigger().textContent).toBe('sonnet')
+    vi.mocked(client.assistantSettings).mockResolvedValue(settings)
+    await user.click(trigger())
+    expect(await screen.findByText('agent.models: probe failed')).toBeDefined()
+    await user.click(screen.getByRole('option', { name: /^Agent default/ }))
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ model: '', model_agent: 'claude' })
+    await waitFor(() => expect(trigger().textContent).toBe('Agent default'))
+    expect(screen.queryByText(/not in Claude Code’s list now/)).toBeNull()
   })
 })

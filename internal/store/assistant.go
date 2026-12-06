@@ -22,6 +22,9 @@ type AssistantSession struct {
 	// ExecIdentity is the JSON identity of the adapter exec that may still
 	// run; empty once it is known to be stopped.
 	ExecIdentity string
+	// DefaultModel is the model the agent reported when it created the
+	// harness session, before the assistant set any; empty when unknown.
+	DefaultModel string
 	// Generation counts the member's conversations; a reset starts the next.
 	Generation int64
 	// Temporary keeps the conversation from reading or saving preferences
@@ -98,9 +101,10 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 	var session AssistantSession
 	var updatedAt int64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT member_id, agent, harness_session_id, exec_identity, generation, temporary, updated_at
+		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, updated_at
 		 FROM assistant_sessions WHERE member_id = ?`, member).
-		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.Generation, &session.Temporary, &updatedAt)
+		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.DefaultModel, &session.Generation, &session.Temporary,
+			&updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -113,14 +117,15 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 
 func (d *DB) PutAssistantSession(ctx context.Context, session *AssistantSession) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, exec_identity, updated_at)
-		 VALUES (?, ?, ?, ?, unixepoch())
+		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, exec_identity, default_model, updated_at)
+		 VALUES (?, ?, ?, ?, ?, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET
 		   agent = excluded.agent,
 		   harness_session_id = excluded.harness_session_id,
 		   exec_identity = excluded.exec_identity,
+		   default_model = excluded.default_model,
 		   updated_at = excluded.updated_at`,
-		session.MemberID, session.Agent, session.HarnessSessionID, session.ExecIdentity)
+		session.MemberID, session.Agent, session.HarnessSessionID, session.ExecIdentity, session.DefaultModel)
 	if err != nil {
 		return fmt.Errorf("store: put assistant session: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -148,7 +153,7 @@ func (d *DB) ResetAssistantSession(ctx context.Context, member domain.MemberID) 
 		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, generation, updated_at)
 		 VALUES (?, '', '', 1, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET
-		   agent = '', harness_session_id = '', generation = generation + 1, temporary = 0, updated_at = excluded.updated_at
+		   agent = '', harness_session_id = '', default_model = '', generation = generation + 1, temporary = 0, updated_at = excluded.updated_at
 		 RETURNING generation`, member).Scan(&generation)
 	if err != nil {
 		return 0, fmt.Errorf("store: reset assistant session: %w", mapConstraint(err, ErrNotFound))

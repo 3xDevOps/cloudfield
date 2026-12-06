@@ -14,6 +14,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+// modelUnchecked is a session's applied choice before applyModel first ran.
+const modelUnchecked = "\x00unchecked"
+
 // ErrUnknownModel means a model choice names a model its agent does not list.
 var ErrUnknownModel = errors.New("assistant: unknown model")
 
@@ -59,10 +62,13 @@ func (s *Service) checkModel(ctx context.Context, id domain.MemberID, agent, mod
 }
 
 // applyModel gives live the member's model choice for its agent, once per
-// session and choice; going back to the default restores the model the
-// session started on. A failure is noted in the conversation, once until a
-// choice applies, and the turn goes on with the model the agent runs. The
-// caller holds m.op.
+// adapter and choice: the chosen model, or with none the agent's default
+// for the harness session, which a loaded session may not be running. It
+// does not check the choice against the agent's list: a model the agent
+// refuses gets its error. A failure is noted in the conversation, once
+// until a choice applies, the choice changes or a new conversation starts,
+// and the turn goes on with the model the agent runs. The caller holds
+// m.op.
 func (s *Service) applyModel(ctx context.Context, m *member, live *session) {
 	st, err := s.cfg.Store.AssistantSettings(ctx, m.id)
 	if err != nil {
@@ -73,13 +79,16 @@ func (s *Service) applyModel(ctx context.Context, m *member, live *session) {
 	if st.ModelAgent == live.agent {
 		want = st.Model
 	}
+	if choice := st.ModelAgent + "\x00" + st.Model; choice != m.modelChoice {
+		m.modelChoice, m.modelNoted = choice, ""
+	}
 	if want == live.model {
 		return
 	}
 	live.model = want
 	target := want
 	if target == "" {
-		target = live.startModel
+		target = live.defaultModel
 	}
 	if target == "" || live.acp.Model() == target {
 		return

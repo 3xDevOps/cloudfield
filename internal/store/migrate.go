@@ -3446,10 +3446,13 @@ CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
 END;
 `,
 	// v149: the model each member's assistant uses, for the agent
-	// model_agent names (store/assistant.go); '' leaves the agent's default.
+	// model_agent names, '' leaving the agent's default; and the model the
+	// agent reported when it created the assistant's harness session, ''
+	// where unknown (store/assistant.go).
 	`
 ALTER TABLE assistant_settings ADD COLUMN model TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_settings ADD COLUMN model_agent TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_sessions ADD COLUMN default_model TEXT NOT NULL DEFAULT '';
 `,
 }
 

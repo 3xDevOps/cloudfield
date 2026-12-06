@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -42,11 +45,80 @@ func TestModelChoiceReachesTheAgent(t *testing.T) {
 	if got, err = w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &none}); err != nil || got.Model != "" || got.ModelAgent != "" {
 		t.Fatalf("choose the default = %+v, %v", got, err)
 	}
-	start := live.startModel
 	w.until(w.prompt("run echo three", "k3").ID, protocol.AssistantQueueDone)
-	if live.acp.Model() != start {
-		t.Fatalf("model after choosing the default = %q, want %q, the one the session started on", live.acp.Model(), start)
+	if live.acp.Model() != live.defaultModel || live.defaultModel == "" {
+		t.Fatalf("model after choosing the default = %q, want the agent's default %q", live.acp.Model(), live.defaultModel)
 	}
+}
+
+// An adapter that loads the conversation reports the model last set on it;
+// Agent default still means the model a new session reported.
+func TestDefaultModelSurvivesALoadedSession(t *testing.T) {
+	w := newQueueWorld(t)
+	def := w.svc.member(w.member).live().defaultModel
+	if def == "" || def == "sonnet" {
+		t.Fatalf("default of the first session = %q, want the fixture's", def)
+	}
+	sonnet := "sonnet"
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &sonnet, ModelAgent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+	none := ""
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &none}); err != nil {
+		t.Fatal(err)
+	}
+	// A server restart: the next adapter loads the conversation on sonnet.
+	w.crash()
+	w.start()
+	live := w.svc.member(w.member).live()
+	if live.defaultModel != def || live.acp.Model() != def {
+		t.Fatalf("loaded session: default %q, model %q; want both %q", live.defaultModel, live.acp.Model(), def)
+	}
+}
+
+// A model stored earlier that the agent no longer lists is kept as it is
+// and still asked for; the agent's answer decides.
+func TestUnlistedStoredModelIsKept(t *testing.T) {
+	w := newQueueWorld(t)
+	st, err := w.db.AssistantSettings(t.Context(), w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Model, st.ModelAgent = "claude-retired-4", "claude"
+	if err = w.db.PutAssistantSettings(t.Context(), w.member, st); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.svc.Settings(t.Context(), w.member); err != nil || got.Model != "claude-retired-4" || got.ModelAgent != "claude" {
+		t.Fatalf("settings = %+v, %v; want the stored model as it is", got, err)
+	}
+	running := w.svc.member(w.member).live()
+	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+	if running.acp.Model() != "claude-retired-4" {
+		t.Fatalf("model = %q, want the stored one asked for", running.acp.Model())
+	}
+}
+
+// Agent default never depends on the model list.
+func TestDefaultNeedsNoModelList(t *testing.T) {
+	svc := New(Config{Dir: t.TempDir(), Store: newMemStore(), Caller: func(domain.MemberID) tools.Caller { return failingModels{} }})
+	t.Cleanup(func() { _ = svc.Close() })
+	member := domain.MemberID("mem-a")
+	sonnet := "sonnet"
+	if _, err := svc.SetSettings(t.Context(), member, protocol.AssistantSettingsParams{Model: &sonnet, ModelAgent: "claude"}); err == nil ||
+		!strings.Contains(err.Error(), "agent.models: probe failed") {
+		t.Fatalf("choose sonnet with the list failing = %v, want the list's error", err)
+	}
+	none := ""
+	if got, err := svc.SetSettings(t.Context(), member, protocol.AssistantSettingsParams{Model: &none}); err != nil || got.Model != "" {
+		t.Fatalf("choose the default with the list failing = %+v, %v", got, err)
+	}
+}
+
+type failingModels struct{}
+
+func (failingModels) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "agent.models: probe failed"}
 }
 
 // nextLive waits for the member's live session to be one other than old.
@@ -82,27 +154,45 @@ func TestUnknownModelIsRefused(t *testing.T) {
 
 func TestModelFailureIsNotedOnce(t *testing.T) {
 	w := newQueueWorld(t)
-	m := w.svc.member(w.member)
-	live := m.live()
 	failed, cancel := context.WithCancel(t.Context())
 	cancel()
-	m.op.Lock()
-	w.svc.applyModel(failed, m, live)
-	w.svc.applyModel(failed, m, live)
-	m.op.Unlock()
-	page, err := w.svc.History(w.member, 0, 100)
-	if err != nil {
-		t.Fatal(err)
+	fail := func(times int) []string {
+		t.Helper()
+		m := w.svc.member(w.member)
+		live := m.live()
+		m.op.Lock()
+		for range times {
+			w.svc.applyModel(failed, m, live)
+		}
+		m.op.Unlock()
+		page, err := w.svc.History(w.member, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var notes []string
+		for _, it := range page.Items {
+			if it.Kind == acphost.KindNotice && it.Notice.Title == "Model not set" {
+				notes = append(notes, it.Notice.Description)
+			}
+		}
+		return notes
 	}
-	var notes []string
-	for _, it := range page.Items {
-		if it.Kind == acphost.KindNotice && it.Notice.Title == "Model not set" {
-			notes = append(notes, it.Notice.Description)
+	check := func(notes []string) {
+		t.Helper()
+		if len(notes) != 1 || !strings.HasPrefix(notes[0], "Reading your model setting failed, so the assistant answers on ") || !strings.Contains(notes[0], "context canceled") {
+			t.Fatalf("notices = %q, want one with the real error", notes)
 		}
 	}
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Reading your model setting failed, so the assistant answers on ") || !strings.Contains(notes[0], "context canceled") {
-		t.Fatalf("notices = %q, want one with the real error", notes)
-	}
+	check(fail(2))
 	// The assistant still answers.
 	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+
+	// A new conversation hears of a failure that persists.
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := w.svc.ensure(t.Context(), w.member, "claude"); err != nil || live == nil {
+		t.Fatalf("start after the reset = %v, %v", live, err)
+	}
+	check(fail(1))
 }
