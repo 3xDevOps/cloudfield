@@ -55,7 +55,7 @@ describe('header brand', () => {
     render(<TopBar />)
     const banner = screen.getByRole('banner')
     expect(within(banner).getAllByRole('img', { name: 'Cloudfield' }).map((mark) => mark.getAttribute('src'))).toEqual(['/cloudfield-mark.svg', '/cloudfield-mark-for-light-backgrounds.svg'])
-    expect(within(banner).getByText(serverInfo.server_version)).toBeDefined()
+    expect(within(banner).getByText('v1.2.3').getAttribute('title')).toBe(serverInfo.server_version)
     const navigation = within(banner).getByRole('navigation', { name: 'Main navigation' })
     expect(within(navigation).queryByRole('button', { name: 'Activity' }) !== null).toBe(activity)
     expect(within(navigation).queryByRole('button', { name: 'More navigation' }) === null).toBe(activity)

@@ -55,8 +55,9 @@ The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
 The header shows the Cloudfield mark at its right end, 24px square with no
-tile behind it, beside the server's version, which is cut to 112px with the
-whole of it on hover; the desktop app's window controls follow past a seam.
+tile behind it, beside the server's release tag, `v0.9.0` (or `dev` for a
+build from no tag), cut to 112px, with the whole version on hover; the
+desktop app's window controls follow past a seam.
 The mark is `web/public/cloudfield-mark.svg`,
 white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
 black, in the light one. Both draw

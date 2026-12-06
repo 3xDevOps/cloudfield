@@ -11,6 +11,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { AssistantButton } from '@/components/assistant/button'
 import { surfaces } from '@/lib/surfaces'
 import { cn } from '@/lib/utils'
+import { releaseOf } from '@/lib/version'
 import { SessionsViewSwitch } from '@/routes/sessions'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -61,7 +62,7 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <img src="/cloudfield-mark.svg" alt="Cloudfield" width={24} height={24} className="hidden dark:block" />
             <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={24} height={24} className="dark:hidden" />
-            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums [-webkit-app-region:no-drag]">{version}</span>}
+            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums [-webkit-app-region:no-drag]">{releaseOf(version) ?? 'dev'}</span>}
           </div>
           <WindowControls />
         </div>

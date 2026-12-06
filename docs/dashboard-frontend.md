@@ -610,9 +610,11 @@ square left corners, so the bar meets the selected fill; the selected row
 Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
 **Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
 (once the member saved a Linear key) in `nav` "Main navigation". The
-Cloudfield mark ([Styles](styles.md#type)) and the server's version
-(`server.info`'s `server_version`) sit at its right end, before the desktop
-window controls. These use the sidebar's `ListRow`
+Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
+at its right end, before the desktop
+window controls. The tag is the release `server.info`'s `server_version` is
+or descends from (`v0.9.0-beta.2` for `v0.9.0-beta.2-45-g1a2b3c4`), or `dev`
+for a build from no tag; hovering it shows the whole version. These use the sidebar's `ListRow`
 styling and current-page selection. A `ResizeObserver` measures the row and
 its buttons, including font and text-size changes. Destinations that do not
 fit move into **More navigation**, a click-to-open menu; Home
@@ -1253,8 +1255,8 @@ row, stopping at 91% where **Home** would reach them.
 On macOS, the shell keeps the native traffic lights, centers them in the
 40px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
-`no-drag`, and so does the version, so hovering it shows the whole of a long
-one. The logo and unused row space remain draggable at narrow widths.
+`no-drag`, and so does the release tag, so hovering it shows the whole
+version. The logo and unused row space remain draggable at narrow widths.
 On an initial connection failure, `App.tsx` renders the same header without
 navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.
