@@ -2339,7 +2339,7 @@ enrollments refused in the last second` with the `refused` count, at most once
 a second. The server treats it like
 any failed connection: it logs the reason, waits 1 second plus a random part
 of a window that doubles from 1 second up to 59 seconds, or up to 14 seconds
-while it holds relayed connections, and enrolls again. Every other write that
+while it holds connections at a regional relay, and enrolls again. Every other write that
 waits out the 5 seconds still fails as before.
 
 `aether-edge retiring` reads `edge.db` through a read-only connection, so it

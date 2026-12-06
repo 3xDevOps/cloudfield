@@ -729,6 +729,7 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 	r.stop(errDraining)
+	r.busy.flush()
 	<-r.flushed
 	return r.flushEgress(ctx, time.Now())
 }

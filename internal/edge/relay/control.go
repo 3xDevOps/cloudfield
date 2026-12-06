@@ -253,8 +253,14 @@ func (b *busyLog) add() {
 func (b *busyLog) flush() {
 	b.mu.Lock()
 	n := b.n
+	if b.timer != nil {
+		b.timer.Stop()
+	}
 	b.n, b.timer = 0, nil
 	b.mu.Unlock()
+	if n == 0 {
+		return
+	}
 	slog.Warn("relay: enrollments refused in the last second: the edge's database could not start their writes in time; the servers retry on their backoff",
 		"refused", n, "reason", string(edgeproto.RefusalBusy))
 }
