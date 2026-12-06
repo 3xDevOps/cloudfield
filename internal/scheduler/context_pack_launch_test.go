@@ -375,7 +375,6 @@ func TestKnowledgeHandoffBeforeTheFirstConversation(t *testing.T) {
 // refused nothing: the exit is handled as with the switch off, so the
 // agent restarts and the launch stands.
 func TestKnowledgeAgentExitDuringTheFirstPromptIsNoRefusal(t *testing.T) {
-	t.Skip("fails its TempDir cleanup in CI: #2250")
 	for _, on := range []bool{false, true} {
 		t.Run(map[bool]string{true: "on", false: "off"}[on], func(t *testing.T) {
 			h := &hookedMemory{}
