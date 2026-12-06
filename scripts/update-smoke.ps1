@@ -66,23 +66,32 @@ $legacyShortcut = Join-Path $programs 'Aether.lnk'
 $proxy = $null
 
 function Invoke-Native([string]$Exe, [string[]]$Arguments, [int]$TimeoutSec = 300) {
-    $stem = Join-Path $root ([guid]::NewGuid().ToString('N'))
-    $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru -NoNewWindow `
-        -RedirectStandardOutput "$stem.out" -RedirectStandardError "$stem.err"
-    $null = $p.Handle
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $Exe
+    $start.Arguments = $Arguments -join ' '
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($start)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
         & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F | Out-Null
-        $null = $p.WaitForExit(10000)
-        Write-Host "> $Exe $Arguments (killed after ${TimeoutSec}s)"
-        Write-Host (Get-Content -Raw -LiteralPath "$stem.out")
-        Write-Host (Get-Content -Raw -LiteralPath "$stem.err")
+        $exited = $p.WaitForExit(10000)
+        Write-Host "> $Exe $Arguments (killed after ${TimeoutSec}s; exited: $exited)"
+        # A child that survived the kill still holds the pipes, whose reads
+        # end only when it does, so they get a short wait.
+        foreach ($task in $outTask, $errTask) {
+            if ($task.Wait(1000)) { Write-Host $task.Result }
+        }
         throw "$Exe $Arguments did not finish in ${TimeoutSec}s"
     }
     $p.WaitForExit()
     $result = [pscustomobject]@{
         Code = $p.ExitCode
-        Out  = (Get-Content -Raw -LiteralPath "$stem.out")
-        Err  = (Get-Content -Raw -LiteralPath "$stem.err")
+        Out  = $outTask.Result
+        Err  = $errTask.Result
     }
     Write-Host "> $Exe $Arguments (exit $($result.Code))"
     Write-Host $result.Out
