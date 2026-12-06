@@ -439,13 +439,22 @@ names. On Linux it adds `cfd` the same way. On macOS it makes no `cfd` and
 prints `cloudfield`: a release that knows `cfd` makes the link when it
 starts, and an older release, which started as `cfd` would save that path
 into a launchd unit and git's `core.sshCommand`, makes none. A name that
-already holds anything is left as it is. Where `aether` is a symlink to a
-`cloudfield` file in the same directory, the script replaces `cloudfield`
+already holds anything else is left as it is; for `cloudfield` and `cfd`
+the script prints `<dir>/cloudfield is not Cloudfield's, so it was left as
+it is`. An existing `cloudfield` or `cfd` that is the file
+`aether` is, or a Cloudfield CLI by its Go build info (an older copy, a hard
+link, a link to a copy elsewhere), and is not a symlink to `aether` or
+`cloudfield`, is replaced by a link to `aether`, and the script prints
+`linked <dir>/cloudfield to aether`; the script reads the file and never
+runs it. Where `aether` is a symlink named `cloudfield` or
+`<dir>/cloudfield` to a `cloudfield` file, the script replaces `cloudfield`
 and keeps `aether` the link, so a reinstall, upgrade or downgrade moves
 `aether`, `cloudfield` and `cfd` to the release it installs; an older
 script, or `install -m 0755 ... aether` by hand, writes a file at `aether`
-and leaves `cloudfield` on the release before. If the filesystem refuses the
-link, the script prints the `ln` error and the install still succeeds.
+and leaves `cloudfield` on the release before. If the filesystem refuses a
+new link, the script prints the `ln` error and the install still succeeds;
+if it refuses the link that replaces an older copy, the script prints the
+`ln` error and exits 1 before it replaces anything.
 `next:` names a command on this machine by its new name only where that
 name, link or file, runs the CLI just installed and `PATH` finds it there.
 
