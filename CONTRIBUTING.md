@@ -182,8 +182,9 @@ change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
 `docs/` or root-level `*.md` files runs the public audit and nothing else.
-Marking a pull request ready runs the integration and dashboard end-to-end
-suites once. The merge queue runs those and the pull request jobs on every change before it reaches `main`,
+The merge queue runs those and the integration and dashboard end-to-end
+suites on every change before it reaches `main` (`gh workflow run
+ci-ready.yml --ref <branch>` runs the latter on a branch before then),
 and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
 Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
