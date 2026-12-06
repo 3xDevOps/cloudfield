@@ -102,7 +102,7 @@ func (vmDockerContainers) SessionVMs() {}
 
 // A Docker container a session had before its server switched to session
 // VMs keeps it: its keeper runs as cloudfield-internal only where Docker
-// reports the server's own bind there, as in one a server since v0.10.0
+// reports the server's own bind there, as in one a server since v0.8.7
 // made, and as aether-internal where an image declares a volume there or
 // an older server made it.
 func TestKeeperInADockerContainerOfAVMServerFollowsItsBinds(t *testing.T) {

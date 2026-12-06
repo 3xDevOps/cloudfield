@@ -59,8 +59,9 @@ or of a development terminal, and the bridge to it as
 server's own read-only bind at that path from the same host file as the bind at
 `/usr/local/bin/aether-internal`. This holds also for a Docker container a
 server kept after it switched to micro VMs. A container without that bind, one
-whose image declares a volume there, and one the server cannot inspect get
-`/usr/local/bin/aether-internal`. Micro VM sessions keep
+whose image declares a volume there get `/usr/local/bin/aether-internal`. When
+the server cannot inspect a container, the bridge to an existing keeper runs
+`/usr/local/bin/aether-internal`; a new keeper does not start there. Micro VM sessions keep
 `/usr/local/bin/aether-internal` for now: nothing records a VM's guest helper
 version when the VM is created. Everything else the server
 starts from these two paths, including the `dev-exec` wrapper, the SFTP
