@@ -186,10 +186,13 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	if err = adminC.Call(protocol.MethodMemoryRm, protocol.MemoryRmParams{WorkspaceID: string(ws), ID: note.Item.ID}, nil); err != nil {
 		t.Fatalf("memory.rm: %v", err)
 	}
-	purged := read(adminC, run, true).Delivery
+	purged := read(caraC, run, true).Delivery
 	if purged == nil || !purged.Purged || purged.Text != "" || purged.TextWithheld != "" || purged.Unreadable != 1 || len(purged.Lines) != 3 ||
 		purged.Lines[2].ID != string(recent.ID) {
-		t.Fatalf("delivery after its pinned note was removed = %+v; want its text purged and the note's line unreadable", purged)
+		t.Fatalf("delivery after its pinned note was removed, read by the member it was made for = %+v; want its text purged and the note's line unreadable", purged)
+	}
+	if got := read(adminC, run, true).Delivery; got == nil || !got.Purged || got.Text != "" || got.Unreadable != 0 || len(got.Lines) != 3 {
+		t.Errorf("admin's delivery after its pinned note was removed = %+v; want its text purged and no line or count for the note", got)
 	}
 	if got := fmt.Sprint(purged.Lines[0].ID, purged.Lines[1].ID); got != fmt.Sprint(full.ID, indexed.ID) {
 		t.Errorf("rule lines after the purge = %s; want both rules", got)
