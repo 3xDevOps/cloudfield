@@ -295,6 +295,7 @@ type freshEnv struct {
 	coord *fakeCoordinator
 	bin   string
 	seed  packSeed
+	mem   *hookedMemory
 	run   *domain.Run
 	to    *domain.Member
 }
@@ -304,7 +305,7 @@ func newFreshEnv(t *testing.T, opts ...func(*Config)) *freshEnv {
 	h := &hookedMemory{}
 	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))...)
 	c, bin := withCoordination(t, e)
-	f := &freshEnv{testEnv: e, rt: rt, coord: c, bin: bin, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e)}
+	f := &freshEnv{testEnv: e, rt: rt, coord: c, bin: bin, seed: seedKnowledge(t, e, h.Service, true), mem: h, to: grace(t, e)}
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)

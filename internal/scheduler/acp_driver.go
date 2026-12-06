@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -296,7 +297,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	defer cancelWrite()
 	untitled := run.Task == "" && run.Title == ""
 	sent := time.Now().UTC()
-	instructions, settle := d.claimInstructions(run.ID, sess)
+	instructions, settle := d.claimInstructions(run.ID, sess, false)
 	release, err := d.ownInstructions(ctx, run.ID, instructions)
 	if err != nil {
 		settle(err)
@@ -357,14 +358,15 @@ type claimedInstructions struct {
 }
 
 // claimInstructions takes the run instructions sess still owes for one
-// prompt. settle gives them back, as the prompt left them, when that
-// prompt never reached the agent, and records a pack they carry as given
-// when it did; only its first call counts.
-func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session) (*claimedInstructions, func(error)) {
+// prompt, onlyPacked only those that carry a pack. settle gives them
+// back, as the prompt left them, when that prompt never reached the
+// agent, and records a pack they carry as given when it did; only its
+// first call counts.
+func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, onlyPacked bool) (*claimedInstructions, func(error)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.runs[run]
-	if r == nil || r.session != sess || r.instructions == "" {
+	if r == nil || r.session != sess || r.instructions == "" || onlyPacked && r.pending == nil {
 		return &claimedInstructions{}, func(error) {}
 	}
 	c := &claimedInstructions{text: r.instructions, pending: r.pending}
@@ -427,6 +429,126 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		return nil, err
 	}
 	return release, nil
+}
+
+// armPack makes instructions carry pack with the first message that takes
+// them, recorded as waiting for it, and gives p, the route that recorded
+// it and what rebuilds them, its owner and delivery. A pack that cannot
+// wait goes with no message, and the session's timeline says why.
+func (s *Scheduler) armPack(ctx context.Context, run *domain.Run, instructions string, pack *contextPack, p *pendingPack) (string, *pendingPack) {
+	if err := s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID); err != nil {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not given: "+err.Error())
+		return instructions, nil
+	}
+	p.owner, p.delivery = run.MemberID, pack.delivery.ID
+	return withPack(instructions, pack), p
+}
+
+// packSurviving gives the context pack to the conversation an open kept
+// without sending it anything, as a resume after a pause or the wake of a
+// halted VM does. Instructions still owed to its first message carry the
+// pack resolved now; otherwise the pack is recorded as not reaching the
+// agent. With the switch off they become what the switch off gives, and a
+// pack waiting for the first message is not given, for reason. It tries
+// the session's ownership once and, finding it held, gives the pack once
+// it is let go.
+func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason string) error {
+	run, err := d.s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("load session: %w", err)
+	}
+	packed, err := d.s.carriesPack(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if !packed {
+		return d.unpackInstructions(ctx, run.ID, reason)
+	}
+	release, err := d.s.tryHoldOwnership(run.ID)
+	if errors.Is(err, errHandoffInProgress) {
+		d.s.afterOwnership(run.ID, func() { d.packAfterOwnership(entry, reason) })
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	d.mu.Lock()
+	r := d.runs[run.ID]
+	var sess *acphost.Session
+	owed := false
+	if r != nil {
+		sess, owed = r.session, r.instructions != ""
+	}
+	d.mu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	owned, err := d.s.ownedRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	latest, err := d.s.cfg.Store.LatestKnowledgeDelivery(ctx, run.ID)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	// A message whose instructions carry a pack holds the ownership held
+	// here while it is sent, so a pack still waiting is still owed.
+	if !owed && (latest == nil || latest.FirstMessage != store.KnowledgeFirstMessageWaiting) {
+		profile, _, perr := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+		if perr != nil {
+			return perr
+		}
+		d.s.openPack(ctx, owned, openRoute(acpChannel(profile), true))
+		return nil
+	}
+	d.s.mu.Lock()
+	oneShot, cid := entry.launchMode == domain.LaunchHeadless, entry.containerID
+	d.s.mu.Unlock()
+	guide := d.s.runGuide(ctx, run.ID, oneShot, true, d.s.containerCLI(ctx, cid), d.s.containerDir(ctx, cid))
+	card, err := d.s.briefedInstructions(ctx, guide, owned, true, nil)
+	if err != nil {
+		return err
+	}
+	unpacked, err := d.s.briefedInstructions(ctx, guide, owned, false, nil)
+	if err != nil {
+		return err
+	}
+	route := openRoute(channelFirstMessage, false)
+	instructions, pending := card, (*pendingPack)(nil)
+	if pack := d.s.openPack(ctx, owned, route); pack != nil {
+		instructions, pending = d.s.armPack(ctx, owned, card, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
+	}
+	d.mu.Lock()
+	current := d.runs[run.ID] == r && r.session == sess
+	if current {
+		r.instructions, r.pending = instructions, pending
+	}
+	d.mu.Unlock()
+	if !current && pending != nil {
+		return d.s.cfg.Store.SettleKnowledgeFirstMessage(ctx, pending.delivery, false, notGivenAt(openRestore))
+	}
+	return nil
+}
+
+// packAfterOwnership is packSurviving once the session's ownership is let
+// go, while entry is still the run's.
+func (d *acpDriver) packAfterOwnership(entry *supervised, reason string) {
+	d.s.mu.Lock()
+	current := d.s.superCtx.Err() == nil && d.s.runs[entry.runID] == entry
+	if current {
+		d.s.wg.Add(1)
+	}
+	d.s.mu.Unlock()
+	if !current {
+		return
+	}
+	defer d.s.wg.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
+	defer cancel()
+	if err := d.packSurviving(ctx, entry, reason); err != nil {
+		d.s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "context pack not given: "+err.Error())
+	}
 }
 
 // unpackInstructions gives a surviving session's open what the switch off
@@ -757,8 +879,8 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// the knowledge switch the launch read. A restart or move before the
 	// first conversation was recorded still owes the launch, so it gives
 	// the launch's pack under the switch as it is now, and never sends the
-	// task without one. Any other open gives what it gives with the
-	// switch off.
+	// task without one. Any other open of a session reads the switch as it
+	// is now and records its own delivery.
 	d.s.mu.Lock()
 	packed, pack, cause := entry.packed, entry.launchPack, entry.openCause
 	entry.openCause = ""
@@ -766,7 +888,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var notGiven string
 	if how != openNew {
 		packed, pack = false, nil
-		if fresh && !run.Spare {
+		if !run.Spare {
 			if packed, err = d.s.carriesPack(ctx, run.WorkspaceID); err != nil {
 				return err
 			}
@@ -775,26 +897,33 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			notGiven = cmp.Or(cause, notGivenAt(how))
 		}
 	}
-	// The first conversation is the pack's first delivery: it carries the
-	// pack of the owner the store has now, read and given under the
-	// ownership a handoff takes. A launch's open has the launch's hold;
-	// any other open tries it once and is connected again once it is let
-	// go.
-	owned := run
+	// Each delivery carries the pack of the owner the store has now, read
+	// and given under the ownership a handoff takes. A launch's open has
+	// the launch's hold; any other open tries it once. A first
+	// conversation still owed is connected again once the hold is let go;
+	// an open of a conversation the agent had opens at once without the
+	// pack, and gives it once the hold is let go.
+	owned, packLater := run, false
 	if packed {
 		if releaseOwner == nil {
-			if releaseOwner, err = d.s.tryHoldOwnership(entry.runID); err != nil {
+			releaseOwner, err = d.s.tryHoldOwnership(entry.runID)
+			switch {
+			case errors.Is(err, errHandoffInProgress) && !fresh:
+				packLater = true
+			case err != nil:
 				return err
 			}
 		}
-		if owned, err = d.s.ownedRun(ctx, run); err != nil {
-			return err
+		if !packLater {
+			if owned, err = d.s.ownedRun(ctx, run); err != nil {
+				return err
+			}
 		}
 		if pack != nil && pack.owner != owned.MemberID {
 			pack = nil
 		}
 	}
-	if packed && pack == nil {
+	if packed && fresh && pack == nil {
 		if pack, err = d.s.resolvePack(ctx, owned, launchRoute(acpChannel(profile)), nil); err != nil {
 			return err
 		}
@@ -806,14 +935,17 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// A taskless agent with no system prompt gets its instructions with
 	// its first message. Until then they carry the pack for its owner, and
 	// keep what the switch off gives for a surviving session's open.
+	reopen := packed && !fresh && !packLater
 	var pending *pendingPack
-	if pack != nil && task == "" && !profile.ACPSystemPrompt {
-		unpacked, uerr := d.s.briefedInstructions(ctx, guide, owned, false, nil)
-		if uerr != nil {
-			return uerr
+	var unpacked string
+	if pack != nil && task == "" && !profile.ACPSystemPrompt || reopen && !profile.ACPSystemPrompt {
+		if unpacked, err = d.s.briefedInstructions(ctx, guide, owned, false, nil); err != nil {
+			return err
 		}
-		if uerr = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID); uerr != nil {
-			return uerr
+	}
+	if pack != nil && task == "" && !profile.ACPSystemPrompt {
+		if err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID); err != nil {
+			return err
 		}
 		pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: launchRoute(channelFirstMessage), guide: guide, unpacked: unpacked}
 	}
@@ -864,13 +996,21 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	// An adopted conversation whose keeper holds a prompt in flight took
 	// that prompt, and with it the instructions still waiting for one.
-	if notGiven != "" {
-		if err = d.s.settleFirstMessage(ctx, run.ID, adopt != nil && adopt.PromptTurn != 0, notGiven); err != nil {
+	inFlight := adopt != nil && adopt.PromptTurn != 0
+	if notGiven != "" || inFlight {
+		if err = d.s.settleFirstMessage(ctx, run.ID, inFlight, notGiven); err != nil {
 			if keeper != nil {
 				(&acpRun{keeper: keeper, bridge: bridge}).release()
 			}
 			return err
 		}
+	}
+	// Claude gets an open's pack in the system prompt of the conversation
+	// it restores. An adopted conversation is sent none, so the open
+	// records the pack as not reaching the agent.
+	if reopen && profile.ACPSystemPrompt {
+		pack = d.s.openPack(ctx, owned, openRoute(channelSystemPrompt, adopt != nil))
+		instructions = withPack(instructions, pack)
 	}
 	stderr := &tailBuffer{max: acpStderrTail}
 	var stdout io.Reader
@@ -1124,6 +1264,16 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if held == nil {
 		r.session = sess
 	}
+	// Another agent gets an open's pack with its next message, which
+	// carries its instructions only while the conversation it has now,
+	// restored or started anew, has answered none.
+	if reopen && !profile.ACPSystemPrompt {
+		reached := task == "" && !inFlight && !acphost.Answered(sess.Log())
+		route := openRoute(channelFirstMessage, !reached)
+		if pack = d.s.openPack(ctx, owned, route); reached && pack != nil {
+			instructions, pending = d.s.armPack(ctx, owned, instructions, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
+		}
+	}
 	if task == "" && systemPrompt == "" && (fresh || !acphost.Answered(sess.Log())) {
 		// Under the lock: a spare's agent is published while it waits.
 		d.mu.Lock()
@@ -1149,6 +1299,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	close(published)
 	if held == nil {
 		go d.watch(entry, r)
+	}
+	if packLater {
+		d.s.afterOwnership(runID, func() { d.packAfterOwnership(entry, notGivenAt(how)) })
 	}
 	c := d.s.coordinationSeam()
 	if c != nil && c.enabled && !oneShot {
@@ -1461,7 +1614,7 @@ func (d *acpDriver) resumeAfterPause(ctx context.Context, entry *supervised) err
 		d.connectLocked(ctx, entry, openRestore)
 		return nil
 	}
-	err := d.unpackInstructions(ctx, entry.runID, pausedFirst)
+	err := d.packSurviving(ctx, entry, pausedFirst)
 	d.wakeIdle(entry.runID)
 	return err
 }

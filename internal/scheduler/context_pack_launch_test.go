@@ -531,8 +531,8 @@ func TestKnowledgeHandoffLandsOnlyAfterTheFirstDelivery(t *testing.T) {
 
 // A taskless Enhanced agent with no system prompt gets its instructions
 // with its first message: handed to another member before that message,
-// it gets the new owner's pack; after a surviving session's open, what
-// the switch off gives.
+// it gets the new owner's pack; after a surviving session's open, the
+// pack resolved then, or what the switch off gives once it is off.
 func TestKnowledgePendingInstructionsFollowTheirOwner(t *testing.T) {
 	firstMessage := func(t *testing.T, e *switchEnv, run domain.RunID) string {
 		t.Helper()
@@ -554,7 +554,8 @@ func TestKnowledgePendingInstructionsFollowTheirOwner(t *testing.T) {
 			t.Fatalf("first message %q, delivery %q; want the new owner's pack without the launcher's rule", got, d.InlineBody)
 		}
 	})
-	t.Run("surviving open", func(t *testing.T) {
+	surviving := func(t *testing.T, during func(*switchEnv, *hookedMemory)) (*switchEnv, domain.RunID, string) {
+		t.Helper()
 		h := &hookedMemory{}
 		e := newSwitchEnv(t, withHookedMemory(t, h))
 		seedKnowledge(t, e.testEnv, h.Service, true)
@@ -564,13 +565,29 @@ func TestKnowledgePendingInstructionsFollowTheirOwner(t *testing.T) {
 		if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
+		during(e, h)
 		if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
 		if e.sched.acp.session(run.ID) != sess {
 			t.Fatal("the resume opened another session")
 		}
-		if got := firstMessage(t, e, run.ID); strings.Contains(got, "<cloudfield-context") || !strings.Contains(got, "<team-memory") {
+		return e, run.ID, firstMessage(t, e, run.ID)
+	}
+	t.Run("surviving open", func(t *testing.T) {
+		e, run, got := surviving(t, func(e *switchEnv, h *hookedMemory) { addRule(t, e.testEnv, h.Service) })
+		d := latestDelivery(t, e.testEnv, run)
+		if d.Event != store.KnowledgeOpen || !strings.Contains(d.InlineBody, "Never push to main.") || !strings.HasSuffix(got, "\n\n"+d.InlineBody) {
+			t.Fatalf("first message %q, delivery %+v; want the pack the resume resolved", got, d)
+		}
+		waitFor(t, "the open's pack given", func() bool { return firstMessageIs(t, e.testEnv, run, store.KnowledgeFirstMessageGiven, "") })
+		if launch := deliveries(t, e.testEnv, run)[0]; launch.FirstMessage != store.KnowledgeFirstMessageNotGiven || launch.FirstMessageReason != "a newer pack replaced it before the first message" {
+			t.Fatalf("the launch's pack is %q (%q); want it not given, replaced", launch.FirstMessage, launch.FirstMessageReason)
+		}
+	})
+	t.Run("surviving open with the switch turned off", func(t *testing.T) {
+		_, _, got := surviving(t, func(e *switchEnv, _ *hookedMemory) { switchOff(t, e.testEnv) })
+		if strings.Contains(got, "<cloudfield-context") || !strings.Contains(got, "<team-memory") {
 			t.Fatalf("first message %q; want the brief the switch off gives, not the launch's pack", got)
 		}
 	})

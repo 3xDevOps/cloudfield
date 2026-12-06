@@ -365,6 +365,15 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, route packR
 	return &contextPack{channel: route.channel, text: given.Text, owner: run.MemberID, delivery: d}, gen, nil
 }
 
+// withPack is a session's instructions followed by the context pack they
+// carry on its route. A session given no instructions is given no pack.
+func withPack(instructions string, pack *contextPack) string {
+	if instructions == "" || pack == nil || pack.text == "" {
+		return instructions
+	}
+	return instructions + "\n\n" + pack.text
+}
+
 // packLines are a pack's lines in form.
 func packLines(form string, lines []protocol.KnowledgeContextLine) []store.KnowledgePackLine {
 	out := make([]store.KnowledgePackLine, 0, len(lines))

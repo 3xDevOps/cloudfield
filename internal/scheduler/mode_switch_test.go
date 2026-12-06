@@ -103,6 +103,7 @@ type switchEnv struct {
 	*testEnv
 	rt    *acpRuntime
 	coord *fakeCoordinator
+	bin   string
 	sup   *fakeSupervisor
 }
 
@@ -110,10 +111,10 @@ func newSwitchEnv(t *testing.T, opts ...func(*Config)) *switchEnv {
 	t.Helper()
 	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
 	installInHome(t, e, "omp")
-	coord, _ := withCoordination(t, e)
+	coord, bin := withCoordination(t, e)
 	sup := &fakeSupervisor{coord: coord}
 	rt.execHandler = sup.exec
-	return &switchEnv{testEnv: e, rt: rt, coord: coord, sup: sup}
+	return &switchEnv{testEnv: e, rt: rt, coord: coord, bin: bin, sup: sup}
 }
 
 func (e *switchEnv) launch(t *testing.T, task string, mode domain.LaunchMode) *domain.Run {

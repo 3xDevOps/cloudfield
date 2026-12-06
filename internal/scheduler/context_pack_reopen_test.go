@@ -1,0 +1,322 @@
+package scheduler
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	acp "github.com/coder/acp-go-sdk"
+)
+
+// openedPrompts are the system prompts of every conversation the agents
+// on rt were asked to open or restore, in order.
+func openedPrompts(t *testing.T, rt *acpRuntime) []string {
+	t.Helper()
+	var got []string
+	for _, x := range rt.all() {
+		x.wire.mu.Lock()
+		lines := bytes.Split(x.wire.data.Bytes(), []byte("\n"))
+		x.wire.mu.Unlock()
+		for _, line := range lines[:len(lines)-1] {
+			var request struct {
+				Method string `json:"method"`
+				Params struct {
+					Meta map[string]any `json:"_meta"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal(line, &request); err != nil {
+				t.Fatalf("decode ACP request: %v", err)
+			}
+			switch request.Method {
+			case acp.AgentMethodSessionNew, acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
+				system, _ := request.Params.Meta["systemPrompt"].(map[string]any)
+				text, _ := system["append"].(string)
+				got = append(got, text)
+			}
+		}
+	}
+	return got
+}
+
+// recover closes the scheduler and recovers the session in a new one,
+// which reattaches to the agent's keeper and adopts its conversation.
+func (e *freshEnv) recover(t *testing.T) *Scheduler {
+	t.Helper()
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.UseCoordination(e.coord, e.bin)
+	startScheduler(t, s)
+	e.sched = s
+	return s
+}
+
+func (e *testEnv) entry(run domain.RunID) *supervised {
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	return e.sched.runs[run]
+}
+
+// Every open of an Enhanced session records its own delivery for the
+// owner the session has. Claude gets it in the system prompt of the
+// conversation it restores; a conversation it adopts is sent nothing, so
+// the open records the pack as not reaching the agent and owes a notice.
+func TestKnowledgeAClaudeOpenRecordsItsPack(t *testing.T) {
+	t.Run("restored", func(t *testing.T) {
+		e := newFreshEnv(t)
+		addRule(t, e.testEnv, e.mem.Service)
+		before := len(openedPrompts(t, e.rt))
+		if err := e.sched.acp.openRestored(t.Context(), e.entry(e.run.ID), openSwitch); err != nil {
+			t.Fatal(err)
+		}
+		got := openedPrompts(t, e.rt)
+		d := latestDelivery(t, e.testEnv, e.run.ID)
+		if d.Event != store.KnowledgeOpen || d.Channel != channelSystemPrompt || d.Member != e.member.ID || !strings.Contains(d.InlineBody, "Never push to main.") {
+			t.Fatalf("delivery %+v; want the open's pack with the new rule, in the system prompt", d)
+		}
+		if len(got) != before+1 || !strings.HasSuffix(got[before], "\n\n"+d.InlineBody) {
+			t.Fatalf("%d conversations opened, the last with %q; want one, with the open's pack", len(got)-before, got[len(got)-1])
+		}
+	})
+	t.Run("adopted", func(t *testing.T) {
+		e := newFreshEnv(t)
+		addRule(t, e.testEnv, e.mem.Service)
+		before := len(openedPrompts(t, e.rt))
+		s := e.recover(t)
+		waitFor(t, "the adopted conversation", func() bool { return s.acp.session(e.run.ID) != nil && !s.acp.starting(e.run.ID) })
+		d := latestDelivery(t, e.testEnv, e.run.ID)
+		if d.Event != store.KnowledgeOpen || d.InlineBody != "" || len(d.Lines) == 0 || d.Notice != store.KnowledgeNoticeOwed {
+			t.Fatalf("delivery %+v; want the open's pack recorded with no inline form and a notice owed", d)
+		}
+		for _, l := range d.Lines {
+			if l.Form == store.KnowledgeFormInline {
+				t.Fatalf("delivery lines %+v; want none inline", d.Lines)
+			}
+		}
+		if got := openedPrompts(t, e.rt); len(got) != before {
+			t.Fatalf("%d conversations opened; want the agent's adopted", len(got)-before)
+		}
+	})
+}
+
+// Another agent gets an open's pack with its next message while the
+// conversation it has, restored or started anew, has answered none. One
+// that has answered is sent nothing more, and the open says so.
+func TestKnowledgeAFirstMessageOpenRecordsItsPack(t *testing.T) {
+	t.Run("before an answer", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the agent's session", func() bool { return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) })
+		addRule(t, e.testEnv, h.Service)
+		if err := e.sched.acp.openRestored(t.Context(), e.entry(run.ID), openSwitch); err != nil {
+			t.Fatal(err)
+		}
+		d := latestDelivery(t, e.testEnv, run.ID)
+		if d.Event != store.KnowledgeOpen || d.FirstMessage != store.KnowledgeFirstMessageWaiting || !strings.Contains(d.InlineBody, "Never push to main.") {
+			t.Fatalf("delivery %+v; want the open's pack waiting for the first message", d)
+		}
+		e.prompt(t, e.sched, run.ID, "hello")
+		var got string
+		waitFor(t, "the first message", func() bool {
+			execs := e.rt.all()
+			prompts := execs[len(execs)-1].wire.prompts(t)
+			if len(prompts) == 0 {
+				return false
+			}
+			got = strings.Join(textOf(prompts[0]), "")
+			return true
+		})
+		if !strings.HasSuffix(got, "\n\n"+d.InlineBody) {
+			t.Fatalf("first message %q; want the open's pack", got)
+		}
+		waitFor(t, "the open's pack given", func() bool { return firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageGiven, "") })
+	})
+	t.Run("after an answer", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "say pong", domain.LaunchACP)
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+		addRule(t, e.testEnv, h.Service)
+		if err := e.sched.acp.openRestored(t.Context(), e.entry(run.ID), openSwitch); err != nil {
+			t.Fatal(err)
+		}
+		d := latestDelivery(t, e.testEnv, run.ID)
+		if d.Event != store.KnowledgeOpen || d.InlineBody != "" || d.FirstMessage != "" || d.Notice != store.KnowledgeNoticeOwed {
+			t.Fatalf("delivery %+v; want the open's pack recorded with no inline form and a notice owed", d)
+		}
+		e.prompt(t, e.sched, run.ID, "hello")
+		var got string
+		waitFor(t, "the next message", func() bool {
+			execs := e.rt.all()
+			prompts := execs[len(execs)-1].wire.prompts(t)
+			if len(prompts) == 0 {
+				return false
+			}
+			got = strings.Join(textOf(prompts[len(prompts)-1]), "")
+			return true
+		})
+		if got != "hello" {
+			t.Fatalf("next message %q; want it alone", got)
+		}
+	})
+}
+
+// An open of a conversation the agent had tries the session's ownership
+// once: finding it held, it opens at once without the pack and records
+// the pack for the owner the session has once the hold is let go.
+func TestKnowledgeAnOpenOfAKeptConversationPacksAfterTheHold(t *testing.T) {
+	e := newFreshEnv(t)
+	before := len(deliveries(t, e.testEnv, e.run.ID))
+	release, _ := e.sched.TryHoldOwnership(e.run.ID)
+	start := time.Now()
+	if err := e.sched.acp.openRestored(t.Context(), e.entry(e.run.ID), openSwitch); err != nil {
+		release()
+		t.Fatalf("an open with ownership held: %v; want it opened", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the open took %s with ownership held", took)
+	}
+	prompts := openedPrompts(t, e.rt)
+	if got := prompts[len(prompts)-1]; strings.Contains(got, "<cloudfield-context") {
+		t.Fatalf("system prompt %q with ownership held; want no pack", got)
+	}
+	if n := len(deliveries(t, e.testEnv, e.run.ID)); n != before {
+		t.Fatalf("%d deliveries recorded with ownership held; want none", n-before)
+	}
+	if err := e.db.TransferRun(t.Context(), e.run.ID, e.to.ID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	waitFor(t, "the open's pack", func() bool { return len(deliveries(t, e.testEnv, e.run.ID)) == before+1 })
+	if d := latestDelivery(t, e.testEnv, e.run.ID); d.Event != store.KnowledgeOpen || d.Member != e.to.ID || d.InlineBody != "" || strings.Contains(d.Body, e.seed.ruleText) {
+		t.Fatalf("delivery %+v; want the new owner's pack, recorded as not reaching the agent", d)
+	}
+}
+
+// A move to another account before a taskless agent's first answer sends
+// the continuation with the instructions that carry the pack, in a block
+// of its own, and records the pack given. With the switch off the
+// continuation goes alone.
+func TestKnowledgeAContinuationCarriesAnOwedPack(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		name := "switch on"
+		if !on {
+			name = "switch off"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newSwitchEnv(t, withHookedMemory(t, h))
+			seedKnowledge(t, e.testEnv, h.Service, on)
+			run := e.launch(t, "", domain.LaunchACP)
+			waitFor(t, "the agent's session", func() bool { return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) })
+			entry := e.entry(run.ID)
+			swap := &accountSwap{From: e.member.ID, To: e.member.ID, Continuation: "go on"}
+			e.sched.mu.Lock()
+			entry.accountSwap = swap
+			e.sched.mu.Unlock()
+			e.sched.acp.sendContinuation(entry, swap)
+			var got []string
+			waitFor(t, "the continuation", func() bool {
+				prompts := e.rt.all()[0].wire.prompts(t)
+				if len(prompts) == 0 {
+					return false
+				}
+				got = textOf(prompts[0])
+				return true
+			})
+			if !on {
+				if len(got) != 1 || got[0] != "go on" {
+					t.Fatalf("continuation %q; want it alone", got)
+				}
+				return
+			}
+			d := latestDelivery(t, e.testEnv, run.ID)
+			if len(got) != 2 || got[0] != "go on" || !strings.HasPrefix(got[1], "\n\n") || !strings.HasSuffix(got[1], "\n\n"+d.InlineBody) {
+				t.Fatalf("continuation %q; want it, then the instructions with the pack in a block of their own", got)
+			}
+			waitFor(t, "the pack given", func() bool { return firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageGiven, "") })
+		})
+	}
+}
+
+// The wake of a halted VM keeps the agent's conversation and sends it
+// nothing: instructions still owed to its first message carry the pack
+// resolved at the wake, and the mail that woke it takes them.
+func TestKnowledgeAHaltedWakeArmsThePackResolvedThen(t *testing.T) {
+	e, hr, run := haltedWake(t, func(e *testEnv, h *hookedMemory) { addRule(t, e, h.Service) })
+	var got string
+	waitFor(t, "the wake's message", func() bool {
+		execs := hr.all()
+		prompts := execs[len(execs)-1].wire.prompts(t)
+		if len(prompts) == 0 {
+			return false
+		}
+		got = strings.Join(textOf(prompts[0]), "")
+		return true
+	})
+	waitFor(t, "the wake's pack given", func() bool { return firstMessageIs(t, e, run, store.KnowledgeFirstMessageGiven, "") })
+	d := latestDelivery(t, e, run)
+	if d.Event != store.KnowledgeOpen || !strings.Contains(d.InlineBody, "Never push to main.") || !strings.HasSuffix(got, "\n\n"+d.InlineBody) {
+		t.Fatalf("message %q, delivery %+v; want the wake's pack", got, d)
+	}
+}
+
+// With the switch on, an open that adopts a conversation whose keeper
+// holds the first message in flight records the pack that message took
+// as given, and its own pack as not reaching the agent.
+func TestKnowledgeAnOpenAdoptingTheFirstMessageInFlightGivesIt(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seedKnowledge(t, e.testEnv, h.Service, true)
+	run := e.launch(t, "", domain.LaunchACP)
+	waitFor(t, "the pack waiting", func() bool {
+		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+			firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+	})
+	launch := latestDelivery(t, e.testEnv, run.ID)
+	// The agent answers nothing for 5 seconds, and the instructions after
+	// the command never run.
+	go func() {
+		_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRunPrefix + "sleep 5; exit 0"}, false, nil)
+	}()
+	waitFor(t, "the first message sent", func() bool { return len(e.rt.all()[0].wire.prompts(t)) == 1 })
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.db.GetKnowledgeDelivery(t.Context(), launch.ID); err != nil || got.FirstMessage != store.KnowledgeFirstMessageWaiting {
+		t.Fatalf("the launch's pack is %+v, %v before the next server; want it still waiting", got, err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.UseCoordination(e.coord, e.bin)
+	startScheduler(t, s)
+	waitFor(t, "the adopted session", func() bool { return s.acp.session(run.ID) != nil && !s.acp.starting(run.ID) })
+	if got, err := e.db.GetKnowledgeDelivery(t.Context(), launch.ID); err != nil || got.FirstMessage != store.KnowledgeFirstMessageGiven {
+		t.Fatalf("the launch's pack is %+v, %v; want it given with the prompt in flight", got, err)
+	}
+	if d := latestDelivery(t, e.testEnv, run.ID); d.Event != store.KnowledgeOpen || d.InlineBody != "" || d.FirstMessage != "" {
+		t.Fatalf("the open's delivery is %+v; want it recorded as not reaching the agent", d)
+	}
+}
