@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -12,9 +13,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
-func TestACheckoutKeptForItsUnpublishedCommitsIsSaidOnceOnTheSession(t *testing.T) {
+// endedForCleanup is a closed session past its checkout's retention, with
+// a sweep that removes it once advance passes each retry's wait.
+func endedForCleanup(t *testing.T) (e *testEnv, row *domain.Run, sweep func(), advance func(time.Duration)) {
+	t.Helper()
 	clock, advance := movableClock()
-	e := newTestEnv(t, func(cfg *Config) {
+	e = newTestEnv(t, func(cfg *Config) {
 		cfg.RunContainerTTL = -time.Second
 		cfg.CheckoutTTL = time.Hour
 		cfg.Now = clock
@@ -33,17 +37,40 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsSaidOnceOnTheSession(t *testing.
 	if err = e.db.UpdateRun(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	kept := fmt.Errorf("gitengine: keep the checkout of session %s, %w: its VM reported HEAD %s, which was never copied to the server", run.ID, gitengine.ErrCheckoutKept, strings.Repeat("ab", 20))
-	e.git.mu.Lock()
-	e.git.removeErr = kept
-	e.git.mu.Unlock()
-	sweep := func() {
+	sweep = func() {
 		e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
 	}
+	return e, row, sweep, advance
+}
+
+func (e *testEnv) failRemoval(err error) {
+	e.git.mu.Lock()
+	e.git.removeErr = err
+	e.git.mu.Unlock()
+}
+
+func keptError(run domain.RunID) error {
+	return fmt.Errorf("gitengine: keep the checkout of session %s, %w: its VM reported HEAD %s, which was never copied to the server", run, gitengine.ErrCheckoutKept, strings.Repeat("ab", 20))
+}
+
+// noNoteSince fails if sub got a timeline note for run before one the test
+// publishes now.
+func noNoteSince(t *testing.T, e *testEnv, sub events.Subscription, run domain.RunID) {
+	t.Helper()
+	e.sched.publishTimeline(t.Context(), e.ws.ID, run, "", events.TimelineNote, "end of the sweep")
+	if note := timelineNote(t, sub, run, ""); note != "end of the sweep" {
+		t.Fatalf("a failed cleanup noted %q, want no note", note)
+	}
+}
+
+func TestACheckoutKeptForItsUnpublishedCommitsIsSaidOnceOnTheSession(t *testing.T) {
+	e, row, sweep, advance := endedForCleanup(t)
+	kept := keptError(row.ID)
+	e.failRemoval(kept)
 
 	sub := e.subscribe(t)
 	sweep()
-	if note := timelineNote(t, sub, run.ID, "keeps this session's checkout"); !strings.Contains(note, kept.Error()) {
+	if note := timelineNote(t, sub, row.ID, "keeps this session's checkout"); !strings.Contains(note, kept.Error()) {
 		t.Fatalf("timeline note %q does not give the reason %q", note, kept.Error())
 	}
 	if _, statErr := os.Stat(row.Worktree); statErr != nil {
@@ -53,8 +80,25 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsSaidOnceOnTheSession(t *testing.
 	again := e.subscribe(t)
 	advance(cleanupRetryBase)
 	sweep()
-	e.sched.publishTimeline(t.Context(), e.ws.ID, run.ID, "", events.TimelineNote, "end of the second sweep")
-	if note := timelineNote(t, again, run.ID, ""); note != "end of the second sweep" {
-		t.Fatalf("a second failed cleanup noted %q, want no note", note)
+	noNoteSince(t, e, again, row.ID)
+}
+
+func TestACheckoutKeptAfterAnotherCleanupFailureIsSaidOnTheSession(t *testing.T) {
+	e, row, sweep, advance := endedForCleanup(t)
+	e.failRemoval(errors.New("gitengine: publish session branch: context deadline exceeded"))
+	sub := e.subscribe(t)
+	sweep()
+	noNoteSince(t, e, sub, row.ID)
+
+	kept := keptError(row.ID)
+	e.failRemoval(kept)
+	advance(cleanupRetryBase)
+	sweep()
+	if note := timelineNote(t, sub, row.ID, "keeps this session's checkout"); !strings.Contains(note, kept.Error()) {
+		t.Fatalf("timeline note %q does not give the reason %q", note, kept.Error())
 	}
+
+	advance(2 * cleanupRetryBase)
+	sweep()
+	noNoteSince(t, e, sub, row.ID)
 }

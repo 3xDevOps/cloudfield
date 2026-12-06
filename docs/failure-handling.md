@@ -2661,9 +2661,8 @@ when the final commit's publish failed or ran out of time. The error then
 ends `its VM reported HEAD <commit>, which was never copied to the server`.
 A HEAD over the 4 GiB one copy from a VM may bring is not waited for
 ([Push and publish bounds](teams.md#push-and-publish-bounds)), and its disk
-goes. On the first failed removal
-after a server start that keeps the checkout this way, the session's
-timeline notes `Cloudfield keeps this session's checkout and tries again
+goes. The first time after a server start that a removal keeps the
+checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. Deleting the session frees such a disk.
 To give up the history instead, delete the session with **Delete run** or
 `cloudfield delete <session-id>`, which removes the checkout with its
