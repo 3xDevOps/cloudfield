@@ -871,7 +871,7 @@ release_cli() {
 	chmod 0755 "$2"
 }
 
-for half in hard-links hard-links-cfd two-releases two-copies no-aether dangling-aether link-elsewhere links-to-one-file link-chain; do
+for half in hard-links hard-links-cfd two-releases two-copies no-aether dangling-aether link-elsewhere links-to-one-file link-chain link-and-hard-link; do
 	reset "half-swapped, $half: every name ends on the new release"
 	rm -f "$tmp/old-aether"
 	case $half in
@@ -909,6 +909,11 @@ for half in hard-links hard-links-cfd two-releases two-copies no-aether dangling
 			ln -s "$tmp/old-aether" "$bindir/aether"
 		fi
 		;;
+	link-and-hard-link)
+		release_cli v0.0.0-test "$tmp/old-aether"
+		ln -s "$tmp/old-aether" "$bindir/aether"
+		ln "$tmp/old-aether" "$bindir/cloudfield"
+		;;
 	esac
 	[ -e "$bindir/cfd" ] || ln -s aether "$bindir/cfd"
 	AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
@@ -916,6 +921,30 @@ for half in hard-links hard-links-cfd two-releases two-copies no-aether dangling
 	printed "cloudfield install: linked $bindir/cloudfield to aether"
 	not_printed "not Cloudfield's"
 done
+
+for cfd in hard-link copy link-elsewhere; do
+	reset "swapped, cfd a $cfd of the old CLI: every name ends on the new release"
+	rm -f "$tmp/old-aether"
+	lay_out swapped v0.0.0-test
+	rm "$bindir/cfd"
+	case $cfd in
+	hard-link) ln "$bindir/cloudfield" "$bindir/cfd" ;;
+	copy) release_cli v0.0.0-test "$bindir/cfd" ;;
+	link-elsewhere)
+		release_cli v0.0.0-test "$tmp/old-aether"
+		ln -s "$tmp/old-aether" "$bindir/cfd"
+		;;
+	esac
+	AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+	layout_is swapped v0.0.1-test
+	printed "cloudfield install: linked $bindir/cfd to aether"
+	not_printed "not Cloudfield's"
+done
+
+reset "a server install beside the swapped CLI calls none of it foreign"
+lay_out swapped v0.0.0-test
+sh "$script" --server --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_printed "not Cloudfield's"
 
 # A rename that fails leaves every name on the release it had.
 for half in hard-links no-aether; do
@@ -938,6 +967,14 @@ STUB_OS=Darwin AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 
 [ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
 [ ! -e "$bindir/cfd" ] && [ ! -L "$bindir/cfd" ] || fail "the installer made $bindir/cfd"
 not_ran "aether version"
+
+reset "macOS: an existing cfd hard link to an older aether becomes a link"
+release_cli v0.0.0-test "$bindir/aether"
+release_cli v0.0.0-test "$bindir/cloudfield"
+ln "$bindir/aether" "$bindir/cfd"
+STUB_OS=Darwin AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_ran "aether version"
+layout_is old v0.0.1-test
 
 reset "a stale /usr/local/bin in the swapped layout names its file"
 lay_out swapped v0.0.0-test

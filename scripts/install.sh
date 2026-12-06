@@ -834,29 +834,30 @@ fi
 # Where aether is a link to a cloudfield file, cloudfield is the CLI's real
 # file: writing it moves every name to the new release, while writing at
 # aether would leave cloudfield, and the paths saved as .../cloudfield, on
-# the old one. Any other cloudfield or cfd that is aether's file, or a CLI
-# of ours by its Go build info, and is not a link to aether would stay on
-# its release, so it becomes one. Reading the file, not running it, keeps
-# macOS from running it as root.
-cli_file=aether
+# the old one. Any other existing cloudfield or cfd that is aether's file,
+# or a CLI of ours by its Go build info, and is not a link to aether or
+# cloudfield would stay on its release, so it becomes one; a hard link too,
+# since the rename leaves it on the old inode. Reading the file, not
+# running it, keeps macOS from running it as root.
+a="${BIN_DIR}/aether"
+cli_file=aether aliases="cloudfield cfd"
+case "$(readlink "$a" 2>/dev/null)" in cloudfield | "${BIN_DIR}/cloudfield")
+	if [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ]; then
+		cli_file=cloudfield aliases=cfd
+	fi
+	;;
+esac
 relink=""
 case " $names " in
 *" aether "*)
-	a="${BIN_DIR}/aether"
-	if [ -L "$a" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] && [ "$a" -ef "${BIN_DIR}/cloudfield" ]; then
-		cli_file=cloudfield
-	else
-		aliases=cloudfield
-		[ "$os" = darwin ] || aliases="cloudfield cfd"
-		for alias in $aliases; do
-			l="${BIN_DIR}/${alias}"
-			case "$(readlink "$l" 2>/dev/null)" in aether | "$a") continue ;; esac
-			if [ -f "$l" ] && { [ "$l" -ef "$a" ] ||
-				LC_ALL=C grep -qiE "$(printf 'path\t')github\\.com/3xdevops/(aether|cloudfield)/cmd/aether\$" "$l" 2>/dev/null; }; then
-				relink="${relink:+$relink }${alias}"
-			fi
-		done
-	fi
+	for alias in $aliases; do
+		l="${BIN_DIR}/${alias}"
+		case "$(readlink "$l" 2>/dev/null)" in aether | "$a" | cloudfield | "${BIN_DIR}/cloudfield") continue ;; esac
+		if [ -f "$l" ] && { [ "$l" -ef "$a" ] ||
+			LC_ALL=C grep -qiE "$(printf 'path\t')github\\.com/3xdevops/(aether|cloudfield)/cmd/aether\$" "$l" 2>/dev/null; }; then
+			relink="${relink:+$relink }${alias}"
+		fi
+	done
 	;;
 esac
 
@@ -869,7 +870,7 @@ for name in $names; do
 	$sudo chmod 0755 "$stage" || die "cannot set the mode of ${stage}"
 done
 for alias in $relink; do
-	$sudo ln -s aether "${BIN_DIR}/.${alias}.install.$$" || die "cannot write into ${BIN_DIR}"
+	$sudo ln -s aether "${BIN_DIR}/.${alias}.install.$$" || die "cannot link ${BIN_DIR}/${alias} to aether; nothing was changed"
 done
 relink_aliases() {
 	for alias in $relink; do
