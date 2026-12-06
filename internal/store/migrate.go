@@ -3384,12 +3384,23 @@ CREATE INDEX idx_watches_held ON watches(created_at) WHERE held = 1;
 	// recorded before this, and whether a pack that goes with a session's
 	// first message was given: '' for a pack whose route gives it at
 	// launch, waiting until that message is sent, then given or not_given
-	// with the reason.
+	// with the reason. A session that ends, or switches to Standard, leaves
+	// no pack waiting, in the same write.
 	`
 ALTER TABLE knowledge_deliveries ADD COLUMN member_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE knowledge_deliveries ADD COLUMN first_message TEXT NOT NULL DEFAULT ''
 	CHECK (first_message IN ('', 'waiting', 'given', 'not_given'));
 ALTER TABLE knowledge_deliveries ADD COLUMN first_message_reason TEXT NOT NULL DEFAULT '';
+CREATE TRIGGER knowledge_first_message_run_end AFTER UPDATE OF status ON runs
+WHEN new.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted') BEGIN
+	UPDATE knowledge_deliveries SET first_message = 'not_given', first_message_reason = 'the session ended before its first message'
+	WHERE run_id = new.id AND first_message = 'waiting';
+END;
+CREATE TRIGGER knowledge_first_message_to_standard AFTER UPDATE OF acp ON runs
+WHEN old.acp = 1 AND new.acp = 0 BEGIN
+	UPDATE knowledge_deliveries SET first_message = 'not_given', first_message_reason = 'the session switched to Standard before its first message'
+	WHERE run_id = new.id AND first_message = 'waiting';
+END;
 `,
 }
 

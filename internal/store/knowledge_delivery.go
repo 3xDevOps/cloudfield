@@ -219,7 +219,9 @@ func NextKnowledgeSeq(latest *KnowledgeDelivery, hash string) int {
 // returns it, records that p's resolve mark recorded a pack, and settles
 // the session's mark when p's covers the newest. Recording again the
 // newest pack adds nothing and returns that delivery: as an update
-// whatever its stage, and as a launch or open only for the same attempt.
+// whatever its stage, and as a launch or open only for the same attempt
+// and while its first message, if any, is still to come: a pack already
+// given or not given with its first message is recorded again.
 // An attempt a later delivery replaced is refused with
 // ErrKnowledgeAttemptSuperseded and changes nothing. It refuses with
 // ErrConflict a pack resolved after a delivery that is no longer the
@@ -284,6 +286,7 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 			return nil, fmt.Errorf("store: record context pack for session %s: find attempt %q: %w", p.RunID, p.Attempt, err)
 		case gave != latest.ID:
 			return nil, fmt.Errorf("%w: session %s: attempt %q gave delivery %d, which delivery %d replaced", ErrKnowledgeAttemptSuperseded, p.RunID, p.Attempt, gave, latest.ID)
+		case latest.FirstMessage == KnowledgeFirstMessageGiven || latest.FirstMessage == KnowledgeFirstMessageNotGiven:
 		default:
 			var same bool
 			same, err = sameKnowledgePack(ctx, tx, latest, p)

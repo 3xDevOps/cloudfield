@@ -634,6 +634,9 @@ type supervised struct {
 	// one left with the agent, once this one reattached to its keeper.
 	keeperDelivered []string
 	keeperAdopted   bool
+	// openCause is why the next Enhanced open happens, when the kind of
+	// open does not say it: a pause or sleep its open restores after.
+	openCause string
 	// resuming is set while Resume reconnects to the agent's keeper.
 	resuming bool
 	// spendMu orders charge calls; uncharged holds the tokens of a spend

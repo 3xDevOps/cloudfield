@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -141,6 +142,77 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 			t.Fatalf("after a switch to Standard the pack is %+v; want it not given, switched", latestDelivery(t, e.testEnv, run.ID))
 		}
 	})
+	t.Run("launch failed", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		e.rt.fixture.RefuseSessions = true
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the pack not given", func() bool {
+			return firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageNotGiven, "the launch failed before its first message")
+		})
+	})
+	t.Run("session ended", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the pack waiting", func() bool {
+			return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+				firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+		})
+		if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+			t.Fatal(err)
+		}
+		if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageNotGiven, "the session ended before its first message") {
+			t.Fatalf("after the session ended the pack is %+v; want it not given, ended", latestDelivery(t, e.testEnv, run.ID))
+		}
+	})
+	t.Run("paused across a restart", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "", domain.LaunchACP)
+		waitFor(t, "the pack waiting", func() bool {
+			return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+				firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+		})
+		if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		s2 := e.restart(t)
+		if err := s2.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the restored session", func() bool { return s2.acp.session(run.ID) != nil && !s2.acp.starting(run.ID) })
+		if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageNotGiven, "the session paused before its first message") {
+			t.Fatalf("after a pause and a restart the pack is %+v; want it not given, paused", latestDelivery(t, e.testEnv, run.ID))
+		}
+	})
+	t.Run("slept and started from its disk", func(t *testing.T) {
+		h := &hookedMemory{}
+		e, _, sr := newSaveEnv(t, false, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+		withCoordination(t, e)
+		seedKnowledge(t, e, h.Service, true)
+		run := e.launchACP(t, "").ID
+		if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageWaiting, "") {
+			t.Fatalf("the launch's pack is %+v; want it waiting for the first message", latestDelivery(t, e, run))
+		}
+		e.sched.mu.Lock()
+		e.sched.runs[run].activity = domain.ActivityAnswered
+		e.sched.mu.Unlock()
+		e.sleepRun(t, run)
+		sr.saveMu.Lock()
+		delete(sr.saved, e.cid(t, run))
+		sr.saveMu.Unlock()
+		e.sched.mu.Lock()
+		e.sched.runs[run].asleepSaved = false
+		e.sched.mu.Unlock()
+		e.prompt(t, e.sched, run, "hello")
+		if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageNotGiven, "the session slept before its first message") {
+			t.Fatalf("after a wake from its disk the pack is %+v; want it not given, slept", latestDelivery(t, e, run))
+		}
+	})
 	t.Run("restart", func(t *testing.T) {
 		h := &hookedMemory{}
 		e := newSwitchEnv(t, withHookedMemory(t, h))
@@ -190,4 +262,32 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 		}
 		brief(t, e, hr.acpRuntime, run)
 	})
+}
+
+// A first message the agent's keeper took before a server restart, with
+// the pack, is given: the next server adopts the conversation with that
+// prompt in flight, and never records the pack as not given.
+func TestKnowledgeAFirstMessageInFlightAcrossARestartIsGiven(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seedKnowledge(t, e.testEnv, h.Service, true)
+	run := e.launch(t, "", domain.LaunchACP)
+	waitFor(t, "the pack waiting", func() bool {
+		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+			firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+	})
+	// The agent answers nothing for 5 seconds, and the instructions after
+	// the command never run.
+	go func() {
+		_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRunPrefix + "sleep 5; exit 0"}, false, nil)
+	}()
+	waitFor(t, "the first message sent", func() bool { return len(e.rt.all()[0].wire.prompts(t)) == 1 })
+	if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "") {
+		t.Fatalf("the pack is %+v before the restart; want it still waiting", latestDelivery(t, e.testEnv, run.ID))
+	}
+	s2 := e.restart(t)
+	waitFor(t, "the adopted session", func() bool { return s2.acp.session(run.ID) != nil && !s2.acp.starting(run.ID) })
+	if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageGiven, "") {
+		t.Fatalf("after the restart the pack is %+v; want it given with the prompt in flight", latestDelivery(t, e.testEnv, run.ID))
+	}
 }

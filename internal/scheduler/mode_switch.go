@@ -207,9 +207,6 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err := m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake); err != nil {
 		return err
 	}
-	if err := m.s.firstMessageNotGiven(ctx, m.entry.runID, "the session switched to Standard before its first message"); err != nil {
-		return fmt.Errorf("the session switched to Standard, but its context pack was not recorded as not given: %w", err)
-	}
 	if err := m.s.ReportAgentState(ctx, m.entry.runID, agentstatus.Report{
 		State: agentstatus.Idle, Reason: agentstatus.ReasonIdle,
 		InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}},

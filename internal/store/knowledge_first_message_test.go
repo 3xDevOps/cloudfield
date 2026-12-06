@@ -112,3 +112,71 @@ func TestKnowledgeFirstMessageSettlesOnce(t *testing.T) {
 		t.Error("the store took a first message state outside its CHECK")
 	}
 }
+
+// A session that ends leaves no pack waiting for its first message, and
+// its launch retried after its pack settled records the pack again.
+func TestKnowledgeFirstMessageEndsWithItsSession(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
+	pack := func() *KnowledgeDelivery {
+		t.Helper()
+		d, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeLaunch, Channel: "first message", Attempt: "launch", Hash: "h1", Body: "pack v1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	first := pack()
+	if err := db.WaitKnowledgeFirstMessage(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SettleKnowledgeFirstMessage(ctx, first.ID, false, "the launch failed before its first message"); err != nil {
+		t.Fatal(err)
+	}
+	again := pack()
+	if again.ID == first.ID {
+		t.Fatal("the launch retried after its pack was not given returned that delivery; want the pack recorded again")
+	}
+	if err := db.WaitKnowledgeFirstMessage(ctx, again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpdateRunStatus(ctx, run, domain.RunAbandoned, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDelivery(t, db, again.ID); got.FirstMessage != KnowledgeFirstMessageNotGiven || got.FirstMessageReason != "the session ended before its first message" {
+		t.Errorf("after the session ended the pack is %q (%q); want not given, ended", got.FirstMessage, got.FirstMessageReason)
+	}
+	if got := mustDelivery(t, db, first.ID); got.FirstMessageReason != "the launch failed before its first message" {
+		t.Errorf("the session's end changed a settled pack's reason to %q", got.FirstMessageReason)
+	}
+}
+
+// A switch to Standard records the pack waiting for the first message as
+// not given in the same write as the session's mode, so no restart can
+// split them.
+func TestKnowledgeFirstMessageEndsWithASwitchToStandard(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	run := mustCreateRun(t, db, mustCreateWorkspace(t, db).ID, mustCreateMember(t, db).ID, domain.RunRunning).ID
+	if err := db.SetRunMode(ctx, run, domain.LaunchACP, true); err != nil {
+		t.Fatal(err)
+	}
+	d, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeLaunch, Channel: "first message", Attempt: "launch", Hash: "h1", Body: "pack v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.WaitKnowledgeFirstMessage(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetRunMode(ctx, run, domain.LaunchTUI, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDelivery(t, db, d.ID); got.FirstMessage != KnowledgeFirstMessageNotGiven || got.FirstMessageReason != "the session switched to Standard before its first message" {
+		t.Fatalf("after a switch to Standard the pack is %q (%q); want it not given, switched", got.FirstMessage, got.FirstMessageReason)
+	}
+}
