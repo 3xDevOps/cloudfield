@@ -1085,7 +1085,8 @@ to run `cloudfield-internal skill` and `cloudfield-internal memory brief` itself
 
 In a workspace whose knowledge switch is on, the
 [context pack](knowledge.md#the-context-pack) takes the brief's place at
-launch on the same routes. Later opens carry the brief as before
+launch on the same routes, and at an Enhanced session's later opens.
+A Standard session's later opens carry the brief as before
 ([how a session gets it](knowledge.md#how-a-session-gets-it)).
 
 ### Custom and unlisted agents

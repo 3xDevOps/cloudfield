@@ -406,7 +406,7 @@ func TestPackRendersAtItsVersionWithinItsBudget(t *testing.T) {
 	r := f.run(f.dana, "claude", "task")
 	f.diff(r, "", "migrations/001_init.sql")
 	var hashed string
-	p, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, false, func(hash string) int {
+	p, _, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, false, func(hash string) int {
 		hashed = hash
 		return 7
 	})
@@ -438,7 +438,7 @@ func TestQuotedRouteFitsOnceQuoted(t *testing.T) {
 	r := f.run(f.dana, "codex", "task")
 	f.diff(r, "", "migrations/001_init.sql")
 	pack := func(quoted bool) protocol.KnowledgeContextResult {
-		route, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, quoted, func(string) int { return 1 })
+		_, route, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, quoted, func(string) int { return 1 })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -457,6 +457,13 @@ func TestQuotedRouteFitsOnceQuoted(t *testing.T) {
 	if l, _ := packLine(quoted, ids[2]); l.Shown != "indexed" {
 		t.Errorf("quoted route line of the last rule = %+v; want it indexed", l)
 	}
+	whole, _, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, true, func(string) int { return 1 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Text != raw.Text || whole.Overflow {
+		t.Errorf("the whole pack beside a quoted route is %d bytes, overflow %v; want the unquoted pack", len(whole.Text), whole.Overflow)
+	}
 }
 
 // Escapes count against the quoted budget item by item: three rules that
@@ -471,7 +478,7 @@ func TestQuotedRouteKeepsThePrefixThatFits(t *testing.T) {
 	}
 	r := f.run(f.dana, "codex", "task")
 	f.diff(r, "", "migrations/001_init.sql")
-	route, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, true, func(string) int { return 1 })
+	_, route, err := f.svc.KnowledgePack(context.Background(), f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, true, func(string) int { return 1 })
 	if err != nil {
 		t.Fatal(err)
 	}

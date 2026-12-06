@@ -257,18 +257,18 @@ func TestKnowledgePackKeepsItsLines(t *testing.T) {
 		if i > 0 {
 			shown = "indexed"
 		}
-		lines = append(lines, KnowledgePackLine{ItemID: item.ID, Version: 1, Block: "authority", Shown: shown, Why: "always on for this workspace"})
+		lines = append(lines, KnowledgePackLine{Form: KnowledgeFormFile, ItemID: item.ID, Version: 1, Block: "authority", Shown: shown, Why: "always on for this workspace"})
 	}
-	lines = append(lines, KnowledgePackLine{RunID: other, Block: "reference", Shown: "title", Why: "finished in the last 24h"})
+	lines = append(lines, KnowledgePackLine{Form: KnowledgeFormFile, RunID: other, Block: "reference", Shown: "title", Why: "finished in the last 24h"})
 	d := recordPack(t, db, run, KnowledgeLaunch, "h1", "pack", lines...)
 	got := mustDelivery(t, db, d.ID)
 	if got.Body != "pack" || got.Purged || !slices.Equal(got.Lines, lines) {
 		t.Errorf("stored pack = %q purged %v, lines %+v; want the body and %+v", got.Body, got.Purged, got.Lines, lines)
 	}
 	for _, bad := range []KnowledgePackLine{
-		{ItemID: "kn-missing", Version: 1, Block: "authority", Shown: "full"},
-		{ItemID: lines[0].ItemID, Version: 2, Block: "authority", Shown: "full"},
-		{RunID: "run-missing", Block: "reference", Shown: "title"},
+		{Form: KnowledgeFormFile, ItemID: "kn-missing", Version: 1, Block: "authority", Shown: "full"},
+		{Form: KnowledgeFormFile, ItemID: lines[0].ItemID, Version: 2, Block: "authority", Shown: "full"},
+		{Form: KnowledgeFormFile, RunID: "run-missing", Block: "reference", Shown: "title"},
 	} {
 		p := &KnowledgePack{Member: packMember, RunID: run, After: d.ID, Resolve: mark(t, db, run), Seq: 1, Hash: "h1", Event: KnowledgeUpdate, Channel: "file", Body: "other pack", Lines: []KnowledgePackLine{bad}}
 		if _, err := db.RecordKnowledgePack(ctx, p); !errors.Is(err, ErrConflict) {
@@ -308,12 +308,12 @@ func TestStoredPacksFollowPurges(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := func(id string, version int, block, shown string) KnowledgePackLine {
-		return KnowledgePackLine{ItemID: id, Version: version, Block: block, Shown: shown}
+		return KnowledgePackLine{Form: KnowledgeFormFile, ItemID: id, Version: version, Block: block, Shown: shown}
 	}
 	own := recordPack(t, db, "r1", KnowledgeLaunch, "h-own", "pack-own: gnuwhistle", item(rule.ID, 1, "authority", "full"))
 	loose := recordPack(t, db, "r4", KnowledgeLaunch, "h-a", "pack-loose: Loose zebracorn", item(rule.ID, 1, "authority", "full"), item("note-loose", 1, "reference", "title"))
 	named := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-named: session r1, task a",
-		item(rule.ID, 1, "authority", "full"), KnowledgePackLine{RunID: "r1", Block: "reference", Shown: "title"})
+		item(rule.ID, 1, "authority", "full"), KnowledgePackLine{Form: KnowledgeFormFile, RunID: "r1", Block: "reference", Shown: "title"})
 	oldReport := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-report: walrusgrief", item("note-report", 1, "reference", "title"))
 	removed := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack-removed: Removed platypusfern", item("note-gone", 1, "reference", "title"))
 	kept := recordPack(t, db, "r4", KnowledgeUpdate, "h-a", "pack with gnuwhistle, Still pinned yakshaver and puffinledger",

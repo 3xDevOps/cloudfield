@@ -6343,10 +6343,17 @@ and applies again once there is room. Sections (`details.tsx`):
   5 minutes ago has no pack. Each read is numbered and applied whole,
   delivery and text together; a reply a newer read made stale is
   dropped. While the text is open each re-read asks for it too, so an
-  unchanged pack keeps it open. Version ("v1 · built at launch", no claim
-  that the agent got the pack) and Route, each with a muted hint; a
-  failed write's recorded error in red; the **Show the pack text**
-  secondary button, which reads the text from the server into a code block with
+  unchanged pack keeps it open; while the pack waits for the first
+  message, a change of the session's title, status or mode reads again,
+  and so does a session's `context pack ...` timeline note. Version
+  ("v2 · built at launch, <time>" or "built when the session reopened",
+  the time the pack was built) and Route, each with a muted hint, and
+  between them Given: a `StatusDot` in the state's tone before "given",
+  "waiting for the session's first message", "not yet given: the agent
+  is still starting", "not given: <reason>", "not given: this open sent
+  the running agent nothing", or "not given: <error>"
+  in the failed tone with the real error, wrapping rather than cut off; the **Show the pack text** secondary
+  button, which reads the text from the server into a code block with
   **Copy** and a bottom fade while more is below, or why the
   text is not there (deleted by a purge, the session changed hands, not
   the reader's, or it names a line the reader cannot read); a muted line

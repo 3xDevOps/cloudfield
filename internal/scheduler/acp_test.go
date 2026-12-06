@@ -1793,15 +1793,15 @@ func TestEnhancedTasklessRunGetsInstructionsBackFromABusyWake(t *testing.T) {
 	run := e.launchACP(t, "")
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
 	sess := e.sched.acp.session(run.ID)
-	instructions, settle := e.sched.acp.claimInstructions(run.ID, sess)
+	instructions, settle := e.sched.acp.claimInstructions(run.ID, sess, false)
 	if instructions.text != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}) {
 		t.Fatalf("claimed %q, want the session instructions", instructions.text)
 	}
-	if again, _ := e.sched.acp.claimInstructions(run.ID, sess); again.text != "" {
+	if again, _ := e.sched.acp.claimInstructions(run.ID, sess, false); again.text != "" {
 		t.Fatalf("a second claim got %q, want none while the first is out", again.text)
 	}
 	settle(errACPBusy)
-	if got, _ := e.sched.acp.claimInstructions(run.ID, sess); got.text != instructions.text {
+	if got, _ := e.sched.acp.claimInstructions(run.ID, sess, false); got.text != instructions.text {
 		t.Fatalf("claim after a busy wake = %q, want the instructions back", got.text)
 	}
 }

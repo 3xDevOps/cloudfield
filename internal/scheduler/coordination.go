@@ -245,7 +245,11 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	}()
 	var pack *contextPack
 	if packed {
-		pack, err = s.resolvePack(ctx, run, channel, publish)
+		route := launchRoute(channel)
+		if run.ACP {
+			route = acpLaunchRoute(profile)
+		}
+		pack, err = s.resolvePack(ctx, run, route, publish)
 	} else {
 		err = publish(nil)
 	}

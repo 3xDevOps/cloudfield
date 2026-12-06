@@ -66,10 +66,7 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 		return text, nil
 	}
 	if packed {
-		if pack == nil {
-			return text, nil
-		}
-		return text + "\n\n" + pack.text, nil
+		return withPack(text, pack), nil
 	}
 	brief, err := s.cfg.Memory.Brief(ctx, run.WorkspaceID, run.MemberID, run.MemberID, domain.RunID(g.RunID))
 	if err != nil {
