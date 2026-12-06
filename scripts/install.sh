@@ -891,10 +891,11 @@ for pair in $pairs; do
 done
 
 # The name of TARGET to print in a command run on this machine: its new
-# name when that is our link in BIN_DIR and the one the shell finds.
+# name when that is our link in BIN_DIR, or the CLI's file aether links
+# to, and the one the shell finds.
 command_name() {
 	link="${BIN_DIR}/$2"
-	if [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/$1" ] && [ "$(command -v "$2" 2>/dev/null)" = "$link" ]; then
+	if { [ -L "$link" ] || [ "$2" = "$cli_file" ]; } && [ "$link" -ef "${BIN_DIR}/$1" ] && [ "$(command -v "$2" 2>/dev/null)" = "$link" ]; then
 		echo "$2"
 		return
 	fi
@@ -1083,7 +1084,7 @@ check_path() {
 
 	# An older CLI in /usr/local/bin comes first on most PATHs, so it would run
 	# instead of the one just installed.
-	if [ "$BIN_DIR" != "$SYSTEM_BIN_DIR" ] && [ "$COMPONENTS" != server ] &&
+	if ! [ "$BIN_DIR" -ef "$SYSTEM_BIN_DIR" ] && [ "$COMPONENTS" != server ] &&
 		[ -e "${SYSTEM_BIN_DIR}/aether" ]; then
 		[ "$warned" = yes ] || echo
 		stale="${SYSTEM_BIN_DIR}/aether"

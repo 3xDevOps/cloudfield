@@ -871,6 +871,19 @@ mv "$bindir/aether" "$bindir/cloudfield" "$bindir/cfd" "$sysbin/"
 ) >"$out" 2>&1 || fail "installer exited non-zero"
 printed "sudo rm -f $sysbin/aether $sysbin/cloudfield $sysbin/cfd"
 
+reset "another spelling of /usr/local/bin is not a stale install of itself"
+lay_out swapped v0.0.0-test
+mv "$bindir/aether" "$bindir/cloudfield" "$bindir/cfd" "$sysbin/"
+sh "$script" --role client --bin-dir "$sysbin/." >"$out" 2>&1 || fail "installer exited non-zero"
+not_printed "would shadow"
+[ -f "$sysbin/cloudfield" ] && [ ! -L "$sysbin/cloudfield" ] || fail "$sysbin/cloudfield is not a file"
+
+reset "macOS: the swapped layout prints cloudfield"
+lay_out swapped v0.0.0-test
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+[ -f "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "$bindir/cloudfield is not a file"
+
 # On macOS a release before cfd, started as cfd, saves .../cfd for
 # programs to run, so the installer neither makes cfd nor runs the binary
 # nor names cfd there; a release that knows cfd makes it when it starts.
