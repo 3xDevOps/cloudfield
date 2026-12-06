@@ -458,9 +458,11 @@ the session's newest pack:
 
 You see only the lines you may read; a count stands for the rest, items
 removed since or outside the workspaces you reach. Workspace admins read
-the pack's text; the session's owner reads it only if the session was
-never handed off, since the pack may quote what only its first owner
-could read. Either way, only when they may read every line. A pack a
+the pack's text, and so does the member it was made for, also after a
+handoff; a new owner does not, since the pack may quote what only the
+member it was made for could read. A pack recorded before packs named
+their member is read by the session's owner only if the session was
+never handed off. Either way, only when they may read every line. A pack a
 purge deleted shows its lines without text. A session with no pack says
 "No context pack is recorded for this session.", or that it is still
 starting; sessions launched before the switch was on, or on agents with

@@ -548,9 +548,10 @@ The rest goes with the session or its workspace. A member who may view
 the session reads what its newest pack named, each item and session only
 if they may read it, in its
 [Context section](knowledge.md#the-context-section). Workspace admins
-read the pack's text, and the session's owner reads it only if the
-session was never handed off; either only when they may read everything
-it named.
+read the pack's text, and so does the member it was resolved for, also
+after the session changed hands; a pack recorded without its member goes
+to the session's owner only if the session was never handed off. Either
+reads it only when they may read everything it named.
 
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them

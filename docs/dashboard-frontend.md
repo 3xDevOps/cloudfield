@@ -6355,8 +6355,9 @@ and applies again once there is room. Sections (`details.tsx`):
   in the failed tone with the real error, wrapping rather than cut off; the **Show the pack text** secondary
   button, which reads the text from the server into a code block with
   **Copy** and a bottom fade while more is below, or why the
-  text is not there (deleted by a purge, the session changed hands, not
-  the reader's, or it names a line the reader cannot read); a muted line
+  text is not there (deleted by a purge, the session changed hands and
+  the pack was made for another member, not the reader's, or it names a
+  line the reader cannot read); a muted line
   naming the over-budget ids the pack named; the lines under
   **Authority**, **Reference** and **Not given in full**, each heading
   with a `CountBadge` and a one-line hint, each line a kind badge and

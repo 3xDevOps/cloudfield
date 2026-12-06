@@ -173,10 +173,11 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 		FromMemberID: cara.ID, ToMemberID: bob.ID}); err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]*protocol.Client{"new owner": bobC, "old owner": caraC} {
-		if got := read(c, run, true).Delivery; got == nil || got.Text != "" || got.TextWithheld != protocol.KnowledgeTextHandedOff || len(got.Lines) != 4 {
-			t.Errorf("%s's delivery after the handoff = %+v; want its lines and the text withheld as handed off", name, got)
-		}
+	if got := read(bobC, run, true).Delivery; got == nil || got.Text != "" || got.TextWithheld != protocol.KnowledgeTextHandedOff || len(got.Lines) != 4 {
+		t.Errorf("new owner's delivery after the handoff = %+v; want its lines and the text withheld as handed off", got)
+	}
+	if got := read(caraC, run, true).Delivery; got == nil || got.Text != body || got.TextWithheld != "" {
+		t.Errorf("delivery after the handoff read by the member it was resolved for = %+v; want the pack's text", got)
 	}
 	if got := read(adminC, run, true).Delivery; got == nil || got.Text != body || got.TextWithheld != "" {
 		t.Errorf("admin's delivery after the handoff = %+v; want the pack's text", got)
