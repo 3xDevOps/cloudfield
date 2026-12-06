@@ -110,9 +110,12 @@ type server struct {
 	genMu sync.RWMutex
 
 	// stages holds each pinned share's stage, by share index; stageMu is
-	// taken after mu.
+	// taken after mu and after a stage's own mu.
 	stageMu sync.Mutex
 	stages  map[uint32]*stage
+	// publishing runs in each publication between its look at the stage
+	// and its copy; tests set it.
+	publishing func()
 }
 
 // share holds its source open from the start, as a bind mount would. A
@@ -346,7 +349,7 @@ func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryRepl
 	defer e.close()
 	if e.isRoot() {
 		if st := s.stageOf(e.share, true); st != nil {
-			defer st.release(false)
+			defer st.release(false, false)
 			return s.entryReply(statFD(st.fd))
 		}
 	}
@@ -397,20 +400,24 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
 	// The kernel sends a chmod or utimes through a descriptor by path.
-	if e.isRoot() {
-		st := s.stageOf(e.share, false)
-		// A size set by path with no stage is a whole rewrite of its own.
-		if st == nil && req.Size != nil && e.share.Pinned {
-			st = s.stageFor(e.share, false, false)
-		}
-		if st != nil {
-			defer st.release(false)
-			attr, errno := setattrFD(st.fd, &s.space, req)
-			st.dirty.Store(true)
-			if errno == 0 && !st.written() {
-				errno = st.publish(false)
+	if e.isRoot() && e.share.Pinned {
+		if st := s.stageOf(e.share, false); st != nil {
+			attr, staged, held := st.setattr(&s.space, req)
+			st.release(false, false)
+			if held {
+				return s.entryReply(attr, staged), nil
 			}
-			return s.entryReply(attr, errno), nil
+			// The writer's close may have published a new file since e.
+			if e, errno = s.resolve(req.GetPath()); errno != 0 {
+				return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+			}
+			defer e.close()
+		}
+		// A size set by path with no writer is a whole rewrite of its own.
+		if req.Size != nil {
+			if st := s.newStage(e.share, false); st != nil {
+				return s.entryReply(st.rewrite(&s.space, req)), nil
+			}
 		}
 	}
 	return s.entryReply(e.statAfter(e.setattr(&s.space, req))), nil

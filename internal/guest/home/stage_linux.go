@@ -11,10 +11,12 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// maxStaged bounds the pinned file a write is staged for; a larger one is
-// written in place.
+// maxStaged bounds a stage: a pinned file larger is written in place, and
+// no change takes a stage past it.
 const maxStaged = 1 << 20
 
 // stagedMark is the extended attribute a publication sets on its file
@@ -31,10 +33,13 @@ type stage struct {
 	sh *share
 	fd int
 	// users counts the handles bound to the stage, and writers those that
-	// write, under s.stageMu.
+	// write, under s.stageMu; writers drops under mu too.
 	users, writers int
-	// mu orders publications; dirty is whether the stage changed since the
-	// last.
+	// mu is held by every change to the stage and every publication, so a
+	// publication copies the state it looked at, and a change by path sees
+	// a closing writer either before its publication or gone. It is taken
+	// before s.stageMu. dirty is whether the stage changed since the last
+	// publication.
 	mu    sync.Mutex
 	dirty atomic.Bool
 }
@@ -47,22 +52,28 @@ func pinnedDir(sh *share, flags int) (int, error) {
 	})
 }
 
-// stageFor returns, with a reference, the stage a write handle of sh binds
-// to: the VM's current one, or a new one holding the file's content, none
-// with trunc. It returns nil, for a write in place, when sh's file is not a
-// regular file of at most maxStaged bytes, when the data filesystem is below
-// its reserve, and when the filesystem has no unnamed files. A size set by
-// path binds to it as no writer.
-func (s *server) stageFor(sh *share, trunc, writer bool) *stage {
+// stageFor returns, with a writer's reference, the stage a write handle of
+// sh binds to: the VM's current one, or a new one.
+func (s *server) stageFor(sh *share, trunc bool) *stage {
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
-	if st := s.stages[sh.index]; st != nil {
-		st.users++
-		if writer {
-			st.writers++
+	st := s.stages[sh.index]
+	if st == nil {
+		if st = s.newStage(sh, trunc); st == nil {
+			return nil
 		}
-		return st
+		s.stages[sh.index] = st
 	}
+	st.users++
+	st.writers++
+	return st
+}
+
+// newStage makes a stage of sh's file holding its content, none with trunc.
+// It returns nil, for a change in place, when sh's file is not a regular
+// file of at most maxStaged bytes, when the data filesystem is below its
+// reserve, and when the filesystem has no unnamed files.
+func (s *server) newStage(sh *share, trunc bool) *stage {
 	if s.space.low() != 0 {
 		return nil
 	}
@@ -94,12 +105,7 @@ func (s *server) stageFor(sh *share, trunc, writer bool) *stage {
 		_ = unix.Close(fd)
 		return nil
 	}
-	st := &stage{s: s, sh: sh, fd: fd, users: 1}
-	if writer {
-		st.writers = 1
-	}
-	s.stages[sh.index] = st
-	return st
+	return &stage{s: s, sh: sh, fd: fd}
 }
 
 // stageOf returns, with a reference, sh's stage, if any; with dirty only
@@ -115,19 +121,84 @@ func (s *server) stageOf(sh *share, dirty bool) *stage {
 	return st
 }
 
-// written reports whether a write handle holds the stage.
-func (st *stage) written() bool {
-	st.s.stageMu.Lock()
-	defer st.s.stageMu.Unlock()
-	return st.writers > 0
+// change runs fn, a change to the stage, and marks the stage changed once
+// the change is in.
+func (st *stage) change(fn func() syscall.Errno) syscall.Errno {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	errno := fn()
+	st.dirty.Store(true)
+	return errno
 }
 
-// release drops a reference, a writer's with writer. Once no writer holds
-// the stage, the VM's next handle binds to the file again; the last
-// reference discards what is unpublished.
-func (st *stage) release(writer bool) {
+// fits is EFBIG when a write of n bytes at off through fd, at its end when
+// fd appends, would take the stage past maxStaged.
+func fits(fd int, off, n int64) syscall.Errno {
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return errnoOf(err)
+	}
+	if flags&unix.O_APPEND != 0 {
+		st, errno := statFD(fd)
+		if errno != 0 {
+			return errno
+		}
+		off = int64(st.Size)
+	}
+	if off > maxStaged-n {
+		return unix.EFBIG
+	}
+	return 0
+}
+
+// setattrStaged is setattrFD on a stage, refusing a size past maxStaged.
+func setattrStaged(fd int, sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno) {
+	if req.Size != nil && req.GetSize() > maxStaged {
+		return unix.Statx_t{}, unix.EFBIG
+	}
+	return setattrFD(fd, sp, req)
+}
+
+// setattr applies req, sent by path, to the stage while a writer holds it,
+// and reports whether one did.
+func (st *stage) setattr(sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	st.s.stageMu.Lock()
-	defer st.s.stageMu.Unlock()
+	held := st.writers > 0
+	st.s.stageMu.Unlock()
+	if !held {
+		return unix.Statx_t{}, 0, false
+	}
+	attr, errno := setattrStaged(st.fd, sp, req)
+	st.dirty.Store(true)
+	return attr, errno, true
+}
+
+// rewrite applies req to a new stage no handle holds, publishes it and
+// discards it.
+func (st *stage) rewrite(sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno) {
+	defer func() { _ = unix.Close(st.fd) }()
+	attr, errno := setattrStaged(st.fd, sp, req)
+	if errno == 0 {
+		st.dirty.Store(true)
+		errno = st.publish()
+	}
+	return attr, errno
+}
+
+// release drops a reference, a writer's with writer, after publishing the
+// stage when publish, as one step. Once no writer holds the stage, the VM's
+// next handle binds to the file again; the last reference discards what is
+// unpublished.
+func (st *stage) release(writer, publish bool) syscall.Errno {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var errno syscall.Errno
+	if publish {
+		errno = st.publishLocked(true)
+	}
+	st.s.stageMu.Lock()
 	if writer {
 		st.writers--
 	}
@@ -135,13 +206,13 @@ func (st *stage) release(writer bool) {
 	if (st.writers == 0 || st.users == 0) && st.s.stages[st.sh.index] == st {
 		delete(st.s.stages, st.sh.index)
 	}
-	if st.users > 0 {
-		return
+	last := st.users == 0
+	st.s.stageMu.Unlock()
+	if last {
+		_ = unix.Close(st.fd)
+		st.fd = -1
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	_ = unix.Close(st.fd)
-	st.fd = -1
+	return errno
 }
 
 func copyFile(dst, src int) syscall.Errno {
@@ -154,15 +225,19 @@ func copyFile(dst, src int) syscall.Errno {
 	}
 }
 
-// publish renames a copy of the stage, with its owner, mode and times, over
-// the pinned file when the stage changed since it last did. A name that is
-// no longer a regular file is not replaced. On a write handle's release,
-// an empty stage is not published: a writer killed between its truncate and
-// its write leaves the file as it was, and only an Fsync publishes an empty
-// file.
-func (st *stage) publish(release bool) syscall.Errno {
+func (st *stage) publish() syscall.Errno {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	return st.publishLocked(false)
+}
+
+// publishLocked renames a copy of the stage, with its owner, mode and
+// times, over the pinned file when the stage changed since it last did. A
+// name that is no longer a regular file is not replaced. On a write
+// handle's release, an empty stage is not published: a writer killed
+// between its truncate and its write leaves the file as it was, and only an
+// Fsync publishes an empty file. st.mu is held.
+func (st *stage) publishLocked(release bool) syscall.Errno {
 	if st.fd < 0 || !st.dirty.Load() {
 		return 0
 	}
@@ -171,15 +246,21 @@ func (st *stage) publish(release bool) syscall.Errno {
 			return errno
 		}
 	}
-	st.dirty.Store(false)
-	errno := st.link()
-	if errno != 0 {
-		st.dirty.Store(true)
+	if st.s.publishing != nil {
+		st.s.publishing()
 	}
-	return errno
+	if errno := st.link(); errno != 0 {
+		return errno
+	}
+	st.dirty.Store(false)
+	return 0
 }
 
 func (st *stage) link() syscall.Errno {
+	// The copy takes new space until the rename frees the old version.
+	if errno := st.s.space.low(); errno != 0 {
+		return errno
+	}
 	staged, errno := statFD(st.fd)
 	if errno != 0 {
 		return errno

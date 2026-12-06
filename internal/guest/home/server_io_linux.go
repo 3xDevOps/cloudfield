@@ -40,7 +40,7 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 	of := &openFile{share: e.share, writer: writes(flags)}
 	if e.isRoot() && e.share.Pinned && !e.share.ReadOnly {
 		if of.writer {
-			of.stage = s.stageFor(e.share, flags&unix.O_TRUNC != 0, true)
+			of.stage = s.stageFor(e.share, flags&unix.O_TRUNC != 0)
 		} else {
 			of.stage = s.stageOf(e.share, true)
 		}
@@ -94,11 +94,18 @@ type openFile struct {
 
 // Close is called once, by whoever took f out of the handles.
 func (f *openFile) Close() error {
-	err := f.File.Close()
-	if f.stage != nil {
-		f.stage.release(f.writer)
-	}
+	_, err := f.end(false)
 	return err
+}
+
+// end closes f; with publish, a write handle's stage is published in the
+// step that drops the writer, and the publication's errno is returned.
+func (f *openFile) end(publish bool) (syscall.Errno, error) {
+	err := f.File.Close()
+	if f.stage == nil {
+		return 0, err
+	}
+	return f.stage.release(f.writer, publish && f.writer), err
 }
 
 // setattr changes the open file itself, which may have been renamed over
@@ -110,12 +117,15 @@ func (f *openFile) setattr(sp *space, req *guestpb.HomeSetattrRequest) (unix.Sta
 	var st unix.Statx_t
 	errno := withFD(f.File, func(fd int) syscall.Errno {
 		var errno syscall.Errno
-		st, errno = setattrFD(fd, sp, req)
-		return errno
+		if f.stage == nil {
+			st, errno = setattrFD(fd, sp, req)
+			return errno
+		}
+		return f.stage.change(func() syscall.Errno {
+			st, errno = setattrStaged(fd, sp, req)
+			return errno
+		})
 	})
-	if f.stage != nil {
-		f.stage.dirty.Store(true)
-	}
 	return st, errno
 }
 
@@ -308,19 +318,25 @@ func (s *server) Write(_ context.Context, req *guestpb.HomeWriteRequest) (*guest
 	if errno != 0 {
 		return &guestpb.HomeWriteReply{Errno: int32(errno)}, nil
 	}
-	n := 0
-	errno = withFD(f.File, func(fd int) syscall.Errno {
-		if refused := s.space.write(fd, req.GetOffset(), int64(len(req.GetData()))); refused != 0 {
+	n, size := 0, int64(len(req.GetData()))
+	write := func(fd int) syscall.Errno {
+		if refused := s.space.write(fd, req.GetOffset(), size); refused != 0 {
 			return refused
 		}
 		var err error
 		n, err = unix.Pwrite(fd, req.GetData(), req.GetOffset())
-		// Marked once the bytes are in: a publication that clears the
-		// mark before then has a later one to come.
-		if f.stage != nil {
-			f.stage.dirty.Store(true)
-		}
 		return errnoOf(err)
+	}
+	errno = withFD(f.File, func(fd int) syscall.Errno {
+		if f.stage == nil {
+			return write(fd)
+		}
+		return f.stage.change(func() syscall.Errno {
+			if big := fits(fd, req.GetOffset(), size); big != 0 {
+				return big
+			}
+			return write(fd)
+		})
 	})
 	if errno != 0 {
 		return &guestpb.HomeWriteReply{Errno: int32(errno)}, nil
@@ -333,7 +349,7 @@ func (s *server) Fsync(_ context.Context, req *guestpb.HomeHandleRequest) (*gues
 	switch {
 	case errno != 0:
 	case f.stage != nil && f.writer:
-		errno = f.stage.publish(false)
+		errno = f.stage.publish()
 	default:
 		errno = withFD(f.File, func(fd int) syscall.Errno {
 			if req.GetDatasync() {
@@ -361,10 +377,9 @@ func (s *server) Release(_ context.Context, req *guestpb.HomeHandleRequest) (*gu
 	seq, gen := s.lockSeq, s.lockGen
 	s.mu.Unlock()
 	if f != nil {
-		if f.stage != nil && f.writer && f.stage.publish(true) != 0 {
+		if published, _ := f.end(true); published != 0 {
 			errno = unix.EIO
 		}
-		_ = f.Close()
 	}
 	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq, LockGen: gen}, nil
 }
