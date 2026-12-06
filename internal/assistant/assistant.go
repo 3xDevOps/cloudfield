@@ -194,6 +194,11 @@ type member struct {
 	sentAfter int64
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
+	// modelChoice is the stored model choice applyModel last read, and
+	// modelNoted keys the last model failure noted in this conversation;
+	// both under op.
+	modelChoice string
+	modelNoted  string
 
 	wmu      sync.Mutex
 	watchers map[chan struct{}]struct{}
@@ -205,8 +210,13 @@ type session struct {
 	identity   string
 	acp        *acphost.Session
 	exec       runtime.ManagedExec
-	cancel     context.CancelFunc
-	ended      chan struct{}
+	// defaultModel is the agent's default for the harness session, empty
+	// when unknown, and model the member's choice last applied to this
+	// adapter, modelUnchecked before the first; model is under m.op.
+	defaultModel string
+	model        string
+	cancel       context.CancelFunc
+	ended        chan struct{}
 
 	stopOnce sync.Once
 	stopErr  error
@@ -525,6 +535,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	live.cancel = cancel
+	s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
 	// The next turn's end starts its adapter in this container.
 	s.spawn(func() {
@@ -561,9 +572,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	if err := s.stopStale(ctx, m, row); err != nil {
 		return nil, err
 	}
-	resume := ""
+	resume, defaultModel := "", ""
 	if row.Agent == agent {
-		resume = row.HarnessSessionID
+		resume, defaultModel = row.HarnessSessionID, row.DefaultModel
 	}
 	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, runtime.ExecSpec{
 		Argv: argv, CreationKey: "assistant-" + rand.Text(),
@@ -581,7 +592,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: encode the adapter's identity: %w", err), stopExec(exec))
 	}
-	record := &store.AssistantSession{MemberID: m.id, Agent: agent, HarnessSessionID: resume, ExecIdentity: string(identity)}
+	record := &store.AssistantSession{MemberID: m.id, Agent: agent, HarnessSessionID: resume, ExecIdentity: string(identity), DefaultModel: defaultModel}
 	if err = s.cfg.Store.PutAssistantSession(ctx, record); err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: record the adapter: %w", err), stopExec(exec))
 	}
@@ -616,12 +627,19 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 			return nil, errors.Join(fmt.Errorf("assistant: set the %q mode: %w", mode, err), stopExec(exec))
 		}
 	}
-	record.HarnessSessionID = acpSess.SessionID()
+	// A loaded session may report the model the assistant last set as its
+	// current one, so the default is what a new session reported. A
+	// conversation from before the server kept defaults has none; the
+	// assistant set no model in it, so its first load reports the default.
+	if record.HarnessSessionID != acpSess.SessionID() || record.DefaultModel == "" {
+		record.HarnessSessionID, record.DefaultModel = acpSess.SessionID(), acpSess.Model()
+	}
 	if err = s.cfg.Store.PutAssistantSession(ctx, record); err != nil {
 		_ = acpSess.Close()
 		return nil, errors.Join(fmt.Errorf("assistant: record the session: %w", err), stopExec(exec))
 	}
-	return &session{agent: agent, generation: row.Generation, identity: record.ExecIdentity, acp: acpSess, exec: exec, ended: make(chan struct{})}, nil
+	return &session{agent: agent, generation: row.Generation, identity: record.ExecIdentity, acp: acpSess, exec: exec, ended: make(chan struct{}),
+		defaultModel: record.DefaultModel, model: modelUnchecked}, nil
 }
 
 // stopStale stops the adapter row records, which an earlier session or server
@@ -794,6 +812,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	m.notesSettled = nil
 	m.signalLocked()
 	m.mu.Unlock()
+	m.modelNoted = ""
 	return nil
 }
 
@@ -891,6 +910,7 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if err != nil {
 		return false, err
 	}
+	s.applyModel(ctx, m, live)
 	m.mu.Lock()
 	wait := m.notesSettled
 	m.mu.Unlock()

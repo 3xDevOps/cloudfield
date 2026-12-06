@@ -22,6 +22,9 @@ type AssistantSession struct {
 	// ExecIdentity is the JSON identity of the adapter exec that may still
 	// run; empty once it is known to be stopped.
 	ExecIdentity string
+	// DefaultModel is the model the agent reported when it created the
+	// harness session, before the assistant set any; empty when unknown.
+	DefaultModel string
 	// Generation counts the member's conversations; a reset starts the next.
 	Generation int64
 	// Temporary keeps the conversation from reading or saving preferences
@@ -55,6 +58,10 @@ type AssistantSettings struct {
 	// ApprovalChosen means the member chose whether the assistant asks
 	// before acting.
 	ApprovalChosen bool
+	// Model is the model the assistant uses when its agent is ModelAgent;
+	// empty leaves the agent's default.
+	Model      string
+	ModelAgent string
 }
 
 // AssistantStore persists each member's assistant session. Removing a member
@@ -94,9 +101,10 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 	var session AssistantSession
 	var updatedAt int64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT member_id, agent, harness_session_id, exec_identity, generation, temporary, updated_at
+		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, updated_at
 		 FROM assistant_sessions WHERE member_id = ?`, member).
-		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.Generation, &session.Temporary, &updatedAt)
+		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.DefaultModel, &session.Generation, &session.Temporary,
+			&updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -109,14 +117,15 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 
 func (d *DB) PutAssistantSession(ctx context.Context, session *AssistantSession) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, exec_identity, updated_at)
-		 VALUES (?, ?, ?, ?, unixepoch())
+		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, exec_identity, default_model, updated_at)
+		 VALUES (?, ?, ?, ?, ?, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET
 		   agent = excluded.agent,
 		   harness_session_id = excluded.harness_session_id,
 		   exec_identity = excluded.exec_identity,
+		   default_model = excluded.default_model,
 		   updated_at = excluded.updated_at`,
-		session.MemberID, session.Agent, session.HarnessSessionID, session.ExecIdentity)
+		session.MemberID, session.Agent, session.HarnessSessionID, session.ExecIdentity, session.DefaultModel)
 	if err != nil {
 		return fmt.Errorf("store: put assistant session: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -144,7 +153,7 @@ func (d *DB) ResetAssistantSession(ctx context.Context, member domain.MemberID) 
 		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, generation, updated_at)
 		 VALUES (?, '', '', 1, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET
-		   agent = '', harness_session_id = '', generation = generation + 1, temporary = 0, updated_at = excluded.updated_at
+		   agent = '', harness_session_id = '', default_model = '', generation = generation + 1, temporary = 0, updated_at = excluded.updated_at
 		 RETURNING generation`, member).Scan(&generation)
 	if err != nil {
 		return 0, fmt.Errorf("store: reset assistant session: %w", mapConstraint(err, ErrNotFound))
@@ -212,10 +221,10 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 	var until int64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled, rule_streak_key, rule_streak,
-		   approval_chosen
+		   approval_chosen, model, model_agent
 		 FROM assistant_settings WHERE member_id = ?`, member).
 		Scan(&settings.AutoApprove, &settings.Approvals, &settings.Snoozes, &until, &settings.NoSuggest, &settings.ShareView, &settings.PreferencesEnabled,
-			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen)
+			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantSettings{ShareView: true, PreferencesEnabled: true}, nil
 	}
@@ -235,16 +244,17 @@ func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, s
 	}
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO assistant_settings (member_id, auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled,
-		   rule_streak_key, rule_streak, approval_chosen, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
+		   rule_streak_key, rule_streak, approval_chosen, model, model_agent, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET auto_approve = excluded.auto_approve,
 		   manual_approvals = excluded.manual_approvals, suggest_snoozes = excluded.suggest_snoozes,
 		   suggest_after = excluded.suggest_after, suggest_off = excluded.suggest_off,
 		   share_view = excluded.share_view, preferences_enabled = excluded.preferences_enabled,
 		   rule_streak_key = excluded.rule_streak_key, rule_streak = excluded.rule_streak,
-		   approval_chosen = excluded.approval_chosen, updated_at = excluded.updated_at`,
+		   approval_chosen = excluded.approval_chosen, model = excluded.model, model_agent = excluded.model_agent,
+		   updated_at = excluded.updated_at`,
 		member, settings.AutoApprove, settings.Approvals, settings.Snoozes, until, settings.NoSuggest, settings.ShareView, settings.PreferencesEnabled,
-		settings.RuleStreakKey, settings.RuleStreak, settings.ApprovalChosen)
+		settings.RuleStreakKey, settings.RuleStreak, settings.ApprovalChosen, settings.Model, settings.ModelAgent)
 	if err != nil {
 		return fmt.Errorf("store: put assistant settings: %w", mapConstraint(err, ErrNotFound))
 	}

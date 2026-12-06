@@ -643,6 +643,28 @@ once; a need the session stood in when the assistant acted on it is not
 announced. The watch ends when the session reaches its final state, expires after
 14 days, or goes with the session when it is deleted.
 
+## Model
+
+**Settings → Assistant → Model** picks the model the assistant uses, from the
+list the launch dialog shows for its agent (`agent.models`); **Agent default**
+leaves the agent's own. The choice is stored per member for that agent and
+applies from the next turn, with no restart. **Agent default** sets the model
+the agent reported when it started the conversation (for one started before
+this setting, when the server first loaded it), which the server keeps with it,
+so a resumed conversation that still reports an earlier choice goes back too;
+choosing it never needs the list. The server keeps the model id the agent
+reports, which can be an alias such as Claude Code's `default`; when the
+meaning of an alias changes, a conversation on that alias follows it. Otherwise
+a conversation keeps the agent default it started with, and after the agent's
+own default changes, a new conversation picks up the new one, so the setting
+shows **Agent default** without naming a model. A new model the agent does not
+list is refused with the list it offers. A model chosen earlier that the list
+no longer has stays chosen, marked `Not in <agent>'s list now`, and is still
+asked for. If the agent refuses the model when a turn starts, the assistant
+still answers, on the model it runs, and a **Model not set** notice in the
+conversation gives the agent's error, once per conversation and choice; an
+agent that does not answer the change within 30 seconds counts as refusing it.
+
 ## Conversations
 
 Send with Enter (Shift+Enter inserts a newline). **Stop** cancels the turn in

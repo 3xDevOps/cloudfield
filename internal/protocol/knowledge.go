@@ -259,12 +259,16 @@ type KnowledgeDeliveryResult struct {
 }
 
 // Why a pack's text is not given to the caller: the session changed hands
-// and the caller is no workspace admin, the caller is neither its owner nor
-// a workspace admin, or the pack names a line the caller cannot read.
+// and the caller is neither the member the pack was made for nor a
+// workspace admin; the session changed hands, the pack, recorded before
+// v147, names no member, and the caller is no workspace admin; the caller
+// is neither its owner nor a workspace admin; or the pack names a line the
+// caller cannot read.
 const (
-	KnowledgeTextHandedOff  = "handed_off"
-	KnowledgeTextNotOwner   = "not_owner"
-	KnowledgeTextUnreadable = "unreadable"
+	KnowledgeTextMadeForAnother = "made_for_another"
+	KnowledgeTextHandedOff      = "handed_off"
+	KnowledgeTextNotOwner       = "not_owner"
+	KnowledgeTextUnreadable     = "unreadable"
 )
 
 // Whether a pack reached the agent: its route carried it; its write

@@ -136,22 +136,34 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 		}
 		brief(t, e.testEnv, e.rt, run.ID)
 	})
-	t.Run("switch to Standard", func(t *testing.T) {
-		h := &hookedMemory{}
-		e := newSwitchEnv(t, withHookedMemory(t, h))
-		seedKnowledge(t, e.testEnv, h.Service, true)
-		run := e.launch(t, "", domain.LaunchACP)
-		waitFor(t, "the pack waiting", func() bool {
-			return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
-				firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+	// With the switch on, the terminal's own pack replaces the one
+	// waiting; with it off, the store settles it with the mode.
+	for _, on := range []bool{true, false} {
+		t.Run(map[bool]string{true: "switch to Standard", false: "switch to Standard with the switch off"}[on], func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newSwitchEnv(t, withHookedMemory(t, h))
+			seedKnowledge(t, e.testEnv, h.Service, true)
+			run := e.launch(t, "", domain.LaunchACP)
+			waitFor(t, "the pack waiting", func() bool {
+				return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+					firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+			})
+			launch := latestDelivery(t, e.testEnv, run.ID).ID
+			if !on {
+				switchOff(t, e.testEnv)
+			}
+			if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+				t.Fatal(err)
+			}
+			want := "the session switched to Standard before its first message"
+			if on {
+				want = "a newer pack replaced it before the first message"
+			}
+			if got := deliveries(t, e.testEnv, run.ID)[0]; got.ID != launch || got.FirstMessage != store.KnowledgeFirstMessageNotGiven || got.FirstMessageReason != want {
+				t.Fatalf("after a switch to Standard the launch's pack is %+v; want it not given: %s", got, want)
+			}
 		})
-		if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
-			t.Fatal(err)
-		}
-		if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageNotGiven, "the session switched to Standard before its first message") {
-			t.Fatalf("after a switch to Standard the pack is %+v; want it not given, switched", latestDelivery(t, e.testEnv, run.ID))
-		}
-	})
+	}
 	t.Run("launch failed", func(t *testing.T) {
 		h := &hookedMemory{}
 		e := newSwitchEnv(t, withHookedMemory(t, h))

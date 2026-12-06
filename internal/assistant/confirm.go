@@ -37,7 +37,7 @@ func autoApprovable(c protocol.AssistantConfirmation) bool {
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
 	suggest := !st.AutoApprove && !st.NoSuggest && st.Approvals >= suggestAfter && st.RuleStreak < suggestAfter && !time.Now().Before(st.SnoozedUntil)
 	return protocol.AssistantSettings{AutoApprove: st.AutoApprove, SuggestAutoApprove: suggest, SuggestionOff: st.NoSuggest, ShareView: st.ShareView,
-		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen}
+		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent}
 }
 
 // approver passes a confirmed call at once when the member's grant covers
@@ -277,6 +277,11 @@ func (s *Service) Settings(ctx context.Context, id domain.MemberID) (protocol.As
 // suggestion; turning it off after it was on stops the suggestion for good,
 // since the member has tried it.
 func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
+	if p.Model != nil {
+		if err := s.checkModel(ctx, id, p.ModelAgent, *p.Model); err != nil {
+			return protocol.AssistantSettings{}, err
+		}
+	}
 	m := s.member(id)
 	defer m.notify()
 	m.settings.Lock()
@@ -305,6 +310,12 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 	}
 	if p.PreferencesEnabled != nil {
 		st.PreferencesEnabled = *p.PreferencesEnabled
+	}
+	if p.Model != nil {
+		st.Model, st.ModelAgent = *p.Model, p.ModelAgent
+		if st.Model == "" {
+			st.ModelAgent = ""
+		}
 	}
 	if err = s.setTemporary(ctx, id, p.Temporary); err != nil {
 		return protocol.AssistantSettings{}, err

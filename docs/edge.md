@@ -2330,6 +2330,18 @@ requests waiting for a connection or for their server to return) are also
 exported, and the series of each regional relay
 ([Checking the relays](#checking-the-relays)).
 
+The edge writes to `edge.db` through one connection and a write waits at most
+5 seconds for it. When that wait runs out for an enrollment's write, the edge
+closes the server's control connection with status 1008 and `the edge is busy
+and could not record this in time; try again shortly` (a `503` refusal), counts it in
+`aether_edge_refusals_total{reason="edge busy"}`, and logs `relay:
+enrollments refused in the last second` with the `refused` count, at most once
+a second and once more when the edge shuts down. The server treats it like
+any failed connection: it logs the reason, waits 1 second plus a random part
+of a window that doubles from 1 second up to 59 seconds, or up to 14 seconds
+while it holds connections at a regional relay, and enrolls again. Every other write that
+waits out the 5 seconds still fails as before.
+
 `aether-edge retiring` reads `edge.db` through a read-only connection, so it
 never migrates or writes, and prints who the edge last saw on each origin pair,
 or on the pair of `--origin <relay origin>`. On a database below schema 2 it

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -136,5 +137,58 @@ func TestKnowledgeFormsMigrationKeepsEarlierPacks(t *testing.T) {
 	}
 	if got = mustDelivery(t, db, 1); !got.Purged {
 		t.Fatal("deleting a session the earlier pack names kept the pack: the purge triggers do not see the rebuilt lines")
+	}
+}
+
+// An open whose route failed while its agent went on owes a notice, unless
+// the agent already holds that pack. A notice the open retired with the
+// same pack is owed again under its own key, and a delivery a newer one
+// replaced is refused.
+func TestKnowledgeReopenNotice(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning).ID
+	open := func(attempt, hash string, unreached bool) *KnowledgeDelivery {
+		t.Helper()
+		d, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: run, Event: KnowledgeOpen, Channel: "system prompt", Attempt: attempt,
+			Unreached: unreached, Hash: hash, Body: "pack " + hash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	h1 := recordPack(t, db, run, KnowledgeLaunch, "h1", "pack h1")
+	same := open("open-1", "h1", false)
+	if err := db.ReopenKnowledgeNotice(ctx, run, same.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDelivery(t, db, same.ID); got.Notice != KnowledgeNoticeNone {
+		t.Errorf("a failed open with the pack the agent holds owes %s; want nothing", got.Notice)
+	}
+	changed := open("open-2", "h2", false)
+	if err := db.ReopenKnowledgeNotice(ctx, run, changed.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := mustDelivery(t, db, changed.ID)
+	if got.Notice != KnowledgeNoticeOwed || got.NoticeKey == "" {
+		t.Fatalf("a failed open with a new pack is %s (%q); want a notice owed", got.Notice, got.NoticeKey)
+	}
+	if err := db.ReopenKnowledgeNotice(ctx, run, h1.ID); !errors.Is(err, ErrKnowledgeAttemptSuperseded) {
+		t.Errorf("owing a notice for a replaced delivery = %v; want it superseded", err)
+	}
+
+	owed := open("open-3", "h3", true)
+	retiring := open("open-4", "h3", false)
+	if got = mustDelivery(t, db, owed.ID); got.Notice != KnowledgeNoticeRetired {
+		t.Fatalf("the unreached open's notice after a reached open = %s; want retired", got.Notice)
+	}
+	if err := db.ReopenKnowledgeNotice(ctx, run, retiring.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got = mustDelivery(t, db, retiring.ID); got.Notice != KnowledgeNoticeOwed || got.NoticeKey != owed.NoticeKey {
+		t.Errorf("a failed open that retired a notice with the same pack is %s (%q); want owed again under %q", got.Notice, got.NoticeKey, owed.NoticeKey)
 	}
 }

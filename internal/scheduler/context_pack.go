@@ -351,7 +351,7 @@ func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRou
 // error that kept the conversation from opening.
 func (s *Scheduler) startedPack(ctx context.Context, run *domain.Run, pack *contextPack, startErr error) {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.cfg.Store.RecordKnowledgeWrite(ctx, pack.delivery.ID, startErr); err != nil {
+	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, startErr); err != nil {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not recorded: "+err.Error())
 		return
 	}
@@ -444,14 +444,10 @@ func (s *Scheduler) settleFirstMessage(ctx context.Context, run domain.RunID, gi
 }
 
 // restoreInstructionsFile gives the open of a Standard agent whose process
-// survives what the switch off gives it: where its launch gave the pack in
-// its instructions file, the file gets what provision writes without the
-// pack. It records no delivery.
+// survives what the switch off gives it: where an earlier launch or open
+// gave the pack in its instructions file, the file gets what provision
+// writes without the pack. It records no delivery.
 func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervised) error {
-	c := s.coordinationSeam()
-	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
-		return nil
-	}
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
 	if err != nil {
 		return fmt.Errorf("read the session's context pack: %w", err)
@@ -467,14 +463,21 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	if err != nil {
 		return err
 	}
+	return s.writeInstructionsFile(ctx, entry, run, profile, false, nil)
+}
+
+// writeInstructionsFile writes the instructions file of entry's Standard
+// agent of profile with what provision writes for run, with pack where
+// packed.
+func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, packed bool, pack *contextPack) error {
 	s.mu.Lock()
 	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
 	s.mu.Unlock()
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), false, nil)
+	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), packed, pack)
 	if err != nil {
 		return err
 	}
-	if err = c.svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
+	if err = s.coordinationSeam().svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
 		return fmt.Errorf("write the session's instructions: %w", err)
 	}
 	return nil

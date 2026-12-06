@@ -154,6 +154,9 @@ const (
 	RefusalClaimDSA Refusal = "this server's host key is DSA, which never signs control messages to the edge (sign_frames), which a claim through the edge needs; " +
 		"the server needs a host key of another type"
 	RefusalNoFirstMessage Refusal = "the server sent no control message within 10 seconds of connecting to the edge; claim again"
+	// RefusalBusy refuses an enrollment whose write to the edge's database
+	// could not start within the store's writer wait.
+	RefusalBusy           Refusal = "the edge is busy and could not record this in time; try again shortly"
 	RefusalNotAttached    Refusal = "server did not attach"
 	RefusalTooMany        Refusal = "too many attempts"
 	RefusalConnLimit      Refusal = "connection limit reached"
@@ -184,7 +187,7 @@ func (r Refusal) Status() int {
 		return http.StatusConflict
 	case RefusalTooMany, RefusalConnLimit:
 		return http.StatusTooManyRequests
-	case RefusalNotConnected, RefusalLeaving, RefusalNoFirstMessage:
+	case RefusalNotConnected, RefusalLeaving, RefusalNoFirstMessage, RefusalBusy:
 		return http.StatusServiceUnavailable
 	case RefusalNotAttached:
 		return http.StatusGatewayTimeout

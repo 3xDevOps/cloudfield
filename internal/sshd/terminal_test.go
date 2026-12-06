@@ -623,3 +623,118 @@ func TestTerminalSentinelsMapToWireCodes(t *testing.T) {
 		t.Fatalf("invalid tab code = %d, want %d", e.Code, protocol.CodeInvalidParams)
 	}
 }
+
+type firstMemberReadStore struct {
+	store.Store
+	member domain.MemberID
+	reads  atomic.Int64
+	// beforeFirst runs before the first read of member.
+	beforeFirst func()
+}
+
+func (s *firstMemberReadStore) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
+	if id == s.member && s.reads.Add(1) == 1 {
+		s.beforeFirst()
+	}
+	return s.Store.GetMember(ctx, id)
+}
+
+func TestTerminalIsRefusedForARemovedMember(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	_, target := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+	params, err := json.Marshal(protocol.MemberRemoveParams{MemberID: string(target.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.memberRemove(ctx, e.member.ID, params); perr != nil {
+		t.Fatalf("member.remove: %+v", perr)
+	}
+
+	term, ack, err := e.srv.Local(target.ID).Terminal(ctx, protocol.TerminalRequest{Tab: "main", Cols: 80, Rows: 24})
+	if term != nil {
+		_ = term.Close()
+	}
+	if err == nil || ack.OK || ack.Code != protocol.CodeDenied || !strings.Contains(ack.Error, errMemberRemoved.Error()) {
+		t.Fatalf("terminal for a removed member = ack %+v err %v, want code %d %q", ack, err, protocol.CodeDenied, errMemberRemoved)
+	}
+	if ensured := "terminal:" + string(target.ID); slices.Contains(e.runs.Calls(), ensured) {
+		t.Fatalf("RunController calls = %v, want no %q", e.runs.Calls(), ensured)
+	}
+}
+
+func TestTerminalAdmissionChecksTheMemberUnderTheAuthorizationLock(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	probe := &firstMemberReadStore{Store: e.srv.cfg.Store}
+	e.srv.cfg.Store = probe
+	_, target := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+	var lockFree atomic.Bool
+	probe.member = target.ID
+	probe.beforeFirst = func() {
+		if e.srv.authorizationMu.TryLock() {
+			e.srv.authorizationMu.Unlock()
+			lockFree.Store(true)
+		}
+	}
+
+	term, ack, err := e.srv.Local(target.ID).Terminal(context.Background(), protocol.TerminalRequest{Tab: "main", Cols: 80, Rows: 24})
+	if err != nil || !ack.OK {
+		t.Fatalf("terminal admission = ack %+v err %v, want success", ack, err)
+	}
+	_ = term.Close()
+	if lockFree.Load() {
+		t.Fatal("terminal admission read the member without holding authorizationMu")
+	}
+	if probe.reads.Load() == 0 {
+		t.Fatal("terminal admission never read the member")
+	}
+}
+
+func TestMemberRemovalHoldsTheAuthorizationLock(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	_, target := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+	parked := make(chan struct{})
+	release := make(chan struct{})
+	e.runs.whileTerminalStopped = func() {
+		close(parked)
+		<-release
+	}
+	released := false
+	releaseRemoval := func() {
+		if !released {
+			released = true
+			close(release)
+		}
+	}
+	defer releaseRemoval()
+
+	params, err := json.Marshal(protocol.MemberRemoveParams{MemberID: string(target.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan *protocol.Error, 1)
+	go func() {
+		_, perr := e.srv.memberRemove(ctx, e.member.ID, params)
+		removed <- perr
+	}()
+	select {
+	case <-parked:
+	case perr := <-removed:
+		t.Fatalf("member.remove returned before the terminal stopped: %+v", perr)
+	}
+
+	if e.srv.authorizationMu.TryLock() {
+		e.srv.authorizationMu.Unlock()
+		t.Fatal("authorizationMu was free while member.remove was deleting the member")
+	}
+	releaseRemoval()
+	if perr := <-removed; perr != nil {
+		t.Fatalf("member.remove: %+v", perr)
+	}
+}

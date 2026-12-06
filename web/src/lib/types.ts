@@ -238,7 +238,7 @@ export interface KnowledgeDelivery {
   state_reason?: string
   created_at: string
   text?: string
-  /** Why the text is not given to the caller: handed_off, not_owner or unreadable. */
+  /** Why the text is not given to the caller: made_for_another, handed_off, not_owner or unreadable. */
   text_withheld?: string
   purged?: boolean
   /** Authority items over budget among `lines`, and how many of those the pack did not name even by id. */

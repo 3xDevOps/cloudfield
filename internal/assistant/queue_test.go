@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,12 +91,16 @@ func (w *queueWorld) start() {
 	}
 }
 
-// agentLister lists Claude Code as the member's agent.
+// agentLister lists Claude Code as the member's agent, and two of its
+// models.
 type agentLister struct{}
 
 func (agentLister) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if method == protocol.MethodAgentList {
 		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code"}]}`), nil
+	}
+	if method == protocol.MethodAgentModels {
+		return json.RawMessage(`{"models":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}],"source":"agent"}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -109,6 +114,12 @@ type mockHost struct {
 	hold func()
 	// prepared counts the containers asked for the next start.
 	prepared int
+	// lastModel is the model last set on any adapter, which a loaded
+	// session reports.
+	lastModel atomic.Pointer[string]
+	// holdSetOption, when set, keeps the options of adapters started after
+	// unanswered until it is closed.
+	holdSetOption chan struct{}
 }
 
 func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
@@ -132,7 +143,7 @@ func (*mockHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { re
 
 func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
 	h.mu.Lock()
-	hold := h.hold
+	hold, holdSetOption := h.hold, h.holdSetOption
 	h.mu.Unlock()
 	if hold != nil {
 		hold()
@@ -141,6 +152,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ st
 	if err != nil {
 		return nil, err
 	}
+	fix.LastModel, fix.HoldSetOption = &h.lastModel, holdSetOption
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &mockExec{agent: acpmock.New(fix), stdin: hostOut, stdout: hostIn, agentIn: agentIn, agentOut: agentOut, done: make(chan struct{}),
