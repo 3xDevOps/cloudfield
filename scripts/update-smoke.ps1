@@ -112,6 +112,10 @@ function Get-Hash([string]$Path) {
     finally { $stream.Dispose() }
 }
 
+function Get-HashOrNone([string]$Path) {
+    try { Get-Hash $Path } catch [IO.FileNotFoundException] { $null }
+}
+
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -830,7 +834,9 @@ exit 1
     $clicked = Invoke-App 'click' $port 300
     Assert ($clicked.Out -match 'clicked Update now') "Update now was clicked in the $OldShellTag shell"
     $deadline = [DateTime]::UtcNow.AddSeconds(240)
-    while ((Get-Hash $installed) -ne $newHash -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    # The update renames aether.exe aside before the new build takes its name,
+    # so the poll can find no file for a moment (selfupdate.swapOnce).
+    while ((Get-HashOrNone $installed) -ne $newHash -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
     Assert ((Get-Hash $installed) -eq $newHash) "the CLI was updated from the $OldShellTag shell"
     $deadline = [DateTime]::UtcNow.AddSeconds(120)
     while (-not (Get-LastError) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
