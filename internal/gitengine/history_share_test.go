@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -719,11 +720,17 @@ func TestARemovalWaitsForTheHistoryLocksUntilItsContextEnds(t *testing.T) {
 			c.snapshot(t)
 			alternates := c.alternates(t)
 			var unlock sync.Once
-			release := func() { unlock.Do(c.e.repoMaintenanceMu.Unlock) }
+			var held atomic.Bool
+			release := func() {
+				if held.Load() {
+					unlock.Do(c.e.repoMaintenanceMu.Unlock)
+				}
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			hold := func() {
 				c.e.repoMaintenanceMu.Lock()
+				held.Store(true)
 				time.AfterFunc(time.Second, cancel)
 			}
 			if when == "start" {
