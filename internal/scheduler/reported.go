@@ -346,7 +346,11 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		return nil
 	}
 	old := entry.sidecar()
-	entry.idleReason, entry.idleShown = reason, false
+	// A run parked on a summary already shows an equal summary that replaces
+	// it, and no turn end may come to park it again.
+	shown := entry.idleShown && entry.status == domain.RunNeedsAttention &&
+		publicRunStatusReason(reason) == publicRunStatusReason(entry.idleReason)
+	entry.idleReason, entry.idleShown = reason, shown
 	entry.idleReportID, entry.idleReportAt = id, at
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		entry.idleReason, entry.idleShown = old.IdleReason, old.IdleShown

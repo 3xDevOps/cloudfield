@@ -87,6 +87,13 @@ func TestAReportWithTheShownSummaryReplacesTheShownWait(t *testing.T) {
 		t.Fatalf("the second report: got %s %q wait %+v, want waiting-agents %q with its wait",
 			row.Activity, row.Reason, e.sched.Wait(run.ID, row.Activity), "the build")
 	}
+	sc, err := e.sched.readSidecar(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := e.sched.entryFromSidecar(row, sc); !entry.idleShown {
+		t.Fatal("a restart would forget the wait the second report shows")
+	}
 }
 
 // TestASummaryIsTheReasonOnlyInItsOwnState: a waiting or answered summary
