@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -217,6 +220,58 @@ func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *test
 				}
 			})
 		}
+	}
+}
+
+// A taskless session's first message that waits behind a turn which took
+// no instructions, as an agent's own turn does, carries them as they stand
+// when its turn starts: after a purge none of the removed note, after a
+// switch-off no pack, and after a handoff nothing of the previous owner's.
+func TestKnowledgeAQueuedFirstMessageCarriesTheInstructionsAsTheyStand(t *testing.T) {
+	const own = "Ada keeps her own marker here."
+	for _, name := range []string{"purge", "switch off", "handoff"} {
+		t.Run(name, func(t *testing.T) {
+			e := newHandoffEnv(t)
+			withCoordination(t, e.testEnv)
+			if _, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{WorkspaceID: string(e.ws.ID), Kind: "convention", Text: own, Scope: "member", Pin: true}); err != nil {
+				t.Fatal(err)
+			}
+			e.launch(t)
+			sess := e.sched.acp.session(e.run.ID)
+			if _, err := sess.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(acpmock.PromptWait)}, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the turn", func() bool { return sess.State().TurnInFlight })
+			if outcome, err := e.sched.Inject(t.Context(), e.run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil || outcome != acphost.OutcomeQueued {
+				t.Fatalf("the first message: %q %v; want it queued behind the turn", outcome, err)
+			}
+			switch name {
+			case "purge":
+				purgePin(t, e.testEnv, e.mem, e.seed)
+			case "switch off":
+				switchOff(t, e.testEnv)
+			case "handoff":
+				<-handOff(t, e.sched, e.testEnv, e.run.ID, e.to.ID, func() bool { return true })
+			}
+			if err := sess.Cancel(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the first message", func() bool { return len(e.prompts(t)) == 2 })
+			got := e.prompts(t)[1]
+			switch {
+			case !strings.HasPrefix(got, "hello\n\nYou are Cloudfield session"):
+				t.Fatalf("first message %q; want the message, then the instructions", got)
+			case name == "purge" && (strings.Contains(got, e.seed.pinTitle) || !strings.Contains(got, "<cloudfield-context")):
+				t.Fatalf("first message %q; want the pack resolved again, without the removed note", got)
+			case name == "switch off" && strings.Contains(got, "<cloudfield-context"):
+				t.Fatalf("first message %q; want no pack", got)
+			case name == "handoff":
+				if strings.Contains(got, own) {
+					t.Fatalf("first message %q; want none of the previous owner's own pins", got)
+				}
+				e.newOwners(t, got)
+			}
+		})
 	}
 }
 

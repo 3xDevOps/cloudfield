@@ -1023,16 +1023,27 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 // provision resolved in run's task, for a launch whose agent takes
 // them only there; otherwise argv as command built it, under packed,
 // the knowledge switch the launch read. One whose provision found the
-// switch off is built again as the switch off builds it.
+// switch off, or whose pack standingLaunchPack takes out, is built again
+// as the switch off builds it.
 func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed bool) ([]string, error) {
 	s.mu.Lock()
 	pack, still := entry.launchPack, entry.packed
 	s.mu.Unlock()
-	if !run.ACP && run.Task != "" && packed && !still {
+	if run.ACP {
+		return argv, nil
+	}
+	if pack != nil {
+		var err error
+		if still, pack, err = s.standingLaunchPack(ctx, run, pack); err != nil {
+			return nil, err
+		}
+		still = still && pack != nil
+	}
+	if run.Task != "" && packed && !still {
 		off, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...)
 		return off, err
 	}
-	if run.ACP || pack == nil || pack.channel != channelFirstMessage {
+	if pack == nil || pack.channel != channelFirstMessage {
 		return argv, nil
 	}
 	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()), run, true, pack)

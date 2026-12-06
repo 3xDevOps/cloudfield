@@ -311,6 +311,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	}
 	defer release()
 	if instructions.text != "" {
+		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settle))
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
@@ -511,6 +512,26 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 	c.text = text
 	c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: c.pending.route, guide: c.pending.guide, unpacked: unpacked}
 	return release, nil
+}
+
+// rebuildInstructions gives a prompt that waited for a turn to end, whose
+// own blocks are member, the instructions c it took as ownInstructions
+// gives them when it is sent. When it cannot, the prompt goes without
+// them and settle gives them back to the next one.
+func (d *acpDriver) rebuildInstructions(run domain.RunID, member []acp.ContentBlock, c *claimedInstructions, settle func(error)) acphost.Rebuild {
+	return func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		ctx, cancel := context.WithTimeout(ctx, acpSteerTimeout)
+		defer cancel()
+		release, err := d.ownInstructions(ctx, run, c)
+		if err != nil {
+			if !errors.Is(err, errHandoffInProgress) {
+				slog.Warn("scheduler: build a queued prompt's instructions again", "run", run, "error", err)
+			}
+			settle(err)
+			return member, func() {}
+		}
+		return append(member, instructionsBlock(c.text)), release
+	}
 }
 
 // armPack makes instructions carry pack with the first message that takes
@@ -1017,6 +1038,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 		if pack != nil && pack.owner != owned.MemberID {
 			pack = nil
+		}
+		if pack != nil {
+			if packed, pack, err = d.s.standingLaunchPack(ctx, owned, pack); err != nil {
+				return err
+			}
 		}
 	}
 	if packed && fresh && pack == nil {

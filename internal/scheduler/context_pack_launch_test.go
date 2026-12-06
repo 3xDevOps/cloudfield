@@ -165,6 +165,78 @@ func TestKnowledgeALaunchWritesThePackUnderTheSwitchAsItIs(t *testing.T) {
 	}
 }
 
+// A purge or a switch-off after a launch's provision wrote its pack leaves
+// none of the removed note, or no pack, in what the agent gets: the first
+// prompt of an Enhanced agent, withdrawn as its container is created, and
+// the task a Standard agent's command carries, built again after the write
+// as the launch builds it.
+func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
+	withdraw := map[string]func(*testing.T, *testEnv, *hookedMemory, packSeed){
+		"purge": func(t *testing.T, e *testEnv, h *hookedMemory, seed packSeed) {
+			purgePin(t, e, h, seed)
+		},
+		"switch off": func(t *testing.T, e *testEnv, _ *hookedMemory, _ packSeed) {
+			switchOff(t, e)
+		},
+	}
+	for name, withdrawn := range withdraw {
+		noPack := func(t *testing.T, got string, seed packSeed) {
+			t.Helper()
+			if !strings.Contains(got, "You are") ||
+				name == "purge" && strings.Contains(got, seed.pinTitle) ||
+				name == "switch off" && strings.Contains(got, "<cloudfield-context") {
+				t.Fatalf("after a %s the agent got %q; want the instructions without the removed note, or without a pack", name, got)
+			}
+		}
+		t.Run("enhanced "+name, func(t *testing.T) {
+			e := newHandoffEnv(t)
+			withCoordination(t, e.testEnv)
+			var once atomic.Bool
+			e.rt.createHook = func() {
+				if d, err := e.db.GetKnowledgeDelivery(context.WithoutCancel(t.Context()), 1); err == nil && d.File == store.KnowledgeFileWritten && once.CompareAndSwap(false, true) {
+					withdrawn(t, e.testEnv, e.mem, e.seed)
+				}
+			}
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.run = run
+			waitFor(t, "the first prompt", func() bool { return len(e.prompts(t)) == 1 })
+			noPack(t, e.prompts(t)[0], e.seed)
+		})
+		t.Run("standard "+name, func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newTestEnv(t, func(cfg *Config) {
+				withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+				withHookedMemory(t, h)(cfg)
+			})
+			rc := recordingCoordination(t, e)
+			seed := seedKnowledge(t, e, h.Service, true)
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "gemini", domain.LaunchTUI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launchText(t, e, rc, run, "gemini", "fix the login"); !strings.Contains(got, "<cloudfield-context") {
+				t.Fatalf("the launch's task %q; want it to carry the pack", got)
+			}
+			withdrawn(t, e, h, seed)
+			argv, _, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "gemini", domain.LaunchTUI, true, run.Task, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.sched.mu.Lock()
+			entry := e.sched.runs[run.ID]
+			e.sched.mu.Unlock()
+			got, err := e.sched.taskPack(t.Context(), entry, run, argv, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			noPack(t, strings.Join(got, " "), seed)
+		})
+	}
+}
+
 // A command an administrator set with no place for the task has no route
 // for the pack: its launch gives what it gives with the switch off and
 // records nothing.
