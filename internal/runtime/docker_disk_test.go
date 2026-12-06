@@ -172,6 +172,8 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 		vanished  = `{"message":"failed to retrieve container list: rw layer snapshot not found for container 0123abcd"}`
 		initKey   = `{"message":"failed to calculate image disk usage: NotFound: snapshot 0123abcd-init-key does not exist: not found"}`
 		layerGone = `{"message":"failed to calculate image disk usage: NotFound: snapshot does not exist: not found"}`
+		imageGone = `{"message":"failed to calculate image disk usage: NotFound: content digest sha256:80b48d6e89ec1a5096b45493c2df87104b0d7dea45c120c38e1a6a008a08e30f: not found"}`
+		listGone  = `{"message":"failed to retrieve image list: rpc error: code = NotFound desc = content digest sha256:291d87ec0a6b3e1f9c2d4a5b6c7d8e9f00112233445566778899aabbccddeeff: not found"}`
 		otherFail = `{"message":"failed to retrieve container list: database is locked"}`
 	)
 	for _, tc := range []struct {
@@ -186,6 +188,8 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 		{"vanished snapshot then success", []string{vanished, measured}, 2, true, true, "", false},
 		{"vanished init snapshot then success", []string{initKey, measured}, 2, true, true, "", false},
 		{"vanished layer snapshot then success", []string{layerGone, measured}, 2, true, true, "", false},
+		{"removed image content then success", []string{imageGone, measured}, 2, true, true, "", false},
+		{"removed image in the list then success", []string{listGone, measured}, 2, true, true, "", false},
 		{"negative size then success", []string{negative, measured}, 2, true, true, "", false},
 		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, false, "rw layer snapshot not found for container 0123abcd", false},
 		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, true, "unknown category sizes", false},
