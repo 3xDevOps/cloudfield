@@ -65,8 +65,8 @@ print(len(chunks), flush=True)
 }
 
 // readOOMCounter reads the counter from the host, so the OOM container need
-// not be alive. Docker removes a dead container's cgroup; the exec read then
-// is the fallback, and a failure reports what the daemon knows of the container.
+// not be alive. The exec read is the fallback for a host that cannot read the
+// cgroup; a failure reports both reads and what the daemon knows of the container.
 func readOOMCounter(ctx context.Context, d *Docker, id ID) (string, error) {
 	path, err := d.Cgroups(ctx)(id)
 	if err != nil {
@@ -76,17 +76,18 @@ func readOOMCounter(ctx context.Context, d *Docker, id ID) (string, error) {
 	if _, statErr := os.Stat("/sys/fs/cgroup/cgroup.controllers"); statErr != nil {
 		file = filepath.Join("/sys/fs/cgroup/memory", path, "memory.oom_control")
 	}
-	if events, readErr := os.ReadFile(file); readErr == nil {
+	events, hostErr := os.ReadFile(file)
+	if hostErr == nil {
 		return string(events), nil
 	}
-	code, events, stderr, err := d.Exec(ctx, id, []string{"sh", "-c", `
+	code, out, stderr, err := d.Exec(ctx, id, []string{"sh", "-c", `
 if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
   cat /sys/fs/cgroup/memory.events
 else
   cat /sys/fs/cgroup/memory/memory.oom_control
 fi`}, "")
 	if err == nil && code == 0 {
-		return events, nil
+		return out, nil
 	}
 	state := "unavailable"
 	if info, inspectErr := d.cli.ContainerInspect(ctx, string(id), client.ContainerInspectOptions{}); inspectErr != nil {
@@ -94,7 +95,7 @@ fi`}, "")
 	} else if st := info.Container.State; st != nil {
 		state = fmt.Sprintf("Status=%s ExitCode=%d OOMKilled=%t Error=%q", st.Status, st.ExitCode, st.OOMKilled, st.Error)
 	}
-	return "", fmt.Errorf("code=%d stderr=%q err=%v; container state: %s", code, stderr, err, state)
+	return "", fmt.Errorf("host read: %v; exec read: code=%d stderr=%q err=%v; container state: %s", hostErr, code, stderr, err, state)
 }
 
 func TestDockerPIDLimitEnforced(t *testing.T) {
