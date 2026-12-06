@@ -106,6 +106,8 @@ type Host interface {
 	StopAssistantExec(ctx context.Context, identity runtime.ExecIdentity) error
 	DiscardAssistantState(ctx context.Context, member domain.MemberID) error
 	RemoveAssistant(ctx context.Context, member domain.MemberID) error
+	PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error
+	ReleaseReadyAssistantContainers(ctx context.Context) error
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
@@ -183,7 +185,7 @@ type member struct {
 	view       *protocol.AssistantViewContext
 	viewAt     time.Time
 	viewSource string
-	// origin is the origin of the prompt of the turn running or last run.
+	// origin is the origin of the prompt of the turn running.
 	origin Origin
 	// running is the queue entry whose turn runs; once sent, sentOn is the
 	// session it went to and sentAfter the turn before it.
@@ -524,6 +526,14 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 	}
 	live.cancel = cancel
 	s.wg.Go(func() { s.watch(m, live) })
+	// The next turn's end starts its adapter in this container.
+	s.spawn(func() {
+		ctx, cancel := context.WithTimeout(s.ctx, startTimeout)
+		defer cancel()
+		if err := s.cfg.Host.PrepareAssistantContainer(ctx, m.id); err != nil && s.ctx.Err() == nil {
+			slog.Warn("assistant: prepare a container for the next start; it creates its own", "member", m.id, "error", err)
+		}
+	})
 	return live, nil
 }
 
@@ -1014,13 +1024,14 @@ func (m *member) finish(key string, a *attempt, entry Entry, err error) {
 	}
 }
 
-// turn is the origin of the turn running or last run, and its queue entry
-// while it runs.
+// turn is the origin and queue entry of the turn running. A call made while
+// no turn's origin is set is unattended: the origin is empty and grants
+// nothing.
 func (m *member) turn() (Origin, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.origin.Door == "" {
-		return Door(protocol.AssistantDoorDashboard), m.running
+	if m.running == "" || m.origin.Door == "" {
+		return Origin{}, ""
 	}
 	return m.origin, m.running
 }

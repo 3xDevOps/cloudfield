@@ -14,8 +14,10 @@ workspace.
 ## Where it runs
 
 Each member's assistant runs in a sandbox of its own, created from the
-server's standard image: the container `cloudfield-run-assistant-<member>`, or with
-`session-runtime vm` the VM unit `aether-vm-assistant-<member id>.service`.
+server's standard image: the container `cloudfield-run-assistant-<member>` or
+`cloudfield-run-assistant-next-<member>`, or with `session-runtime vm` the VM unit
+`aether-vm-assistant-<member id>.service` or
+`aether-vm-assistant-next-<member id>.service`. The two take turns.
 Your sessions and your [environment](environments.md) (the persistent sandbox
 `cfd terminal` opens) cannot see it:
 
@@ -37,6 +39,27 @@ Code; `~/.codex/sessions` and `archived_sessions` for Codex. Settings, hooks,
 instructions, MCP servers, skills, memories and Codex's `session_index.jsonl`
 and `state_*.sqlite` files are deleted, and `~/.claude.json` is written again
 with only the onboarding flag.
+
+The assistant starts again after every turn. When a turn ends, the server
+stops the adapter and everything the turn started, including commands left
+running in the assistant's shell and the agent's own timers, then starts the
+next adapter in a new container, which resumes the conversation. When the
+stop or that start fails, the old container ends at the next start that
+succeeds. A message sent the moment a turn ends waits for that start.
+
+While you use the assistant, the server keeps a second, empty sandbox ready,
+created from scratch with nothing in it from any turn, and the next start
+runs there instead of creating one; the turn's sandbox is still destroyed and
+the home cleaned first. It is removed 5 minutes after the assistant last
+started, when the assistant is removed, and when the server stops; a server
+start removes one an earlier server left.
+
+The ready sandbox costs one extra container per member using the assistant,
+or with `session-runtime vm` one extra VM (about 160 MiB of host memory,
+measured with VMs of 1 GiB and one CPU), for up to 5 minutes after their
+assistant last started. There is no setting for it. The server makes it only
+when it has room for another start without stopping anything; otherwise the
+next start creates its container as before.
 
 The sign-in file must hold only what a sign-in writes. Claude Code's
 `.credentials.json` keeps `claudeAiOauth`; Codex's `auth.json` keeps
@@ -488,10 +511,9 @@ is refused with `the workspace's ceiling does not allow <capability>`. A
 call is checked against the grant and the ceiling as they are then.
 
 `cfd grant pause` stops every grant you hold until `cfd grant
-resume`; only you resume. Once you hold a grant in any workspace, revoked
-included, or have paused, a call of the assistant that no running turn of
-it asked for waits on a card or is refused, and approval rules and
-auto-approval never pass it. While paused, a card a rule or auto-approval
+resume`; only you resume. A call of the assistant that no running turn of
+it asked for waits on a 24-hour card or is refused, grant or not, and
+approval rules and auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
 

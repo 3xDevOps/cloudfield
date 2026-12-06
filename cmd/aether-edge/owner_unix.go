@@ -36,7 +36,7 @@ func checkOwner(path string, info fs.FileInfo) error {
 func checkDataDir(dir string) error {
 	uid := os.Geteuid()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("data directory: %w; create it for uid %d, the user aether-edge runs as, or name another with --data or AETHER_EDGE_DATA",
+		return fmt.Errorf("data directory: %w; create it for uid %d, the user aether-edge runs as, or name another with --data or CLOUDFIELD_EDGE_DATA",
 			err, uid)
 	}
 	info, err := os.Stat(dir)
@@ -45,7 +45,7 @@ func checkDataDir(dir string) error {
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
-		return fmt.Errorf("data directory %s (uid %d, gid %d, mode %04o) is not writable by uid %d, the user aether-edge runs as: %w; give that user write access as the directory's owner or through its group, or name another with --data or AETHER_EDGE_DATA",
+		return fmt.Errorf("data directory %s (uid %d, gid %d, mode %04o) is not writable by uid %d, the user aether-edge runs as: %w; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA",
 			dir, st.Uid, st.Gid, info.Mode().Perm(), uid, err)
 	}
 	if perm := info.Mode().Perm(); perm&0o007 != 0 {

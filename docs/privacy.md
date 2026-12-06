@@ -542,7 +542,13 @@ that could not be built (`knowledge_resolves`). A pack is a record and is
 never given again. Deleting a session deletes its packs and the packs of
 other sessions that name it; removing or purging a note or rule version
 deletes every pack holding it, keeping the list of what the pack named.
-The rest goes with the session or its workspace.
+The rest goes with the session or its workspace. A member who may view
+the session reads what its newest pack named, each item and session only
+if they may read it, in its
+[Context section](knowledge.md#the-context-section). Workspace admins
+read the pack's text, and the session's owner reads it only if the
+session was never handed off; either only when they may read everything
+it named.
 
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
@@ -1322,9 +1328,15 @@ which no other app can hold and which grants nothing.
 - Evidence: deleting a session, or the packet's 30-day expiry, removes its
   evidence packets at once. The Git objects they retained stay in the
   workspace repository until one background `git gc` runs there, 30 seconds
-  after the last such removal in that workspace. A gc that fails or runs
-  past 5 minutes logs `gitengine: evidence prune failed` and is retried at
-  the next hourly evidence sweep or server start.
+  after the last such removal in that workspace. The gc waits up to 2.5
+  minutes for the pushes into that workspace in flight, then runs anyway:
+  a push still in flight may then fail with git's `unpacker error` or
+  `missing necessary objects`, and is pushed again. A push that starts
+  while the gc runs waits for it. So the objects are gone within 30
+  seconds plus 5 minutes of the last removal, unless the gc fails or runs
+  past 5 minutes, its waits included: then it logs `gitengine: evidence
+  prune failed` and is retried at the next hourly evidence sweep or server
+  start.
 
 ## Children
 

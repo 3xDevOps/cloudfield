@@ -902,6 +902,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		},
 		SystemPrompt:    systemPrompt,
 		ClaudeCode:      profile.Capabilities.BackgroundTasks,
+		ChildUpdates:    profile.Capabilities.ChildUpdates,
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 		AgentCommand:    adapter[0],
 		TitleLookup:     titleLookup,

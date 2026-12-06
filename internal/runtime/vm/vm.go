@@ -115,6 +115,7 @@ var kinds = []struct {
 	{terminalKind, "terminal-", options{}},
 	{"assistant:", "assistant-", options{}},
 	{"assistant-install:", "assistant-install-", options{}},
+	{"assistant-next:", "assistant-next-", options{}},
 	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
 	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
 }

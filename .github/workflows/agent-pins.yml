@@ -79,7 +79,7 @@ jobs:
             echo
             sed 's/^/- /' "$RUNNER_TEMP/moved"
             echo
-            echo 'Pull request CI runs the unit tests on every push and the real-agent suite once, when this pull request opens; the merge queue runs that suite on the merge result. Push a fix for a failing check to this branch: the workflow never replaces a pull request that carries a commit anyone else authored or committed.'
+            echo "Pull request CI runs the unit tests on every push, and the merge queue runs the real-agent suite on the merge result; \`gh workflow run ci-ready.yml --ref $BRANCH\` runs that suite on this branch before then. Push a fix for a failing check to this branch: the workflow never replaces a pull request that carries a commit anyone else authored or committed."
           } >"$RUNNER_TEMP/body"
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --body-file "$RUNNER_TEMP/body"

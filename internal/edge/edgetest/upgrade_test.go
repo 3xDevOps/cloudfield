@@ -349,6 +349,8 @@ func newQualify(t *testing.T, tls qualifyTLS, lab *qualify) *qualify {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An edge configured with the AETHER_EDGE_ names must survive the update.
+	compose = bytes.ReplaceAll(compose, []byte("CLOUDFIELD_EDGE_"), []byte("AETHER_EDGE_"))
 	q.write(filepath.Join(q.dir, "compose.yaml"), compose, 0o644)
 	q.write(filepath.Join(q.dir, "compose.override.yaml"), fmt.Appendf(nil, `name: %s
 services:

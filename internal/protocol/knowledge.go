@@ -19,6 +19,7 @@ const (
 	MethodKnowledgeInvalidate = "knowledge.invalidate"
 	MethodKnowledgeRestore    = "knowledge.restore"
 	MethodKnowledgeContext    = "knowledge.context"
+	MethodKnowledgeDelivery   = "knowledge.delivery"
 )
 
 // The byte budgets of a context pack's blocks and of the whole pack on a
@@ -240,4 +241,81 @@ type KnowledgeContextLine struct {
 	Block   string `json:"block"`
 	Shown   string `json:"shown"`
 	Why     string `json:"why"`
+}
+
+// KnowledgeDeliveryParams asks for the newest context pack session RunID
+// was given; with Text, also its text, when the caller may read it.
+type KnowledgeDeliveryParams struct {
+	RunID string `json:"run_id"`
+	Text  bool   `json:"text,omitempty"`
+}
+
+// KnowledgeDeliveryResult is what the session's Context section shows.
+// SwitchedOn is the workspace's knowledge switch; off, nothing else is
+// set. Delivery is the session's newest pack, nil when it has none.
+type KnowledgeDeliveryResult struct {
+	SwitchedOn bool               `json:"switched_on"`
+	Delivery   *KnowledgeDelivery `json:"delivery,omitempty"`
+}
+
+// Why a pack's text is not given to the caller: the session changed hands
+// and the caller is no workspace admin, the caller is neither its owner nor
+// a workspace admin, or the pack names a line the caller cannot read.
+const (
+	KnowledgeTextHandedOff  = "handed_off"
+	KnowledgeTextNotOwner   = "not_owner"
+	KnowledgeTextUnreadable = "unreadable"
+)
+
+// KnowledgeDelivery is one pack a session was given: its version (Seq),
+// what gave it (Event, launch in Release 1), its route (Channel), and
+// where its context.md write stands (FileState, FileError, as the store
+// records them). Text is the pack as the route carried it, set only when
+// asked for and TextWithheld is empty: workspace admins may read it, and
+// the session's owner while the session was never handed off, each only
+// when they may read every line. Purged is a pack a purge deleted.
+// Overflow counts the authority items over budget among Lines, and
+// CountedOnly those of them whose id the pack did not name. Lines
+// are the items and sessions the pack named that the caller may read, in
+// the pack's order; Unreadable counts the rest, which are no longer
+// stored or outside what the caller reaches.
+type KnowledgeDelivery struct {
+	Seq          int                     `json:"seq"`
+	Event        string                  `json:"event"`
+	Channel      string                  `json:"channel"`
+	CreatedAt    string                  `json:"created_at"`
+	FileState    string                  `json:"file_state"`
+	FileError    string                  `json:"file_error,omitempty"`
+	Text         string                  `json:"text,omitempty"`
+	TextWithheld string                  `json:"text_withheld,omitempty"`
+	Purged       bool                    `json:"purged,omitempty"`
+	Overflow     int                     `json:"overflow,omitempty"`
+	CountedOnly  int                     `json:"counted_only,omitempty"`
+	Lines        []KnowledgeDeliveryLine `json:"lines"`
+	Unreadable   int                     `json:"unreadable,omitempty"`
+}
+
+// KnowledgeDeliveryLine is one item version or, with Session, one session
+// a pack named: its block and how it was shown (KnowledgeContextLine),
+// why, and HeldBack, why it was not given in full ("" when it was). An
+// item carries its Kind (rule, directive, decision, knowledge), the
+// delivered version's Title and where it came from: ApprovedBy and
+// Author by name, AuthorSession, Harness and Model. Removed is a version
+// no longer stored. A session carries its task's first line as Title.
+type KnowledgeDeliveryLine struct {
+	ID            string `json:"id"`
+	Version       int    `json:"version,omitempty"`
+	Session       bool   `json:"session,omitempty"`
+	Block         string `json:"block"`
+	Shown         string `json:"shown"`
+	Why           string `json:"why"`
+	HeldBack      string `json:"held_back,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Title         string `json:"title,omitempty"`
+	ApprovedBy    string `json:"approved_by,omitempty"`
+	Author        string `json:"author,omitempty"`
+	AuthorSession string `json:"author_session,omitempty"`
+	Harness       string `json:"harness,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Removed       bool   `json:"removed,omitempty"`
 }

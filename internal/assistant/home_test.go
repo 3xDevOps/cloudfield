@@ -34,6 +34,9 @@ func (h *fakeHost) RemoveAssistant(_ context.Context, member domain.MemberID) er
 	return nil
 }
 
+func (*fakeHost) PrepareAssistantContainer(context.Context, domain.MemberID) error { return nil }
+func (*fakeHost) ReleaseReadyAssistantContainers(context.Context) error            { return nil }
+
 func (*fakeHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return false, nil }
 func (*fakeHost) AssistantSignInRecorded(domain.MemberID) (bool, error)     { return false, nil }
 

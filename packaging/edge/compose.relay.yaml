@@ -17,11 +17,11 @@ services:
     stop_grace_period: 30s
     read_only: true
     environment:
-      AETHER_EDGE_REGIONAL_ORIGIN: https://relay-eu.example.com
+      CLOUDFIELD_EDGE_REGIONAL_ORIGIN: https://relay-eu.example.com
       # The "key" field of `curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge`.
-      AETHER_EDGE_PUBLIC_KEY: <edge-public-key>
-      AETHER_EDGE_LISTEN: ":8443"
-      AETHER_EDGE_ACME_EMAIL: <acme-contact-email>
+      CLOUDFIELD_EDGE_PUBLIC_KEY: <edge-public-key>
+      CLOUDFIELD_EDGE_LISTEN: ":8443"
+      CLOUDFIELD_EDGE_ACME_EMAIL: <acme-contact-email>
     volumes:
       # The ACME cache; owned by uid 65532, mode 0700.
       - ./data:/var/lib/aether-edge

@@ -1753,6 +1753,22 @@ describe('applyEvent', () => {
     expect(applied).toBe(false)
     expect(store.getState().workspaces[workspace.id].knowledge).toBeFalsy()
   })
+  it('counts a knowledge switch note for its workspace, so the Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), fakeApi())
+    expect(store.getState().knowledgeChanges[workspace.id]).toBe(1)
+  })
+  it('counts each session deletion and access change, so every Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'run.deleted', payload: {} }), fakeApi())
+    expect(store.getState().reachChanges).toBe(1)
+    for (const [seq, type] of [[8, 'workspace.access'], [9, 'member.access']] as const) {
+      await applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, run_id: '', type, payload: { workspace_id: workspace.id, member_id: alice.id, action: 'revoked' } }), fakeApi())
+    }
+    expect(store.getState().reachChanges).toBe(3)
+  })
   it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
