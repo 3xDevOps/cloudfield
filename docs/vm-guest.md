@@ -362,9 +362,11 @@ mounted. It is package `internal/guest/home`, API
   the old file the new file's bytes, even when both are the same size. A
   pinned login (`~/.claude/.credentials.json` or
   `~/.gemini/oauth_creds.json`, one file bound over its own path in the
-  VM) is rewritten in place by sessions rather than replaced. A rename over
-  it on the host still causes this, and not only while the guest trusts
-  the name, because the bind keeps one inode. The directory that holds a
+  VM) answers a rename over it with `EBUSY`, so the agent rewrites it in
+  place, and another session can read it empty for a moment
+  ([failure-handling.md](failure-handling.md#a-login-reads-as-signed-out-for-a-moment)).
+  A rename over it on the host still causes this, and not only while the
+  guest trusts the name, because the bind keeps one inode. The directory that holds a
   pinned login, and every directory above it up to the home, is held in
   place: a session's `mv` or `rm -r` of one answers `EBUSY`. In an Isolated VM's overlaid
   home, a file looked up before another session or the host replaced it
