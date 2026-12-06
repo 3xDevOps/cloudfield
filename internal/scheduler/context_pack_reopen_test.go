@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -316,6 +318,10 @@ func TestKnowledgeAContinuationCarriesAnOwedPack(t *testing.T) {
 			d := latestDelivery(t, e.testEnv, run.ID)
 			if len(got) != 2 || got[0] != "go on" || !strings.HasPrefix(got[1], "\n\n") || !strings.HasSuffix(got[1], "\n\n"+d.InlineBody) {
 				t.Fatalf("continuation %q; want it, then the instructions with the pack in a block of their own", got)
+			}
+			items := waitItems(t, e.sched, run.ID, "the continuation recorded", func(items []acphost.Item) bool { return len(userMessages(items)) > 0 })
+			if recorded := userMessages(items); !slices.Equal(recorded, []string{"go on"}) {
+				t.Fatalf("recorded user messages %q; want the continuation alone", recorded)
 			}
 			waitFor(t, "the pack given", func() bool { return firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageGiven, "") })
 		})

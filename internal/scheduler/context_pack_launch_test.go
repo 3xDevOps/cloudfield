@@ -85,37 +85,49 @@ func TestKnowledgePackWrittenThenFenced(t *testing.T) {
 
 // With the switch on, an Enhanced agent with no system prompt gets its
 // task and its instructions in blocks of their own; with it off, in one
-// block as before the pack existed.
+// block as before the pack existed. A taskless session's first message
+// takes them in a block of its own. The transcript records the task or
+// the message alone, and what reaches the agent carries no mark.
 func TestKnowledgePackRidesItsOwnBlock(t *testing.T) {
 	for _, on := range []bool{true, false} {
-		t.Run(map[bool]string{true: "on", false: "off"}[on], func(t *testing.T) {
-			h := &hookedMemory{}
-			e := newSwitchEnv(t, withHookedMemory(t, h))
-			seedKnowledge(t, e.testEnv, h.Service, on)
-			run := e.launch(t, "say pong", domain.LaunchACP)
-			items := waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
-			prompts := e.rt.all()[0].wire.prompts(t)
-			text := func(b acp.ContentBlock) string {
-				if b.Text == nil {
-					return ""
+		for _, task := range []string{"say pong", ""} {
+			t.Run(fmt.Sprintf("switch on %v, task %q", on, task), func(t *testing.T) {
+				h := &hookedMemory{}
+				e := newSwitchEnv(t, withHookedMemory(t, h))
+				seedKnowledge(t, e.testEnv, h.Service, on)
+				run := e.launch(t, task, domain.LaunchACP)
+				said := task
+				if task == "" {
+					said = "say hello"
+					waitFor(t, "the agent's session", func() bool { return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) })
+					if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: said}, false, nil); err != nil {
+						t.Fatal(err)
+					}
 				}
-				return b.Text.Text
-			}
-			first := prompts[0]
-			if on {
-				if len(first) != 2 || text(first[0]) != "say pong" || !strings.Contains(text(first[1]), "<cloudfield-context session=") {
-					t.Fatalf("first prompt %+v, want the task and the instructions in two blocks", first)
+				items := waitItems(t, e.sched, run.ID, "the first turn", turnEnded("end_turn", 1))
+				wire := &e.rt.all()[0].wire
+				first := textOf(wire.prompts(t)[0])
+				held, blocks := "<team-memory", 2
+				if on {
+					held = "<cloudfield-context session="
+				} else if task != "" {
+					blocks = 1
 				}
-				i := slices.IndexFunc(items, func(it acphost.Item) bool { return it.Message != nil && it.Message.Role == "user" })
-				if i < 0 || !strings.HasPrefix(items[i].Message.Text, "say pong\n\nYou are Cloudfield session") {
-					t.Fatalf("recorded user message %+v, want the task, a blank line, then the instructions", items)
+				sent := strings.Join(first, "")
+				if len(first) != blocks || !strings.HasPrefix(first[0], said) || !strings.HasPrefix(sent, said+"\n\nYou are Cloudfield session") || !strings.Contains(sent, held) {
+					t.Fatalf("first prompt %q, want %q then the instructions with %s, in %d blocks", first, said, held, blocks)
 				}
-				return
-			}
-			if len(first) != 1 || !strings.HasPrefix(text(first[0]), "say pong\n\n") || !strings.Contains(text(first[0]), "<team-memory") {
-				t.Fatalf("first prompt %+v, want the task and the brief in one block", first)
-			}
-		})
+				if got := userMessages(items); !slices.Equal(got, []string{said}) {
+					t.Fatalf("recorded user messages %q, want %q alone", got, said)
+				}
+				wire.mu.Lock()
+				raw := wire.data.String()
+				wire.mu.Unlock()
+				if strings.Contains(raw, "cloudfield.recorded") {
+					t.Fatalf("the agent received a mark: %s", raw)
+				}
+			})
+		}
 	}
 }
 

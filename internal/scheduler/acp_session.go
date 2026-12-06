@@ -571,7 +571,7 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 	}
 	defer release()
 	if instructions.text != "" {
-		blocks = append(blocks, acp.TextBlock("\n\n"+instructions.text))
+		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
 	started, err := sess.PromptIdle(ctx, blocks, settle)
 	if err == nil && !started {

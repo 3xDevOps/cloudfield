@@ -1645,6 +1645,10 @@ func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMailPrompt(t *testin
 	if want := []string{"inbox hint", "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})}; !slices.Equal(textOf(prompts[0]), want) {
 		t.Fatalf("mail prompt %q, want the hint and the instructions", textOf(prompts[0]))
 	}
+	items := waitItems(t, e.sched, run.ID, "the second turn", turnEnded("end_turn", 2))
+	if got := userMessages(items); !slices.Equal(got, []string{"inbox hint", "second"}) {
+		t.Fatalf("recorded user messages %q, want the hint and the message without the instructions", got)
+	}
 	if got := textOf(prompts[1]); !slices.Equal(got, []string{"second"}) {
 		t.Fatalf("second prompt %q, want the message alone", got)
 	}

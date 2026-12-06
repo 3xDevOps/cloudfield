@@ -268,7 +268,7 @@ pack opens with
 the version counts the session's packs with different authority blocks.
 An Enhanced agent that takes instructions in its first message gets the
 task and the pack as two text blocks of that message, the second opening
-with a blank line, so its transcript shows them apart.
+with a blank line. The session's transcript records the task alone.
 
 A launch whose agent has no route, such as a Gemini, Cursor, Antigravity
 or custom launch with no task, or whose command has no `{task}`, gets

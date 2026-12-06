@@ -78,10 +78,28 @@ func blocksText(blocks []acp.ContentBlock) string {
 	var text strings.Builder
 	for _, b := range blocks {
 		if b.Text != nil {
-			text.WriteString(b.Text.Text)
+			text.WriteString(recordedText(b.Text))
 		}
 	}
 	return text.String()
+}
+
+// recordedMeta is the _meta key RecordAs sets. The ACP SDK sends a text
+// block's type and text alone, so the agent never receives it.
+const recordedMeta = "cloudfield.recorded"
+
+// RecordAs has the transcript, and a notice about the prompt, record text
+// for b, a text block, in place of what b sends the agent.
+func RecordAs(b acp.ContentBlock, text string) acp.ContentBlock {
+	b.Text.Meta = map[string]any{recordedMeta: text}
+	return b
+}
+
+func recordedText(b *acp.ContentBlockText) string {
+	if text, ok := b.Meta[recordedMeta].(string); ok {
+		return text
+	}
+	return b.Text
 }
 
 // Requeue puts prompts Detach returned from the run's earlier session behind
@@ -450,7 +468,7 @@ func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 			continue
 		}
 		if b.Text != nil {
-			text.WriteString(b.Text.Text)
+			text.WriteString(recordedText(b.Text))
 		} else {
 			attachments = append(attachments, contentRef(b))
 		}
