@@ -62,9 +62,12 @@ func Decide(f Facts) Route {
 
 // Capability is the capability a delegate needs to act on the need f
 // records, false for a need no grant covers: a finish, a card, or a usage
-// limit, which only a person lifts. The usage-limit reason prefix only takes a
-// capability away: a session stopped before the scheduler recorded the value
-// still shows it, and a reporter's text carries the agent: marker instead.
+// limit, which only a person lifts. The usage-limit reason prefix is for runs
+// stopped on a usage limit before the scheduler recorded the value, and only
+// takes a capability away; an older reason that merely starts with it costs
+// that run its delegates. Remove it once no run that is not finished has a
+// reason with this prefix and a sidecar without agent_usage_limit set. A
+// reporter's text carries the agent: marker, so it cannot produce the prefix.
 func Capability(f Facts) (store.GrantCapability, bool) {
 	switch f.Kind {
 	case KindQuestion:
