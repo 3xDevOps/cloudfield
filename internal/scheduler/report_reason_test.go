@@ -35,7 +35,7 @@ func (r *recordedEvents) RecordMemberEvent(ctx context.Context, e *store.MemberE
 
 // reportingSocket is a test scheduler behind a real coordination service, so
 // a run.report takes the path a reporter's does.
-func reportingSocket(t *testing.T) (*testEnv, func() (*domain.Run, *protocol.Client)) {
+func reportingSocket(t *testing.T) (*testEnv, func(...domain.LaunchMode) (*domain.Run, *protocol.Client)) {
 	t.Helper()
 	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
 	// Unix socket paths must stay short.
@@ -53,9 +53,16 @@ func reportingSocket(t *testing.T) (*testEnv, func() (*domain.Run, *protocol.Cli
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	e.sched.UseCoordination(svc, filepath.Join(dir, "bin"))
-	return e, func() (*domain.Run, *protocol.Client) {
+	return e, func(mode ...domain.LaunchMode) (*domain.Run, *protocol.Client) {
 		t.Helper()
-		run, _ := e.launchOn(t, "claude")
+		launchMode := domain.LaunchTUI
+		if len(mode) > 0 {
+			launchMode = mode[0]
+		}
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add OAuth login", "claude", launchMode)
+		if err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
 		e.waitStoreStatus(t, run.ID, domain.RunRunning)
 		conn, err := net.Dial("unix", filepath.Join(dir, "coord", string(run.ID), coordtransport.SocketName))
 		if err != nil {
@@ -100,10 +107,11 @@ func TestAReportedReasonDecidesNoState(t *testing.T) {
 	}
 }
 
-// A run that needs its member for what it reported as values, here an open
-// permission request, keeps its member's inbox event in a workspace with
-// questions on, and its delegates' act-message capability, whatever its
-// reason reads like.
+// A Background run that needs its member for what it reported as values,
+// here a usage limit whose reason is not the vendor's message, keeps its
+// member's inbox event in a workspace with questions on, whatever its reason
+// reads like. With no open input, the watch records a needs-you run as this
+// report event (watch.eventOf).
 func TestAReportedReasonKeepsTheMembersEvent(t *testing.T) {
 	t.Parallel()
 	e, launch := reportingSocket(t)
@@ -116,14 +124,16 @@ func TestAReportedReasonKeepsTheMembersEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, reason := range []string{"needs input: which database?", domain.UsageLimitReasonPrefix + "claude"} {
-		run, client := launch()
-		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), Reason: reason,
-			InputUpdates: []domain.RunInputUpdate{{Operation: "open", SessionID: "s", Kind: "permission", ID: "p-" + string(run.ID)}}}, nil); err != nil {
+		run, client := launch(domain.LaunchHeadless)
+		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Idle), Reason: reason, UsageLimit: true}, nil); err != nil {
 			t.Fatalf("run.report %q: %v", reason, err)
 		}
 		got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
 		if got.Activity != domain.ActivityNeedsYou {
-			t.Fatalf("reason %q: activity %s, want needs-you for the open permission", reason, got.Activity)
+			t.Fatalf("reason %q: activity %s, want needs-you for the usage limit", reason, got.Activity)
+		}
+		if inputs, _ := e.sched.InputState(run.ID); len(inputs) != 0 {
+			t.Fatalf("reason %q: open inputs %+v, want none", reason, inputs)
 		}
 		recorded := &recordedEvents{Store: e.db}
 		rec := memberevent.New(recorded)
@@ -138,9 +148,6 @@ func TestAReportedReasonKeepsTheMembersEvent(t *testing.T) {
 		ev := recorded.got[0]
 		if ev.State != store.MemberEventInbox {
 			t.Errorf("reason %q: event %s routed %q, want it in the member's inbox", reason, ev.State, ev.Payload.Route)
-		}
-		if c, ok := memberevent.Capability(memberevent.Facts{Kind: ev.Kind, Payload: ev.Payload}); !ok || c != store.CapActMessage {
-			t.Errorf("reason %q: delegates need %q (%v) to act on it, want %q", reason, c, ok, store.CapActMessage)
 		}
 	}
 }
