@@ -15,6 +15,8 @@ const (
 	causeRefused     = "refused retake"
 	causeNotReopened = "handle not reopened"
 	causeElsewhere   = "its path no longer names this file"
+	causeRebound     = "a close found its handle bound to another file"
+	causeUnbound     = "a close found its handle unknown to the service"
 )
 
 // because notes why of a loss, unless a new service run, or a lapse over a

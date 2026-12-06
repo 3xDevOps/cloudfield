@@ -560,6 +560,11 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	case stale:
 	case a.errno == unix.ESTALE || a.errno == unix.EBADFD:
 		key, lost = 2*c.mark+1, true
+		if a.errno == unix.ESTALE {
+			t.because(causeRebound)
+		} else {
+			t.because(causeUnbound)
+		}
 		for _, id := range c.ids {
 			if r := t.records[id]; r != nil {
 				r.markLost()

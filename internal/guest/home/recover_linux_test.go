@@ -611,6 +611,27 @@ func TestRetakeAfterAReopenOnlyForALockStillHeld(t *testing.T) {
 	}
 }
 
+// A Release answered ESTALE or EBADFD loses what was held through its
+// handle; the fence that follows names that cause.
+func TestReleaseWithoutItsHandleNamesTheCause(t *testing.T) {
+	for errno, want := range map[unix.Errno]string{unix.ESTALE: causeRebound, unix.EBADFD: causeUnbound} {
+		tab := lockTableFor(t)
+		tab.opened(1, 0, 7)
+		take(tab, lockID{node: 7, owner: 5}, 1, 1, 0, 9, unix.F_WRLCK)
+		a := answer(2, 1)
+		a.errno = errno
+		if lost, _ := tab.released(testReleasing(tab, 1), a); !lost {
+			t.Fatalf("%v: the Release reported no loss", errno)
+		}
+		if fence, _ := recoverAll(t, tab); !slices.Equal(fence, []fileKey{{0, 7}}) {
+			t.Errorf("%v: fenced %v, want file 7", errno, fence)
+		}
+		if why := tab.cause(); why != want {
+			t.Errorf("%v: cause %q, want %q", errno, why, want)
+		}
+	}
+}
+
 // A new run forgets the Release out of a handle, which may still run: the
 // recovery takes nothing again through that handle.
 func TestRecoveryTakesNothingThroughAClosingHandle(t *testing.T) {
