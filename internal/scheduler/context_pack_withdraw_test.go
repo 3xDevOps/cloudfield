@@ -336,18 +336,29 @@ func TestKnowledgeAWakesFallbackCommandLosesItsPack(t *testing.T) {
 }
 
 // A server that restarted after the wake holds nothing of it in memory: a
-// purge still takes the pack out of what the wake's fallback command
-// reads, and out of the session's context file.
+// purge once recovery's opens are done still takes the purged text out of
+// what the wake's fallback command reads and out of the session's context
+// file, and leaves the fallback command as the wake wrote it.
 func TestKnowledgeAPurgeAfterARestartTakesThePackOutOfTheFallback(t *testing.T) {
 	e, h, seed, run := wokenStandard(t)
 	before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
 	woke := latestDelivery(t, e.testEnv, run.ID).ID
 	s2 := e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
-	waitFor(t, "the recovered agent's open", func() bool { return latestDelivery(t, e.testEnv, run.ID).ID != woke })
+	select {
+	case <-s2.RecoveryReady():
+	case <-time.After(waitTimeout):
+		t.Fatal("recovery never finished")
+	}
+	if latestDelivery(t, e.testEnv, run.ID).ID == woke {
+		t.Fatal("recovery opened the surviving agent with no pack recorded")
+	}
 	purgePin(t, e.testEnv, h, seed)
 	s2.ClearWithdrawnPacks(t.Context(), "")
-	assertPackFreeFallback(t, e, run.ID, seed, before, "after the restart and the purge")
-	assertNoText(t, e.coord, run.ID, "after the restart and the purge", seed.pinTitle)
+	why := "after the restart and the purge"
+	if after := e.coord.fileBody(run.ID, coordtransport.NextCommandName); after != before {
+		t.Fatalf("fallback command %s %q; want the wake's %q", why, after, before)
+	}
+	assertNoText(t, e.coord, run.ID, why, seed.pinTitle)
 }
 
 // A note unpinned after the wake leaves the next open's pack while the
