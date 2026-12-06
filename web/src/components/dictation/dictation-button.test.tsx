@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRef } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { DictationButton } from '@/components/dictation/dictation-button'
-import { insertTranscript } from '@/components/dictation/text'
+import { insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import type * as apiModule from '@/lib/api'
 import { api, type DictationStreamParams, type DictationStreamResult } from '@/lib/api'
 import { useStore } from '@/store'
@@ -393,6 +393,24 @@ describe('DictationButton with live text', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
     await waitFor(() => expect(box.value).toBe('fix the bug hello'))
     expect(stream).not.toHaveBeenCalled()
+  })
+})
+
+describe('withoutTranscript', () => {
+  // `draft` with `said` put at the selection is what dictation wrote; `now` is the box after something else wrote it.
+  it.each([
+    { name: 'text added after the words', draft: 'fix the bug', at: [4, 4], said: 'hello', now: 'fix hello the bug\n\nRetry', left: 'fix the bug\n\nRetry', caret: [4, 4] },
+    { name: 'a replaced selection goes back', draft: 'fix the bug', at: [4, 11], said: 'hello', now: 'fix hello\n\nRetry', left: 'fix the bug\n\nRetry', caret: [4, 11] },
+    { name: 'the space after the words taken', draft: 'fix the bug', at: [4, 4], said: 'hello', now: 'fix helloT', left: 'fix T', caret: [4, 4] },
+    { name: 'the space before the words taken', draft: 'fix the bug', at: [11, 11], said: 'hello', now: 'fix the Thello', left: 'fix the T', caret: [9, 9] },
+    { name: 'text put between that space and the words', draft: 'fix', at: [3, 3], said: 'hello', now: 'fix Thello', left: 'fix T', caret: [5, 5] },
+    { name: 'short words that also sit inside another word', draft: 'fix the bug', at: [11, 11], said: 'he', now: 'Fix: the bug he', left: 'Fix: the bug', caret: [12, 12] },
+    { name: 'words the draft already holds', draft: 'fix the bug', at: [11, 11], said: 'the', now: 'Review the bug the', left: 'Review the bug', caret: [14, 14] },
+    { name: 'the whole box replaced', draft: 'fix the bug', at: [11, 11], said: 'he', now: 'Fix the login', left: 'Fix the login', caret: [13, 13] },
+    { name: 'the words themselves changed', draft: 'fix the bug', at: [4, 4], said: 'hello world', now: 'fix hello, world the bug', left: 'fix hello, world the bug', caret: [24, 24] },
+  ])('$name', ({ draft, at: [start, end], said, now, left, caret }) => {
+    const { body, caret: after } = insertTranscript(draft, said, start, end)
+    expect(withoutTranscript({ body, start: after - said.length, end: after }, { value: draft, start, end }, now)).toEqual({ value: left, start: caret[0], end: caret[1] })
   })
 })
 

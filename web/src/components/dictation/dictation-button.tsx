@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { startCapture, type Capture } from '@/components/dictation/capture'
 import { startLive, type LiveDictation } from '@/components/dictation/live'
 import { setDictationState, type DictationState } from '@/components/dictation/state'
-import { dictationHints, insertTranscript } from '@/components/dictation/text'
+import { dictationHints, insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import { DictationVeil } from '@/components/dictation/veil'
 import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation/wav'
 import { LoaderCircle, Mic, Square } from '@/components/icons'
@@ -101,23 +101,10 @@ export function DictationButton({ textarea, onInsert, hints }: {
     live.current = next
     setVeil(next)
   }
-  // Something else wrote the box while the words were live, such as an inserted template: its text stays, what the
-  // words replaced goes back where they still stand, and dictation carries on there, or at the end when they are gone.
+  // Something else wrote the box while the words were live, such as an inserted template.
   const rebase = () => {
     const shown = live.current
-    if (!shown || shown.box.value === shown.body) return
-    const now = shown.box.value
-    const { value, start, end } = selection.current
-    const words = shown.body.slice(shown.start, shown.end)
-    const lead = shown.body.slice(start, shown.start)
-    const trail = shown.body.slice(shown.end, shown.body.length - (value.length - end))
-    const replaced = value.slice(start, end)
-    const at = now.startsWith(words, shown.start) ? shown.start : now.indexOf(words)
-    const from = now.slice(0, at).endsWith(lead) ? at - lead.length : at
-    const to = at + words.length + (now.startsWith(trail, at + words.length) ? trail.length : 0)
-    selection.current = at < 0
-      ? { value: now, start: now.length, end: now.length }
-      : { value: now.slice(0, from) + replaced + now.slice(to), start: from, end: from + replaced.length }
+    if (shown && shown.box.value !== shown.body) selection.current = withoutTranscript(shown, selection.current, shown.box.value)
   }
   const showLive = (box: HTMLTextAreaElement, words: string) => {
     rebase()

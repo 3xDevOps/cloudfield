@@ -4875,9 +4875,10 @@ background painted behind the box at 40%. It takes no pointer events and is
 typing, pasting, cutting and dropping do nothing while the caret still moves;
 it is not made read-only, which means "sending" to the composers and drops a
 phone's keyboard. When something else writes the box meanwhile, such as an
-inserted template, its text stays: what the live words replaced goes back
-where they still stand and dictation carries on there, or at the end when
-they are gone.
+inserted template, its text stays. The button compares the box with what it
+last wrote there: live words the write left alone come out, what they
+replaced goes back and dictation carries on at that place; live words the
+write changed stay as its text and dictation carries on at the end.
 
 Stop sends what is left with `final` and shows "Finishing…"; the committed
 text replaces the live words as plain text and the caret lands after it. An
