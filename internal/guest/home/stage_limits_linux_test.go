@@ -73,19 +73,19 @@ func errnoIs(t *testing.T, what string, got int32, want syscall.Errno) {
 func TestAStagedPinnedFileNeverGrowsPastItsLimit(t *testing.T) {
 	rel := pinnedNames[0]
 	old := madeUp(rel, "old", 300)
-	full := strings.Repeat("f", maxStaged)
 	past := uint64(maxStaged + 1)
 	for name, tc := range map[string]struct {
 		flags int
 		grow  func(f *pinnedFile) int32
 	}{
 		"a write past the limit": {unix.O_WRONLY, func(f *pinnedFile) int32 {
-			f.write(0, full)
+			f.truncate(maxStaged)
 			r, _ := f.s.Write(f.t.Context(), &guestpb.HomeWriteRequest{Path: f.p, Handle: f.h, Offset: maxStaged - 1, Data: []byte("xy")})
 			return r.GetErrno()
 		}},
 		"an append past the limit": {unix.O_WRONLY | unix.O_APPEND, func(f *pinnedFile) int32 {
-			r, _ := f.s.Write(f.t.Context(), &guestpb.HomeWriteRequest{Path: f.p, Handle: f.h, Data: []byte(full)})
+			f.truncate(maxStaged)
+			r, _ := f.s.Write(f.t.Context(), &guestpb.HomeWriteRequest{Path: f.p, Handle: f.h, Data: []byte("x")})
 			return r.GetErrno()
 		}},
 		"a write far past the end": {unix.O_WRONLY, func(f *pinnedFile) int32 {
@@ -112,7 +112,10 @@ func TestAStagedPinnedFileNeverGrowsPastItsLimit(t *testing.T) {
 			}
 			expectWhole(t, name, home, rel, b, old)
 			f.release()
-			expectWhole(t, "the close", home, rel, b, old, full)
+			host := readHost(t, filepath.Join(home, rel))
+			if full := old + strings.Repeat("\x00", maxStaged-len(old)); host != old && host != full {
+				t.Errorf("after the close the host reads %d bytes %.40q..., want the old file or it filled to the limit", len(host), host)
+			}
 		})
 	}
 }
@@ -152,39 +155,64 @@ func TestAPublicationBelowTheReserveLeavesTheFile(t *testing.T) {
 // reaches the service after the second open, which truncates the shared
 // stage while that Release publishes. The publication is of the first save
 // whole, and the second save's own close then publishes it, or nothing if
-// it wrote nothing.
+// it wrote nothing. The guest sends open(O_TRUNC) as an open and a size
+// set by path; the service also takes O_TRUNC at the open.
 func TestASecondSaveNeverEmptiesTheFirstSavesPublication(t *testing.T) {
 	rel := pinnedNames[0]
 	first, second := madeUp(rel, "first", 200), madeUp(rel, "second", 250)
 	for name, writes := range map[string]bool{"the second save writes": true, "the second save writes nothing": false} {
-		t.Run(name, func(t *testing.T) {
-			home := pinnedHome(t)
-			a, b := pinnedVM(t, home), pinnedVM(t, home)
-			p := pinnedShare(rel)
-			one := openPinned(t, a, p, unix.O_WRONLY|unix.O_TRUNC)
-			one.write(0, first)
-			handleIDs++
-			two := &pinnedFile{t: t, s: a, p: p, h: handle(handleIDs, unix.O_WRONLY|unix.O_TRUNC)}
-			var opened *guestpb.HomeEntryReply
-			var done <-chan struct{}
-			a.publishing = func() {
-				a.publishing = nil
-				done = meanwhile(func() { opened, _ = a.Open(t.Context(), &guestpb.HomeOpenRequest{Path: p, Handle: two.h}) })
+		for _, byPath := range []bool{true, false} {
+			run := name
+			if byPath {
+				run += ", truncated by path"
 			}
-			one.release()
-			<-done
-			two.must("the second open", opened.GetErrno())
-			two.h.Node = opened.GetAttr().GetNode()
-			expectWhole(t, "the first save's late close", home, rel, b, first)
-			if writes {
-				two.write(0, second)
+			t.Run(run, func(t *testing.T) {
+				home := pinnedHome(t)
+				a, b := pinnedVM(t, home), pinnedVM(t, home)
+				p := pinnedShare(rel)
+				flags, size := unix.O_WRONLY|unix.O_TRUNC, uint64(0)
+				if byPath {
+					flags = unix.O_WRONLY
+				}
+				truncate := func() int32 {
+					if !byPath {
+						return 0
+					}
+					r, _ := a.Setattr(t.Context(), &guestpb.HomeSetattrRequest{Path: p, Size: &size})
+					return r.GetErrno()
+				}
+				one := openPinned(t, a, p, flags)
+				one.must("the first truncate", truncate())
+				one.write(0, first)
+				handleIDs++
+				two := &pinnedFile{t: t, s: a, p: p, h: handle(handleIDs, flags)}
+				var opened *guestpb.HomeEntryReply
+				var truncated int32
+				var done <-chan struct{}
+				a.publishing = func() {
+					a.publishing = nil
+					done = meanwhile(func() {
+						if opened, _ = a.Open(t.Context(), &guestpb.HomeOpenRequest{Path: p, Handle: two.h}); opened.GetErrno() == 0 {
+							truncated = truncate()
+						}
+					})
+				}
+				one.release()
+				<-done
+				two.must("the second open", opened.GetErrno())
+				two.must("the second truncate", truncated)
+				two.h.Node = opened.GetAttr().GetNode()
+				expectWhole(t, "the first save's late close", home, rel, b, first)
+				if writes {
+					two.write(0, second)
+					two.release()
+					expectWhole(t, "the second save's close", home, rel, b, second)
+					return
+				}
 				two.release()
-				expectWhole(t, "the second save's close", home, rel, b, second)
-				return
-			}
-			two.release()
-			expectWhole(t, "the second save's close", home, rel, b, first)
-		})
+				expectWhole(t, "the second save's close", home, rel, b, first)
+			})
+		}
 	}
 }
 

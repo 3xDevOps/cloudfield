@@ -37,12 +37,12 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 			return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 		}
 	}
-	of := &openFile{share: e.share, writer: writes(flags)}
+	of := &openFile{share: e.share, writes: writes(flags)}
 	if e.isRoot() && e.share.Pinned && !e.share.ReadOnly {
-		if of.writer {
-			of.stage = s.stageFor(e.share, flags&unix.O_TRUNC != 0)
-		} else {
+		if !of.writes {
 			of.stage = s.stageOf(e.share, true)
+		} else if of.writer = s.stageFor(e.share, flags&unix.O_TRUNC != 0); of.writer != nil {
+			of.stage = of.writer.st
 		}
 	}
 	if of.stage != nil {
@@ -83,13 +83,15 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 
 // openFile is a handle's file, its node and the share it was opened in. A
 // handle of a pinned file that writes, or was opened while the VM's write
-// was unpublished, has the file's stage.
+// was unpublished, has the file's stage, and one that writes it, its
+// writer.
 type openFile struct {
 	*os.File
 	share  *share
 	node   uint64
+	writes bool
 	stage  *stage
-	writer bool
+	writer *writer
 }
 
 // Close is called once, by whoever took f out of the handles.
@@ -102,10 +104,13 @@ func (f *openFile) Close() error {
 // step that drops the writer, and the publication's errno is returned.
 func (f *openFile) end(publish bool) (syscall.Errno, error) {
 	err := f.File.Close()
-	if f.stage == nil {
-		return 0, err
+	switch {
+	case f.writer != nil:
+		return f.writer.close(publish), err
+	case f.stage != nil:
+		f.stage.release()
 	}
-	return f.stage.release(f.writer, publish && f.writer), err
+	return 0, err
 }
 
 // setattr changes the open file itself, which may have been renamed over
@@ -266,7 +271,7 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*openFile, syscall.Err
 		_ = f.Close()
 		return nil, unix.ENFILE
 	}
-	of := &openFile{File: f, share: e.share, node: node}
+	of := &openFile{File: f, share: e.share, node: node, writes: writes(flags)}
 	s.handles[h.GetId()] = of
 	return of, 0
 }
@@ -348,8 +353,8 @@ func (s *server) Fsync(_ context.Context, req *guestpb.HomeHandleRequest) (*gues
 	f, errno := s.handle(req.GetPath(), req.GetHandle())
 	switch {
 	case errno != 0:
-	case f.stage != nil && f.writer:
-		errno = f.stage.publish()
+	case f.writer != nil:
+		errno = f.writer.publish()
 	default:
 		errno = withFD(f.File, func(fd int) syscall.Errno {
 			if req.GetDatasync() {

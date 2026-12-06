@@ -349,7 +349,7 @@ func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryRepl
 	defer e.close()
 	if e.isRoot() {
 		if st := s.stageOf(e.share, true); st != nil {
-			defer func() { _ = st.release(false, false) }()
+			defer st.release()
 			return s.entryReply(statFD(st.fd))
 		}
 	}
@@ -403,7 +403,7 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 	if e.isRoot() && e.share.Pinned {
 		if st := s.stageOf(e.share, false); st != nil {
 			attr, staged, held := st.setattr(&s.space, req)
-			_ = st.release(false, false)
+			st.release()
 			if held {
 				return s.entryReply(attr, staged), nil
 			}
@@ -413,14 +413,31 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 			}
 			defer e.close()
 		}
-		// A size set by path with no writer is a whole rewrite of its own.
-		if req.Size != nil {
-			if st := s.newStage(e.share, false); st != nil {
-				return s.entryReply(st.rewrite(&s.space, req)), nil
-			}
+		// Only a writer's stage reaches the file whole; cutting it in
+		// place is left to a handle of this VM that writes it in place.
+		if req.Size != nil && !s.writtenInPlace(e) {
+			return &guestpb.HomeEntryReply{Errno: int32(unix.EBUSY)}, nil
 		}
 	}
 	return s.entryReply(e.statAfter(e.setattr(&s.space, req))), nil
+}
+
+// writtenInPlace reports whether a write handle of e's share, with no
+// stage, has e's file open.
+func (s *server) writtenInPlace(e *entry) bool {
+	st, errno := e.stat()
+	if errno != 0 {
+		return false
+	}
+	node := nodeID(&st)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.handles {
+		if f.share == e.share && f.writes && f.stage == nil && f.node == node {
+			return true
+		}
+	}
+	return false
 }
 
 // statAfter returns e's attributes after an operation that ended in errno.

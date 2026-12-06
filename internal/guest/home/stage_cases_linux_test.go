@@ -47,7 +47,8 @@ func TestAnEmptyPinnedFileIsPublishedOnlyByAnFsync(t *testing.T) {
 }
 
 // A size set without an open for truncation, and an overwrite of part of
-// the file, start from its content and reach the host only when published.
+// the file, start from its content and reach the host only when published;
+// a size set by path once no handle writes the file is refused.
 func TestAPinnedFileChangedWithoutATruncatingOpenStartsFromItsContent(t *testing.T) {
 	for _, rel := range pinnedNames {
 		t.Run(rel, func(t *testing.T) {
@@ -69,10 +70,10 @@ func TestAPinnedFileChangedWithoutATruncatingOpenStartsFromItsContent(t *testing
 			size = 20
 			before := inode(t, filepath.Join(home, rel))
 			r, _ = a.Setattr(t.Context(), &guestpb.HomeSetattrRequest{Path: pinnedShare(rel), Size: &size})
-			f.must("a size set by path with no handle open", r.GetErrno())
-			expectWhole(t, "a size set by path with no handle open", home, rel, b, old[:5]+"XYZ"+old[8:20])
-			if inode(t, filepath.Join(home, rel)) == before {
-				t.Errorf("a size set by path with no handle open cut the file in place")
+			errnoIs(t, "a size set by path with no handle open", r.GetErrno(), unix.EBUSY)
+			expectWhole(t, "a size set by path with no handle open", home, rel, b, old[:5]+"XYZ"+old[8:50])
+			if inode(t, filepath.Join(home, rel)) != before {
+				t.Errorf("a size set by path with no handle open replaced the file")
 			}
 		})
 	}

@@ -52,9 +52,13 @@ func pinnedDir(sh *share, flags int) (int, error) {
 	})
 }
 
-// stageFor returns, with a writer's reference, the stage a write handle of
-// sh binds to: the VM's current one, or a new one.
-func (s *server) stageFor(sh *share, trunc bool) *stage {
+// writer is a write handle's hold on its stage. Only a writer reaches the
+// pinned file, by its handle's Fsync and Release; only Open makes one.
+type writer struct{ st *stage }
+
+// stageFor returns the writer a write handle of sh holds: on the VM's
+// current stage, or a new one.
+func (s *server) stageFor(sh *share, trunc bool) *writer {
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	st := s.stages[sh.index]
@@ -66,7 +70,7 @@ func (s *server) stageFor(sh *share, trunc bool) *stage {
 	}
 	st.users++
 	st.writers++
-	return st
+	return &writer{st: st}
 }
 
 // newStage makes a stage of sh's file holding its content, none with trunc.
@@ -175,29 +179,29 @@ func (st *stage) setattr(sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx
 	return attr, errno, true
 }
 
-// rewrite applies req to a new stage no handle holds, publishes it and
-// discards it.
-func (st *stage) rewrite(sp *space, req *guestpb.HomeSetattrRequest) (unix.Statx_t, syscall.Errno) {
-	defer func() { _ = unix.Close(st.fd) }()
-	attr, errno := setattrStaged(st.fd, sp, req)
-	if errno == 0 {
-		st.dirty.Store(true)
-		errno = st.publish()
-	}
-	return attr, errno
-}
-
-// release drops a reference, a writer's with writer, after publishing the
-// stage when publish, as one step. Once no writer holds the stage, the VM's
-// next handle binds to the file again; the last reference discards what is
-// unpublished.
-func (st *stage) release(writer, publish bool) syscall.Errno {
+// release drops a reader's reference.
+func (st *stage) release() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.drop(false)
+}
+
+// close drops w, after publishing its stage when publish, as one step.
+func (w *writer) close(publish bool) syscall.Errno {
+	w.st.mu.Lock()
+	defer w.st.mu.Unlock()
 	var errno syscall.Errno
 	if publish {
-		errno = st.publishLocked(true)
+		errno = w.publishLocked(true)
 	}
+	w.st.drop(true)
+	return errno
+}
+
+// drop drops a reference, a writer's with writer; st.mu is held. Once no
+// writer holds the stage, the VM's next handle binds to the file again; the
+// last reference discards what is unpublished.
+func (st *stage) drop(writer bool) {
 	st.s.stageMu.Lock()
 	if writer {
 		st.writers--
@@ -212,7 +216,6 @@ func (st *stage) release(writer, publish bool) syscall.Errno {
 		_ = unix.Close(st.fd)
 		st.fd = -1
 	}
-	return errno
 }
 
 func copyFile(dst, src int) syscall.Errno {
@@ -225,19 +228,21 @@ func copyFile(dst, src int) syscall.Errno {
 	}
 }
 
-func (st *stage) publish() syscall.Errno {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.publishLocked(false)
+// publish is w's handle's Fsync.
+func (w *writer) publish() syscall.Errno {
+	w.st.mu.Lock()
+	defer w.st.mu.Unlock()
+	return w.publishLocked(false)
 }
 
-// publishLocked renames a copy of the stage, with its owner, mode and
+// publishLocked renames a copy of w's stage, with its owner, mode and
 // times, over the pinned file when the stage changed since it last did. A
 // name that is no longer a regular file is not replaced. On a write
 // handle's release, an empty stage is not published: a writer killed
 // between its truncate and its write leaves the file as it was, and only an
 // Fsync publishes an empty file. st.mu is held.
-func (st *stage) publishLocked(release bool) syscall.Errno {
+func (w *writer) publishLocked(release bool) syscall.Errno {
+	st := w.st
 	if st.fd < 0 || !st.dirty.Load() {
 		return 0
 	}
@@ -249,14 +254,15 @@ func (st *stage) publishLocked(release bool) syscall.Errno {
 	if st.s.publishing != nil {
 		st.s.publishing()
 	}
-	if errno := st.link(); errno != 0 {
+	if errno := w.link(); errno != 0 {
 		return errno
 	}
 	st.dirty.Store(false)
 	return 0
 }
 
-func (st *stage) link() syscall.Errno {
+func (w *writer) link() syscall.Errno {
+	st := w.st
 	// The copy takes new space until the rename frees the old version.
 	if errno := st.s.space.low(); errno != 0 {
 		return errno
