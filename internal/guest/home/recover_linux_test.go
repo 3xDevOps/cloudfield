@@ -611,6 +611,31 @@ func TestRetakeAfterAReopenOnlyForALockStillHeld(t *testing.T) {
 	}
 }
 
+// A retake whose lock was lost again while its handle was reopened is not
+// sent again at once: the next round takes it again.
+func TestRetakeAfterAReopenNotForALockLostAgain(t *testing.T) {
+	tab := lockTableFor(t)
+	tab.opened(1, 0, 1)
+	take(tab, lockID{node: 1, owner: 5}, 1, 1, 0, 9, unix.F_RDLCK)
+	tab.newRun("run-b")
+	_, retakes, err := tab.recover(noWait())
+	if err != nil || len(retakes) != 1 {
+		t.Fatalf("recover = retakes %+v, %v; want one", retakes, err)
+	}
+	again, why := tab.retook(&retakes[0], lockAnswer{run: "run-b", errno: unix.EBADFD}, false, func() syscall.Errno {
+		if lost, _ := tab.heard("run-b", 1, 2); !lost {
+			t.Error("the lapse during the reopen was not a loss")
+		}
+		return 0
+	})
+	if again || why != "" {
+		t.Errorf("retook = again %v, fence %q; want neither for a lock lost again", again, why)
+	}
+	if _, retakes, err := tab.recover(noWait()); err != nil || len(retakes) != 1 {
+		t.Errorf("the next round = retakes %+v, %v; want the lock taken again", retakes, err)
+	}
+}
+
 // When a refused retake fences its file, the round sends no later retake
 // of that file: it would take nothing the table holds.
 func TestRetakesOfAFileFencedInTheRoundAreNotSent(t *testing.T) {
