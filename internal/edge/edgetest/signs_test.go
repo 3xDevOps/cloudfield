@@ -3,7 +3,6 @@ package edgetest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -145,10 +144,5 @@ func TestClaimNeedsSignedMessages(t *testing.T) {
 	if _, err = h.claim(al, code); err != nil {
 		t.Fatalf("claim with the ready passed as sent: %v", err)
 	}
-	eventually(t, "the edge records the claim", func() error {
-		if owner := h.edgeOwner(s.id); owner == nil || owner.Login != alice.Login {
-			return fmt.Errorf("owner %+v", owner)
-		}
-		return nil
-	})
+	h.waitEdgeOwner(t, s, &alice)
 }

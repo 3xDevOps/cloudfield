@@ -189,8 +189,7 @@ files to itself.
 `make test-integration` and `make test-agents` run with `-race` and the
 `-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
 SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
-runs the Docker suites with `-race`: once when a pull request is marked
-ready, in the merge queue and on `main`.
+runs the Docker suites with `-race` in the merge queue and on `main`.
 
 CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
@@ -884,8 +883,9 @@ request.
 The **Agent pins** workflow (`.github/workflows/agent-pins.yml`) runs the
 script every Monday at 06:00 UTC and on `gh workflow run agent-pins.yml`, and
 opens or updates one pull request from `bot/agent-pins`. Pull request CI runs
-the unit tests on every push and the real-agent suite once, when the pull
-request opens; the merge queue runs that suite on the merge result.
+the unit tests on every push, and the merge queue runs the real-agent suite
+on the merge result; `gh workflow run ci-ready.yml --ref bot/agent-pins`
+runs that suite on the branch before then.
 The workflow never replaces a pull request that carries a commit anyone else
 authored or committed, so push a fix for a failing bump to that branch.
 
@@ -1750,7 +1750,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
 | `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 
-CI's `kvm` job runs the tests in seven shards, each on a runner of its own
+CI's `kvm` job runs the tests in eight shards, each on a runner of its own
 and one package at a time there. A shard is the tests it names, so
 `make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
 
@@ -1762,6 +1762,7 @@ and one package at a time there. A shard is the tests it names, so
 | `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
 | `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
+| `scheduler` | `internal/scheduler` | All of them |
 | `packages` | Every other package | All of them, which is where a new package lands |
 
 The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
@@ -1775,7 +1776,8 @@ libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
 server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
-about 28 minutes, and CI's slowest shard, `sleepwake`, six to seven.
+about 28 minutes, and CI's slowest shards, `vm-rest` and `scheduler`, eight
+to ten.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -1888,14 +1890,12 @@ a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
 
 The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the four
-`integration` jobs and `dashboard-e2e` once per pull request: when it is
-marked ready, or opened ready. A push starts no run of it, so a draft does
-not pay for those jobs, and the author sees a failure before the pull request
-joins the merge queue. Its checks also show as `suite / <job>`. None is
-required, so read them before `gh pr merge`. It skips a pull request that
-`ci-classify-areas.sh` puts in neither the `go` nor the `web` area below. A
-later push neither cancels the run nor starts another; marking the pull
-request ready again does both.
+`integration` jobs and `dashboard-e2e` on a branch when someone starts it:
+`gh workflow run ci-ready.yml --ref <branch>`. Nothing starts it by itself,
+because the merge queue runs the same jobs on every entry; run it before
+queueing a change whose failure there would hold up the entries behind it,
+such as a change to those jobs. Its checks show as `suite / <job>` and none
+is required. A second run on the same branch cancels the first.
 
 The merge queue runs the jobs a change is likely to break: the pull request
 jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,
@@ -2001,7 +2001,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [eight shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a

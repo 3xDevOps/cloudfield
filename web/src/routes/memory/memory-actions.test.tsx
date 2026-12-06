@@ -101,6 +101,40 @@ describe('memory page writes', () => {
     expect(screen.queryByRole('region', { name: 'Add a note' })).toBeNull()
   })
 
+  it('shows what a stored add could not do as a warning toast', async () => {
+    seed()
+    const note = memoryItem({ id: 'note-new0000004', title: 'Ship on Fridays', body: 'Ship on Fridays' })
+    const said = `Activity may not show that ${note.id} was added: bus down`
+    const warning = vi.spyOn(toast, 'warning')
+    const memoryAdd = vi.fn<Api['memoryAdd']>(async () => ({ item: note, warnings: [said, 'similar notes could not be listed: index busy'] }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memoryAdd, memorySearch: vi.fn(async () => ({ items: [agentNote] })) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add note' }))
+    fireEvent.change(composer().getByLabelText('Note'), { target: { value: note.body } })
+    fireEvent.click(composer().getByRole('button', { name: 'Add note' }))
+
+    await waitFor(() => expect(footer()).toBe(`Added ${note.id}`))
+    expect(warning.mock.calls).toEqual([[said], [`${note.id}: similar notes could not be listed: index busy`]])
+  })
+
+  it('shows an add warning as a toast when the composer closed before the add answered', async () => {
+    seed()
+    const note = memoryItem({ id: 'note-new0000005', title: 'Ship on Fridays', body: 'Ship on Fridays' })
+    const said = `Activity may not show that ${note.id} was added: bus down`
+    const warning = vi.spyOn(toast, 'warning')
+    const adding = Promise.withResolvers<MemoryAddResult>()
+    const memoryAdd = vi.fn<Api['memoryAdd']>(() => adding.promise)
+    render(<MemoryRoute params={{}} client={fakeApi({ memoryAdd, memorySearch: vi.fn(async () => ({ items: [agentNote] })) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add note' }))
+    fireEvent.change(composer().getByLabelText('Note'), { target: { value: note.body } })
+    fireEvent.click(composer().getByRole('button', { name: 'Add note' }))
+    await waitFor(() => expect(memoryAdd).toHaveBeenCalled())
+    fireEvent.click(composer().getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('region', { name: 'Add a note' })).toBeNull()
+
+    await act(async () => adding.resolve({ item: note, warnings: [said] }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(said))
+  })
+
   it('says a duplicate is already kept, and Escape cancels the composer', async () => {
     seed()
     const memoryAdd = vi.fn<Api['memoryAdd']>(async () => ({ item: agentNote, duplicate: true }))
