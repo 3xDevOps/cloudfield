@@ -200,6 +200,7 @@ func TestStateReasonComesFromValues(t *testing.T) {
 		{Idle, "", 0, true, "Usage limit reached on x", "agent: Usage limit reached on x"},
 		{Idle, "", 0, false, "needs input: which one?", "agent: needs input: which one?"},
 		{Idle, "", 0, false, "agent reported failure", "agent: agent reported failure"},
+		{Idle, "", 0, false, "agent: reported success", "agent: agent: reported success"},
 		{Idle, "", 0, false, "stalled: possibly — no output", "agent: stalled: possibly — no output"},
 		{Working, "", 0, false, "working in background", "agent: working in background"},
 		{Idle, "", 0, false, "", ""},
