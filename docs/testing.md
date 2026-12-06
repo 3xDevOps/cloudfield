@@ -1748,7 +1748,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
 | `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 
-CI's `kvm` job runs the tests in seven shards, each on a runner of its own
+CI's `kvm` job runs the tests in eight shards, each on a runner of its own
 and one package at a time there. A shard is the tests it names, so
 `make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
 
@@ -1760,6 +1760,7 @@ and one package at a time there. A shard is the tests it names, so
 | `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
 | `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
+| `scheduler` | `internal/scheduler` | All of them |
 | `packages` | Every other package | All of them, which is where a new package lands |
 
 The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
@@ -1773,7 +1774,8 @@ libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
 server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
-about 28 minutes, and CI's slowest shard, `sleepwake`, six to seven.
+about 28 minutes, and CI's slowest shards, `vm-rest` and `scheduler`, eight
+to ten.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -1999,7 +2001,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [eight shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
