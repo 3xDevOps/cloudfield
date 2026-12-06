@@ -216,16 +216,17 @@ func TestASizeSetByPathNeverPublishesAWritersStage(t *testing.T) {
 
 // A mode set by path before a writer's close goes with its publication; one
 // set while the close publishes, or after it, reaches the published file
-// in place.
+// in place, and one set while a close below the reserve publishes nothing
+// reaches the file as it was, without publishing the writer's version.
 func TestAModeSetByPathAroundAWritersClose(t *testing.T) {
 	rel := pinnedNames[3]
-	next := madeUp(rel, "new", 120)
-	for _, order := range []string{"before", "during", "after"} {
+	old, next := madeUp(rel, "old", 300), madeUp(rel, "new", 120)
+	for _, order := range []string{"before", "during", "during a refused", "after"} {
 		t.Run(order, func(t *testing.T) {
 			home := pinnedHome(t)
 			host := filepath.Join(home, rel)
-			a, b := pinnedVM(t, home), pinnedVM(t, home)
-			w := openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+			a, b := newMeasuredVM(t, home), pinnedVM(t, home)
+			w := openPinned(t, a.server, pinnedShare(rel), unix.O_WRONLY)
 			w.truncate(0)
 			w.write(0, next)
 			mode := uint32(0o604)
@@ -234,29 +235,39 @@ func TestAModeSetByPathAroundAWritersClose(t *testing.T) {
 				return r.GetErrno()
 			}
 			var errno int32
-			var published uint64
+			want := next
 			switch order {
 			case "before":
 				errno = chmod()
 				w.release()
-			case "during":
+			case "during", "during a refused":
 				var done <-chan struct{}
 				a.publishing = func() {
 					a.publishing = nil
+					if order == "during a refused" {
+						a.free.Store(1 << 30)
+						a.next(nil)
+					}
 					done = meanwhile(func() { errno = chmod() })
 				}
-				w.release()
+				r, _ := a.Release(t.Context(), &guestpb.HomeHandleRequest{Path: w.p, Handle: w.h})
 				<-done
+				if order == "during a refused" {
+					errnoIs(t, "a close below the reserve", r.GetErrno(), unix.EIO)
+					want = old
+				} else {
+					w.must("release", r.GetErrno())
+				}
 			case "after":
 				w.release()
-				published = inode(t, host)
+				published := inode(t, host)
 				errno = chmod()
 				if inode(t, host) != published {
 					t.Errorf("a mode set by path after the close replaced the file")
 				}
 			}
 			w.must("chmod "+order+" the close", errno)
-			expectWhole(t, "the close", home, rel, b, next)
+			expectWhole(t, "the close", home, rel, b, want)
 			var st unix.Stat_t
 			if err := unix.Lstat(host, &st); err != nil || st.Mode&0o7777 != mode {
 				t.Errorf("the file's mode is %o, %v; want %o", st.Mode&0o7777, err, mode)
