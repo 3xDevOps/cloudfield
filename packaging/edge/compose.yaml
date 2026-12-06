@@ -15,27 +15,27 @@ services:
     stop_grace_period: 30s
     read_only: true
     environment:
-      AETHER_EDGE_SIGNIN_ORIGIN: https://auth.example.com
-      AETHER_EDGE_RELAY_ORIGIN: https://edge.example.com
-      AETHER_EDGE_PROXY_LISTEN: ":8443"
+      CLOUDFIELD_EDGE_SIGNIN_ORIGIN: https://auth.example.com
+      CLOUDFIELD_EDGE_RELAY_ORIGIN: https://edge.example.com
+      CLOUDFIELD_EDGE_PROXY_LISTEN: ":8443"
       # Traefik's own fixed address on the proxy network, never its subnet.
-      AETHER_EDGE_TRUSTED_PROXIES: <traefik-address>/32
-      AETHER_EDGE_EGRESS_BUDGET: "0"
-      AETHER_EDGE_GITHUB_CLIENT_ID: <github-client-id>
-      AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github-client-secret
+      CLOUDFIELD_EDGE_TRUSTED_PROXIES: <traefik-address>/32
+      CLOUDFIELD_EDGE_EGRESS_BUDGET: "0"
+      CLOUDFIELD_EDGE_GITHUB_CLIENT_ID: <github-client-id>
+      CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github-client-secret
       # A second origin pair with its own OAuth app (docs/edge.md, "More
       # than one address pair"); add its hosts to the router rule and its
       # secret below.
-      #AETHER_EDGE_ORIGIN_PAIRS: https://auth.example.net https://edge.example.net <github-client-id-2> /run/secrets/github-client-secret-2
+      #CLOUDFIELD_EDGE_ORIGIN_PAIRS: https://auth.example.net https://edge.example.net <github-client-id-2> /run/secrets/github-client-secret-2
       # Mark the first pair retiring in favour of the second (docs/edge.md,
       # "Retiring an address pair"); the date is optional and only shown.
-      #AETHER_EDGE_RETIRING_PAIRS: https://edge.example.com https://edge.example.net <YYYY-MM-DD>
+      #CLOUDFIELD_EDGE_RETIRING_PAIRS: https://edge.example.com https://edge.example.net <YYYY-MM-DD>
       # Retire the pair that was first after making the second the first
       # (docs/edge.md, "Retired"); keep its hosts in the router rule.
-      #AETHER_EDGE_RETIRED_PAIRS: https://auth.example.com https://edge.example.com https://edge.example.net
+      #CLOUDFIELD_EDGE_RETIRED_PAIRS: https://auth.example.com https://edge.example.com https://edge.example.net
       # The regional relays servers may choose from, comma-separated, each
       # on a host of its own (docs/edge.md, "Regional relays").
-      #AETHER_EDGE_REGIONAL_RELAYS: https://<regional-relay-host>
+      #CLOUDFIELD_EDGE_REGIONAL_RELAYS: https://<regional-relay-host>
     secrets:
       - github-client-secret
       #- github-client-secret-2

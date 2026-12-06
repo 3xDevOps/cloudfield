@@ -172,7 +172,7 @@ func TestRelayOptions(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"no origin", with("CLOUDFIELD_EDGE_REGIONAL_ORIGIN", ""), `--regional-origin must be https://host[:port], not ""; set it or AETHER_EDGE_REGIONAL_ORIGIN`},
+		{"no origin", with("CLOUDFIELD_EDGE_REGIONAL_ORIGIN", ""), `--regional-origin must be https://host[:port], not ""; set it or CLOUDFIELD_EDGE_REGIONAL_ORIGIN`},
 		{"plain http without --dev-listen", with("CLOUDFIELD_EDGE_REGIONAL_ORIGIN", devRegionalOrigin), "--regional-origin must be https://host[:port]"},
 		{"https with --dev-listen", with("AETHER_EDGE_DEV_LISTEN", "127.0.0.1:8080"), "--dev-listen serves plain HTTP, so --regional-origin must be http://"},
 		{"no key", with("AETHER_EDGE_PUBLIC_KEY", ""), `--public-key "" is not an Ed25519 public key in base64`},
@@ -185,8 +185,8 @@ func TestRelayOptions(t *testing.T) {
 		{"a line feed after the comma", with("AETHER_EDGE_PUBLIC_KEY", k1+",\n"+k2), `--public-key "` + k1 + `,\n` + k2 + `" holds a line break`},
 		{"a carriage return after the comma", with("AETHER_EDGE_PUBLIC_KEY", k1+",\r\n"+k2), `--public-key "` + k1 + `,\r\n` + k2 + `" holds a line break`},
 		{"a line break inside the second key", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k2[:20]+"\n"+k2[20:]), `holds a line break`},
-		{"three keys", with("AETHER_EDGE_PUBLIC_KEY", three), "--public-key holds 3 keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma"},
-		{"one key twice", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1), "--public-key names the key " + fingerprintOf(t, k1) + " twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys"},
+		{"three keys", with("AETHER_EDGE_PUBLIC_KEY", three), "--public-key holds 3 keys; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two separated by a comma"},
+		{"one key twice", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1), "--public-key names the key " + fingerprintOf(t, k1) + " twice; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two different keys"},
 		{"one key twice, written two ways", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1Again), "--public-key names the key " + fingerprintOf(t, k1) + " twice"},
 	} {
 		if _, err := parseRelayOptions(nil, envOf(tt.env)); err == nil || !strings.Contains(err.Error(), tt.want) {

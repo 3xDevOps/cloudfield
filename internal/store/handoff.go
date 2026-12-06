@@ -217,6 +217,15 @@ func (d *DB) GetHandoffOutbox(ctx context.Context, id string) (*HandoffOutbox, e
 	return h, nil
 }
 
+// RunHandedOff reports whether session run was ever handed off.
+func (d *DB) RunHandedOff(ctx context.Context, run domain.RunID) (bool, error) {
+	var handed bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM handoff_outbox WHERE run_id = ?)`, run).Scan(&handed); err != nil {
+		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	return handed, nil
+}
+
 func (d *DB) ListPendingHandoffOutbox(ctx context.Context, limit int) ([]*HandoffOutbox, error) {
 	items, _, err := d.ListPendingHandoffOutboxPage(ctx, "", limit)
 	return items, err

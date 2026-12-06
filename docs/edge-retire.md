@@ -783,10 +783,10 @@ they go under `environment:` as `NAME: value`.
 
 ```
 # while the pair is retiring (steps 1 to 3 below)
-AETHER_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
+CLOUDFIELD_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
 
 # once it is retired (step 4 on): the line above is removed
-AETHER_EDGE_RETIRED_PAIRS=https://auth-old.example.com https://edge-old.example.com https://edge-new.example.com
+CLOUDFIELD_EDGE_RETIRED_PAIRS=https://auth-old.example.com https://edge-old.example.com https://edge-new.example.com
 ```
 
 `--retiring-pairs` is `<relay origin> <replacement relay origin>
@@ -848,7 +848,7 @@ Other refusals at step 4:
 | Refusal | Fix |
 | --- | --- |
 | `--retired-pairs: https://auth-old.example.com is still served; remove its pair from --origin-pairs in the same edit` | Remove the pair from `--origin-pairs` |
-| `--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (AETHER_EDGE_ORIGIN_PAIRS)` | Remove the `--retiring-pairs` entry once only one pair is served |
+| `--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (CLOUDFIELD_EDGE_ORIGIN_PAIRS)` | Remove the `--retiring-pairs` entry once only one pair is served |
 | `--retired-pairs: https://edge-new.example.com, the replacement of https://edge-old.example.com, is retiring; name a pair that stays` | Name a replacement that is not retiring |
 | `--retired-pairs names <n> pairs; an edge keeps at most 16` | At most 16 entries |
 | `--retiring-pairs and --retired-pairs name <n> pairs together, and a server is sent at most 16 notices: retire this pair once fewer pairs are retiring or retired` | Fewer entries in both options together |
@@ -936,27 +936,27 @@ started:
 
 ```
 # before
-AETHER_EDGE_SIGNIN_ORIGIN=https://auth-old.example.com
-AETHER_EDGE_RELAY_ORIGIN=https://edge-old.example.com
-AETHER_EDGE_GITHUB_CLIENT_ID=<old-client-id>
-AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=<first-secret-file>
-AETHER_EDGE_ORIGIN_PAIRS=https://auth-new.example.com https://edge-new.example.com <new-client-id> <second-secret-file>
-AETHER_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
+CLOUDFIELD_EDGE_SIGNIN_ORIGIN=https://auth-old.example.com
+CLOUDFIELD_EDGE_RELAY_ORIGIN=https://edge-old.example.com
+CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=<old-client-id>
+CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=<first-secret-file>
+CLOUDFIELD_EDGE_ORIGIN_PAIRS=https://auth-new.example.com https://edge-new.example.com <new-client-id> <second-secret-file>
+CLOUDFIELD_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
 
 # after the swap (step 3)
-AETHER_EDGE_SIGNIN_ORIGIN=https://auth-new.example.com
-AETHER_EDGE_RELAY_ORIGIN=https://edge-new.example.com
-AETHER_EDGE_GITHUB_CLIENT_ID=<new-client-id>
-AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=<second-secret-file>
-AETHER_EDGE_ORIGIN_PAIRS=https://auth-old.example.com https://edge-old.example.com <old-client-id> <first-secret-file>
-AETHER_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
+CLOUDFIELD_EDGE_SIGNIN_ORIGIN=https://auth-new.example.com
+CLOUDFIELD_EDGE_RELAY_ORIGIN=https://edge-new.example.com
+CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=<new-client-id>
+CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=<second-secret-file>
+CLOUDFIELD_EDGE_ORIGIN_PAIRS=https://auth-old.example.com https://edge-old.example.com <old-client-id> <first-secret-file>
+CLOUDFIELD_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
 
 # after retiring (step 4)
-AETHER_EDGE_SIGNIN_ORIGIN=https://auth-new.example.com
-AETHER_EDGE_RELAY_ORIGIN=https://edge-new.example.com
-AETHER_EDGE_GITHUB_CLIENT_ID=<new-client-id>
-AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=<second-secret-file>
-AETHER_EDGE_RETIRED_PAIRS=https://auth-old.example.com https://edge-old.example.com https://edge-new.example.com
+CLOUDFIELD_EDGE_SIGNIN_ORIGIN=https://auth-new.example.com
+CLOUDFIELD_EDGE_RELAY_ORIGIN=https://edge-new.example.com
+CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=<new-client-id>
+CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=<second-secret-file>
+CLOUDFIELD_EDGE_RETIRED_PAIRS=https://auth-old.example.com https://edge-old.example.com https://edge-new.example.com
 ```
 
 Each client id keeps its secret: where the first pair's secret file is a
@@ -1101,7 +1101,7 @@ which commits it has, so before it is on again (`sudo systemctl enable
 --now` with the same two units), and before any `aether-edge-update
 --rollback`, check that the release it would run has both options.
 `--rollback` returns to the release in the `previous` file of the
-updater's state directory. Set `AETHER_EDGE_UPDATE_RELAY_URL` to the new
+updater's state directory. Set `CLOUDFIELD_EDGE_UPDATE_RELAY_URL` to the new
 relay origin before step 4, since the updater's checks get `410` at a
 retired one ([edge.md](edge.md#automatic-updates)).
 

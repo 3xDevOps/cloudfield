@@ -204,6 +204,54 @@ export interface RunCloseCheck {
   error?: { code: number; message: string }
 }
 
+/** One item version, or with `session` one session, a context pack named (`knowledge.delivery`, docs/knowledge.md). */
+export interface KnowledgeDeliveryLine {
+  id: string
+  version?: number
+  session?: boolean
+  block: string
+  shown: string
+  why: string
+  /** Why it was not given in full; absent when it was. */
+  held_back?: string
+  kind?: string
+  title?: string
+  approved_by?: string
+  author?: string
+  author_session?: string
+  harness?: string
+  model?: string
+  /** The version is no longer stored. */
+  removed?: boolean
+}
+
+/** The newest context pack a session was given. `text` comes only when asked for, to workspace admins and to the owner of a session never handed off. */
+export interface KnowledgeDelivery {
+  seq: number
+  event: string
+  channel: string
+  /** Where its context.md write stands: pending, written, failed or superseded. */
+  file_state: string
+  file_error?: string
+  created_at: string
+  text?: string
+  /** Why the text is not given to the caller: handed_off, not_owner or unreadable. */
+  text_withheld?: string
+  purged?: boolean
+  /** Authority items over budget among `lines`, and how many of those the pack did not name even by id. */
+  overflow?: number
+  counted_only?: number
+  lines: KnowledgeDeliveryLine[]
+  /** Lines no longer stored or outside what the caller reaches. */
+  unreadable?: number
+}
+
+/** `knowledge.delivery`: nothing but the switch while the workspace's knowledge switch is off. */
+export interface KnowledgeDeliveryResult {
+  switched_on: boolean
+  delivery?: KnowledgeDelivery
+}
+
 /** One condition a run registered with `report --outcome waiting --until`. */
 /** `run.held`: what held a session's VM back for CPU or memory. `lines` are the server's sentences, empty when there is nothing to say. */
 export interface RunHeld {
@@ -740,6 +788,7 @@ export interface MemoryItem {
   author_name?: string
   run_id?: string
   harness?: string
+  model?: string
   commit?: string
   pr_number?: number
   pr_state?: string

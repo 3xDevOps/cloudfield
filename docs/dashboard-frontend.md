@@ -6333,6 +6333,33 @@ and applies again once there is room. Sections (`details.tsx`):
   its id client-side, so a `run.room.list` page already in flight when it lands
   cannot re-add the row, and a retried send that turns out to target an
   already-deleted note drops its own sticky too, rather than leaving an orphan.
+- **Context**: only where the session's workspace has its knowledge switch
+  on ([knowledge.md](knowledge.md#the-context-section)): the newest context
+  pack the session was given, read from `knowledge.delivery` when Details
+  opens, again when the session starts or changes owner, on a
+  `memory.change` or knowledge switch note for its workspace, on any
+  `run.deleted`, `workspace.access`, `member.access` or
+  `workspace.deleted`, and every 5 seconds while a session started under
+  5 minutes ago has no pack. Each read is numbered and applied whole,
+  delivery and text together; a reply a newer read made stale is
+  dropped. While the text is open each re-read asks for it too, so an
+  unchanged pack keeps it open. Version ("v1 · built at launch", no claim
+  that the agent got the pack) and Route, each with a muted hint; a
+  failed write's recorded error in red; the **Show the pack text**
+  secondary button, which reads the text from the server into a code block with
+  **Copy** and a bottom fade while more is below, or why the
+  text is not there (deleted by a purge, the session changed hands, not
+  the reader's, or it names a line the reader cannot read); a muted line
+  naming the over-budget ids the pack named; the lines under
+  **Authority**, **Reference** and **Not given in full**, each heading
+  with a `CountBadge` and a one-line hint, each line a kind badge and
+  title over a muted line of version, why and where it came from, a held
+  line with its id in unbroken code font; and a muted count of lines the reader cannot read. With
+  no pack it says "No context pack is recorded for this session." (or
+  that it is still starting) and which sessions get the team memory
+  brief instead. A method-not-found answer from an older server or
+  gateway hides the section; any other failed read shows the error with
+  **Retry**.
 - **Details**: the task, Owner, Agent account (when it is someone else's),
   Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
   the account and login that pay, since a session does not know the

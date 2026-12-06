@@ -219,7 +219,7 @@ func getMetrics(addr, path string) (int, []byte, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get("http://" + addr + path)
 	if err != nil {
-		return 0, nil, fmt.Errorf("no edge answers on %s: %w; when serve or relay was given --metrics-listen, give this command the same address or set AETHER_EDGE_METRICS_LISTEN for both", addr, err)
+		return 0, nil, fmt.Errorf("no edge answers on %s: %w; when serve or relay was given --metrics-listen, give this command the same address or set CLOUDFIELD_EDGE_METRICS_LISTEN for both", addr, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -271,7 +271,7 @@ func relays(args []string, getenv func(string) string, stdout io.Writer) error {
 		return json.NewEncoder(stdout).Encode(rep.Relays)
 	}
 	if len(rep.Relays) == 0 {
-		_, err = fmt.Fprintln(stdout, "this edge lists no regional relays; list them in --regional-relays (AETHER_EDGE_REGIONAL_RELAYS) and restart it")
+		_, err = fmt.Fprintln(stdout, "this edge lists no regional relays; list them in --regional-relays (CLOUDFIELD_EDGE_REGIONAL_RELAYS) and restart it")
 		return err
 	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)

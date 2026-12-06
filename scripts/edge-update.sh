@@ -65,11 +65,11 @@ while [ $# -gt 0 ]; do
 done
 [ "$restore_backup$drop_pairs" = 00 ] || [ "$mode" = rollback ] || usage
 
-# Prints the name in effect of setting EDGE_$1: CLOUDFIELD_EDGE_$1 when it
-# is not empty, else AETHER_EDGE_$1. Messages name it, so an operator
-# changes the variable that counts.
+# Prints the name in effect of setting EDGE_$1: AETHER_EDGE_$1 when only
+# it is set and not empty, else CLOUDFIELD_EDGE_$1. Messages name it, so an
+# operator changes the variable that counts.
 setting() {
-	eval "[ -n \"\${CLOUDFIELD_EDGE_$1:-}\" ]" && echo "CLOUDFIELD_EDGE_$1" || echo "AETHER_EDGE_$1"
+	eval "[ -z \"\${CLOUDFIELD_EDGE_$1:-}\" ] && [ -n \"\${AETHER_EDGE_$1:-}\" ]" && echo "AETHER_EDGE_$1" || echo "CLOUDFIELD_EDGE_$1"
 }
 
 # CLOUDFIELD_X wins over AETHER_X when it is not empty.
