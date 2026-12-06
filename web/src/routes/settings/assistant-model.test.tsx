@@ -87,7 +87,7 @@ describe('assistant model setting', () => {
     show('claude', { model: 'claude-retired-4', model_agent: 'claude' })
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
     expect(trigger().textContent).toBe('claude-retired-4')
-    expect(await screen.findByText('claude-retired-4 — not in Claude Code’s list now. The assistant still asks Claude Code for it and says why if Claude Code refuses.')).toBeDefined()
+    expect(await screen.findByText('Not in Claude Code’s list now. The assistant still asks for it; pick another model or Agent default to change it.')).toBeDefined()
   })
 
   it('goes back to Agent default while the model list fails', async () => {
@@ -102,7 +102,7 @@ describe('assistant model setting', () => {
     await user.click(screen.getByRole('option', { name: /^Agent default/ }))
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ model: '', model_agent: 'claude' })
     await waitFor(() => expect(trigger().textContent).toBe('Agent default'))
-    expect(screen.queryByText(/not in Claude Code’s list now/)).toBeNull()
+    expect(screen.queryByText(/Not in Claude Code’s list now/)).toBeNull()
   })
 
   it('saves the model shown again, which another tab may have changed since', async () => {

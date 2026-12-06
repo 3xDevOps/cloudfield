@@ -123,6 +123,37 @@ func TestDefaultModelSurvivesALoadedSession(t *testing.T) {
 	}
 }
 
+// A conversation from before the server kept defaults takes the model its
+// first load reports as the default.
+func TestDefaultModelOfAnEarlierConversation(t *testing.T) {
+	w := newQueueWorld(t)
+	def := w.svc.member(w.member).live().defaultModel
+	w.crash()
+	row, err := w.db.GetAssistantSession(t.Context(), w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.DefaultModel = ""
+	if err = w.db.PutAssistantSession(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	sonnet := "sonnet"
+	if _, err = w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &sonnet, ModelAgent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+	none := ""
+	if _, err = w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &none}); err != nil {
+		t.Fatal(err)
+	}
+	live := w.nextLive(nil)
+	w.until(w.prompt("run echo two", "k2").ID, protocol.AssistantQueueDone)
+	if live.defaultModel != def || live.acp.Model() != def {
+		t.Fatalf("after Agent default: default %q, model %q; want both %q", live.defaultModel, live.acp.Model(), def)
+	}
+}
+
 // A model stored earlier that the agent no longer lists is kept as it is
 // and still asked for; the agent's answer decides.
 func TestUnlistedStoredModelIsKept(t *testing.T) {
@@ -255,13 +286,37 @@ func TestModelFailureIsNotedOnce(t *testing.T) {
 	check(fail(2))
 	// The assistant still answers.
 	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+}
 
-	// A new conversation hears of a failure that persists.
+// A model the agent keeps refusing is noted once in a conversation, and
+// again in the next one.
+func TestModelRefusalIsNotedInEachConversation(t *testing.T) {
+	was := modelTimeout
+	modelTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { modelTimeout = was })
+	w := newQueueWorld(t)
+	sonnet := "sonnet"
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &sonnet, ModelAgent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	w.host.mu.Lock()
+	w.host.holdSetOption = held
+	w.host.mu.Unlock()
+	w.crash()
+	w.start()
+	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
+	if notes := w.modelNotices(); len(notes) != 1 {
+		t.Fatalf("notices in the first conversation = %q, want one", notes)
+	}
 	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
 		t.Fatal(err)
 	}
 	if live, err := w.svc.ensure(t.Context(), w.member, "claude"); err != nil || live == nil {
 		t.Fatalf("start after the reset = %v, %v", live, err)
 	}
-	check(fail(1))
+	if notes := w.modelNotices(); len(notes) != 1 || !strings.HasPrefix(notes[0], `Setting "sonnet" failed`) {
+		t.Fatalf("notices in the new conversation = %q, want one", notes)
+	}
 }

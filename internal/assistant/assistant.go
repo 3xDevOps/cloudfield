@@ -628,8 +628,10 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		}
 	}
 	// A loaded session may report the model the assistant last set as its
-	// current one, so the default is what a new session reported.
-	if record.HarnessSessionID != acpSess.SessionID() {
+	// current one, so the default is what a new session reported. A
+	// conversation from before the server kept defaults has none; the
+	// assistant set no model in it, so its first load reports the default.
+	if record.HarnessSessionID != acpSess.SessionID() || record.DefaultModel == "" {
 		record.HarnessSessionID, record.DefaultModel = acpSess.SessionID(), acpSess.Model()
 	}
 	if err = s.cfg.Store.PutAssistantSession(ctx, record); err != nil {

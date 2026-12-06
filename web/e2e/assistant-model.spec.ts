@@ -8,6 +8,7 @@
 import type { Page, Route } from '@playwright/test'
 import type { Member } from './fixtures'
 import { expect, test } from './fixtures'
+import { memberID, seedWorkspace } from './harness/setup'
 
 const json = (route: Route, body: unknown) =>
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -112,7 +113,7 @@ const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page)
   },
   {
     name: 'unlisted', widths: [1440, 360], plant: { stored: 'claude-retired-4' },
-    act: async (page) => { await expect(page.getByText('claude-retired-4 — not in Claude Code’s list now.', { exact: false })).toBeVisible() },
+    act: async (page) => { await expect(page.getByText('Not in Claude Code’s list now.', { exact: false })).toBeVisible() },
   },
   {
     name: 'no-agent', widths: [1440, 360], plant: { agent: false },
@@ -122,7 +123,7 @@ const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page)
     name: 'loading', widths: [1440, 360], plant: { reading: true },
     act: async (page) => {
       await expect(page.getByText('Reading the setting…').first()).toBeVisible()
-      await expect(picker(page)).toBeDisabled()
+      await expect(picker(page)).toHaveCount(0)
     },
   },
 ]
@@ -139,4 +140,31 @@ for (const state of states) {
       await shoot(page, state.name)
     })
   }
+}
+
+// The launch dialog's Model field uses the same picker. AETHER_SHOT_LABEL
+// names a before or after build in the file name.
+for (const width of [1440, 360]) {
+  test(`the launch dialog's closed Model field at ${width}px`, async ({ page, aether }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    const alice = await aether.member('alice')
+    await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+    aether.installClaudeACPMock(await memberID(alice))
+    await page.route('**/api/v1/agent.models', (route) => json(route, models))
+    await page.goto(alice.url)
+    const listed = page.waitForResponse((response) => response.url().includes('/agent.models'))
+    await page.getByRole('button', { name: 'New session' }).or(page.getByRole('button', { name: 'New', exact: true })).first().click()
+    const dialog = page.getByRole('dialog', { name: 'New session' })
+    const model = dialog.getByRole('combobox', { name: 'Model' })
+    // A phone keeps Model under More options.
+    const more = dialog.getByRole('button', { name: /^More options/ })
+    if (await more.isVisible()) await more.click()
+    await listed
+    await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default · Opus 5.5')
+    if (process.env.AETHER_SCREENSHOT_DIR) {
+      await model.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/launch-model-${width}-${process.env.AETHER_SHOT_LABEL ?? 'after'}.png` })
+    }
+  })
 }

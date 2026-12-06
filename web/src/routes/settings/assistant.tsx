@@ -154,19 +154,19 @@ function ModelSection({ client, settings, onSaved }: { client: Api; settings: As
         labelFor="settings-assistant-model"
         help={help}
         stackControl
-        control={agent && (
+        control={agent && settings && (
           <ModelPicker
             id="settings-assistant-model"
             harness={agent}
             value={saving ?? value}
             onChange={pick}
-            disabled={settings === null || saving !== null}
+            disabled={saving !== null}
             align="end"
             className="w-full sm:w-64"
           />
         )}
       >
-        {unlisted && <p className="text-ui-sm text-muted">{`${value} — not in ${name}’s list now. The assistant still asks ${name} for it and says why if ${name} refuses.`}</p>}
+        {unlisted && <p className="text-ui-sm text-muted">{`Not in ${name}’s list now. The assistant still asks for it; pick another model or Agent default to change it.`}</p>}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
       </SettingRow>
     </SettingsSection>
