@@ -897,18 +897,9 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 		return Patch{}, fmt.Errorf("gitengine: scratch index for session %s: %w", run, err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	index := filepath.Join(dir, "index")
-	objects := filepath.Join(dir, "objects")
-	if mkErr := os.MkdirAll(filepath.Join(objects, "info"), 0o700); mkErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: scratch objects for session %s: %w", run, mkErr)
-	}
-	checkoutObjects, err := e.seedCheckoutIndex(ctx, run, checkout, index)
+	index, err := e.scratchIndex(ctx, dir, checkout, run)
 	if err != nil {
 		return Patch{}, err
-	}
-	alternates := filepath.Join(objects, "info", "alternates")
-	if writeErr := os.WriteFile(alternates, []byte(checkoutObjects+"\n"), 0o600); writeErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, writeErr)
 	}
 	held, err := e.heldRepo(run)
 	if err != nil {

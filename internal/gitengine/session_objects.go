@@ -414,7 +414,12 @@ func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store,
 	return scratch, nil
 }
 
+// linkOwnObjects links into dst the object files of store and of checkout,
+// when there is one, within snapshotTimeout: its callers may hold
+// repoMaintenanceMu.
 func (e *Engine) linkOwnObjects(ctx context.Context, store, checkout, dst string) error {
+	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
 	stored, err := os.OpenRoot(filepath.Join(store, "objects"))
 	if err == nil {
 		err = linkCheckoutObjects(ctx, stored, dst, &objectCopies{})

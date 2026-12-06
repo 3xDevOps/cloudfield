@@ -136,7 +136,7 @@ func TestRemovedCheckoutHistoryBorrowsOnlyTheForkPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A checkout read that raced the removal leaves the store as it is.
-	if _, err = e.scratchObjects(store, filepath.Join(filepath.Dir(store), "run1"), "run1"); err != nil {
+	if _, err = e.scratchObjects(ctx, store, filepath.Join(filepath.Dir(store), "run1"), "run1"); err != nil {
 		t.Fatal(err)
 	}
 	if got, borrowErr := e.borrowedRepo(store); borrowErr != nil || got != repo {

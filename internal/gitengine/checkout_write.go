@@ -25,7 +25,7 @@ import (
 // and opens .git and .git/objects as roots. Every file the server writes into
 // them goes through these handles.
 func (e *Engine) openCheckoutDirs(checkout string) (gitDir, objects *os.Root, err error) {
-	gitDir, _, err = e.openCheckoutGitIndex(checkout)
+	gitDir, err = e.openCheckoutGitIndex(checkout)
 	if err != nil {
 		return nil, nil, err
 	}

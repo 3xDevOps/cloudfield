@@ -297,7 +297,7 @@ func (e *Engine) checkoutHead(ctx context.Context, run domain.RunID, checkout st
 	if err != nil {
 		return "", err
 	}
-	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
+	if _, objectsErr := e.scratchObjects(ctx, store, checkout, run); objectsErr != nil {
 		return "", objectsErr
 	}
 	if ensureErr := e.ensureScratchGitDir(ctx, store, checkout); ensureErr != nil {
@@ -473,13 +473,13 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if err != nil {
 		return "", false, err
 	}
-	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
+	if _, objectsErr := e.scratchObjects(ctx, store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return "", false, err
 	}
-	index, _, _, release, err := e.checkoutIndexCopy(run, checkout)
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
 		return "", false, err
 	}
@@ -495,13 +495,13 @@ func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout str
 	if err != nil {
 		return gitCall{}, nil, err
 	}
-	if _, err = e.scratchObjects(store, checkout, run); err != nil {
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
 		return gitCall{}, nil, err
 	}
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return gitCall{}, nil, err
 	}
-	index, _, _, release, err := e.checkoutIndexCopy(run, checkout)
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
 		return gitCall{}, nil, err
 	}

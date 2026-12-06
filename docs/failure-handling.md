@@ -2545,6 +2545,17 @@ server will not read, such as one where `.git` is a file or `.git/objects` is a
 symlink, is removed together with its recorded history: that history is read
 through the checkout.
 
+While the checkout is there, git reads its objects from
+`checkouts/<run-id>.diffsnap/checkout-reader/objects/`, which the server
+brings up to date before each read with hard links to the checkout's object
+files. A file it cannot hard-link, as when the checkout is on another
+filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
+the server's user does not own, it copies; each copy needs its size plus
+128 MiB, and more than 256 MiB, free on that disk beyond other writes in
+progress. Otherwise snapshots, diffs and publishes of the session fail with
+`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
+free`; free space on that disk and the next one succeeds.
+
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an
 extra repository, the repository of that one's workspace), where the ref

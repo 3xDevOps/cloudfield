@@ -101,10 +101,10 @@ func (v *View) Close() error {
 // checkoutView is what a git over workTree, a session checkout, with gitDir,
 // objects and index sees in its view: the checkout and the empty exec
 // folder read-only, gitDir and the index's folder read-write, and the object
-// folders objects borrows read-only, which must all be the session's. When those include the checkout's own
-// objects folder, it is read-write instead, following no link
-// (gitview.Bind's NoFollow). It is nil when the engine runs git without
-// views.
+// folders objects borrows read-only, which must all be the session's, but
+// for a checkout reader (checkoutReader), which is read-write: git refreshes
+// the time of an object it finds there rather than write a copy into gitDir.
+// It is nil when the engine runs git without views.
 func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview.View, error) {
 	if e.view == nil {
 		return nil, nil
@@ -113,26 +113,16 @@ func (e *Engine) checkoutView(workTree, gitDir, objects, index string) (*gitview
 	if err != nil {
 		return nil, err
 	}
+	write := []string{gitDir, filepath.Dir(index)}
 	for _, p := range borrowed {
 		if !e.sessionPath(p.target) {
 			return nil, fmt.Errorf("gitengine: git over the checkout %s would read the objects in %s, which are not the session's", workTree, p.target)
 		}
-	}
-	view, err := e.viewOf([]string{gitDir, filepath.Dir(index)}, append(borrowed, viewPath{workTree, workTree}, viewPath{e.noExecDir, e.noExecDir}))
-	if err != nil {
-		return nil, err
-	}
-	own := filepath.Join(workTree, ".git", "objects")
-	// Git refreshes the time of an object it finds here rather than write
-	// a copy into gitDir.
-	if slices.ContainsFunc(borrowed, func(p viewPath) bool { return p.target == own }) {
-		source, err := e.viewSource(workTree)
-		if err != nil {
-			return nil, err
+		if p.target == p.host && filepath.Base(filepath.Dir(p.host)) == checkoutReaderDir {
+			write = append(write, p.host)
 		}
-		view.Binds = append(view.Binds, gitview.Bind{Target: own, Source: filepath.Join(source, ".git", "objects"), NoFollow: true})
 	}
-	return view, nil
+	return e.viewOf(write, append(borrowed, viewPath{workTree, workTree}, viewPath{e.noExecDir, e.noExecDir}))
 }
 
 // repoView is what a git in the repository dir sees: dir read-write and the
@@ -165,12 +155,8 @@ type viewPath struct{ target, host string }
 
 // viewOf is the view of a git that writes in write and reads read.
 //
-// An alternates entry naming a checkout's objects is bound at that path,
-// and the helper opens it without following a link, so git reads that
-// folder and no other through it. Where the whole checkout is bound
-// read-only, the entry resolves inside it. A checkout's folder is bound so
-// that opening a path through a link in it fails; git still reads a link
-// itself.
+// A checkout's folder is bound so that opening a path through a link in it
+// fails; git still reads a link itself.
 func (e *Engine) viewOf(write []string, read []viewPath) (*gitview.View, error) {
 	type access struct {
 		host  string

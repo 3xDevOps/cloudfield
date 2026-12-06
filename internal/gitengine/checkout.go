@@ -408,7 +408,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		}
 	}
 	index := filepath.Join(work, "index")
-	if _, err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	if err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
 		return "", err
 	}
 	ref, head, err := e.checkoutHEADRef(checkout)
@@ -859,6 +859,13 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	}
 	if checkoutErr := e.cfg.RemoveCheckout(ctx, checkout); checkoutErr != nil {
 		return fmt.Errorf("gitengine: remove checkout for session %s: %w", run, checkoutErr)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	if err = e.dropCheckoutReader(run, store); err != nil {
+		return fmt.Errorf("gitengine: remove the checkout reader of session %s: %w", run, err)
 	}
 	e.mu.Lock()
 	delete(e.captureIDs, run)

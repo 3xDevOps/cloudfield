@@ -631,8 +631,9 @@ func TestKVMGitViewStagesNoCopyOfTheCheckoutsObjects(t *testing.T) {
 
 // TestKVMGitViewWritesOnlyInsideTheCheckoutsObjects replaces a folder of the
 // checkout's objects with a link after the view is set up, and stages a
-// file whose object it held: staging works and leaves the folder the link
-// names as it was.
+// file whose object it held: staging works and writes nothing into the
+// folder the link names. Git may refresh the time of an object there, which
+// the checkout reader links.
 func TestKVMGitViewWritesOnlyInsideTheCheckoutsObjects(t *testing.T) {
 	for _, folder := range []string{"fan-out", "pack", "info"} {
 		for _, place := range []string{"store", "scratch"} {
@@ -659,28 +660,7 @@ func TestKVMGitViewWritesOnlyInsideTheCheckoutsObjects(t *testing.T) {
 				}
 				moved := filepath.Join(map[string]string{"store": store, "scratch": t.TempDir()}[place], "moved")
 				moveAndLink(t, filepath.Join(checkout, ".git", "objects", name), moved)
-				old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-				times := func() map[string]time.Time {
-					got := map[string]time.Time{}
-					walkErr := filepath.WalkDir(moved, func(path string, _ fs.DirEntry, err error) error {
-						if err != nil {
-							return err
-						}
-						info, err := os.Lstat(path)
-						got[path] = info.ModTime()
-						return err
-					})
-					if walkErr != nil {
-						t.Fatal(walkErr)
-					}
-					return got
-				}
-				for path := range times() {
-					if err = os.Chtimes(path, old, old); err != nil {
-						t.Fatal(err)
-					}
-				}
-				before := times()
+				before := treeState(t, moved)
 				later := time.Now().Add(time.Hour)
 				if err = os.Chtimes(file, later, later); err != nil {
 					t.Fatal(err)
@@ -688,8 +668,8 @@ func TestKVMGitViewWritesOnlyInsideTheCheckoutsObjects(t *testing.T) {
 				if _, _, err = e.runGitWith(t.Context(), call, nil, 0, "add", "-A"); err != nil {
 					t.Fatalf("staging: %v", err)
 				}
-				if after := times(); fmt.Sprint(after) != fmt.Sprint(before) {
-					t.Fatalf("staging changed a folder outside its view:\nbefore %v\nafter  %v", before, after)
+				if after := treeState(t, moved); after != before {
+					t.Fatalf("staging changed a folder outside its view:\nbefore %s\nafter  %s", before, after)
 				}
 			})
 		}
