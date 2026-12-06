@@ -94,6 +94,8 @@ type AssistantStore interface {
 	// zero value but for ShareView and PreferencesEnabled, which are on.
 	AssistantSettings(ctx context.Context, member domain.MemberID) (AssistantSettings, error)
 	PutAssistantSettings(ctx context.Context, member domain.MemberID, settings AssistantSettings) error
+	// AssistantOffMembers lists the members who turned the assistant off.
+	AssistantOffMembers(ctx context.Context) ([]domain.MemberID, error)
 	AssistantRules(ctx context.Context, member domain.MemberID) ([]AssistantRule, error)
 	AddAssistantRule(ctx context.Context, member domain.MemberID, key AssistantRuleKey, wording, summary string) (AssistantRule, error)
 	DeleteAssistantRule(ctx context.Context, member domain.MemberID, id string) error
@@ -238,6 +240,26 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 		settings.SnoozedUntil = time.Unix(until, 0).UTC()
 	}
 	return settings, nil
+}
+
+func (d *DB) AssistantOffMembers(ctx context.Context) ([]domain.MemberID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT member_id FROM assistant_settings WHERE assistant_off ORDER BY member_id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list the members with the assistant off: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []domain.MemberID
+	for rows.Next() {
+		var id domain.MemberID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: list the members with the assistant off: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list the members with the assistant off: %w", err)
+	}
+	return out, nil
 }
 
 func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, settings AssistantSettings) error {

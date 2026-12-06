@@ -193,16 +193,18 @@ func (s *Scheduler) releaseReadyAssistant(ctx context.Context, member domain.Mem
 }
 
 // StopAssistantContainers destroys the member's assistant containers, the
-// one the assistant ran in and the ready one, as when they turn the
-// assistant off. Their home, and with it the conversation, stays.
+// one the assistant ran in, the ready one and an adapter install's, as when
+// they turn the assistant off. Their home, and with it the conversation,
+// stays. The install's goes first, outside the lock: an install holds the
+// lock for as long as it runs, and losing its container ends it. A failed
+// removal does not skip the others.
 func (s *Scheduler) StopAssistantContainers(ctx context.Context, member domain.MemberID) error {
+	install := s.removeByCreationKey(ctx, assistantInstallCreationKey(member))
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := s.releaseReadyAssistant(ctx, member); err != nil {
-		return err
-	}
-	return s.removeAssistantContainer(ctx, member)
+	return errors.Join(install, s.releaseReadyAssistant(ctx, member), s.removeAssistantContainer(ctx, member),
+		s.removeByCreationKey(ctx, assistantInstallCreationKey(member)))
 }
 
 // ReleaseReadyAssistantContainers destroys every member's ready assistant

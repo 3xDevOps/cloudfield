@@ -649,8 +649,9 @@ func TestAssistantOffKeepsAdoptedWatchesNotifying(t *testing.T) {
 	for _, order := range [][2]string{
 		{protocol.WatchSourceDashboard, protocol.WatchSourceAssistant},
 		{protocol.WatchSourceAssistant, protocol.WatchSourceDashboard},
+		{protocol.WatchSourceAssistant, protocol.WatchSourceMCP},
 	} {
-		t.Run(order[0]+" first", func(t *testing.T) {
+		t.Run(order[0]+" then "+order[1], func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			h.level(h.ada, protocol.NotifyAll)

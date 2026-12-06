@@ -285,4 +285,17 @@ describe('approval rules', () => {
     expect(client.assistantStatus).toHaveBeenCalled()
     expect(screen.queryByText(/Could not read the assistant’s status/)).toBeNull()
   })
+
+  it('reads the switch again when the window comes back, as when it was turned off on another device', async () => {
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
+    let use_assistant = true
+    const client = show(['*'], { assistantSettings: vi.fn(async () => ({ ...settings, use_assistant })) })
+    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('true'))
+
+    use_assistant = false
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
+    expect(client.assistantSettings).toHaveBeenCalledTimes(2)
+  })
 })

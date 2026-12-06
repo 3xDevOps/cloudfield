@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -182,14 +183,27 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 }
 
 // TestTurningTheAssistantOffRemovesItsContainers: the container the
-// assistant ran in and the ready one are destroyed, and its home stays.
+// assistant ran in, the ready one and an install's are destroyed, the
+// install's even while an install holds the lock, and its home stays.
 func TestTurningTheAssistantOffRemovesItsContainers(t *testing.T) {
 	t.Parallel()
 	e, start := newReadyEnv(t)
 	running := start()
 	ready := e.prepareAssistant(t)
+	install, err := e.rt.Create(t.Context(), runtime.Spec{Name: "install", Image: "busybox", Command: assistantIdle, CreationKey: assistantInstallCreationKey(e.member.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	home := filepath.Join(AssistantHomeDir(e.sched.cfg.AssistantDir, e.member.ID), ".claude/.credentials.json")
-	if err := e.sched.StopAssistantContainers(t.Context(), e.member.ID); err != nil {
+	lock := e.sched.assistantLock(e.member.ID)
+	lock.Lock()
+	unlock := sync.OnceFunc(lock.Unlock)
+	defer unlock()
+	done := make(chan error, 1)
+	go func() { done <- e.sched.StopAssistantContainers(t.Context(), e.member.ID) }()
+	waitFor(t, "the install's container to go while the lock is held", func() bool { return e.gone(install) })
+	unlock()
+	if err = <-done; err != nil {
 		t.Fatal(err)
 	}
 	if !e.gone(running) || !e.gone(ready) || e.sched.readyAssistant(e.member.ID) != nil {

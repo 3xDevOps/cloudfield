@@ -53,25 +53,26 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 	return out, nil
 }
 
-// turnOff runs under m.op, so a start that read the setting before it
-// changed has finished and is stopped here, and every later one refuses.
+// turnOff destroys the member's containers first, without m.op: a cold
+// sign-in or start holds m.op through its install, and losing its
+// container ends it. Then, under m.op, a start that read the setting before
+// it changed has finished and is stopped, its cards are withdrawn and its
+// containers destroyed again; every later start refuses. A failed step does
+// not skip the others.
 func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
+	first := s.cfg.Host.StopAssistantContainers(ctx, id)
 	m := s.member(id)
 	m.op.Lock()
 	defer m.op.Unlock()
-	if err := s.stop(ctx, m); err != nil {
-		return err
-	}
+	errs := []error{first, s.stop(ctx, m)}
 	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending)
 	if err != nil {
-		return fmt.Errorf("list the cards to withdraw: %w", err)
+		errs = append(errs, fmt.Errorf("list the cards to withdraw: %w", err))
 	}
 	for _, row := range rows {
-		if err = s.withdraw(ctx, m, row.ID); err != nil {
-			return err
-		}
+		errs = append(errs, s.withdraw(ctx, m, row.ID))
 	}
-	return s.cfg.Host.StopAssistantContainers(ctx, id)
+	return errors.Join(append(errs, s.cfg.Host.StopAssistantContainers(ctx, id))...)
 }
 
 // prepare keeps a container ready for the member's next start unless they

@@ -51,6 +51,21 @@ export function AssistantSection({ client }: { client: Api }) {
     }
   }, [client, available, attempt])
 
+  // The switch may change on another device: read the settings again when the page comes back, as the panel reads the status.
+  useEffect(() => {
+    if (!available) return
+    const reread = () => {
+      if (document.visibilityState !== 'visible') return
+      client.assistantSettings().then(setLoaded, (err: unknown) => setError(errorSentence(err)))
+    }
+    window.addEventListener('focus', reread)
+    document.addEventListener('visibilitychange', reread)
+    return () => {
+      window.removeEventListener('focus', reread)
+      document.removeEventListener('visibilitychange', reread)
+    }
+  }, [client, available])
+
   if (!available) return null
 
   const show = (s: AssistantSettings) => {

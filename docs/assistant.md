@@ -142,10 +142,13 @@ sandbox ready. `assistant.start`, `assistant.prompt`, a sign-in for the
 assistant and a connector's `assistant.ask` fail with `the assistant is off: turn on
 Settings → Assistant → Use the Assistant to use it`.
 
-Turning it off stops the assistant's adapter, ending a turn that runs,
-withdraws the approval cards that wait for a decision, so no notification
-announces them, and removes its sandbox and the ready one; its home, with
-the conversation, stays. Prompts still queued fail
+Turning it off removes its sandboxes first (the one it runs in, the ready
+one and an agent install's), which ends a sign-in or install in progress,
+then stops the assistant's adapter, ending a turn that runs, and withdraws
+the approval cards that wait for a decision, so no notification announces
+them; its home, with the conversation, stays. A step that fails does not
+skip the others, and the server finishes the cleanup for every member who
+has it off when it starts again. Prompts still queued fail
 with the same error. Nothing is deleted: the conversation, sign-in, model,
 approval rules and grants stay, and turning it on again shows the same
 conversation. Watches the assistant made stay, but send nothing while it

@@ -84,9 +84,15 @@ func TestAssistantSettings(t *testing.T) {
 	if got, err := db.AssistantSettings(ctx, ada); err != nil || got != want {
 		t.Fatalf("settings after a new conversation = %+v, %v, want %+v", got, err, want)
 	}
+	if off, err := db.AssistantOffMembers(ctx); err != nil || len(off) != 1 || off[0] != ada {
+		t.Fatalf("members with the assistant off = %v, %v, want Ada", off, err)
+	}
 	want = AssistantSettings{NoSuggest: true}
 	if err := db.PutAssistantSettings(ctx, ada, want); err != nil {
 		t.Fatal(err)
+	}
+	if off, err := db.AssistantOffMembers(ctx); err != nil || len(off) != 0 {
+		t.Fatalf("members with the assistant off after turning it on = %v, %v, want none", off, err)
 	}
 	if got, err := db.AssistantSettings(ctx, ada); err != nil || got != want {
 		t.Fatalf("settings after an update = %+v, %v, want %+v", got, err, want)

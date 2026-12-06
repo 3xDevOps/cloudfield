@@ -8643,7 +8643,9 @@ Categories:
   Ask Cloudfield and Fix this buttons); the On text says turning it off ends
   a running turn and keeps the conversation. It shows the new position while it
   saves, and a refusal shows under the row and re-reads the stored value, since
-  a turn-off that failed to stop the assistant is still stored. Its saved
+  a turn-off that failed to stop the assistant is still stored. The page reads
+  the settings again when the window regains focus or becomes visible, so a
+  switch turned on another device shows here. Its saved
   settings update `assistantStatus`, so every entry point appears or goes at
   once. While it is off, **Sign-in** is hidden, and with no agent yet the
   Model row reads **Turn on Use the Assistant above to choose its agent and

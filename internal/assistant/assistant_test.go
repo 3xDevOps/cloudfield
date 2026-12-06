@@ -104,6 +104,18 @@ func (m *memStore) PutAssistantSettings(ctx context.Context, id domain.MemberID,
 	return nil
 }
 
+func (m *memStore) AssistantOffMembers(context.Context) ([]domain.MemberID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.MemberID
+	for id, st := range m.settings {
+		if st.Off {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) GetAssistantSession(_ context.Context, id domain.MemberID) (*store.AssistantSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

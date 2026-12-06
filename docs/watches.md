@@ -226,11 +226,13 @@ watches it made still check their sessions, and one that reaches its end is
 done, but they record no notice: nothing in the watch's history, the
 conversation, a toast, a push or a relay to a session. What happens
 meanwhile counts as seen, so turning the assistant on again sends only what
-happens after. What was still to be sent when you turned it off is dropped
-with `the assistant is off: turn on Settings → Assistant → Use the Assistant`:
-the conversation's delivery and a push not yet sent are `skipped`, a push
-held for a digest is `cleared`, and a relay is `skipped` with `Not relayed: `
-before it. A watch you asked for yourself, before or after the assistant asked for
+happens after. A notice recorded before you turned it off is checked again
+when each delivery is due, and dropped if the assistant is off then, with
+`the assistant is off: turn on Settings → Assistant → Use the Assistant`:
+the conversation's delivery and a push are `skipped`, a push held for a
+digest is `cleared` when the digest goes out, and a relay is `skipped` with
+`Not relayed: ` before it. One already being sent finishes, and one still
+held when you turn the assistant back on is delivered. A watch you asked for yourself, before or after the assistant asked for
 the same one, keeps recording, pushing and relaying its notices; only the
 write into the conversation is `skipped`.
 

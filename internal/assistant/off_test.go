@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -193,5 +194,62 @@ func TestTurningTheAssistantOffFinishesAfterTheRequestEnds(t *testing.T) {
 	}
 	if running, ready := w.host.containers(); running || ready {
 		t.Fatalf("container running %v, ready %v; want neither", running, ready)
+	}
+}
+
+// TestTurningTheAssistantOffDoesNotWaitForAStart: a cold sign-in or start
+// holds m.op through its install; turning the assistant off destroys the
+// containers, which ends it, without waiting for m.op.
+func TestTurningTheAssistantOffDoesNotWaitForAStart(t *testing.T) {
+	w := newQueueWorld(t)
+	if running, _ := w.host.containers(); !running {
+		t.Fatal("no container runs after the start")
+	}
+	m := w.svc.member(w.member)
+	m.op.Lock()
+	unlock := sync.OnceFunc(m.op.Unlock)
+	defer unlock()
+	done := make(chan error, 1)
+	off := false
+	go func() {
+		_, err := w.svc.SetSettings(context.WithoutCancel(t.Context()), w.member, protocol.AssistantSettingsParams{UseAssistant: &off})
+		done <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for running, ready := w.host.containers(); running || ready; running, ready = w.host.containers() {
+		if time.Now().After(deadline) {
+			t.Fatal("the containers stayed while a start held m.op")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("turn the assistant off = %v", err)
+	}
+	if !w.host.started()[0].stopped() {
+		t.Fatal("the adapter still runs after the assistant was turned off")
+	}
+}
+
+// TestAStartFinishesTurningTheAssistantOff: a server that stopped after
+// storing "off" but before the cleanup destroys the containers when it
+// starts again.
+func TestAStartFinishesTurningTheAssistantOff(t *testing.T) {
+	w := newQueueWorld(t)
+	if running, _ := w.host.containers(); !running {
+		t.Fatal("no container runs after the start")
+	}
+	st, err := w.db.AssistantSettings(t.Context(), w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Off = true
+	if err = w.db.PutAssistantSettings(t.Context(), w.member, st); err != nil {
+		t.Fatal(err)
+	}
+	w.crash()
+	w.boot()
+	if running, ready := w.host.containers(); running || ready {
+		t.Fatalf("after the restart: container running %v, ready %v; want neither", running, ready)
 	}
 }
