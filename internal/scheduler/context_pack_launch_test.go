@@ -167,7 +167,8 @@ func TestKnowledgeALaunchWritesThePackUnderTheSwitchAsItIs(t *testing.T) {
 
 // A purge or a switch-off after a launch's provision wrote its pack leaves
 // none of the removed note, or no pack, in what the agent gets: the first
-// prompt of an Enhanced agent, withdrawn as its container is created, and
+// prompt or system prompt of an Enhanced agent, withdrawn as its container
+// is created, as its agent starts or as it answers initialize, and
 // the task a Standard agent's command carries, built again after the write
 // as the launch builds it.
 func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
@@ -192,19 +193,27 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 			{"omp", "as its container is created"},
 			{"omp", "while its agent starts"},
 			{"claude", "while its agent starts"},
+			{"claude", "as its agent initializes"},
 		} {
 			t.Run(fmt.Sprintf("enhanced %s %s %s", c.agent, name, c.when), func(t *testing.T) {
 				e := newHandoffEnv(t)
 				withCoordination(t, e.testEnv)
 				var once atomic.Bool
-				if c.when == "as its container is created" {
+				switch c.when {
+				case "as its container is created":
 					// Other containers are created before the provision.
 					e.rt.createHook = func() {
 						if d, err := e.db.GetKnowledgeDelivery(context.WithoutCancel(t.Context()), 1); err == nil && d.File == store.KnowledgeFileWritten && once.CompareAndSwap(false, true) {
 							withdrawn(t, e.testEnv, e.mem, e.seed)
 						}
 					}
-				} else {
+				case "as its agent initializes":
+					e.rt.fixture.OnInitialize = func() {
+						if once.CompareAndSwap(false, true) {
+							withdrawn(t, e.testEnv, e.mem, e.seed)
+						}
+					}
+				default:
 					e.rt.onAttach = func() error {
 						if once.CompareAndSwap(false, true) {
 							withdrawn(t, e.testEnv, e.mem, e.seed)
@@ -221,7 +230,7 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 					waitFor(t, "the conversation", func() bool { return len(systemPrompts(t, e.rt)) == 1 })
 					noPack(t, systemPrompts(t, e.rt)[0], e.seed)
 				} else {
-					waitFor(t, "the first prompt", func() bool { return len(e.prompts(t)) == 1 })
+					waitFor(t, "the first prompt", func() bool { return len(e.rt.all()) > 0 && len(e.prompts(t)) == 1 })
 					noPack(t, e.prompts(t)[0], e.seed)
 				}
 				if c.when == "as its container is created" {

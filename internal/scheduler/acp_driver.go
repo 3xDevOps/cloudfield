@@ -1224,11 +1224,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if !profile.ACPSystemPrompt {
 		prompt, systemPrompt = taskBlocks(task, instructions, packed), ""
 	}
-	// The launch's pack is checked again, under the launch's hold, as the
-	// agent's start takes the system prompt and as the task is sent: one
+	// A fresh conversation's pack is checked again, under the hold, as
+	// session/new takes the system prompt and as the task is sent: one
 	// withdrawn since gives what the switch off gives.
 	standing := func() error {
-		if how != openNew || pack == nil || pending != nil {
+		if !fresh || pack == nil || pending != nil {
 			return nil
 		}
 		var serr error
@@ -1359,14 +1359,27 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Hold:        run.Spare,
 		Initialized: initialized,
 	}
-	err = nil
-	if profile.ACPSystemPrompt {
-		err = standing()
-		cfg.SystemPrompt = systemPrompt
-	}
+	// A fresh conversation's system prompt is checked after the agent's
+	// initialize, which waits on its boot, and just before session/new.
+	late := held == nil && profile.ACPSystemPrompt && fresh && pack != nil && adopt == nil
 	switch {
-	case err != nil:
+	case late:
+		cfg.Hold = true
+		if sess, err = acphost.Start(ctx, stdout, stdin, cfg); err != nil {
+			break
+		}
+		if err = standing(); err == nil {
+			err = sess.Open(ctx, systemPrompt, mcp, cfg.OnPart)
+		}
+		if err != nil {
+			_ = sess.Close()
+		}
 	case held != nil:
+		if profile.ACPSystemPrompt {
+			if err = standing(); err != nil {
+				break
+			}
+		}
 		if err = sess.Open(ctx, systemPrompt, mcp, cfg.OnPart); err != nil {
 			slog.Warn("scheduler: the waiting agent opened no conversation; starting the agent again", "run", runID, "error", err)
 			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {

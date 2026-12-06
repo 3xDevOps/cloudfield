@@ -253,10 +253,12 @@ starts and again as it writes the pack: one the switch went off for in
 between writes what the switch off gives, records the pack as not given with
 `withdrawn: the knowledge switch is off`, and leaves no context file;
 a switch turned on in between applies from the next open. A launch checks
-its pack again as its Standard task is built, as its Enhanced open
-starts, and as its Enhanced agent's start takes the system prompt or its
-task is sent: a purge or a switch-off after the write leaves that pack
-out, recorded as not written with `withdrawn: a purge deleted its text`
+its pack again as a Standard task that carries the pack is built, as its
+Enhanced open starts, once its Enhanced agent has started and just before
+its conversation opens with the system prompt, and as its task is sent; a
+restore whose agent never opened a conversation checks the same way. A
+purge or a switch-off between the write and one of these checks leaves
+that pack out, recorded as not written with `withdrawn: a purge deleted its text`
 or `withdrawn: the knowledge switch is off`, and the agent gets what the
 switch off gives. Only a purge found as the Enhanced open starts, before
 the agent starts, gives a pack resolved again. A delivery

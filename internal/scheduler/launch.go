@@ -1023,8 +1023,8 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 // provision resolved in run's task, for a launch whose agent takes
 // them only there; otherwise argv as command built it, under packed,
 // the knowledge switch the launch read. One whose provision found the
-// switch off, or whose pack standingLaunchPack takes out, is built again
-// as the switch off builds it.
+// switch off, or whose task-route pack standingLaunchPack takes out, is
+// built again as the switch off builds it.
 func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed bool) ([]string, error) {
 	s.mu.Lock()
 	pack, still := entry.launchPack, entry.packed
@@ -1032,7 +1032,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 	if run.ACP {
 		return argv, nil
 	}
-	if pack != nil {
+	if pack != nil && pack.channel == channelFirstMessage {
 		var err error
 		if still, pack, err = s.standingLaunchPack(ctx, run, pack); err != nil {
 			return nil, err
