@@ -216,6 +216,7 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
 		return back(err, m.restoreEnhanced)
 	}
+	m.clearCommand(ctx, nonce)
 	m.s.acp.switchNotice(m.entry.runID, "info", "Switched to Standard",
 		"The conversation continues in the agent's terminal and is not recorded here until the session switches back to Enhanced.")
 	err = m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake)
@@ -392,6 +393,22 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 		argv = append(argv, launch.args...)
 	}
 	return nextCommand(nonce, native.Command(argv), env), maps.Clone(launch.files), launch.reporter, native.IdleWake, nil
+}
+
+// clearCommand takes the agent's command, and the pack it carries, out of
+// the next-command file once the supervisor read it, which it does before
+// it reports the swap started. The file keeps nonce, so the supervisor
+// still finds it consumed and ignores a later SIGALRM. One that cannot be
+// rewritten is removed; one that cannot be removed either gets the
+// timeline note "agent command not cleared: <error>".
+func (m modeSwitch) clearCommand(ctx context.Context, nonce string) {
+	err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, nil, nil)})
+	if err == nil {
+		return
+	}
+	if rerr := m.c.svc.RemoveFile(m.entry.runID, coordtransport.NextCommandName); rerr != nil {
+		m.s.publishTimeline(ctx, m.run.WorkspaceID, m.entry.runID, "", events.TimelineNote, "agent command not cleared: "+errors.Join(err, rerr).Error())
+	}
 }
 
 func (m modeSwitch) writeShell() (string, error) {

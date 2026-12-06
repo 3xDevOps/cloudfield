@@ -354,7 +354,9 @@ type fakeRuns struct {
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
 	// onRevoke, when set, answers RevokeHandedOffPack.
-	onRevoke        func(domain.RunID) error
+	onRevoke func(domain.RunID) error
+	// cleared lists the workspaces ClearWithdrawnPacks swept.
+	cleared         []domain.WorkspaceID
 	stalls          map[domain.RunID]domain.Stall
 	warnings        map[domain.RunID]string
 	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
@@ -734,6 +736,12 @@ func (f *fakeRuns) RevokeHandedOffPack(_ context.Context, run domain.RunID) erro
 		return nil
 	}
 	return onRevoke(run)
+}
+
+func (f *fakeRuns) ClearWithdrawnPacks(_ context.Context, workspace domain.WorkspaceID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cleared = append(f.cleared, workspace)
 }
 
 func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {

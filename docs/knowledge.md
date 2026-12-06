@@ -289,10 +289,20 @@ off:
   refused with `take the context pack out of the session's files: <error>`,
   and the session stays with its owner. The next open writes the new
   owner's.
+- Removing or purging a note or rule version a live session's pack
+  holds, deleting a session a pack names, and turning the switch off
+  each clear the files of every live session concerned at once: the
+  file is removed, and a running Copilot or opencode instructions file
+  that carries the pack gets the role card alone, or what the switch off
+  writes. An instructions file that cannot be rewritten is removed, with
+  the timeline note `instructions file not rewritten: <error>`. A
+  session whose files cannot be cleared gets the timeline note
+  `context pack not taken out of the session's files: <error>`; the
+  removal, purge or switch-off still stands.
 - An open whose agent did not run while it was stopped (a resume after a
   pause, the wake of a VM kept in memory, a relaunch, a switch between
   Standard and Enhanced) removes it, as needed, before the agent runs
-  again. One that cannot remove it fails with the error and leaves the
+  again, also when a purge deleted the text of the pack it holds. One that cannot remove it fails with the error and leaves the
   session as it was: paused, asleep, closed or in its mode.
 
 The server writes a session's packs one at a time, recording each before
@@ -359,6 +369,12 @@ relaunch of a frozen session) gives the agent nothing on a system prompt or deve
 instructions route, so its pack is recorded with no route bytes and
 owes the agent a notice. A task the agent was launched with is never
 sent again, so an open of such a session records its pack the same way.
+A switch to Standard writes the agent's command, with the pack in its
+arguments, to the session's `next-command` file, and once the agent's
+terminal has read it leaves only the file's first line, its nonce, so
+the pack does not stay there. A file that cannot be rewritten is
+removed; one that cannot be removed either gets the timeline note
+`agent command not cleared: <error>`.
 A switch to Standard whose terminal does not start, or whose command
 cannot be written, leaves the session Enhanced: its pack is not given,
 and owes the agent a notice, which the pack the reopened Enhanced

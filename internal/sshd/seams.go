@@ -75,6 +75,9 @@ type RunController interface {
 	// RevokeHandedOffPack takes the owner's context pack out of run's
 	// files, under the hold, before a handoff transfers it.
 	RevokeHandedOffPack(ctx context.Context, run domain.RunID) error
+	// ClearWithdrawnPacks takes the context packs the workspace's sessions
+	// may no longer read out of their files, once its switch is off.
+	ClearWithdrawnPacks(ctx context.Context, workspace domain.WorkspaceID)
 	// Machine measures the machine as admission and the guards do, and VMs
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus

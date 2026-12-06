@@ -205,8 +205,9 @@ func (s *Scheduler) dropInstructionsFile(run domain.RunID, profile harness.Profi
 // clearForeignPack, before entry's agent runs again after a pause, a
 // halt or a save, takes out of its context file and its Standard
 // instructions file a pack the agent must not read: any once the switch
-// is off, one recorded for a member other than the owner, and any while a
-// handoff holds the session's ownership, which it tries once. The context
+// is off, one recorded for a member other than the owner, one whose text
+// a purge deleted, and any while a handoff holds the session's ownership,
+// which it tries once. The context
 // file is then taken out, and the instructions file carries what the
 // switch off writes, or the role card alone until the open gives the
 // owner's pack.
@@ -239,7 +240,9 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 				return err
 			}
 			if latest.Member == run.MemberID {
-				return nil
+				if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil || !purged {
+					return purgeErr
+				}
 			}
 		case !errors.Is(holdErr, errHandoffInProgress):
 			return holdErr
@@ -292,17 +295,90 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 	if err != nil {
 		return fmt.Errorf("read the session: %w", err)
 	}
+	return s.withdrawInstructionsFile(ctx, entry, r, true)
+}
+
+// withdrawInstructionsFile gives entry's running instructions file the
+// role card alone when packed, and what the switch off writes otherwise.
+// One whose rewrite fails is removed and the timeline says why; one that
+// cannot be removed either returns errContextStayed.
+func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervised, r *domain.Run, packed bool) error {
 	profile, _, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
 	}
-	if err = s.writeInstructionsFile(ctx, entry, r, profile, true, nil); err != nil {
-		if err = s.dropInstructionsFile(run, profile, err); errors.Is(err, errContextStayed) {
+	if err = s.writeInstructionsFile(ctx, entry, r, profile, packed, nil); err != nil {
+		if err = s.dropInstructionsFile(r.ID, profile, err); errors.Is(err, errContextStayed) {
 			return err
 		}
-		s.publishTimeline(ctx, r.WorkspaceID, run, "", events.TimelineNote, "instructions file not rewritten: "+err.Error())
+		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "instructions file not rewritten: "+err.Error())
 	}
 	return nil
+}
+
+// ClearWithdrawnPacks takes out of each live session's files, in
+// workspace or in every workspace when it is "", a pack it may no longer
+// read: any once its workspace's knowledge switch is off, and one whose
+// text a purge deleted. The context file is removed, and a running
+// instructions file that carries the pack gets what the switch off
+// writes, or the role card alone. A session whose files cannot be
+// cleared gets the timeline note
+// "context pack not taken out of the session's files: <error>"; the
+// change that withdrew the pack stands.
+func (s *Scheduler) ClearWithdrawnPacks(ctx context.Context, workspace domain.WorkspaceID) {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil {
+		return
+	}
+	s.mu.Lock()
+	var entries []*supervised
+	for _, entry := range s.runs {
+		if entry.coordDir != "" && (workspace == "" || entry.workspaceID == workspace) {
+			entries = append(entries, entry)
+		}
+	}
+	s.mu.Unlock()
+	for _, entry := range entries {
+		if err := s.clearWithdrawnPack(ctx, entry); err != nil {
+			s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "context pack not taken out of the session's files: "+err.Error())
+		}
+	}
+}
+
+func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) error {
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
+	if err != nil || latest == nil {
+		return err
+	}
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return fmt.Errorf("read the session: %w", err)
+	}
+	packed, err := s.carriesPack(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if packed {
+		if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil || !purged {
+			return purgeErr
+		}
+	}
+	if err = s.removeContext(run.ID); err != nil {
+		return err
+	}
+	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return nil
+	}
+	return s.withdrawInstructionsFile(ctx, entry, run, packed)
+}
+
+// packPurged reports whether a purge deleted the text of delivery d.
+func (s *Scheduler) packPurged(ctx context.Context, d *store.KnowledgeDelivery) (bool, error) {
+	got, err := s.cfg.Store.GetKnowledgeDelivery(ctx, d.ID)
+	if err != nil {
+		return false, fmt.Errorf("read the session's context pack: %w", err)
+	}
+	return got.Purged, nil
 }
 
 // packStandardAfterOwnership is packStandardSurviving once the session's

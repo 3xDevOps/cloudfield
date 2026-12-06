@@ -353,6 +353,8 @@ func (s *Scheduler) DeleteRun(ctx context.Context, run domain.RunID, actor domai
 	if err != nil {
 		return err
 	}
+	// Deleting the session purged the packs that named it.
+	s.ClearWithdrawnPacks(ctx, "")
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
 		RunID:       run,

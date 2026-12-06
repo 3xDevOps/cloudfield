@@ -141,6 +141,9 @@ func (s *Server) workspaceSwitches(ctx context.Context, member domain.MemberID, 
 		if err := sw.set(ctx, id, *sw.on); err != nil {
 			return nil, rpcError(err)
 		}
+		if sw.name == "knowledge" && !*sw.on {
+			s.cfg.Runs.ClearWithdrawnPacks(ctx, id)
+		}
 		state := "off"
 		if *sw.on {
 			state = "on"
