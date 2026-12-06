@@ -2,6 +2,7 @@ package dictation
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,8 +28,13 @@ func (c *slowContainers) StartDictation(_ context.Context, spec containerruntime
 	return "engine", nil
 }
 
+// Only a cancelled request fails the check: one that timed out must end in
+// the wait for the engine, however late the test runs.
 func (c *slowContainers) DictationState(ctx context.Context, _ containerruntime.ID) (containerruntime.DictationState, error) {
-	return containerruntime.DictationState{Running: true}, ctx.Err()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return containerruntime.DictationState{}, ctx.Err()
+	}
+	return containerruntime.DictationState{Running: true}, nil
 }
 
 func (c *slowContainers) RemoveDictation(_ context.Context, owner string) error {
