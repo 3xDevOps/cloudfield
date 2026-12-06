@@ -25,6 +25,12 @@ beforeEach(() => {
 })
 
 describe('event words', () => {
+  it('says a diff is not current, with the error, instead of counting no files', () => {
+    const line = words('run.diff', { files: null, not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' } })
+    expect(line).toMatch(/^Diff not current since .*: git diff: exit status 128$/)
+    expect(words('run.diff', { files: [{ path: 'a.ts', additions: 1, deletions: 0 }] })).toBe('1 file changed')
+  })
+
   it('keeps an unknown reason exactly as the server wrote it', () => {
     expect(words('run.status', { to: 'failed', reason: 'disk quota exceeded' })).toContain('disk quota exceeded')
   })

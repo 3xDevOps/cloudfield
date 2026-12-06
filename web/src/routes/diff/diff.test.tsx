@@ -433,8 +433,35 @@ test('a failed refresh of a checkpoint comparison keeps its patch with the serve
   vi.mocked(api.runPatch).mockRejectedValue(new Error('patch store unavailable'))
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(11), files: [], tree: 'tree2' }))
 
-  expect((await screen.findByRole('alert')).textContent).toContain('patch store unavailable')
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('patch store unavailable')
+  expect(alert.textContent).toContain('The changes below are from the last diff that loaded.')
   expect(screen.getByRole('region', { name: 'newer.txt' })).toBeTruthy()
+})
+
+test('says beside the patch that the diff is not current, until a snapshot succeeds', async () => {
+  seed(ready)
+  vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'abcdef1234567890', patch, truncated: false })
+  renderDiff()
+  act(() => useStore.getState().noteDiffSnapshot(active.id, {
+    time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' },
+  }))
+  expect(screen.getByText(/^Diff not current since .*: git diff: exit status 128$/)).toBeTruthy()
+  expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
+
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(12), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree2' }))
+  expect(screen.queryByText(/^Diff not current/)).toBeNull()
+})
+
+test('reads whether the diff is current when the view opens before any live snapshot', async () => {
+  seed(ready)
+  vi.mocked(api.workspaceTimeline).mockResolvedValue({
+    events: [{ seq: 1, time: hour(11), type: 'run.diff', payload: { files: null, not_current: { since: hour(11), error: 'git diff: exit status 128' } } }] as never,
+    next_seq: 2,
+    more: false,
+  })
+  renderDiff()
+  expect(await screen.findByText(/^Diff not current since .*: git diff: exit status 128$/)).toBeTruthy()
 })
 
 test('a large checkpoint patch waits for Refresh like a large cumulative one', async () => {

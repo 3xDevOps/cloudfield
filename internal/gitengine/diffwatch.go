@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -102,6 +103,9 @@ type diffWatch struct {
 	// can move the base without touching the worktree.
 	lastBase string
 	lastTip  string
+	// notCurrent is the not-current state last published; nil while the
+	// published diff is current.
+	notCurrent *events.DiffNotCurrent
 }
 
 // startDiffWatch begins diff-snapshot watching for a run's checkout,
@@ -185,9 +189,13 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	}
 	_, gapErr := os.Stat(filepath.Join(checkout+snapshotStoreSuffix, "history-gap"))
 	w.historyGap = !errors.Is(gapErr, os.ErrNotExist)
-	// A durable unacknowledged gap, or stats published against another base,
-	// needs a retry even in a quiet checkout.
-	w.dirty = w.historyGap || lastBase == "" || catchUp
+	if data, readErr := os.ReadFile(filepath.Join(checkout+snapshotStoreSuffix, notCurrentFile)); readErr == nil {
+		w.notCurrent = new(events.DiffNotCurrent)
+		_ = json.Unmarshal(data, w.notCurrent)
+	}
+	// A durable unacknowledged gap, stats published against another base, or
+	// a diff published as not current needs a retry even in a quiet checkout.
+	w.dirty = w.historyGap || lastBase == "" || catchUp || w.notCurrent != nil
 	if w.dirty {
 		w.lastEvent = time.Now()
 	}
@@ -849,19 +857,30 @@ func (w *diffWatch) snapshot() {
 	files, truncated, err := w.e.diffStats(ctx, w.run, w.checkout, base)
 	if err != nil {
 		w.warnSnapshot(err)
+		w.dirty, w.lastEvent = true, time.Now()
+		w.publishNotCurrent(err)
 		return
 	}
 	publish := func(payload events.RunDiffPayload) error {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
-		return w.e.publishRunDiff(ctx, w.run, payload)
+		if err := w.e.publishRunDiff(ctx, w.run, payload); err != nil {
+			return err
+		}
+		if w.notCurrent != nil {
+			w.notCurrent = nil
+			if err := os.Remove(filepath.Join(w.checkout+snapshotStoreSuffix, notCurrentFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				w.warnSnapshot(err)
+			}
+		}
+		return nil
 	}
 	attempted := false
 	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string) error {
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap {
+		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil {
 			return nil
 		}
 		attempted = true
@@ -906,6 +925,36 @@ func (w *diffWatch) snapshot() {
 	}
 	w.checkHead(ctx)
 }
+
+// publishNotCurrent publishes that the diff stopped being current when a
+// snapshot first fails, and again when the error changes. In a VM the guest
+// publishes none: the server does not take that state from a guest.
+func (w *diffWatch) publishNotCurrent(cause error) {
+	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
+		return
+	}
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error()}
+	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
+		state.Since = w.notCurrent.Since
+	}
+	// The failed snapshot may have spent its own deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+	defer cancel()
+	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
+		w.warnSnapshot(err)
+		return
+	}
+	w.notCurrent = state
+	// A restarted watch reads it to publish the next snapshot even over an
+	// unchanged tree. A store that cannot take it is often the failure itself.
+	if data, err := json.Marshal(state); err == nil {
+		_ = os.WriteFile(filepath.Join(w.checkout+snapshotStoreSuffix, notCurrentFile), data, 0o600)
+	}
+}
+
+// notCurrentFile, in a run's snapshot store, holds the not-current state its
+// watch last published.
+const notCurrentFile = "not-current"
 
 // publishRunDiff publishes run.diff for the checkout key under the scope
 // its watch registered.

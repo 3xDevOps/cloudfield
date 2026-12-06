@@ -385,6 +385,18 @@ type RunDiffPayload struct {
 	HistoryGap bool `json:"history_gap,omitempty"`
 	// SnapshotError is a bounded, path-free explanation of missing history.
 	SnapshotError string `json:"snapshot_error,omitempty"`
+	// NotCurrent is set, by the server's watch alone, when a snapshot
+	// failed: the event carries no stats or trees, and the previous
+	// snapshot no longer shows the checkout. The next snapshot that
+	// succeeds publishes without it.
+	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
+}
+
+// DiffNotCurrent is when a run's diff stopped updating and the error of the
+// latest failed snapshot.
+type DiffNotCurrent struct {
+	Since time.Time `json:"since"`
+	Error string    `json:"error"`
 }
 
 func (RunDiffPayload) EventType() Type { return TypeRunDiff }

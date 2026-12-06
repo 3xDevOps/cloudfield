@@ -239,6 +239,10 @@ func timelineDetail(ev protocol.Event, name func(string) string) string {
 			return "unmetered"
 		}
 		return fmt.Sprintf("%d in / %d out tokens, $%.4f", v.InputTokens, v.OutputTokens, v.CostUSD)
+	case events.RunDiffPayload:
+		if v.NotCurrent != nil {
+			return "diff not current since " + v.NotCurrent.Since.Local().Format("2006-01-02 15:04:05") + ": " + firstLine(v.NotCurrent.Error)
+		}
 	}
 	return string(ev.Payload)
 }

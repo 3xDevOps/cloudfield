@@ -1412,6 +1412,14 @@ export interface RunDiffPayload {
   parent_tree?: string
   history_gap?: boolean
   snapshot_error?: string
+  /** A snapshot failed: since when the diff has not been current, and the
+   * latest failure's error. The event carries no files or trees. */
+  not_current?: NotCurrent
+}
+
+export interface NotCurrent {
+  since: string
+  error: string
 }
 
 /**

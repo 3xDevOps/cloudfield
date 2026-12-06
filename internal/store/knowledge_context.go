@@ -15,6 +15,7 @@ import (
 // payload has no repo, so it binds NULL.
 const latestRepoDiffQuery = `SELECT payload FROM events INDEXED BY idx_events_run_diff_repo
 	WHERE run_id = ? AND type = 'run.diff' AND json_extract(payload, '$.repo') IS ? AND workspace_id = ?
+	AND json_extract(payload, '$.not_current') IS NULL
 	ORDER BY seq DESC LIMIT 1`
 
 // ChangedFiles is every file in the latest run.diff of each of repos, a

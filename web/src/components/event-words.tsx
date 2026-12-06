@@ -6,10 +6,11 @@ import { budgetStateLabel, money } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { plainReason } from '@/lib/reasons'
 import { liveStateOf, stateLabel } from '@/lib/status'
-import type { BudgetState, Event, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
+import type { BudgetState, Event, NotCurrent, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
+import { notCurrentLine } from '@/store/diff'
 
 type Payload = Record<string, unknown>
 
@@ -324,7 +325,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   ),
   'run.title': (p) => <>Agent set the title to <Quote>{bounded(p.title, 160)}</Quote></>,
   'run.agent': (p) => agentLine(p),
-  'run.diff': (p) => `${files(p.files)} changed`,
+  'run.diff': (p) => (p.not_current ? notCurrentLine(p.not_current as NotCurrent) : `${files(p.files)} changed`),
   'run.cost': (p) => {
     const used = `Used ${tokens.format(Number(p.input_tokens ?? 0))} input and ${tokens.format(Number(p.output_tokens ?? 0))} output tokens`
     return p.metered && Number(p.cost_usd) > 0 ? `${used}, ${money.format(Number(p.cost_usd))}` : used

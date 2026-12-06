@@ -28,7 +28,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { hasFiles } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
-import { comparisonFrom, comparisonScope, initialDiff, readCheckpoints, type Comparison } from '@/store/diff'
+import { comparisonFrom, comparisonScope, initialDiff, notCurrentLine, readCheckpoints, type Comparison } from '@/store/diff'
 
 /** A stored patch longer than this is not re-fetched on a new snapshot: the reader chooses when. */
 const largeStored = 1024 * 1024
@@ -103,6 +103,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const loading = !answered || state.status === 'loading'
   const truncated = answered && state.truncated
   const historyNotice = comparison.kind === 'all' ? state.snapshots.find((entry) => entry.historyGap || entry.snapshotError) : undefined
+  const notCurrent = (state.snapshots[0] ?? state.persisted)?.notCurrent
   const scope = comparisonScope(comparison)
   const against = `${run?.base_branch || 'the base branch'}${state.base ? ` @ ${state.base.slice(0, 7)}` : ''}`
   const review = useMemo(() => ({ runID, scope }), [runID, scope])
@@ -206,9 +207,13 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               <p>Some snapshot history is unavailable. All changes is separate and still shows the session's changes against its base.</p>
             </Callout>
           )}
+          {notCurrent && (
+            <Callout tone="failed" role="status" className="m-2">{notCurrentLine(notCurrent)}</Callout>
+          )}
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">
               {state.error ?? 'The diff could not be loaded.'}
+              {files.length > 0 && <p>The changes below are from the last diff that loaded.</p>}
               {comparison.kind !== 'all' && <p>Choose All changes to view the session's changes against its base.</p>}
             </Callout>
           )}

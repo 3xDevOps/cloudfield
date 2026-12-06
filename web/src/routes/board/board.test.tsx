@@ -192,6 +192,31 @@ describe('board columns', () => {
     expect(cardOf('still going').queryByText('+900')).toBeNull()
   })
 
+  it('says the diff is not current in place of its counts, until a snapshot succeeds', () => {
+    seed([working])
+    useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:10:00Z',
+      files: [{ path: 'a.ts', additions: 12, deletions: 3 }],
+    })
+    useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:11:00Z',
+      files: [],
+      notCurrent: { since: '2026-08-14T10:11:00Z', error: 'git diff: exit status 128' },
+    })
+    renderBoard()
+
+    const mark = cardOf('still going').getByText('Diff not current')
+    expect(mark.title).toMatch(/^Diff not current since .*: git diff: exit status 128$/)
+    expect(cardOf('still going').queryByText(/^\+/)).toBeNull()
+
+    act(() => useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:12:00Z',
+      files: [{ path: 'a.ts', additions: 12, deletions: 3 }],
+    }))
+    expect(cardOf('still going').queryByText('Diff not current')).toBeNull()
+    expect(cardOf('still going').getByText('+12')).toBeDefined()
+  })
+
   it('shows the file count alone for a snapshot too large to count', () => {
     seed([working])
     useStore.getState().noteDiffSnapshot(working.id, {

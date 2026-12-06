@@ -7,7 +7,7 @@ import { ChangedFileRow } from '@/routes/diff/file-list'
 import { Counts } from '@/routes/diff/patch-view'
 import { sessionColumn } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
-import { diffTotals, readPersistedDiff } from '@/store/diff'
+import { diffTotals, notCurrentLine, readPersistedDiff } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
 
 export function ChangesBar({ run }: { run: RunRecord }) {
@@ -38,10 +38,18 @@ export function ChangesBar({ run }: { run: RunRecord }) {
       </div>
     )
   }
+  const open = (params: Record<string, string>) => useStore.getState().navigate('run', { runId: run.id, view: 'changes', ...params })
+  if (snapshot?.notCurrent) {
+    return (
+      <div role="status" className={cn(sessionColumn, 'flex shrink-0 items-center gap-2 pb-2 text-ui-sm text-state-failed')}>
+        <span className="min-w-0 flex-1 break-words">{notCurrentLine(snapshot.notCurrent)}</span>
+        <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
+      </div>
+    )
+  }
   if (!snapshot?.files.length) return null
   const { files, truncated } = snapshot
   const totals = diffTotals(files)!
-  const open = (params: Record<string, string>) => useStore.getState().navigate('run', { runId: run.id, view: 'changes', ...params })
   return (
     <section
       aria-label="Changes"
