@@ -274,6 +274,59 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 	}
 }
 
+// With the switch off, an Enhanced launch gives the team memory brief as
+// it stands as its agent's conversation opens and its task is sent: a
+// note removed as the agent initializes is not in it. A switch turned on
+// meanwhile gives the pack, recorded as written.
+func TestKnowledgeALaunchBriefIsBuiltAsTheAgentStarts(t *testing.T) {
+	for _, agent := range []string{"claude", "omp"} {
+		got := func(e *handoffEnv) string {
+			if agent == "claude" {
+				waitFor(t, "the conversation", func() bool { return len(systemPrompts(t, e.rt)) == 1 })
+				return systemPrompts(t, e.rt)[0]
+			}
+			waitFor(t, "the first prompt", func() bool { return len(e.rt.all()) > 0 && len(e.prompts(t)) == 1 })
+			return e.prompts(t)[0]
+		}
+		launch := func(t *testing.T, during func(*handoffEnv)) *handoffEnv {
+			e := newHandoffEnv(t)
+			withCoordination(t, e.testEnv)
+			switchOff(t, e.testEnv)
+			var once atomic.Bool
+			e.rt.fixture.OnInitialize = func() {
+				if once.CompareAndSwap(false, true) {
+					during(e)
+				}
+			}
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", agent, domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.run = run
+			return e
+		}
+		t.Run(agent+" purge", func(t *testing.T) {
+			e := launch(t, func(e *handoffEnv) { purgePin(t, e.testEnv, e.mem, e.seed) })
+			if text := got(e); !strings.Contains(text, "You are") || strings.Contains(text, e.seed.pinTitle) {
+				t.Fatalf("the agent got %q; want the brief without the removed note", text)
+			}
+		})
+		t.Run(agent+" switch on", func(t *testing.T) {
+			e := launch(t, func(e *handoffEnv) {
+				if err := e.db.SetWorkspaceKnowledge(context.WithoutCancel(t.Context()), e.ws.ID, true); err != nil {
+					t.Error(err)
+				}
+			})
+			if text := got(e); !strings.Contains(text, "<cloudfield-context") {
+				t.Fatalf("the agent got %q; want the pack", text)
+			}
+			waitFor(t, "the launch's pack written", func() bool {
+				return deliveries(t, e.testEnv, e.run.ID)[0].File == store.KnowledgeFileWritten
+			})
+		})
+	}
+}
+
 // A command an administrator set with no place for the task has no route
 // for the pack: its launch gives what it gives with the switch off and
 // records nothing.

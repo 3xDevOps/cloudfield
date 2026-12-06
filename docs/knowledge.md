@@ -252,7 +252,8 @@ launches and at every later open. A launch or open reads the switch as it
 starts and again as it writes the pack: one the switch went off for in
 between writes what the switch off gives, records the pack as not given with
 `withdrawn: the knowledge switch is off`, and leaves no context file;
-a switch turned on in between applies from the next open. A launch checks
+a switch turned on in between applies from the next open, except on an
+Enhanced launch's fresh conversation, below. A launch checks
 its pack again as a Standard task that carries the pack is built, as its
 Enhanced open starts, once its Enhanced agent has started and just before
 its conversation opens with the system prompt, and as its task is sent; a
@@ -261,7 +262,11 @@ purge or a switch-off between the write and one of these checks leaves
 that pack out, recorded as not written with `withdrawn: a purge deleted its text`
 or `withdrawn: the knowledge switch is off`, and the agent gets what the
 switch off gives. Only a purge found as the Enhanced open starts, before
-the agent starts, gives a pack resolved again. A delivery
+the agent starts, gives a pack resolved again. An Enhanced launch whose
+switch was off builds its team memory brief again at the last two of
+these checks, for the owner then: a note removed before is not in it, and
+a switch turned on in between gives the pack the switch on gives. An owner
+being handed off at that moment leaves the role card without the brief. A delivery
 whose command was written stays given: a later purge or switch-off takes
 the pack out of the files but never changes it. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
