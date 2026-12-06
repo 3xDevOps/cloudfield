@@ -297,6 +297,7 @@ type Relay struct {
 	refusalsMu   sync.Mutex
 	refusalsMap  map[string]uint64
 	connectorMap map[ConnectorKey]uint64
+	busy         busyLog
 }
 
 // New returns a relay and starts its egress accounting.

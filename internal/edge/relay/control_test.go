@@ -81,6 +81,25 @@ func TestEnrollmentRefused(t *testing.T) {
 	}
 }
 
+// An enrollment whose write the edge's database could not start in time
+// closes with edgeproto.RefusalBusy and counts as "edge busy", not as an
+// enrollment refused.
+func TestEnrollmentBusyIsRefusedBusy(t *testing.T) {
+	e := newEnv(t)
+	e.dir.enrollErr = edgeproto.RefusalBusy
+	ws := dialControl(t, e)
+	send(t, ws, helloFor(t, newSigner(t), e.origin, challenge(t, ws).Nonce))
+	err := waitClosed(t, ws)
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != websocket.StatusPolicyViolation || closed.Reason != string(edgeproto.RefusalBusy) {
+		t.Fatalf("closed with %v, want policy violation %q", err, edgeproto.RefusalBusy)
+	}
+	m := e.r.Metrics()
+	if m.Refusals["edge busy"] != 1 || m.Refusals["enrollment refused"] != 0 {
+		t.Fatalf("refusals %v, want one %q and no enrollment refused", m.Refusals, "edge busy")
+	}
+}
+
 func TestEnrollmentReplayedHelloRefused(t *testing.T) {
 	e := newEnv(t)
 	signer := newSigner(t)
