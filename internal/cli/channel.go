@@ -137,7 +137,9 @@ func (c *Conn) openSubsystem(ctx context.Context, name string, pty *ptyGeometry)
 		err = fmt.Errorf("cli: subsystem %s: %w", name, c.gaveUp(ctx))
 	}
 	if err != nil {
-		_ = ch.Close()
+		// Close writes to the transport, which another channel's upload can
+		// hold; the caller does not wait for it.
+		go func() { _ = ch.Close() }()
 		return nil, err
 	}
 	return &sessionStream{

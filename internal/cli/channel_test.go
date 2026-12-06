@@ -11,6 +11,8 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -483,10 +485,11 @@ func TestChannelOpenEndsWithTheConnection(t *testing.T) {
 	}
 }
 
-// A request given up while the server has confirmed the channel but not
-// yet answered its subsystem request returns at once with the cancel, and
-// closes that channel only.
-func TestSubsystemRequestEndsWithTheContext(t *testing.T) {
+// serveSilentSubsystem accepts one connection and one channel, then
+// ignores that channel's subsystem request. asked closes when the request
+// arrives and channelClosed when the client has closed the channel.
+func serveSilentSubsystem(t *testing.T) (addr string, asked, channelClosed chan struct{}) {
+	t.Helper()
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -501,9 +504,9 @@ func TestSubsystemRequestEndsWithTheContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = listener.Close() }()
-	asked := make(chan struct{})
-	channelClosed := make(chan struct{})
+	t.Cleanup(func() { _ = listener.Close() })
+	asked = make(chan struct{})
+	channelClosed = make(chan struct{})
 	go func() {
 		raw, aerr := listener.Accept()
 		if aerr != nil {
@@ -535,7 +538,15 @@ func TestSubsystemRequestEndsWithTheContext(t *testing.T) {
 		close(channelClosed)
 		_ = conn.Wait()
 	}()
-	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	return listener.Addr().String(), asked, channelClosed
+}
+
+// A request given up while the server has confirmed the channel but not
+// yet answered its subsystem request returns at once with the cancel, and
+// closes that channel only.
+func TestSubsystemRequestEndsWithTheContext(t *testing.T) {
+	addr, asked, channelClosed := serveSilentSubsystem(t)
+	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,5 +584,72 @@ func TestSubsystemRequestEndsWithTheContext(t *testing.T) {
 	defer stop()
 	if err := conn.Ping(pingCtx); err != nil {
 		t.Fatalf("connection after the abandoned channel: %v, want it open", err)
+	}
+}
+
+// gatedConn blocks every Write once armed until release is closed, as a
+// transport does while another channel's upload holds its writer.
+type gatedConn struct {
+	net.Conn
+	armed   atomic.Bool
+	release chan struct{}
+}
+
+func (g *gatedConn) Write(p []byte) (int, error) {
+	if g.armed.Load() {
+		<-g.release
+	}
+	return g.Conn.Write(p)
+}
+
+// Closing the abandoned channel writes to the transport. A cancel must not
+// wait for a writer that another channel holds, and the channel still
+// closes once the writer is free.
+func TestSubsystemCancelDoesNotWaitForTheTransportWriter(t *testing.T) {
+	addr, asked, channelClosed := serveSilentSubsystem(t)
+	raw, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &gatedConn{Conn: raw, release: make(chan struct{})}
+	cc, chans, reqs, err := ssh.NewClientConn(gate, addr, &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &Conn{client: ssh.NewClient(cc, chans, reqs)}
+	var released sync.Once
+	release := func() { released.Do(func() { close(gate.release) }) }
+	defer func() {
+		release()
+		_ = conn.Close()
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opened := make(chan error, 1)
+	go func() {
+		_, cerr := conn.ControlContext(ctx)
+		opened <- cerr
+	}()
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server got no subsystem request within 5s")
+	}
+	gate.armed.Store(true)
+	cancel()
+	select {
+	case err = <-opened:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("ControlContext after a cancel = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ControlContext still waiting 5s after its context was cancelled with the transport writer blocked")
+	}
+	release()
+	select {
+	case <-channelClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the abandoned channel was not closed within 5s of the writer being released")
 	}
 }

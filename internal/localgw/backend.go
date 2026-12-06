@@ -411,7 +411,7 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 	}
 	client, err := conn.ControlContext(ctx)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if ownCancel(ctx, err) {
 			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
 		}
 		b.invalidate(conn)
@@ -438,6 +438,13 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 		return nil, unreachableError(endToEnd(cfg, err))
 	}
 	return nil, endToEnd(cfg, err)
+}
+
+// ownCancel is true only when the request's own context is done and err is
+// that context's error. A transport that closed under a live request can
+// also return context.Canceled; that is a failure of the connection.
+func ownCancel(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, ctx.Err())
 }
 
 // linkKey names the server a link reaches. A sign-ins dialog reads it from

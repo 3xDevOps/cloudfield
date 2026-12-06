@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -204,6 +205,35 @@ func TestSSHBackendDropsAnEndedConnectionOnACancelledCall(t *testing.T) {
 	b.mu.Unlock()
 	if cached == conn {
 		t.Fatalf("a cancelled call on an ended connection (%v) kept the connection", err)
+	}
+}
+
+// A transport can return context.Canceled when its connection closes under
+// a request that was not cancelled; only the request's own context ending
+// counts as a cancel, so that failure drops the connection.
+func TestOwnCancelNeedsTheRequestsOwnContext(t *testing.T) {
+	live := context.Background()
+	gone, stop := context.WithCancel(live)
+	stop()
+	expired, expire := context.WithTimeout(live, time.Nanosecond)
+	defer expire()
+	<-expired.Done()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"transport cancel under a live request", live, context.Canceled, false},
+		{"transport deadline under a live request", live, context.DeadlineExceeded, false},
+		{"request cancelled", gone, context.Canceled, true},
+		{"request cancelled, wrapped", gone, fmt.Errorf("cli: subsystem: %w", context.Canceled), true},
+		{"request expired", expired, context.DeadlineExceeded, true},
+		{"request cancelled, connection ended", gone, io.EOF, false},
+	} {
+		if got := ownCancel(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: ownCancel = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
