@@ -2353,10 +2353,11 @@ no longer shows the checkout. It publishes once when snapshots start failing
 and again only when the error text changes, keeping `since`, and retries on
 the watch's timer. The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
-session's snapshot store carries that across a server restart. Only the server's watch of
-a checkout on its own disk sets the field: a session in a VM publishes none,
-and the server drops one a VM sends. Memory notes, session context and file
-overlaps read the newest `run.diff` without `not_current`.
+session's snapshot store carries that across a server restart. For a session
+in a VM, the server sets the field when the VM reports a snapshot without a
+tree, and clears it with the next snapshot it records; it drops one a VM
+sends. Memory notes, session context and file overlaps read the newest
+`run.diff` without `not_current`.
 
 ```json
 {"run_id":"run_01H...","base":"9f2c1e...","patch":"diff --git a/main.go b/main.go\n...","truncated":false,"fork_tree":"4b825d..."}

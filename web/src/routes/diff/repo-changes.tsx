@@ -97,7 +97,7 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 bg-chrome px-3 py-1 text-ui-sm">
         <h3 className="font-medium text-text">{repo.name}</h3>
         <span className="min-w-0 truncate font-code text-muted">{repo.branch}</span>
-        {!patch.loading && (
+        {!patch.loading && !patch.error && (
           <span className="flex items-center gap-2 tabular-nums text-muted">
             {plural(patch.files.length)}
             <Counts additions={additions} deletions={deletions} />
