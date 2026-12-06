@@ -44,11 +44,18 @@ func TestIntegrationTheHookGetsTheSessionsContextPack(t *testing.T) {
 	})
 	run := e.launch(t, ctrl, task, "fake")
 	socket := waitCoordSocket(t, e.coordDir(run.ID))
-	var status protocol.CoordStatusResult
-	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordHookStatus, protocol.CoordHookStatusParams{Context: true}, &status); err != nil {
-		t.Fatalf("coord.hook.status: %v", err)
-	}
-	if !strings.Contains(status.ContextPack, pin) || status.ContextPackError != "" {
-		t.Fatalf("coord.hook.status with context gave pack %q, error %q; want the session's pack with the pinned note", status.ContextPack, status.ContextPackError)
+	// The socket listens before the launch records its pack written, and
+	// the server gives a pack only once it is.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var status protocol.CoordStatusResult
+		err := coordtransport.Call(ctx, socket, protocol.MethodCoordHookStatus, protocol.CoordHookStatusParams{Context: true}, &status)
+		if err == nil && strings.Contains(status.ContextPack, pin) && status.ContextPackError == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("coord.hook.status with context gave pack %q, error %q (%v); want the session's pack with the pinned note", status.ContextPack, status.ContextPackError, err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
