@@ -135,6 +135,28 @@ var holdCases = []holdCase{{
 		"Release h4 -> Release h4 | b*2 a*3",
 	},
 }, {
+	name: "another writer writes while one holds", record: "b-ftrunc-pinned-r1 with another writer",
+	steps: []string{
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Open h4 0o100001 1 -> Open h4 | old",
+		"Setattr h3 1 size=0 => 0 -> Getattr h3 | old",
+		"Write h4 1 len=3 -> Setattr h3 size=0; Write h4 len=3 | a*3",
+		"Write h3 1 len=2 -> Write h3 len=2 | b*2 a*1",
+		"Release h3 -> Release h3 | b*2 a*1",
+		"Release h4 -> Release h4 | b*2 a*1",
+	},
+}, {
+	name: "a holder closes with no write while another writer is open", record: "b-ftrunc-pinned-r1 with another writer",
+	steps: []string{
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Open h4 0o100001 1 -> Open h4 | old",
+		"Setattr h3 1 size=0 => 0 -> Getattr h3 | old",
+		"Release h3 -> Release h3 | old",
+		"Getattr NONE 1 => 300 -> Getattr NONE | old",
+		"Write h4 1 len=3 -> Write h4 len=3 | a*3 old[3:]",
+		"Release h4 -> Release h4 | a*3 old[3:]",
+	},
+}, {
 	name: "a truncate by path with two writers open", record: "b-trunc-pinned-r1 with another writer",
 	steps: []string{
 		"Open h4 0o100001 1 -> Open h4 | old",
