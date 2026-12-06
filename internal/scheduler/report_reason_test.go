@@ -2,10 +2,12 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -290,4 +292,27 @@ func TestReportedValuesDecideTheState(t *testing.T) {
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams {
 		t.Errorf("run.report turn_end over = %v, want invalid params", err)
 	}
+}
+
+// A working report with tasks 0 is an ordinary one: the run works on its
+// turn, and waits on no background task.
+func TestNoTasksIsNoBackgroundWait(t *testing.T) {
+	t.Parallel()
+	e, launch := reportingSocket(t)
+	run, client := launch()
+	if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Working), Tasks: 2}, nil); err != nil {
+		t.Fatalf("run.report tasks 2: %v", err)
+	}
+	waitFor(t, "the background wait", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.Activity == domain.ActivityWaitingAgents
+	})
+	if err := client.Call(protocol.MethodRunReport, json.RawMessage(`{"state":"working","tasks":0}`), nil); err != nil {
+		t.Fatalf("run.report tasks 0: %v", err)
+	}
+	waitFor(t, "the turn's work", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.Status == domain.RunRunning && r.Activity == domain.ActivityWorking &&
+			!strings.HasPrefix(r.Reason, agentstatus.ReasonBackground)
+	})
 }

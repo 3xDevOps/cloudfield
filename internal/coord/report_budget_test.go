@@ -126,6 +126,9 @@ func TestTurnEndSurvivesALifecycleFlood(t *testing.T) {
 	if err := client.Call(protocol.MethodRunReport, working, nil); err == nil {
 		t.Fatal("tool-use reports escaped their per-run budget")
 	}
+	if err := client.Call(protocol.MethodRunReport, json.RawMessage(`{"state":"working","tasks":0}`), nil); err == nil {
+		t.Fatal("a working report with tasks 0 took the turn-state budget")
+	}
 	turnStart := protocol.RunReportParams{State: string(agentstatus.Working), TurnStart: true}
 	if err := client.Call(protocol.MethodRunReport, turnStart, nil); err != nil {
 		t.Fatalf("turn start after a tool-use flood: %v", err)
