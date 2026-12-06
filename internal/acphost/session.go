@@ -273,8 +273,8 @@ type Session struct {
 	actAt            time.Time
 	actNext          *[2]string
 	actTimer         *time.Timer
-	// prompted is the latest prompt's text with whitespace collapsed;
-	// message is that prompt as the member wrote it.
+	// prompted is the latest prompt's text as the agent got it, with
+	// whitespace collapsed; message is that prompt as the member wrote it.
 	prompted string
 	message  UserMessage
 	spend    Spend

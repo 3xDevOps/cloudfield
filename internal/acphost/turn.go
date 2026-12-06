@@ -459,7 +459,7 @@ func (s *Session) acceptedLocked() {
 
 func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 	s.proj.closeText()
-	var text strings.Builder
+	var text, sent strings.Builder
 	var attachments []Content
 	var forAgent []acp.ContentBlock
 	for _, b := range blocks {
@@ -469,11 +469,12 @@ func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 		}
 		if b.Text != nil {
 			text.WriteString(recordedText(b.Text))
+			sent.WriteString(b.Text.Text)
 		} else {
 			attachments = append(attachments, contentRef(b))
 		}
 	}
-	s.prompted = strings.Join(strings.Fields(text.String()), " ")
+	s.prompted = strings.Join(strings.Fields(sent.String()), " ")
 	s.message = UserMessage{Turn: s.turn, MessageID: rand.Text(), Text: text.String(), Context: forAgent}
 	body, cut := cutTail(text.String(), maxTextSegment)
 	s.emitLocked(Item{Kind: KindMessage, Truncated: cut, Message: &Message{
