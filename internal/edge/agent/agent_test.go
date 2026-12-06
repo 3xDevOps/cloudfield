@@ -198,8 +198,11 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if e.refusal != "" {
-		_ = c.Close(websocket.StatusPolicyViolation, e.refusal)
+	e.mu.Lock()
+	refusal := e.refusal
+	e.mu.Unlock()
+	if refusal != "" {
+		_ = c.Close(websocket.StatusPolicyViolation, refusal)
 		return
 	}
 	e.mu.Lock()
@@ -879,6 +882,35 @@ func TestFirstRedialIsJittered(t *testing.T) {
 		}
 	}
 	t.Fatalf("first redials came %v after the failure; want them spread over [100ms, 200ms)", gaps)
+}
+
+// A server the edge refused with edgeproto.RefusalBusy is not stopped:
+// like any failed session it logs the edge's reason, redials on its
+// backoff, and enrolls once the edge answers.
+func TestEdgeBusyRefusalIsRetried(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.mu.Lock()
+	edge.refusal = string(edgeproto.RefusalBusy)
+	edge.mu.Unlock()
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	_, done := run(t, a)
+	for range 3 {
+		select {
+		case <-edge.hellos:
+		case <-time.After(waitFor):
+			t.Fatal("server did not retry after an edge busy refusal")
+		}
+	}
+	st := waitStatus(t, a.state, func(s Status) bool { return strings.Contains(s.Error, string(edgeproto.RefusalBusy)) })
+	select {
+	case <-done:
+		t.Fatalf("Run returned after an edge busy refusal; status %+v", st)
+	default:
+	}
+	edge.mu.Lock()
+	edge.refusal = ""
+	edge.mu.Unlock()
+	edge.nextControl(t)
 }
 
 func TestSilentEdgeIsDroppedAndRedialed(t *testing.T) {

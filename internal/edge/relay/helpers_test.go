@@ -52,6 +52,8 @@ type fakeDir struct {
 	// enrollHook, when set, runs after every Enroll read the claim, with
 	// the policy the enrollment announced.
 	enrollHook func(policy edgeproto.AccessPolicy, claimed bool)
+	// enrollErr, when set, fails every Enroll.
+	enrollErr error
 	// unenrollHook, when set, runs at the start of every Unenroll and
 	// Remove, before the removal.
 	unenrollHook func()
@@ -178,6 +180,10 @@ func (d *fakeDir) AdmitClaim(_ context.Context, serverID string, _ edgeproto.Acc
 
 func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
 	d.mu.Lock()
+	if d.enrollErr != nil {
+		d.mu.Unlock()
+		return false, time.Time{}, d.enrollErr
+	}
 	claimed, hook, signs := d.owners[serverID], d.enrollHook, d.signsSince[serverID]
 	// Like the store, it records nothing for a server recorded as signing
 	// before its connection's first message verified.
