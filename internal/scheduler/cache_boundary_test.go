@@ -5,11 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestCachePartialRemovalRetriesBelowTargetsAfterRestart(t *testing.T) {
@@ -183,4 +187,92 @@ func TestOpenTerminalPreservesUpdaterPrecreateAndUnknownKeys(t *testing.T) {
 	if err := <-created; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// lateMemberStore runs after once, right after sweepCaches reads the members,
+// as a member who joins while a sweep runs would land.
+type lateMemberStore struct {
+	store.Store
+	after func()
+}
+
+func (s *lateMemberStore) ListMembers(ctx context.Context) ([]*domain.Member, error) {
+	members, err := s.Store.ListMembers(ctx)
+	pc, _, _, _ := goruntime.Caller(1)
+	if strings.HasSuffix(goruntime.FuncForPC(pc).Name(), ".sweepCaches") && s.after != nil {
+		after := s.after
+		s.after = nil
+		after()
+	}
+	return members, err
+}
+
+func createCacheTestMember(t *testing.T, e *testEnv, name string) domain.MemberID {
+	t.Helper()
+	member := &domain.Member{DisplayName: name, PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(t.Context(), member); err != nil {
+		t.Fatal(err)
+	}
+	return member.ID
+}
+
+func memberHome(t *testing.T, e *testEnv, member domain.MemberID) string {
+	t.Helper()
+	home, err := e.sched.cfg.Homes.Path(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// removedMemberLeftovers gives a member a home and a runs cache, removes the
+// member, and returns a check that the sweep deleted both.
+func removedMemberLeftovers(t *testing.T, e *testEnv) func() {
+	t.Helper()
+	member := createCacheTestMember(t, e, "Removed")
+	home := memberHome(t, e, member)
+	writeHomeFile(t, home, ".local/bin/claude", "agent")
+	cache := writeCacheFixture(t, e, member, "runs", 4096)
+	if err := e.db.DeleteMember(t.Context(), member, ""); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("removed member's home kept: %v", err)
+		}
+		requireCacheExists(t, cache, false)
+	}
+}
+
+func TestSweepKeepsTheHomeOfAMemberWhoJoinsDuringIt(t *testing.T) {
+	e := newTestEnv(t, nil)
+	swept := removedMemberLeftovers(t, e)
+	late := &lateMemberStore{Store: e.sched.cfg.Store}
+	e.sched.cfg.Store = late
+	var agent string
+	late.after = func() {
+		home := memberHome(t, e, createCacheTestMember(t, e, "New"))
+		writeHomeFile(t, home, ".local/bin/claude", "agent")
+		agent = filepath.Join(home, ".local/bin/claude")
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if _, err := os.Stat(agent); err != nil {
+		t.Fatalf("new member's home removed: %v", err)
+	}
+	swept()
+}
+
+func TestSweepKeepsTheCacheOfAMemberWhoJoinsDuringIt(t *testing.T) {
+	e := newTestEnv(t, nil)
+	swept := removedMemberLeftovers(t, e)
+	late := &lateMemberStore{Store: e.sched.cfg.Store}
+	e.sched.cfg.Store = late
+	var cache string
+	late.after = func() {
+		cache = writeCacheFixture(t, e, createCacheTestMember(t, e, "New"), "runs", 4096)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	requireCacheExists(t, cache, true)
+	swept()
 }
