@@ -115,6 +115,9 @@ type acpRun struct {
 	// sendingPack is a prompt that took instructions carrying a pack and
 	// has not yet settled them: the agent may have the pack.
 	sendingPack bool
+	// claimed is closed once the prompt holding the instructions sends
+	// them or gives them back; nil while no prompt holds them.
+	claimed chan struct{}
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
@@ -329,6 +332,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		// the callback.
 		settle(err)
 	}
+	instructions.done()
 	if err == nil {
 		d.continued(sess, run.ID)
 	}
@@ -362,25 +366,61 @@ func (p *pendingPack) carries() bool {
 type claimedInstructions struct {
 	text    string
 	pending *pendingPack
+	sent    func()
 }
+
+// done says the prompt that took c has handed it to the agent's session.
+func (c *claimedInstructions) done() {
+	if c.sent != nil {
+		c.sent()
+	}
+}
+
+// claimWait bounds how long a prompt waits for another prompt that took
+// the instructions to send them or give them back.
+const claimWait = 10 * time.Second
 
 // claimInstructions takes the run instructions sess still owes for one
 // prompt, onlyPacked only those that carry a pack. settle gives them
 // back, as the prompt left them, when that prompt never reached the
 // agent, and records a pack they carry as given when it did; only its
-// first call counts.
+// first call counts. Instructions another prompt took and has neither
+// sent nor given back are waited for, up to claimWait.
 func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, onlyPacked bool) (*claimedInstructions, func(error)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.runs[run]
+	for limit := time.After(claimWait); r != nil && r.instructions == "" && r.claimed != nil; r = d.runs[run] {
+		claimed := r.claimed
+		d.mu.Unlock()
+		select {
+		case <-claimed:
+		case <-limit:
+		}
+		d.mu.Lock()
+		if claimed == r.claimed {
+			break
+		}
+	}
 	if r == nil || r.session != sess || r.instructions == "" || onlyPacked && !r.pending.carries() {
 		return &claimedInstructions{}, func(error) {}
 	}
 	c := &claimedInstructions{text: r.instructions, pending: r.pending}
 	carried := r.pending.carries()
 	r.instructions, r.pending, r.sendingPack = "", nil, carried
+	claimed := make(chan struct{})
+	r.claimed = claimed
+	c.sent = sync.OnceFunc(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if r.claimed == claimed {
+			r.claimed = nil
+		}
+		close(claimed)
+	})
 	var once sync.Once
 	return c, func(err error) {
+		defer c.done()
 		once.Do(func() {
 			// The pack stays the prompt's until it is recorded given or
 			// handed back, so a resume never finds it unsent in between.

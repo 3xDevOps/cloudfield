@@ -81,6 +81,7 @@ func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 	if !started && ctx.Err() == nil {
 		settle(cmp.Or(err, errACPBusy))
 	}
+	instructions.done()
 	if errors.Is(err, acphost.ErrPromptUnsent) {
 		d.unmarkSending(entry, swap)
 		return
