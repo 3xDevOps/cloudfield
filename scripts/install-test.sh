@@ -770,11 +770,11 @@ printed "  cfd link <server-host>         # on a tailnet: the server's tailnet n
 # no warning, and the printed commands keep the old names. Only cfd, a
 # name other programs use, gets one line saying so.
 reset "a new name that holds something else is left alone"
-printf 'not ours' >"$bindir/cloudfield"
+ln -s elsewhere "$bindir/cloudfield"
 ln -s elsewhere "$bindir/cloudfield-server"
 ln -s aether-server "$bindir/cfd"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
-[ "$(cat "$bindir/cloudfield")" = "not ours" ] || fail "the installer replaced $bindir/cloudfield"
+[ "$(readlink "$bindir/cloudfield")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield"
 [ "$(readlink "$bindir/cloudfield-server")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield-server"
 [ "$(readlink "$bindir/cfd")" = aether-server ] || fail "the installer replaced $bindir/cfd"
 not_printed "warning"
@@ -861,6 +861,56 @@ for layout in old swapped; do
 	done
 done
 printed "installed $bindir/cloudfield v0.0.0-test"
+
+# Half-swapped: what a swap cut short, or an older installer or updater run
+# in the middle of one, leaves. Two names of one file end as the old
+# layout; a cloudfield that runs any other file stops the install before
+# anything is written.
+release_cli() {
+	cp "$fixtures/releases/$1/aether-linux-amd64" "$2"
+	chmod 0755 "$2"
+}
+
+reset "two names of one file end as the old layout on the new release"
+release_cli v0.0.0-test "$bindir/aether"
+ln "$bindir/aether" "$bindir/cloudfield"
+ln -s aether "$bindir/cfd"
+AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+layout_is old v0.0.1-test
+
+for half in two-releases two-copies no-aether dangling-aether link-elsewhere; do
+	reset "half-swapped, $half: stops and changes nothing"
+	case $half in
+	two-releases)
+		release_cli v0.0.0-test "$bindir/aether"
+		release_cli v0.0.1-test "$bindir/cloudfield"
+		;;
+	two-copies)
+		release_cli v0.0.0-test "$bindir/aether"
+		release_cli v0.0.0-test "$bindir/cloudfield"
+		;;
+	no-aether)
+		release_cli v0.0.0-test "$bindir/cloudfield"
+		;;
+	dangling-aether)
+		release_cli v0.0.0-test "$bindir/cloudfield"
+		ln -s "$tmp/gone/aether" "$bindir/aether"
+		;;
+	link-elsewhere)
+		release_cli v0.0.1-test "$bindir/aether"
+		release_cli v0.0.0-test "$tmp/old-aether"
+		ln -s "$tmp/old-aether" "$bindir/cloudfield"
+		;;
+	esac
+	ln -s aether "$bindir/cfd"
+	ls -liA "$bindir" >"$tmp/before"
+	status=0
+	AETHER_VERSION=v0.0.1-test sh "$script" --role none >"$out" 2>&1 || status=$?
+	[ "$status" = 1 ] || fail "installer exited $status, want 1"
+	printed "cloudfield install: $bindir/cloudfield is not $bindir/aether under another name, so installing would leave the two on different releases; nothing was changed."
+	ls -liA "$bindir" | diff "$tmp/before" - || fail "the installer changed $bindir"
+	rm -f "$tmp/old-aether"
+done
 
 reset "a stale /usr/local/bin in the swapped layout names its file"
 lay_out swapped v0.0.0-test

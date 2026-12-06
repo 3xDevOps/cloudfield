@@ -329,7 +329,7 @@ replacing=no replaced="" pending=""
 cleanup() {
 	rm -rf "$tmp"
 	if [ "$staged" = yes ]; then
-		for name in $names; do $sudo rm -f "${BIN_DIR}/.${name}.install.$$"; done
+		for name in $names cloudfield; do $sudo rm -f "${BIN_DIR}/.${name}.install.$$"; done
 	fi
 	if [ "$replacing" = yes ]; then
 		echo "cloudfield install: stopped while replacing binaries; now ${VERSION}: ${replaced:-none}; still the previous version: ${pending}" >&2
@@ -344,6 +344,28 @@ client) names="aether" ;;
 server) names="aether-server" ;;
 both) names="aether aether-server" ;;
 *) die "unknown component set ${COMPONENTS}" ;;
+esac
+
+# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
+# file: writing it moves every name to the new release, while writing at
+# aether would leave cloudfield, and the paths saved as .../cloudfield, on
+# the old one. Where both are one file under two names, as a swap cut short
+# leaves them, cloudfield becomes a link to aether. Any other cloudfield
+# that runs something would stay on another release, and whether it is ours
+# cannot be told, so nothing is written.
+cli_file=aether
+cli_relink=no
+case " $names " in
+*" aether "*)
+	a="${BIN_DIR}/aether" c="${BIN_DIR}/cloudfield"
+	if [ -L "$a" ] && [ -f "$c" ] && [ ! -L "$c" ] && [ "$a" -ef "$c" ]; then
+		cli_file=cloudfield
+	elif [ ! -L "$a" ] && [ ! -L "$c" ] && [ "$a" -ef "$c" ]; then
+		cli_relink=yes
+	elif [ -e "$c" ] && ! [ "$a" -ef "$c" ]; then
+		die "${c} is not ${a} under another name, so installing would leave the two on different releases; nothing was changed. Remove the one that is not Cloudfield's and run this again, or pass --bin-dir <another directory>"
+	fi
+	;;
 esac
 assets=""
 for name in $names; do assets="${assets:+$assets }${name}-${os}-${arch}"; done
@@ -839,6 +861,9 @@ for name in $names; do
 	$sudo cp "$tmp/$VERSION/${name}-${os}-${arch}" "$stage" || die "cannot write into ${BIN_DIR}"
 	$sudo chmod 0755 "$stage" || die "cannot set the mode of ${stage}"
 done
+if [ "$cli_relink" = yes ]; then
+	$sudo ln -s aether "${BIN_DIR}/.cloudfield.install.$$" || die "cannot write into ${BIN_DIR}"
+fi
 # The server goes first: a new CLI next to an old server is refused by it,
 # while an old CLI next to a new server still updates itself.
 order=""
@@ -847,18 +872,12 @@ for name in aether-server aether; do
 done
 pending="$order"
 replacing=yes
-# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
-# file: writing it moves every name to the new release, while writing at
-# aether would leave cloudfield, and the paths saved as .../cloudfield, on
-# the old one.
-cli_file=aether
-if [ -L "${BIN_DIR}/aether" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] &&
-	[ "${BIN_DIR}/aether" -ef "${BIN_DIR}/cloudfield" ]; then
-	cli_file=cloudfield
-fi
 for name in $order; do
 	dest="$name"
 	[ "$name" != aether ] || dest="$cli_file"
+	if [ "$name" = aether ] && [ "$cli_relink" = yes ]; then
+		$sudo mv -f "${BIN_DIR}/.cloudfield.install.$$" "${BIN_DIR}/cloudfield" || die "cannot link ${BIN_DIR}/cloudfield to aether"
+	fi
 	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${dest}" || die "cannot install ${BIN_DIR}/${dest}"
 	replaced="${replaced:+$replaced }${BIN_DIR}/${dest}"
 	pending="${pending#"$name"}"

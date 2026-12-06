@@ -439,7 +439,14 @@ names. On Linux it adds `cfd` the same way. On macOS it makes no `cfd` and
 prints `cloudfield`: a release that knows `cfd` makes the link when it
 starts, and an older release, which started as `cfd` would save that path
 into a launchd unit and git's `core.sshCommand`, makes none. A name that
-already holds anything is left as it is. Where `aether` is a symlink to a
+already holds anything is left as it is, except `cloudfield`: where
+`cloudfield` runs a file other than the one `aether` runs (two separate
+files, a link elsewhere, or no working `aether`), the script stops before
+it writes anything and exits 1 with
+`<dir>/cloudfield is not <dir>/aether under another name`; remove the one
+that is not Cloudfield's and run it again. Where `aether` and `cloudfield`
+are hard links to one file, the script makes `cloudfield` a link to the new
+`aether`. Where `aether` is a symlink to a
 `cloudfield` file in the same directory, the script replaces `cloudfield`
 and keeps `aether` the link, so a reinstall, upgrade or downgrade moves
 `aether`, `cloudfield` and `cfd` to the release it installs; an older
