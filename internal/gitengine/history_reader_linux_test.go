@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,4 +202,26 @@ func TestARemovalWithoutDiskForItsCopiesKeepsTheCheckout(t *testing.T) {
 	c.e.vmReceiveReserved = 0
 	c.removed(t)
 	c.reads(t)
+}
+
+// TestServerStartRemovesAShareScratch leaves a share's scratch folder, as a
+// server stopped during a removal does: the next start removes it and keeps
+// the history.
+func TestServerStartRemovesAShareScratch(t *testing.T) {
+	c := newHistoryCase(t)
+	c.snapshot(t)
+	scratch, err := c.e.scratchBeside(c.run, "share")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(scratch, "check", "objects", "pack", "pack-made-up.pack"), "made-up pack\n")
+	again, err := New(c.e.cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if _, err = os.Lstat(scratch); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the share scratch after a start: %v", err)
+	}
+	c.readsNew(t)
 }

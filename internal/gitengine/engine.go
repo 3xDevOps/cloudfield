@@ -292,6 +292,7 @@ func New(cfg Config) (*Engine, error) {
 	if err = e.retireCheckoutAlternates(); err != nil {
 		return nil, errors.Join(err, e.Close())
 	}
+	e.removeShareScratches()
 	return e, nil
 }
 

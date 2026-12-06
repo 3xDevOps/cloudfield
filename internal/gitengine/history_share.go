@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +43,18 @@ func (e *Engine) lockHistory(key domain.RunID) func() {
 	return func() {
 		lock.Unlock()
 		e.repoMaintenanceMu.Unlock()
+	}
+}
+
+// removeShareScratches removes the share scratches (scratchBeside) a server
+// stopped during a share left beside their stores. It runs at start, before
+// any share.
+func (e *Engine) removeShareScratches() {
+	scratches, _ := filepath.Glob(filepath.Join(e.cfg.CheckoutsDir, "*"+snapshotStoreSuffix+".share-*"))
+	for _, scratch := range scratches {
+		if err := os.RemoveAll(scratch); err != nil {
+			slog.Warn("gitengine: cannot remove a history's share scratch", "path", scratch, "error", err)
+		}
 	}
 }
 

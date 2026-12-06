@@ -2603,7 +2603,8 @@ extra repository, the repository of that one's workspace), where the ref
 `refs/aether/sessions/<run-id>` keeps it from `git gc` until the session is
 deleted. The server writes and checks the store's new pack in a scratch folder
 beside it, `checkouts/<run-id>.diffsnap.share-*/`, before it changes the
-store, so a removal that fails leaves the history as it was.
+store, so a removal that fails leaves the history as it was; the next start
+deletes a scratch folder left by a server that stopped during a removal.
 While it moves the history, git reads the checkout's objects through the
 checkout reader, as above. Any error, such as a full disk, a copy the free
 disk refuses or an object git cannot read, fails the removal, keeps the
