@@ -202,6 +202,10 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		return err
 	}
 	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
+	shallow, err := checkoutShallow(gitDir)
+	if err != nil {
+		return err
+	}
 	src, err := rootfs.OpenRoot(objects, "pack")
 	if err != nil {
 		return err
@@ -249,7 +253,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 			if err = e.checkTurns.take(ctx); err != nil {
 				return err
 			}
-			names, checkErr := e.checkPack(ctx, p.in, p.info.Size(), repo, store)
+			names, checkErr := e.checkPack(ctx, p.in, p.info.Size(), repo, store, shallow)
 			e.checkTurns.release()
 			switch {
 			case checkErr == nil:
@@ -280,8 +284,10 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 // the reader and returns the names of the files it put there. A pack
 // holding the same bytes as one of repo's is taken from repo; any other
 // goes through index-pack --strict in a quarantine, so its objects are
-// named by their content and its index is the server's.
-func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, store string) ([]string, error) {
+// named by their content and its index is the server's. The quarantine
+// takes the checkout's shallow list, so a shallow fetch's pack needs no
+// parent beyond it.
+func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, store string, shallow []byte) ([]string, error) {
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects", "pack")
 	sum, err := fileSum(ctx, in, size)
@@ -311,6 +317,9 @@ func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, s
 	}
 	if err == nil {
 		err = os.WriteFile(filepath.Join(quarantine, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
+	}
+	if err == nil && shallow != nil {
+		err = os.WriteFile(filepath.Join(quarantine, "shallow"), shallow, 0o600)
 	}
 	if err != nil {
 		return nil, err

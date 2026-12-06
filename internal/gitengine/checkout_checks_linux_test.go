@@ -575,6 +575,41 @@ func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
 	}
 }
 
+// TestAShallowFetchPackIsChecked fetches, one commit deep and as a pack,
+// a main two commits ahead into the checkout: its diff reads and the
+// checkout's removal finishes.
+func TestAShallowFetchPackIsChecked(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	repo, err := e.repoPath(readerWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := t.TempDir()
+	gitFileTest(t, ahead, "clone", "-q", "--branch", "main", repo, ".")
+	for _, name := range []string{"ahead-1.txt", "ahead-2.txt"} {
+		putFile(t, filepath.Join(ahead, name), name+"\n")
+		gitFileTest(t, ahead, "add", name)
+		gitFileTest(t, ahead, append(strings.Fields(testAuthor), "commit", "-q", "-m", name)...)
+	}
+	runCheckoutGit(t, checkout, "-c", "fetch.unpackLimit=1", "fetch", "-q", "--depth=1", "file://"+ahead, "main")
+	if _, statErr := os.Stat(filepath.Join(checkout, ".git", "shallow")); statErr != nil {
+		t.Fatalf("the fetch left no shallow list: %v", statErr)
+	}
+	runCheckoutGit(t, checkout, "checkout", "-q", "FETCH_HEAD", "--", "ahead-2.txt")
+	var patch Patch
+	for range 100 {
+		if patch, err = e.RunPatch(t.Context(), readerRun, PatchRequest{}); !errors.Is(err, errObjectsChecking) {
+			break
+		}
+	}
+	if err != nil || !strings.Contains(patch.Text, "ahead-2.txt") {
+		t.Fatalf("RunPatch = %q, %v", patch.Text, err)
+	}
+	if err = e.RemoveRunCheckout(t.Context(), readerRun); err != nil {
+		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+}
+
 // TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every
 // turn is taken, then frees one turn at a time.
 func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
