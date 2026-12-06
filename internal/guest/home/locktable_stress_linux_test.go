@@ -90,6 +90,8 @@ type stressStats struct {
 	OwnerReleases, Pending, Resends, ResendsAnswered, Held, EndedUnsent, BadFD int
 
 	NewRuns, Reopened, ReopenedElsewhere, NotReopened, RetakesFenced, FencesDuring, FencedTakes, BusyResends, BusyGhosts, Rounds int
+
+	Churned, FreeOut int
 }
 
 const (
@@ -120,8 +122,10 @@ type stressCall struct {
 	// resend: a pending release sent again, through h but not its program's.
 	// refuse: the service answers ENOLCK, changing nothing; badFD: EBADFD,
 	// changing nothing but a Release, which it runs. orphan: a retake of a
-	// recovery a new run replaced, which the driver still waits for.
-	resend, refuse, badFD, orphan bool
+	// recovery a new run replaced, which the driver still waits for. free: a
+	// Release of a handle that held nothing when it began, which no recovery
+	// waits for.
+	resend, refuse, badFD, orphan, free bool
 	// n is the call's operation number and below the done-below it was
 	// sent with, to the service run svc.
 	n, below uint64
@@ -482,10 +486,13 @@ func (st *stress) fenceOutside() error {
 	return st.fenced(file)
 }
 
-// extra runs x's steps: a new service run, the guest hearing it from a
-// call that names no handle, a fence while a recovery runs or while a
-// take's answer is out, a late attempt of a Release answered EBUSY; then
-// the recovery driver's round.
+// extra runs x's steps: a new service run, more often while the table
+// believes a shared lock held, which the recovery then takes again through
+// a handle the new run does not hold; the guest hearing it from a call that
+// names no handle; a fence while a recovery runs or while a take's answer
+// is out; a late attempt of a Release answered EBUSY; opens and closes of
+// handles that never lock during a recovery; then the recovery driver's
+// round.
 func (st *stress) extra() error {
 	var err error
 	switch n := st.x.IntN(100); {
@@ -499,6 +506,10 @@ func (st *stress) extra() error {
 		err = st.fenceTake()
 	case n < 16:
 		err = st.lateRelease()
+	case n < 22:
+		st.churn()
+	case n < 28 && st.sharedHeld():
+		st.newRun()
 	}
 	if err != nil {
 		return err
@@ -610,6 +621,49 @@ func (st *stress) hear() {
 	}
 }
 
+// churn opens one to three handles during a recovery and closes each at
+// once, as a parallel build does: their Releases, out together with the
+// recovery's calls, hold nothing.
+func (st *stress) churn() {
+	if !st.recovering {
+		return
+	}
+	for range 1 + st.x.IntN(3) {
+		file := fileKey{0, uint64(1 + st.x.IntN(2))}
+		if st.tab.fencedFile(file) {
+			continue
+		}
+		h := st.next
+		st.next++
+		st.s.open[h] = file
+		st.hear()
+		st.tab.opened(h, file.share, file.node)
+		c := &stressCall{kind: callRelease, h: h, program: true, free: true}
+		c.c = started(st.tab.releasing(noWait(), h))
+		st.handles[h] = &stressHandle{file: file, busy: true, closing: true, released: c.c.run}
+		st.send(c)
+		st.n.Churned++
+	}
+}
+
+// sharedHeld reports whether the table believes a shared lock held.
+func (st *stress) sharedHeld() bool {
+	st.tab.mu.Lock()
+	defer st.tab.mu.Unlock()
+	shared := func(g lockRange) bool { return g.typ == unix.F_RDLCK }
+	for _, r := range st.tab.records {
+		if slices.ContainsFunc(r.now().ranges, shared) {
+			return true
+		}
+	}
+	for _, f := range st.tab.files {
+		if slices.ContainsFunc(f.flock.now().ranges, shared) {
+			return true
+		}
+	}
+	return false
+}
+
 // fenceDuring fences the file of an open handle while a recovery runs.
 func (st *stress) fenceDuring() {
 	if !st.recovering || len(st.handles) == 0 {
@@ -678,9 +732,10 @@ func (st *stress) lateRelease() error {
 // they are answered, recovered. Every call out the table waits for is one
 // the guest sends, and a round with nothing out and nothing to retake ends
 // the recovery: it ends at the first round after its calls out were
-// answered. A round runs at least every 8 steps.
+// answered, whatever Releases of handles that held nothing are out. A
+// round runs at least every 8 steps.
 func (st *stress) drive() error {
-	if !st.recovering || len(st.calls) > 0 {
+	if !st.recovering || slices.ContainsFunc(st.calls, func(c *stressCall) bool { return !c.free }) {
 		st.idle = 0
 		return nil
 	}
@@ -688,13 +743,16 @@ func (st *stress) drive() error {
 	out := st.tab.out()
 	st.tab.mu.Unlock()
 	if out {
-		return errors.New("the table waits for a call nobody sends")
+		return errors.New("the table waits for a call that changes no lock, or one nobody sends")
 	}
 	if st.idle++; st.idle < 8 && st.x.IntN(4) != 0 {
 		return nil
 	}
 	st.idle = 0
 	st.n.Rounds++
+	if len(st.calls) > 0 {
+		st.n.FreeOut++
+	}
 	if err := st.recover(); err != nil || st.recovery > 0 {
 		return err
 	}
@@ -760,6 +818,7 @@ func (st *stress) program() error {
 	}
 	if c.kind == callRelease {
 		c.c, err = st.tab.releasing(noWait(), h)
+		c.free = st.unlocked(h)
 	}
 	if err != nil {
 		return nil
