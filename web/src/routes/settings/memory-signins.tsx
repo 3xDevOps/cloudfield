@@ -17,6 +17,7 @@ import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberS
 import { counted, escapeInvisible, quoted, Sha256Row, stickyFooter, visible } from '@/routes/settings/memory-portable'
 import { useStore } from '@/store'
 import { useCommandName } from '@/store/hooks'
+import { loadLinear } from '@/store/linear'
 
 /** signinfile.MinPassphrase, counted in code points as the server counts runes. */
 export const minPassphrase = 15
@@ -247,6 +248,8 @@ function importedLines(res: MemberSignInsImportResult): string[] {
 }
 
 /** Import of a sign-ins file (`.age`): its passphrase, the server's preview, then the import of what the preview showed. The passphrase and file stay in this component's state only, gone when it closes. */
+const savesLinear = (r: MemberSignInsImportResult) => r.sign_ins.some((s) => s.agent === 'linear' && s.outcome === 'add')
+
 export function SignInsImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const [content, setContent] = useState<string | null>(null)
   const [passphrase, setPassphrase] = useState('')
@@ -307,11 +310,14 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
       setContent(null)
       setPassphrase('')
       onImported()
+      if (savesLinear(result)) void loadLinear(useStore, client)
     } catch (err) {
       if (!open.current) return
       if (outcomeUnknown(err)) {
-        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check your logins in Settings → Agents and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
+        const where = savesLinear(preview) ? 'your logins in Settings → Agents, your Linear key in Settings → Connections → Linear' : 'your logins in Settings → Agents'
+        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check ${where} and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
         onImported()
+        if (savesLinear(preview)) void loadLinear(useStore, client)
       } else {
         setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
       }
