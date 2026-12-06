@@ -107,15 +107,15 @@ func (f *openFile) setattr(sp *space, req *guestpb.HomeSetattrRequest) (unix.Sta
 	if f.share.ReadOnly {
 		return unix.Statx_t{}, unix.EROFS
 	}
-	if f.stage != nil {
-		f.stage.dirty.Store(true)
-	}
 	var st unix.Statx_t
 	errno := withFD(f.File, func(fd int) syscall.Errno {
 		var errno syscall.Errno
 		st, errno = setattrFD(fd, sp, req)
 		return errno
 	})
+	if f.stage != nil {
+		f.stage.dirty.Store(true)
+	}
 	return st, errno
 }
 
@@ -313,11 +313,13 @@ func (s *server) Write(_ context.Context, req *guestpb.HomeWriteRequest) (*guest
 		if refused := s.space.write(fd, req.GetOffset(), int64(len(req.GetData()))); refused != 0 {
 			return refused
 		}
+		var err error
+		n, err = unix.Pwrite(fd, req.GetData(), req.GetOffset())
+		// Marked once the bytes are in: a publication that clears the
+		// mark before then has a later one to come.
 		if f.stage != nil {
 			f.stage.dirty.Store(true)
 		}
-		var err error
-		n, err = unix.Pwrite(fd, req.GetData(), req.GetOffset())
 		return errnoOf(err)
 	})
 	if errno != 0 {

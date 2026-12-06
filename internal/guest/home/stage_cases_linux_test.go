@@ -6,9 +6,11 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
@@ -209,6 +211,36 @@ func TestAPinnedNameRemovedOrReplacedWhileStaged(t *testing.T) {
 	}
 	f.release()
 	expectNoLeftovers(t, filepath.Dir(host))
+}
+
+// Another writer of the VM closing while a change is on its way into the
+// stage publishes the stage without it, and the change's own Fsync still
+// publishes it. The reserve's reading is the one point inside a change
+// where a test can run something: a truncate's.
+func TestAChangeLandingDuringAPublicationIsPublishedAfter(t *testing.T) {
+	home := pinnedHome(t)
+	rel := pinnedNames[0]
+	old := madeUp(rel, "old", 300)
+	b := pinnedVM(t, home)
+	a := newServer(pinnedConfig(home), Reserve{Dir: "/data", MinFree: 0})
+	t.Cleanup(a.close)
+	var during func()
+	a.space.measure = func(string) (disk.Usage, error) {
+		if during != nil {
+			during()
+			during = nil
+		}
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 50 << 30}, nil
+	}
+	w := openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+	other := openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+	// The next truncate reads the reserve before it cuts.
+	a.space.read = time.Time{}
+	during = other.release
+	w.truncate(100)
+	w.fsync()
+	expectWhole(t, "the fsync", home, rel, b, old[:100])
+	w.release()
 }
 
 // A reader sharing the stage keeps reading it after the last writer

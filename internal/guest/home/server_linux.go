@@ -405,8 +405,8 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 		}
 		if st != nil {
 			defer st.release(false)
-			st.dirty.Store(true)
 			attr, errno := setattrFD(st.fd, &s.space, req)
+			st.dirty.Store(true)
 			if errno == 0 && !st.written() {
 				errno = st.publish(false)
 			}
