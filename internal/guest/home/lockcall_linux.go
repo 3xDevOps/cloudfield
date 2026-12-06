@@ -70,8 +70,9 @@ func (r rawHooks) Writev(cancel <-chan struct{}, in *fuse.WriteIn, data [][]byte
 // lockOp runs one lock operation until the service answers it other than
 // EINPROGRESS. Every attempt carries the operation's id: neither a cut
 // connection nor the time limit ends it, since the service may have run it
-// and its repeat learns how. The interrupt of a wait cancels the attempt
-// out, so that the service ends the slice, and the repeat gets its answer.
+// and its repeat learns how. The interrupt of a wait, or a recovery's
+// start, cancels the attempt out, so that the service ends the slice, and
+// the repeat gets its answer.
 // It returns the run that answered, and refused when the service refused
 // the repeat as lost (DataLoss), which ends the operation without an answer.
 func lockOp[R reply](ctx context.Context, fsys *filesystem, wait bool, op func(context.Context, ...grpc.CallOption) (R, error)) (r R, run string, refused bool) {
@@ -86,12 +87,16 @@ func lockOp[R reply](ctx context.Context, fsys *filesystem, wait bool, op func(c
 		}
 		var md metadata.MD
 		var err error
-		if !wait {
+		if wait {
+			fsys.sliceCancels.Store(&actx, cancel)
+		} else {
 			fsys.others <- struct{}{}
 		}
 		r, err = op(metadata.AppendToOutgoingContext(actx, OpIDKey, id, AttemptKey, strconv.Itoa(attempt),
 			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10), ServiceKey, heard), grpc.Header(&md))
-		if !wait {
+		if wait {
+			fsys.sliceCancels.Delete(&actx)
+		} else {
 			<-fsys.others
 		}
 		stop()
@@ -122,7 +127,11 @@ func (f *file) lockID(owner uint64) lockID {
 // opened registers the handle with the lock table. A handle whose file was
 // fenced while its Open was out is closed again, and the open fails.
 func (f *file) opened(ctx context.Context) syscall.Errno {
-	if f.fsys.locks == nil || !f.fsys.locks.opened(f.handle.GetId(), f.share, f.handle.GetNode()) {
+	if f.fsys.locks == nil {
+		return 0
+	}
+	f.fsys.files.Store(f.handle.GetId(), f)
+	if !f.fsys.locks.opened(f.handle.GetId(), f.share, f.handle.GetNode()) {
 		return 0
 	}
 	_ = f.Release(ctx)
@@ -157,17 +166,22 @@ func (f *file) writeBack() syscall.Errno {
 // it was answered EBADFD, the service not holding it, as after a new run:
 // with Getattr naming f's path and the handle, which opens the path only
 // for an id the service does not hold and never replaces one, never with
-// Open (#1938 condition 1). ESTALE, the path naming another file now,
-// fences the file; any other failure leaves it as it is. Either answers
-// the lock call EIO.
+// Open (#1938 condition 1). ESTALE, the path not naming the file open
+// any more, fences the file; any other failure leaves it as it is. Either
+// answers the lock call EIO.
 func (f *file) reopen(ctx context.Context) syscall.Errno {
-	p := f.path()
-	req := &guestpb.HomeNodeRequest{Path: p, Handle: f.handle}
-	_, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return f.fsys.api.Getattr(ctx, req) })
+	errno := f.getattr(ctx)
 	if errno == unix.ESTALE {
 		f.fsys.locks.fence(fileKey{f.share, f.handle.GetNode()})
-		slog.Warn("guest: home file fenced: its path names another file than the one open", "path", p)
+		logFence(f.path(), causeElsewhere)
 	}
+	return errno
+}
+
+// getattr sends the Getattr that reopens f's handle.
+func (f *file) getattr(ctx context.Context) syscall.Errno {
+	req := &guestpb.HomeNodeRequest{Path: f.path(), Handle: f.handle}
+	_, errno := call(ctx, f.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return f.fsys.api.Getattr(ctx, req) })
 	return errno
 }
 
@@ -300,6 +314,9 @@ func (f *file) rangeLock(ctx context.Context, req *guestpb.HomeLockRequest) sysc
 		default:
 			a := answerOf(r, run)
 			if _, stale := t.ranged(c, a, f.handle.GetId(), req.GetStart(), req.GetEnd(), int16(req.GetType()), req.GetPid()); !stale {
+				if req.GetType() != unix.F_UNLCK && t.fencedCall(c) {
+					return syscall.EIO
+				}
 				if errno := f.answer(ctx, a.errno); errno != unix.EBADFD {
 					return errno
 				}
@@ -367,6 +384,9 @@ func (f *file) flockOp(ctx context.Context, typ int16, wait bool) syscall.Errno 
 		default:
 			a := answerOf(r, run)
 			if _, stale := t.flocked(c, a, wait, typ); !stale {
+				if typ != unix.F_UNLCK && t.fencedCall(c) {
+					return syscall.EIO
+				}
 				if errno := f.answer(ctx, a.errno); errno != unix.EBADFD {
 					return errno
 				}
@@ -442,15 +462,20 @@ func (fsys *filesystem) lockRelease(c *lockCall, h *guestpb.HomeHandle) (errno s
 }
 
 // release closes the handle through the lock table: sent again as a new
-// operation after EBUSY, a refusal for room, after busyPause; after an
-// answer from another run; and after DataLoss, which leaves unknown whether
-// it ran: a second Release ends no lock the first did not.
+// operation after EBUSY, a refusal for room, after busyPause, under the
+// same table call; after an answer from another run; and after DataLoss,
+// which leaves unknown whether it ran: a second Release ends no lock the
+// first did not.
 func (f *file) release(ctx context.Context) syscall.Errno {
 	t := f.fsys.locks
 	ctx = context.WithoutCancel(ctx)
 	req := &guestpb.HomeHandleRequest{Handle: f.handle}
+	defer f.fsys.files.Delete(f.handle.GetId())
+	var c *lockCall
 	for {
-		c, _ := t.releasing(ctx, f.handle.GetId())
+		if c == nil {
+			c, _ = t.releasing(ctx, f.handle.GetId())
+		}
 		r, run, refused := lockOp(ctx, f.fsys, false, func(ctx context.Context, opts ...grpc.CallOption) (*guestpb.HomeErrnoReply, error) {
 			return f.fsys.api.Release(ctx, req, opts...)
 		})
@@ -462,12 +487,15 @@ func (f *file) release(ctx context.Context) syscall.Errno {
 		default:
 			a := answerOf(r, run)
 			if _, stale := t.released(c, a); stale {
+				c = nil
 				continue
 			}
 			if a.errno != unix.EBUSY {
 				return a.errno
 			}
 			time.Sleep(busyPause)
+			continue
 		}
+		c = nil
 	}
 }

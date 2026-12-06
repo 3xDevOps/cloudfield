@@ -659,10 +659,10 @@ func untilSent(t *testing.T, s *fakeService, n int) {
 	}
 }
 
-// A Release refused as lost is sent again as a new operation, once the
-// recovery its loss began has ended: a second Release ends no lock the
-// first did not. The first counts as run, so the recovery retakes no read
-// lock through the closed handle.
+// A Release refused as lost is sent again as a new operation: a second
+// Release ends no lock the first did not. The first counts as run, so the
+// handle holds nothing in the table, and its Release goes on during the
+// recovery the loss began, which retakes no read lock through it.
 func TestReleaseWithoutAnAnswerIsSentAgain(t *testing.T) {
 	armed, refused := make(chan struct{}), new(atomic.Bool)
 	f, s := lockMount(t, refuseOnce("Release", armed, refused))
@@ -671,21 +671,13 @@ func TestReleaseWithoutAnAnswerIsSentAgain(t *testing.T) {
 		t.Fatal(errno)
 	}
 	close(armed)
-	done := make(chan syscall.Errno, 1)
-	go func() { done <- f.Release(ctx) }()
-	untilSent(t, s, 2)
-	select {
-	case errno := <-done:
-		t.Fatalf("release = %v during the recovery, want it to wait", errno)
-	case <-time.After(50 * time.Millisecond):
+	if errno := f.Release(ctx); errno != 0 {
+		t.Errorf("release = %v, want 0", errno)
 	}
 	if !refused.Load() || !f.recovering() {
 		t.Fatalf("refused %v, recovering %v; want both", refused.Load(), f.recovering())
 	}
 	endRecovery(t, f)
-	if errno := <-done; errno != 0 {
-		t.Errorf("release = %v, want 0", errno)
-	}
 	if calls := s.sent(); len(calls) != 3 || calls[2].method != "Release" || calls[2].op == calls[1].op {
 		t.Errorf("sent %v, want the Release again as a new operation", calls)
 	}
