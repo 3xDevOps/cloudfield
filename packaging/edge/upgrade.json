@@ -6,7 +6,7 @@
     "min_version": 1
   },
   "files": {
-    "images/edge/Dockerfile": "403711d5adc55c3000a649406798bd4e68c5c73156377d177b117fe3a54c7863",
+    "images/edge/Dockerfile": "1dd8444db9a4e16b8e26a896a5a7f2c927eeedf0b80e23dbf51aaf39beaef90f",
     "packaging/edge/aether-edge.env.example": "990833c21067fe042dc1891c1bb8c97b97b2a94844c60c9264f86e035f1723b0",
     "packaging/systemd/aether-edge.service": "14e5ec0236caaf1a9db630b9253a68b453175d44aa3610ab433dfae345b25374"
   },

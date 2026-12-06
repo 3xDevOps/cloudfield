@@ -3,10 +3,12 @@ package edge
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -340,7 +342,7 @@ func TestPagesRender(t *testing.T) {
 	b.post(t, "/device/confirm", url.Values{"user_code": {start.UserCode}, "decision": {"approve"}})
 	pollDevice(t, h, start.DeviceCode)
 	for path, want := range map[string]string{
-		"/device":   "aether login",
+		"/device":   "cloudfield login",
 		"/servers":  "No servers yet",
 		"/devices":  "laptop",
 		"/account":  "Delete this account",
@@ -399,5 +401,32 @@ func TestJoinPage(t *testing.T) {
 	}
 	if len(b.setCookies) != 0 {
 		t.Errorf("join page set cookies %q", b.setCookies)
+	}
+}
+
+// The pages name the client as cloudfield. aether link stays: an
+// aether:// link on Windows goes through cmd.exe, which splits it at its
+// &, and cloudfield.cmd passes it on that way. aether-server stays: the
+// server host that runs it may predate cloudfield-server.
+func TestPagesNameTheClientAsCloudfield(t *testing.T) {
+	old := regexp.MustCompile(`aether (login|mcp|device|member|status)`)
+	err := fs.WalkDir(templateFS, "templates", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") {
+			return err
+		}
+		body, err := templateFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if m := old.Find(body); m != nil {
+			t.Errorf("%s says %q, want the cloudfield command", path, m)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := transferCommand, "cloudfield member transfer <member id>"; got != want {
+		t.Errorf("transferCommand = %q, want %q", got, want)
 	}
 }

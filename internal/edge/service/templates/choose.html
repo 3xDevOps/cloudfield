@@ -5,7 +5,7 @@
 {{range $.Data.Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{end}}<input type="hidden" name="server" value="{{.ID}}">
 <input type="hidden" name="edge_assertion" value="{{.Assertion}}">
-<p><strong>{{.Name}}</strong> <code>{{.ID}}</code>, {{.Role}}, {{if eq .AccessPolicy "account"}}signing in is enough{{else}}asks for a code from <code>aether mcp</code>{{end}}</p>
+<p><strong>{{.Name}}</strong> <code>{{.ID}}</code>, {{.Role}}, {{if eq .AccessPolicy "account"}}signing in is enough{{else}}asks for a code from <code>cloudfield mcp</code>{{end}}</p>
 <button type="submit" class="primary wide">Continue with {{.Name}}</button>
 </form></li>
 {{end}}</ul>

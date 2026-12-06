@@ -526,7 +526,7 @@ func (e *testEnv) approvalCode(t *testing.T, signer ssh.Signer, banner string) s
 		return r.ApprovalCode
 	}
 	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(signer.PublicKey()))
-	if err != nil || string(dev.ID) != r.DeviceID || !strings.Contains(banner, "aether device approve "+r.DeviceID+"\n") ||
+	if err != nil || string(dev.ID) != r.DeviceID || !strings.Contains(banner, "cloudfield device approve "+r.DeviceID+"\n") ||
 		dev.ApprovalCode == "" || strings.Contains(banner, dev.ApprovalCode) {
 		t.Fatalf("approval banner = %q for device %+v, %v", banner, dev, err)
 	}
@@ -1172,7 +1172,7 @@ func TestEdgeDeviceKeyOnTheDirectPath(t *testing.T) {
 				t.Fatalf("first relayed connection under %s: %v", policy, err)
 			}
 			var banner strings.Builder
-			if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "aether device approve") {
+			if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "cloudfield device approve") {
 				t.Fatalf("direct dial with an unapproved device key: %v, banner %q", err, banner.String())
 			}
 			if err := approveByCode(controlClient(t, e), e.approvalCode(t, laptop, banner.String()), nil); err != nil {

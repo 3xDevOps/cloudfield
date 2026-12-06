@@ -21,7 +21,7 @@ const reauthWindow = 5 * time.Minute
 // transferCommand is the client command an admin of a server runs to
 // transfer its ownership; the edge records the new owner only when the
 // server reports it.
-const transferCommand = "aether member transfer <member id>"
+const transferCommand = "cloudfield member transfer <member id>"
 
 // confirmText is what a person types to confirm deleting a: the GitHub
 // login, else the email, else its account id. An account has no login
