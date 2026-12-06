@@ -1,6 +1,7 @@
 package home
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -115,6 +116,47 @@ func TestAStagedPinnedFileNeverGrowsPastItsLimit(t *testing.T) {
 			host := readHost(t, filepath.Join(home, rel))
 			if full := old + strings.Repeat("\x00", maxStaged-len(old)); host != old && host != full {
 				t.Errorf("after the close the host reads %d bytes %.40q..., want the old file or it filled to the limit", len(host), host)
+			}
+		})
+	}
+}
+
+// A pinned file that grows well past a login file's size is still saved
+// whole, and one already past the limit is written in place, as the guest
+// sends open(O_TRUNC): an open, then a size set by path.
+func TestAGrowingPinnedFileIsStillSaved(t *testing.T) {
+	rel := pinnedNames[1]
+	size := uint64(0)
+	for name, tc := range map[string]struct {
+		from    int64
+		inPlace bool
+	}{"a file of 1 MiB rewritten at 3 MiB": {1 << 20, false}, "a file past the limit": {maxStaged + 1, true}} {
+		t.Run(name, func(t *testing.T) {
+			home := pinnedHome(t)
+			host := filepath.Join(home, rel)
+			if err := os.Truncate(host, tc.from); err != nil {
+				t.Fatal(err)
+			}
+			a, b := pinnedVM(t, home), pinnedVM(t, home)
+			before := inode(t, host)
+			f := openPinned(t, a, pinnedShare(rel), unix.O_WRONLY)
+			r, _ := a.Setattr(t.Context(), &guestpb.HomeSetattrRequest{Path: f.p, Size: &size})
+			f.must("the truncate by path", r.GetErrno())
+			var next string
+			for i := range 3 {
+				chunk := strings.Repeat(string(rune('a'+i)), maxIO)
+				f.write(int64(i*maxIO), chunk)
+				next += chunk
+			}
+			f.release()
+			if got := readHost(t, host); got != next {
+				t.Errorf("the host reads %d bytes, want the %d written", len(got), len(next))
+			}
+			if got := readVia(t, b, pinnedShare(rel)); got != next[:maxIO] {
+				t.Errorf("another VM reads %.20q..., want the new file", got)
+			}
+			if (inode(t, host) == before) != tc.inPlace {
+				t.Errorf("the file kept its inode: %v, want %v", inode(t, host) == before, tc.inPlace)
 			}
 		})
 	}

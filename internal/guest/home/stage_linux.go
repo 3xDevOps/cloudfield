@@ -17,7 +17,7 @@ import (
 
 // maxStaged bounds a stage: a pinned file larger is written in place, and
 // no change takes a stage past it.
-const maxStaged = 1 << 20
+const maxStaged = 64 << 20
 
 // stagedMark is the extended attribute a publication sets on its file
 // before naming it, so sweep removes only files the service made.
