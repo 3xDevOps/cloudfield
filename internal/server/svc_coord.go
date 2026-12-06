@@ -57,13 +57,14 @@ func init() {
 			Peers:            lazyRadar{ssh: d.SSH},
 			// The scheduler is the single writer of run statuses, so the
 			// agent's own status reports land on it.
-			Reports:     d.Runs,
-			Waits:       d.Runs,
-			Held:        d.Runs,
-			Outcomes:    d.Runs,
-			Sudo:        d.Runs,
-			Development: d.Runs,
-			Memory:      d.Memory,
+			Reports:      d.Runs,
+			Waits:        d.Runs,
+			Held:         d.Runs,
+			Outcomes:     d.Runs,
+			Sudo:         d.Runs,
+			Development:  d.Runs,
+			ContextPacks: d.Runs,
+			Memory:       d.Memory,
 			// coord.report captures evidence before accepting the durable
 			// outcome; the coordination service publishes its evidence event
 			// only after finalization.

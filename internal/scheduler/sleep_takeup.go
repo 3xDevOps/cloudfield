@@ -92,6 +92,11 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	if s.vmFrozen(cid) {
 		return false, nil
 	}
+	// The guest runs again only on files that hold no pack it must not
+	// read; one whose files cannot be set right stays halted.
+	if err = s.clearForeignPack(ctx, entry); err != nil {
+		return false, err
+	}
 	defer s.needGuest(cid)()
 	cpu := s.markCPU(ctx, cid)
 	err = vms.Unhalt(ctx, cid)

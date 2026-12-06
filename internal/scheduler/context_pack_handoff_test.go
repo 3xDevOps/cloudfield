@@ -25,6 +25,7 @@ type handoffEnv struct {
 	seed packSeed
 	run  *domain.Run
 	to   *domain.Member
+	mem  *hookedMemory
 }
 
 func newHandoffEnv(t *testing.T) *handoffEnv {
@@ -32,7 +33,7 @@ func newHandoffEnv(t *testing.T) *handoffEnv {
 	h := &hookedMemory{}
 	e, rt := newACPEnv(t, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
 	installInHome(t, e, "omp")
-	return &handoffEnv{testEnv: e, rt: rt, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e)}
+	return &handoffEnv{testEnv: e, rt: rt, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e), mem: h}
 }
 
 func (e *handoffEnv) launch(t *testing.T) {

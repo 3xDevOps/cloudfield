@@ -196,6 +196,12 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	if !held {
 		defer s.markSaving(entry)()
 	}
+	if err = s.clearForeignPack(ctx, entry); err != nil {
+		if held {
+			s.endSleep(entry, true)
+		}
+		return err
+	}
 	if err = vms.Unhalt(ctx, cid); err != nil {
 		s.mu.Lock()
 		entry.saveFailedAt = time.Now().UTC()

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,10 +195,10 @@ func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 		if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		return e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+		return ranCommand(e.coord.fileBody(run.ID, coordtransport.NextCommandName), filepath.Join(e.coord.root, string(run.ID)))
 	}
 	names := func(body, dir, other string) bool {
-		return strings.Contains(body, dir+"/co-authors") && !strings.Contains(body, other+"/")
+		return strings.Contains(body, dir+"/co-authors") && strings.Contains(body, dir+"/"+coordtransport.InstructionArgName) && !strings.Contains(body, other+"/")
 	}
 	if body := command(); !names(body, coordtransport.CloudfieldMountDir, coordtransport.MountDir) {
 		t.Fatalf("next command in a container with both paths:\n%s\nwant only %s", body, coordtransport.CloudfieldMountDir)

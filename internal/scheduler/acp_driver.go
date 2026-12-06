@@ -373,7 +373,8 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 		return &claimedInstructions{}, func(error) {}
 	}
 	c := &claimedInstructions{text: r.instructions, pending: r.pending}
-	r.instructions, r.pending, r.sendingPack = "", nil, r.pending != nil
+	carried := r.pending != nil
+	r.instructions, r.pending, r.sendingPack = "", nil, carried
 	var once sync.Once
 	return c, func(err error) {
 		once.Do(func() {
@@ -389,7 +390,7 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 			if d.runs[run] != r {
 				return
 			}
-			if c.pending != nil {
+			if carried {
 				r.sendingPack = false
 			}
 			if err != nil && r.instructions == "" {
@@ -402,9 +403,12 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 // ownInstructions gives c for the owner the store has now, under the
 // ownership a handoff takes, which the caller releases once the prompt
 // carrying c is sent: a pack resolved for an earlier owner is resolved
-// again for the new one. Its callers may hold the session's control, so
-// it never waits for a handoff: it fails with errHandoffInProgress, and the
-// caller gives c back for the delivery after the handoff.
+// again for the new one, and so is one packWithdrawn finds no longer
+// standing. With the switch off c becomes what the switch off gives the
+// owner now. A withdrawn pack is recorded as not given, for its reason.
+// Its callers may hold the session's control, so it never waits for a
+// handoff: it fails with errHandoffInProgress, and the caller gives c
+// back for the delivery after the handoff.
 func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *claimedInstructions) (func(), error) {
 	if c.pending == nil {
 		return func() {}, nil
@@ -418,24 +422,45 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		release()
 		return nil, fmt.Errorf("read the session's owner: %w", err)
 	}
-	if owned.MemberID == c.pending.owner {
-		return release, nil
-	}
-	pack, err := d.s.resolvePack(ctx, owned, c.pending.route, nil)
-	if err == nil {
-		err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID)
-	}
-	if err == nil {
-		var text string
-		if text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack); err == nil {
-			c.text = text
-			c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: c.pending.route, guide: c.pending.guide, unpacked: c.pending.unpacked}
-		}
+	unlock := d.s.lockPackFiles(run)
+	packed, why, err := d.s.packWithdrawn(ctx, owned, &contextPack{delivery: &store.KnowledgeDelivery{ID: c.pending.delivery}})
+	unlock()
+	if err == nil && why != nil {
+		err = d.s.cfg.Store.SettleKnowledgeFirstMessage(ctx, c.pending.delivery, false, fmt.Errorf("%w: %w", errPackWithdrawn, why).Error())
 	}
 	if err != nil {
 		release()
 		return nil, err
 	}
+	if packed && owned.MemberID == c.pending.owner && why == nil {
+		return release, nil
+	}
+	var pack *contextPack
+	if packed {
+		if pack, err = d.s.resolvePack(ctx, owned, c.pending.route, d.s.whileStanding(ctx, owned, nil)); errors.Is(err, errPackWithdrawn) {
+			packed, err = false, nil
+		}
+	}
+	if err == nil && packed {
+		err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID)
+	}
+	var unpacked, text string
+	if err == nil {
+		unpacked, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, false, nil)
+	}
+	if err == nil && packed {
+		text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack)
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if !packed {
+		c.text, c.pending = unpacked, nil
+		return release, nil
+	}
+	c.text = text
+	c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: c.pending.route, guide: c.pending.guide, unpacked: unpacked}
 	return release, nil
 }
 
@@ -470,6 +495,9 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		return err
 	}
 	if !packed {
+		if err = d.s.removeContext(run.ID); err != nil {
+			return err
+		}
 		return d.unpackInstructions(ctx, run.ID, reason)
 	}
 	release, err := d.s.tryHoldOwnership(run.ID)
@@ -509,8 +537,8 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		if perr != nil {
 			return perr
 		}
-		d.s.openPack(ctx, owned, openRoute(acpChannel(profile), true))
-		return nil
+		_, err = d.s.openPack(ctx, owned, openRoute(acpChannel(profile), true))
+		return err
 	}
 	d.s.mu.Lock()
 	oneShot, cid := entry.launchMode == domain.LaunchHeadless, entry.containerID
@@ -526,7 +554,11 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	}
 	route := openRoute(channelFirstMessage, false)
 	instructions, pending := card, (*pendingPack)(nil)
-	if pack := d.s.openPack(ctx, owned, route); pack != nil {
+	pack, err := d.s.openPack(ctx, owned, route)
+	if err != nil {
+		return err
+	}
+	if pack != nil {
 		instructions, pending = d.s.armPack(ctx, owned, card, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 	}
 	d.mu.Lock()
@@ -906,6 +938,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		if !packed {
 			notGiven = cmp.Or(cause, notGivenAt(how))
 		}
+		// The agent runs again only once its context file holds no pack
+		// it must not read; an open that gives one writes it again.
+		if err = d.s.removeContext(run.ID); err != nil {
+			return err
+		}
 	}
 	// Each delivery carries the pack of the owner the store has now, read
 	// and given under the ownership a handoff takes. A launch's open has
@@ -934,7 +971,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	if packed && fresh && pack == nil {
-		if pack, err = d.s.resolvePack(ctx, owned, acpLaunchRoute(profile), nil); err != nil {
+		if pack, err = d.s.resolvePack(ctx, owned, acpLaunchRoute(profile), d.s.whileStanding(ctx, owned, nil)); errors.Is(err, errPackWithdrawn) {
+			pack, packed, err = nil, !errors.Is(err, errKnowledgeOff), nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -1021,7 +1061,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if reopen && profile.ACPSystemPrompt {
 		route := openRoute(channelSystemPrompt, adopt != nil)
 		route.atStart = adopt == nil
-		pack = d.s.openPack(ctx, owned, route)
+		if pack, err = d.s.openPack(ctx, owned, route); err != nil {
+			if keeper != nil {
+				(&acpRun{keeper: keeper, bridge: bridge}).release()
+			}
+			return err
+		}
 		instructions = withPack(instructions, pack)
 	}
 	// A system prompt's pack is given once the agent's start opens the
@@ -1298,7 +1343,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if reopen && !profile.ACPSystemPrompt {
 		reached := !oneShot && !inFlight && !acphost.Answered(sess.Log())
 		route := openRoute(channelFirstMessage, !reached)
-		if pack = d.s.openPack(ctx, owned, route); reached && pack != nil {
+		var packErr error
+		if pack, packErr = d.s.openPack(ctx, owned, route); packErr != nil {
+			d.s.publishTimeline(ctx, owned.WorkspaceID, owned.ID, "", events.TimelineNote, "context pack not given: "+packErr.Error())
+		}
+		if reached && pack != nil {
 			instructions, pending = d.s.armPack(ctx, owned, instructions, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 		}
 	}

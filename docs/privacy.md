@@ -544,6 +544,13 @@ that could not be built (`knowledge_resolves`). A pack is a record and is
 never given again. Deleting a session deletes its packs and the packs of
 other sessions that name it; removing or purging a note or rule version
 deletes every pack holding it, keeping the list of what the pack named.
+A live session also holds its last pack in its coordination directory,
+in `/run/aether/context.md`, in `/run/aether/instruction-arg` for
+Claude Code, Codex, Pi and omp, and, for Copilot and opencode, in its
+instructions file. Removing or purging a note or rule version, deleting
+a session, or turning the workspace's knowledge switch off clears those
+copies in every live session concerned
+([how a session gets it](knowledge.md#how-a-session-gets-it)).
 The rest goes with the session or its workspace. A member who may view
 the session reads what its newest pack named, each item and session only
 if they may read it, in its

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -518,5 +519,127 @@ func TestSessionStartAppendsTheMemoryBrief(t *testing.T) {
 	called := briefs.Load()
 	if got := start(); got != "" || briefs.Load() != called {
 		t.Fatalf("a launch carrying the card must get neither card nor brief: %q, %d brief calls", got, briefs.Load()-called)
+	}
+}
+
+// A session start asks the server for the pack the session was last given,
+// which it gives only while that pack may be given again: a resume or
+// compact start prints it, and a start that prints the role card prints it
+// in place of the brief. With none, the hook gives what it gave before;
+// one that cannot be read shows the error.
+func TestSessionStartGivesTheContextPack(t *testing.T) {
+	outsideEnhancedRun(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	const rule = "Never force-push a shared branch."
+	var pack, packErr atomic.Pointer[string]
+	var briefs, asked atomic.Int32
+	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		switch req.Method {
+		case protocol.MethodCoordHookStatus:
+			status := protocol.CoordStatusResult{RunID: "run-1", Capabilities: []string{protocol.MethodCoordStatus, protocol.MethodMemoryBrief}}
+			var p protocol.CoordHookStatusParams
+			if len(req.Params) > 0 && json.Unmarshal(req.Params, &p) == nil && p.Context {
+				asked.Add(1)
+				if v := pack.Load(); v != nil {
+					status.ContextPack = *v
+				}
+				if v := packErr.Load(); v != nil {
+					status.ContextPackError = *v
+				}
+			}
+			return memoryResult(t, status)
+		case protocol.MethodMemoryBrief:
+			briefs.Add(1)
+			return memoryResult(t, protocol.MemoryBriefResult{Text: "<team-memory workspace=\"api\">\n</team-memory>"})
+		}
+		t.Errorf("hook called %s", req.Method)
+		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeMethodNotFound}}
+	})
+	start := func(harness, event, source string) string {
+		t.Helper()
+		var out bytes.Buffer
+		in := fmt.Sprintf(`{"hook_event_name":%q,"source":%q}`, event, source)
+		code, err := Run(t.Context(), []string{"hook", harness, event}, Config{Socket: s.path, In: strings.NewReader(in), Out: &out})
+		if err != nil || code != ExitOK {
+			t.Fatalf("hook = %d, %v", code, err)
+		}
+		return out.String()
+	}
+	t.Setenv(coordtransport.RoleCardEnv, "1")
+	for _, source := range []string{"resume", "compact"} {
+		if got := start("claude", "SessionStart", source); got != "" {
+			t.Fatalf("a %s SessionStart the server gave no pack gave %q; want nothing", source, got)
+		}
+	}
+	given := "<cloudfield-context session=\"run-1\" version=\"2\" hash=\"abc\">\n- rule-1 v1: " + rule + "\n</cloudfield-context>"
+	pack.Store(&given)
+	for _, source := range []string{"resume", "compact"} {
+		if got := start("claude", "SessionStart", source); !strings.Contains(got, rule) {
+			t.Fatalf("a %s SessionStart gave %q; want the server's pack", source, got)
+		}
+	}
+	if got := start("claude", "SessionStart", "startup"); got != "" {
+		t.Fatalf("a startup SessionStart of a launch carrying its pack gave %q; want nothing", got)
+	}
+	before := asked.Load()
+	if start("claude", "PostToolBatch", ""); asked.Load() != before {
+		t.Fatal("a hook that does not start a session asked for the pack")
+	}
+	t.Setenv(coordtransport.RoleCardEnv, "")
+	got := start("cursor", "sessionStart", "")
+	if !strings.Contains(got, "You are Cloudfield session run-1") || !strings.Contains(got, rule) || briefs.Load() != 0 {
+		t.Fatalf("sessionStart without the card gave %q after %d brief calls; want the card and the pack, no brief", got, briefs.Load())
+	}
+	failed := "read the session's context pack: database is locked"
+	pack.Store(nil)
+	packErr.Store(&failed)
+	if got := start("cursor", "sessionStart", ""); !strings.Contains(got, "Context pack unavailable: "+failed) {
+		t.Fatalf("sessionStart whose pack could not be read gave %q; want the error", got)
+	}
+}
+
+// The hook prints only the pack the server's reply gives. A context file
+// beside the socket still holding an earlier pack is never printed: not
+// after a switch-off or a purge, where the server gives none, and not
+// when the server cannot be reached.
+func TestSessionStartNeverPrintsTheContextFile(t *testing.T) {
+	outsideEnhancedRun(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(coordtransport.RoleCardEnv, "1")
+	const rule = "Never force-push a shared branch."
+	stale := "<cloudfield-context session=\"run-1\" version=\"1\" hash=\"abc\">\n- rule-1 v1: " + rule + "\n</cloudfield-context>\n"
+	plant := func(t *testing.T, socket string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(filepath.Dir(socket), coordtransport.ContextName), []byte(stale), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(t *testing.T, socket string) (string, error) {
+		t.Helper()
+		var out bytes.Buffer
+		_, err := Run(t.Context(), []string{"hook", "claude", "SessionStart"}, Config{Socket: socket, In: strings.NewReader(`{"hook_event_name":"SessionStart","source":"compact"}`), Out: &out})
+		return out.String(), err
+	}
+	for _, name := range []string{"switch off", "purged rule"} {
+		s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+			if req.Method != protocol.MethodCoordHookStatus {
+				t.Errorf("hook called %s", req.Method)
+				return protocol.Response{Error: &protocol.Error{Code: protocol.CodeMethodNotFound}}
+			}
+			return memoryResult(t, protocol.CoordStatusResult{RunID: "run-1", Capabilities: []string{protocol.MethodCoordStatus}})
+		})
+		plant(t, s.path)
+		if got, err := start(t, s.path); err != nil || strings.Contains(got, rule) {
+			t.Errorf("%s: a compact the server gave no pack gave %q (%v); want no pack", name, got, err)
+		}
+	}
+	// A socket nothing listens on refuses the call.
+	socket := filepath.Join(t.TempDir(), "coord3.sock")
+	if err := os.WriteFile(socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, socket)
+	if got, err := start(t, socket); err == nil || got != "" {
+		t.Fatalf("server unreachable: a compact gave %q (%v); want the call's error and nothing printed", got, err)
 	}
 }

@@ -502,7 +502,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.sched.PersistDevelopmentLease(run, surface, lease)
 		}})
 	secrets := secretstore.New(filepath.Join(cfg.DataDir, "workspace-secrets"))
-	mem, err := newMemory(Deps{Store: s.db, Spares: s.db.WithSpares(), Bus: s.bus, Events: s.log})
+	mem, err := newMemory(Deps{Store: s.db, Spares: s.db.WithSpares(), Bus: s.bus, Events: s.log}, func(ctx context.Context, workspace domain.WorkspaceID) {
+		s.sched.ClearWithdrawnPacks(ctx, workspace)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("server: build team memory: %w", err)
 	}

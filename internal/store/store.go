@@ -67,6 +67,7 @@ type Store interface {
 	MarkKnowledgeResolve(ctx context.Context, run domain.RunID, cause string) (int64, error)
 	FailKnowledgeResolve(ctx context.Context, run domain.RunID, gen int64, resolveErr error) error
 	LatestKnowledgeDelivery(ctx context.Context, run domain.RunID) (*KnowledgeDelivery, error)
+	GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDelivery, error)
 	RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error)
 	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
 	RecordKnowledgeStart(ctx context.Context, id int64, startErr error) error

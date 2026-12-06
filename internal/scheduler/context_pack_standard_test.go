@@ -200,9 +200,10 @@ func diskStart(t *testing.T, exited bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := filepath.Join(e.coord.root, string(run.ID))
 	for what, script := range map[string]string{"the resume": command[len(command)-1], "the new conversation": string(next)} {
-		if !strings.Contains(script, firstLine(d.InlineBody)) || strings.Contains(script, "<team-memory") {
-			t.Fatalf("%s is %q; want the relaunch's pack", what, script)
+		if ran := ranCommand(script, dir); strings.Contains(script, firstLine(d.InlineBody)) || !strings.Contains(ran, firstLine(d.InlineBody)) || strings.Contains(ran, "<team-memory") {
+			t.Fatalf("%s is %q; want it to read the relaunch's pack from its file", what, script)
 		}
 	}
 }
@@ -269,7 +270,7 @@ func standardMove(t *testing.T, exited bool) {
 // ownership, though it holds the session's lifecycle: a switch to Standard
 // starts the terminal with the card alone, and a relaunch leaves the
 // instructions file as it was. Each gives the pack, resolved for the owner
-// then, once the hold is let go, under the switch as the open read it.
+// then, once the hold is let go, under the switch as it is then.
 func TestKnowledgeAStandardOpenTriesTheHoldOnce(t *testing.T) {
 	for _, off := range []bool{false, true} {
 		t.Run(map[bool]string{false: "switch to Standard", true: "switch to Standard, knowledge off before the hold is let go"}[off], func(t *testing.T) {
@@ -296,7 +297,7 @@ func TestKnowledgeAStandardOpenTriesTheHoldOnce(t *testing.T) {
 		next := filepath.Join(e.coord.root, string(run.ID), coordtransport.NextCommandName)
 		waitFor(t, "the terminal's command written", func() bool {
 			body, _ := os.ReadFile(next)
-			return strings.Contains(string(body), "You are Cloudfield session")
+			return strings.Contains(ranCommand(string(body), filepath.Dir(next)), "You are Cloudfield session")
 		})
 		release()
 		// Long enough for a pack given at the release to run while the
@@ -389,6 +390,13 @@ func switchToStandardAfterTheHold(t *testing.T, off bool) {
 	}
 	if off {
 		switchOff(t, e.testEnv)
+		release()
+		// Long enough for a pack the release gives to be recorded.
+		time.Sleep(200 * time.Millisecond)
+		if d := latestDelivery(t, e.testEnv, run.ID); d.ID != launch.ID {
+			t.Fatalf("delivery %+v after the knowledge switch went off; want none", d)
+		}
+		return
 	}
 	release()
 	if d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt); !d.Unreached {
@@ -412,7 +420,7 @@ func TestKnowledgeARolledBackSwitchKeepsTheNotice(t *testing.T) {
 			addRule(t, e.testEnv, h.Service)
 			if fault == "command not written" {
 				e.coord.failWrite = func(files map[string][]byte) error {
-					if strings.Contains(string(files[coordtransport.NextCommandName]), "<cloudfield-context") {
+					if strings.Contains(string(files[coordtransport.InstructionArgName]), "<cloudfield-context") {
 						return errors.New("no space left on device")
 					}
 					return nil

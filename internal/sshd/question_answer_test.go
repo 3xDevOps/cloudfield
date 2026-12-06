@@ -512,7 +512,8 @@ func TestWorkspaceSettingsQuestions(t *testing.T) {
 
 // A workspace admin turns the knowledge switch on through workspace.settings
 // without naming steer_others or questions, which stay as they were, also
-// from a typed request; a collaborator is refused.
+// from a typed request; a collaborator is refused. Turning it off sweeps
+// the workspace's sessions' files for packs they may no longer read.
 func TestWorkspaceSettingsKnowledge(t *testing.T) {
 	e := newTestEnv(t, nil)
 	if err := e.db.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {
@@ -534,5 +535,21 @@ func TestWorkspaceSettingsKnowledge(t *testing.T) {
 	ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
 	if err != nil || !ws.Knowledge || !ws.Questions || ws.SteerOthers != domain.SteerOthersAdminsOnly {
 		t.Fatalf("workspace = %+v, %v; want knowledge on, questions and steer_others kept", ws, err)
+	}
+	e.runs.mu.Lock()
+	clearedOn := len(e.runs.cleared)
+	e.runs.mu.Unlock()
+	if clearedOn != 0 {
+		t.Fatal("turning knowledge on cleared the sessions' packs")
+	}
+	off := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Knowledge: new(false)}
+	if err = controlClient(t, e).Call(protocol.MethodWorkspaceSettings, off, nil); err != nil {
+		t.Fatalf("workspace.settings knowledge off: %v", err)
+	}
+	e.runs.mu.Lock()
+	cleared := e.runs.cleared
+	e.runs.mu.Unlock()
+	if len(cleared) != 1 || cleared[0] != e.ws.ID {
+		t.Fatalf("turning knowledge off cleared the packs of %v; want the workspace's sessions swept once", cleared)
 	}
 }

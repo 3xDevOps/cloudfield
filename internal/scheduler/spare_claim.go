@@ -251,7 +251,10 @@ func (s *Scheduler) claimPack(ctx context.Context, entry *supervised, run *domai
 	var pack *contextPack
 	if packed {
 		var err error
-		if pack, err = s.resolvePack(ctx, run, acpLaunchRoute(profile), nil); err != nil {
+		if pack, err = s.resolvePack(ctx, run, acpLaunchRoute(profile), s.whileStanding(ctx, run, nil)); errors.Is(err, errPackWithdrawn) {
+			pack, packed, err = nil, !errors.Is(err, errKnowledgeOff), nil
+		}
+		if err != nil {
 			return err
 		}
 	}
