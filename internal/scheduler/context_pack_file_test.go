@@ -98,42 +98,164 @@ func TestKnowledgeTheContextFileHoldsTheLatestPack(t *testing.T) {
 	})
 }
 
-// A handoff takes the previous owner's pack out of the context file
-// without waiting for the session's ownership; the first message after it
-// writes the new owner's.
-func TestKnowledgeAHandoffTakesThePreviousOwnersPackOut(t *testing.T) {
-	e := newHandoffEnv(t)
-	c, _ := withCoordination(t, e.testEnv)
-	e.launch(t)
-	if got, _ := contextFile(c.root, e.run.ID); !strings.Contains(got, e.seed.ruleText) {
-		t.Fatalf("context file after the launch %q; want the launcher's pack", got)
+// A handoff, holding the session's ownership, takes the owner's pack out
+// of the context file and gives the instructions file the role card alone
+// before ownership moves; the next open writes the new owner's.
+func TestKnowledgeAHandoffRevokesThePackFirst(t *testing.T) {
+	for _, harnessName := range []string{"copilot", "claude"} {
+		t.Run(harnessName, func(t *testing.T) { handoffRevokesThePackFirst(t, harnessName) })
 	}
-	if err := e.db.TransferRun(t.Context(), e.run.ID, e.to.ID); err != nil {
+}
+
+func handoffRevokesThePackFirst(t *testing.T, harnessName string) {
+	h := &hookedMemory{}
+	e := newTestEnv(t, func(cfg *Config) {
+		withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+		withHookedMemory(t, h)(cfg)
+	})
+	rc := recordingCoordination(t, e)
+	seed := seedKnowledge(t, e, h.Service, true)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", harnessName, domain.LaunchTUI)
+	if err != nil {
 		t.Fatal(err)
 	}
-	release := e.hold(t)
-	done := make(chan error, 1)
-	go func() {
-		done <- e.sched.RecordHandoffOperation(t.Context(), e.run.ID, e.member.ID, "handoff-1", time.Now())
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("RecordHandoffOperation: %v", err)
-		}
-	case <-time.After(waitTimeout):
-		t.Fatal("the handoff's file removal waited for the session's ownership")
+	if got, ok := contextFile(rc.root, run.ID); !ok || !strings.Contains(got, seed.ruleText) {
+		t.Fatalf("context file after the launch %q (exists %v); want the owner's pack", got, ok)
+	}
+	profile, _ := harness.Lookup(harnessName)
+	to := grace(t, e)
+	release, ok := e.sched.TryHoldOwnership(run.ID)
+	if !ok {
+		t.Fatal("the session's ownership is held")
+	}
+	if err = e.sched.RevokeHandedOffPack(t.Context(), run.ID); err != nil {
+		t.Fatalf("RevokeHandedOffPack: %v", err)
+	}
+	file := rc.fileBody(run.ID, profile.InstructionsFile)
+	if got, ok := contextFile(rc.root, run.ID); ok || strings.Contains(file, seed.ruleText) {
+		t.Fatalf("before the transfer the context file is %q (exists %v) and the instructions file %q; want no pack in either", got, ok, file)
+	}
+	if harnessName == "copilot" && !strings.Contains(file, "You are Cloudfield session") {
+		t.Fatalf("before the transfer the instructions file is %q; want the role card", file)
+	}
+	if err = e.db.TransferRun(t.Context(), run.ID, to.ID); err != nil {
+		t.Fatal(err)
 	}
 	release()
-	if got, ok := contextFile(c.root, e.run.ID); ok {
-		t.Fatalf("context file after the handoff %q; want none", got)
+	if err = e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Pause: %v", err)
 	}
-	e.prompt(t, e.sched, e.run.ID, "hello")
-	var d *store.KnowledgeDelivery
-	waitFor(t, "the new owner's pack", func() bool { d = latestDelivery(t, e.testEnv, e.run.ID); return d.Member == e.to.ID })
-	if got, _ := contextFile(c.root, e.run.ID); got != d.Body || strings.Contains(got, e.seed.ruleText) {
-		t.Fatalf("context file after the first message %q; want the new owner's pack %q", got, d.Body)
+	if err = e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
 	}
+	d := latestDelivery(t, e, run.ID)
+	if got, _ := contextFile(rc.root, run.ID); d.Member != to.ID || got != d.Body || strings.Contains(got, seed.ruleText) {
+		t.Fatalf("context file after the next open %q with delivery %+v; want the new owner's pack", got, d)
+	}
+}
+
+// A handoff whose instructions file cannot be given the role card takes
+// the file out and goes on, saying why; one that cannot take it out
+// either is refused, with the session still its owner's.
+func TestKnowledgeAHandoffWhoseFileCannotBeReplacedRemovesIt(t *testing.T) {
+	for _, removable := range []bool{true, false} {
+		t.Run(map[bool]string{true: "file removed", false: "file not removed"}[removable], func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newTestEnv(t, func(cfg *Config) {
+				withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+				withHookedMemory(t, h)(cfg)
+			})
+			rc := recordingCoordination(t, e)
+			seed := seedKnowledge(t, e, h.Service, true)
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile, _ := harness.Lookup("copilot")
+			name := profile.InstructionsFile
+			sub := e.subscribe(t)
+			rc.failWrite = func(files map[string][]byte) error {
+				if _, ok := files[name]; ok {
+					return errors.New("no space left on device")
+				}
+				return nil
+			}
+			if !removable {
+				rc.failRemove = func(file string) error {
+					if file == name {
+						return errors.New("read-only file system")
+					}
+					return nil
+				}
+			}
+			release, ok := e.sched.TryHoldOwnership(run.ID)
+			if !ok {
+				t.Fatal("the session's ownership is held")
+			}
+			defer release()
+			err = e.sched.RevokeHandedOffPack(t.Context(), run.ID)
+			body, readErr := os.ReadFile(filepath.Join(rc.root, string(run.ID), name))
+			if !removable {
+				if !errors.Is(err, errContextStayed) || !strings.Contains(err.Error(), "read-only file system") {
+					t.Fatalf("RevokeHandedOffPack = %v; want the handoff refused with the removal's error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RevokeHandedOffPack = %v; want the handoff to go on with the file taken out", err)
+			}
+			if readErr == nil {
+				t.Fatalf("instructions file after a handoff that could not replace it %q; want it taken out", body)
+			}
+			for {
+				msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+				if !strings.HasPrefix(msg, "instructions file not rewritten: ") {
+					continue
+				}
+				if !strings.Contains(msg, "no space left on device") || strings.Contains(msg, seed.ruleText) {
+					t.Fatalf("timeline note %q; want the write's error and no pack text", msg)
+				}
+				break
+			}
+		})
+	}
+}
+
+// A hook gives again only the pack the session was given last, while the
+// switch is on, the pack is its owner's and no purge deleted its text.
+func TestKnowledgeTheHookGetsOnlyAPackItMayGiveAgain(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seed := seedKnowledge(t, e.testEnv, h.Service, true)
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
+	launch := latestDelivery(t, e.testEnv, run.ID)
+	current := func(want string, why string) {
+		t.Helper()
+		got, err := e.sched.CurrentContextPack(t.Context(), run.ID)
+		if err != nil || got != want {
+			t.Fatalf("%s: the hook's pack is %q (%v); want %q", why, got, err, want)
+		}
+	}
+	current(launch.Body, "after the launch")
+	switchOff(t, e.testEnv)
+	current("", "with the switch off")
+	if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	to := grace(t, e.testEnv)
+	if err := e.db.TransferRun(t.Context(), run.ID, to.ID); err != nil {
+		t.Fatal(err)
+	}
+	current("", "after a handoff")
+	if err := e.db.TransferRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	current(launch.Body, "handed back")
+	if _, err := h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
+		t.Fatal(err)
+	}
+	current("", "after a purge")
 }
 
 // One session's packs are recorded and put in its files one at a time, so
@@ -319,41 +441,44 @@ func TestKnowledgeAResumeSetsTheFilesBeforeTheAgentRuns(t *testing.T) {
 	})
 }
 
+// haltedPackedLaunch launches a packed Standard Copilot session on a VM
+// that halts in memory once asleep, and saves it to disk after unloadAfter.
+func haltedPackedLaunch(t *testing.T, unloadAfter time.Duration) (*testEnv, *haltRuntime, *recordingCoordinator, domain.RunID, string) {
+	t.Helper()
+	h := &hookedMemory{}
+	var hr *haltRuntime
+	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		hr = &haltRuntime{memoryRuntime: mr}
+		return hr
+	}, withServerBinary(fakeServerBinary(t, "brief cli")), withHookedMemory(t, h), func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, unloadAfter
+	})
+	rc := recordingCoordination(t, e)
+	seedKnowledge(t, e, h.Service, true)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].activity = domain.ActivityAnswered
+	e.sched.mu.Unlock()
+	e.sleepRun(t, run.ID)
+	if !hr.Halted(t.Context(), e.cid(t, run.ID)) {
+		t.Fatal("the sleeping Standard VM is not halted in memory")
+	}
+	profile, _ := harness.Lookup("copilot")
+	return e, hr, rc, run.ID, profile.InstructionsFile
+}
+
 // A halted VM is run again only once its files hold no pack it must not
 // read: while a handoff holds the session's ownership, which the wake
 // tries once, its context file is taken out and its instructions file
 // carries the role card alone. One whose context file cannot be taken
 // out stays halted, as it was.
 func TestKnowledgeAHaltedWakeClearsTheFilesFirst(t *testing.T) {
-	launch := func(t *testing.T) (*testEnv, *haltRuntime, *recordingCoordinator, domain.RunID, string) {
-		t.Helper()
-		h := &hookedMemory{}
-		var hr *haltRuntime
-		e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-			hr = &haltRuntime{memoryRuntime: mr}
-			return hr
-		}, withServerBinary(fakeServerBinary(t, "brief cli")), withHookedMemory(t, h), func(cfg *Config) {
-			cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
-		})
-		rc := recordingCoordination(t, e)
-		seedKnowledge(t, e, h.Service, true)
-		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
-		e.sched.mu.Lock()
-		e.sched.runs[run.ID].activity = domain.ActivityAnswered
-		e.sched.mu.Unlock()
-		e.sleepRun(t, run.ID)
-		if !hr.Halted(t.Context(), e.cid(t, run.ID)) {
-			t.Fatal("the sleeping Standard VM is not halted in memory")
-		}
-		profile, _ := harness.Lookup("copilot")
-		return e, hr, rc, run.ID, profile.InstructionsFile
-	}
 	t.Run("handoff in progress", func(t *testing.T) {
-		e, hr, rc, run, name := launch(t)
+		e, hr, rc, run, name := haltedPackedLaunch(t, time.Hour)
 		release, err := e.sched.tryHoldOwnership(run)
 		if err != nil {
 			t.Fatal(err)
@@ -383,7 +508,7 @@ func TestKnowledgeAHaltedWakeClearsTheFilesFirst(t *testing.T) {
 		}
 	})
 	t.Run("file not removed", func(t *testing.T) {
-		e, hr, rc, run, _ := launch(t)
+		e, hr, rc, run, _ := haltedPackedLaunch(t, time.Hour)
 		switchOff(t, e)
 		rc.failRemove = failContextRemoval
 		if err := e.sched.Wake(t.Context(), run, "mail"); err == nil || !strings.Contains(err.Error(), "permission denied") {
@@ -392,6 +517,52 @@ func TestKnowledgeAHaltedWakeClearsTheFilesFirst(t *testing.T) {
 		if hr.unhalts.Load() != 0 || !hr.Halted(t.Context(), e.cid(t, run)) || e.sched.Sleep(run).AsleepSince == nil {
 			t.Fatalf("after the failed wake: %d unhalts, halted %v; want the VM halted as it was", hr.unhalts.Load(), hr.Halted(t.Context(), e.cid(t, run)))
 		}
+	})
+}
+
+// The server also runs a halted VM again without a wake: a restart takes
+// it up to reattach, and the unload runs it so its save syncs the guest.
+// Neither runs it on a pack the switch, turned off meanwhile, took away.
+func TestKnowledgeAHaltedVMRunsWithoutAWakeOnlyOnClearedFiles(t *testing.T) {
+	check := func(t *testing.T, hr *haltRuntime, rc *recordingCoordinator, run domain.RunID, name string, runAgain func()) {
+		t.Helper()
+		var file, ctxFile string
+		var ctxExists bool
+		hr.onUnhalt = func() {
+			file = rc.fileBody(run, name)
+			ctxFile, ctxExists = contextFile(rc.root, run)
+		}
+		runAgain()
+		if ctxExists || strings.Contains(file, "<cloudfield-context") || !strings.Contains(file, "You are Cloudfield session") {
+			t.Fatalf("as the VM ran again its context file was %q (exists %v) and its instructions file %q; want no pack in either", ctxFile, ctxExists, file)
+		}
+	}
+	t.Run("restart take-up", func(t *testing.T) {
+		e, hr, rc, run, name := haltedPackedLaunch(t, time.Hour)
+		check(t, hr, rc, run, name, func() {
+			if err := e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			switchOff(t, e)
+			s2 := e.newScheduler(t, hr, newFakePTY())
+			s2.UseCoordination(rc, t.TempDir(), true)
+			startScheduler(t, s2)
+			waitFor(t, "the halted VM taken up", func() bool { return hr.unhalts.Load() > 0 })
+		})
+	})
+	t.Run("unload", func(t *testing.T) {
+		e, hr, rc, run, name := haltedPackedLaunch(t, 200*time.Millisecond)
+		switchOff(t, e)
+		check(t, hr, rc, run, name, func() {
+			// The unload starts only once it can read the memory the VM holds.
+			hr.memMu.Lock()
+			hr.vm[e.cid(t, run)] = 1 << 30
+			hr.memMu.Unlock()
+			waitFor(t, "the halted VM run for its save", func() bool {
+				e.sched.sleepIdle(t.Context())
+				return hr.unhalts.Load() > 0
+			})
+		})
 	})
 }
 

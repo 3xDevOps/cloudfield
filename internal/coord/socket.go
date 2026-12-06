@@ -559,7 +559,7 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result, rpcErr = s.ownStatus(ctx, run)
 	case protocol.MethodCoordHookStatus:
 		if !hookWaitRequest(req) {
-			result, rpcErr = s.commandHookStatus(ctx, run)
+			result, rpcErr = s.commandHookStatus(ctx, run, hookContextRequest(bytes.TrimSpace(req.Params)))
 			break
 		}
 		p, perr := decodeParams[protocol.CoordHookStatusParams](req.Method, req.Params)

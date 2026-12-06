@@ -404,6 +404,34 @@ func contextFiles(files map[string][]byte, pack *contextPack) map[string][]byte 
 	return files
 }
 
+// CurrentContextPack is the whole pack session run was given last, for a
+// hook to give it again: "" while its workspace's knowledge switch is off,
+// and when that delivery was not given, was resolved for a member other
+// than the session's owner, or a purge deleted its text. Giving it again
+// records nothing: the agent gets bytes a delivery already records.
+func (s *Scheduler) CurrentContextPack(ctx context.Context, run domain.RunID) (string, error) {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("read the session: %w", err)
+	}
+	packed, err := s.carriesPack(ctx, r.WorkspaceID)
+	if err != nil || !packed {
+		return "", err
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.Member != r.MemberID || latest.File != store.KnowledgeFileWritten {
+		return "", nil
+	}
+	d, err := s.cfg.Store.GetKnowledgeDelivery(ctx, latest.ID)
+	if err != nil {
+		return "", fmt.Errorf("read the session's context pack: %w", err)
+	}
+	return d.Body, nil
+}
+
 // removeContext takes run's context file out, so it holds no pack: what
 // an open that gives none, or gives what the switch off gives, leaves.
 func (s *Scheduler) removeContext(run domain.RunID) error {

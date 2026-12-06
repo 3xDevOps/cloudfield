@@ -273,19 +273,22 @@ what it gets with the switch off, and no pack is recorded.
 The session's `/run/aether/context.md` holds the whole pack the session
 was given last, as `knowledge.context` renders it, whatever its route
 carried. The launch writes it with the route, and every open that
-records a pack rewrites it. The session-start hook
-(`cloudfield-internal hook <agent> SessionStart` or `sessionStart`)
-prints it when the agent names the start's source `resume` or
-`compact`, as Claude Code does, and prints it in place of the brief
-where it prints the role card. The
+records a pack rewrites it. The
 file holds only a pack of the session's owner, and none with the switch
 off:
 
 - A launch with the switch off, or with no route, writes none.
 - An open that finds the switch off, gives no pack because it cannot
   build one, or cannot write the file removes it.
-- A handoff removes the previous owner's pack; the next open writes the
-  new owner's.
+- A handoff removes the previous owner's pack under the session's
+  ownership hold, before ownership moves, and gives a Copilot or opencode
+  instructions file that carries a pack the role card alone. An
+  instructions file that cannot be rewritten is removed, the handoff
+  goes on, and the timeline note `instructions file not rewritten: <error>`
+  says why. A handoff that cannot remove a file it could not clear is
+  refused with `take the context pack out of the session's files: <error>`,
+  and the session stays with its owner. The next open writes the new
+  owner's.
 - An open whose agent did not run while it was stopped (a resume after a
   pause, the wake of a VM kept in memory, a relaunch, a switch between
   Standard and Enhanced) removes it, as needed, before the agent runs
@@ -297,6 +300,18 @@ it writes it and fencing the write against a purge after it: a pack a
 purge refuses there is resolved again and its bytes replaced. A failed
 write records the pack not given with the error, such as
 `write the session's context file: <error>`.
+
+The session-start hook
+(`cloudfield-internal hook <agent> SessionStart` or `sessionStart`)
+asks the server for the pack the session was given last. It prints that
+pack when the agent names the start's source `resume` or `compact`, as
+Claude Code does, and in place of the brief where it prints the role
+card. The server answers with the pack only while the switch is on, the
+pack was given, it was resolved for the session's current owner, and no
+purge deleted its text; otherwise the hook prints none. A server that
+cannot read it answers with the error, and the hook prints
+`Context pack unavailable: <error>`. Printing the pack again records no
+delivery: the agent gets bytes a delivery already records.
 
 Every later open of an Enhanced session (a server restart, a wake, a
 resume after a pause, a switch from Standard, a move to another account)
@@ -356,6 +371,8 @@ instructions file while they run: an open whose agent keeps running
 rewrites that file with the pack, given once written. A resume, wake or
 relaunch that cannot rewrite the file fails. Before the agent of a
 paused session, a halted VM or a VM restored from its save runs again,
+whether for a wake, a restart's take-up or the run before an idle VM's
+save to disk,
 a file holding a pack made for another member than the owner, any pack
 once the switch is off, or any pack while a handoff holds the session,
 gets the role card alone, or what the switch off writes; one that cannot
@@ -406,8 +423,8 @@ pack, or rewrites the file, for the owner the session has once the hold
 is let go, under the switch as the open read it: a switch turned off in
 between applies from the next open. A resume, a wake or a relaunch that
 finds it held first removes the context file and gives the instructions
-file the role card alone. A handoff removes the previous owner's pack
-from the context file without the hold. An Enhanced agent
+file the role card alone. A handoff takes the previous owner's pack out
+under the hold, before ownership moves. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
 with that message: the new owner's when the session was handed off
 before it. A message sent while the hold is taken is not

@@ -352,7 +352,9 @@ type fakeRuns struct {
 	mu         sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
-	onHold          func(domain.RunID) (func(), bool)
+	onHold func(domain.RunID) (func(), bool)
+	// onRevoke, when set, answers RevokeHandedOffPack.
+	onRevoke        func(domain.RunID) error
 	stalls          map[domain.RunID]domain.Stall
 	warnings        map[domain.RunID]string
 	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
@@ -722,6 +724,16 @@ func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
 		return func() {}, true
 	}
 	return onHold(run)
+}
+
+func (f *fakeRuns) RevokeHandedOffPack(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	onRevoke := f.onRevoke
+	f.mu.Unlock()
+	if onRevoke == nil {
+		return nil
+	}
+	return onRevoke(run)
 }
 
 func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {

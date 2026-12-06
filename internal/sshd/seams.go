@@ -72,6 +72,9 @@ type RunController interface {
 	// and returns the release; it reports false at once while a launch
 	// gives the session's agent its first context.
 	TryHoldOwnership(run domain.RunID) (func(), bool)
+	// RevokeHandedOffPack takes the owner's context pack out of run's
+	// files, under the hold, before a handoff transfers it.
+	RevokeHandedOffPack(ctx context.Context, run domain.RunID) error
 	// Machine measures the machine as admission and the guards do, and VMs
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus

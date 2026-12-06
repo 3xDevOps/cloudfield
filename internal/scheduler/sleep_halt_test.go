@@ -50,10 +50,10 @@ func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *haltRuntime) Unhalt(ctx context.Context, id runtime.ID) error {
-	r.unhalts.Add(1)
 	if r.onUnhalt != nil {
 		r.onUnhalt()
 	}
+	r.unhalts.Add(1)
 	if !r.Halted(ctx, id) {
 		if c, err := r.get(id); err != nil || containerState(c) != "running" {
 			return errors.New("unhalt: the VM does not run")

@@ -1087,8 +1087,8 @@ In a workspace whose knowledge switch is on, the
 [context pack](knowledge.md#the-context-pack) takes the brief's place at
 launch on the same routes, and at every later open
 ([how a session gets it](knowledge.md#how-a-session-gets-it)). The whole
-pack is also in `/run/aether/context.md`, which the session-start hook
-prints on a resume or a compaction.
+pack is also in `/run/aether/context.md`, and the session-start hook
+prints it from the server on a resume or a compaction.
 
 ### Custom and unlisted agents
 

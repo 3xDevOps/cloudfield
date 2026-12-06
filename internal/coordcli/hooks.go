@@ -126,7 +126,11 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var status protocol.CoordStatusResult
-	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordHookStatus, nil, &status); err != nil {
+	var params any
+	if event == "SessionStart" || event == "sessionStart" {
+		params = protocol.CoordHookStatusParams{Context: true}
+	}
+	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordHookStatus, params, &status); err != nil {
 		return ExitFailure, fmt.Errorf("hook: %w", err)
 	}
 	if subagent {
@@ -173,11 +177,11 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		defer writeHookNotices(path, announced)
 	}
 	text := coordhooks.Named(hookContext(notices, stopping), cfg.cli)
-	// The context file exists only where the knowledge switch is on, and
-	// holds the pack the session was given last in place of the brief.
-	var pack string
-	if starting {
-		pack = sessionContextPack(cfg.Socket)
+	// The server gives the pack only where the knowledge switch is on, in
+	// place of the brief.
+	pack := status.ContextPack
+	if status.ContextPackError != "" {
+		pack = "Context pack unavailable: " + status.ContextPackError
 	}
 	switch {
 	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
@@ -246,19 +250,6 @@ func commandHarness(harness string) bool {
 
 func hookNoticePath(run, harness string) string {
 	return filepath.Join(os.TempDir(), "aether-hook-"+run+"-"+harness+".json")
-}
-
-// sessionContextPack is the pack in the context file beside socket, ""
-// when there is none.
-func sessionContextPack(socket string) string {
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(socket), coordtransport.ContextName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return ""
-	}
-	if err != nil {
-		return "Context pack unavailable: " + err.Error()
-	}
-	return strings.TrimSuffix(string(body), "\n")
 }
 
 // readHookNotices treats a missing or unreadable record as nothing announced,

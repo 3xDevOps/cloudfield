@@ -45,3 +45,47 @@ func TestAHandoffDuringAFirstDeliveryIsRefusedAndChangesNothing(t *testing.T) {
 		t.Fatalf("control after the refusal = %+v; want %+v", after, before)
 	}
 }
+
+// A handoff takes the owner's context pack out of the session's files
+// before ownership moves; one that cannot is refused and changes nothing.
+func TestAHandoffRevokesThePackBeforeOwnershipMoves(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(map[bool]string{false: "revoked", true: "not revoked"}[fails], func(t *testing.T) {
+			e := newTestEnv(t, func(*Config) {})
+			_, om := addMember(t, e, "Omar", domain.RoleCollaborator, false)
+			var ownerAtRevoke domain.MemberID
+			e.runs.mu.Lock()
+			e.runs.onRevoke = func(run domain.RunID) error {
+				got, err := e.store.GetRun(t.Context(), run)
+				if err != nil {
+					return err
+				}
+				ownerAtRevoke = got.MemberID
+				if fails {
+					return errors.New("permission denied")
+				}
+				return nil
+			}
+			e.runs.mu.Unlock()
+			err := controlAs(t, e, e.signer).Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
+				RunID: string(e.run.ID), ToMemberID: string(om.ID),
+			}, nil)
+			got, gerr := e.store.GetRun(t.Context(), e.run.ID)
+			if gerr != nil {
+				t.Fatal(gerr)
+			}
+			if ownerAtRevoke != e.member.ID {
+				t.Fatalf("the pack was revoked with owner %q; want it revoked while %s still owned the session", ownerAtRevoke, e.member.ID)
+			}
+			if fails {
+				if err == nil || !strings.Contains(err.Error(), "permission denied") || got.MemberID != e.member.ID {
+					t.Fatalf("handoff = %v, owner %s; want it refused with the error, ownership unchanged", err, got.MemberID)
+				}
+				return
+			}
+			if err != nil || got.MemberID != om.ID {
+				t.Fatalf("handoff = %v, owner %s; want it done", err, got.MemberID)
+			}
+		})
+	}
+}

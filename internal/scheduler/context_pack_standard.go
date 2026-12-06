@@ -258,6 +258,53 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 	return s.writeInstructionsFile(ctx, entry, run, profile, packed, nil)
 }
 
+// RevokeHandedOffPack takes the owner's pack out of run's files before a
+// handoff transfers the session, while the handoff holds its ownership,
+// so no open writes it again before the transfer: the context file is
+// removed, and a Standard instructions file that carries the pack gets
+// the role card alone. One whose rewrite fails is removed, the handoff
+// goes on and the timeline says why; one that cannot be removed either
+// refuses the handoff. The next open gives the new owner's. A session
+// never given a pack keeps its files.
+func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) error {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil {
+		return nil
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		return fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil {
+		return nil
+	}
+	if err = s.removeContext(run); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	entry := s.runs[run]
+	provisioned := entry != nil && entry.coordDir != ""
+	s.mu.Unlock()
+	if !provisioned || latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return nil
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return fmt.Errorf("read the session: %w", err)
+	}
+	profile, _, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
+	if err != nil {
+		return err
+	}
+	if err = s.writeInstructionsFile(ctx, entry, r, profile, true, nil); err != nil {
+		if err = s.dropInstructionsFile(run, profile, err); errors.Is(err, errContextStayed) {
+			return err
+		}
+		s.publishTimeline(ctx, r.WorkspaceID, run, "", events.TimelineNote, "instructions file not rewritten: "+err.Error())
+	}
+	return nil
+}
+
 // packStandardAfterOwnership is packStandardSurviving once the session's
 // ownership is let go, while entry is still the run's.
 func (s *Scheduler) packStandardAfterOwnership(entry *supervised) {
