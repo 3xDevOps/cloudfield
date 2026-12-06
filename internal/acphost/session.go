@@ -624,7 +624,7 @@ func (s *Session) Notice(severity, title, description string) error {
 	return s.Record(Notice{Severity: severity, Title: title, Description: description})
 }
 
-func (s *Session) notice(n Notice, unshown string) error {
+func (s *Session) notice(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.recordLocked(n)
@@ -634,7 +634,7 @@ func (s *Session) notice(n Notice, unshown string) error {
 		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 			shown = pathErr.Err.Error()
 		}
-		s.warning = domain.UnshownWarningPrefix + unshown + ": " + shown
+		s.warning = domain.UnshownWarningPrefix + shown
 	}
 	return err
 }

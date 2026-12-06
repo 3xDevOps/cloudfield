@@ -242,9 +242,9 @@ func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
 	agent := e.sched.acp.current(run.ID)
-	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: no space left on device"
+	const warning = domain.UnshownWarningPrefix + "no space left on device"
 	long := strings.Repeat("x", 300)
-	longWarning := domain.UnshownWarningPrefix + "dismissed Codex questions: " + long
+	longWarning := domain.UnshownWarningPrefix + long
 	// The failed turn's reason, already cut to the public length, is cut
 	// again to leave the warning room.
 	room := maxPublicRunStatusReason - len("; "+warning)
@@ -331,7 +331,7 @@ func TestACPWarningOfAnUnreportedTurnOutlastsTheReportReminder(t *testing.T) {
 	if err := e.sched.acp.session(run.ID).Log().Close(); err != nil {
 		t.Fatal(err)
 	}
-	const warning = turnEndedReason + "; " + domain.UnshownWarningPrefix + "dismissed Codex questions: acphost: record notice: acphost: item log closed"
+	const warning = turnEndedReason + "; " + domain.UnshownWarningPrefix + "acphost: record notice: acphost: item log closed"
 	for i, refused := range []bool{false, true} {
 		refuse.Store(refused)
 		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskAsync}, false, nil); err != nil {

@@ -544,7 +544,7 @@ const disconnects = [
 
 // Mirrors domain.UnshownWarningPrefix: an Enhanced session's warning after
 // the reason, which the reason is read without.
-const unshownWarning = '; the session could not show '
+const unshownWarning = '; Codex dismissed questions that could not be recorded for you to see: '
 
 function statusBody(run) {
   const reason = (run.reason || '').split(unshownWarning)[0]

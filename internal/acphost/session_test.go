@@ -956,7 +956,7 @@ func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
 	if res := receive(t, got); res != `{"action":"cancel"}` {
 		t.Fatalf("the async question was answered %s, want cancel", res)
 	}
-	const warning = domain.UnshownWarningPrefix + "dismissed Codex questions: file already closed"
+	const warning = domain.UnshownWarningPrefix + "file already closed"
 	rec.mu.Lock()
 	var warnings []string
 	for _, st := range rec.turns {

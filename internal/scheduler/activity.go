@@ -194,7 +194,7 @@ type derived struct {
 
 // shown is the reason the run shows: reason, then the warning, both within
 // maxPublicRunStatusReason. The warning keeps at least half of it, cut at
-// its end, so it still says what the session could not show.
+// its end, so it still says what could not be recorded.
 func (d derived) shown() string {
 	if d.warning == "" {
 		return d.reason

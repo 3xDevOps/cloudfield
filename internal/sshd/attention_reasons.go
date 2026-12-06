@@ -71,7 +71,8 @@ var plainReasons = []struct {
 	{regexp.MustCompile(`(?s)^retained evidence (?:is )?unavailable(.*)$`), func(g []string) string { return "The agent's saved results are unavailable" + g[0] }},
 }
 
-// plainReason is plainReason in web/src/lib/reasons.ts.
+// plainReason is plainReason in web/src/lib/reasons.ts, followed by the
+// warning the dashboard shows on a line of its own.
 func plainReason(reason string) string {
 	if base, warning := domain.CutUnshownWarning(reason); warning != "" {
 		return plainReason(base) + warned(warning)
@@ -97,7 +98,7 @@ func warned(warning string) string {
 	if warning == "" {
 		return ""
 	}
-	return " — " + strings.ToUpper(warning[:1]) + warning[1:]
+	return " — " + warning
 }
 
 func turnCutShort(reason string) bool {

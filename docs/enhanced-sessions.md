@@ -1145,8 +1145,9 @@ prints, a secret included, can be in it
   you can answer one by sending your answer as a message (#1928). Its
   ordinary questions still wait for you. When the session cannot append to
   its item log (a full disk or a closed log), the server logs an error naming
-  the questions, and the session's reason gains `; the session could not show
-  dismissed Codex questions: <error>`, without the log's path. It shows from
+  the questions, and the session's reason gains `; Codex dismissed questions
+  that could not be recorded for you to see: <error>`, without the log's
+  path. It shows from
   the turn's end or the next change in its background work, not the moment
   it happens, and follows whatever reason the session shows until a message
   you send starts a turn or an autonomous turn starts. A turn the server

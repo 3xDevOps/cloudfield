@@ -64,7 +64,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 
 	asks := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: which database?", domain.ActivityNeedsYou)
 	interrupted := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn interrupted", domain.ActivityNeedsYou)
-	warned := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn ended: max_tokens; the session could not show dismissed Codex questions: no space left on device", domain.ActivityNeedsYou)
+	warned := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn ended: max_tokens; Codex dismissed questions that could not be recorded for you to see: no space left on device", domain.ActivityNeedsYou)
 	stranded := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", domain.ActivityNeedsYou)
 	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
 	e.runs.mu.Lock()
@@ -121,7 +121,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		permission.ID:   {protocol.AttentionKindPermission, "Permission requested"},
 		asks.ID:         {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
 		interrupted.ID:  {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
-		warned.ID:       {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — The session could not show dismissed Codex questions: no space left on device · reply to continue"},
+		warned.ID:       {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
 		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
 		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
 		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
@@ -219,7 +219,7 @@ func TestPlainReasonMatchesTheDashboard(t *testing.T) {
 		"no update for 30m: CI on PR 12": "No update for 30m: CI on PR 12",
 		"waiting for 2 workers":          "Waiting for 2 subsessions",
 		"something new":                  "something new",
-		"turn interrupted; the session could not show dismissed Codex questions: no space left on device": "Turn interrupted — The session could not show dismissed Codex questions: no space left on device",
+		"turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device": "Turn interrupted — Codex dismissed questions that could not be recorded for you to see: no space left on device",
 	} {
 		if got := plainReason(reason); got != want {
 			t.Errorf("plainReason(%q) = %q, want %q", reason, got, want)

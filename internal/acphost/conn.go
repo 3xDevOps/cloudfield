@@ -123,10 +123,10 @@ type connEvents interface {
 	flushText()
 	requestOpened(r Request)
 	requestClosed(r Request)
-	// notice writes a notice item into the session. When it cannot, the
-	// session's TurnState.Warning says it could not show unshown, with the
-	// error.
-	notice(n Notice, unshown string) error
+	// notice writes the notice of dismissed Codex questions into the
+	// session. When it cannot, the session's TurnState.Warning says so, with
+	// the error.
+	notice(n Notice) error
 }
 
 type answer struct {
@@ -851,7 +851,7 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 	// so one is never offered to a person.
 	if p.Mode == "form" && asyncQuestion(params) {
 		n := dismissalNotice(questionTitles(p.RequestedSchema))
-		if err := c.events.notice(n, "dismissed Codex questions"); err != nil {
+		if err := c.events.notice(n); err != nil {
 			c.logger.Error("acphost: dismissed a Codex question the session could not show", "questions", n.Description, "error", err)
 		}
 		return map[string]any{"action": "cancel"}, nil

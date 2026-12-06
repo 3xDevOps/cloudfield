@@ -178,9 +178,10 @@ const (
 )
 
 // UnshownWarningPrefix starts the warning an Enhanced session adds to a
-// run's reason, after "; ", when it could not record an item the member must
-// see (web/src/lib/reasons.ts mirrors it).
-const UnshownWarningPrefix = "the session could not show "
+// run's reason, after "; ", when it could not record the notice of Codex
+// questions it dismissed (web/src/lib/reasons.ts and desktop/notify.js
+// mirror it).
+const UnshownWarningPrefix = "Codex dismissed questions that could not be recorded for you to see: "
 
 // CutUnshownWarning splits a reason into the reason before the warning and
 // the warning.
