@@ -15,7 +15,7 @@ import (
 // Event is one need a producer saw for Member. Run is the session it is
 // about as the producer read it; with Run nil, RunID names a session the
 // recorder reads, and neither is set for a card. UsageLimit is whether the
-// scheduler recorded that the run's agent stopped on its usage limit.
+// scheduler recorded that the run stopped on its usage limit.
 type Event struct {
 	Member     domain.MemberID
 	NeedKey    string

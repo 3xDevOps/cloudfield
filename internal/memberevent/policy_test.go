@@ -41,7 +41,11 @@ func TestCapabilityLeavesAUsageLimitToAPerson(t *testing.T) {
 		t.Errorf("a blocked session takes %q, %v; want act.message", c, ok)
 	}
 	report.Payload.ReasonPrefix = ReasonPrefix(domain.UsageLimitReasonPrefix + "claude")
+	if c, ok := Capability(report); !ok || c != store.CapActMessage {
+		t.Errorf("a reason that reads like a usage limit takes %q, %v; want act.message", c, ok)
+	}
+	report.UsageLimit = true
 	if c, ok := Capability(report); ok {
-		t.Errorf("a usage limit takes %q; want no capability", c)
+		t.Errorf("a recorded usage limit takes %q; want no capability", c)
 	}
 }

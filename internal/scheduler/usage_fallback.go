@@ -363,8 +363,9 @@ func (s *Scheduler) awaitUsageLimit(entry *supervised) bool {
 	}
 }
 
-// UsageLimited reports whether the live run's agent last reported that its
-// turn stopped on the account's usage limit.
+// UsageLimited reports whether the live run's last report, its agent's or a
+// usage move's that found no account to continue on, says its turn stopped
+// on the account's usage limit.
 func (s *Scheduler) UsageLimited(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -423,7 +424,7 @@ func (s *Scheduler) continueStandard(entry *supervised, message string) {
 	case usageEnded:
 		return
 	case usageNoFallback:
-		report.Reason, report.UsageLimit = stopped, false
+		report.Reason = stopped
 	}
 	// Applied directly: this run already had its move.
 	if _, err := s.applyAgentReport(context.Background(), entry.runID, report); err != nil {

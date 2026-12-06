@@ -126,7 +126,7 @@ func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st ac
 	case usageRefused:
 		d.turnState(entry, r, oneShot, st)
 	case usageNoFallback:
-		report := agentstatus.Report{State: agentstatus.Idle, Reason: stopped}
+		report := agentstatus.Report{State: agentstatus.Idle, Reason: stopped, UsageLimit: true}
 		if !oneShot {
 			d.report(entry.runID, report)
 			return

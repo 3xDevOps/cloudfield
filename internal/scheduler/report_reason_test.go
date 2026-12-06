@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -248,6 +249,91 @@ func TestARecordedUsageLimitIsForAPerson(t *testing.T) {
 		if !recorded || delegate != tc.delegate {
 			t.Errorf("%s: recorded %t, a delegate's grant read for it %t; want recorded, %t", tc.name, recorded, delegate, tc.delegate)
 		}
+	}
+}
+
+// A run the server stops on Ada's usage limit, Standard or Enhanced, with no
+// account to move to or fallback off, gives its member an event no delegate
+// may take; a run whose reason only starts like that stop, with no usage
+// limit recorded, gives an ordinary one.
+func TestAServerUsageStopIsForAPerson(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		mode   domain.LaunchMode
+		opts   domain.LaunchOptions
+		reason string
+	}{
+		{"enhanced, no account", domain.LaunchACP, domain.LaunchOptions{}, "Usage limit reached on Ada's account; no other account is shared to fall back on"},
+		{"enhanced, fallback off", domain.LaunchACP, domain.LaunchOptions{Fallback: domain.AccountFallback{Disabled: true}}, "Usage limit reached on Ada's account; fallback is off for this session"},
+		{"standard, no account", domain.LaunchTUI, domain.LaunchOptions{}, "Usage limit reached on Ada's account; no other account is shared to fall back on"},
+		{"standard, fallback off", domain.LaunchTUI, domain.LaunchOptions{Fallback: domain.AccountFallback{Disabled: true}}, "Usage limit reached on Ada's account; fallback is off for this session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _, _ := newFallbackEnv(t, enhancedClaude)
+			ctx := t.Context()
+			if _, err := e.db.SetGrant(ctx, store.GrantChange{Member: e.member.ID, Workspace: e.ws.ID,
+				Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: store.GrantWriter{By: e.member.ID, Via: "cli"}}); err != nil {
+				t.Fatal(err)
+			}
+			task := "fix it"
+			if tc.mode == domain.LaunchACP {
+				task = ""
+			}
+			run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, task, "claude", tc.mode, tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.mode == domain.LaunchACP {
+				waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+				_, _ = e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+			} else {
+				e.waitStoreStatus(t, run.ID, domain.RunRunning)
+				if err = e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+					t.Fatal(err)
+				}
+				limit, ok := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+				if !ok {
+					t.Fatal("the StopFailure hook was not mapped")
+				}
+				if err = e.sched.ReportAgentState(ctx, run.ID, limit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+			if got.Reason != tc.reason {
+				t.Fatalf("reason %q, want %q", got.Reason, tc.reason)
+			}
+			grants := &grantReads{Store: e.db}
+			rec := memberevent.New(grants)
+			record := func(r *domain.Run) bool {
+				t.Helper()
+				before := grants.count()
+				if rerr := rec.Record(ctx, memberevent.Event{Member: e.member.ID, Run: r, Kind: memberevent.KindReport,
+					NeedKey: domain.ReportNeed(r.ID, r.StatusSeq), UsageLimit: e.sched.UsageLimited(r.ID)}); rerr != nil {
+					t.Fatal(rerr)
+				}
+				return grants.count() > before
+			}
+			if record(got) {
+				t.Error("the server's usage stop: a delegate's grant was read for it; want an event only a person acts on")
+			}
+
+			other, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI, domain.LaunchOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.waitStoreStatus(t, other.ID, domain.RunRunning)
+			if err = e.sched.ReportAgentState(ctx, other.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonFailed}); err != nil {
+				t.Fatal(err)
+			}
+			lookAlike := e.waitStoreStatus(t, other.ID, domain.RunNeedsAttention)
+			lookAlike.Reason = tc.reason
+			if !record(lookAlike) {
+				t.Error("a reason that only starts like the server's usage stop: no delegate's grant was read for it; want an ordinary event")
+			}
+		})
 	}
 }
 
