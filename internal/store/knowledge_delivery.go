@@ -46,6 +46,21 @@ const (
 	KnowledgeNoticeRetired KnowledgeNoticeState = "retired"
 )
 
+// KnowledgeFirstMessage is whether a pack that goes with a session's
+// first message was given: "" for a pack whose route gives it at launch.
+type KnowledgeFirstMessage string
+
+const (
+	KnowledgeFirstMessageNone     KnowledgeFirstMessage = ""
+	KnowledgeFirstMessageWaiting  KnowledgeFirstMessage = "waiting"
+	KnowledgeFirstMessageGiven    KnowledgeFirstMessage = "given"
+	KnowledgeFirstMessageNotGiven KnowledgeFirstMessage = "not_given"
+)
+
+// knowledgeReplacedReason is why a pack still waiting for its first
+// message was not given once a newer pack of its session is recorded.
+const knowledgeReplacedReason = "a newer pack replaced it before the first message"
+
 // ErrKnowledgeAttemptSuperseded refuses a launch or open attempt that
 // already gave a delivery a later one replaced: the attempt is over, and
 // nothing is recorded or resolved again for it.
@@ -67,13 +82,15 @@ type KnowledgePackLine struct {
 
 // KnowledgePack is a pack resolved for session RunID after its delivery
 // After (0 for none) under resolve mark Resolve, which the resolve took
-// from MarkKnowledgeResolve before reading its inputs, rendered at Seq. Attempt names the launch or open giving it, the same on every
+// from MarkKnowledgeResolve before reading its inputs, rendered at Seq
+// for Member, the session's owner it was resolved for. Attempt names the launch or open giving it, the same on every
 // retry of that attempt. Unreached is an open whose route does not give
 // the running agent the pack, as for an adopted session or a
 // memory-restored VM, so it owes a notice as an update does. Lines are in
 // the order the pack shows them, the whole overflow index included.
 type KnowledgePack struct {
 	RunID     domain.RunID
+	Member    domain.MemberID
 	After     int64
 	Resolve   int64
 	Seq       int
@@ -111,6 +128,7 @@ type KnowledgePending struct {
 type KnowledgeDelivery struct {
 	ID          int64
 	RunID       domain.RunID
+	Member      domain.MemberID
 	Seq         int
 	Hash        string
 	Event       KnowledgeDeliveryEvent
@@ -121,16 +139,20 @@ type KnowledgeDelivery struct {
 	Notice      KnowledgeNoticeState
 	NoticeKey   string
 	NoticeError string
-	CreatedAt   time.Time
-	WrittenAt   *time.Time
-	NoticedAt   *time.Time
-	Body        string
-	Purged      bool
-	Lines       []KnowledgePackLine
+	// FirstMessage and FirstMessageReason say whether a pack that goes
+	// with the session's first message was given, and why not.
+	FirstMessage       KnowledgeFirstMessage
+	FirstMessageReason string
+	CreatedAt          time.Time
+	WrittenAt          *time.Time
+	NoticedAt          *time.Time
+	Body               string
+	Purged             bool
+	Lines              []KnowledgePackLine
 }
 
-const knowledgeDeliveryCols = `id, run_id, seq, hash, event, channel, attempt, file_state, file_error, notice_state, notice_key, notice_error,
-	created_at, written_at, noticed_at`
+const knowledgeDeliveryCols = `id, run_id, member_id, seq, hash, event, channel, attempt, file_state, file_error, notice_state, notice_key, notice_error,
+	first_message, first_message_reason, created_at, written_at, noticed_at`
 
 // knowledgePendingQuery reads each live session's newest delivery and
 // open resolve mark, so its cost follows the live sessions, not the
@@ -155,8 +177,8 @@ func scanKnowledgeDelivery(row interface{ Scan(...any) error }) (*KnowledgeDeliv
 		created          int64
 		written, noticed *int64
 	)
-	if err := row.Scan(&d.ID, &d.RunID, &d.Seq, &d.Hash, &d.Event, &d.Channel, &d.Attempt, &d.File, &d.FileError, &d.Notice, &d.NoticeKey,
-		&d.NoticeError, &created, &written, &noticed); err != nil {
+	if err := row.Scan(&d.ID, &d.RunID, &d.Member, &d.Seq, &d.Hash, &d.Event, &d.Channel, &d.Attempt, &d.File, &d.FileError, &d.Notice, &d.NoticeKey,
+		&d.NoticeError, &d.FirstMessage, &d.FirstMessageReason, &created, &written, &noticed); err != nil {
 		return nil, err
 	}
 	d.CreatedAt, d.WrittenAt, d.NoticedAt = decodeTime(created), decodeTimePtr(written), decodeTimePtr(noticed)
@@ -197,7 +219,9 @@ func NextKnowledgeSeq(latest *KnowledgeDelivery, hash string) int {
 // returns it, records that p's resolve mark recorded a pack, and settles
 // the session's mark when p's covers the newest. Recording again the
 // newest pack adds nothing and returns that delivery: as an update
-// whatever its stage, and as a launch or open only for the same attempt.
+// whatever its stage, and as a launch or open only for the same attempt
+// and while its first message, if any, is still to come: a pack already
+// given or not given with its first message is recorded again.
 // An attempt a later delivery replaced is refused with
 // ErrKnowledgeAttemptSuperseded and changes nothing. It refuses with
 // ErrConflict a pack resolved after a delivery that is no longer the
@@ -208,10 +232,11 @@ func NextKnowledgeSeq(latest *KnowledgeDelivery, hash string) int {
 // owes a notice under a new key when the hash changed and takes over the
 // notice still owed at the same seq; any other launch or open carries its
 // pack on its route and owes none. The delivery it replaces is never
-// written or noticed after.
+// written or noticed after, and if it was waiting for its session's first
+// message, it is not given.
 func (d *DB) RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error) {
-	if p == nil || p.RunID == "" || p.Hash == "" || p.Channel == "" {
-		return nil, errors.New("store: record context pack: session, hash and channel are required")
+	if p == nil || p.RunID == "" || p.Member == "" || p.Hash == "" || p.Channel == "" {
+		return nil, errors.New("store: record context pack: session, member, hash and channel are required")
 	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -261,6 +286,7 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 			return nil, fmt.Errorf("store: record context pack for session %s: find attempt %q: %w", p.RunID, p.Attempt, err)
 		case gave != latest.ID:
 			return nil, fmt.Errorf("%w: session %s: attempt %q gave delivery %d, which delivery %d replaced", ErrKnowledgeAttemptSuperseded, p.RunID, p.Attempt, gave, latest.ID)
+		case latest.FirstMessage == KnowledgeFirstMessageGiven || latest.FirstMessage == KnowledgeFirstMessageNotGiven:
 		default:
 			var same bool
 			same, err = sameKnowledgePack(ctx, tx, latest, p)
@@ -317,14 +343,16 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 	if latest != nil {
 		if _, err = tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET
 				file_state = CASE WHEN file_state IN ('pending', 'failed') THEN 'superseded' ELSE file_state END,
-				notice_state = CASE notice_state WHEN 'owed' THEN 'retired' ELSE notice_state END
-			WHERE id = ?`, latest.ID); err != nil {
+				notice_state = CASE notice_state WHEN 'owed' THEN 'retired' ELSE notice_state END,
+				first_message_reason = CASE first_message WHEN 'waiting' THEN ? ELSE first_message_reason END,
+				first_message = CASE first_message WHEN 'waiting' THEN 'not_given' ELSE first_message END
+			WHERE id = ?`, knowledgeReplacedReason, latest.ID); err != nil {
 			return nil, fmt.Errorf("store: replace context delivery %d: %w", latest.ID, err)
 		}
 	}
 	var id int64
-	if err = tx.QueryRowContext(ctx, `INSERT INTO knowledge_deliveries (run_id, seq, hash, event, channel, attempt, file_state, notice_state, notice_key, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING id`, p.RunID, p.Seq, p.Hash, p.Event, p.Channel, p.Attempt, notice, key, now).Scan(&id); err != nil {
+	if err = tx.QueryRowContext(ctx, `INSERT INTO knowledge_deliveries (run_id, member_id, seq, hash, event, channel, attempt, file_state, notice_state, notice_key, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING id`, p.RunID, p.Member, p.Seq, p.Hash, p.Event, p.Channel, p.Attempt, notice, key, now).Scan(&id); err != nil {
 		return nil, fmt.Errorf("store: record context pack for session %s: %w", p.RunID, mapConstraint(err, ErrNotFound))
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_packs (delivery_id, body) VALUES (?, ?)`, id, p.Body); err != nil {
@@ -361,10 +389,11 @@ func recordKnowledgePack(ctx context.Context, tx *sql.Tx, p *KnowledgePack) (*Kn
 	return stored, nil
 }
 
-// sameKnowledgePack reports whether d's stored pack is p's: its hash and
-// body. A pack a purge deleted is never the same.
+// sameKnowledgePack reports whether d's stored pack is p's: the member it
+// was resolved for, its hash and body. A pack a purge deleted is never the
+// same.
 func sameKnowledgePack(ctx context.Context, tx *sql.Tx, d *KnowledgeDelivery, p *KnowledgePack) (bool, error) {
-	if d.Hash != p.Hash {
+	if d.Member != p.Member || d.Hash != p.Hash {
 		return false, nil
 	}
 	var body string
@@ -527,6 +556,46 @@ func (d *DB) RecordKnowledgeNotice(ctx context.Context, id int64, noticeErr erro
 		}
 		return nil
 	})
+}
+
+// WaitKnowledgeFirstMessage records that delivery id, its session's
+// newest, goes with the session's first message, which has not been sent.
+// Recording it again adds nothing. It refuses with ErrConflict a delivery
+// a newer one replaced or whose first message already settled.
+func (d *DB) WaitKnowledgeFirstMessage(ctx context.Context, id int64) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE knowledge_deliveries SET first_message = 'waiting'
+		WHERE id = ?1 AND first_message IN ('', 'waiting')
+			AND id = (SELECT MAX(n.id) FROM knowledge_deliveries n WHERE n.run_id = knowledge_deliveries.run_id)`, id)
+	if err != nil {
+		return fmt.Errorf("store: record that context delivery %d waits for the first message: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: record that context delivery %d waits for the first message: %w", id, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: context delivery %d is not its session's newest, or its first message already settled", ErrConflict, id)
+	}
+	return nil
+}
+
+// SettleKnowledgeFirstMessage records that the first message delivery id
+// waited for was sent with its pack, given, or that the pack will never go
+// with it, not given for reason. Only a waiting delivery changes, once, so
+// a late outcome never undoes the other.
+func (d *DB) SettleKnowledgeFirstMessage(ctx context.Context, id int64, given bool, reason string) error {
+	state := KnowledgeFirstMessageGiven
+	if !given {
+		state = KnowledgeFirstMessageNotGiven
+	}
+	if given != (reason == "") {
+		return fmt.Errorf("store: settle the first message of context delivery %d: a pack not given needs its reason, a given one none", id)
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE knowledge_deliveries SET first_message = ?, first_message_reason = ?
+		WHERE id = ? AND first_message = 'waiting'`, state, reason, id); err != nil {
+		return fmt.Errorf("store: settle the first message of context delivery %d: %w", id, err)
+	}
+	return nil
 }
 
 // PendingKnowledgeDeliveries returns each live session, spares left out,

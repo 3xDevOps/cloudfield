@@ -29,6 +29,7 @@ var memberRefs = map[string]bool{
 	"members.merged_into":                      true,
 	"knowledge_items.owner_member_id":          true,
 	"knowledge_items.pinned_by":                true,
+	"knowledge_deliveries.member_id":           true,
 	"memory.pinned_by":                         true,
 	"push_subscriptions.member_id":             true,
 	"run_steerers.member_id":                   true,

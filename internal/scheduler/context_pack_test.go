@@ -326,7 +326,7 @@ func recordUpdate(t *testing.T, e *testEnv, run domain.RunID) *store.KnowledgeDe
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run, After: latest.ID, Resolve: gen, Seq: latest.Seq + 1, Hash: "sha256:update",
+	d, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run, After: latest.ID, Resolve: gen, Seq: latest.Seq + 1, Hash: "sha256:update", Member: e.member.ID,
 		Event: store.KnowledgeUpdate, Channel: "file", Body: "update"})
 	if err != nil {
 		t.Fatal(err)

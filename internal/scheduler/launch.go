@@ -734,11 +734,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 			}
 		}
 		s.keepLaunchHold(run.ID, release)
-		if !run.ACP {
-			var ownerErr error
-			if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
-				return nil, ownerErr
-			}
+		var ownerErr error
+		if owned, ownerErr = s.ownedRun(ctx, run); ownerErr != nil {
+			return nil, ownerErr
 		}
 	}
 	// Staging errors fail provisioning: never create a container that lacks the CLI.

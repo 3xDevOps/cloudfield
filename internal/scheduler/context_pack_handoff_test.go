@@ -27,10 +27,10 @@ type handoffEnv struct {
 	to   *domain.Member
 }
 
-func newHandoffEnv(t *testing.T, opts ...func(*Config)) *handoffEnv {
+func newHandoffEnv(t *testing.T) *handoffEnv {
 	t.Helper()
 	h := &hookedMemory{}
-	e, rt := newACPEnv(t, append(opts, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
+	e, rt := newACPEnv(t, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
 	installInHome(t, e, "omp")
 	return &handoffEnv{testEnv: e, rt: rt, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e)}
 }

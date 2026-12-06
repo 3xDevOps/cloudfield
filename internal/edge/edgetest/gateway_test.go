@@ -18,21 +18,37 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
+// gatewayRequestTimeout bounds one request to the local gateway, so a
+// request that never answers fails the test naming its path instead of
+// holding it until the package's timeout.
+const gatewayRequestTimeout = 10 * time.Second
+
 // gatewayPost posts one request to the local gateway with its token.
-func gatewayPost(g *localgw.Gateway, path, body string) *httptest.ResponseRecorder {
+func gatewayPost(t *testing.T, g *localgw.Gateway, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+g.Token())
 	rec := httptest.NewRecorder()
-	g.ServeHTTP(rec, req)
-	return rec
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.ServeHTTP(rec, req)
+	}()
+	select {
+	case <-done:
+		return rec
+	case <-time.After(gatewayRequestTimeout):
+		t.Fatalf("%s: the gateway did not answer within %s", path, gatewayRequestTimeout)
+		return nil
+	}
 }
 
 // gatewayCall posts one request to the local gateway and decodes its
 // answer into out.
 func gatewayCall(t *testing.T, g *localgw.Gateway, path, body string, out any) {
 	t.Helper()
-	rec := gatewayPost(g, path, body)
+	rec := gatewayPost(t, g, path, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%s = %d: %s", path, rec.Code, rec.Body)
 	}
@@ -129,7 +145,7 @@ func TestGatewaySignsInClaimsAndLinks(t *testing.T) {
 	bctl := h.control(bo, other)
 	join := `{"link":"` + invite(t, bctl, protocol.MemberInvitationCreateParams{Login: alice.Login, Role: "collaborator"}).Link + `"}`
 	eventually(t, "the join to wait for approval", func() error {
-		rec := gatewayPost(g, "/local/v1/edge.join", join)
+		rec := gatewayPost(t, g, "/local/v1/edge.join", join)
 		var body webgate.ErrorBody
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
 		if body.Error == nil || body.Error.Code != protocol.CodeInvalidState {
@@ -178,7 +194,7 @@ type gatewayFailure struct {
 // failure, nil when it succeeded.
 func serverInfo(t *testing.T, g *localgw.Gateway) *gatewayFailure {
 	t.Helper()
-	rec := gatewayPost(g, "/api/v1/"+protocol.MethodServerInfo, "{}")
+	rec := gatewayPost(t, g, "/api/v1/"+protocol.MethodServerInfo, "{}")
 	if rec.Code == http.StatusOK {
 		return nil
 	}
