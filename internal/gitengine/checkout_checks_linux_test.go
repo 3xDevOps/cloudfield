@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -340,13 +341,13 @@ func TestHistoryTakesNoIndexFromTheCheckout(t *testing.T) {
 	}
 }
 
-// countIndexPacks runs e's git through a wrapper that counts index-pack
-// runs, and returns the count.
+// countIndexPacks runs e's git through a wrapper that counts the index-pack
+// runs of pack checks, and returns the count.
 func countIndexPacks(t *testing.T, e *Engine) func() int {
 	t.Helper()
 	dir := t.TempDir()
 	runs := filepath.Join(dir, "runs")
-	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*) echo >> %s;; esac", q(runs)))
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) echo >> %s;; esac", q(runs)))
 	return func() int {
 		data, err := os.ReadFile(runs)
 		if errors.Is(err, os.ErrNotExist) {
@@ -741,6 +742,182 @@ func TestAPackLinkingToAnObjectNobodyHasIsTaken(t *testing.T) {
 	if _, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err == nil || !strings.Contains(err.Error(), "holds object") {
 		t.Fatalf("RunPatch with the planted file = %v", err)
 	}
+}
+
+// plantLoose writes body, a loose object's header and content, into the
+// checkout as a loose object named by its SHA-1, and returns that id.
+func plantLoose(t *testing.T, checkout string, body []byte) string {
+	t.Helper()
+	sum := sha1.Sum(body) //nolint:gosec // git names sha1 objects by their SHA-1.
+	id := hex.EncodeToString(sum[:])
+	var data bytes.Buffer
+	z := zlib.NewWriter(&data)
+	_, _ = z.Write(body)
+	_ = z.Close()
+	putFile(t, filepath.Join(checkout, ".git", "objects", id[:2], id[2:]), data.String())
+	return id
+}
+
+// dotGitTree is a tree object, header included, listing blob as .git.
+func dotGitTree(t *testing.T, blob string) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := append([]byte("100644 .git\x00"), raw...)
+	return append(fmt.Appendf(nil, "tree %d\x00", len(entry)), entry...)
+}
+
+// TestALooseObjectIsCheckedForItsFormat plants loose objects named by
+// their content but not well-formed: none reaches the checkout reader, and
+// reading one fails with the check's error. A loose commit of the agent's
+// is taken.
+func TestALooseObjectIsCheckedForItsFormat(t *testing.T) {
+	cases := []struct {
+		name string
+		body func(blob string) []byte
+		want string
+	}{
+		{"a tree listing .git", func(blob string) []byte { return dotGitTree(t, blob) }, "hasDotgit"},
+		{"an unknown type", func(string) []byte { return []byte("blub 6\x00short\n") }, "invalid object type"},
+		{"a wrong declared size", func(string) []byte { return []byte("blob 99\x00short\n") }, "is not well-formed: it packs as object"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, checkout := checkedCheckout(t)
+			id := plantLoose(t, checkout, c.body(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+			_, err := checkedGit(t, e, checkout, "cat-file", "-t", id)
+			if err == nil || !strings.Contains(err.Error(), "the checkout's loose objects") && !strings.Contains(err.Error(), "a loose object of the checkout") || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("cat-file -t %s = %v, want the check's %q", id, err, c.want)
+			}
+			store, storeErr := e.snapshotStorePath(readerRun)
+			if storeErr != nil {
+				t.Fatal(storeErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(store, checkoutReaderDir, "objects", id[:2], id[2:])); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Fatalf("the checkout reader holds %s: %v", id, statErr)
+			}
+		})
+	}
+	t.Run("a commit", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+		runCheckoutGit(t, checkout, "add", "new.txt")
+		runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-q", "-m", "new")...)
+		head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+		if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil || kind != "commit" {
+			t.Fatalf("cat-file -t %s = %q, %v", head, kind, err)
+		}
+	})
+}
+
+// TestARefusedLooseObjectFailsReadsUntilItGoes plants a tree listing .git
+// in a watched checkout: while it is there, reads fail and the diff is not
+// current; once it goes, the next refresh takes the rest and the diff is
+// current again.
+func TestARefusedLooseObjectFailsReadsUntilItGoes(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	until := watchDiffs(t, e)
+	any := func(events.RunDiffPayload) bool { return true }
+	putFile(t, filepath.Join(checkout, "seen.txt"), "seen\n")
+	until("first change", any, func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen.txt") })
+
+	bad := plantLoose(t, checkout, dotGitTree(t, runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+	putFile(t, filepath.Join(checkout, "seen-2.txt"), "seen\n")
+	until("a refused loose object",
+		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || !holds(p, "seen-2.txt") },
+		func(p events.RunDiffPayload) bool {
+			return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, "hasDotgit")
+		})
+	if _, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err == nil || !strings.Contains(err.Error(), "hasDotgit") {
+		t.Fatalf("RunPatch with the refused object = %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(checkout, ".git", "objects", bad[:2], bad[2:])); err != nil {
+		t.Fatal(err)
+	}
+	until("the refused object gone",
+		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || holds(p, "seen-2.txt") },
+		func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen-2.txt") })
+	if patch, err := e.RunPatch(t.Context(), readerRun, PatchRequest{}); err != nil || !strings.Contains(patch.Text, "seen-2.txt") {
+		t.Fatalf("RunPatch once the object went = %q, %v", patch.Text, err)
+	}
+}
+
+// badDateCommit writes into the checkout a loose commit whose author date
+// git's fsck refuses, and returns its id.
+func badDateCommit(t *testing.T, checkout string) string {
+	t.Helper()
+	tree := runCheckoutGit(t, checkout, "rev-parse", "HEAD^{tree}")
+	write := exec.Command("git", "-C", checkout, "hash-object", "--literally", "-w", "-t", "commit", "--stdin")
+	write.Stdin = strings.NewReader("tree " + tree + "\nauthor Test <test@example.com> notadate +0000\ncommitter Test <test@example.com> 1700000000 +0000\n\nbad date\n")
+	out, err := write.Output()
+	if err != nil {
+		t.Fatalf("git hash-object: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestTheCheckoutsOwnFsckSettingsChangeNothing sets fsck severities in the
+// checkout's own .git/config, in a workspace that sets none: a loose
+// commit with a bad date is still refused.
+func TestTheCheckoutsOwnFsckSettingsChangeNothing(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	runCheckoutGit(t, checkout, "config", "fetch.fsckObjects", "true")
+	runCheckoutGit(t, checkout, "config", "fetch.fsck.badDate", "ignore")
+	runCheckoutGit(t, checkout, "config", "fsck.badDate", "ignore")
+	bad := badDateCommit(t, checkout)
+	if _, err := checkedGit(t, e, checkout, "cat-file", "-t", bad); err == nil || !strings.Contains(err.Error(), "badDate") {
+		t.Fatalf("cat-file -t %s = %v, want the check's badDate", bad, err)
+	}
+}
+
+// TestAWorkspaceWithFsckSeveritiesRefusesAShallowPackUntilItGoes sets
+// fsck severities in the workspace repository and fetches a shallow pack
+// into a watched checkout: the diff is not current, with git's error,
+// until the pack goes.
+func TestAWorkspaceWithFsckSeveritiesRefusesAShallowPackUntilItGoes(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	repo, err := e.repoPath(readerWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", "fetch.fsckObjects", "true")
+	runCheckoutGit(t, repo, "config", "fetch.fsck.badDate", "ignore")
+	until := watchDiffs(t, e)
+	any := func(events.RunDiffPayload) bool { return true }
+	putFile(t, filepath.Join(checkout, "seen.txt"), "seen\n")
+	until("first change", any, func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen.txt") })
+
+	ahead, _ := aheadOfMain(t, e)
+	before, err := filepath.Glob(filepath.Join(checkout, ".git", "objects", "pack", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "-c", "fetch.unpackLimit=1", "fetch", "-q", "--depth=1", "file://"+ahead, "main")
+	putFile(t, filepath.Join(checkout, "seen-2.txt"), "seen\n")
+	until("a shallow pack",
+		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || !holds(p, "seen-2.txt") },
+		func(p events.RunDiffPayload) bool {
+			return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, "index-pack --strict=baddate=ignore of the checkout's pack") &&
+				strings.Contains(p.NotCurrent.Error, "did not receive expected object")
+		})
+
+	after, err := filepath.Glob(filepath.Join(checkout, ".git", "objects", "pack", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range after {
+		if !slices.Contains(before, file) {
+			if err = os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	until("the shallow pack gone",
+		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || holds(p, "seen-2.txt") },
+		func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen-2.txt") })
 }
 
 // TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every

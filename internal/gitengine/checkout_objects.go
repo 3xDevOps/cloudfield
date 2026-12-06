@@ -69,13 +69,15 @@ const maxPackFolderFiles = 1 << 16
 // and a pack is taken only through check (objectCheck.keep); kept names the
 // files of the packs that passed.
 type objectCopies struct {
-	bytes   int64
-	reserve func(size int64) (release func(), err error)
-	dir     string
-	packs   map[string]string
-	check   *objectCheck
-	locked  bool
-	kept    map[string]bool
+	bytes      int64
+	reserve    func(size int64) (release func(), err error)
+	dir        string
+	packs      map[string]string
+	check      *objectCheck
+	locked     bool
+	kept       map[string]bool
+	aside      map[string]bool
+	asideBytes int64
 }
 
 // charge takes want bytes for a copy from reserve, or from the cap on
@@ -116,6 +118,7 @@ func linkCheckoutObjects(ctx context.Context, objects *os.Root, dst string, copi
 const (
 	checkoutReaderDir = "checked-objects"
 	linkedReaderDir   = "checkout-reader"
+	asideDir          = "aside"
 )
 
 // checkoutReader brings run's checkout reader up to date with the object
@@ -148,15 +151,22 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects")
 	check := e.objectCheckOf(run)
-	copies := objectCopies{reserve: e.reserveCopy(dst), check: check, locked: holdsEngineLocks(ctx)}
+	copies := objectCopies{reserve: e.reserveCopy(dst), check: check, locked: holdsEngineLocks(ctx), aside: map[string]bool{}}
+	link := func() error {
+		linkErr := linkCheckoutObjects(ctx, objects, dst, &copies)
+		if linkErr == nil || errors.Is(linkErr, errPacksUnchecked) {
+			linkErr = errors.Join(e.checkAside(ctx, run, dst, &copies), linkErr)
+		}
+		return linkErr
+	}
 	if err = os.RemoveAll(filepath.Join(store, linkedReaderDir)); err == nil {
 		err = os.MkdirAll(dst, 0o700)
 	}
 	if err == nil {
-		err = linkCheckoutObjects(ctx, objects, dst, &copies)
+		err = link()
 		for pass := 0; errors.Is(err, errPacksUnchecked) && pass < maxObjectPasses; pass++ {
 			if err = e.awaitPackCheck(ctx, run, checkout, check); err == nil {
-				err = linkCheckoutObjects(ctx, objects, dst, &copies)
+				err = link()
 			}
 		}
 		if err == nil || errors.Is(err, ErrSnapshotStorageLimit) {

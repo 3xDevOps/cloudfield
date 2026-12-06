@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha1" //nolint:gosec // git names sha1 objects by their SHA-1.
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +35,6 @@ const maxObjectChecks = 2
 // the check goes on.
 const checkWait = 5 * time.Second
 
-// packCheckTimeout bounds one run of a session's pack check.
 const packCheckTimeout = 15 * time.Minute
 
 var errObjectsChecking = errors.New("the session's objects are being checked; try again when the check ends")
@@ -52,11 +53,8 @@ func holdsEngineLocks(ctx context.Context) bool {
 	return held
 }
 
-// errPacksUnchecked is linkPacks' error for a checkout pack not yet checked.
 var errPacksUnchecked = errors.New("the checkout holds a pack not yet checked")
 
-// packResult is what checking one checkout pack gave: the files it put in
-// the reader's pack folder, or why the pack was refused.
 type packResult struct {
 	names []string
 	err   error
@@ -87,10 +85,8 @@ func (e *Engine) objectCheckOf(run domain.RunID) *objectCheck {
 	return c
 }
 
-// keep marks in copies.kept the reader's files of each complete pack in
-// listed whose check passed, and fails with a pack's refusal, or with
-// errPacksUnchecked while a pack waits for its check. Once every pack
-// passed, the record keeps only those.
+// keep marks in copies.kept the reader's files of each pack in listed that
+// passed. Once every pack passed, the record keeps only those.
 func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, copies *objectCopies) error {
 	copies.kept = make(map[string]bool)
 	c.mu.Lock()
@@ -135,8 +131,6 @@ func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, cop
 	return nil
 }
 
-// awaitPackCheck starts run's pack check unless one runs, and waits for it
-// until ctx ends or checkWait from its start.
 func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout string, c *objectCheck) error {
 	c.mu.Lock()
 	if c.done == nil {
@@ -178,10 +172,9 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 	}
 }
 
-// checkPacks checks each complete pack of run's checkout that its record
-// lacks, oldest first, one turn each, and records the result. A pack that
-// fails is tried again once another passed, as its bases may be in that
-// one. A refusal of the free disk or the end of the check is not recorded.
+// checkPacks retries a failed pack once another passed, as its bases may be
+// in that one. A refusal of the free disk or the end of the check is not
+// recorded.
 func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) error {
 	ctx, cancel := context.WithTimeout(e.pruneCtx, packCheckTimeout)
 	defer cancel()
@@ -194,6 +187,10 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		return err
 	}
 	repo, err := e.repoPath(meta.Workspace)
+	if err != nil {
+		return err
+	}
+	check, err := e.checkArgs(ctx, run)
 	if err != nil {
 		return err
 	}
@@ -249,7 +246,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 			if err = e.checkTurns.take(ctx); err != nil {
 				return err
 			}
-			names, checkErr := e.checkPack(ctx, p.in, p.info.Size(), repo, store)
+			names, checkErr := e.checkPack(ctx, p.in, p.info.Size(), repo, store, check)
 			e.checkTurns.release()
 			switch {
 			case checkErr == nil:
@@ -276,13 +273,9 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 	return nil
 }
 
-// checkPack puts the objects of the checkout pack in, of size bytes, into
-// the reader and returns the names of the files it put there. A pack
-// holding the same bytes as one of repo's is taken from repo; any other
-// goes through index-pack --fsck-objects in a quarantine, so its objects
-// are named by their content and well-formed, and its index is the
-// server's. The objects it links to need not be anywhere.
-func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, store string) ([]string, error) {
+// checkPack takes a pack holding the same bytes as one of repo's from repo;
+// any other goes through index-pack (checkArgs) in a quarantine.
+func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, store string, check []string) ([]string, error) {
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects", "pack")
 	sum, err := fileSum(ctx, in, size)
@@ -297,34 +290,24 @@ func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, s
 		return nil, err
 	}
 	defer release()
-	quarantine, err := os.MkdirTemp(reader, "check-")
+	format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
+	if err != nil {
+		return nil, err
+	}
+	quarantine, err := e.newQuarantine(ctx, format, reader, filepath.Join(reader, "objects"))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(quarantine) }()
-	format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
-	if err == nil {
-		_, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, quarantine)
-	}
-	var objects string
-	if err == nil {
-		objects, err = filepath.Abs(filepath.Join(reader, "objects"))
-	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(quarantine, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600)
-	}
-	if err != nil {
-		return nil, err
-	}
 	argv := append([]string{"-C", quarantine, "-c", "safe.directory=*"}, guestReceiveConfig...)
-	argv = append(argv, "index-pack", "--fsck-objects", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
+	argv = append(append(argv, "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10)), check...)
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
 	cmd.Env = guestReceiveEnv(e.gitEnv())
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
-		return nil, fmt.Errorf("gitengine: index-pack --fsck-objects of the checkout's pack: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("gitengine: index-pack %s of the checkout's pack: %w: %s", check[0], err, strings.TrimSpace(stderr.String()))
 	}
 	entries, err := os.ReadDir(filepath.Join(quarantine, "objects", "pack"))
 	if err != nil {
@@ -345,9 +328,113 @@ func (e *Engine) checkPack(ctx context.Context, in *os.File, size int64, repo, s
 	return names, nil
 }
 
-// linkRepoPack links into dst the pack of repo whose bytes hash to sum, with
-// its own index, and returns their names; it returns none when repo has no
-// such pack or a link is refused.
+func (e *Engine) newQuarantine(ctx context.Context, format, reader string, alternates ...string) (string, error) {
+	quarantine, err := os.MkdirTemp(reader, "check-")
+	if err != nil {
+		return "", err
+	}
+	_, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, quarantine)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(quarantine, "objects", "info", "alternates"), []byte(strings.Join(alternates, "\n")+"\n"), 0o600)
+	}
+	if err != nil {
+		return "", errors.Join(err, os.RemoveAll(quarantine))
+	}
+	return quarantine, nil
+}
+
+// checkArgs takes the workspace repository's fetch.fsck severities, which
+// git before 2.44 takes only with --strict; without any, --fsck-objects.
+func (e *Engine) checkArgs(ctx context.Context, run domain.RunID) ([]string, error) {
+	meta, err := e.readRunMeta(run)
+	var repo string
+	if err == nil {
+		repo, err = e.repoPath(meta.Workspace)
+	}
+	var args []string
+	if err == nil {
+		args, err = e.fetchFsckArgs(ctx, repo)
+	}
+	if err != nil || len(args) == 1 && strings.HasPrefix(args[0], "--strict=") {
+		return args, err
+	}
+	return []string{"--fsck-objects"}, nil
+}
+
+// checkAside moves the loose objects checkLoose copied aside into dst only
+// once index-pack (checkArgs) passed them.
+func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, copies *objectCopies) error {
+	aside := filepath.Join(filepath.Dir(dst), asideDir)
+	defer func() { _ = os.RemoveAll(aside); clear(copies.aside); copies.asideBytes = 0 }()
+	if len(copies.aside) == 0 {
+		return nil
+	}
+	release, err := copies.charge(copies.asideBytes)
+	if err != nil {
+		return err
+	}
+	defer release()
+	check, err := e.checkArgs(ctx, run)
+	if err != nil {
+		return err
+	}
+	ids := slices.Collect(maps.Keys(copies.aside))
+	quarantine, err := e.newQuarantine(ctx, map[int]string{40: "sha1", 64: "sha256"}[len(ids[0])], filepath.Dir(dst), aside, dst)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(quarantine) }()
+	var packErr, indexErr strings.Builder
+	git := func(stderr io.Writer, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat([]string{"-C", quarantine, "-c", "safe.directory=*"}, guestReceiveConfig, args)...)
+		cmd.Env, cmd.Stderr = guestReceiveEnv(e.gitEnv()), stderr
+		return cmd
+	}
+	pack, index := git(&packErr, "pack-objects", "-q", "--stdout"), git(&indexErr, append([]string{"index-pack", "--stdin"}, check...)...)
+	pack.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
+	if index.Stdin, err = pack.StdoutPipe(); err == nil {
+		if err = pack.Start(); err == nil {
+			err = errors.Join(index.Run(), pack.Wait())
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: index-pack %s of the checkout's loose objects: %w: %s", check[0], err, strings.TrimSpace(packErr.String()+"\n"+indexErr.String()))
+	}
+	// A header that declares another size packs under another id.
+	packs := filepath.Join(quarantine, "objects", "pack")
+	entries, err := os.ReadDir(packs)
+	var idx []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".idx") {
+			idx = append(idx, entry.Name())
+		}
+	}
+	var data []byte
+	if err == nil && len(idx) == 1 {
+		data, err = os.ReadFile(filepath.Join(packs, idx[0]))
+	}
+	size, table := len(ids[0])/2, 8+256*4
+	if err != nil || len(data) < table+len(ids)*size || int(binary.BigEndian.Uint32(data[table-4:])) != len(ids) {
+		return fmt.Errorf("gitengine: the index of the checkout's %d loose objects %v: %v", len(ids), idx, err)
+	}
+	for i := range ids {
+		if got := hex.EncodeToString(data[table+i*size : table+(i+1)*size]); !copies.aside[got] {
+			return fmt.Errorf("gitengine: a loose object of the checkout is not well-formed: it packs as object %s", got)
+		}
+	}
+	for _, id := range ids {
+		if err = os.MkdirAll(filepath.Join(dst, id[:2]), 0o700); err == nil {
+			err = os.Rename(filepath.Join(aside, id[:2], id[2:]), filepath.Join(dst, id[:2], id[2:]))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linkRepoPack returns no names when repo has no such pack or a link is
+// refused.
 func linkRepoPack(ctx context.Context, sum string, size int64, repo, dst string) ([]string, error) {
 	dir := filepath.Join(repo, "objects", "pack")
 	entries, err := os.ReadDir(dir)
@@ -370,8 +457,6 @@ func linkRepoPack(ctx context.Context, sum string, size int64, repo, dst string)
 	return nil, nil
 }
 
-// linkSamePack links names, a pack in dir and its index, into dst when the
-// pack's first size bytes hash to sum, and reports whether it did.
 func linkSamePack(ctx context.Context, sum string, size int64, dir string, names []string, dst string) (bool, error) {
 	files := make([]*os.File, 0, len(names))
 	defer func() {
@@ -397,7 +482,6 @@ func linkSamePack(ctx context.Context, sum string, size int64, dir string, names
 	return true, nil
 }
 
-// fileSum is the SHA-256 of the first size bytes of f.
 func fileSum(ctx context.Context, f *os.File, size int64) (string, error) {
 	h := sha256.New()
 	if _, err := io.Copy(h, contextReader{ctx, io.NewSectionReader(f, 0, size)}); err != nil {
@@ -406,8 +490,6 @@ func fileSum(ctx context.Context, f *os.File, size int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// checkLoose writes to dst a copy of the loose object in once its content
-// hashes to dst's name: its folder's two digits, then its own.
 func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopies) error {
 	id := filepath.Base(filepath.Dir(dst)) + filepath.Base(dst)
 	info, err := in.Stat()
@@ -419,7 +501,11 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 		return err
 	}
 	defer release()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), "check-")
+	held := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(dst))), asideDir, id[:2])
+	if err = os.MkdirAll(held, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(held, "check-")
 	if err != nil {
 		return err
 	}
@@ -442,14 +528,15 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 	if got := hex.EncodeToString(h.Sum(nil)); got != id {
 		return fmt.Errorf("gitengine: the checkout's object file %s holds object %s", id, got)
 	}
-	if err = os.Link(tmp.Name(), dst); errors.Is(err, fs.ErrExist) {
+	if err = os.Link(tmp.Name(), filepath.Join(held, id[2:])); errors.Is(err, fs.ErrExist) {
 		err = nil
+	}
+	if err == nil {
+		copies.aside[id], copies.asideBytes = true, copies.asideBytes+info.Size()
 	}
 	return err
 }
 
-// checkTurns hands out up to maxObjectChecks turns to check checkout packs,
-// in the order they were asked for.
 type checkTurns struct {
 	mu      sync.Mutex
 	running int
