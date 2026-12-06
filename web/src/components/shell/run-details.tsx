@@ -143,7 +143,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
             {stateTitle({ state, reason, next, cause, wait }, since)}
           </span>
         </p>
-        <ReasonWarning reason={run.reason} textClassName={squeeze < peopleLines ? 'line-clamp-3' : 'line-clamp-1'} />
+        <ReasonWarning warning={run.warning} textClassName={squeeze < peopleLines ? 'line-clamp-3' : 'line-clamp-1'} />
       </div>
       <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-1 [&_dt]:text-muted">
         <dt>Workspace</dt>

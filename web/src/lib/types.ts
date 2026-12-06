@@ -395,6 +395,8 @@ export interface Run {
   cause?: RunStatusCause
   /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise and from older servers. */
   stalled?: string
+  /** What an Enhanced session could not record for a member to see, shown beside `reason`; absent otherwise and after a server restart. */
+  warning?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -1188,6 +1190,7 @@ export interface RunStatusPayload {
   from?: RunStatus
   to: RunStatus
   reason?: string
+  warning?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
   stalled?: string

@@ -455,7 +455,7 @@ export function RunHeader({
           pullRequest={pullRequest.status}
         />
         {!keyboard && <WaitLine run={run} />}
-        {!keyboard && <ReasonWarning reason={run.reason} className="border-b border-seam px-4 py-1" />}
+        {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
         <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
@@ -508,7 +508,7 @@ export function RunHeader({
           />
         )}
       </header>
-      <ReasonWarning reason={run.reason} className="border-b border-seam px-4 py-1" />
+      <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />
       {/* Drawn in each of the session's tiles so that focus moves no pane, and read out from one. */}
       <div aria-hidden={!controls || undefined} className="contents">
         {run.mode === 'acp' && <PresenceErrors run={run} agent={agent} />}

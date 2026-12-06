@@ -466,11 +466,11 @@ describe('run rows', () => {
       }
     })
 
-    it('shows the warning a reason carries on its own line under the state in the details', () => {
+    it('shows the run\'s warning on its own line under the state in the details', () => {
       vi.useFakeTimers()
       try {
         const warning = 'Codex dismissed questions that could not be recorded for you to see: no space left on device'
-        seed({ reason: `working in background: 1 task; ${warning}` })
+        seed({ reason: 'working in background: 1 task', warning })
         render(<AppShell />)
 
         expect(row().getAttribute('aria-label')).toContain(`Working in background: 1 task · ${warning} · `)

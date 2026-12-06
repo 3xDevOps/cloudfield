@@ -1,10 +1,8 @@
 import { TriangleAlert } from '@/components/icons'
-import { reasonWarning } from '@/lib/reasons'
 import { cn } from '@/lib/utils'
 
-/** The warning a run's reason carries, on a line of its own beside wherever the reason shows. */
-export function ReasonWarning({ reason, className, textClassName }: { reason?: string; className?: string; textClassName?: string }) {
-  const warning = reasonWarning(reason)
+/** The run's warning, on a line of its own beside wherever its reason shows. */
+export function ReasonWarning({ warning, className, textClassName }: { warning?: string; className?: string; textClassName?: string }) {
   if (!warning) return null
   return (
     <p className={cn('flex gap-1.5 text-ui-sm text-state-needs-you', className)}>

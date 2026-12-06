@@ -512,11 +512,11 @@ describe('the header row', () => {
     expect(await screen.findByRole('dialog', { name: 'Session tree' })).toBeDefined()
   })
 
-  it('shows the warning a reason carries apart from it, under the header and in Details', () => {
+  it('shows the run\'s warning apart from its reason, under the header and in Details', () => {
     const warning = 'Codex dismissed questions that could not be recorded for you to see: no space left on device'
     useStore.setState((s) => ({
       detailsOpen: true,
-      runs: { ...s.runs, run_1: toRecord(run({ ...enhanced, status: 'running', state: 'idle', reason: `turn ended without a report; ${warning}` })) },
+      runs: { ...s.runs, run_1: toRecord(run({ ...enhanced, status: 'running', state: 'idle', reason: 'turn ended without a report', warning })) },
     }))
     sized(1600, 900)
     show()

@@ -597,7 +597,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
           <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
         )}
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}
-        {run.reason && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning reason={run.reason} className="mt-1" /></Row>}
+        {run.reason && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
       </dl>
     </Section>
   )

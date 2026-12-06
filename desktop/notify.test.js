@@ -163,15 +163,15 @@ test('a paused run never notifies', async () => {
   assert.equal(shown.length, 0)
 })
 
-test('an interrupted or stopped turn asks for a message, with a warning after its reason or not; a cancelled one stays quiet', async () => {
+test('an interrupted or stopped turn asks for a message; a cancelled one stays quiet', async () => {
   const cancelled = lead('r10')
   await status(cancelled, { status: 'needs-attention', state: 'idle', reason: 'turn cancelled' })
   assert.equal(shown.length, 0)
 
   const interrupted = lead('r11')
-  await status(interrupted, { status: 'needs-attention', state: 'needs-you', reason: 'turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device' })
+  await status(interrupted, { status: 'needs-attention', state: 'needs-you', reason: 'turn interrupted' })
   const stopped = lead('r12')
-  await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens; Codex dismissed questions that could not be recorded for you to see: no space left on device' })
+  await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens' })
   const stranded = lead('r13')
   await status(stranded, { status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason: 'wait broken: run:run-1:finished resolved, but the agent was not woken' })
   // A message behind a turn is shown in Needs you and not announced.
