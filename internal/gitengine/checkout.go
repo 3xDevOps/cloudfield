@@ -852,14 +852,10 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}
-	// Detach while source/evidence maintenance is excluded. Acquire this
-	// before the per-run snapshot lock, as RemoveWorkspaceRepo does.
-	e.repoMaintenanceMu.Lock()
-	defer e.repoMaintenanceMu.Unlock()
-	lock := e.snapshotLock(run)
-	lock.Lock()
-	defer lock.Unlock()
-	if detachErr := e.detachSnapshotStore(ctx, run, checkout); detachErr != nil {
+	// The checkout goes while source/evidence maintenance is excluded.
+	release, detachErr := e.detachSnapshotStore(ctx, run, checkout)
+	defer release()
+	if detachErr != nil {
 		return detachErr
 	}
 	if checkoutErr := e.cfg.RemoveCheckout(ctx, checkout); checkoutErr != nil {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -498,7 +499,9 @@ func TestKVMGitViewReadsTheCheckout(t *testing.T) {
 			return fmt.Sprint(entries)
 		}, []string{"{file.txt file ", "{new.txt file "}},
 		{"history that borrows the workspace's objects", func() string {
-			if detachErr := e.detachSnapshotStore(t.Context(), run, checkout); detachErr != nil {
+			release, detachErr := e.detachSnapshotStore(t.Context(), run, checkout)
+			release()
+			if detachErr != nil {
 				t.Fatalf("detach: %v", detachErr)
 			}
 			if repo, borrowErr := e.borrowedRepo(store); borrowErr != nil || repo == "" {
@@ -733,4 +736,75 @@ func TestKVMGitViewStagesHeldFilesUnderALimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot under a 2000-byte limit: %v", err)
 	}
+}
+
+// TestKVMGitViewKeepsARemovedCheckoutsHistory removes checkouts, and shares
+// a history that holds its own copy at start, with git in views: the history
+// borrows the workspace repository's objects, or, where an object of it is
+// listed under another's id or damaged, the removal or share fails and the
+// history stays as it was.
+func TestKVMGitViewKeepsARemovedCheckoutsHistory(t *testing.T) {
+	viewHistory := func(t *testing.T) *historyCase {
+		e, checkout, _, _ := viewCheckout(t, true)
+		return historyCaseOf(t, e, "ws-view", "run-view", checkout)
+	}
+	t.Run("shared", func(t *testing.T) {
+		c := viewHistory(t)
+		c.snapshot(t)
+		c.removed(t)
+		c.reads(t)
+		if c.borrows(t) != c.repo || !c.pinned(t) {
+			t.Fatalf("the history borrows %q, pinned %v", c.borrows(t), c.pinned(t))
+		}
+	})
+	for _, damaged := range []bool{false, true} {
+		t.Run(fmt.Sprint("damaged=", damaged), func(t *testing.T) {
+			c := viewHistory(t)
+			id, _ := heldOnlyByTheRepository(t, c.repo)
+			newListedPack(t, damaged).put(t, filepath.Join(c.checkout, ".git", "objects"), id)
+			c.name(t, id)
+			c.snapshot(t)
+			alternates, packs := c.alternates(t), c.packs(t)
+			if err := c.e.RemoveRunCheckout(t.Context(), c.run); err == nil {
+				t.Fatal("a removal of a checkout with an object git cannot read finished")
+			}
+			if _, statErr := os.Stat(c.checkout); statErr != nil || c.alternates(t) != alternates || c.pinned(t) || !slices.Equal(c.packs(t), packs) {
+				t.Fatalf("a failed removal changed the history: checkout %v, alternates %q, pinned %v, packs %v", statErr, c.alternates(t), c.pinned(t), c.packs(t))
+			}
+		})
+	}
+	t.Run("start", func(t *testing.T) {
+		for _, planted := range []bool{false, true} {
+			c := viewHistory(t)
+			c.snapshot(t)
+			c.oldOwnCopy(t)
+			var id, content string
+			var before []string
+			if planted {
+				id, content = heldOnlyByTheRepository(t, c.repo)
+				newListedPack(t, false).put(t, filepath.Join(c.store, "objects"), id)
+				c.refTo(t, id)
+				before = c.packs(t)
+			}
+			err := c.shareAtStart(t)
+			if planted != (err != nil) {
+				t.Fatalf("planted %v: share: %v", planted, err)
+			}
+			if want := map[bool]string{false: c.repo, true: ""}[planted]; c.borrows(t) != want {
+				t.Fatalf("planted %v: the history borrows %q", planted, c.borrows(t))
+			}
+			// A refused share keeps the history's own packs, the planted one
+			// among them, so the history still reads its own content under
+			// id, never the workspace repository's.
+			if planted {
+				if c.pinned(t) || !slices.Equal(c.packs(t), before) {
+					t.Fatalf("a refused share changed the history: pinned %v, packs %v", c.pinned(t), c.packs(t))
+				}
+				if got := gitOutput(t, c.store, "cat-file", "-p", id); strings.Contains(got+"\n", content) {
+					t.Fatalf("the history reads the workspace repository's %s", id)
+				}
+			}
+			c.readsNew(t)
+		}
+	})
 }

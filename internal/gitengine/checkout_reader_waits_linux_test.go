@@ -115,7 +115,9 @@ var readerWaits = []readerWait{
 		return e.RemoveRunCheckout(ctx, readerRun)
 	}},
 	{name: "detachSnapshotStore", holds: []string{"alternates", "copies read"}, deadline: 3 * time.Second, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, _ string) error {
-		return e.detachSnapshotStore(ctx, readerRun, checkout)
+		release, err := e.detachSnapshotStore(ctx, readerRun, checkout)
+		release()
+		return err
 	}},
 	{name: "restartSpareHistory", holds: []string{"alternates", "copies read"}, deadline: 3 * time.Second, call: func(ctx context.Context, _ *testing.T, e *Engine, _, _ string) error {
 		meta, err := e.readRunMeta(readerRun)

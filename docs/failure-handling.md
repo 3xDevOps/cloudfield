@@ -2601,7 +2601,37 @@ That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an
 extra repository, the repository of that one's workspace), where the ref
 `refs/aether/sessions/<run-id>` keeps it from `git gc` until the session is
-deleted. Deleting a workspace first copies the fork point into each store that
+deleted. The server writes and checks the store's new pack in a scratch folder
+beside it, `checkouts/<run-id>.diffsnap.share-*/`, and then switches the
+store to it. A removal that fails before the switch leaves what the history
+reads as it was; the new pack may already sit beside the old ones, and the
+next removal replaces it. The next start deletes a scratch folder left by a
+server that stopped during a removal. Once switched, the history is shared:
+if dropping what it no longer needs (its older packs, loose objects the new
+pack holds, an old pin in the workspace repository) then fails, the server
+logs `gitengine: a session's history is shared but keeps files it no longer
+needs` with the session and the error, and those files stay until the
+session is deleted.
+While it moves the history, git reads the checkout's objects through the
+checkout reader, as above. Any error before the switch, such as a full disk,
+a copy the free disk refuses or an object git cannot read, fails the
+removal, keeps the checkout and is retried as above; the server logs
+`gitengine: a session's history could not be shared and stays as it was`
+with the session and the error each time. The removal waits for another
+operation on the session's history only until its own deadline, then fails
+with `wait for the history of session <run-id>: context deadline exceeded`.
+Before it moves the history, the removal checks that the session's commits
+are published, which brings the checkout reader up to date too; an error
+there fails it with `gitengine: keep the checkout of session <run-id>, whose
+commits are not published:` and the error, in the scheduler line above,
+with no history line. When the error is `Permission denied` for an object
+under `checkouts/<run-id>/.git/objects/` or
+`checkouts/<run-id>.diffsnap/objects/`, make that file readable to the
+server's user and the next retry finishes.
+To give up the history instead, delete the session with **Delete run** or
+`cloudfield delete <session-id>`, which removes the checkout with its
+recorded history.
+Deleting a workspace first copies the fork point into each store that
 still reads it, such as another workspace's session that used it as an extra
 repository. Stores that older servers wrote with their own copy of the fork
 point shrink the same way, one at a time, after the server starts. A copy

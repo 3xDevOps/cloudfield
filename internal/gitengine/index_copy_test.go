@@ -339,8 +339,10 @@ func TestADetachedStoreKeepsNoCopy(t *testing.T) {
 	if copies := indexCopies(t, store); len(copies) != 1 {
 		t.Fatalf("index copies before detaching = %v, want one", copies)
 	}
-	if err := e.detachSnapshotStore(t.Context(), "run-detached", checkout); err != nil {
-		t.Fatal(err)
+	release, detachErr := e.detachSnapshotStore(t.Context(), "run-detached", checkout)
+	release()
+	if detachErr != nil {
+		t.Fatal(detachErr)
 	}
 	if repo, err := e.borrowedRepo(store); err != nil || repo == "" {
 		t.Fatalf("store after detaching borrows %q, %v; want the workspace repository", repo, err)
