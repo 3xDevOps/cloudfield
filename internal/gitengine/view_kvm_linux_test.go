@@ -409,11 +409,8 @@ func TestKVMGitViewReadsObjectsOnlyFromTheCheckout(t *testing.T) {
 				},
 			} {
 				got, readErr := read()
-				switch {
-				case !view && (readErr != nil || got+"\n" != string(marker)):
-					t.Fatalf("cat-file without a view: %q, %v", got, readErr)
-				case view && readErr == nil:
-					t.Fatalf("the store read an object outside its view: %q", got)
+				if readErr == nil || got+"\n" == string(marker) {
+					t.Fatalf("read an object the checkout only links to: %q, %v", got, readErr)
 				}
 				t.Logf("cat-file: %v", readErr)
 			}
