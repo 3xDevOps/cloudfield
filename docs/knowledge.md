@@ -399,19 +399,23 @@ starts or changes hands, a note or rule is removed, any session is deleted, your
 or the switch changes. With the switch off it is not there. It shows
 the session's newest pack:
 
-- **Version**: the pack's `version`, what recorded it (`launch` or
-  `open`) and when, then whether it reached the agent (the response's
-  `state`, with `state_reason`): "given in the system prompt" (or the
-  route's name) once its route carried it; "given with the session's
-  first message" once that message did, a time the server does not
-  record; "it goes with the session's first message" while it waits for
-  that message; "not given: <reason>" when that message never carried
-  it, with the reason the server recorded; "not sent: the agent kept its
-  conversation" for an open that sent the agent nothing; "not yet given"
-  while its write has not completed; and "not given" with the recorded
-  error when its write, or for a Claude pack the agent's start, failed.
-  A purge that deletes the pack's text keeps this line. For example:
-  `v2 · recorded at open, 3 minutes ago · given in the system prompt`.
+- **Version**: the pack's `version`, what built it ("built at launch",
+  or "built when the session reopened" for an `open`) and when. For
+  example: `v2 · built when the session reopened, 3 minutes ago`.
+- **Given**: whether the pack reached the agent (the response's `state`,
+  with `state_reason`), led by a status dot in the state's tone:
+  "given" (done) once its route, or the session's first message,
+  carried it, a time the server does not record for a first message;
+  "waiting for the session's first message" (working) while the agent
+  runs and the pack waits for the first message anyone sends; "not yet
+  given: the agent is still starting" (working) while its write, which
+  lands as the agent starts or reopens, has not completed; "not given:
+  <reason>" (muted) when the first message never carried it, with the
+  reason the server recorded; "not sent: the agent kept its
+  conversation" (muted) for an open that sent the agent nothing; and
+  "Giving the pack to the agent failed: <error>" (failed) with the
+  recorded error when its write, or for a Claude pack the agent's
+  start, failed. A purge that deletes the pack's text keeps this row.
   While a pack waits for the first message, the section reads again
   when the session's title, status or mode changes, and on any open's
   timeline note.

@@ -17,6 +17,7 @@ import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
+import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
@@ -392,23 +393,30 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
     .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
     .filter((g) => g.lines.length > 0)
   const unreadable = delivery.unreadable ?? 0
-  // The time is when the pack was recorded; the store keeps no time for when a first message carried it.
-  const reached: Record<string, string> = {
-    given: delivery.channel === 'first message' ? 'given with the session\'s first message' : `given in the ${delivery.channel}`,
-    failed: 'not given',
-    first_message: 'it goes with the session\'s first message',
-    not_given: `not given: ${delivery.state_reason ?? ''}`,
-    not_reached: 'not sent: the agent kept its conversation',
+  const reached: Record<string, [Tone, string]> = {
+    given: ['done', 'given'],
+    first_message: ['working', 'waiting for the session\'s first message'],
+    not_written: ['working', 'not yet given: the agent is still starting'],
+    not_given: ['neutral', `not given: ${delivery.state_reason ?? ''}`],
+    not_reached: ['neutral', 'not sent: the agent kept its conversation'],
+    failed: ['failed', `Giving the pack to the agent failed: ${delivery.file_error || `its write is ${delivery.file_state}`}`],
   }
+  const [tone, outcome] = reached[delivery.state] ?? ['neutral', delivery.state]
   return (
     <>
       <dl className="text-ui-sm">
         <Row label="Version">
           <span className="flex flex-col">
             <span>
-              v{delivery.seq} · recorded at {delivery.event}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span> · {reached[delivery.state] ?? 'not yet given'}
+              v{delivery.seq}&nbsp;·&nbsp;{delivery.event === 'open' ? 'built when the session reopened' : `built at ${delivery.event}`}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
             </span>
-            <span className="text-ui-xs text-muted">Goes up when this session&apos;s rules change.</span>
+            <span className="text-ui-xs text-muted">Goes up when the pack&apos;s contents change.</span>
+          </span>
+        </Row>
+        <Row label="Given">
+          <span className="flex items-start gap-1.5">
+            <StatusDot tone={tone} className="mt-1" />
+            <span role={tone === 'failed' ? 'alert' : undefined}>{outcome}</span>
           </span>
         </Row>
         <Row label="Route">
@@ -418,9 +426,6 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
           </span>
         </Row>
       </dl>
-      {(delivery.file_state === 'failed' || delivery.file_error) && (
-        <p role="alert" className="text-ui-sm break-words text-state-failed">Writing the pack into the session failed: {delivery.file_error || `its write is ${delivery.file_state}`}</p>
-      )}
       {readable && text === undefined && (
         <Button size="sm" variant="secondary" className="self-start" disabled={read.readingText} onClick={onShow}>
           {read.readingText ? 'Reading the pack text…' : 'Show the pack text'}
