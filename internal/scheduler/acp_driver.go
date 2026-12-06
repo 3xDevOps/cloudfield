@@ -373,7 +373,8 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 		return &claimedInstructions{}, func(error) {}
 	}
 	c := &claimedInstructions{text: r.instructions, pending: r.pending}
-	r.instructions, r.pending, r.sendingPack = "", nil, r.pending != nil
+	carried := r.pending != nil
+	r.instructions, r.pending, r.sendingPack = "", nil, carried
 	var once sync.Once
 	return c, func(err error) {
 		once.Do(func() {
@@ -389,7 +390,7 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 			if d.runs[run] != r {
 				return
 			}
-			if c.pending != nil {
+			if carried {
 				r.sendingPack = false
 			}
 			if err != nil && r.instructions == "" {
@@ -402,7 +403,9 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 // ownInstructions gives c for the owner the store has now, under the
 // ownership a handoff takes, which the caller releases once the prompt
 // carrying c is sent: a pack resolved for an earlier owner is resolved
-// again for the new one. Its callers may hold the session's control, so
+// again for the new one, and so is one packWithdrawn finds no longer
+// standing. With the switch off c becomes what the switch off gives. A
+// withdrawn pack is recorded as not given, for its reason. Its callers may hold the session's control, so
 // it never waits for a handoff: it fails with errHandoffInProgress, and the
 // caller gives c back for the delivery after the handoff.
 func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *claimedInstructions) (func(), error) {
@@ -418,7 +421,21 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		release()
 		return nil, fmt.Errorf("read the session's owner: %w", err)
 	}
-	if owned.MemberID == c.pending.owner {
+	unlock := d.s.lockPackFiles(run)
+	packed, why, err := d.s.packWithdrawn(ctx, owned, &contextPack{delivery: &store.KnowledgeDelivery{ID: c.pending.delivery}})
+	unlock()
+	if err == nil && why != nil {
+		err = d.s.cfg.Store.SettleKnowledgeFirstMessage(ctx, c.pending.delivery, false, fmt.Errorf("%w: %w", errPackWithdrawn, why).Error())
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if !packed {
+		c.text, c.pending = c.pending.unpacked, nil
+		return release, nil
+	}
+	if owned.MemberID == c.pending.owner && why == nil {
 		return release, nil
 	}
 	pack, err := d.s.resolvePack(ctx, owned, c.pending.route, nil)

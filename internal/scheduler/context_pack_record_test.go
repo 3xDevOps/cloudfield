@@ -94,6 +94,45 @@ func TestKnowledgeTheFirstMessageGivesItsPack(t *testing.T) {
 	waitFor(t, "the pack given", func() bool { return firstMessageIs(t, e.testEnv, e.run.ID, store.KnowledgeFirstMessageGiven, "") })
 }
 
+// A taskless session's first message carries the pack as it stands when
+// it is sent: a pack a purge deleted text from is resolved again, and with
+// the switch off the message carries what the switch off gives. The held
+// pack is recorded as not given, for its reason.
+func TestKnowledgeAHeldFirstMessageCarriesThePackAsItStands(t *testing.T) {
+	for _, c := range []struct{ name, reason string }{
+		{"purge", "withdrawn: a purge deleted its text"},
+		{"switch off", "withdrawn: the knowledge switch is off"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newHandoffEnv(t)
+			withCoordination(t, e.testEnv)
+			e.launch(t)
+			held := latestDelivery(t, e.testEnv, e.run.ID).ID
+			if c.name == "purge" {
+				purgePin(t, e.testEnv, e.mem, e.seed)
+			} else {
+				switchOff(t, e.testEnv)
+			}
+			e.prompt(t, e.sched, e.run.ID, "hello")
+			waitFor(t, "the first message", func() bool { return len(e.prompts(t)) == 1 })
+			got := e.prompts(t)[0]
+			if c.name == "purge" && (strings.Contains(got, e.seed.pinTitle) || !strings.Contains(got, "<cloudfield-context")) {
+				t.Fatalf("first message %q; want the pack resolved again, without the purged note", got)
+			}
+			if c.name == "switch off" && strings.Contains(got, "<cloudfield-context") {
+				t.Fatalf("first message %q; want no pack", got)
+			}
+			d, err := e.db.GetKnowledgeDelivery(t.Context(), held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.FirstMessage != store.KnowledgeFirstMessageNotGiven || d.FirstMessageReason != c.reason {
+				t.Fatalf("held delivery %+v; want it not given, %q", d, c.reason)
+			}
+		})
+	}
+}
+
 // An open that gives the agent what the switch off gives before the first
 // message, as every open does once the switch is off, leaves the pack
 // waiting for it not given, with the reason, and that message carries the

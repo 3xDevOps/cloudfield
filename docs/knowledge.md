@@ -452,8 +452,10 @@ finds it held first removes the context file and gives the instructions
 file the role card alone. A handoff takes the previous owner's pack out
 under the hold, before ownership moves. An Enhanced agent
 with no task that takes instructions in its first message gets the pack
-with that message: the new owner's when the session was handed off
-before it. A message sent while the hold is taken is not
+with that message, as it stands when the message is sent: the new
+owner's when the session was handed off before it, one resolved again
+when a purge or a newer pack replaced the one held, and what the switch
+off gives once it is off. A message sent while the hold is taken is not
 sent, with
 `agent prompt was not sent: a handoff of this session is in progress; send it again`;
 a mail wake, or a wake that has to open the session again, is tried
@@ -485,8 +487,10 @@ session (`the session was opened again before its first message`), a
 newer pack, such as the new owner's after a handoff or an open's (`a
 newer pack replaced it before the first message`), a launch whose open
 failed (`the launch failed before its first message`) or any other open
-that failed (`the session failed to open before its first message`), or
-the end of the session (`the session ended before its first message`).
+that failed (`the session failed to open before its first message`), a
+purge, a newer pack or the switch-off found as the message is sent
+(`withdrawn: a purge deleted its text`, `withdrawn: a newer pack replaced
+it`, `withdrawn: the knowledge switch is off`), or the end of the session (`the session ended before its first message`).
 A server restart while the agent's keeper holds the first message, sent
 but not yet answered, records the pack as given once the next server
 adopts the conversation; one that runs out of time to reach that keeper
