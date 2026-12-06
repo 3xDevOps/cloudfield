@@ -74,7 +74,7 @@ test('a member picks the assistant’s model and it saves for the assistant’s 
   const alice = await aether.member('alice')
   await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
   await plant(page, alice, {})
-  await expect(picker(page)).toHaveText('Agent default · Opus 5.5')
+  await expect(picker(page)).toHaveText('Agent default')
   await picker(page).click()
   // The pick shows before the save answers, so the request is the proof.
   const saved = page.waitForRequest((request) => request.url().endsWith('/assistant.settings') && 'model' in (request.postDataJSON() as object))
@@ -86,7 +86,7 @@ test('a member picks the assistant’s model and it saves for the assistant’s 
 
 const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page) => Promise<void> }[] = [
   { name: 'stored', widths: [1440, 430, 360], plant: { stored: 'sonnet' }, act: async (page) => { await expect(picker(page)).toHaveText('Sonnet 5.5') } },
-  { name: 'default', widths: [1440, 360], plant: {}, act: async (page) => { await expect(picker(page)).toHaveText('Agent default · Opus 5.5') } },
+  { name: 'default', widths: [1440, 360], plant: {}, act: async (page) => { await expect(picker(page)).toHaveText('Agent default') } },
   {
     name: 'open', widths: [1440, 360], plant: { stored: 'sonnet' },
     act: async (page) => {
@@ -101,7 +101,7 @@ const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page)
       await page.getByPlaceholder('Search or enter a model id…').fill('opus-9')
       await page.getByRole('option', { name: 'Use “opus-9”' }).click()
       await expect(page.getByRole('region', { name: 'Model' }).getByRole('alert')).toHaveText(refusal.replace('assistant: ', ''))
-      await expect(picker(page)).toHaveText('Agent default · Opus 5.5')
+      await expect(picker(page)).toHaveText('Agent default')
     },
   },
   {
@@ -159,6 +159,7 @@ for (const width of [1440, 360]) {
     const model = dialog.getByRole('combobox', { name: 'Model' })
     // A phone keeps Model under More options.
     const more = dialog.getByRole('button', { name: /^More options/ })
+    await expect(model.or(more).first()).toBeVisible()
     if (await more.isVisible()) await more.click()
     await listed
     await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default · Opus 5.5')

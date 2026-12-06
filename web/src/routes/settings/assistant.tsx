@@ -162,6 +162,7 @@ function ModelSection({ client, settings, onSaved }: { client: Api; settings: As
             onChange={pick}
             disabled={saving !== null}
             align="end"
+            plainDefault
             className="w-full sm:w-64"
           />
         )}

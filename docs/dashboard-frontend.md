@@ -8615,7 +8615,9 @@ Categories:
   **Model the assistant uses** is the launch dialog's `ModelPicker` for the
   assistant's agent (`assistantStatus.agent`), reading and setting
   `assistant.settings` `model` with `model_agent`; a model stored for
-  another agent shows as Agent default. A stored model the loaded list
+  another agent shows as Agent default, and Agent default reads plain
+  `Agent default` in normal text (`plainDefault`), since a conversation keeps
+  the default it started with. A stored model the loaded list
   lacks shows as it is, with `Not in <agent>’s list now. The assistant still asks for it; pick another model or Agent default to change it.` The picker shows once the setting is read. On a phone
   the picker sits under the text at full width. A pick shows at once while it saves
   and goes back to the stored value when the server refuses it, with the

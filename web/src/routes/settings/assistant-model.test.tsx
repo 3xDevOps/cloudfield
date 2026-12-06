@@ -49,7 +49,11 @@ describe('assistant model setting', () => {
     const user = userEvent.setup()
     const client = show('claude')
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
-    expect(trigger().textContent).toBe('Agent default · Opus 5.5')
+    // A conversation keeps the default it started with, so the field names
+    // no model for it, and it is a choice, not a placeholder.
+    await waitFor(() => expect(useStore.getState().agentModels['/claude']?.result).toBeDefined())
+    expect(trigger().textContent).toBe('Agent default')
+    expect(trigger().querySelector('span.text-muted')).toBeNull()
     let answer = (_: AssistantSettings) => {}
     vi.mocked(client.assistantSettings).mockReturnValue(new Promise((resolve) => { answer = resolve }))
     await user.click(trigger())
@@ -67,7 +71,7 @@ describe('assistant model setting', () => {
   it('ignores a model stored for another agent', async () => {
     show('claude', { model: 'gpt-5', model_agent: 'codex' })
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
-    expect(trigger().textContent).toBe('Agent default · Opus 5.5')
+    expect(trigger().textContent).toBe('Agent default')
   })
 
   it('shows the server’s refusal', async () => {
@@ -80,7 +84,7 @@ describe('assistant model setting', () => {
     await user.type(await screen.findByLabelText('Search models'), 'opus-9')
     await user.click(await screen.findByRole('option', { name: 'Use “opus-9”' }))
     expect((await screen.findByRole('alert')).textContent).toBe(refusal.replace('assistant: ', ''))
-    expect(trigger().textContent).toBe('Agent default · Opus 5.5')
+    expect(trigger().textContent).toBe('Agent default')
   })
 
   it('keeps a stored model the agent no longer lists, with a note', async () => {
