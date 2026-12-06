@@ -554,6 +554,9 @@ func (l links) run(id string) string {
 	return string(l) + "/?run=" + url.QueryEscape(id)
 }
 
+// ClipText cuts agent text at the length the connector's reads cut it.
+func ClipText(text string) string { return clip(text, maxText) }
+
 func clip(text string, n int) string {
 	if r := []rune(text); len(r) > n {
 		return string(r[:n]) + "…"
