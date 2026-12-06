@@ -275,6 +275,37 @@ func TestKnowledgeAQueuedFirstMessageCarriesTheInstructionsAsTheyStand(t *testin
 	}
 }
 
+// A queued first message steered in while a handoff holds the session
+// goes without its instructions and gives them back. Should the agent
+// answer that the turn already ended, the turn the message then starts
+// sends it without them again: the next message carries them, once.
+// The in-process agent answers promptRequired only once its own turn has
+// ended, which the session sees at about the same moment, so the test
+// drives the message's two sends through the rebuild acphost calls.
+func TestKnowledgeAQueuedMessageThatGaveItsInstructionsBackSendsThemOnce(t *testing.T) {
+	e := newHandoffEnv(t)
+	withCoordination(t, e.testEnv)
+	e.launch(t)
+	sess := e.sched.acp.session(e.run.ID)
+	instructions, settle := e.sched.acp.claimInstructions(e.run.ID, sess, false)
+	member := []acp.ContentBlock{acp.TextBlock("hello")}
+	rebuild := e.sched.acp.rebuildInstructions(e.run.ID, member, instructions, settle)
+	release := e.hold(t)
+	steered, done := rebuild(t.Context(), member)
+	done()
+	release()
+	started, done := rebuild(t.Context(), member)
+	done()
+	if len(steered) != 1 || len(started) != 1 || !e.owed() {
+		t.Fatalf("steer sent %d blocks, the turn %d, instructions owed %v; want the message alone both times and the instructions given back", len(steered), len(started), e.owed())
+	}
+	e.prompt(t, e.sched, e.run.ID, "next")
+	waitFor(t, "the next message", func() bool { return len(e.prompts(t)) == 1 })
+	if got := e.prompts(t)[0]; strings.Count(got, "You are Cloudfield session") != 1 {
+		t.Fatalf("the next message %q; want the instructions once", got)
+	}
+}
+
 // An open that gives the agent what the switch off gives before the first
 // message, as every open does once the switch is off, leaves the pack
 // waiting for it not given, with the reason, and that message carries the

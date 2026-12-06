@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -517,9 +518,14 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 // rebuildInstructions gives a prompt that waited for a turn to end, whose
 // own blocks are member, the instructions c it took as ownInstructions
 // gives them when it is sent. When it cannot, the prompt goes without
-// them and settle gives them back to the next one.
+// them and settle gives them back to the next one; a later send of the
+// same prompt goes without them too.
 func (d *acpDriver) rebuildInstructions(run domain.RunID, member []acp.ContentBlock, c *claimedInstructions, settle func(error)) acphost.Rebuild {
+	var gaveBack atomic.Bool
 	return func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		if gaveBack.Load() {
+			return member, func() {}
+		}
 		ctx, cancel := context.WithTimeout(ctx, acpSteerTimeout)
 		defer cancel()
 		release, err := d.ownInstructions(ctx, run, c)
@@ -527,6 +533,7 @@ func (d *acpDriver) rebuildInstructions(run domain.RunID, member []acp.ContentBl
 			if !errors.Is(err, errHandoffInProgress) {
 				slog.Warn("scheduler: build a queued prompt's instructions again", "run", run, "error", err)
 			}
+			gaveBack.Store(true)
 			settle(err)
 			return member, func() {}
 		}
@@ -1217,6 +1224,27 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if !profile.ACPSystemPrompt {
 		prompt, systemPrompt = taskBlocks(task, instructions, packed), ""
 	}
+	// The launch's pack is checked again, under the launch's hold, as the
+	// agent's start takes the system prompt and as the task is sent: one
+	// withdrawn since gives what the switch off gives.
+	standing := func() error {
+		if how != openNew || pack == nil || pending != nil {
+			return nil
+		}
+		var serr error
+		if _, pack, serr = d.s.standingLaunchPack(ctx, owned, pack); serr != nil || pack != nil {
+			return serr
+		}
+		packed, starting = false, nil
+		if instructions, serr = d.s.briefedInstructions(ctx, guide, owned, false, nil); serr != nil {
+			return serr
+		}
+		prompt, systemPrompt = []acp.ContentBlock{acp.TextBlock(task)}, instructions
+		if !profile.ACPSystemPrompt {
+			prompt, systemPrompt = taskBlocks(task, instructions, false), ""
+		}
+		return nil
+	}
 	var mcp []acp.McpServer
 	if coordDir != "" {
 		// Set either way: a container first launched for Standard has it.
@@ -1331,7 +1359,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Hold:        run.Spare,
 		Initialized: initialized,
 	}
-	if held != nil {
+	err = nil
+	if profile.ACPSystemPrompt {
+		err = standing()
+		cfg.SystemPrompt = systemPrompt
+	}
+	switch {
+	case err != nil:
+	case held != nil:
 		if err = sess.Open(ctx, systemPrompt, mcp, cfg.OnPart); err != nil {
 			slog.Warn("scheduler: the waiting agent opened no conversation; starting the agent again", "run", runID, "error", err)
 			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
@@ -1341,7 +1376,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			releaseOwner, starting = nil, nil
 			return d.open(parent, entry, how)
 		}
-	} else {
+	default:
 		sess, err = acphost.Start(ctx, stdout, stdin, cfg)
 	}
 	if adopt != nil {
@@ -1468,6 +1503,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	if coordDir != "" && fresh {
 		d.noteInstructions(ctx, run, systemPrompt != "")
+	}
+	if fresh && task != "" && !profile.ACPSystemPrompt {
+		if standErr := standing(); standErr != nil {
+			if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
+				slog.Warn("scheduler: stop the ACP server", "run", runID, "error", stopErr)
+			}
+			return fmt.Errorf("send the task to the agent: %w", standErr)
+		}
 	}
 	switch {
 	case oneShot && marked:

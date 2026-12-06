@@ -188,23 +188,51 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 				t.Fatalf("after a %s the agent got %q; want the instructions without the removed note, or without a pack", name, got)
 			}
 		}
-		t.Run("enhanced "+name, func(t *testing.T) {
-			e := newHandoffEnv(t)
-			withCoordination(t, e.testEnv)
-			var once atomic.Bool
-			e.rt.createHook = func() {
-				if d, err := e.db.GetKnowledgeDelivery(context.WithoutCancel(t.Context()), 1); err == nil && d.File == store.KnowledgeFileWritten && once.CompareAndSwap(false, true) {
-					withdrawn(t, e.testEnv, e.mem, e.seed)
+		for _, c := range []struct{ agent, when string }{
+			{"omp", "as its container is created"},
+			{"omp", "while its agent starts"},
+			{"claude", "while its agent starts"},
+		} {
+			t.Run(fmt.Sprintf("enhanced %s %s %s", c.agent, name, c.when), func(t *testing.T) {
+				e := newHandoffEnv(t)
+				withCoordination(t, e.testEnv)
+				var once atomic.Bool
+				if c.when == "as its container is created" {
+					// Other containers are created before the provision.
+					e.rt.createHook = func() {
+						if d, err := e.db.GetKnowledgeDelivery(context.WithoutCancel(t.Context()), 1); err == nil && d.File == store.KnowledgeFileWritten && once.CompareAndSwap(false, true) {
+							withdrawn(t, e.testEnv, e.mem, e.seed)
+						}
+					}
+				} else {
+					e.rt.onAttach = func() error {
+						if once.CompareAndSwap(false, true) {
+							withdrawn(t, e.testEnv, e.mem, e.seed)
+						}
+						return nil
+					}
 				}
-			}
-			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.run = run
-			waitFor(t, "the first prompt", func() bool { return len(e.prompts(t)) == 1 })
-			noPack(t, e.prompts(t)[0], e.seed)
-		})
+				run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", c.agent, domain.LaunchACP)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.run = run
+				if c.agent == "claude" {
+					waitFor(t, "the conversation", func() bool { return len(systemPrompts(t, e.rt)) == 1 })
+					noPack(t, systemPrompts(t, e.rt)[0], e.seed)
+				} else {
+					waitFor(t, "the first prompt", func() bool { return len(e.prompts(t)) == 1 })
+					noPack(t, e.prompts(t)[0], e.seed)
+				}
+				if c.when == "as its container is created" {
+					return
+				}
+				reason := map[string]string{"purge": "withdrawn: a purge deleted its text", "switch off": "withdrawn: the knowledge switch is off"}[name]
+				if d := deliveries(t, e.testEnv, run.ID)[0]; d.FileError != reason {
+					t.Fatalf("the launch's pack %+v; want it not written, %q", d, reason)
+				}
+			})
+		}
 		t.Run("standard "+name, func(t *testing.T) {
 			h := &hookedMemory{}
 			e := newTestEnv(t, func(cfg *Config) {
