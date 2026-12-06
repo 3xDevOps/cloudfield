@@ -65,6 +65,11 @@ const maxReaderPacks = 64
 // at once (filePins).
 const maxHeldFiles = 8192
 
+// maxSessionFiles bounds the files one session's pins hold open at once:
+// room for its reader and one ownership check's scratch (linkOwnObjects),
+// each up to maxReaderPacks packs of four files (packExtensions).
+const maxSessionFiles = 2 * maxReaderPacks * 4
+
 // objectCopies is what one operation has copied of a checkout's objects
 // that it could not link, across all of its passes, within
 // maxObjectCopyBytes. With reserve set, each copy takes its size from
@@ -86,15 +91,18 @@ type objectCopies struct {
 	pins      *filePins
 }
 
-// filePins are files kept open by path, counted in total, which all of the
-// server's pins share and maxHeldFiles bounds.
+// filePins are files of session run kept open by path, counted in session,
+// which all of run's pins share and maxSessionFiles bounds, and in total,
+// which all of the server's pins share and maxHeldFiles bounds.
 type filePins struct {
-	files map[string]*os.File
-	total *atomic.Int64
+	files   map[string]*os.File
+	run     domain.RunID
+	session *atomic.Int64
+	total   *atomic.Int64
 }
 
-func (e *Engine) newFilePins() *filePins {
-	return &filePins{files: make(map[string]*os.File), total: &e.heldFiles}
+func (e *Engine) newFilePins(run domain.RunID) *filePins {
+	return &filePins{files: make(map[string]*os.File), run: run, session: &e.storeLocksOf(run).heldFiles, total: &e.heldFiles}
 }
 
 // release closes every file p holds.
@@ -108,6 +116,7 @@ func (p *filePins) close(path string) {
 	if f := p.files[path]; f != nil {
 		_ = f.Close()
 		delete(p.files, path)
+		p.session.Add(-1)
 		p.total.Add(-1)
 	}
 }
@@ -117,12 +126,18 @@ func (c *objectCopies) hold(dst string) error {
 	if c.pins == nil || c.pins.files[dst] != nil || !strings.HasPrefix(filepath.Base(dst), "pack-") {
 		return nil
 	}
+	if c.pins.session.Add(1) > maxSessionFiles {
+		c.pins.session.Add(-1)
+		return fmt.Errorf("gitengine: session %s already holds %d files of its checkout's objects open, its limit; git repack -ad in the checkout joins packs", c.pins.run, maxSessionFiles)
+	}
 	if c.pins.total.Add(1) > maxHeldFiles {
+		c.pins.session.Add(-1)
 		c.pins.total.Add(-1)
 		return fmt.Errorf("gitengine: the server already holds %d files of checkout readers open, its limit", maxHeldFiles)
 	}
 	f, err := os.OpenFile(dst, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		c.pins.session.Add(-1)
 		c.pins.total.Add(-1)
 		if errors.Is(err, syscall.EAGAIN) {
 			return errLeasedFile
@@ -192,7 +207,7 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	dst := filepath.Join(reader, "objects")
 	locks := e.storeLocksOf(run)
 	if locks.readerPins == nil {
-		locks.readerPins = e.newFilePins()
+		locks.readerPins = e.newFilePins(run)
 	}
 	copies := objectCopies{reserve: e.reserveCopy(dst), dir: filepath.Join(reader, "copies"), copyLoose: true, pins: locks.readerPins}
 	if err = os.MkdirAll(dst, 0o700); err == nil {

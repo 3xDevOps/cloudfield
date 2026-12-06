@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -208,6 +209,8 @@ type storeLocks struct {
 	// readerPins, under alternates, holds open each pack file of the run's
 	// checkout reader (checkoutReader).
 	readerPins *filePins
+	// heldFiles counts the files all of the run's pins hold open.
+	heldFiles atomic.Int64
 }
 
 // ctxMutex is a mutex whose waiter can give up when its context ends.

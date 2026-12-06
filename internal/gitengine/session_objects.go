@@ -424,7 +424,7 @@ func (e *Engine) ownObjectsScratch(ctx context.Context, run domain.RunID, store,
 func (e *Engine) linkOwnObjects(ctx context.Context, run domain.RunID, store, checkout, scratch string) (release func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
-	copies := objectCopies{dir: filepath.Join(scratch, "copies"), pins: e.newFilePins()}
+	copies := objectCopies{dir: filepath.Join(scratch, "copies"), pins: e.newFilePins(run)}
 	defer func() {
 		if err != nil {
 			copies.pins.release()
