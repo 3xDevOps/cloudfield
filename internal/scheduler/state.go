@@ -314,7 +314,6 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, from, to)
 	}
 	// The warning comes from the entry alone: one in an agent's text is cut.
-	// The warning comes from the entry alone: one in an agent's text is cut.
 	reason, _ = domain.CutUnshownWarning(reason)
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
