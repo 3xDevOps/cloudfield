@@ -12,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -270,7 +269,7 @@ func standardMove(t *testing.T, exited bool) {
 // ownership, though it holds the session's lifecycle: a switch to Standard
 // starts the terminal with the card alone, and a relaunch leaves the
 // instructions file as it was. Each gives the pack, resolved for the owner
-// then, once the hold is let go, under the switch as the open read it.
+// then, once the hold is let go, under the switch as it is then.
 func TestKnowledgeAStandardOpenTriesTheHoldOnce(t *testing.T) {
 	for _, off := range []bool{false, true} {
 		t.Run(map[bool]string{false: "switch to Standard", true: "switch to Standard, knowledge off before the hold is let go"}[off], func(t *testing.T) {
@@ -390,6 +389,13 @@ func switchToStandardAfterTheHold(t *testing.T, off bool) {
 	}
 	if off {
 		switchOff(t, e.testEnv)
+		release()
+		// Long enough for a pack the release gives to be recorded.
+		time.Sleep(200 * time.Millisecond)
+		if d := latestDelivery(t, e.testEnv, run.ID); d.ID != launch.ID {
+			t.Fatalf("delivery %+v after the knowledge switch went off; want none", d)
+		}
+		return
 	}
 	release()
 	if d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt); !d.Unreached {
@@ -441,9 +447,10 @@ func TestKnowledgeARolledBackSwitchKeepsTheNotice(t *testing.T) {
 	}
 }
 
-// A purge while the switch's terminal settles leaves what the switch
-// records: the command already carried the pack.
-func TestKnowledgeAPurgeDuringASwitchKeepsItsOutcome(t *testing.T) {
+// A purge after the switch's command was written, before the agent runs
+// it, takes the pack out of what the command reads, and the switch
+// records the pack as not given.
+func TestKnowledgeAPurgeBeforeTheSwitchsAgentRunsIsNotGiven(t *testing.T) {
 	h := &hookedMemory{}
 	e := newSwitchEnv(t, withHookedMemory(t, h))
 	seed := seedKnowledge(t, e.testEnv, h.Service, true)
@@ -458,9 +465,8 @@ func TestKnowledgeAPurgeDuringASwitchKeepsItsOutcome(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow) }()
 	d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
-	if _, err := h.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
-		t.Fatal(err)
-	}
+	purgePin(t, e.testEnv, h, seed)
+	e.sched.ClearWithdrawnPacks(t.Context(), "")
 	e.sup.mu.Lock()
 	e.sup.hold = nil
 	e.sup.mu.Unlock()
@@ -472,7 +478,10 @@ func TestKnowledgeAPurgeDuringASwitchKeepsItsOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.File != store.KnowledgeFileWritten {
-		t.Fatalf("switch's delivery after the purge %+v; want it given", got)
+	if got.File != store.KnowledgeFileFailed || got.FileError != "withdrawn: a purge deleted its text" {
+		t.Fatalf("switch's delivery after the purge %+v; want it not given, for the purge", got)
+	}
+	if ran := e.sup.ran(); len(ran) != 1 || strings.Contains(ran[0], seed.pinTitle) {
+		t.Fatalf("terminal command %q; want it to run without the purged text", ran)
 	}
 }

@@ -194,7 +194,8 @@ func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile ha
 
 func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount, move *standardOpen) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
 	// A launch gives the pack on its own route, under the knowledge switch
-	// it read as it built its command; an Enhanced agent's first
+	// it read as it built its command, unless the switch is off or a purge
+	// withdrew the pack by its write; an Enhanced agent's first
 	// conversation carries that pack. A Standard move is an open, which
 	// gives move's pack; an Enhanced one gives it as it opens its
 	// conversation. A launch whose agent has no route gives what it gives
@@ -262,9 +263,20 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		if run.ACP {
 			route = acpLaunchRoute(profile)
 		}
-		pack, err = s.resolvePack(ctx, run, route, publish)
+		if pack, err = s.resolvePack(ctx, run, route, s.whileStanding(ctx, run, publish)); errors.Is(err, errPackWithdrawn) {
+			on := !errors.Is(err, errKnowledgeOff)
+			pack, packed, given = nil, on, on
+			err = publish(nil)
+		}
 	} else {
-		err = publish(move.givenPack())
+		unlock := s.lockPackFiles(run.ID)
+		if err = s.standingPack(ctx, move); err == nil && move != nil {
+			given = move.packed
+		}
+		if err == nil {
+			err = publish(move.givenPack())
+		}
+		unlock()
 	}
 	if err != nil {
 		return nil, nil, nil, err
@@ -304,6 +316,13 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	entry.reporter = reporter
 	sc := entry.sidecar()
 	s.mu.Unlock()
+	// A switch-off or purge sweep that ran before coordDir was published
+	// skipped the session, so it is cleared here once.
+	if pack != nil || move.givenPack() != nil {
+		if err = s.clearWithdrawnPack(ctx, entry); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	// A handoff that committed before coordDir was published skipped its
 	// refresh, so the first list is written only after publishing it.
 	if err = s.refreshCoAuthorsErr(ctx, run.ID); err != nil {

@@ -323,10 +323,16 @@ func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, h
 	}
 	nonce := rand.Text()
 	unlock := m.s.lockPackFiles(m.entry.runID)
-	script, files, reporter, idleWake, err := m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	var script []byte
+	var files map[string][]byte
+	var reporter harness.Reporter
+	var idleWake bool
+	if err = m.s.standingPack(ctx, open); err == nil {
+		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	}
 	if err == nil {
 		files[coordtransport.NextCommandName] = script
-		if err = m.s.writeCommandFiles(ctx, m.entry.runID, open, files); err != nil {
+		if err = m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
 			err = fmt.Errorf("write the agent's command: %w", err)
 		}
 	}

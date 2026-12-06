@@ -946,7 +946,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	if packed && fresh && pack == nil {
-		if pack, err = d.s.resolvePack(ctx, owned, acpLaunchRoute(profile), nil); err != nil {
+		if pack, err = d.s.resolvePack(ctx, owned, acpLaunchRoute(profile), d.s.whileStanding(ctx, owned, nil)); errors.Is(err, errPackWithdrawn) {
+			pack, packed, err = nil, !errors.Is(err, errKnowledgeOff), nil
+		}
+		if err != nil {
 			return err
 		}
 	}

@@ -119,9 +119,11 @@ func TestKnowledgePackRidesItsOwnBlock(t *testing.T) {
 	}
 }
 
-// A launch reads the knowledge switch once: turned off or on while the
-// launch provisions, the task still carries what the launch began with.
-func TestKnowledgeSwitchReadOncePerLaunch(t *testing.T) {
+// A launch writes a pack only under the knowledge switch as it is at the
+// write: turned off while the launch provisions, the task carries the
+// team memory brief and no context file is left; turned on, the task
+// carries what the launch began with.
+func TestKnowledgeALaunchWritesThePackUnderTheSwitchAsItIs(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		t.Run(map[bool]string{true: "on then off", false: "off then on"}[on], func(t *testing.T) {
 			h := &hookedMemory{}
@@ -141,8 +143,11 @@ func TestKnowledgeSwitchReadOncePerLaunch(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := launchText(t, e, rc, run, "gemini", "fix the login")
-			if on != strings.Contains(got, "<cloudfield-context session=") || on == strings.Contains(got, "<team-memory") {
-				t.Fatalf("task %q, want the %s", got, map[bool]string{true: "context pack", false: "team memory brief"}[on])
+			if strings.Contains(got, "<cloudfield-context session=") || !strings.Contains(got, "<team-memory") {
+				t.Fatalf("task %q, want the team memory brief", got)
+			}
+			if body, ok := contextFile(rc.root, run.ID); ok {
+				t.Fatalf("context file %q; want none", body)
 			}
 		})
 	}

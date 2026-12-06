@@ -663,7 +663,7 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 		return fmt.Errorf("the session stays paused: %w", err)
 	}
 	if !acp {
-		if err := s.packStandardSurviving(ctx, entry, false); err != nil {
+		if err := s.packStandardSurviving(ctx, entry); err != nil {
 			return fmt.Errorf("the session stays paused: %w", err)
 		}
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -103,14 +102,24 @@ func (s *Scheduler) openStandard(ctx context.Context, run *domain.Run, profile h
 }
 
 // finishStandard records the write of o's pack once the command carrying
-// it started, or failed with startErr, and lets go of the hold. An open
-// that found the hold taken gives entry the pack once it is let go.
+// it started, or failed with startErr, and lets go of the hold. A pack the
+// switch-off or a purge withdrew since its command was written is recorded
+// as not given. An open that found the hold taken gives entry the pack
+// once it is let go.
 func (s *Scheduler) finishStandard(ctx context.Context, entry *supervised, o *standardOpen, startErr error) {
 	if o == nil {
 		return
 	}
 	if o.carried() {
-		s.startedPack(ctx, o.run, o.pack, startErr)
+		recorded := startErr
+		if recorded == nil {
+			unlock := s.lockPackFiles(o.run.ID)
+			if _, why, err := s.packWithdrawn(ctx, o.run, o.pack); err == nil && why != nil && !errors.Is(why, errPackReplaced) {
+				recorded = fmt.Errorf("%w: %w", errPackWithdrawn, why)
+			}
+			unlock()
+		}
+		s.startedPack(ctx, o.run, o.pack, recorded)
 	}
 	o.release()
 	if o.later && startErr == nil {
@@ -126,10 +135,8 @@ func (s *Scheduler) finishStandard(ctx context.Context, entry *supervised, o *st
 // reaching the agent. With the switch off the file gets what the switch
 // off writes (restoreInstructionsFile). It tries the session's ownership
 // once and, finding it held, gives the pack once it is let go, under the
-// switch as it read it. switchedOn is that switch, on, for an open
-// deferred to the hold's release; false reads it now. Only a failed write
-// of the file is returned.
-func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised, switchedOn bool) error {
+// switch as it is then. Only a failed write of the file is returned.
+func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised) error {
 	c := s.coordinationSeam()
 	if c == nil || c.svc == nil || s.entryDriver(entry) == AgentDriver(s.acp) {
 		return nil
@@ -138,17 +145,15 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 	if err != nil {
 		return fmt.Errorf("read the session: %w", err)
 	}
-	if !switchedOn {
-		var packed bool
-		if packed, err = s.carriesPack(ctx, run.WorkspaceID); err != nil {
+	packed, err := s.carriesPack(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if !packed {
+		if err = s.removeContext(run.ID); err != nil {
 			return err
 		}
-		if !packed {
-			if err = s.removeContext(run.ID); err != nil {
-				return err
-			}
-			return s.restoreInstructionsFile(ctx, entry)
-		}
+		return s.restoreInstructionsFile(ctx, entry)
 	}
 	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
 	if err != nil {
@@ -175,14 +180,15 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 		_, err = s.openPack(ctx, owned, openRoute(channel, true))
 		return err
 	}
-	write := func(p *contextPack) error { return s.writeInstructionsFile(ctx, entry, owned, profile, true, p) }
-	pack, err := s.resolvePack(ctx, owned, openRoute(channelFile, false), write)
+	write := func(p *contextPack) error { return s.writeInstructionsFile(ctx, entry, owned, profile, packed, p) }
+	pack, err := s.resolvePack(ctx, owned, openRoute(channelFile, false), s.whileStanding(ctx, owned, write))
 	if err == nil {
 		s.notePack(ctx, owned, pack)
 		return nil
 	}
 	s.publishTimeline(ctx, owned.WorkspaceID, owned.ID, "", events.TimelineNote, "context pack not given: "+err.Error())
-	if pack != nil {
+	packed = !errors.Is(err, errKnowledgeOff)
+	if pack != nil && !errors.Is(err, errPackWithdrawn) {
 		// The file the agent reads must not keep the pack it had.
 		return s.dropInstructionsFile(owned.ID, profile, err)
 	}
@@ -386,36 +392,30 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed))
 }
 
-// writeCommandFiles writes files, an agent's command and the files it
-// reads, built for open. When the pack open gave is no longer the
-// session's newest, lost its text or the switch is off, the instruction
-// argument's value that holds it is taken out instead. The caller holds
-// the session's pack files from building files until here, so no purge
-// sweep or newer pack falls between.
-func (s *Scheduler) writeCommandFiles(ctx context.Context, run domain.RunID, open *standardOpen, files map[string][]byte) error {
-	c := s.coordinationSeam()
-	if pack := open.givenPack(); pack != nil {
-		latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
-		if err != nil {
-			return fmt.Errorf("read the session's context pack: %w", err)
-		}
-		stands := latest != nil && latest.ID == pack.delivery.ID
-		if stands {
-			purged, purgeErr := s.packPurged(ctx, latest)
-			packed, packedErr := s.carriesPack(ctx, open.run.WorkspaceID)
-			if err = errors.Join(purgeErr, packedErr); err != nil {
-				return err
-			}
-			stands = packed && !purged
-		}
-		if !stands {
-			delete(files, coordtransport.InstructionArgName)
-			if err = c.svc.RemoveFile(run, coordtransport.InstructionArgName); err != nil {
-				return fmt.Errorf("%w: %w", errContextStayed, err)
-			}
-		}
+// standingPack takes open's pack out of open when packWithdrawn finds the
+// command being built may no longer carry it, so the command and the files
+// it reads, its instructions file included, are built without it and with
+// what the switch, as it is now, gives. The pack is recorded as not given,
+// and the context file is taken out unless a newer pack replaced it. The
+// caller holds the session's pack files from here until those files are
+// written, so no switch-off or purge sweep falls between.
+func (s *Scheduler) standingPack(ctx context.Context, open *standardOpen) error {
+	if open == nil || !open.packed {
+		return nil
 	}
-	return c.svc.WriteFiles(run, files)
+	pack := open.pack
+	packed, why, err := s.packWithdrawn(ctx, open.run, pack)
+	if err != nil || why == nil {
+		return err
+	}
+	open.packed, open.pack = packed, nil
+	if pack != nil && pack.atStart {
+		s.startedPack(ctx, open.run, pack, fmt.Errorf("%w: %w", errPackWithdrawn, why))
+	}
+	if errors.Is(why, errPackReplaced) {
+		return nil
+	}
+	return s.removeContextLocked(open.run.ID)
 }
 
 // packPurged reports whether a purge deleted the text of delivery d.
@@ -442,7 +442,7 @@ func (s *Scheduler) packStandardAfterOwnership(entry *supervised) {
 	defer s.wg.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), recoveryStepTimeout)
 	defer cancel()
-	if err := s.packStandardSurviving(ctx, entry, true); err != nil {
+	if err := s.packStandardSurviving(ctx, entry); err != nil {
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "context pack not given: "+err.Error())
 	}
 }

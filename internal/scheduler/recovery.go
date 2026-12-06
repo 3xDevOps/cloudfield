@@ -447,7 +447,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		return nil, rollback(err)
 	}
 	if !paused || !asleep {
-		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+		if err = s.packStandardSurviving(ctx, entry); err != nil {
 			return nil, rollback(err)
 		}
 	}
@@ -477,7 +477,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		defer s.endStartPriority(cid)
 		resumed = true
 		if how.restored {
-			if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+			if err = s.packStandardSurviving(ctx, entry); err != nil {
 				return nil, rollback(err)
 			}
 		}
@@ -2002,7 +2002,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		// is taken out, and the agent goes on without it. One that cannot
 		// be taken out either leaves the session to the next start, its
 		// container kept.
-		if rerr := s.packStandardSurviving(ctx, entry, false); rerr != nil {
+		if rerr := s.packStandardSurviving(ctx, entry); rerr != nil {
 			if errors.Is(rerr, errContextStayed) {
 				_ = att.Close()
 				s.cfg.Git.StopDiffWatch(r.ID)

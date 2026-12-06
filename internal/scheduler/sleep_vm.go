@@ -337,7 +337,7 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	}
 	// An agent started from the disks got the pack in its command.
 	if restored {
-		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+		if err = s.packStandardSurviving(ctx, entry); err != nil {
 			_ = att.Close()
 			return err
 		}
@@ -563,6 +563,9 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		}()
 		unlock := s.lockPackFiles(entry.runID)
 		defer unlock()
+		if err = s.standingPack(ctx, opened); err != nil {
+			return nil, err
+		}
 	}
 	files := map[string][]byte{}
 	var idleWake bool
@@ -596,7 +599,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		return nil, err
 	}
 	if c != nil {
-		if err = s.writeCommandFiles(ctx, entry.runID, opened, files); err != nil {
+		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}

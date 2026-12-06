@@ -467,7 +467,7 @@ func (s *Scheduler) removeContextLocked(run domain.RunID) error {
 // why. It fails only when the session's context file could not be taken
 // out.
 func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRoute) (*contextPack, error) {
-	pack, err := s.resolvePack(ctx, run, route, nil)
+	pack, err := s.resolvePack(ctx, run, route, s.whileStanding(ctx, run, nil))
 	if errors.Is(err, errContextStayed) {
 		return nil, err
 	}
@@ -479,6 +479,61 @@ func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRou
 		s.notePack(ctx, run, pack)
 	}
 	return pack, nil
+}
+
+var (
+	errPackWithdrawn = errors.New("withdrawn")
+	errKnowledgeOff  = errors.New("the knowledge switch is off")
+	errPackPurged    = errors.New("a purge deleted its text")
+	errPackReplaced  = errors.New("a newer pack replaced it")
+)
+
+// packWithdrawn is why pack, nil for none, may no longer be written to
+// run's files: errKnowledgeOff, errPackPurged or errPackReplaced; nil
+// while it stands. packed is the knowledge switch. The caller holds the
+// session's pack files, so no switch-off or purge sweep falls between this
+// read and the write.
+func (s *Scheduler) packWithdrawn(ctx context.Context, run *domain.Run, pack *contextPack) (packed bool, why, err error) {
+	if packed, err = s.carriesPack(ctx, run.WorkspaceID); err != nil {
+		return false, nil, err
+	}
+	if !packed {
+		return false, errKnowledgeOff, nil
+	}
+	if pack == nil {
+		return true, nil, nil
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run.ID)
+	if err != nil {
+		return true, nil, fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.ID != pack.delivery.ID {
+		return true, errPackReplaced, nil
+	}
+	purged, err := s.packPurged(ctx, latest)
+	if err != nil || !purged {
+		return true, nil, err
+	}
+	return true, errPackPurged, nil
+}
+
+// whileStanding is publish, the context file's write when nil, once
+// packWithdrawn finds the pack still standing; otherwise nothing is
+// written and the write fails with errPackWithdrawn and why.
+func (s *Scheduler) whileStanding(ctx context.Context, run *domain.Run, publish func(*contextPack) error) func(*contextPack) error {
+	if publish == nil {
+		publish = func(p *contextPack) error { return s.writeContext(run.ID, p) }
+	}
+	return func(p *contextPack) error {
+		_, why, err := s.packWithdrawn(ctx, run, p)
+		if err != nil {
+			return err
+		}
+		if why != nil {
+			return fmt.Errorf("%w: %w", errPackWithdrawn, why)
+		}
+		return publish(p)
+	}
 }
 
 // startedPack records the write of a pack its agent's start gives:

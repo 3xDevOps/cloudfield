@@ -745,7 +745,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(ctx, entry, owned, argv)
+	argv, taskErr := s.taskPack(ctx, entry, owned, argv, packed)
 	if taskErr != nil {
 		return nil, taskErr
 	}
@@ -1021,11 +1021,17 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 
 // taskPack is argv with the run instructions and the context pack its
 // provision resolved in run's task, for a launch whose agent takes
-// them only there; otherwise argv as command built it.
-func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string) ([]string, error) {
+// them only there; otherwise argv as command built it, under packed,
+// the knowledge switch the launch read. One whose provision found the
+// switch off is built again as the switch off builds it.
+func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed bool) ([]string, error) {
 	s.mu.Lock()
-	pack := entry.launchPack
+	pack, still := entry.launchPack, entry.packed
 	s.mu.Unlock()
+	if !run.ACP && run.Task != "" && packed && !still {
+		off, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...)
+		return off, err
+	}
 	if run.ACP || pack == nil || pack.channel != channelFirstMessage {
 		return argv, nil
 	}

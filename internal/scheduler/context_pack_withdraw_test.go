@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -473,4 +474,114 @@ func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
 			}
 		})
 	}
+}
+
+// offAtRender turns the knowledge switch off as the next pack is rendered:
+// after the open read the switch, before its write.
+func offAtRender(t *testing.T, e *testEnv, h *hookedMemory) {
+	h.rendered = func() {
+		if err := e.db.SetWorkspaceKnowledge(context.Background(), e.ws.ID, false); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// A switch-off that lands between an open's read of the switch and its
+// write leaves no pack in any of the session's files: the write reads the
+// switch again under the session's pack files.
+func TestKnowledgeASwitchOffBeforeTheWriteLeavesNoPack(t *testing.T) {
+	t.Run("Copilot launch", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newTestEnv(t, func(cfg *Config) {
+			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+			withHookedMemory(t, h)(cfg)
+		})
+		rc := recordingCoordination(t, e)
+		seedKnowledge(t, e, h.Service, true)
+		e.git.createHook = func(domain.RunID) {
+			if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, false); err != nil {
+				t.Error(err)
+			}
+		}
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, _ := harness.Lookup("copilot")
+		file := rc.fileBody(run.ID, profile.InstructionsFile)
+		if got, ok := contextFile(rc.root, run.ID); ok || strings.Contains(file, "<cloudfield-context") || !strings.Contains(file, "You are Cloudfield session") {
+			t.Fatalf("context file %q (exists %v), instructions file %q; want the card and no pack", got, ok, file)
+		}
+	})
+	t.Run("Copilot relaunch given the pack once a handoff lets go", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newTestEnv(t, func(cfg *Config) {
+			withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
+			withHookedMemory(t, h)(cfg)
+			cfg.RunContainerTTL = time.Hour
+		})
+		rc := recordingCoordination(t, e)
+		seedKnowledge(t, e, h.Service, true)
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix the login", "copilot", domain.LaunchTUI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, _ := harness.Lookup("copilot")
+		launch := latestDelivery(t, e, run.ID).ID
+		if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+			t.Fatal(err)
+		}
+		release, err := e.sched.tryHoldOwnership(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+			t.Fatalf("Relaunch: %v", err)
+		}
+		offAtRender(t, e, h)
+		release()
+		var d *store.KnowledgeDelivery
+		waitFor(t, "the open's write recorded", func() bool {
+			d = latestDelivery(t, e, run.ID)
+			return d.ID != launch && (d.File == store.KnowledgeFileWritten || d.File == store.KnowledgeFileFailed)
+		})
+		file := rc.fileBody(run.ID, profile.InstructionsFile)
+		got, ok := contextFile(rc.root, run.ID)
+		if ok || strings.Contains(file, "<cloudfield-context") || d.FileError != "withdrawn: the knowledge switch is off" {
+			t.Fatalf("context file %q (exists %v), instructions file %q, delivery %+v; want no pack, the pack withdrawn", got, ok, file, d)
+		}
+	})
+	t.Run("switch to Standard", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seed := seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "say pong", domain.LaunchACP)
+		waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
+		offAtRender(t, e.testEnv, h)
+		if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+			t.Fatalf("switch to Standard: %v", err)
+		}
+		if ran := e.sup.ran(); len(ran) != 1 || strings.Contains(ran[0], "<cloudfield-context") {
+			t.Fatalf("terminal command %q; want it without the pack", ran)
+		}
+		assertNoText(t, e.coord, run.ID, "after a switch-off during the switch", "<cloudfield-context", firstLine(seed.ruleText))
+	})
+	t.Run("Enhanced reopen after a restart", func(t *testing.T) {
+		h := &hookedMemory{}
+		e := newSwitchEnv(t, withHookedMemory(t, h))
+		seedKnowledge(t, e.testEnv, h.Service, true)
+		run := e.launch(t, "say pong", domain.LaunchACP)
+		waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
+		launch := latestDelivery(t, e.testEnv, run.ID).ID
+		offAtRender(t, e.testEnv, h)
+		e.restart(t, func(s *Scheduler) { s.UseCoordination(e.coord, e.bin) })
+		var d *store.KnowledgeDelivery
+		waitFor(t, "the reopen's pack not given", func() bool {
+			d = latestDelivery(t, e.testEnv, run.ID)
+			return d.ID != launch && d.File == store.KnowledgeFileFailed
+		})
+		if got, ok := contextFile(e.coord.root, run.ID); ok || d.FileError != "withdrawn: the knowledge switch is off" {
+			t.Fatalf("context file %q (exists %v) with the reopen's delivery %+v; want no file, the pack withdrawn", got, ok, d)
+		}
+	})
 }

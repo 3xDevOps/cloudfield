@@ -245,9 +245,13 @@ breaks and tabs in a rule's text.
 ### How a session gets it
 
 A session in a workspace whose switch is on gets the pack when it
-launches and at every later open. A launch or open
-reads the switch once, so a change while it starts applies to the next
-one. The server resolves the pack
+launches and at every later open. A launch or open reads the switch as it
+starts and again as it writes the pack: one the switch went off for in
+between writes what the switch off gives, records the pack as not given with
+`withdrawn: the knowledge switch is off`, and leaves no context file;
+a switch turned on in between applies from the next open.
+A pack a purge or the switch-off took out of the files before the agent
+ran is recorded as not given too. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
 would be, on the agent's route in
 [Agents](harnesses.md#agent-instructions-and-the-team-memory-brief): the
@@ -443,8 +447,7 @@ holds it from reading the owner until the agent's command started, and
 one that finds it held starts the command with the role card alone, or
 leaves the instructions file as it is after a restart, and records the
 pack, or rewrites the file, for the owner the session has once the hold
-is let go, under the switch as the open read it: a switch turned off in
-between applies from the next open. A resume, a wake or a relaunch that
+is let go, under the switch as it is then. A resume, a wake or a relaunch that
 finds it held first removes the context file and gives the instructions
 file the role card alone. A handoff takes the previous owner's pack out
 under the hold, before ownership moves. An Enhanced agent
