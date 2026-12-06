@@ -242,7 +242,6 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	if err != nil {
 		return
 	}
-	current := make(map[domain.MemberID]bool, len(members))
 	ids, err := s.cfg.Homes.CacheMembers()
 	if err != nil {
 		return
@@ -252,7 +251,6 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 		known[id] = true
 	}
 	for _, member := range members {
-		current[member.ID] = true
 		if !known[member.ID] {
 			ids = append(ids, member.ID)
 			known[member.ID] = true
@@ -276,6 +274,16 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	infos, err := s.cfg.Homes.ListCaches()
 	if err != nil {
 		return
+	}
+	// Read after the homes and caches were listed: a member is created
+	// before their home or cache, so a member who has one listed is current.
+	members, err = s.cfg.Store.ListMembers(ctx)
+	if err != nil {
+		return
+	}
+	current := make(map[domain.MemberID]bool, len(members))
+	for _, member := range members {
+		current[member.ID] = true
 	}
 	for _, info := range infos {
 		if info.MetadataError != "" {
