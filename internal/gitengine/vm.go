@@ -382,12 +382,22 @@ func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) (release f
 			slog.Warn("gitengine: a session's history could not be shared and stays as it was", "run", string(run), "error", err)
 		}
 	}()
-	release = e.lockHistory(run)
-	store, repo, keep, err := e.prepareVMDetach(ctx, run)
+	if release, err = e.lockHistory(ctx, run); err != nil {
+		return release, err
+	}
+	store, repo, err := e.prepareVMDetach(ctx, run)
 	if err != nil || store == "" {
 		return release, err
 	}
 	release()
+	// Evidence that read the final tree before this removal may still read it.
+	keep := func() ([]string, error) {
+		meta, metaErr := e.readRunMeta(run)
+		if metaErr != nil || meta.FinalTree == "" || !e.hasObject(ctx, store, meta.FinalTree) {
+			return nil, metaErr
+		}
+		return []string{meta.FinalTree}, nil
+	}
 	release, err = e.shareHistory(ctx, run, store, repo, "", keep, e.lockHistory)
 	if err != nil {
 		return release, fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
@@ -395,30 +405,26 @@ func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) (release f
 	return release, nil
 }
 
-func (e *Engine) prepareVMDetach(ctx context.Context, run domain.RunID) (store, repo string, keep []string, err error) {
+func (e *Engine) prepareVMDetach(ctx context.Context, run domain.RunID) (store, repo string, err error) {
 	store, err = e.snapshotStorePath(run)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	if _, statErr := os.Stat(filepath.Join(store, "HEAD")); errors.Is(statErr, fs.ErrNotExist) {
-		return "", "", nil, nil
+		return "", "", nil
 	} else if statErr != nil {
-		return "", "", nil, statErr
+		return "", "", statErr
 	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	if err = e.retainRecordedSnapshotTrees(ctx, meta.Workspace, run, store); err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	repo, err = e.repoPath(meta.Workspace)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
-	// Evidence that read the final tree before this removal may still read it.
-	if meta.FinalTree != "" && e.hasObject(ctx, store, meta.FinalTree) {
-		keep = append(keep, meta.FinalTree)
-	}
-	return store, repo, keep, nil
+	return store, repo, nil
 }

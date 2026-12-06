@@ -148,12 +148,15 @@ func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh 
 // checkout reader, brought up to date without the locks first and before
 // each build.
 func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, checkout string) (release func(), err error) {
+	shared := false
 	defer func() {
-		if err != nil {
+		if err != nil && !shared {
 			slog.Warn("gitengine: a session's history could not be shared and stays as it was", "run", string(run), "error", err)
 		}
 	}()
-	release = e.lockHistory(run)
+	if release, err = e.lockHistory(ctx, run); err != nil {
+		return release, err
+	}
 	store, err := e.detachableStore(ctx, run, checkout)
 	if err != nil || store == "" {
 		return release, err
@@ -164,7 +167,10 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
 		return func() {}, err
 	}
-	unlock := e.lockHistory(run)
+	unlock, err := e.lockHistory(ctx, run)
+	if err != nil {
+		return func() {}, err
+	}
 	repo, err := e.prepareDetach(ctx, run, checkout, store)
 	unlock()
 	if err != nil {
@@ -174,6 +180,7 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return release, err
 	}
+	shared = true
 	return release, e.removeIndexCopies(ctx, run, store)
 }
 
@@ -476,7 +483,7 @@ func (e *Engine) unshareStore(ctx context.Context, key domain.RunID, repo string
 	}
 	defer release()
 	// The caller holds repoMaintenanceMu, and this the snapshot lock.
-	_, err = e.shareHistory(ctx, key, store, "", "", nil, func(domain.RunID) func() { return func() {} })
+	_, err = e.shareHistory(ctx, key, store, "", "", nil, func(context.Context, domain.RunID) (func(), error) { return func() {}, nil })
 	return err
 }
 
@@ -528,7 +535,10 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 	if err != nil {
 		return err
 	}
-	unlock := e.lockHistory(key)
+	unlock, err := e.lockHistory(ctx, key)
+	if err != nil {
+		return err
+	}
 	base, err := e.shareableStore(ctx, store, checkout, repo)
 	unlock()
 	if err != nil || base == "" {

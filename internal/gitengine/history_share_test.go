@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -350,7 +351,9 @@ func TestARemovalThatCannotWriteThePackKeepsTheCheckout(t *testing.T) {
 }
 
 // TestARemovalCancelledAtEachStep cancels a removal as it enters each step of
-// the share: it fails, the history reads in full, and the next one finishes.
+// the share. Before the alternates switch it fails and the history is as it
+// was; after it, the history is shared, what is left to drop is logged, and
+// the removal goes on. The next removal finishes.
 func TestARemovalCancelledAtEachStep(t *testing.T) {
 	for _, step := range []string{"build", "verify", "move", "switch", "drop"} {
 		t.Run(step, func(t *testing.T) {
@@ -364,15 +367,25 @@ func TestARemovalCancelledAtEachStep(t *testing.T) {
 					cancel()
 				}
 			})
-			if err := c.e.RemoveRunCheckout(ctx, c.run); !errors.Is(err, context.Canceled) {
-				t.Fatalf("remove: %v", err)
-			}
+			logged := captureLog(t)
+			err := c.e.RemoveRunCheckout(ctx, c.run)
 			if step == "drop" {
+				// What follows the share sees the cancel too, and may fail.
+				if err != nil && !errors.Is(err, context.Canceled) {
+					t.Fatalf("remove: %v", err)
+				}
 				if c.borrows(t) != c.repo || !c.pinned(t) {
 					t.Fatalf("the history borrows %q, pinned %v", c.borrows(t), c.pinned(t))
 				}
+				if line := logged(); !strings.Contains(line, "a session's history is shared but keeps files it no longer needs") ||
+					strings.Contains(line, "could not be shared") {
+					t.Fatalf("the removal logged %q", line)
+				}
 				c.reads(t)
 			} else {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("remove: %v", err)
+				}
 				c.kept(t, alternates)
 			}
 			c.removed(t)
@@ -655,11 +668,7 @@ func TestARemovalThatCannotReadACheckoutFileLogsIt(t *testing.T) {
 	if err := os.Chmod(loose, 0); err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
-	var logged bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, w: &logged}, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logged := captureLog(t)
 	if err := c.e.RemoveRunCheckout(t.Context(), c.run); err == nil {
 		t.Fatal("the removal read a file it cannot open")
 	}
@@ -667,10 +676,24 @@ func TestARemovalThatCannotReadACheckoutFileLogsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.kept(t, alternates)
-	mu.Lock()
-	defer mu.Unlock()
-	if line := logged.String(); !strings.Contains(line, "a session's history could not be shared and stays as it was") || !strings.Contains(line, string(c.run)) {
+	if line := logged(); !strings.Contains(line, "a session's history could not be shared and stays as it was") || !strings.Contains(line, string(c.run)) {
 		t.Fatalf("the removal logged %q", line)
+	}
+}
+
+// captureLog sends the default logger to a buffer until the test ends and
+// returns what it holds so far.
+func captureLog(t *testing.T) func() string {
+	t.Helper()
+	var mu sync.Mutex
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, w: &logged}, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return logged.String()
 	}
 }
 
@@ -683,4 +706,150 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+// TestARemovalWaitsForTheHistoryLocksUntilItsContextEnds holds a lock the
+// removal takes, before it starts or once it has built the new pack: the
+// removal fails when its context ends, the history as it was, and the next
+// one finishes.
+func TestARemovalWaitsForTheHistoryLocksUntilItsContextEnds(t *testing.T) {
+	for _, when := range []string{"start", "verify"} {
+		t.Run(when, func(t *testing.T) {
+			c := newHistoryCase(t)
+			c.snapshot(t)
+			alternates := c.alternates(t)
+			var unlock sync.Once
+			release := func() { unlock.Do(c.e.repoMaintenanceMu.Unlock) }
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hold := func() {
+				c.e.repoMaintenanceMu.Lock()
+				time.AfterFunc(time.Second, cancel)
+			}
+			if when == "start" {
+				hold()
+			} else {
+				onStep(t, func(step string) {
+					if step == when {
+						hold()
+					}
+				})
+			}
+			defer release()
+			done := make(chan error, 1)
+			go func() { done <- c.e.RemoveRunCheckout(ctx, c.run) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "wait for the history of session") {
+					t.Fatalf("remove: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				release()
+				<-done
+				t.Fatal("the removal waited for the history's locks past its context")
+			}
+			release()
+			historyShareStep = nil
+			c.kept(t, alternates)
+			c.removed(t)
+		})
+	}
+}
+
+// TestARemovalInADataFolderWithGlobCharacters removes a checkout whose data
+// folder's name holds glob characters: a start removes its own share
+// scratch and nothing of a folder the name matches as a pattern, and the
+// removal shares the history.
+func TestARemovalInADataFolderWithGlobCharacters(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{ReposDir: filepath.Join(dir, "data[1]", "repos"), CheckoutsDir: filepath.Join(dir, "data[1]", "checkouts")}
+	e, err := newConfiguredEngine(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	seedEvidenceWorkspace(t, e, "ws-history")
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-history", "run-history", "main", "write", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := historyCaseOf(t, e, "ws-history", "run-history", checkout)
+	c.snapshot(t)
+	scratch, err := e.scratchBeside(c.run, "share")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "data1", "checkouts", "run-other"+snapshotStoreSuffix+".share-made-up")
+	if err = os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	again, err := New(e.cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if _, err = os.Lstat(scratch); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the share scratch after a start: %v", err)
+	}
+	if _, err = os.Lstat(other); err != nil {
+		t.Fatalf("the folder the data folder's name matches: %v", err)
+	}
+	c.removed(t)
+	if c.borrows(t) != c.repo || !c.pinned(t) {
+		t.Fatalf("the history borrows %q, pinned %v", c.borrows(t), c.pinned(t))
+	}
+}
+
+// TestAVMDetachKeepsAFinalTreeRecordedWhileItBuilds records, while the share
+// builds, a session's final tree that only an older pack of its history
+// holds: the history still reads it once shared.
+func TestAVMDetachKeepsAFinalTreeRecordedWhileItBuilds(t *testing.T) {
+	ctx := t.Context()
+	c := newHistoryCase(t)
+	c.snapshot(t)
+	meta, err := c.e.readRunMeta(c.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.oldOwnCopy(t)
+	runCheckoutGit(t, c.store, "--git-dir", c.store, "prune-packed")
+	meta.VM = true
+	if err = c.e.writeRunMeta(c.run, meta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = borrowObjects(c.store, filepath.Join(c.repo, "objects"), c.run); err != nil {
+		t.Fatal(err)
+	}
+	content := "made-up final " + rand.Text() + "\n"
+	blob, err := c.e.gitInput(ctx, c.store, c.e.gitEnv(), []byte(content), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob = strings.TrimSpace(blob)
+	tree, err := c.e.gitInput(ctx, c.store, c.e.gitEnv(), []byte("100644 blob "+blob+"\tfinal.txt\n"), "mktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree = strings.TrimSpace(tree)
+	if _, err = c.e.gitInput(ctx, c.store, c.e.gitEnv(), []byte(tree+"\n"+blob+"\n"), "pack-objects", "-q", filepath.Join(c.store, "objects", "pack", "pack")); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, c.store, "--git-dir", c.store, "prune-packed")
+	recorded := false
+	onStep(t, func(step string) {
+		if step == "verify" && !recorded {
+			recorded = true
+			if recordErr := c.e.recordFinalTree(c.run, tree); recordErr != nil {
+				t.Error(recordErr)
+			}
+		}
+	})
+	release, err := c.e.detachVMStore(ctx, c.run)
+	release()
+	if err != nil || c.borrows(t) != c.repo {
+		t.Fatalf("detach: %v, borrows %q", err, c.borrows(t))
+	}
+	if got := runCheckoutGit(t, c.store, "--git-dir", c.store, "cat-file", "-p", tree+":final.txt"); got+"\n" != content {
+		t.Fatalf("the final tree's file reads %q", got)
+	}
 }

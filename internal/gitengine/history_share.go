@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -35,22 +36,52 @@ func shareStep(key domain.RunID, step string) {
 }
 
 // lockHistory takes repoMaintenanceMu, then the snapshot lock of key, as
-// evidence capture does, and returns their release.
-func (e *Engine) lockHistory(key domain.RunID) func() {
-	e.repoMaintenanceMu.Lock()
+// evidence capture does, and returns their release. It waits holding
+// neither, until ctx ends.
+func (e *Engine) lockHistory(ctx context.Context, key domain.RunID) (func(), error) {
 	lock := e.snapshotLock(key)
-	lock.Lock()
-	return func() {
-		lock.Unlock()
-		e.repoMaintenanceMu.Unlock()
+	for {
+		if e.repoMaintenanceMu.TryLock() {
+			if lock.TryLock() {
+				return func() {
+					lock.Unlock()
+					e.repoMaintenanceMu.Unlock()
+				}, nil
+			}
+			e.repoMaintenanceMu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return func() {}, fmt.Errorf("gitengine: wait for the history of session %s: %w", key, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
+}
+
+// filesIn lists the paths of the entries of dir whose names match, reading
+// dir by its literal path, which may hold glob characters.
+func filesIn(dir string, match func(name string) bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		if match(entry.Name()) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths, nil
 }
 
 // removeShareScratches removes the share scratches (scratchBeside) a server
 // stopped during a share left beside their stores. It runs at start, before
 // any share.
 func (e *Engine) removeShareScratches() {
-	scratches, _ := filepath.Glob(filepath.Join(e.cfg.CheckoutsDir, "*"+snapshotStoreSuffix+".share-*"))
+	scratches, _ := filesIn(e.cfg.CheckoutsDir, func(name string) bool {
+		_, scratch, ok := strings.Cut(name, snapshotStoreSuffix+".share-")
+		return ok && scratch != ""
+	})
 	for _, scratch := range scratches {
 		if err := os.RemoveAll(scratch); err != nil {
 			slog.Warn("gitengine: cannot remove a history's share scratch", "path", scratch, "error", err)
@@ -63,6 +94,8 @@ type historyShare struct {
 	scratch string
 	// refs are the store's refs/aether/ refs the build read, base among them.
 	refs string
+	// keep is what keep returned for the build.
+	keep []string
 	base string
 	// repo is the repository the store borrows from once shared, "" for none.
 	repo string
@@ -71,23 +104,26 @@ type historyShare struct {
 	pack string
 }
 
-// shareHistory gives the store of key its own pack of what its refs and keep
-// reach, beyond the fork-point tree when it borrows repo's objects from then
-// on, under a pin there. It builds and checks the pack in a scratch with no
-// lock held, bringing the checkout reader of checkout, when it is not "", up
-// to date before each build. Only then, under lock, it moves the pack in,
-// switches the alternates and drops the store's older packs. Any failure,
-// an object git cannot read among them, leaves the store as it was until the
-// alternates switch. It returns with lock held, its release to call whatever
-// the outcome.
-func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo, checkout string, keep []string, lock func(domain.RunID) func()) (func(), error) {
+// shareHistory gives the store of key its own pack of what its refs and
+// what keep, when it is not nil, returns reach, beyond the fork-point tree
+// when it borrows repo's objects from then on, under a pin there. It builds
+// and checks the pack in a scratch with no lock held, bringing the checkout
+// reader of checkout, when it is not "", up to date before each build. Only
+// then, under lock, it moves the pack in, switches the alternates and drops
+// the store's older packs. Any failure, an object git cannot read among
+// them, leaves the store as it was until the alternates switch; after it,
+// the share has succeeded. It returns with lock held, its release to call
+// whatever the outcome.
+func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo, checkout string, keep func() ([]string, error), lock func(context.Context, domain.RunID) (func(), error)) (func(), error) {
 	for range shareAttempts {
 		share, err := e.buildShare(ctx, key, store, repo, checkout, keep)
 		if err != nil {
 			return func() {}, err
 		}
-		release := lock(key)
-		err = e.applyShare(ctx, key, store, share)
+		release, err := lock(ctx, key)
+		if err == nil {
+			err = e.applyShare(ctx, key, store, share, keep)
+		}
 		if removeErr := os.RemoveAll(share.scratch); removeErr != nil {
 			err = errors.Join(err, fmt.Errorf("gitengine: remove the share scratch of session %s: %w", key, removeErr))
 		}
@@ -99,7 +135,7 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	return func() {}, fmt.Errorf("gitengine: the history of session %s: %w %d times", key, errHistoryMoved, shareAttempts)
 }
 
-func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, checkout string, keep []string) (share *historyShare, err error) {
+func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, checkout string, keep func() ([]string, error)) (share *historyShare, err error) {
 	shareStep(key, "build")
 	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/aether/")
 	if err != nil {
@@ -120,7 +156,12 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 			err = errors.Join(err, os.RemoveAll(scratch))
 		}
 	}()
-	roots := slices.Clone(keep)
+	if keep != nil {
+		if share.keep, err = keep(); err != nil {
+			return nil, err
+		}
+	}
+	roots := slices.Clone(share.keep)
 	for line := range strings.SplitSeq(strings.TrimSpace(refs), "\n") {
 		id, ref, _ := strings.Cut(line, " ")
 		if ref == "refs/aether/base" {
@@ -192,7 +233,9 @@ func (e *Engine) packHistory(ctx context.Context, store, check string, ids []str
 	if err := e.packOwn(ctx, store, e.gitEnv(), check, ids); err != nil {
 		return "", err
 	}
-	indexes, err := filepath.Glob(filepath.Join(check, "objects", "pack", "pack-*.idx"))
+	indexes, err := filesIn(filepath.Join(check, "objects", "pack"), func(name string) bool {
+		return strings.HasPrefix(name, "pack-") && strings.HasSuffix(name, ".idx")
+	})
 	if err != nil {
 		return "", err
 	}
@@ -244,15 +287,22 @@ func (e *Engine) verifyShare(ctx context.Context, check string, roots []string, 
 
 // applyShare is a share's steps under the locks: it moves the new pack into
 // store, switches its alternates and pins, then drops what the store no
-// longer needs. Refs or a fork point that moved since the build are
-// errHistoryMoved, with the store unchanged.
-func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string, share *historyShare) (err error) {
+// longer needs. Refs, what keep returns or a fork point that moved since the
+// build are errHistoryMoved, with the store unchanged. A failure after the
+// switch is logged, and the share succeeds: the store reads all it needs.
+func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string, share *historyShare, keep func() ([]string, error)) (err error) {
 	shareStep(key, "move")
 	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/aether/")
 	if err != nil {
 		return err
 	}
-	if refs != share.refs || share.repo != "" && !e.holdsTree(ctx, share.repo, share.base) {
+	var kept []string
+	if keep != nil {
+		if kept, err = keep(); err != nil {
+			return err
+		}
+	}
+	if refs != share.refs || !slices.Equal(kept, share.keep) || share.repo != "" && !e.holdsTree(ctx, share.repo, share.base) {
 		return errHistoryMoved
 	}
 	packs := filepath.Join(store, "objects", "pack")
@@ -279,6 +329,12 @@ func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string,
 	if err = e.switchAlternates(ctx, store, share.repo, key); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			slog.Warn("gitengine: a session's history is shared but keeps files it no longer needs", "run", string(key), "error", err)
+			err = nil
+		}
+	}()
 	if lender != "" {
 		release, fenceErr := e.fenceRepo(ctx, lender)
 		if fenceErr != nil {
@@ -319,7 +375,9 @@ func movePack(pack, dir string) error {
 	if pack == "" {
 		return nil
 	}
-	files, err := filepath.Glob(pack + ".*")
+	files, err := filesIn(filepath.Dir(pack), func(name string) bool {
+		return strings.HasPrefix(name, filepath.Base(pack)+".")
+	})
 	if err != nil {
 		return err
 	}
