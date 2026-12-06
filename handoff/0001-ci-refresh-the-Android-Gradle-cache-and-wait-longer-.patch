@@ -1,0 +1,89 @@
+From 1cc25cc9b728d6cc71cf3b8ed20c22d7e31732a9 Mon Sep 17 00:00:00 2001
+From: ilovecrayons <huangfeiyang2008@gmail.com>
+Date: Sun, 6 Dec 2026 07:07:10 +0000
+Subject: [PATCH] ci: refresh the Android Gradle cache and wait longer between
+ 429 retries
+
+The release-build job's `make android` has failed five times on main
+on 2026-12-06 (runs 47604968894, 47616717969, 47618846086 among them)
+with `Could not GET .../httpmime-4.5.6.pom. Received status code 429
+from server: Too Many Requests`, and the three attempts of #1941 each
+failed the same way 60 s apart.
+
+The Gradle cache is restored in those runs (exact key hit, 545 MB) and
+Gradle still asks repo.maven.apache.org for 52 artifacts of the build
+script's classpath. A cache key is written once, so the cache under
+that key can never be repaired by a later run. The key also left out
+android/gradle/verification-metadata.xml, which Gradle reads while it
+resolves, and the save ran after a failed build too.
+
+Add verification-metadata.xml to the key, which moves both the restore
+and the save to a new key; the old cache still seeds it through the
+restore prefix. Save the cache only when the build step passed. Wait 2
+then 4 minutes between the attempts instead of 60 s each.
+---
+ .github/workflows/ci-suite.yml | 18 +++++++++++-------
+ 1 file changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/.github/workflows/ci-suite.yml b/.github/workflows/ci-suite.yml
+index 7bedef63f..ada0e4512 100644
+--- a/.github/workflows/ci-suite.yml
++++ b/.github/workflows/ci-suite.yml
+@@ -565,7 +565,7 @@ jobs:
+         if: ${{ !cancelled() }}
+         with:
+           path: .gradle-cache
+-          key: gradle-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle.properties', 'android/**/*.gradle.kts') }}
++          key: gradle-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle.properties', 'android/**/*.gradle.kts') }}
+           restore-keys: |
+             gradle-${{ runner.os }}-${{ runner.environment }}-
+       # The wrapper jar is committed, and gradle-wrapper.properties pins the
+@@ -580,7 +580,8 @@ jobs:
+         if: ${{ !cancelled() }}
+         uses: gradle/actions/wrapper-validation@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+       # Never runs a wrapper jar that failed validation.
+-      - name: Build and test unsigned Android artifacts
++      - id: android-build
++        name: Build and test unsigned Android artifacts
+         if: ${{ !cancelled() && steps.gradle-wrapper.outcome == 'success' }}
+         env:
+           ANDROID_GRADLE_HOME: ${{ github.workspace }}/.gradle-cache
+@@ -588,7 +589,8 @@ jobs:
+         # with its cache restored, and Maven Central at times answers a
+         # hosted runner's shared address with 429. A build Gradle could not
+         # download for (429, a 5xx, a reset or timed-out connection) is
+-        # tried twice more; any other failure fails at once.
++        # tried twice more, after 2 and then 4 minutes; any other failure
++        # fails at once.
+         run: |
+           set -o pipefail
+           for attempt in 1 2 3; do
+@@ -598,19 +600,21 @@ jobs:
+             if [ "$attempt" = 3 ] || ! grep -qE 'Received status code (429|5[0-9][0-9])|Connection reset|timed out' "$RUNNER_TEMP/android.log"; then
+               exit 1
+             fi
+-            echo "::warning::make android could not download a dependency on attempt $attempt; retrying in 60 s"
+-            sleep 60
++            echo "::warning::make android could not download a dependency on attempt $attempt; retrying in $((attempt * 120)) s"
++            sleep $((attempt * 120))
+           done
+       # The daemon logs and the compiled-script caches are large and
+       # machine-specific; saving them would cost more than it returns.
+       - name: Trim the Gradle cache before it is saved
+         if: ${{ !cancelled() }}
+         run: rm -rf .gradle-cache/daemon .gradle-cache/native
++      # Only after a build that passed: a key is written once, and a cache
++      # saved from a failed build would stay under it.
+       - uses: actions/cache/save@v4
+-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
++        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core && steps.android-build.outcome == 'success' }}
+         with:
+           path: .gradle-cache
+-          key: gradle-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle.properties', 'android/**/*.gradle.kts') }}
++          key: gradle-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle.properties', 'android/**/*.gradle.kts') }}
+       - uses: actions/upload-artifact@v4
+         if: ${{ !cancelled() }}
+         with:
+-- 
+2.43.0
+
