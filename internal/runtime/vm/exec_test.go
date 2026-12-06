@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestPipeExecutionClosesInputAndKeepsStdoutLossless(t *testing.T) {
@@ -625,5 +628,77 @@ func TestRestoreAfterAServerStoppedMidWake(t *testing.T) {
 	err = next.restore(t.Context(), "run-e")
 	if !errors.Is(err, runtime.ErrNotSaved) || !strings.Contains(err.Error(), "config.json: no such file") {
 		t.Errorf("restore of a saved state whose configuration is gone = %v; want the real error", err)
+	}
+}
+
+// closedClientProc answers as a process whose helper client was closed,
+// as destroying or stopping the VM closes it.
+type closedClientProc struct{ missingProc }
+
+var errClientClosing = fmt.Errorf("guest: status x: %w", status.Error(codes.Canceled, "grpc: the client connection is closing"))
+
+func (closedClientProc) Status(context.Context) (guest.State, error) {
+	return guest.State{}, errClientClosing
+}
+
+// An execution whose VM was destroyed, or stopped by a destroy holding the
+// VM's lock, is gone: its stop and status say not found. Its helper
+// client failing while the VM still runs says only that.
+func TestManagedExecGoesWithItsVM(t *testing.T) {
+	start := func(h *harness) *managedExec {
+		t.Helper()
+		h.createStarted("run-a", sessionSpec("run-a"))
+		m, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec := m.(*managedExec)
+		exec.proc = closedClientProc{}
+		return exec
+	}
+	gone := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, runtime.ErrNotFound) || !errors.Is(err, runtime.ErrExecUnavailable) {
+			t.Errorf("%s = %v, want unavailable and not found", what, err)
+		}
+	}
+
+	h := newHarness(t)
+	m := start(h)
+	if err := h.engine.destroy(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Stop(t.Context(), time.Second)
+	gone("stop once the VM is destroyed", err)
+	_, err = m.Status(t.Context())
+	gone("status once the VM is destroyed", err)
+
+	h = newHarness(t)
+	m = start(h)
+	unlock := h.engine.lock("run-a")
+	done := make(chan error, 1)
+	go func() {
+		_, statusErr := m.Status(t.Context())
+		done <- statusErr
+	}()
+	select {
+	case err = <-done:
+		unlock()
+		t.Fatalf("status answered %v while a change held the VM's lock", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err = h.units.Stop(t.Context(), unitName("run-a")); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	gone("status once a destroy holding the lock stopped the VM", <-done)
+
+	h = newHarness(t)
+	m = start(h)
+	if _, err = m.Status(t.Context()); !errors.Is(err, errClientClosing) || errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("status while the VM runs = %v, want the helper's error, not gone", err)
+	}
+	if _, err = m.Stop(t.Context(), time.Second); !errors.Is(err, errClientClosing) || errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("stop while the VM runs = %v, want the helper's error, not gone", err)
 	}
 }

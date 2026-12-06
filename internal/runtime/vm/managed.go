@@ -245,6 +245,33 @@ func (m *managedExec) control(ctx context.Context, action string, grace time.Dur
 // supervisor's own record holds the command's exit; it outlives the helper,
 // which forgets exited processes.
 func (m *managedExec) Status(ctx context.Context) (runtime.ExecState, error) {
+	state, err := m.status(ctx)
+	return state, m.goneWithVM(ctx, err)
+}
+
+// goneWithVM reports err as runtime.ErrNotFound when the execution's VM is
+// removed or not running once a change to it in progress, such as a
+// destroy, has let go of its lock: the VM's helper, and the execution,
+// went with it. Any other error stays as it is.
+func (m *managedExec) goneWithVM(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, runtime.ErrNotFound) {
+		return err
+	}
+	unlock, lockErr := m.engine.lockCtx(ctx, m.key)
+	if lockErr != nil {
+		return err
+	}
+	defer unlock()
+	if _, loadErr := m.engine.load(m.key); errors.Is(loadErr, runtime.ErrNotFound) {
+		return fmt.Errorf("%w: %w: VM %s is removed: %w", runtime.ErrExecUnavailable, runtime.ErrNotFound, m.key, err)
+	}
+	if up, upErr := m.engine.running(ctx, m.key); upErr == nil && !up {
+		return fmt.Errorf("%w: %w: VM %s is not running: %w", runtime.ErrExecUnavailable, runtime.ErrNotFound, m.key, err)
+	}
+	return err
+}
+
+func (m *managedExec) status(ctx context.Context) (runtime.ExecState, error) {
 	st, err := m.proc.Status(ctx)
 	if errors.Is(err, guest.ErrNotFound) {
 		state, finalErr := m.final(ctx)
@@ -304,6 +331,11 @@ func (m *managedExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
 }
 
 func (m *managedExec) Stop(ctx context.Context, grace time.Duration) (runtime.ExitStatus, error) {
+	st, err := m.stop(ctx, grace)
+	return st, m.goneWithVM(ctx, err)
+}
+
+func (m *managedExec) stop(ctx context.Context, grace time.Duration) (runtime.ExitStatus, error) {
 	if grace < 0 {
 		grace = 3 * time.Second
 	}
