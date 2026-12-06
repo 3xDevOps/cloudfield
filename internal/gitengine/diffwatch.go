@@ -848,6 +848,13 @@ func (w *diffWatch) arm(timer *time.Timer, now time.Time) {
 // since the last snapshot.
 func (w *diffWatch) snapshot() {
 	step := w.e.steps(w.ctx)
+	// Polling sees no HEAD event, so HEAD is reported here, before a
+	// snapshot that may fail or wait on the server.
+	if w.polling {
+		ctx, cancel := step.start()
+		w.checkHead(ctx)
+		cancel()
+	}
 	ctx, cancel := step.start()
 	head, headErr := w.e.checkoutHead(ctx, w.run, w.checkout)
 	if headErr != nil {

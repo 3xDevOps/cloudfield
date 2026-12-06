@@ -220,3 +220,73 @@ func TestTheServerChecksAVMSnapshotInSteps(t *testing.T) {
 		check(t, r, events.RunDiffPayload{Tree: tree, Head: head, Base: head}, "not between its fork point and HEAD")
 	})
 }
+
+// headRelay reports each HEAD the watch sends, and holds a snapshot with a
+// tree until its context ends while hold is set.
+type headRelay struct {
+	snapshotRelay
+	hold  bool
+	heads chan string
+}
+
+func (r *headRelay) Snapshot(ctx context.Context, run domain.RunID, payload events.RunDiffPayload) error {
+	if r.hold && payload.Tree != "" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return r.snapshotRelay.Snapshot(ctx, run, payload)
+}
+
+func (r *headRelay) BranchMoved(_ context.Context, _ domain.RunID, head string) error {
+	r.heads <- head
+	return nil
+}
+
+// A polling watch, which sees no HEAD event, reports a new HEAD under its
+// own step while the snapshot fails or waits for the server.
+func TestAPollingWatchReportsHeadBesideASlowSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hold bool
+	}{{"base-cut", false}, {"unacknowledged", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := domain.RunID("run-head-" + tc.name)
+			e, checkout := gitFilesCheckout(t, domain.WorkspaceID("ws-head-"+tc.name), run)
+			relay := &headRelay{snapshotRelay: snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}, hold: tc.hold, heads: make(chan string, 8)}
+			e.cfg.Relay = relay
+			gitFileTest(t, checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+			meta, err := e.readRunMeta(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.hold {
+				dir := t.TempDir()
+				useGitWrapper(t, e, filepath.Join(dir, "git"), `case " $* " in *" merge-base "*) exec /bin/sleep 60 ;; esac`)
+			}
+			e.snapshotStep = 2 * time.Second
+			writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+			gitFileTest(t, checkout, "add", "new.txt")
+			gitFileTest(t, checkout, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-q", "-m", "new")
+			head := gitOutput(t, checkout, "rev-parse", "HEAD")
+			ctx, cancel := context.WithCancel(t.Context())
+			w := &diffWatch{e: e, run: run, checkout: checkout, base: meta.Base, baseBranch: "main", ctx: ctx, cancel: cancel, polling: true}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				w.snapshot()
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
+			select {
+			case got := <-relay.heads:
+				if got != head {
+					t.Fatalf("the watch reported HEAD %s, want %s", got, head)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the watch reported no HEAD within 20 s")
+			}
+		})
+	}
+}
