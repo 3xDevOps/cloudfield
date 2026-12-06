@@ -64,7 +64,7 @@ func Decide(f Facts) Route {
 // records, false for a need no grant covers: a finish, a card, or a usage
 // limit, which only a person lifts. The usage-limit reason prefix only takes a
 // capability away: a session stopped before the scheduler recorded the value
-// still shows it, and an agent's text cannot carry it.
+// still shows it, and a reporter's text carries the agent: marker instead.
 func Capability(f Facts) (store.GrantCapability, bool) {
 	switch f.Kind {
 	case KindQuestion:
