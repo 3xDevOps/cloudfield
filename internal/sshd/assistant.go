@@ -304,20 +304,25 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	default:
 		return nil, invalidParams(fmt.Sprintf("suggestion %q: want %q or %q", p.Suggestion, protocol.AssistantSuggestionLater, protocol.AssistantSuggestionNever))
 	}
-	if p.ShareView != nil {
-		if err := svc.SetShareView(ctx, member, *p.ShareView); err != nil {
+	// SetSettings refuses a model before it stores anything, so it runs
+	// first: a refused request changes nothing.
+	var settings protocol.AssistantSettings
+	var err error
+	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil
+	if set {
+		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)
 		}
 	}
-	var settings protocol.AssistantSettings
-	var err error
-	if p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil {
-		settings, err = svc.SetSettings(ctx, member, p)
-	} else {
-		settings, err = svc.Settings(ctx, member)
+	if p.ShareView != nil {
+		if err = svc.SetShareView(ctx, member, *p.ShareView); err != nil {
+			return nil, assistantError(err)
+		}
 	}
-	if err != nil {
-		return nil, assistantError(err)
+	if p.ShareView != nil || !set {
+		if settings, err = svc.Settings(ctx, member); err != nil {
+			return nil, assistantError(err)
+		}
 	}
 	return settings, nil
 }
@@ -413,6 +418,8 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoRule):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
+	case errors.Is(err, assistant.ErrUnknownModel):
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, assistant.ErrTurnRunning), errors.Is(err, assistant.ErrQueueFull):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNotRunning), errors.Is(err, assistant.ErrNoAgent), errors.Is(err, assistant.ErrClosed), errors.Is(err, assistant.ErrRemoving):

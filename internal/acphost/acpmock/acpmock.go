@@ -196,6 +196,14 @@ type Fixture struct {
 	// Timing, when set, gets a timing line at every session/new, as
 	// Claude Code's adapter writes them to its stderr.
 	Timing io.Writer `json:"-"`
+	// LastModel, shared as RefuseNext is, holds the model option's value
+	// last set on any agent given the fixture, and session/load and
+	// session/resume report it as current, as an adapter that keeps the
+	// model with the conversation does.
+	LastModel *atomic.Pointer[string] `json:"-"`
+	// HoldSetOption, when set, keeps every session/set_config_option
+	// unanswered until it is closed.
+	HoldSetOption chan struct{} `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -382,6 +390,11 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 				a.update(ctx, u)
 			}
 		}
+		if a.fix.LastModel != nil {
+			if model := a.fix.LastModel.Load(); model != nil {
+				return withModel(a.fix.Load.Result, *model), nil
+			}
+		}
 		return a.fix.Load.Result, nil
 	case acp.AgentMethodSessionPrompt:
 		var raw struct {
@@ -444,6 +457,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		return nil, acp.NewInvalidParams(map[string]any{"modelId": p.ModelID})
 	case acp.AgentMethodSessionSetConfigOption:
+		if a.fix.HoldSetOption != nil {
+			select {
+			case <-a.fix.HoldSetOption:
+			case <-ctx.Done():
+				return nil, acp.NewInternalError(map[string]any{"details": ctx.Err().Error()})
+			}
+		}
 		var o struct {
 			ConfigID string `json:"configId"`
 			Value    any    `json:"value"`
@@ -485,10 +505,32 @@ func (a *Agent) setOption(id string, value any) []map[string]any {
 			}
 		}
 		option["currentValue"] = value
+		if sent, isString := value.(string); isString && option["category"] == "model" && a.fix.LastModel != nil {
+			a.fix.LastModel.Store(&sent)
+		}
 		return a.options
 	}
 	a.options = append(a.options, map[string]any{"id": id, "currentValue": value})
 	return a.options
+}
+
+// withModel is result with its model option's current value set to model.
+func withModel(result json.RawMessage, model string) json.RawMessage {
+	var r map[string]any
+	if json.Unmarshal(result, &r) != nil {
+		return result
+	}
+	options, _ := r["configOptions"].([]any)
+	for _, raw := range options {
+		if option, ok := raw.(map[string]any); ok && option["category"] == "model" {
+			option["currentValue"] = model
+		}
+	}
+	out, err := json.Marshal(r)
+	if err != nil {
+		return result
+	}
+	return out
 }
 
 // requestPermission asks permission to run the command title as tool call

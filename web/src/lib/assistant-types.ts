@@ -160,6 +160,9 @@ export interface AssistantSettings {
   preferences_enabled?: boolean
   temporary?: boolean
   approval_chosen?: boolean
+  /** The model the assistant uses while its agent is `model_agent`; absent is the agent's default. */
+  model?: string
+  model_agent?: string
 }
 
 /** Fields left out are not changed; none reads the settings. */
@@ -170,6 +173,9 @@ export interface AssistantSettingsParams {
   share_view?: boolean
   preferences_enabled?: boolean
   temporary?: boolean
+  /** One `agent.models` lists for `model_agent`, or `''` for the agent's default. */
+  model?: string
+  model_agent?: string
 }
 
 export interface AssistantStartParams {

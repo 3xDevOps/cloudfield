@@ -38,12 +38,16 @@ function useAgentModels(harness: string, accountMemberID?: string) {
 const sourceNotes: Record<string, string> = { cache: "From the agent's cache" }
 
 /** A model for `harness`: "" is the agent's own default, and any typed id is accepted. */
-export function ModelPicker({ harness, accountMemberID, value, onChange, disabled = false, className, ...trigger }: {
+export function ModelPicker({ harness, accountMemberID, value, onChange, disabled = false, align, plainDefault = false, className, ...trigger }: {
   harness: string
   accountMemberID?: string
   value: string
   onChange: (model: string) => void
   disabled?: boolean
+  /** Which edge of the trigger the list lines up with. */
+  align?: 'start' | 'end'
+  /** The closed field reads a plain "Agent default", without the model the agent names as its default now. */
+  plainDefault?: boolean
 } & Omit<React.ComponentProps<'button'>, 'value' | 'onChange'>) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -77,9 +81,12 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
   return (
     <Popover modal open={open && !disabled} onOpenChange={(next) => { setOpen(next); if (!next) setSearch('') }}>
       <PopoverFieldTrigger disabled={disabled} className={className} {...trigger}>
-        <span className={cn('min-w-0 flex-1 truncate', !value && 'text-muted')}>{value ? (selected?.name ?? value) : 'Agent default'}</span>
+        <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted')}>
+          {value ? (selected?.name ?? value) : result?.default_label && !plainDefault ? `Agent default · ${result.default_label}` : 'Agent default'}
+        </span>
       </PopoverFieldTrigger>
       <PopoverContent
+        align={align}
         aria-label="Models"
         className="flex w-[min(max(var(--radix-popover-trigger-width),320px),calc(100vw-16px))] flex-col overflow-hidden"
         onOpenAutoFocus={(event) => {

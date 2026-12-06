@@ -263,6 +263,11 @@ type AssistantSettingsParams struct {
 	Temporary *bool `json:"temporary,omitempty"`
 	// Suggestion answers the suggestion to turn auto-approval on.
 	Suggestion string `json:"suggestion,omitempty"`
+	// Model sets the model the assistant uses when its agent is
+	// ModelAgent: one agent.models lists for it, or "" for the agent's
+	// default.
+	Model      *string `json:"model,omitempty"`
+	ModelAgent string  `json:"model_agent,omitempty"`
 }
 
 type AssistantSettings struct {
@@ -276,6 +281,10 @@ type AssistantSettings struct {
 	PreferencesEnabled bool `json:"preferences_enabled"`
 	Temporary          bool `json:"temporary"`
 	ApprovalChosen     bool `json:"approval_chosen"`
+	// Model is the model the assistant uses when its agent is ModelAgent;
+	// empty is the agent's default.
+	Model      string `json:"model,omitempty"`
+	ModelAgent string `json:"model_agent,omitempty"`
 }
 
 type AssistantStartParams struct {

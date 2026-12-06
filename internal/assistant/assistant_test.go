@@ -122,7 +122,7 @@ func (m *memStore) PutAssistantSession(_ context.Context, s *store.AssistantSess
 		row = &store.AssistantSession{MemberID: s.MemberID}
 		m.rows[s.MemberID] = row
 	}
-	row.Agent, row.HarnessSessionID, row.ExecIdentity = s.Agent, s.HarnessSessionID, s.ExecIdentity
+	row.Agent, row.HarnessSessionID, row.ExecIdentity, row.DefaultModel = s.Agent, s.HarnessSessionID, s.ExecIdentity, s.DefaultModel
 	return nil
 }
 
@@ -143,7 +143,7 @@ func (m *memStore) ResetAssistantSession(_ context.Context, id domain.MemberID) 
 		row = &store.AssistantSession{MemberID: id}
 		m.rows[id] = row
 	}
-	row.Agent, row.HarnessSessionID, row.Temporary = "", "", false
+	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary = "", "", "", false
 	row.Generation++
 	m.keys = map[string]bool{}
 	return row.Generation, nil

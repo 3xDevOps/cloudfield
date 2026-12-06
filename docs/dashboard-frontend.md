@@ -3275,7 +3275,8 @@ installed; an empty task is left out.
 `run.launch` and passed to the agent as is
 ([per-agent flags](harnesses.md#choose-a-model)). Its first entry, **Agent
 default**, sends no `model` and shows what that default resolves to when the
-agent reports it. The rest come from `agent.models` for the chosen agent and
+agent reports it, in the list and on the closed field (`Agent default ·
+Opus 5.5`). The rest come from `agent.models` for the chosen agent and
 account, fetched when the field first shows and kept for the page session;
 the refresh button asks again with `refresh: true`. The list says when it is
 the agent's cache, and shows a failed discovery's error verbatim without
@@ -8611,7 +8612,18 @@ Categories:
   refused change shows its error on that row. See
   [Watches](#watches).
 - **Assistant**, where the assistant is available (`useAssistantAvailable`):
-  **Let the assistant act without asking** reads and sets `assistant.settings`
+  **Model the assistant uses** is the launch dialog's `ModelPicker` for the
+  assistant's agent (`assistantStatus.agent`), reading and setting
+  `assistant.settings` `model` with `model_agent`; a model stored for
+  another agent shows as Agent default, and Agent default reads plain
+  `Agent default` in normal text (`plainDefault`), since a conversation keeps
+  the default it started with. A stored model the loaded list
+  lacks shows as it is, with `Not in <agent>’s list now. The assistant still asks for it; pick another model or Agent default to change it.` The picker shows once the setting is read. On a phone
+  the picker sits under the text at full width. A pick shows at once while it saves
+  and goes back to the stored value when the server refuses it, with the
+  refusal under the row. With no agent yet the row says **Choose the
+  assistant's agent first: open the assistant and sign in.** and has no
+  control. **Let the assistant act without asking** reads and sets `assistant.settings`
   `auto_approve`. Under it, **What auto-approval covers** lists what sessions
   without a card, what always asks and that the assistant's shell and file
   tools are unaffected. Turning it on first asks **Let the assistant act
