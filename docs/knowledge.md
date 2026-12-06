@@ -393,12 +393,18 @@ starts or changes hands, a note or rule is removed, any session is deleted, your
 or the switch changes. With the switch off it is not there. It shows
 the session's newest pack:
 
-- **Version**: the pack's `version`, what built it (`launch`) and when.
-  The section does not say whether the agent got the pack: a pack on the
-  `first message` route waits for that message, and a wake, a resume or
-  a switch to Standard before it gives the brief instead, which nothing
-  records yet. D2b of the knowledge layer adds it. A pack whose write
-  into the session failed shows the recorded error.
+- **Version**: the pack's `version`, what gave it (`launch` or `open`)
+  and when, and whether it reached the agent (the response's `state`,
+  with `state_reason`): "given at launch" once its route carried it,
+  a first message included; "recorded at launch, not yet given" while
+  its write has not completed; "recorded at launch, not given" with the
+  recorded error when its write failed; "recorded at launch; it goes
+  with the session's first message" while it waits for that message;
+  "recorded at launch, not given: <reason>" when that message never
+  carried it, with the reason the server recorded; and "recorded at
+  open, not sent: the agent kept its conversation" for an open that sent
+  the agent nothing. While a pack waits for the first message, the
+  section reads again when the session's title, status or mode changes.
 - **Route**: the route that carries the pack to the agent, such as
   `system prompt`.
 - A line naming the authority items over budget whose ids alone the
@@ -413,7 +419,8 @@ the session's newest pack:
   because it was over budget, and each path rule left out because its
   glob is not valid, with that reason.
 - **Show the pack text**: reads the pack as the route carried it from
-  the server (`text: true`), with a Copy button.
+  the server (`text: true`), with a Copy button. For an open that sent
+  the agent nothing, the lines and text are the whole pack it recorded.
 
 You see only the lines you may read; a count stands for the rest, items
 removed since or outside the workspaces you reach. Workspace admins read

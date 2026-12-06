@@ -94,10 +94,10 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	const body = "<cloudfield-context>the pack</cloudfield-context>"
 	delivered, err := e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
 		Channel: "system prompt", Attempt: "launch", Body: body, Lines: []store.KnowledgePackLine{
-			{ItemID: full.ID, Version: 1, Block: "authority", Shown: "full", Why: "always on for this workspace"},
-			{ItemID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
-			{ItemID: note.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "pinned note"},
-			{RunID: recent.ID, Block: "reference", Shown: "omitted", Why: "finished in the last 48h"},
+			{Form: store.KnowledgeFormFile, ItemID: full.ID, Version: 1, Block: "authority", Shown: "full", Why: "always on for this workspace"},
+			{Form: store.KnowledgeFormFile, ItemID: indexed.ID, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
+			{Form: store.KnowledgeFormFile, ItemID: note.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "pinned note"},
+			{Form: store.KnowledgeFormFile, RunID: recent.ID, Block: "reference", Shown: "omitted", Why: "finished in the last 48h"},
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	}
 
 	own := read(caraC, run, false).Delivery
-	if own == nil || own.Seq != 1 || own.Event != "launch" || own.Channel != "system prompt" || own.FileState != "pending" || own.FileError != "" ||
+	if own == nil || own.Seq != 1 || own.Event != "launch" || own.Channel != "system prompt" || own.FileState != "pending" || own.State != protocol.KnowledgeNotWritten || own.FileError != "" ||
 		own.Text != "" || own.TextWithheld != "" || own.Overflow != 1 || own.Unreadable != 0 || len(own.Lines) != 4 {
 		t.Fatalf("owner's delivery = %+v; want v1, its text readable but not sent unasked, one item over budget and four lines", own)
 	}
@@ -165,7 +165,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 	if err = e.db.RecordKnowledgeWrite(ctx, delivered.ID, errors.New(writeErr)); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(caraC, run, false).Delivery; got == nil || got.FileState != "failed" || got.FileError != writeErr {
+	if got := read(caraC, run, false).Delivery; got == nil || got.FileState != "failed" || got.State != protocol.KnowledgeWriteFailed || got.FileError != writeErr {
 		t.Errorf("delivery whose write failed = %+v; want file_state failed and the recorded error", got)
 	}
 
@@ -224,7 +224,7 @@ func TestKnowledgeDeliveryWithholdsTextNamingAnUnreadableLine(t *testing.T) {
 	}
 	if _, err = e.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
 		Channel: "system prompt", Attempt: "launch", Body: "the pack", Lines: []store.KnowledgePackLine{
-			{RunID: elsewhere.ID, Block: "reference", Shown: "title", Why: "finished in the last 48h"},
+			{Form: store.KnowledgeFormFile, RunID: elsewhere.ID, Block: "reference", Shown: "title", Why: "finished in the last 48h"},
 		}}); err != nil {
 		t.Fatal(err)
 	}

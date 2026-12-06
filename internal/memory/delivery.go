@@ -63,9 +63,19 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	}
 	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
 		FileState: string(d.File), FileError: d.FileError, Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
+	view.State, view.StateReason = deliveryState(d)
+	// The section shows what the route gave the agent or, for an open
+	// that reached none, the whole pack it recorded.
+	form, text := store.KnowledgeFormInline, d.InlineBody
+	if text == "" {
+		form, text = store.KnowledgeFormFile, d.Body
+	}
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
 	for _, l := range d.Lines {
+		if l.Form != form {
+			continue
+		}
 		line := protocol.KnowledgeDeliveryLine{ID: l.ItemID, Version: l.Version, Block: l.Block, Shown: l.Shown, Why: l.Why, HeldBack: heldBack(l)}
 		var v *store.KnowledgeVersion
 		if l.RunID != "" {
@@ -119,7 +129,7 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	case view.Unreadable > 0:
 		view.TextWithheld = protocol.KnowledgeTextUnreadable
 	case p.Text:
-		view.Text = d.Body
+		view.Text = text
 	}
 	out.Delivery = view
 	return out, nil
@@ -153,6 +163,24 @@ func (s *Service) sessionTitle(ctx context.Context, id domain.RunID, reach []dom
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(r.Task), "\n")
 	return title, nil
+}
+
+// deliveryState is whether d reached its session's agent, and why not
+// when the first message it waited for never carried it.
+func deliveryState(d *store.KnowledgeDelivery) (string, string) {
+	switch {
+	case d.File == store.KnowledgeFileFailed || d.FileError != "":
+		return protocol.KnowledgeWriteFailed, ""
+	case d.File != store.KnowledgeFileWritten:
+		return protocol.KnowledgeNotWritten, ""
+	case d.FirstMessage == store.KnowledgeFirstMessageWaiting:
+		return protocol.KnowledgeFirstMessage, ""
+	case d.FirstMessage == store.KnowledgeFirstMessageNotGiven:
+		return protocol.KnowledgeNotGiven, d.FirstMessageReason
+	case d.Event == store.KnowledgeOpen && d.InlineBody == "":
+		return protocol.KnowledgeNotReached, ""
+	}
+	return protocol.KnowledgeGiven, ""
 }
 
 // heldBack is why line was not given in full, "" when it was: over the

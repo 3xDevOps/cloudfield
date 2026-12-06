@@ -180,6 +180,7 @@ describe('what the session was given', () => {
     event: 'launch',
     channel: 'system prompt',
     file_state: 'written',
+    state: 'given',
     created_at: '2026-08-14T10:02:00Z',
     lines: [
       { id: 'kn-rule1', version: 3, block: 'authority', shown: 'full', why: 'always on for this workspace', kind: 'rule',
@@ -243,7 +244,7 @@ describe('what the session was given', () => {
     await mount()
     expect(screen.getByText('No context pack is recorded for this session.')).toBeDefined()
     await act(async () => vi.advanceTimersByTime(contextPollMs))
-    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+    expect(screen.getByText(/^v2 · given at launch/)).toBeDefined()
     await act(async () => vi.advanceTimersByTime(contextPollMs * 3))
     expect(api.knowledgeDelivery).toHaveBeenCalledTimes(2)
   })
@@ -252,7 +253,7 @@ describe('what the session was given', () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValueOnce({ switched_on: true }).mockResolvedValue({ switched_on: true, delivery: delivery() })
     await mount(toRecord(run({ status: 'running', created_at: new Date(Date.now() - 2 * contextFreshMs).toISOString(), started_at: now() })))
     await act(async () => vi.advanceTimersByTime(contextPollMs))
-    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+    expect(screen.getByText(/^v2 · given at launch/)).toBeDefined()
   })
 
   it('stops reading again once the session is past its first minutes', async () => {
@@ -267,7 +268,7 @@ describe('what the session was given', () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ unreadable: 2 }) })
     await mount()
     expect(screen.getByRole('region', { name: 'Context' })).toBeDefined()
-    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+    expect(screen.getByText(/^v2 · given at launch/)).toBeDefined()
     expect(screen.getByText('system prompt')).toBeDefined()
     expect(screen.getByText(/^1 authority item did not fit/).textContent).toBe('1 authority item did not fit the pack\'s size limit. The pack named only its id: kn-rule2.')
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Authority 1', 'Reference 1', 'Not given in full 1'])
@@ -343,7 +344,7 @@ describe('what the session was given', () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: newer })
     fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
     await act(async () => {})
-    expect(screen.getByText(/^v3 · built at launch/)).toBeDefined()
+    expect(screen.getByText(/^v3 · given at launch/)).toBeDefined()
     expect(screen.getByText('Squash every merge.')).toBeDefined()
     expect(screen.queryByText('Run make lint before every push.')).toBeNull()
     expect(screen.getByText(packText)).toBeDefined()
@@ -391,7 +392,7 @@ describe('what the session was given', () => {
     expect(screen.getByText('The pack\'s text was deleted when a note or rule it held was removed.')).toBeDefined()
   })
 
-  it('does not read again on a title change', async () => {
+  it('does not read again on a title change once the pack was given', async () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery() })
     const view = await mount()
     vi.mocked(api.knowledgeDelivery).mockClear()
@@ -400,14 +401,37 @@ describe('what the session was given', () => {
     expect(api.knowledgeDelivery).not.toHaveBeenCalled()
   })
 
-  it('never says whether the agent got the pack, on any route or write state', async () => {
-    for (const over of [{}, { channel: 'first message' }, { file_state: 'pending' }, { file_state: 'superseded' }]) {
-      vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery(over) })
-      const view = await mount()
-      expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
-      expect(view.container.textContent, JSON.stringify(over)).not.toMatch(/given at|not yet given|recorded at|first message,|goes with the session/)
-      view.unmount()
-    }
+  it('says a first-message pack goes with that message, and reads again when that message titles the session', async () => {
+    const taskless = toRecord(run({ status: 'running', task: '', title: '', acp: true, created_at: now(), started_at: now() }))
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 1, channel: 'first message', state: 'first_message' }) })
+    const view = await mount(taskless)
+    expect(screen.getByText(/^v1 · recorded at launch; it goes with the session's first message/)).toBeDefined()
+    expect(screen.queryByText(/given at launch|not yet given/)).toBeNull()
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 1, channel: 'first message', state: 'given' }) })
+    view.rerender(<RunContext run={{ ...taskless, title: 'fix the build' }} inset={false} />)
+    await act(async () => {})
+    expect(screen.getByText(/^v1 · given at launch/)).toBeDefined()
+  })
+
+  it.each([
+    ['a status change, as a pause makes', { status: 'needs-attention' as const }],
+    ['a switch to Standard', { acp: false }],
+  ])('reads again on %s while the pack waits for the first message, and says why it was not given', async (_, over) => {
+    const taskless = toRecord(run({ status: 'running', task: '', title: '', acp: true, created_at: now(), started_at: now() }))
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 1, channel: 'first message', state: 'first_message' }) })
+    const view = await mount(taskless)
+    const reason = 'the session paused before its first message'
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ seq: 1, channel: 'first message', state: 'not_given', state_reason: reason }) })
+    view.rerender(<RunContext run={{ ...taskless, ...over }} inset={false} />)
+    await act(async () => {})
+    expect(screen.getByText(new RegExp(`^v1 · recorded at launch, not given: ${reason}`))).toBeDefined()
+  })
+
+  it('says an open that reached no agent sent it nothing', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ event: 'open', state: 'not_reached' }) })
+    await mount()
+    expect(screen.getByText(/^v2 · recorded at open, not sent: the agent kept its conversation/)).toBeDefined()
+    expect(screen.queryByText(/given at/)).toBeNull()
   })
 
   it('reads again when the workspace\'s knowledge switch changes, and hides the section once it is off', async () => {
@@ -418,10 +442,20 @@ describe('what the session was given', () => {
     expect(view.container.textContent).toBe('')
   })
 
-  it('shows a failed write of the pack with the recorded error', async () => {
-    const writeErr = 'write the session\'s instructions: no space left on device'
-    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ file_state: 'failed', file_error: writeErr }) })
+  it('says given only once the route carried the pack', async () => {
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ file_state: 'pending', state: 'not_written' }) })
     await mount()
+    expect(screen.getByText(/^v2 · recorded at launch, not yet given/)).toBeDefined()
+    expect(screen.queryByText(/given at launch/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a pack whose write failed as recorded but not given, with the recorded error', async () => {
+    const writeErr = 'write the session\'s instructions: no space left on device'
+    vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ file_state: 'failed', state: 'failed', file_error: writeErr }) })
+    await mount()
+    expect(screen.getByText(/^v2 · recorded at launch, not given/)).toBeDefined()
+    expect(screen.queryByText(/given at launch/)).toBeNull()
     expect(screen.getByRole('alert').textContent).toBe(`Writing the pack into the session failed: ${writeErr}`)
   })
 
@@ -445,6 +479,6 @@ describe('what the session was given', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await act(async () => {})
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByText(/^v2 · built at launch/)).toBeDefined()
+    expect(screen.getByText(/^v2 · given at launch/)).toBeDefined()
   })
 })
