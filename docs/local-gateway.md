@@ -910,10 +910,11 @@ fields, never from its reason. `turn_end` on a `waiting` report is `done`
 any other value is refused with `-32602`. `tasks` on a `working` report is
 how many background tasks the agent waits for; with either, the session
 shows Cloudfield's own reason. Reporters send these values; any other
-reason is free text, which Cloudfield always shows as `agent: <reason>`,
-even when it already starts with `agent: `, and which decides nothing,
-except that a `usage_limit` report whose reason is Claude
-Code's usage-limit message shows that message as it is. A session keeps the
+reason on a `waiting` report is free text, which Cloudfield always shows as
+`agent: <reason>`, even when it already starts with `agent: `, and which
+decides nothing, except that a `usage_limit` report whose reason is Claude
+Code's usage-limit message shows that message as it is. Any other reason on
+a `working` report is not shown. A session keeps the
 reporter it started with, and reporters older than `turn_end` and `tasks`
 send these exact reasons instead, which mean what the values mean:
 
