@@ -935,16 +935,14 @@ func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference st
 
 func (f *fakeRuns) RecordHandoffOperation(_ context.Context, run domain.RunID, from domain.MemberID, operationID string, _ time.Time) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.handoffOps == nil {
 		f.handoffOps = map[string]bool{}
 	}
-	seen := f.handoffOps[operationID]
-	f.handoffOps[operationID] = true
-	f.mu.Unlock()
-	if seen {
-		return nil
+	if !f.handoffOps[operationID] {
+		f.handoffOps[operationID] = true
+		f.calls = append(f.calls, fmt.Sprintf("handoff-operation:%s:%s", run, from))
 	}
-	_ = f.record(fmt.Sprintf("handoff-operation:%s:%s", run, from))
 	return nil
 }
 
