@@ -1310,6 +1310,21 @@ describe('with Use the Assistant off', () => {
     expect(StubSocket.opened).toHaveLength(0)
   })
 
+  it('follows a switch turned elsewhere when the window comes back, keeping the draft', async () => {
+    useStore.setState({ assistantOpen: true })
+    render(<AppShell />)
+    const box = await within(await panel()).findByRole('textbox')
+    await userEvent.type(box, 'Why is the build red?')
+    vi.mocked(api.assistantStatus).mockResolvedValue(off())
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(useStore.getState().assistantDraft).toBe('Why is the build red?')
+    vi.mocked(api.assistantStatus).mockResolvedValue(status())
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(await within(await screen.findByRole('complementary', { name: 'Assistant' })).findByDisplayValue('Why is the build red?')).toBeDefined()
+  })
+
   it('hides every surface until the first status read says the switch is on', async () => {
     useStore.setState({ assistantStatus: null })
     let answer: (s: AssistantStatus) => void = () => {}

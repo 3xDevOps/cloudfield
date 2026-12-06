@@ -139,4 +139,13 @@ describe('phone tab bar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }), { detail: 1 })
     expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch', more: true })
   })
+
+  it('keeps New on the centre line when the assistant is off, with More two columns wide', () => {
+    useStore.setState({ capabilities: everything, linkStatus: linked })
+    setRole('collaborator')
+    act(() => useStore.getState().setAssistantStatus({ ...assistantOn, use_assistant: false }))
+    render(<PhoneTabBar />)
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(screen.getAllByRole('listitem').map((li) => li.className.includes('flex-[2]'))).toEqual([false, false, false, true])
+  })
 })

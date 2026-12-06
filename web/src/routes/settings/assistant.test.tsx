@@ -232,8 +232,8 @@ describe('approval rules', () => {
     const user = userEvent.setup()
     const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
     const client = show(['*'], { assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => ({ ...settings, use_assistant: p.use_assistant ?? true })) })
-    act(() => useStore.getState().setAssistantStatus({ state: 'idle', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }))
-    const use = await screen.findByRole('switch', { name: 'Use the Assistant' })
+    act(() => useStore.getState().setAssistantStatus({ state: 'setup', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }))
+    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
     await waitFor(() => expect(use).toHaveProperty('disabled', false))
     expect(use.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('region', { name: 'Sign-in' })).toBeDefined()
@@ -242,7 +242,8 @@ describe('approval rules', () => {
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: false })
     await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
     expect(useStore.getState().assistantStatus?.use_assistant).toBe(false)
-    expect(screen.getByText(/^Off\. No assistant panel, button, shortcut or Ask the assistant button shows anywhere but here/)).toBeDefined()
+    expect(screen.getByText(/^Off\. The Assistant button and phone tab, its panel, .+, and the Ask Cloudfield and Fix this buttons are hidden.+the conversation is where you left it\.$/)).toBeDefined()
+    expect(await screen.findByText('Turn on Use the Assistant above to choose its agent and sign in.')).toBeDefined()
     expect(screen.queryByRole('region', { name: 'Sign-in' })).toBeNull()
 
     await user.click(use)

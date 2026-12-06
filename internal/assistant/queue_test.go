@@ -125,9 +125,12 @@ type mockHost struct {
 	execs []*mockExec
 	// hold, when set, runs before each adapter starts.
 	hold func()
-	// prepared counts the containers asked for the next start, and
-	// released the releases of one.
-	prepared, released int
+	// prepared counts the containers asked for the next start. running
+	// and ready model the container the adapters run in and the one kept
+	// ready: a start takes the ready one, and StopAssistantContainers
+	// destroys both.
+	prepared       int
+	running, ready bool
 	// lastModel is the model last set on any adapter, which a loaded
 	// session reports.
 	lastModel atomic.Pointer[string]
@@ -140,20 +143,21 @@ func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) e
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.prepared++
+	h.ready = true
 	return nil
 }
 
-func (h *mockHost) ReleaseReadyAssistantContainer(context.Context, domain.MemberID) error {
+func (h *mockHost) StopAssistantContainers(context.Context, domain.MemberID) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.released++
+	h.running, h.ready = false, false
 	return nil
 }
 
-func (h *mockHost) releasedCount() int {
+func (h *mockHost) containers() (running, ready bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.released
+	return h.running, h.ready
 }
 
 func (h *mockHost) preparedCount() int {
@@ -191,6 +195,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ st
 	}()
 	h.mu.Lock()
 	h.execs = append(h.execs, e)
+	h.running, h.ready = true, false
 	h.mu.Unlock()
 	return e, nil
 }

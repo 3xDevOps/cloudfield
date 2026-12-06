@@ -7,10 +7,10 @@ import { ModelPicker } from '@/components/launch/model-picker'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
 import { errorSentence } from '@/lib/format'
+import { shortcutLabel } from '@/lib/keybindings'
 import { ApprovalRulesSection } from '@/routes/settings/approval-rules'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
@@ -81,7 +81,7 @@ export function AssistantSection({ client }: { client: Api }) {
     <>
     <UseSection client={client} used={used} onSaved={show} />
     {used && <SignInSection client={client} />}
-    <ModelSection client={client} settings={loaded} onSaved={show} />
+    <ModelSection client={client} settings={loaded} used={used} onSaved={show} />
     <SettingsSection title="Approvals" id="auto-approve" scope="Your account">
       <SettingRow
         label={autoApproveLabel}
@@ -144,18 +144,26 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
     }).finally(() => setSaving(null))
   }
   const on = saving ?? used
+  const surfaces = `The Assistant button and phone tab, its panel, ${shortcutLabel('assistant')}, and the Ask Cloudfield and Fix this buttons`
   const help = on === null
     ? 'Reading the setting…'
     : on
-      ? 'On. The assistant’s panel, button, shortcut and Ask the assistant buttons show. Nothing starts for it until you send it a message.'
-      : 'Off. No assistant panel, button, shortcut or Ask the assistant button shows anywhere but here, and nothing runs or is kept ready for it. Turning it off ends a turn that is running.'
+      ? `On. ${surfaces} show. Nothing starts for it until you send it a message. Turning it off ends a turn that is running; your conversation is kept.`
+      : `Off. ${surfaces} are hidden, and nothing runs or is kept ready for it. Turn it on to bring them back; the conversation is where you left it.`
   return (
-    <SettingsSection title="Use" id="assistant-use" scope="Your account">
+    <SettingsSection title="On or off" id="assistant-use" scope="Your account">
       <SettingRow
         label="Use the Assistant"
         labelFor="settings-assistant-use"
         help={help}
-        control={<Switch id="settings-assistant-use" checked={on === true} disabled={on === null || saving !== null} onCheckedChange={set} />}
+        control={(
+          <Checkbox
+            id="settings-assistant-use"
+            checked={on === true}
+            disabled={on === null || saving !== null}
+            onCheckedChange={(checked) => set(checked === true)}
+          />
+        )}
       >
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
       </SettingRow>
@@ -164,7 +172,7 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
 }
 
 /** The model the assistant uses, from the list the launch dialog's model picker shows for its agent. */
-function ModelSection({ client, settings, onSaved }: { client: Api; settings: AssistantSettings | null; onSaved: (s: AssistantSettings) => void }) {
+function ModelSection({ client, settings, used, onSaved }: { client: Api; settings: AssistantSettings | null; used: boolean | null; onSaved: (s: AssistantSettings) => void }) {
   const agent = useStore((s) => s.assistantStatus?.agent)
   const name = useStore((s) => s.assistantStatus?.agents.find((a) => a.name === agent)?.display_name) ?? agent
   // The pick shows at once while it saves; a refusal goes back to the stored value.
@@ -180,7 +188,7 @@ function ModelSection({ client, settings, onSaved }: { client: Api; settings: As
     client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setSaving(null))
   }
   const help = !agent
-    ? 'Choose the assistant’s agent first: open the assistant and sign in.'
+    ? used === false ? 'Turn on Use the Assistant above to choose its agent and sign in.' : 'Choose the assistant’s agent first: open the assistant and sign in.'
     : settings === null
       ? 'Reading the setting…'
       : `Applies from the assistant’s next turn, while it runs ${name}. If ${name} refuses the model, the assistant answers on its current model and says why.`

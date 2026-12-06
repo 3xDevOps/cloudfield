@@ -36,7 +36,7 @@ func (h *fakeHost) RemoveAssistant(_ context.Context, member domain.MemberID) er
 
 func (*fakeHost) PrepareAssistantContainer(context.Context, domain.MemberID) error { return nil }
 func (*fakeHost) ReleaseReadyAssistantContainers(context.Context) error            { return nil }
-func (*fakeHost) ReleaseReadyAssistantContainer(context.Context, domain.MemberID) error {
+func (*fakeHost) StopAssistantContainers(context.Context, domain.MemberID) error {
 	return nil
 }
 

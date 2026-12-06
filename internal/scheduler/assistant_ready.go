@@ -192,13 +192,17 @@ func (s *Scheduler) releaseReadyAssistant(ctx context.Context, member domain.Mem
 	return removeRecord(assistantReadyRecord(s.cfg.AssistantDir, member))
 }
 
-// ReleaseReadyAssistantContainer destroys the member's ready container, as
-// when they turn the assistant off.
-func (s *Scheduler) ReleaseReadyAssistantContainer(ctx context.Context, member domain.MemberID) error {
+// StopAssistantContainers destroys the member's assistant containers, the
+// one the assistant ran in and the ready one, as when they turn the
+// assistant off. Their home, and with it the conversation, stays.
+func (s *Scheduler) StopAssistantContainers(ctx context.Context, member domain.MemberID) error {
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	return s.releaseReadyAssistant(ctx, member)
+	if err := s.releaseReadyAssistant(ctx, member); err != nil {
+		return err
+	}
+	return s.removeAssistantContainer(ctx, member)
 }
 
 // ReleaseReadyAssistantContainers destroys every member's ready assistant

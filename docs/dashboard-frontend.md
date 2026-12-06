@@ -876,7 +876,12 @@ the switch off the panel, the sidebar and top-bar buttons, the phone tab, the
 session menu's **Assistant** item, the shortcut, the palette's assistant
 commands, `AskAssistantButton`, the empty board's **Ask Cloudfield** and
 setup's **Stuck? Ask Cloudfield** render nothing; the actions beside each stay.
-The panel still reads the status, which is how it learns the switch.
+The panel still reads the status, which is how it learns the switch, and
+reads it again whenever the window regains focus or becomes visible, so a
+switch turned in another tab or on another device shows here without a
+reload; a draft stays in the store while the panel is hidden. With the
+switch off and New shown beside Needs you, the phone tab bar's **More**
+takes two columns, so **New** stays on the centre line.
 
 - **Desktop, docked:** an `aside` named "Assistant", 400px by default and
   resizable from 320px to 640px by a `separator` on its left edge (same keys
@@ -8628,12 +8633,18 @@ Categories:
   refused change shows its error on that row. See
   [Watches](#watches).
 - **Assistant**, where the member may use the assistant (`useAssistantAllowed`),
-  with the switch on or off: **Use the Assistant** is a switch that reads and
-  sets `assistant.settings` `use_assistant`; it shows the new position while it
+  with the switch on or off: **On or off** holds **Use the Assistant**, a
+  checkbox like its neighbours that reads and sets `assistant.settings`
+  `use_assistant`. Its help names what it hides (the Assistant button and
+  phone tab, the panel, the shortcut from `shortcutLabel('assistant')`, the
+  Ask Cloudfield and Fix this buttons); the On text says turning it off ends
+  a running turn and keeps the conversation. It shows the new position while it
   saves, and a refusal shows under the row and re-reads the stored value, since
   a turn-off that failed to stop the assistant is still stored. Its saved
   settings update `assistantStatus`, so every entry point appears or goes at
-  once. While it is off, **Sign-in** is hidden.
+  once. While it is off, **Sign-in** is hidden, and with no agent yet the
+  Model row reads **Turn on Use the Assistant above to choose its agent and
+  sign in.** Model and Approvals stay settable.
   **Model the assistant uses** is the launch dialog's `ModelPicker` for the
   assistant's agent (`assistantStatus.agent`), reading and setting
   `assistant.settings` `model` with `model_agent`; a model stored for

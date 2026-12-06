@@ -163,17 +163,6 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 	}
 
 	ready = e.prepareAssistant(t)
-	if err := e.sched.ReleaseReadyAssistantContainer(t.Context(), e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if !e.gone(ready) || e.gone(running) || e.sched.readyAssistant(e.member.ID) != nil {
-		t.Fatalf("turned off: ready gone %v, running gone %v; want only the ready one gone", e.gone(ready), e.gone(running))
-	}
-	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the container released at turn-off is still recorded: %v", err)
-	}
-
-	ready = e.prepareAssistant(t)
 	e.sched.readyAssistant(e.member.ID).timer.Stop()
 	e.sched.setReadyAssistant(e.member.ID, nil)
 	if err := e.sched.ReleaseReadyAssistantContainers(t.Context()); err != nil {
@@ -189,5 +178,27 @@ func TestTheReadyContainerIsReleased(t *testing.T) {
 	}
 	if !e.gone(ready) || !e.gone(running) || e.sched.readyAssistant(e.member.ID) != nil {
 		t.Fatal("RemoveAssistant left a container")
+	}
+}
+
+// TestTurningTheAssistantOffRemovesItsContainers: the container the
+// assistant ran in and the ready one are destroyed, and its home stays.
+func TestTurningTheAssistantOffRemovesItsContainers(t *testing.T) {
+	t.Parallel()
+	e, start := newReadyEnv(t)
+	running := start()
+	ready := e.prepareAssistant(t)
+	home := filepath.Join(AssistantHomeDir(e.sched.cfg.AssistantDir, e.member.ID), ".claude/.credentials.json")
+	if err := e.sched.StopAssistantContainers(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !e.gone(running) || !e.gone(ready) || e.sched.readyAssistant(e.member.ID) != nil {
+		t.Fatalf("turned off: running gone %v, ready gone %v; want both gone", e.gone(running), e.gone(ready))
+	}
+	if _, err := os.Stat(assistantReadyRecord(e.sched.cfg.AssistantDir, e.member.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the released container is still recorded: %v", err)
+	}
+	if _, err := os.Stat(home); err != nil {
+		t.Fatalf("the home lost its files: %v", err)
 	}
 }

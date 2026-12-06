@@ -27,8 +27,9 @@ func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
 
 // SetSettings applies p. When p turns the assistant off it then stops the
 // member's adapter, ending a turn that runs, withdraws the cards that wait
-// for a decision, so no push announces them, and releases the container
-// kept ready for the next start. Turning it on starts nothing.
+// for a decision, so no push announces them, and destroys the container
+// the assistant ran in and the one kept ready for the next start; the
+// conversation stays. Turning it on starts nothing.
 func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
 	out, err := s.setSettings(ctx, id, p)
 	if err != nil || p.UseAssistant == nil || *p.UseAssistant {
@@ -58,13 +59,13 @@ func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 			return err
 		}
 	}
-	return s.cfg.Host.ReleaseReadyAssistantContainer(ctx, id)
+	return s.cfg.Host.StopAssistantContainers(ctx, id)
 }
 
 // prepare keeps a container ready for the member's next start unless they
 // turned the assistant off. It reads the setting again once the container
-// is ready: a turn-off that released nothing because this one was not made
-// yet finds the setting changed here, and the container is released.
+// is ready: a turn-off that found nothing because this one was not made
+// yet finds the setting changed here, and the containers are destroyed.
 func (s *Service) prepare(ctx context.Context, id domain.MemberID) error {
 	if err := s.refuseOff(ctx, id); errors.Is(err, ErrOff) {
 		return nil
@@ -76,7 +77,7 @@ func (s *Service) prepare(ctx context.Context, id domain.MemberID) error {
 	}
 	err := s.refuseOff(ctx, id)
 	if errors.Is(err, ErrOff) {
-		return s.cfg.Host.ReleaseReadyAssistantContainer(ctx, id)
+		return s.cfg.Host.StopAssistantContainers(ctx, id)
 	}
 	return err
 }

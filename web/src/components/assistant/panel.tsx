@@ -414,6 +414,19 @@ export function AssistantPanel() {
   useEffect(() => {
     if (allowed && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
   }, [allowed, identityKnown, open, identity])
+  // Another tab or device may have turned the switch since: read again when this window comes back.
+  useEffect(() => {
+    if (!allowed || !identityKnown) return
+    const reread = () => {
+      if (document.visibilityState === 'visible') void refreshAssistant(useStore, api)
+    }
+    window.addEventListener('focus', reread)
+    document.addEventListener('visibilitychange', reread)
+    return () => {
+      window.removeEventListener('focus', reread)
+      document.removeEventListener('visibilitychange', reread)
+    }
+  }, [allowed, identityKnown, identity])
   useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity])
   useEffect(() => (supported && share ? trackViewContext(useStore) : undefined), [supported, share, identity])
   useEffect(() => (shown && hasSession && share ? syncViewContext(useStore, api) : undefined), [shown, hasSession, share, identity])

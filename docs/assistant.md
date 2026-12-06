@@ -140,7 +140,8 @@ Settings → Assistant → Use the Assistant to use it`.
 
 Turning it off stops the assistant's adapter, ending a turn that runs,
 withdraws the approval cards that wait for a decision, so no notification
-announces them, and removes the ready sandbox. Prompts still queued fail
+announces them, and removes its sandbox and the ready one; its home, with
+the conversation, stays. Prompts still queued fail
 with the same error. Nothing is deleted: the conversation, sign-in, model,
 approval rules and grants stay, and turning it on again shows the same
 conversation. Watches the assistant made stay, but send nothing while it

@@ -65,11 +65,11 @@ func TestAnAssistantOffStartsNothing(t *testing.T) {
 	}
 }
 
-// TestTurningTheAssistantOffStopsItAndReleasesTheReadyContainer: turning
-// it off ends the running turn, stops the adapter without starting the
-// next, and releases the container kept ready; turning it on again starts
-// nothing until the next prompt.
-func TestTurningTheAssistantOffStopsItAndReleasesTheReadyContainer(t *testing.T) {
+// TestTurningTheAssistantOffStopsItAndRemovesItsContainers: turning it off
+// ends the running turn, stops the adapter without starting the next, and
+// destroys the container it ran in and the one kept ready; turning it on
+// again starts nothing until the next prompt.
+func TestTurningTheAssistantOffStopsItAndRemovesItsContainers(t *testing.T) {
 	w := newQueueWorld(t)
 	deadline := time.Now().Add(10 * time.Second)
 	for w.host.preparedCount() < 1 {
@@ -83,8 +83,8 @@ func TestTurningTheAssistantOffStopsItAndReleasesTheReadyContainer(t *testing.T)
 	if !w.host.started()[0].stopped() {
 		t.Fatal("the adapter still runs after the assistant was turned off")
 	}
-	if n := w.host.releasedCount(); n != 1 {
-		t.Fatalf("%d ready containers released, want 1", n)
+	if running, ready := w.host.containers(); running || ready {
+		t.Fatalf("after turning it off: container running %v, ready %v; want neither", running, ready)
 	}
 	w.until(running.ID, protocol.AssistantQueueFailed)
 	if _, err := w.svc.Prompt(t.Context(), w.member, "run echo one", "k1", nil, Door("")); !errors.Is(err, ErrOff) {

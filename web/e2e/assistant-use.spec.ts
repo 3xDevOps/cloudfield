@@ -31,7 +31,7 @@ async function openSetting(page: Page, base: string) {
   url.searchParams.set('page', 'settings')
   url.searchParams.set('id', 'assistant')
   await page.goto(url.toString())
-  const toggle = page.getByRole('switch', { name: 'Use the Assistant' })
+  const toggle = page.getByRole('checkbox', { name: 'Use the Assistant' })
   await expect(toggle).toBeEnabled()
   return toggle
 }
