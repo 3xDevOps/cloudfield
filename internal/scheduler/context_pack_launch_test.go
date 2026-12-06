@@ -63,7 +63,7 @@ func TestKnowledgePackWrittenThenFenced(t *testing.T) {
 	e, h, seed, run := launchPacked(t)
 	addRule(t, e, h.Service)
 	var first *store.KnowledgeDelivery
-	got, err := e.sched.resolvePack(t.Context(), run, channelSystemPrompt, func(p *contextPack) error {
+	got, err := e.sched.resolvePack(t.Context(), run, launchRoute(channelSystemPrompt), func(p *contextPack) error {
 		if first == nil {
 			first = p.delivery
 			if _, err := h.Remove(context.WithoutCancel(t.Context()), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: seed.pin}); err != nil {
@@ -261,13 +261,13 @@ func TestKnowledgeCodexRouteMeasuredQuoted(t *testing.T) {
 				t.Fatal(err)
 			}
 			d := latestDelivery(t, e, run.ID)
-			quoted, _ := json.Marshal(d.Body)
-			indexed := strings.Contains(d.Body, "## Not shown (over budget)")
+			quoted, _ := json.Marshal(d.InlineBody)
+			indexed := strings.Contains(d.InlineBody, "## Not shown (over budget)")
 			if agent == "codex" && (len(quoted)-2 > protocol.KnowledgeArgvBytes || !indexed) {
 				t.Fatalf("codex route is %d bytes quoted, indexed %v; want it within %d with rules indexed", len(quoted)-2, indexed, protocol.KnowledgeArgvBytes)
 			}
 			if agent == "claude" && indexed {
-				t.Fatalf("claude route indexed rules at %d bytes raw", len(d.Body))
+				t.Fatalf("claude route indexed rules at %d bytes raw", len(d.InlineBody))
 			}
 		})
 	}
@@ -366,7 +366,7 @@ func TestKnowledgeHandoffBeforeTheFirstConversation(t *testing.T) {
 	d := latestDelivery(t, e.testEnv, launched.ID)
 	prompt := strings.Join(textOf(e.rt.all()[0].wire.prompts(t)[0]), "")
 	if strings.Contains(d.Body, "make fmt-check") || strings.Contains(prompt, "make fmt-check") ||
-		!strings.Contains(prompt, d.Body) {
+		!strings.Contains(prompt, d.InlineBody) {
 		t.Fatalf("first prompt %q, delivery %+v; want the new owner's pack without %q", prompt, d, seed.ruleText)
 	}
 }
@@ -550,8 +550,8 @@ func TestKnowledgePendingInstructionsFollowTheirOwner(t *testing.T) {
 		<-handOff(t, e.sched, e.testEnv, run.ID, to.ID, func() bool { return true })
 		got := firstMessage(t, e, run.ID)
 		d := latestDelivery(t, e.testEnv, run.ID)
-		if strings.Contains(got, seed.ruleText) || !strings.Contains(got, d.Body) || strings.Contains(d.Body, seed.ruleText) {
-			t.Fatalf("first message %q, delivery %q; want the new owner's pack without the launcher's rule", got, d.Body)
+		if strings.Contains(got, seed.ruleText) || !strings.Contains(got, d.InlineBody) || strings.Contains(d.InlineBody, seed.ruleText) {
+			t.Fatalf("first message %q, delivery %q; want the new owner's pack without the launcher's rule", got, d.InlineBody)
 		}
 	})
 	t.Run("surviving open", func(t *testing.T) {

@@ -338,12 +338,13 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 }
 
 // pendingPack is what undelivered first-message instructions need while
-// they carry a launch's pack: the owner it was resolved for, its delivery,
-// the guide that builds them again for another, and what the switch off
-// gives.
+// they carry a launch's or an open's pack: the owner it was resolved for,
+// its delivery and the route that recorded it, the guide that builds them
+// again for another, and what the switch off gives.
 type pendingPack struct {
 	owner    domain.MemberID
 	delivery int64
+	route    packRoute
 	guide    coordhooks.Guide
 	unpacked string
 }
@@ -410,7 +411,7 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 	if owned.MemberID == c.pending.owner {
 		return release, nil
 	}
-	pack, err := d.s.resolvePack(ctx, owned, channelFirstMessage, nil)
+	pack, err := d.s.resolvePack(ctx, owned, c.pending.route, nil)
 	if err == nil {
 		err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID)
 	}
@@ -418,7 +419,7 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 		var text string
 		if text, err = d.s.briefedInstructions(ctx, c.pending.guide, owned, true, pack); err == nil {
 			c.text = text
-			c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, guide: c.pending.guide, unpacked: c.pending.unpacked}
+			c.pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: c.pending.route, guide: c.pending.guide, unpacked: c.pending.unpacked}
 		}
 	}
 	if err != nil {
@@ -794,7 +795,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		}
 	}
 	if packed && pack == nil {
-		if pack, err = d.s.resolvePack(ctx, owned, acpChannel(profile), nil); err != nil {
+		if pack, err = d.s.resolvePack(ctx, owned, launchRoute(acpChannel(profile)), nil); err != nil {
 			return err
 		}
 	}
@@ -814,7 +815,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		if uerr = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID); uerr != nil {
 			return uerr
 		}
-		pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, guide: guide, unpacked: unpacked}
+		pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: launchRoute(channelFirstMessage), guide: guide, unpacked: unpacked}
 	}
 	runtime.Part(ctx, "agent_prep")
 	var exec, bridge runtime.ManagedExec

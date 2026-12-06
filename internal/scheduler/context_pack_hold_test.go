@@ -344,8 +344,8 @@ func (e *freshEnv) handedOver(t *testing.T, release func(), before int) {
 	time.Sleep(time.Second)
 	got := systemPrompts(t, e.rt)
 	d := latestDelivery(t, e.testEnv, e.run.ID)
-	if len(got) != before+1 || !strings.HasSuffix(got[before], "\n\n"+d.Body) || strings.Contains(got[before], e.seed.ruleText) || strings.Contains(d.Body, e.seed.ruleText) {
-		t.Fatalf("%d conversations after the hold, the first with %q; want one, with the new owner's pack %q", len(got)-before, got[min(before, len(got)-1)], d.Body)
+	if len(got) != before+1 || !strings.HasSuffix(got[before], "\n\n"+d.InlineBody) || strings.Contains(got[before], e.seed.ruleText) || strings.Contains(d.InlineBody, e.seed.ruleText) {
+		t.Fatalf("%d conversations after the hold, the first with %q; want one, with the new owner's pack %q", len(got)-before, got[min(before, len(got)-1)], d.InlineBody)
 	}
 }
 

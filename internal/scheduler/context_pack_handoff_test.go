@@ -80,8 +80,8 @@ func (e *handoffEnv) owed() bool {
 func (e *handoffEnv) newOwners(t *testing.T, got string) {
 	t.Helper()
 	d := latestDelivery(t, e.testEnv, e.run.ID)
-	if strings.Contains(got, e.seed.ruleText) || strings.Count(got, d.Body) != 1 || strings.Count(got, "<cloudfield-context") != 1 || strings.Contains(d.Body, e.seed.ruleText) {
-		t.Fatalf("prompt %q, delivery %q; want the new owner's pack once, without the launcher's rule", got, d.Body)
+	if strings.Contains(got, e.seed.ruleText) || strings.Count(got, d.InlineBody) != 1 || strings.Count(got, "<cloudfield-context") != 1 || strings.Contains(d.InlineBody, e.seed.ruleText) {
+		t.Fatalf("prompt %q, delivery %q; want the new owner's pack once, without the launcher's rule", got, d.InlineBody)
 	}
 }
 

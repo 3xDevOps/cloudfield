@@ -25,7 +25,7 @@ func TestPurgedPackIsResolvedAgain(t *testing.T) {
 			('note-b', 'w1', 'gotcha', 'workspace', 'agent', '', 'Pinned tapir', 'Pinned tapir', 'm-ada', 'r2', 'h2', 'm-root', 2, 2, 2);`)
 	ctx := context.Background()
 	line := func(id string) KnowledgePackLine {
-		return KnowledgePackLine{ItemID: id, Version: 1, Block: "reference", Shown: "title"}
+		return KnowledgePackLine{Form: KnowledgeFormFile, ItemID: id, Version: 1, Block: "reference", Shown: "title"}
 	}
 	settle := func(d *KnowledgeDelivery) {
 		t.Helper()
@@ -328,13 +328,13 @@ func TestWithdrawnLineNeedsItsVersion(t *testing.T) {
 	if _, err := db.ActivateKnowledge(ctx, "w1", rule.ID, 1, "m-root"); err != nil {
 		t.Fatal(err)
 	}
-	shown := recordPack(t, db, "r4", KnowledgeLaunch, "h1", "pack: okapiquartz", KnowledgePackLine{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "full"})
+	shown := recordPack(t, db, "r4", KnowledgeLaunch, "h1", "pack: okapiquartz", KnowledgePackLine{Form: KnowledgeFormFile, ItemID: rule.ID, Version: 1, Block: "authority", Shown: "full"})
 	if err := db.RecordKnowledgeWrite(ctx, shown.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	built := &KnowledgePack{Member: packMember, RunID: "r4", After: shown.ID, Resolve: mark(t, db, "r4"), Seq: 2, Event: KnowledgeUpdate, Channel: "file",
 		Hash: "h2", Body: "pack: withdrawn since okapiquartz",
-		Lines: []KnowledgePackLine{{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "withdrawn"}}}
+		Lines: []KnowledgePackLine{{Form: KnowledgeFormFile, ItemID: rule.ID, Version: 1, Block: "authority", Shown: "withdrawn"}}}
 	if _, err := db.db.ExecContext(ctx, `DELETE FROM knowledge_versions WHERE item_id = ? AND version = 1`, rule.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestWithdrawnLineNeedsItsVersion(t *testing.T) {
 		t.Fatalf("a withdrawn line rendered before its version was purged = %v; want a conflict", err)
 	}
 	purged, err := tryPack(db, &KnowledgePack{Member: packMember, RunID: "r4", Event: KnowledgeUpdate, Channel: "file", Hash: "h3", Body: "pack: rule v1 purged",
-		Lines: []KnowledgePackLine{{ItemID: rule.ID, Version: 1, Block: "authority", Shown: "purged"}}})
+		Lines: []KnowledgePackLine{{Form: KnowledgeFormFile, ItemID: rule.ID, Version: 1, Block: "authority", Shown: "purged"}}})
 	if err != nil {
 		t.Fatalf("a purged line for the missing version: %v", err)
 	}

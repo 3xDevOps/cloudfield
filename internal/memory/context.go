@@ -51,23 +51,27 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 
 // KnowledgePack is session p.RunID's context as KnowledgeContext resolves
 // it, rendered at the version version gives for its hash under the
-// inline budgets (section 7.1.3 of the knowledge layer plan). A quoted
+// inline budgets (section 7.1.3 of the knowledge layer plan): pack, the
+// whole pack, and route, what the session's route carries. A quoted
 // route, which reaches the agent as a JSON string, also keeps the whole
-// pack within protocol.KnowledgeArgvBytes once quoted.
-func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (protocol.KnowledgeContextResult, error) {
+// pack within protocol.KnowledgeArgvBytes once quoted; any other route
+// carries the whole pack.
+func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (pack, route protocol.KnowledgeContextResult, err error) {
 	r, err := s.resolveContext(ctx, reader, p)
 	if err != nil {
-		return protocol.KnowledgeContextResult{}, err
+		return protocol.KnowledgeContextResult{}, protocol.KnowledgeContextResult{}, err
 	}
+	at := version(r.authority.hash)
 	budgets := []budget{{protocol.KnowledgeAuthorityBytes, rawBytes}}
-	if quoted {
-		whole := protocol.KnowledgeArgvBytes
-		if r.ref.Text != "" {
-			whole -= quotedLen("\n" + r.ref.Text)
-		}
-		budgets = append(budgets, budget{whole, quotedLen})
+	pack = r.render(at, budgets...)
+	if !quoted {
+		return pack, pack, nil
 	}
-	return r.render(version(r.authority.hash), budgets...), nil
+	whole := protocol.KnowledgeArgvBytes
+	if r.ref.Text != "" {
+		whole -= quotedLen("\n" + r.ref.Text)
+	}
+	return pack, r.render(at, append(budgets, budget{whole, quotedLen})...), nil
 }
 
 // budget is a limit on what an authority block holds, in bytes as size

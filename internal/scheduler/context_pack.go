@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,15 +13,35 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A session's pack is given once, at its launch: every retry of that
-// launch, and a launch given its pack again for a new owner, records under
-// this attempt.
+// A session's launch gives its pack under this attempt: every retry of
+// that launch, and a launch given its pack again for a new owner, records
+// under it. Each open after it is its own attempt.
 const launchAttempt = "launch"
+
+// packRoute is the launch or open that gives a session its context pack:
+// attempt is the same on every retry of it, channel the route the pack
+// rides, and unreached an open whose route gives the running agent
+// nothing, so the pack is recorded with no route form and owes a notice.
+type packRoute struct {
+	event     store.KnowledgeDeliveryEvent
+	attempt   string
+	channel   string
+	unreached bool
+}
+
+func launchRoute(channel string) packRoute {
+	return packRoute{event: store.KnowledgeLaunch, attempt: launchAttempt, channel: channel}
+}
+
+func openRoute(channel string, unreached bool) packRoute {
+	return packRoute{event: store.KnowledgeOpen, attempt: "open-" + rand.Text(), channel: channel, unreached: unreached}
+}
 
 // The channels a delivery names.
 const (
@@ -78,9 +99,10 @@ func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error)
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, harness.TaskPlaceholder) }), nil
 }
 
-// contextPack is what a launch carries in the brief's slot: the pack
-// recorded as delivery, with text the bytes its route gives, and owner
-// the member it was resolved for.
+// contextPack is what a launch or open carries in the brief's slot: the
+// pack recorded as delivery, with text the bytes its route gives, "" for
+// an open that reaches no agent, and owner the member it was resolved
+// for.
 type contextPack struct {
 	channel  string
 	text     string
@@ -262,9 +284,9 @@ const maxPackResolves = 3
 // fence, because a purge came between, is resolved again. A pack that
 // cannot be built refuses the launch with the error. A failed write, or a
 // failure to record it, is returned with the pack it was for.
-func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, channel string, publish func(*contextPack) error) (*contextPack, error) {
+func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, route packRoute, publish func(*contextPack) error) (*contextPack, error) {
 	for try := 1; ; try++ {
-		pack, gen, err := s.recordPack(ctx, run, channel)
+		pack, gen, err := s.recordPack(ctx, run, route)
 		if err == nil {
 			var writeErr error
 			if publish != nil {
@@ -293,10 +315,22 @@ func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, channel st
 	}
 }
 
+// openPack is resolvePack for an open, which gives no pack when it cannot
+// build one: the open goes on without, and the session's timeline says
+// why.
+func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRoute) *contextPack {
+	pack, err := s.resolvePack(ctx, run, route, nil)
+	if err != nil {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not given: "+err.Error())
+		return nil
+	}
+	return pack
+}
+
 // recordPack is one resolve of run's pack under a new resolve mark, which
-// it returns, 0 when none was given.
-func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel string) (*contextPack, int64, error) {
-	gen, err := s.cfg.Store.MarkKnowledgeResolve(ctx, run.ID, string(store.KnowledgeLaunch))
+// it returns, 0 when none was given. Both forms come from one resolve.
+func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, route packRoute) (*contextPack, int64, error) {
+	gen, err := s.cfg.Store.MarkKnowledgeResolve(ctx, run.ID, string(route.event))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -307,31 +341,41 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, channel str
 	var seq int
 	// Developer instructions reach the agent as a quoted string (codex's
 	// -c developer_instructions=...), so that route is measured quoted.
-	quoted := channel == channelDeveloper
-	pack, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, quoted, func(hash string) int {
+	quoted := route.channel == channelDeveloper
+	whole, given, err := s.cfg.Memory.KnowledgePack(ctx, run.MemberID, protocol.KnowledgeContextParams{RunID: string(run.ID)}, quoted, func(hash string) int {
 		seq = store.NextKnowledgeSeq(latest, hash)
 		return seq
 	})
 	if err != nil {
 		return nil, gen, err
 	}
-	p := &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: seq, Hash: pack.Hash, Event: store.KnowledgeLaunch, Channel: channel,
-		Attempt: launchAttempt, Body: pack.Text}
+	if route.unreached {
+		given = protocol.KnowledgeContextResult{}
+	}
+	p := &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: seq, Hash: whole.Hash, Event: route.event, Channel: route.channel,
+		Attempt: route.attempt, Unreached: route.unreached, Body: whole.Text, InlineBody: given.Text}
 	if latest != nil {
 		p.After = latest.ID
 	}
-	for _, l := range pack.Lines {
-		line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Block: l.Block, Shown: l.Shown, Why: l.Why}
-		if l.Session {
-			line.ItemID, line.RunID = "", domain.RunID(l.ID)
-		}
-		p.Lines = append(p.Lines, line)
-	}
+	p.Lines = append(packLines(store.KnowledgeFormFile, whole.Lines), packLines(store.KnowledgeFormInline, given.Lines)...)
 	d, err := s.cfg.Store.RecordKnowledgePack(ctx, p)
 	if err != nil {
 		return nil, gen, err
 	}
-	return &contextPack{channel: channel, text: pack.Text, owner: run.MemberID, delivery: d}, gen, nil
+	return &contextPack{channel: route.channel, text: given.Text, owner: run.MemberID, delivery: d}, gen, nil
+}
+
+// packLines are a pack's lines in form.
+func packLines(form string, lines []protocol.KnowledgeContextLine) []store.KnowledgePackLine {
+	out := make([]store.KnowledgePackLine, 0, len(lines))
+	for _, l := range lines {
+		line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Form: form, Block: l.Block, Shown: l.Shown, Why: l.Why}
+		if l.Session {
+			line.ItemID, line.RunID = "", domain.RunID(l.ID)
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // settleFirstMessage records the pack session run's newest delivery

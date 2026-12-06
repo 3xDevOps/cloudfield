@@ -245,7 +245,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	}()
 	var pack *contextPack
 	if packed {
-		pack, err = s.resolvePack(ctx, run, channel, publish)
+		pack, err = s.resolvePack(ctx, run, launchRoute(channel), publish)
 	} else {
 		err = publish(nil)
 	}
