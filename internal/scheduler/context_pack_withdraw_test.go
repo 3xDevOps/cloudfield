@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -235,4 +236,57 @@ func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
 		remove(t, e.testEnv, h, note)
 		files(t, e.coord, run.ID, coordtransport.NextCommandName)
 	})
+}
+
+// The command a Standard VM's wake leaves to start a new conversation, in
+// case reopening the old one fails, keeps its nonce and its command and
+// loses its pack once the switch is turned off. A mode switch since then
+// replaced it, and the sweep leaves the switch's file as it is.
+func TestKnowledgeAWakesFallbackCommandLosesItsPack(t *testing.T) {
+	for _, switched := range []bool{false, true} {
+		t.Run(map[bool]string{false: "fallback", true: "switched since"}[switched], func(t *testing.T) {
+			h := &hookedMemory{}
+			var sr *saveRuntime
+			e := newSwitchEnv(t, withHookedMemory(t, h), func(cfg *Config) {
+				sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
+				cfg.Runtime = sr
+			})
+			seed := seedKnowledge(t, e.testEnv, h.Service, true)
+			run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
+			waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+			e.sched.mu.Lock()
+			e.sched.runs[run.ID].agentSessionID = "sess-1"
+			e.sched.mu.Unlock()
+			if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatalf("Relaunch: %v", err)
+			}
+			before := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+			if !strings.Contains(before, "<cloudfield-context") {
+				t.Fatalf("fallback command after the start %q; want the pack", before)
+			}
+			if switched {
+				if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow); err != nil {
+					t.Fatalf("switch to Enhanced: %v", err)
+				}
+				before = e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+			}
+			switchOff(t, e.testEnv)
+			e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+			after := e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+			if switched {
+				if after != before {
+					t.Fatalf("next-command file after the sweep %q; want the switch's %q as it was", after, before)
+				}
+				return
+			}
+			nonce, _, _ := strings.Cut(before, "\n")
+			if !strings.HasPrefix(after, nonce+"\n") || !strings.Contains(after, "exec ") || strings.Contains(after, "<cloudfield-context") ||
+				strings.Contains(after, firstLine(seed.ruleText)) {
+				t.Fatalf("fallback command after the switch-off %q; want nonce %q and the command without the pack", after, nonce)
+			}
+		})
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -366,10 +367,40 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 	if err = s.removeContext(run.ID); err != nil {
 		return err
 	}
+	if err = s.clearFallbackCommand(ctx, entry, run); err != nil {
+		return err
+	}
 	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
 		return nil
 	}
 	return s.withdrawInstructionsFile(ctx, entry, run, packed)
+}
+
+// clearFallbackCommand rewrites the fallback a Standard VM's wake left in
+// the next-command file with the same command and nonce and no pack, and
+// records nothing: until its next open, an agent whose reopened
+// conversation fails starts a new one without its pack.
+func (s *Scheduler) clearFallbackCommand(ctx context.Context, entry *supervised, run *domain.Run) error {
+	s.mu.Lock()
+	nonce, cid := entry.fallbackNonce, entry.containerID
+	s.mu.Unlock()
+	if nonce == "" {
+		return nil
+	}
+	argv, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
+	if err != nil {
+		return err
+	}
+	c := s.coordinationSeam()
+	sw := modeSwitch{s: s, c: c, entry: entry, run: run, profile: profile, cid: cid}
+	script, _, _, _, err := sw.terminalScript(ctx, nil, nonce, argv, run.Model)
+	if err != nil {
+		return err
+	}
+	if err = c.svc.WriteFiles(run.ID, map[string][]byte{coordtransport.NextCommandName: script}); err != nil {
+		return fmt.Errorf("rewrite the agent's command: %w", err)
+	}
+	return nil
 }
 
 // packPurged reports whether a purge deleted the text of delivery d.

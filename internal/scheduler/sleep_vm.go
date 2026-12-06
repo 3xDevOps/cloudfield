@@ -576,13 +576,15 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		return out, scriptErr
 	}
 	wrap := wrapTUICommand
+	var fallback string
 	session = cmp.Or(session, run.HarnessSessionID)
 	how.newConversation = len(profile.ResumeArgs) == 0 || !domain.ValidAgentSessionID(session)
 	if !how.newConversation {
 		how.unproven = true
 		if c != nil {
 			var fresh []byte
-			if fresh, err = script(rand.Text(), argv); err != nil {
+			fallback = rand.Text()
+			if fresh, err = script(fallback, argv); err != nil {
 				return nil, err
 			}
 			files[coordtransport.NextCommandName], wrap = fresh, wrapResumeCommand
@@ -597,6 +599,9 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
+		s.mu.Lock()
+		entry.fallbackNonce = fallback
+		s.mu.Unlock()
 	}
 	if err = saver.SetCommand(ctx, cid, wrap(dir, []string{"/bin/sh", "-c", string(boot)})); err != nil {
 		return nil, err

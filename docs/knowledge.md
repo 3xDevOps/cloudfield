@@ -298,7 +298,12 @@ off:
   the timeline note `instructions file not rewritten: <error>`. A
   session whose files cannot be cleared gets the timeline note
   `context pack not taken out of the session's files: <error>`; the
-  removal, purge or switch-off still stands.
+  removal, purge or switch-off still stands. The command a Standard VM's
+  wake leaves in `next-command` to start a new conversation, should
+  reopening the old one fail, keeps its command and nonce and loses its
+  pack; nothing is recorded, so until the next open such a new
+  conversation starts without the pack. After a server restart that
+  command is rewritten at the session's next wake.
 - An open whose agent did not run while it was stopped (a resume after a
   pause, the wake of a VM kept in memory, a relaunch, a switch between
   Standard and Enhanced) removes it, as needed, before the agent runs
