@@ -34,7 +34,12 @@ In order, as PID 1:
    disk over the program in the home ([Agent programs](#agent-programs)),
    then mounts each checkout disk ([Checkouts](#checkouts)) and, when there
    is one, starts git once in a view of them, as
-   [the git service](#the-git-service) does before it serves.
+   [the git service](#the-git-service) does before it serves. When a
+   mount targets `/run/aether`, the session directory, it also binds that
+   directory read-only at `/run/cloudfield`
+   ([Forwarded sockets](#forwarded-sockets)); nothing on the command line
+   asks for it, so a VM booted by an older server's command line gets it
+   too.
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
@@ -905,6 +910,15 @@ entry. The server re-creates that socket on every restart, and the guest
 then drops the bind; the helper watches the mount table and binds again. The first
 connection after that can be refused once, which the coordination client
 retries.
+
+`/run/cloudfield` is a bind of `/run/aether`, whose mount the helper makes
+shared first, so the two are peers: each bind over `coord3.sock`, the first
+and every one after a server restart, shows at both paths without a second
+listener or vsock port. A VM keeps the helper it booted with across a save,
+so a VM booted by a server from before the second path has only
+`/run/aether` until its next cold boot. If the bind fails, the helper logs
+`guest: the session directory is at /run/aether only` on the console and
+the session runs with `/run/aether` alone.
 
 ## Served sockets
 
