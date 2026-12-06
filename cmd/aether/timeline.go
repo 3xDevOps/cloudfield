@@ -211,6 +211,9 @@ func timelineDetail(ev protocol.Event, name func(string) string) string {
 				detail += " by " + string(v.Cause)
 			}
 		}
+		if v.Warning != "" {
+			detail += " · warning: " + v.Warning
+		}
 		return detail
 	case events.TimelinePayload:
 		detail := string(v.Kind)
