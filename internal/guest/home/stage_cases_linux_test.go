@@ -67,9 +67,13 @@ func TestAPinnedFileChangedWithoutATruncatingOpenStartsFromItsContent(t *testing
 			expectWhole(t, "the fsync", home, rel, b, old[:5]+"XYZ"+old[8:50])
 			f.release()
 			size = 20
+			before := inode(t, filepath.Join(home, rel))
 			r, _ = a.Setattr(t.Context(), &guestpb.HomeSetattrRequest{Path: pinnedShare(rel), Size: &size})
 			f.must("a size set by path with no handle open", r.GetErrno())
 			expectWhole(t, "a size set by path with no handle open", home, rel, b, old[:5]+"XYZ"+old[8:20])
+			if inode(t, filepath.Join(home, rel)) == before {
+				t.Errorf("a size set by path with no handle open cut the file in place")
+			}
 		})
 	}
 }
