@@ -69,7 +69,7 @@ func (h *harness) follow(member *domain.Member, run *domain.Run) protocol.Watch 
 func TestAssistantWatchWritesNewsToTheConversationAndPushesOnlyWhatTheRunDoesNot(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.level(h.ada, protocol.NotifyAll)
+	h.notifyAll(h.ada)
 	h.assistant = &conversation{}
 	_ = h.svc.Close()
 	h.start()
@@ -518,7 +518,7 @@ func (h *harness) useAssistant(member *domain.Member, on bool) {
 func TestAssistantOffPausesItsWatches(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.level(h.ada, protocol.NotifyAll)
+	h.notifyAll(h.ada)
 	talk := &conversation{}
 	h.assistant = talk
 	_ = h.svc.Close()
@@ -654,7 +654,7 @@ func TestAssistantOffKeepsAdoptedWatchesNotifying(t *testing.T) {
 		t.Run(order[0]+" then "+order[1], func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
-			h.level(h.ada, protocol.NotifyAll)
+			h.notifyAll(h.ada)
 			talk := &conversation{}
 			h.assistant = talk
 			_ = h.svc.Close()

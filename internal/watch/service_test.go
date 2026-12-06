@@ -337,9 +337,9 @@ func (h *harness) quiet(member *domain.Member) {
 	}
 }
 
-func (h *harness) level(member *domain.Member, level string) {
+func (h *harness) notifyAll(member *domain.Member) {
 	h.t.Helper()
-	if _, err := h.svc.SetPrefs(h.ctx, member.ID, protocol.NotifyPrefs{Level: level}); err != nil {
+	if _, err := h.svc.SetPrefs(h.ctx, member.ID, protocol.NotifyPrefs{Level: protocol.NotifyAll}); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -1188,7 +1188,7 @@ func TestNeedAnsweredBeforeThePushIsDropped(t *testing.T) {
 func TestDeliveredNeedIsWithdrawnWhenItEnds(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.level(h.bob, protocol.NotifyAll)
+	h.notifyAll(h.bob)
 	phone := h.subscribe(h.bob)
 	run := h.run(h.ada, "Rotate the keys")
 	w := h.watch(h.bob, runTarget(run)).Watch
@@ -1708,7 +1708,7 @@ func TestTheLevelBatchesWhatDoesNotBlock(t *testing.T) {
 		t.Fatalf("push of the end = %+v, want delivered in the digest", d)
 	}
 
-	h.level(h.ada, protocol.NotifyAll)
+	h.notifyAll(h.ada)
 	c := h.run(h.bob, "Ends at once")
 	wc := h.watch(h.ada, runTarget(c)).Watch
 	h.status(c, domain.RunInterrupted, "", "")
