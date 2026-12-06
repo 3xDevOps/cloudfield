@@ -557,8 +557,9 @@ The rest goes with the session or its workspace. A member who may view
 the session reads what its newest pack named, each item and session only
 if they may read it, in its
 [Context section](knowledge.md#the-context-section). A member's own
-rules, pins and decisions show there only to the member the pack was
-resolved for. `knowledge_packs` records are readable by the member they
+rules, pins and decisions are listed there only for the member the pack
+was resolved for; they stay searchable by everyone who reaches the
+workspace, as team memory is. `knowledge_packs` records are readable by the member they
 were made for, and by a workspace admin only when the pack holds none of
 another member's own items. The member it was resolved for reads its
 text also after the session changed hands; a pack recorded without its member goes

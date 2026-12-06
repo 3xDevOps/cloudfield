@@ -210,8 +210,11 @@ The **context pack** is the text that replaces the team memory brief in
 a session's instructions where the workspace's knowledge switch is on.
 `knowledge.context` shows what it would hold now, to a member who may view the
 session, refused while the session's owner or that member does not reach
-every workspace it mounts. A member's own rules, pins and decisions appear
-only when that member reads their own session. It has two blocks:
+every workspace it mounts. A member's own rules, pins and decisions go
+only into that member's context packs and are listed in Details only for
+that member; they stay searchable by everyone who reaches the workspace,
+as for any team memory note ([Pin a note](memory.md#pin-a-note)). It has
+two blocks:
 
 - `<cloudfield-context>`: the active rules, directives and decisions a
   person approved whose scope covers the session, each in full with its
@@ -561,8 +564,8 @@ the session's newest pack:
 
 You see only the lines you may read; a count stands for the rest: items
 outside the workspaces you reach and, for the member the pack was made
-for, items removed since. A member's own rules, pins and decisions show
-only to the member the pack was made for: anyone else, admins and a new
+for, items removed since. A member's own rules, pins and decisions are
+listed only for the member the pack was made for: anyone else, admins and a new
 owner after a handoff too, gets no line or count for one, nor for an
 item removed since. `knowledge_packs` records are readable by the member
 they were made for, and by a workspace admin only when the pack holds
