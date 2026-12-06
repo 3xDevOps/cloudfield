@@ -53,7 +53,6 @@ type vmWatch struct {
 	// completely, so an honest session keeps its overlap and totals.
 	lastFiles  []events.FileDiffStat
 	historyGap bool
-	notCurrent *events.DiffNotCurrent
 	lastWarn   time.Time
 	// held answers the VM's held events of one count; the next count's
 	// first event starts a new budget of ids. heldIDs and heldAt bound them
@@ -266,7 +265,12 @@ func (w *vmWatch) record(data []byte) error {
 	}
 	if payload.Tree == "" {
 		w.historyGap = true
-		return w.publishNotCurrent(ctx, payload.SnapshotError)
+		// No snapshot tree to verify a file set against, so show the last
+		// recorded interval's server-verified files rather than the guest's
+		// claimed list; an honest session that hit a gap keeps its overlap.
+		payload.HistoryGap, payload.ParentTree = true, ""
+		payload.Files, payload.Truncated = w.lastFiles, false
+		return w.e.publishRunDiff(ctx, w.run, payload)
 	}
 	store, err := w.e.snapshotStorePath(w.run)
 	if err != nil {
@@ -301,7 +305,7 @@ func (w *vmWatch) record(data []byte) error {
 		if publishErr := w.e.publishRunDiff(ctx, w.run, next); publishErr != nil {
 			return publishErr
 		}
-		w.lastFiles, w.notCurrent = files, nil
+		w.lastFiles = files
 		return nil
 	})
 	if tree != "" {
@@ -374,32 +378,9 @@ func (e *Engine) isAncestor(ctx context.Context, store, ancestor, commit string)
 	return err == nil
 }
 
-// publishNotCurrent publishes that the diff stopped being current when the
-// VM's snapshot first fails, and again when its error changes.
-func (w *vmWatch) publishNotCurrent(ctx context.Context, snapshotError string) error {
-	cause := "the session VM could not take a snapshot"
-	if snapshotError == vmSnapshotTooLarge {
-		cause = "the session VM's files exceed 128 MiB or its free disk headroom"
-	}
-	if w.notCurrent != nil && w.notCurrent.Error == cause {
-		return nil
-	}
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause}
-	if w.notCurrent != nil {
-		state.Since = w.notCurrent.Since
-	}
-	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
-		return err
-	}
-	w.notCurrent = state
-	return nil
-}
-
-const vmSnapshotTooLarge = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
-
 var vmSnapshotErrors = map[string]bool{
-	"Snapshot history unavailable; current change statistics remain live.": true,
-	vmSnapshotTooLarge: true,
+	"Snapshot history unavailable; current change statistics remain live.":               true,
+	"Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom.": true,
 }
 
 // decodeVMDiff reads the run.diff payload a VM sent, refusing anything a
