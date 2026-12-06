@@ -2566,9 +2566,13 @@ the checkout joins packs. A pack or loose object that another process holds
 a lease on is left out of that update, and an operation that needs it fails
 naming the missing object. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's
-`.git/objects`, as an earlier version wrote it, at `checkout-reader/`; one
-it cannot rewrite stops the start with `gitengine: diff history of session
-<run-id>:` and the file error.
+`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. When
+it cannot rewrite that file it logs `gitengine: cannot point a diff history at
+its checkout reader; removing its alternates` with `run=<run-id>` and the
+error, and removes the file: until the session's next snapshot or diff
+rewrites it, git reading that history fails with its own missing-object
+error. A file it cannot remove either is logged as `gitengine: cannot remove
+the alternates of a diff history`, and the start goes on.
 
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an

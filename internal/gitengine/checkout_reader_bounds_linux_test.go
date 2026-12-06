@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -132,6 +134,44 @@ func TestServerStartPointsStoresNamingTheirCheckoutAtTheReader(t *testing.T) {
 	}
 	if patch, patchErr := again.RunPatch(t.Context(), readerRun, PatchRequest{}); patchErr != nil || !strings.Contains(patch.Text, "+new") {
 		t.Fatalf("RunPatch = %q, %v", patch.Text, patchErr)
+	}
+}
+
+// TestServerStartsPastAStoreItCannotPointAtTheReader leaves a file where a
+// store's checkout reader would go, so its alternates cannot name it.
+func TestServerStartsPastAStoreItCannotPointAtTheReader(t *testing.T) {
+	e, checkout := writeCheckout(t, readerWS, readerRun)
+	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	readerSnapshot(t, e, checkout)
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	store, err := e.snapshotStorePath(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternates := filepath.Join(store, "objects", "info", "alternates")
+	putFile(t, alternates, filepath.Join(checkout, ".git", "objects")+"\n")
+	if err = os.RemoveAll(filepath.Join(store, checkoutReaderDir)); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(store, checkoutReaderDir), "not a folder\n")
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	again, err := New(e.cfg)
+	slog.SetDefault(previous)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if !strings.Contains(logs.String(), "run="+string(readerRun)) || !strings.Contains(logs.String(), "checkout reader") {
+		t.Fatalf("the start logged %q, want a line naming %s", logs.String(), readerRun)
+	}
+	if _, statErr := os.Lstat(alternates); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("the store's alternates are still there: %v", statErr)
+	}
+	if out, gitErr := exec.Command("git", "--git-dir", store, "cat-file", "-e", head).CombinedOutput(); gitErr == nil {
+		t.Fatalf("git found the checkout's %s through the store: %s", head, out)
 	}
 }
 

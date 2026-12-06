@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,35 +163,42 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 
 // retireCheckoutAlternates points every snapshot store whose alternates name
 // its checkout's objects, as an earlier server wrote them, at its checkout
-// reader, which the next operation on the store fills.
+// reader, which the next operation on the store fills. A store it cannot
+// point there loses its alternates instead, so git reading it fails rather
+// than read the checkout, until scratchObjects rewrites them; that store
+// does not stop the start.
 func (e *Engine) retireCheckoutAlternates() error {
 	entries, err := os.ReadDir(e.cfg.CheckoutsDir)
 	if err != nil {
 		return fmt.Errorf("gitengine: list diff history: %w", err)
 	}
-	var errs []error
 	for _, entry := range entries {
 		key, ok := strings.CutSuffix(entry.Name(), snapshotStoreSuffix)
 		if !ok || !entry.IsDir() || validateID(key) != nil {
 			continue
 		}
 		store := filepath.Join(e.cfg.CheckoutsDir, entry.Name())
-		data, readErr := os.ReadFile(filepath.Join(store, "objects", "info", "alternates"))
-		if errors.Is(readErr, fs.ErrNotExist) || readErr == nil && filepath.Clean(strings.TrimSpace(string(data))) != filepath.Join(e.cfg.CheckoutsDir, key, ".git", "objects") {
+		alternates := filepath.Join(store, "objects", "info", "alternates")
+		data, err := os.ReadFile(alternates)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && filepath.Clean(strings.TrimSpace(string(data))) != filepath.Join(e.cfg.CheckoutsDir, key, ".git", "objects") {
 			continue
 		}
 		reader := filepath.Join(store, checkoutReaderDir, "objects")
-		if readErr == nil {
-			readErr = os.MkdirAll(reader, 0o700)
+		if err == nil {
+			err = os.MkdirAll(reader, 0o700)
 		}
-		if readErr == nil {
-			_, readErr = borrowObjects(store, reader, domain.RunID(key))
+		if err == nil {
+			_, err = borrowObjects(store, reader, domain.RunID(key))
 		}
-		if readErr != nil {
-			errs = append(errs, fmt.Errorf("gitengine: diff history of session %s: %w", key, readErr))
+		if err == nil {
+			continue
+		}
+		slog.Warn("gitengine: cannot point a diff history at its checkout reader; removing its alternates", "run", key, "error", err)
+		if err = os.Remove(alternates); err != nil {
+			slog.Warn("gitengine: cannot remove the alternates of a diff history", "run", key, "error", err)
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // pruneReader removes from dst every file whose name the checkout's objects
