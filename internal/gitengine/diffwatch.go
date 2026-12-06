@@ -886,10 +886,12 @@ func (w *diffWatch) snapshot() {
 	// A base read cut short is the fork point, which would charge upstream
 	// changes to the run.
 	if baseErr != nil {
-		w.warnSnapshot(fmt.Errorf("gitengine: read HEAD and base: %w", baseErr))
+		baseErr = fmt.Errorf("gitengine: read HEAD and base: %w", baseErr)
+		w.warnSnapshot(baseErr)
 		w.historyGap = true
 		w.dirty = true
 		w.lastEvent = time.Now()
+		w.publishNotCurrent(baseErr)
 		return
 	}
 	// In a VM the server computes the file set from the tree and drops the

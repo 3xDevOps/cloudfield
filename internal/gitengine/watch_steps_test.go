@@ -181,6 +181,54 @@ func TestABaseStepCutShortPublishesNothing(t *testing.T) {
 	}
 }
 
+// A watch outside a VM whose HEAD and base step is cut short publishes no
+// tree and says the diff is not current, so the dashboard stops showing the
+// last one as current.
+func TestABaseStepCutShortMarksANonVMDiffNotCurrent(t *testing.T) {
+	run := domain.RunID("run-base-cut-local")
+	e, checkout := gitFilesCheckout(t, "ws-base-cut-local", run)
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e.cfg.Bus = bus
+	e.mu.Lock()
+	e.registry[run] = runInfo{workspace: "ws-base-cut-local", branch: "main"}
+	e.mu.Unlock()
+	sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunDiff}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	gitFileTest(t, checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`case " $* " in *" merge-base "*) touch %[1]s/ran && exec /bin/sleep 60 ;; esac`, dir))
+	e.snapshotStep = 2 * time.Second
+	w := &diffWatch{e: e, run: run, checkout: checkout, base: meta.Base, baseBranch: "main", ctx: t.Context()}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	w.snapshot()
+	if _, err = os.Stat(filepath.Join(dir, "ran")); err != nil {
+		t.Fatal("the base step never reached git merge-base")
+	}
+	select {
+	case ev := <-sub.Events():
+		payload := ev.Payload.(events.RunDiffPayload)
+		if payload.Tree != "" || payload.NotCurrent == nil || !strings.Contains(payload.NotCurrent.Error, "read HEAD and base") {
+			t.Fatalf("published %+v, want no tree and not_current naming the base step", payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a snapshot whose base step was cut short published no not_current")
+	}
+	if !w.dirty || !w.historyGap {
+		t.Fatalf("after the cut-short base step dirty = %t, history gap = %t; want both, to retry", w.dirty, w.historyGap)
+	}
+}
+
 // The server's checks of a VM's snapshot around the copy of its objects
 // each end with their step.
 func TestTheServerChecksAVMSnapshotInSteps(t *testing.T) {
