@@ -294,7 +294,9 @@ func TestARemovedVMCheckoutKeepsNoForkPointHistory(t *testing.T) {
 	tree := r.receive(t)
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
 	x := gitOutput(t, r.checkout, "rev-parse", "HEAD:x.bin")
-	if err := r.e.detachVMStore(context.Background(), baseRun); err != nil {
+	release, err := r.e.detachVMStore(context.Background(), baseRun)
+	release()
+	if err != nil {
 		t.Fatal(err)
 	}
 	r.prune(t)

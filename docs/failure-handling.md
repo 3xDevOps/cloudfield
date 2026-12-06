@@ -2601,7 +2601,21 @@ That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an
 extra repository, the repository of that one's workspace), where the ref
 `refs/aether/sessions/<run-id>` keeps it from `git gc` until the session is
-deleted. Deleting a workspace first copies the fork point into each store that
+deleted. The server writes and checks the store's new pack in a scratch folder
+beside it, `checkouts/<run-id>.diffsnap.share-*/`, before it changes the
+store, so a removal that fails leaves the history as it was.
+While it moves the history, git reads the checkout's objects through the
+checkout reader, as above. Any error, such as a full disk, a copy the free
+disk refuses or an object git cannot read, fails the removal, keeps the
+checkout and is retried as above; the server logs `gitengine: a session's
+history could not be shared and stays as it was` with the session and the
+error each time. When the error is `Permission denied` for an object under
+`checkouts/<run-id>/.git/objects/` or `checkouts/<run-id>.diffsnap/objects/`,
+make that file readable to the server's user and the next retry finishes.
+To give up the history instead, delete the session with **Delete run** or
+`cloudfield delete <session-id>`, which removes the checkout with its
+recorded history.
+Deleting a workspace first copies the fork point into each store that
 still reads it, such as another workspace's session that used it as an extra
 repository. Stores that older servers wrote with their own copy of the fork
 point shrink the same way, one at a time, after the server starts. A copy

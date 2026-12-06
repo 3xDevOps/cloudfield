@@ -1,0 +1,335 @@
+package gitengine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// historyPinRoot holds, in a workspace repository, one ref per snapshot store
+// that borrows its objects, naming the fork-point tree the store relies on.
+// git gc keeps what refs reach, so the tree outlives every branch that held it.
+const historyPinRoot = "refs/aether/sessions/"
+
+// shareAttempts bounds how often shareHistory builds again when the store's
+// refs or fork point moved while it built.
+const shareAttempts = 3
+
+// historyShareStep, when set, runs as a share enters each step.
+var historyShareStep func(key domain.RunID, step string)
+
+var errHistoryMoved = errors.New("the history's refs or fork point moved while it was shared")
+
+func shareStep(key domain.RunID, step string) {
+	if historyShareStep != nil {
+		historyShareStep(key, step)
+	}
+}
+
+// lockHistory takes repoMaintenanceMu, then the snapshot lock of key, as
+// evidence capture does, and returns their release.
+func (e *Engine) lockHistory(key domain.RunID) func() {
+	e.repoMaintenanceMu.Lock()
+	lock := e.snapshotLock(key)
+	lock.Lock()
+	return func() {
+		lock.Unlock()
+		e.repoMaintenanceMu.Unlock()
+	}
+}
+
+// historyShare is what the first two steps of a share built in scratch.
+type historyShare struct {
+	scratch string
+	// refs are the store's refs/aether/ refs the build read, base among them.
+	refs string
+	base string
+	// repo is the repository the store borrows from once shared, "" for none.
+	repo string
+	// pack is the new pack, without its extension, "" when there is nothing
+	// to pack.
+	pack string
+}
+
+// shareHistory gives the store of key its own pack of what its refs and keep
+// reach, beyond the fork-point tree when it borrows repo's objects from then
+// on, under a pin there. It builds and checks the pack in a scratch with no
+// lock held, bringing the checkout reader of checkout, when it is not "", up
+// to date before each build. Only then, under lock, it moves the pack in,
+// switches the alternates and drops the store's older packs. Any failure,
+// an object git cannot read among them, leaves the store as it was until the
+// alternates switch. It returns with lock held, its release to call whatever
+// the outcome.
+func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo, checkout string, keep []string, lock func(domain.RunID) func()) (func(), error) {
+	for range shareAttempts {
+		share, err := e.buildShare(ctx, key, store, repo, checkout, keep)
+		if err != nil {
+			return func() {}, err
+		}
+		release := lock(key)
+		err = e.applyShare(ctx, key, store, share)
+		if removeErr := os.RemoveAll(share.scratch); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("gitengine: remove the share scratch of session %s: %w", key, removeErr))
+		}
+		if !errors.Is(err, errHistoryMoved) {
+			return release, err
+		}
+		release()
+	}
+	return func() {}, fmt.Errorf("gitengine: the history of session %s: %w %d times", key, errHistoryMoved, shareAttempts)
+}
+
+func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, checkout string, keep []string) (share *historyShare, err error) {
+	shareStep(key, "build")
+	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/aether/")
+	if err != nil {
+		return nil, err
+	}
+	if checkout != "" {
+		if _, err = e.scratchObjects(ctx, store, checkout, key); err != nil {
+			return nil, err
+		}
+	}
+	scratch, err := e.scratchBeside(key, "share")
+	if err != nil {
+		return nil, err
+	}
+	share = &historyShare{scratch: scratch, refs: refs}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(scratch))
+		}
+	}()
+	roots := slices.Clone(keep)
+	for line := range strings.SplitSeq(strings.TrimSpace(refs), "\n") {
+		id, ref, _ := strings.Cut(line, " ")
+		if ref == "refs/aether/base" {
+			share.base = id
+		}
+		if id != "" {
+			roots = append(roots, id)
+		}
+	}
+	var exclude []string
+	if repo != "" && share.base != "" && e.holdsTree(ctx, repo, share.base) {
+		share.repo = repo
+		exclude = []string{"^" + share.base}
+	}
+	listed, _, err := e.listHistory(ctx, store, roots, exclude)
+	if err != nil {
+		return nil, err
+	}
+	format, err := e.git(ctx, store, "rev-parse", "--show-object-format")
+	if err != nil {
+		return nil, err
+	}
+	check := filepath.Join(scratch, "check")
+	if _, err = e.git(ctx, "", "init", "--bare", "--quiet", "--object-format="+format, check); err != nil {
+		return nil, err
+	}
+	if share.repo != "" {
+		if _, err = borrowObjects(check, filepath.Join(repo, "objects"), key); err != nil {
+			return nil, err
+		}
+	}
+	if len(listed) > 0 {
+		if share.pack, err = e.packHistory(ctx, store, check, listed); err != nil {
+			return nil, err
+		}
+	}
+	shareStep(key, "verify")
+	if err = e.verifyShare(ctx, check, roots, share); err != nil {
+		return nil, err
+	}
+	return share, nil
+}
+
+// listHistory lists the objects roots reach in dir, but for what exclude
+// reaches, and apart those git reports missing.
+func (e *Engine) listHistory(ctx context.Context, dir string, roots, exclude []string) (present, missing []string, err error) {
+	if len(roots) == 0 {
+		return nil, nil, nil
+	}
+	input := strings.Join(slices.Concat(roots, exclude), "\n") + "\n"
+	out, err := e.gitInput(ctx, dir, e.gitEnv(), []byte(input), "rev-list", "--objects", "--no-object-names", "--missing=print", "--stdin")
+	if err != nil {
+		return nil, nil, err
+	}
+	for id := range strings.FieldsSeq(out) {
+		if gone, ok := strings.CutPrefix(id, "?"); ok {
+			missing = append(missing, gone)
+		} else {
+			present = append(present, id)
+		}
+	}
+	return present, missing, nil
+}
+
+// packHistory packs ids from store into check, a new repository, which
+// indexes them by content (packOwn), and returns the pack's path without its
+// extension.
+func (e *Engine) packHistory(ctx context.Context, store, check string, ids []string) (string, error) {
+	if err := e.packOwn(ctx, store, e.gitEnv(), check, ids); err != nil {
+		return "", err
+	}
+	indexes, err := filepath.Glob(filepath.Join(check, "objects", "pack", "pack-*.idx"))
+	if err != nil {
+		return "", err
+	}
+	if len(indexes) != 1 {
+		return "", fmt.Errorf("gitengine: pack the history: %d packs where one was written", len(indexes))
+	}
+	return strings.TrimSuffix(indexes[0], ".idx"), nil
+}
+
+// verifyShare checks, in check, which holds the new pack and borrows only
+// what the store will, that roots reach no object check lacks, and, shared,
+// that every object beyond the fork-point tree is in the pack.
+func (e *Engine) verifyShare(ctx context.Context, check string, roots []string, share *historyShare) error {
+	var exclude []string
+	if share.repo != "" {
+		exclude = []string{"^" + share.base}
+	}
+	listed, missing, err := e.listHistory(ctx, check, roots, exclude)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("gitengine: the history's new pack lacks %s", missing[0])
+	}
+	if share.repo == "" {
+		return nil
+	}
+	held := make(map[string]bool)
+	if share.pack != "" && len(listed) > 0 {
+		wanted := make(map[string]bool, len(listed))
+		for _, id := range listed {
+			wanted[id] = true
+		}
+		format := "sha1"
+		if len(listed[0]) == 64 {
+			format = "sha256"
+		}
+		if err = packHolds(ctx, e.cfg.GitPath, share.pack+".idx", format, wanted, held); err != nil {
+			return err
+		}
+	}
+	for _, id := range listed {
+		if !held[id] {
+			return fmt.Errorf("gitengine: the history's new pack lacks %s", id)
+		}
+	}
+	return nil
+}
+
+// applyShare is a share's steps under the locks: it moves the new pack into
+// store, switches its alternates and pins, then drops what the store no
+// longer needs. Refs or a fork point that moved since the build are
+// errHistoryMoved, with the store unchanged.
+func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string, share *historyShare) (err error) {
+	shareStep(key, "move")
+	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/aether/")
+	if err != nil {
+		return err
+	}
+	if refs != share.refs || share.repo != "" && !e.holdsTree(ctx, share.repo, share.base) {
+		return errHistoryMoved
+	}
+	packs := filepath.Join(store, "objects", "pack")
+	if err = movePack(share.pack, packs); err != nil {
+		return fmt.Errorf("gitengine: move the history's new pack into place: %w", err)
+	}
+	shareStep(key, "switch")
+	lender, err := e.borrowedRepo(store)
+	if err != nil {
+		return err
+	}
+	if share.repo != "" {
+		pin := historyPinRoot + string(key)
+		if _, err = e.git(ctx, share.repo, "update-ref", pin, share.base); err != nil {
+			return err
+		}
+		defer func() {
+			if borrowed, _ := e.borrowedRepo(store); err != nil && borrowed != share.repo {
+				_, unpinErr := e.git(context.WithoutCancel(ctx), share.repo, "update-ref", "-d", pin)
+				err = errors.Join(err, unpinErr)
+			}
+		}()
+	}
+	if err = e.switchAlternates(ctx, store, share.repo, key); err != nil {
+		return err
+	}
+	if lender != "" {
+		release, fenceErr := e.fenceRepo(ctx, lender)
+		if fenceErr != nil {
+			return fenceErr
+		}
+		if share.repo == "" {
+			err = e.unpinHistory(ctx, key, lender)
+		} else if _, err = e.git(ctx, lender, "update-ref", "-d", heldPinRoot+string(key)); err == nil {
+			// The store holds its own copy now of all but the fork-point
+			// tree, which the pin keeps, so nothing it reads needs the held
+			// pin.
+			e.forgetHeldPin(key)
+		}
+		release()
+		if err != nil {
+			return err
+		}
+	}
+	shareStep(key, "drop")
+	old, err := os.ReadDir(packs)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range old {
+		if share.pack == "" || !strings.HasPrefix(entry.Name(), filepath.Base(share.pack)+".") {
+			if err = os.Remove(filepath.Join(packs, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	_, _, err = e.gitBareBounded(ctx, store, 0, "prune-packed")
+	return err
+}
+
+// movePack moves the files of pack, a path without its extension, into dir,
+// the index last, each synced, then syncs dir.
+func movePack(pack, dir string) error {
+	if pack == "" {
+		return nil
+	}
+	files, err := filepath.Glob(pack + ".*")
+	if err != nil {
+		return err
+	}
+	// The index goes last: git finds a pack by its index.
+	index := pack + ".idx"
+	files = append(slices.DeleteFunc(files, func(f string) bool { return f == index }), index)
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for _, file := range files {
+		moved := filepath.Join(dir, filepath.Base(file))
+		if err = os.Rename(file, moved); err != nil {
+			return err
+		}
+		if err = syncPath(moved); err != nil {
+			return err
+		}
+	}
+	return syncPath(dir)
+}
+
+// holdsTree reports whether repo has every object of tree.
+func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
+	_, _, err := e.gitBareBounded(ctx, repo, 0, "rev-list", "--objects", "--quiet", tree)
+	return err == nil
+}

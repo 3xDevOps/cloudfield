@@ -260,10 +260,19 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A share that fails once it pinned the fork point leaves no pin and the
+	// A share that stops before it moves its pack in leaves no pin and the
 	// store as it was.
-	if err = e.shareHistory(ctx, "run1", store, repo, strings.Repeat("1", len(base))); err == nil {
-		t.Fatal("a share that packs a missing object succeeded")
+	stopped, stop := context.WithCancel(ctx)
+	historyShareStep = func(_ domain.RunID, step string) {
+		if step == "move" {
+			stop()
+		}
+	}
+	release, err = e.shareHistory(stopped, "run1", store, repo, "", nil, e.lockHistory)
+	release()
+	historyShareStep = nil
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped share: %v", err)
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", historyPinRoot); pins != "" || objectBytes(t, store) != whole {
 		t.Fatalf("a failed share left pins %q and a store of %d bytes, of %d", pins, objectBytes(t, store), whole)
@@ -306,7 +315,9 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if _, err = e.git(ctx, repo, "update-ref", heldPinRoot+"run1", strings.TrimSpace(base)); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.shareHistory(ctx, "run1", store, ""); err != nil {
+	release, err = e.shareHistory(ctx, "run1", store, "", "", nil, e.lockHistory)
+	release()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", heldPinRoot); pins != "" {

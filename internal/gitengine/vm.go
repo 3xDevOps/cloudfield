@@ -316,18 +316,15 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 // store keeps the history, detached first: it keeps borrowing the fork
 // point from the workspace repository, pinned there, and holds the rest.
 func (e *Engine) removeVMCheckout(ctx context.Context, run domain.RunID, checkout, metaPath string) error {
-	e.repoMaintenanceMu.Lock()
-	defer e.repoMaintenanceMu.Unlock()
-	lock := e.snapshotLock(run)
-	lock.Lock()
-	defer lock.Unlock()
-	if err := e.detachVMStore(ctx, run); err != nil {
+	release, err := e.detachVMStore(ctx, run)
+	defer release()
+	if err != nil {
 		return err
 	}
-	if err := e.cfg.RemoveCheckout(ctx, checkout); err != nil {
+	if err = e.cfg.RemoveCheckout(ctx, checkout); err != nil {
 		return fmt.Errorf("gitengine: remove checkout disk of session %s: %w", run, err)
 	}
-	if err := os.Remove(metaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err = os.Remove(metaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, err)
 	}
 	e.forgetHeldPin(run)
@@ -377,34 +374,51 @@ func (e *Engine) ServeVMSync(ctx context.Context, run domain.RunID, stream io.Re
 	return err
 }
 
-func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) error {
-	store, err := e.snapshotStorePath(run)
+// detachVMStore is detachSnapshotStore for a session in a VM, whose store
+// borrows the workspace repository's objects from the start.
+func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) (release func(), err error) {
+	defer func() {
+		if err != nil {
+			slog.Warn("gitengine: a session's history could not be shared and stays as it was", "run", string(run), "error", err)
+		}
+	}()
+	release = e.lockHistory(run)
+	store, repo, keep, err := e.prepareVMDetach(ctx, run)
+	if err != nil || store == "" {
+		return release, err
+	}
+	release()
+	release, err = e.shareHistory(ctx, run, store, repo, "", keep, e.lockHistory)
 	if err != nil {
-		return err
+		return release, fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
+	}
+	return release, nil
+}
+
+func (e *Engine) prepareVMDetach(ctx context.Context, run domain.RunID) (store, repo string, keep []string, err error) {
+	store, err = e.snapshotStorePath(run)
+	if err != nil {
+		return "", "", nil, err
 	}
 	if _, statErr := os.Stat(filepath.Join(store, "HEAD")); errors.Is(statErr, fs.ErrNotExist) {
-		return nil
+		return "", "", nil, nil
 	} else if statErr != nil {
-		return statErr
+		return "", "", nil, statErr
 	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
 	if err = e.retainRecordedSnapshotTrees(ctx, meta.Workspace, run, store); err != nil {
-		return err
+		return "", "", nil, err
 	}
-	repo, err := e.repoPath(meta.Workspace)
+	repo, err = e.repoPath(meta.Workspace)
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
 	// Evidence that read the final tree before this removal may still read it.
-	var keep []string
 	if meta.FinalTree != "" && e.hasObject(ctx, store, meta.FinalTree) {
 		keep = append(keep, meta.FinalTree)
 	}
-	if err = e.shareHistory(ctx, run, store, repo, keep...); err != nil {
-		return fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
-	}
-	return nil
+	return store, repo, keep, nil
 }
