@@ -54,6 +54,7 @@ func (s *Service) eventOf(member domain.MemberID, r reading, n *store.WatchNotif
 	case !strings.HasPrefix(n.Key, "status:"):
 		return e, false
 	default:
+		e.UsageLimit = s.runs.UsageLimited(run.ID)
 		if stall := s.runs.Stalled(run.ID, run.Activity); stall != "" {
 			e.Kind, e.NeedKey, e.Payload.Stall = memberevent.KindStall, domain.StallNeed(run.ID, stall), stall
 		}

@@ -81,6 +81,7 @@ type Runs interface {
 	Paused(run domain.RunID) bool
 	ACPPending(run domain.RunID) []acphost.Request
 	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
+	UsageLimited(run domain.RunID) bool
 }
 
 // Pusher delivers to a member's Web Push devices. Satisfied by

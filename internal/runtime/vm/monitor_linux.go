@@ -70,7 +70,9 @@ func Monitor(args []string) error {
 		}
 		// The unit's tmpfs hides the data directory, whose filesystem the
 		// VM's own directory, bound back through it, is on.
-		go func() { served <- home.Serve(listener, *l.Home, home.Reserve{Dir: dir, MinFree: l.MinFreeDisk}) }()
+		go func() {
+			served <- home.Serve(listener, *l.Home, home.Reserve{Dir: dir, MinFree: l.MinFreeDisk}, filepath.Join(dir, homeLocksFile))
+		}()
 	}
 	return runHypervisor(l.Args, ambient, served, flush)
 }

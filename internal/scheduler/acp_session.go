@@ -563,7 +563,7 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 		return err
 	}
 	blocks := []acp.ContentBlock{acp.TextBlock(prompt)}
-	instructions, settle := s.acp.claimInstructions(run, sess)
+	instructions, settle := s.acp.claimInstructions(run, sess, false)
 	release, err := s.acp.ownInstructions(ctx, run, instructions)
 	if err != nil {
 		settle(err)

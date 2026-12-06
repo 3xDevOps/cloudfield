@@ -1247,7 +1247,9 @@ container runs as uid 65534 with a read-only root, every capability dropped,
 takes any approved member's clip; pending members, connectors and the assistant
 are refused, and the server queues at most four clips behind the one it
 transcribes, one per member, so dictation takes no more than one engine's CPU
-from sessions.
+from sessions. `dictation.stream` takes the same callers and decodes in the
+same one-at-a-time slot; a member has one live dictation, the server holds at
+most 16, and each keeps at most 120 s of audio in memory.
 
 ## Agent configuration and Files
 

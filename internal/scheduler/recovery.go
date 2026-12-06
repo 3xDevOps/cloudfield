@@ -438,8 +438,13 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
 		return nil, rollback(err)
 	}
-	if err = s.restoreInstructionsFile(ctx, entry); err != nil {
-		return nil, rollback(err)
+	// A sleeping session's VM is restored or started from its disk: a
+	// restored agent survives, and a start from the disk gives the pack
+	// in its command (setBootCommand).
+	if !paused || !asleep {
+		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+			return nil, rollback(err)
+		}
 	}
 	if paused && asleep {
 		if !reserved {
@@ -466,6 +471,11 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		}
 		defer s.endStartPriority(cid)
 		resumed = true
+		if how.restored {
+			if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+				return nil, rollback(err)
+			}
+		}
 	} else if paused {
 		if resumeErr := s.cfg.Runtime.Resume(ctx, cid); resumeErr != nil {
 			return nil, rollback(errors.Join(retainedTransitionError(), resumeErr))
@@ -1984,8 +1994,8 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 			slog.Warn("scheduler: restart diff watch", "run", r.ID, "error", werr)
 		}
 		// The agent survived the restart: a file that cannot be rewritten
-		// leaves it running, on the launch's pack, and says so.
-		if rerr := s.restoreInstructionsFile(ctx, entry); rerr != nil {
+		// leaves it running, on the pack it had, and says so.
+		if rerr := s.packStandardSurviving(ctx, entry, false); rerr != nil {
 			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "instructions file not rewritten: "+rerr.Error())
 		}
 		if serr := s.resumeRecoveredAgent(ctx, entry, att); serr != nil {
@@ -2091,11 +2101,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	// A broken wait's reason stands in for a shown wait, never for another
-	// outcome.
+	// A broken wait's reason, or the turnEndedReason of an outranked one,
+	// stands in for a shown wait, never for another outcome.
 	shownWait, _, _ := cutWaiting(sc.IdleReason)
 	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
-		r.Reason != publicRunStatusReason(sc.IdleReason) && (shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix))) {
+		r.Reason != publicRunStatusReason(sc.IdleReason) &&
+			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && r.Reason != turnEndedReason)) {
 		sc.IdleShown = false
 	}
 	var asleepSince time.Time

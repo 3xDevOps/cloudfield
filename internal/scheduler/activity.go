@@ -201,9 +201,11 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	// A waiting summary is the agent's free text: none of it is read as a
 	// reason Aether wrote.
 	waiting, stale, _ := cutWaiting(strings.TrimSpace(reason))
+	summary := waiting != ""
 	if waiting == "" && entry != nil && entry.waits() &&
 		(public == publicRunStatusReason(entry.idleReason) || strings.HasPrefix(public, waitBrokenReasonPrefix)) {
 		waiting, stale, _ = cutWaiting(entry.idleReason)
+		summary = public == publicRunStatusReason(entry.idleReason)
 	}
 	written := public
 	if waiting != "" {
@@ -261,6 +263,11 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		}
 	}
 	d := derived{activity: deriveActivity(f), reason: public, workers: workers}
+	// Readers tell an agent's summary from a reason the server wrote by the
+	// activity alone (domain.RunActivity.ShowsSummary).
+	if summary && parked && !d.activity.ShowsSummary() {
+		d.reason = turnEndedReason
+	}
 	switch d.activity {
 	case domain.ActivityDisconnected:
 		d.cause = events.CauseDisconnect
@@ -363,7 +370,9 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	case entry.stalled == domain.StallMessageBehindTurn:
 		// The turn is still in progress, whatever it reported on the way.
 		reason = entry.stalledOver
-	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix)):
+	case entry.waits() && (publicRunStatusReason(entry.idleReason) == reason || strings.HasPrefix(reason, waitBrokenReasonPrefix) ||
+		entry.idleShown && reason == turnEndedReason):
+		// A shown wait that another state outranks shows turnEndedReason.
 		reason = entry.idleReason
 	case entry.stalled != "":
 		reason = entry.stalledOver

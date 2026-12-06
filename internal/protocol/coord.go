@@ -449,8 +449,14 @@ func CheckReportBody(sent string, result CoordReportResult) error {
 // Subagent. The
 // run identity comes from its socket, never a parameter.
 type RunReportParams struct {
-	State        string                  `json:"state,omitempty"`
+	State string `json:"state,omitempty"`
+	// Reason is shown, never read for the run's state. TurnEnd ("done",
+	// "failed" or "cancelled") says how the turn a waiting report ends
+	// finished, and Tasks how many background tasks a working report waits
+	// for.
 	Reason       string                  `json:"reason,omitempty"`
+	TurnEnd      string                  `json:"turn_end,omitempty"`
+	Tasks        int                     `json:"tasks,omitempty"`
 	InputUpdates []domain.RunInputUpdate `json:"input_updates,omitempty"`
 	SessionID    string                  `json:"session_id,omitempty"`
 	// UsageLimit marks an idle report whose turn stopped on the account's

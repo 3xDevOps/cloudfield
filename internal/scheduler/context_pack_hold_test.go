@@ -295,6 +295,7 @@ type freshEnv struct {
 	coord *fakeCoordinator
 	bin   string
 	seed  packSeed
+	mem   *hookedMemory
 	run   *domain.Run
 	to    *domain.Member
 }
@@ -304,7 +305,7 @@ func newFreshEnv(t *testing.T, opts ...func(*Config)) *freshEnv {
 	h := &hookedMemory{}
 	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))...)
 	c, bin := withCoordination(t, e)
-	f := &freshEnv{testEnv: e, rt: rt, coord: c, bin: bin, seed: seedKnowledge(t, e, h.Service, true), to: grace(t, e)}
+	f := &freshEnv{testEnv: e, rt: rt, coord: c, bin: bin, seed: seedKnowledge(t, e, h.Service, true), mem: h, to: grace(t, e)}
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
@@ -344,8 +345,8 @@ func (e *freshEnv) handedOver(t *testing.T, release func(), before int) {
 	time.Sleep(time.Second)
 	got := systemPrompts(t, e.rt)
 	d := latestDelivery(t, e.testEnv, e.run.ID)
-	if len(got) != before+1 || !strings.HasSuffix(got[before], "\n\n"+d.Body) || strings.Contains(got[before], e.seed.ruleText) || strings.Contains(d.Body, e.seed.ruleText) {
-		t.Fatalf("%d conversations after the hold, the first with %q; want one, with the new owner's pack %q", len(got)-before, got[min(before, len(got)-1)], d.Body)
+	if len(got) != before+1 || !strings.HasSuffix(got[before], "\n\n"+d.InlineBody) || strings.Contains(got[before], e.seed.ruleText) || strings.Contains(d.InlineBody, e.seed.ruleText) {
+		t.Fatalf("%d conversations after the hold, the first with %q; want one, with the new owner's pack %q", len(got)-before, got[min(before, len(got)-1)], d.InlineBody)
 	}
 }
 

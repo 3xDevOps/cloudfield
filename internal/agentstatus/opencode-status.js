@@ -46,7 +46,7 @@ export const AetherStatus = async ({ client, serverUrl, directory }) => {
     const working = busy.size > 0
     const body = JSON.stringify({
       ...(executionKnown ? { state: working ? "working" : "waiting" } : {}),
-      ...(executionKnown && !working ? { reason: "agent idle" } : {}),
+      ...(executionKnown && !working ? { turn_end: "done" } : {}),
       input_updates: [{ operation: "replace", requests: [...pending.values()] }],
     })
     // Repeated Working reports refresh liveness even without output or input changes.

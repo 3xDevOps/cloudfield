@@ -95,7 +95,7 @@ func TestKVMStartExecsAProgramFromASlowHome(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	go func() {
-		_ = home.Serve(l, home.Config{Shares: []home.Share{{Source: share}}}, home.Reserve{MinFree: -1})
+		_ = home.Serve(l, home.Config{Shares: []home.Share{{Source: share}}}, home.Reserve{MinFree: -1}, "")
 	}()
 	err = home.Mount(mnt, func(ctx context.Context) (net.Conn, error) {
 		c, dialErr := (&net.Dialer{}).DialContext(ctx, "unix", socket)

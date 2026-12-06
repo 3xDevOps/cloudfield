@@ -1,10 +1,12 @@
 // Dictation in a session composer against a real gateway and server. The
 // server has no speech model here, so server.info is answered with the
-// dictation feature and dictation.transcribe with fixed text; Chromium's fake
-// microphone supplies the audio. The run is one the server never launched,
-// added to run.list and run.get, so the composer renders without Docker.
+// dictation features and dictation.transcribe and dictation.stream with fixed
+// text; Chromium's fake microphone supplies the audio. The run is one the
+// server never launched, added to run.list and run.get, so the composer
+// renders without Docker.
 
-import { expect, test } from './fixtures'
+import type { Page } from '@playwright/test'
+import { type Aether, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 test.use({
@@ -14,7 +16,8 @@ test.use({
 
 const runID = 'run-dictation'
 
-test('a dictated message lands at the caret of the session composer, unsent', async ({ page, aether }) => {
+/** Opens the session composer with `features` added to server.info, the draft typed and the caret after "parser". */
+async function openComposer(page: Page, aether: Aether, features: string[]) {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server.addr, repo)
@@ -41,7 +44,7 @@ test('a dictated message lands at the caret of the session composer, unsent', as
 
   await page.route('**/api/v1/server.info', async (route) => {
     const info = await (await route.fetch()).json()
-    await route.fulfill({ json: { ...info, features: [...(info.features ?? []), 'dictation'] } })
+    await route.fulfill({ json: { ...info, features: [...(info.features ?? []), ...features] } })
   })
   await page.route('**/api/v1/run.list', async (route) => {
     const list = await (await route.fetch()).json()
@@ -50,12 +53,6 @@ test('a dictated message lands at the caret of the session composer, unsent', as
   await page.route('**/api/v1/run.get', async (route) => {
     if (route.request().postDataJSON()?.run_id !== runID) return route.fallback()
     await route.fulfill({ json: { run } })
-  })
-  const uploads: { audio_base64: string; hints: string[] }[] = []
-  await page.route('**/api/v1/dictation.transcribe', async (route) => {
-    uploads.push(route.request().postDataJSON())
-    if (uploads.length > 1) return route.fulfill({ status: 503, json: { error: { code: -32004, message: 'dictation is busy: 2 requests queued; try again' } } })
-    await route.fulfill({ json: { text: 'and keep the old parser' } })
   })
   const sent: string[] = []
   await page.route(/\/api\/v1\/run\.(inject|room\.post)$/, async (route) => {
@@ -69,8 +66,19 @@ test('a dictated message lands at the caret of the session composer, unsent', as
   const box = page.getByRole('textbox', { name: 'Message the agent' })
   await box.fill('Rewrite the parser then ship it')
   await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(18, 18))
-
   await box.focus()
+  return { box, sent }
+}
+
+test('a dictated message lands at the caret of the session composer, unsent', async ({ page, aether }) => {
+  const uploads: { audio_base64: string; hints: string[] }[] = []
+  await page.route('**/api/v1/dictation.transcribe', async (route) => {
+    uploads.push(route.request().postDataJSON())
+    if (uploads.length > 1) return route.fulfill({ status: 503, json: { error: { code: -32004, message: 'dictation is busy: 2 requests queued; try again' } } })
+    await route.fulfill({ json: { text: 'and keep the old parser' } })
+  })
+  const { box, sent } = await openComposer(page, aether, ['dictation'])
+
   await page.getByRole('button', { name: 'Dictate', pressed: false }).click()
   const stop = page.getByRole('button', { name: 'Dictate', pressed: true })
   await expect(stop).toBeVisible()
@@ -100,5 +108,70 @@ test('a dictated message lands at the caret of the session composer, unsent', as
   await expect(box).toBeFocused()
   await expect(box).toHaveValue('Rewrite the parser and keep the old parser then ship it')
   expect(uploads).toHaveLength(2)
+  expect(sent).toEqual([])
+})
+
+test('live dictation shows the words greyed in the box while recording', async ({ page, aether }) => {
+  const calls: { session: string; seq: number; audio_base64?: string; more?: boolean; final?: boolean; cancel?: boolean }[] = []
+  let hear = () => {}
+  const listening = new Promise<void>((resolve) => { hear = resolve })
+  let understand = () => {}
+  const spoken = new Promise<void>((resolve) => { understand = resolve })
+  let decodes = 0
+  await page.route('**/api/v1/dictation.stream', async (route) => {
+    const params = route.request().postDataJSON()
+    calls.push(params)
+    const answer = (committed: string, tentative: string) => route.fulfill({ json: { committed, tentative } })
+    if (params.cancel) return answer('', '')
+    if (params.final) return answer('and keep the old parser', '')
+    if (params.seq === 0) {
+      await listening
+      return answer('', '')
+    }
+    if (params.more) return answer('', '')
+    if (++decodes === 1) return answer('', 'and keep')
+    await spoken
+    return answer('and keep', 'the old')
+  })
+  const { box, sent } = await openComposer(page, aether, ['dictation', 'dictation.live'])
+  const veil = page.locator('[data-slot="dictation-veil"]')
+  const greyed = veil.locator('[data-slot="dictation-live"]')
+
+  await page.getByRole('button', { name: 'Dictate', pressed: false }).click()
+  await expect(page.getByRole('button', { name: 'Dictate', pressed: true })).toBeVisible()
+  await expect(box).toHaveValue('Rewrite the parser Listening… then ship it')
+  await expect(greyed).toHaveText('Listening…')
+  // The veil lies exactly over the box, scrolled with it, with a tint on the dictated words only.
+  const [over, under] = await Promise.all([veil.boundingBox(), box.boundingBox()])
+  for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(over![side] - under![side])).toBeLessThan(1)
+  expect(await veil.evaluate((el) => getComputedStyle(el).color)).toBe('rgba(0, 0, 0, 0)')
+  expect(await greyed.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+
+  hear()
+  await expect(box).toHaveValue('Rewrite the parser and keep then ship it')
+  await expect(greyed).toHaveText('and keep')
+  await box.press('x')
+  await expect(box).toHaveValue('Rewrite the parser and keep then ship it')
+
+  understand()
+  await expect(box).toHaveValue('Rewrite the parser and keep the old then ship it')
+  await page.getByRole('button', { name: 'Dictate', pressed: true }).click()
+  await expect(box).toHaveValue('Rewrite the parser and keep the old parser then ship it')
+  await expect(veil).toHaveCount(0)
+  await expect(box).toBeFocused()
+  expect(await box.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe('Rewrite the parser and keep the old parser'.length)
+  const first = calls.filter((call) => call.session === calls[0].session)
+  expect(first.map((call) => call.seq)).toEqual(first.map((_, i) => i))
+  expect(first.at(-1)?.final).toBe(true)
+  for (const call of first) expect(Buffer.from(call.audio_base64 ?? '', 'base64').length).toBeLessThanOrEqual(44_000)
+  expect(first.some((call) => call.audio_base64)).toBe(true)
+
+  // Escape puts the box back as it was and drops the session.
+  await page.getByRole('button', { name: 'Dictate', pressed: false }).click()
+  await expect(greyed).toBeVisible()
+  await box.press('Escape')
+  await expect(box).toHaveValue('Rewrite the parser and keep the old parser then ship it')
+  await expect(veil).toHaveCount(0)
+  await expect.poll(() => calls.some((call) => call.cancel && call.session !== calls[0].session)).toBe(true)
   expect(sent).toEqual([])
 })

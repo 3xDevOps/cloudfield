@@ -12,6 +12,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// switchOff turns the workspace's knowledge switch off.
+func switchOff(t *testing.T, e *testEnv) {
+	t.Helper()
+	if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // deliveries are every context delivery of run, oldest first.
 func deliveries(t *testing.T, e *testEnv, run domain.RunID) []*store.KnowledgeDelivery {
 	t.Helper()
@@ -87,8 +95,9 @@ func TestKnowledgeTheFirstMessageGivesItsPack(t *testing.T) {
 }
 
 // An open that gives the agent what the switch off gives before the first
-// message leaves the pack waiting for it not given, with the reason, and
-// that message carries the brief.
+// message, as every open does once the switch is off, leaves the pack
+// waiting for it not given, with the reason, and that message carries the
+// brief.
 func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 	brief := func(t *testing.T, e *testEnv, rt *acpRuntime, run domain.RunID) {
 		t.Helper()
@@ -118,6 +127,7 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 		if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
+		switchOff(t, e.testEnv)
 		if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -126,22 +136,34 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 		}
 		brief(t, e.testEnv, e.rt, run.ID)
 	})
-	t.Run("switch to Standard", func(t *testing.T) {
-		h := &hookedMemory{}
-		e := newSwitchEnv(t, withHookedMemory(t, h))
-		seedKnowledge(t, e.testEnv, h.Service, true)
-		run := e.launch(t, "", domain.LaunchACP)
-		waitFor(t, "the pack waiting", func() bool {
-			return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
-				firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+	// With the switch on, the terminal's own pack replaces the one
+	// waiting; with it off, the store settles it with the mode.
+	for _, on := range []bool{true, false} {
+		t.Run(map[bool]string{true: "switch to Standard", false: "switch to Standard with the switch off"}[on], func(t *testing.T) {
+			h := &hookedMemory{}
+			e := newSwitchEnv(t, withHookedMemory(t, h))
+			seedKnowledge(t, e.testEnv, h.Service, true)
+			run := e.launch(t, "", domain.LaunchACP)
+			waitFor(t, "the pack waiting", func() bool {
+				return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) &&
+					firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+			})
+			launch := latestDelivery(t, e.testEnv, run.ID).ID
+			if !on {
+				switchOff(t, e.testEnv)
+			}
+			if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+				t.Fatal(err)
+			}
+			want := "the session switched to Standard before its first message"
+			if on {
+				want = "a newer pack replaced it before the first message"
+			}
+			if got := deliveries(t, e.testEnv, run.ID)[0]; got.ID != launch || got.FirstMessage != store.KnowledgeFirstMessageNotGiven || got.FirstMessageReason != want {
+				t.Fatalf("after a switch to Standard the launch's pack is %+v; want it not given: %s", got, want)
+			}
 		})
-		if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
-			t.Fatal(err)
-		}
-		if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageNotGiven, "the session switched to Standard before its first message") {
-			t.Fatalf("after a switch to Standard the pack is %+v; want it not given, switched", latestDelivery(t, e.testEnv, run.ID))
-		}
-	})
+	}
 	t.Run("launch failed", func(t *testing.T) {
 		h := &hookedMemory{}
 		e := newSwitchEnv(t, withHookedMemory(t, h))
@@ -208,6 +230,7 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 		e.sched.mu.Lock()
 		e.sched.runs[run].asleepSaved = false
 		e.sched.mu.Unlock()
+		switchOff(t, e)
 		e.prompt(t, e.sched, run, "hello")
 		if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageNotGiven, "the session slept before its first message") {
 			t.Fatalf("after a wake from its disk the pack is %+v; want it not given, slept", latestDelivery(t, e, run))
@@ -229,34 +252,7 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 		}
 	})
 	t.Run("halted VM wake", func(t *testing.T) {
-		h := &hookedMemory{}
-		var hr *haltRuntime
-		e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-			hr = &haltRuntime{memoryRuntime: mr}
-			return hr
-		}, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
-			cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
-		})
-		withCoordination(t, e)
-		seedKnowledge(t, e, h.Service, true)
-		run := e.launchACP(t, "").ID
-		cid := e.cid(t, run)
-		if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageWaiting, "") {
-			t.Fatalf("the launch's pack is %+v; want it waiting for the first message", latestDelivery(t, e, run))
-		}
-		e.sched.mu.Lock()
-		e.sched.runs[run].activity = domain.ActivityAnswered
-		e.sched.mu.Unlock()
-		e.sleepRun(t, run)
-		if !hr.Halted(t.Context(), cid) {
-			t.Fatal("the sleeping VM is not halted in memory")
-		}
-		if err := e.sched.Wake(t.Context(), run, "mail"); err != nil && !errors.Is(err, domain.ErrWakeHeld) {
-			t.Fatalf("Wake: %v", err)
-		}
-		if hr.unhalts.Load() != 1 {
-			t.Fatalf("the wake ran %d unhalts; want the halted VM run again", hr.unhalts.Load())
-		}
+		e, hr, run := haltedWake(t, func(e *testEnv, _ *hookedMemory) { switchOff(t, e) })
 		if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageNotGiven, "the session slept before its first message") {
 			t.Fatalf("after a wake the pack is %+v; want it not given, slept", latestDelivery(t, e, run))
 		}
@@ -316,4 +312,40 @@ func TestKnowledgeAFirstMessageInFlightAcrossARestartIsGiven(t *testing.T) {
 	if !firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageGiven, "") {
 		t.Fatalf("after the restart the pack is %+v; want it given with the prompt in flight", latestDelivery(t, e.testEnv, run.ID))
 	}
+}
+
+// haltedWake launches a taskless Enhanced session whose pack waits for the
+// first message, sleeps it halted in memory, runs during, and wakes it.
+func haltedWake(t *testing.T, during func(*testEnv, *hookedMemory)) (*testEnv, *haltRuntime, domain.RunID) {
+	t.Helper()
+	h := &hookedMemory{}
+	var hr *haltRuntime
+	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		hr = &haltRuntime{memoryRuntime: mr}
+		return hr
+	}, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+	})
+	withCoordination(t, e)
+	seedKnowledge(t, e, h.Service, true)
+	run := e.launchACP(t, "").ID
+	cid := e.cid(t, run)
+	if !firstMessageIs(t, e, run, store.KnowledgeFirstMessageWaiting, "") {
+		t.Fatalf("the launch's pack is %+v; want it waiting for the first message", latestDelivery(t, e, run))
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run].activity = domain.ActivityAnswered
+	e.sched.mu.Unlock()
+	e.sleepRun(t, run)
+	if !hr.Halted(t.Context(), cid) {
+		t.Fatal("the sleeping VM is not halted in memory")
+	}
+	during(e, h)
+	if err := e.sched.Wake(t.Context(), run, "mail"); err != nil && !errors.Is(err, domain.ErrWakeHeld) {
+		t.Fatalf("Wake: %v", err)
+	}
+	if hr.unhalts.Load() != 1 {
+		t.Fatalf("the wake ran %d unhalts; want the halted VM run again", hr.unhalts.Load())
+	}
+	return e, hr, run
 }

@@ -517,23 +517,24 @@ test('V2 deleting one failed session does not cancel another session recovery', 
 test('V2 reports how the last turn ended', async t => {
   const h = await reporter()
   t.after(h.dispose)
-  for (const [type, reason] of [
-    ['session.execution.failed', 'agent failed'],
-    ['session.execution.interrupted', 'turn cancelled'],
-    ['session.execution.succeeded', 'agent idle'],
+  for (const [type, turnEnd] of [
+    ['session.execution.failed', 'failed'],
+    ['session.execution.interrupted', 'cancelled'],
+    ['session.execution.succeeded', 'done'],
   ]) {
     await h.emit('session.execution.started', { sessionID: 'root' })
     await h.emit(type, { sessionID: 'root' })
     await h.drain()
     assert.equal(h.reports.at(-1).state, 'waiting')
-    assert.equal(h.reports.at(-1).reason, reason)
+    assert.equal(h.reports.at(-1).turn_end, turnEnd)
+    assert.equal(h.reports.at(-1).reason, undefined)
   }
   await h.emit('session.execution.started', { sessionID: 'root' })
   await h.emit('session.execution.started', { sessionID: 'child' })
   await h.emit('session.execution.succeeded', { sessionID: 'root' })
   await h.emit('session.execution.failed', { sessionID: 'child' })
   await h.drain()
-  assert.equal(h.reports.at(-1).reason, 'agent idle')
+  assert.equal(h.reports.at(-1).turn_end, 'done')
   await h.emit('session.execution.started', { sessionID: 'old' })
   await h.emit('session.execution.started', { sessionID: 'old-child' })
   await h.emit('session.execution.failed', { sessionID: 'old' })
@@ -541,5 +542,5 @@ test('V2 reports how the last turn ended', async t => {
   await h.emit('session.execution.succeeded', { sessionID: 'new' })
   await h.emit('session.execution.succeeded', { sessionID: 'old-child' })
   await h.drain()
-  assert.equal(h.reports.at(-1).reason, 'agent idle')
+  assert.equal(h.reports.at(-1).turn_end, 'done')
 })

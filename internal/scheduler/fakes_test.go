@@ -573,7 +573,7 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 	info.ReadOnlyBinds = map[string]string{}
 	for _, m := range c.spec.Mounts {
 		info.MountTargets = append(info.MountTargets, m.ContainerPath)
-		if m.ReadOnly && m.Kind == "" {
+		if m.ReadOnly && (m.Kind == "" || m.Kind == runtime.MountServerBinary) {
 			info.ReadOnlyBinds[m.ContainerPath] = m.HostPath
 		}
 	}

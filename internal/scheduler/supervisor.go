@@ -216,6 +216,23 @@ func (s *Scheduler) supervisorState(ctx context.Context, cid runtime.ID) (string
 	return stdout, err
 }
 
+// harnessStarted tells, settle after the supervisor of container cid
+// started, whether its agent is still running: an agent that exited within
+// it, which leaves a login shell in its place, fails as swapChild's does.
+func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, settle+swapBound)
+	defer cancel()
+	_, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", `sleep "$1"; cat "$2" 2>/dev/null || :`, "aether-started",
+		strconv.Itoa(int(settle / time.Second)), supervisorStateFile}, "")
+	if err != nil {
+		return fmt.Errorf("read whether the agent started: %w", err)
+	}
+	if _, code, exited := strings.Cut(strings.TrimSpace(stdout), "exited "); exited {
+		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", code)
+	}
+	return nil
+}
+
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()

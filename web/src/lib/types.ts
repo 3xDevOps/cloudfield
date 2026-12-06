@@ -233,9 +233,12 @@ export interface KnowledgeDelivery {
   /** Where its context.md write stands: pending, written, failed or superseded. */
   file_state: string
   file_error?: string
+  /** Whether the pack reached the agent: given, failed, not_written, first_message (it waits for the session's first message), not_given (state_reason says why) or not_reached (an open that sent the agent nothing). */
+  state: string
+  state_reason?: string
   created_at: string
   text?: string
-  /** Why the text is not given to the caller: handed_off, not_owner or unreadable. */
+  /** Why the text is not given to the caller: made_for_another, handed_off, not_owner or unreadable. */
   text_withheld?: string
   purged?: boolean
   /** Authority items over budget among `lines`, and how many of those the pack did not name even by id. */

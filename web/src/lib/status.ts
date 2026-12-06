@@ -52,9 +52,15 @@ export function backgroundReason(tasks: BackgroundTask[]): string {
   return held === 0 ? 'Working in background' : `Working in background: ${held} ${held === 1 ? 'task' : 'tasks'}`
 }
 
+// Mirrors domain.RunActivity.ShowsSummary.
+const summaryStates = new Set<string | undefined>(['waiting-agents', 'waiting-ci', 'waiting-tools', 'answered'])
+
+/** The run's reason is its agent's reported summary, never a reason the server wrote. */
+export const showsSummary = (run: Pick<RunRecord, 'state'>) => summaryStates.has(run.state)
+
 /** A parked Enhanced run whose stall named the turn's phase: it may yet make progress. */
-export function possiblyStalled(run: Pick<RunRecord, 'status' | 'reason'>): boolean {
-  return run.status === 'needs-attention' && run.reason?.startsWith(possibleStallPrefix) === true
+export function possiblyStalled(run: Pick<RunRecord, 'status' | 'state' | 'reason'>): boolean {
+  return run.status === 'needs-attention' && !showsSummary(run) && run.reason?.startsWith(possibleStallPrefix) === true
 }
 
 const liveActivities = new Set<string>(['working', 'waiting-agents', 'waiting-ci', 'waiting-tools', 'answered', 'needs-you', 'failed', 'disconnected'])

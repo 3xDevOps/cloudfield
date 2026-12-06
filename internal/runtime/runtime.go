@@ -140,6 +140,13 @@ type FreezeRuntime interface {
 	Thaw(ID) error
 }
 
+// HomeLockRuntime optionally reports, without asking the container, whether
+// a frozen container holds a lock on a home file through the host's file
+// service; one that is not frozen reports false.
+type HomeLockRuntime interface {
+	HoldsHomeLock(ID) (bool, error)
+}
+
 // StartPriorityRuntime optionally runs a session's container ahead of the
 // others for the host's CPUs from the moment a Start or Restore runs it, so
 // the session is not slow to start on a busy host. EndStartPriority says

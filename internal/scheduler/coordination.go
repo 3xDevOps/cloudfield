@@ -117,7 +117,7 @@ func (s *Scheduler) coordinationSeam() *coordination {
 
 // coordinationMounts stages the CLI for every configured container and provisions
 // authenticated transport for runs independently of conflict policy.
-func (s *Scheduler) coordinationMounts(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch) ([]runtime.Mount, []string, map[string]string, error) {
+func (s *Scheduler) coordinationMounts(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, move *standardOpen) ([]runtime.Mount, []string, map[string]string, error) {
 	c := s.coordinationSeam()
 	if c == nil {
 		return nil, nil, nil, nil
@@ -137,7 +137,7 @@ func (s *Scheduler) coordinationMounts(ctx context.Context, entry *supervised, r
 		}
 		return mounts, nil, nil, nil
 	}
-	return s.provisionCoordination(ctx, c, entry, run, profile, native, digest, bin, cli)
+	return s.provisionCoordination(ctx, c, entry, run, profile, native, digest, bin, cli, move)
 }
 
 type coordinationLaunch struct {
@@ -187,12 +187,13 @@ func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile ha
 	return l, nil
 }
 
-func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
+func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount, move *standardOpen) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
 	// A launch gives the pack on its own route, under the knowledge switch
 	// it read as it built its command; an Enhanced agent's first
-	// conversation carries that pack. A move is an open, which gives what
-	// it gives with the switch off, and so is a launch whose agent has no
-	// route.
+	// conversation carries that pack. A Standard move is an open, which
+	// gives move's pack; an Enhanced one gives it as it opens its
+	// conversation. A launch whose agent has no route gives what it gives
+	// with the switch off.
 	s.mu.Lock()
 	packed := entry.packed && entry.accountSwap == nil
 	s.mu.Unlock()
@@ -213,9 +214,13 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	cli, runDir := s.createdCLI(), s.createdDir()
 	var instructions, dir string
 	var launch coordinationLaunch
+	given := packed
+	if move != nil {
+		given = move.packed
+	}
 	publish := func(p *contextPack) error {
 		var perr error
-		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, packed, p); perr != nil {
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, given, p); perr != nil {
 			return perr
 		}
 		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions); perr != nil {
@@ -245,9 +250,13 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	}()
 	var pack *contextPack
 	if packed {
-		pack, err = s.resolvePack(ctx, run, channel, publish)
+		route := launchRoute(channel)
+		if run.ACP {
+			route = acpLaunchRoute(profile)
+		}
+		pack, err = s.resolvePack(ctx, run, route, publish)
 	} else {
-		err = publish(nil)
+		err = publish(move.givenPack())
 	}
 	if err != nil {
 		return nil, nil, nil, err
@@ -407,9 +416,10 @@ func (s *Scheduler) containerServer(ctx context.Context, cid runtime.ID) string 
 }
 
 // createdDir is the path of the session directory for text and commands
-// in a container or session VM this server creates. A session VM has only
-// the old path: a second share and socket would lengthen its kernel
-// command line, which has a hard limit.
+// in a container or session VM this server creates. A session VM is told
+// the old path: its helper binds the new one too, but the VM keeps the
+// helper it booted with across a save, and its next cold boot may run an
+// older server's helper, which has only the old path.
 func (s *Scheduler) createdDir() string {
 	if s.sessionVMs() {
 		return coordtransport.MountDir

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 
@@ -25,7 +26,7 @@ func (c *Conn) Forward(target string, port uint32) (io.ReadWriteCloser, error) {
 		DestPort: port,
 		OrigHost: "127.0.0.1",
 	}
-	ch, reqs, err := c.client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
+	ch, reqs, err := c.openChannel(context.Background(), "direct-tcpip", ssh.Marshal(payload))
 	if err != nil {
 		var openErr *ssh.OpenChannelError
 		if errors.As(err, &openErr) && openErr.Reason == ssh.UnknownChannelType {

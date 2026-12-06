@@ -1,8 +1,12 @@
 package memory
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -18,7 +22,7 @@ func (f *fixture) recordPack(run *domain.Run, channel string, lines ...store.Kno
 		f.t.Fatal(err)
 	}
 	d, err := f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: run.ID, Member: run.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
-		Channel: channel, Attempt: "launch", Body: "the pack", Lines: lines})
+		Channel: channel, Attempt: "launch", Body: "the pack", InlineBody: "the pack", Lines: lines})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -36,6 +40,74 @@ func (f *fixture) propose(run *domain.Run, text string) string {
 		f.t.Fatal(err)
 	}
 	return out.Item.ID
+}
+
+// A pack is given once its route carried it: never while its write is
+// pending or failed, nor while it waits for the session's first message.
+// One that message never carried says why, and an open whose route
+// reached no agent says so.
+func TestKnowledgeDeliveryStatesWhetherThePackReachedTheAgent(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	const reason = "the session paused before its first message"
+	for _, c := range []struct {
+		name, channel, inline string
+		event                 store.KnowledgeDeliveryEvent
+		write                 error
+		pending, wait, given  bool
+		notGiven              string
+		want, wantReason      string
+	}{
+		{name: "pending write", channel: "system prompt", pending: true, want: protocol.KnowledgeNotWritten},
+		{name: "written", channel: "system prompt", want: protocol.KnowledgeGiven},
+		{name: "failed write", channel: "system prompt", write: errors.New("disk full"), want: protocol.KnowledgeWriteFailed},
+		{name: "waiting for the first message", channel: "first message", wait: true, want: protocol.KnowledgeFirstMessage},
+		{name: "given with the first message", channel: "first message", wait: true, given: true, want: protocol.KnowledgeGiven},
+		{name: "not given before the first message", channel: "first message", wait: true, notGiven: reason, want: protocol.KnowledgeNotGiven, wantReason: reason},
+		{name: "an open on its route", event: store.KnowledgeOpen, channel: "system prompt", inline: "the pack", want: protocol.KnowledgeGiven},
+		{name: "an open that reached no agent", event: store.KnowledgeOpen, channel: "system prompt", want: protocol.KnowledgeNotReached},
+	} {
+		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + strings.ReplaceAll(c.name, " ", "-")}
+		if err := f.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		event := cmp.Or(c.event, store.KnowledgeLaunch)
+		gen, err := f.db.MarkKnowledgeResolve(ctx, r.ID, string(event))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: r.ID, Member: r.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: event,
+			Channel: c.channel, Attempt: "a", Body: "the pack", InlineBody: c.inline, Unreached: event == store.KnowledgeOpen && c.inline == ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.pending {
+			if err = f.db.RecordKnowledgeWrite(ctx, d.ID, c.write); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.wait {
+			if err = f.db.WaitKnowledgeFirstMessage(ctx, d.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.given || c.notGiven != "" {
+			if err = f.db.SettleKnowledgeFirstMessage(ctx, d.ID, c.given, c.notGiven); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := f.svc.KnowledgeDelivery(ctx, f.dana.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Delivery == nil || out.Delivery.State != c.want || out.Delivery.StateReason != c.wantReason {
+			t.Errorf("%s: delivery = %+v; want state %s (%q)", c.name, out.Delivery, c.want, c.wantReason)
+		}
+	}
 }
 
 // Over-budget lines the reader cannot read are counted as unreadable, not
@@ -72,9 +144,9 @@ func TestKnowledgeDeliveryCountsOverflowOnlyOverReadableLines(t *testing.T) {
 	indexed, counted := f.propose(writer, "Pin every action to a commit."), f.propose(writer, "Tag every release.")
 	given := f.run(f.dana, "claude", "given")
 	f.recordPack(given, "system prompt",
-		store.KnowledgePackLine{ItemID: hidden, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
-		store.KnowledgePackLine{ItemID: indexed, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
-		store.KnowledgePackLine{ItemID: counted, Version: 1, Block: "authority", Shown: "omitted", Why: "always on for this workspace"},
+		store.KnowledgePackLine{Form: store.KnowledgeFormInline, ItemID: hidden, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
+		store.KnowledgePackLine{Form: store.KnowledgeFormInline, ItemID: indexed, Version: 1, Block: "authority", Shown: "indexed", Why: "always on for this workspace"},
+		store.KnowledgePackLine{Form: store.KnowledgeFormInline, ItemID: counted, Version: 1, Block: "authority", Shown: "omitted", Why: "always on for this workspace"},
 	)
 	out, err := scoped.KnowledgeDelivery(ctx, f.dana.ID, protocol.KnowledgeDeliveryParams{RunID: string(given.ID)})
 	if err != nil {
@@ -112,8 +184,8 @@ func TestKnowledgeDeliveryNamesTheModelThatWroteARule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: given.ID, Member: given.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
-		Channel: "system prompt", Attempt: "launch", Body: "the pack", Lines: []store.KnowledgePackLine{
-			{ItemID: proposed.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "proposed by this session"},
+		Channel: "system prompt", Attempt: "launch", Body: "the pack", InlineBody: "the pack", Lines: []store.KnowledgePackLine{
+			{Form: store.KnowledgeFormInline, ItemID: proposed.Item.ID, Version: 1, Block: "reference", Shown: "title", Why: "proposed by this session"},
 		}}); err != nil {
 		t.Fatal(err)
 	}
@@ -124,5 +196,142 @@ func TestKnowledgeDeliveryNamesTheModelThatWroteARule(t *testing.T) {
 	if d := out.Delivery; d == nil || len(d.Lines) != 1 || d.Lines[0].AuthorSession != string(writer.ID) || d.Lines[0].Harness != "claude" ||
 		d.Lines[0].Model != "claude-opus-4-5" {
 		t.Fatalf("delivery = %+v; want the rule's line naming session %s, claude and claude-opus-4-5", d, writer.ID)
+	}
+}
+
+// The section shows the lines and text the route gave the agent, not the
+// whole pack recorded beside them; an open that reached no agent shows
+// the whole pack.
+// A purge that deletes a pack's text leaves whether its open reached the
+// agent: a given open still reads given, and one that reached no agent
+// still reads not sent, each with the deleted-text notice.
+func TestKnowledgeDeliveryOfAPurgedPackKeepsItsOutcome(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, inline, want string
+	}{
+		{name: "given open", inline: "the route's pack", want: protocol.KnowledgeGiven},
+		{name: "open reaching no agent", want: protocol.KnowledgeNotReached},
+	} {
+		slug := strings.ReplaceAll(c.name, " ", "-")
+		named := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "named", Harness: "codex",
+			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: "aether/named-" + slug}
+		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + slug}
+		for _, run := range []*domain.Run{named, r} {
+			if err := f.db.CreateRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gen, err := f.db.MarkKnowledgeResolve(ctx, r.ID, string(store.KnowledgeOpen))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := []store.KnowledgePackLine{{Form: store.KnowledgeFormFile, RunID: named.ID, Block: "reference", Shown: "title", Why: "recent"}}
+		if c.inline != "" {
+			lines = append(lines, store.KnowledgePackLine{Form: store.KnowledgeFormInline, RunID: named.ID, Block: "reference", Shown: "title", Why: "recent"})
+		}
+		d, err := f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: r.ID, Member: r.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeOpen,
+			Channel: "system prompt", Attempt: "a", Body: "the whole pack", InlineBody: c.inline, Unreached: c.inline == "", Lines: lines})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.db.RecordKnowledgeWrite(ctx, d.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.db.DeleteRun(ctx, named.ID); err != nil {
+			t.Fatal(err)
+		}
+		out, err := f.svc.KnowledgeDelivery(ctx, f.dana.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID), Text: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Delivery; got == nil || !got.Purged || got.Text != "" || got.State != c.want {
+			t.Errorf("%s: delivery = %+v; want it purged, reading %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestKnowledgeDeliveryShowsWhatTheRouteGave(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, inline, wantText, wantWhy string
+	}{
+		{name: "on its route", inline: "the route's pack", wantText: "the route's pack", wantWhy: "inline"},
+		{name: "reaching no agent", wantText: "the whole pack", wantWhy: "file"},
+	} {
+		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + strings.ReplaceAll(c.name, " ", "-")}
+		if err := f.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		gen, err := f.db.MarkKnowledgeResolve(ctx, r.ID, string(store.KnowledgeOpen))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := []store.KnowledgePackLine{{Form: store.KnowledgeFormFile, RunID: r.ID, Block: "reference", Shown: "title", Why: "file"}}
+		if c.inline != "" {
+			lines = append(lines, store.KnowledgePackLine{Form: store.KnowledgeFormInline, RunID: r.ID, Block: "reference", Shown: "title", Why: "inline"})
+		}
+		d, err := f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: r.ID, Member: r.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeOpen,
+			Channel: "system prompt", Attempt: "a", Body: "the whole pack", InlineBody: c.inline, Unreached: c.inline == "", Lines: lines})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.db.RecordKnowledgeWrite(ctx, d.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		out, err := f.svc.KnowledgeDelivery(ctx, f.dana.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID), Text: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Delivery; got == nil || got.Text != c.wantText || len(got.Lines) != 1 || got.Lines[0].Why != c.wantWhy {
+			t.Errorf("%s: delivery = %+v; want text %q and the one %s line", c.name, got, c.wantText, c.wantWhy)
+		}
+	}
+}
+
+// A pack recorded before v147 names no member, so after a handoff only
+// workspace admins read its text, its old owner too, and the reason says
+// so rather than naming a member the pack was made for.
+func TestKnowledgeDeliveryOfALegacyPackAfterAHandoff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	eli := f.member("Eli", domain.RoleCollaborator)
+	r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/legacy"}
+	if err := f.db.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	d := f.recordPack(r, "system prompt")
+	raw, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.ExecContext(ctx, "UPDATE knowledge_deliveries SET member_id = '' WHERE id = ?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.TransferRunWithHandoff(ctx, &store.HandoffOutbox{ID: "ho-legacy", WorkspaceID: f.ws.ID, RunID: r.ID, ActorID: f.dana.ID,
+		FromMemberID: f.dana.ID, ToMemberID: eli.ID}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.svc.KnowledgeDelivery(ctx, f.dana.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID), Text: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.Delivery; got == nil || got.Text != "" || got.TextWithheld != protocol.KnowledgeTextHandedOff {
+		t.Errorf("old owner's legacy delivery after the handoff = %+v; want the text withheld as handed off", got)
 	}
 }

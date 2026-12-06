@@ -69,6 +69,15 @@ type Config struct {
 	// person and recorded with the answer it returns. It must not say ok
 	// once cancelled is closed: the turn was cancelled.
 	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
+	// DenyTools names tools the session refuses: a permission request for
+	// one is rejected, before AutoAllow and AutoAnswer, and a completed call
+	// of one sets no wakeup. With it set, a request whose tool call names no
+	// tool within childAnnounceWait is rejected too, so it suits only an
+	// agent that names every tool call, as Claude's adapter does.
+	DenyTools []string
+	// DenyReason completes "<tool> is refused: ", the notice a refusal of
+	// a DenyTools tool writes into the conversation.
+	DenyReason string
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string
@@ -287,6 +296,8 @@ type Session struct {
 	taskCalls  map[string]ToolCall
 	workflows  map[string]*workflowState
 	wakeups    agentWakeups
+	denied     map[string]bool
+	updated    chan struct{} // closed and replaced at each update while denied is set
 	endedTasks map[string]string
 	endedOrder []string
 	lastUpdate time.Time
@@ -328,6 +339,10 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		_ = w.Close()
 		return nil, err
 	}
+	denied := make(map[string]bool, len(cfg.DenyTools))
+	for _, name := range cfg.DenyTools {
+		denied[name] = true
+	}
 	s := &Session{
 		cfg:        cfg,
 		log:        log,
@@ -339,7 +354,9 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		taskCalls:  make(map[string]ToolCall),
 		workflows:  make(map[string]*workflowState),
 		endedTasks: make(map[string]string),
-		wakeups:    newAgentWakeups(),
+		wakeups:    newAgentWakeups(denied),
+		denied:     denied,
+		updated:    make(chan struct{}),
 		spend:      Spend{Total: cfg.Cost},
 		openedAt:   time.Now(),
 	}
@@ -367,7 +384,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 			s.notify.close(nil)
 			return nil, errors.Join(fmt.Errorf("acphost: scan running tasks: %w", err), log.Close())
 		}
-		wakeups, err := scanAgentWakeups(log)
+		wakeups, err := scanAgentWakeups(log, denied)
 		if err != nil {
 			_ = w.Close()
 			s.stop()
@@ -894,6 +911,10 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 		}
 	}
 	s.proj.update(parent, raw)
+	if len(s.denied) > 0 {
+		close(s.updated)
+		s.updated = make(chan struct{})
+	}
 	// A background subagent's output is not the main agent working: it does
 	// not keep an autonomous turn open.
 	if main || s.adoptedTurn || s.proj.awaited(launch) {
@@ -906,6 +927,40 @@ func (s *Session) authStatus(raw json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emitLocked(Item{Kind: KindAuthStatus, Auth: raw})
+}
+
+// deniedTool returns why tool call toolCallID is refused, empty for a tool
+// call of a tool not denied. The SDK runs each request on its own goroutine
+// while notifications queue in order, so the tool call that names the tool
+// may not be handled yet: it waits for the name, and refuses a call still
+// unnamed after childAnnounceWait. It returns errRequestCancelled once
+// cancelled is closed.
+func (s *Session) deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (string, error) {
+	if len(s.denied) == 0 {
+		return "", nil
+	}
+	deadline := time.NewTimer(childAnnounceWait)
+	defer deadline.Stop()
+	for {
+		s.mu.Lock()
+		name, updated := s.proj.toolName(toolCallID), s.updated
+		s.mu.Unlock()
+		if name != "" && !s.denied[name] {
+			return "", nil
+		}
+		if name != "" {
+			return name + " is refused: " + s.cfg.DenyReason, nil
+		}
+		select {
+		case <-updated:
+		case <-deadline.C:
+			return fmt.Sprintf("A permission request is refused: its tool call %s named no tool within %s", toolCallID, childAnnounceWait), nil
+		case <-cancelled:
+			return "", errRequestCancelled
+		case <-ctx.Done():
+			return "", errRequestCancelled
+		}
+	}
 }
 
 func (s *Session) requestOpened(r Request) {

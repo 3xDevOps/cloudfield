@@ -139,7 +139,9 @@ func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgep
 // and queues its enrollment time for the next flushEnrolled when nothing
 // else changed and the stored time is stale. It returns the server's
 // state for edgeproto.Ready and since when it signs its control messages,
-// or edgeproto.RefusalServerBlocked for a server id the operator blocked.
+// edgeproto.RefusalServerBlocked for a server id the operator blocked, or
+// edgeproto.RefusalBusy when the write it needs waited the store's writer
+// wait in vain.
 // It records nothing for a server recorded as signing unless verified is
 // set (edgestore.Store.EnrollServer).
 func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (state string, signsSince time.Time, err error) {
@@ -152,6 +154,9 @@ func (s *Service) ServerConnected(ctx context.Context, serverID, name string, po
 	}
 	e := s.enrollment(origin, agentVersion)
 	claimed, stale, signsSince, err := s.store.EnrollServer(ctx, serverID, name, policy, e, verified)
+	if errors.Is(err, edgestore.ErrBusy) {
+		return "", time.Time{}, edgeproto.RefusalBusy
+	}
 	if err != nil {
 		return "", time.Time{}, err
 	}

@@ -189,7 +189,7 @@ function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret,
       {menu}
       {drop.count !== null && <DropOverlay count={drop.count} refused={drop.refused} blocked={room.blocked} limit={room.limit} />}
       <div
-        className={cn('@container overflow-hidden rounded-composer border border-seam bg-chrome', focused && 'border-control', collapsed && 'flex items-center pr-1')}
+        className={cn('@container relative overflow-hidden rounded-composer border border-seam bg-chrome', focused && 'border-control', collapsed && 'flex items-center pr-1')}
         onMouseDown={(event) => {
           if (opening && event.target === event.currentTarget) event.preventDefault()
         }}

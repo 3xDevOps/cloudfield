@@ -10,7 +10,8 @@ test('Details shows the context pack a session got, no pack before the switch, a
   const context = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Context' })
 
   await page.goto(`${alice.url}&run=${after}`)
-  await expect(context.getByText(/^v1 · built at launch/)).toBeVisible()
+  await expect(context.getByText(/^v1\s·\sbuilt at launch, [^.]+(ago|now)$/)).toBeVisible()
+  await expect(context.getByText('given', { exact: true })).toBeVisible()
   await expect(context.getByText('system prompt', { exact: true })).toBeVisible()
   await expect(context.getByText(/^\d authority items? did not fit the pack's size limit\./)).toBeVisible()
   const authority = context.getByRole('heading', { name: /^Authority \d+$/ }).locator('../..')

@@ -32,9 +32,11 @@ assets:
 /run/aether/co-authors            server-generated commit trailers
 ```
 
-A Docker session created by this release also shows the same directory at
-`/run/cloudfield`; a session micro VM has only `/run/aether`, so a
-configuration that names `/run/cloudfield` must fall back to `/run/aether`.
+A Docker session created by this release, and a session micro VM booted by
+it, also shows the same directory at `/run/cloudfield`; a container an
+older server created and a VM saved before the update have only
+`/run/aether`, so a configuration that names `/run/cloudfield` must fall
+back to `/run/aether`.
 
 These are Cloudfield-owned surfaces, not caller-provided mounts. Caller mounts
 cannot shadow the coordination directory, `/opt/aether`, `/opt/cloudfield` or
@@ -237,7 +239,7 @@ agent lifecycle command:
 
 ```sh
 printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude
-/opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
+/opt/aether/aether-server report pi --json '{"state":"waiting","turn_end":"done"}'
 /opt/aether/aether-server report opencode --json '{"state":"working","input_updates":[{"operation":"replace","requests":[]}]}'
 ```
 

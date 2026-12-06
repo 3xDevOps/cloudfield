@@ -259,18 +259,36 @@ type KnowledgeDeliveryResult struct {
 }
 
 // Why a pack's text is not given to the caller: the session changed hands
-// and the caller is no workspace admin, the caller is neither its owner nor
-// a workspace admin, or the pack names a line the caller cannot read.
+// and the caller is neither the member the pack was made for nor a
+// workspace admin; the session changed hands, the pack, recorded before
+// v147, names no member, and the caller is no workspace admin; the caller
+// is neither its owner nor a workspace admin; or the pack names a line the
+// caller cannot read.
 const (
-	KnowledgeTextHandedOff  = "handed_off"
-	KnowledgeTextNotOwner   = "not_owner"
-	KnowledgeTextUnreadable = "unreadable"
+	KnowledgeTextMadeForAnother = "made_for_another"
+	KnowledgeTextHandedOff      = "handed_off"
+	KnowledgeTextNotOwner       = "not_owner"
+	KnowledgeTextUnreadable     = "unreadable"
+)
+
+// Whether a pack reached the agent: its route carried it; its write
+// failed; its write has not completed; it waits for the session's first
+// message; that message never carried it (StateReason says why); or the
+// open that recorded it sent the agent nothing.
+const (
+	KnowledgeGiven        = "given"
+	KnowledgeWriteFailed  = "failed"
+	KnowledgeNotWritten   = "not_written"
+	KnowledgeFirstMessage = "first_message"
+	KnowledgeNotGiven     = "not_given"
+	KnowledgeNotReached   = "not_reached"
 )
 
 // KnowledgeDelivery is one pack a session was given: its version (Seq),
-// what gave it (Event, launch in Release 1), its route (Channel), and
-// where its context.md write stands (FileState, FileError, as the store
-// records them). Text is the pack as the route carried it, set only when
+// what gave it (Event: launch or open), its route (Channel), where
+// its context.md write stands (FileState, FileError, as the store records
+// them), and State, whether it reached the agent (KnowledgeGiven and its
+// siblings), with StateReason for KnowledgeNotGiven. Text is the pack as the route carried it, set only when
 // asked for and TextWithheld is empty: workspace admins may read it, and
 // the session's owner while the session was never handed off, each only
 // when they may read every line. Purged is a pack a purge deleted.
@@ -286,6 +304,8 @@ type KnowledgeDelivery struct {
 	CreatedAt    string                  `json:"created_at"`
 	FileState    string                  `json:"file_state"`
 	FileError    string                  `json:"file_error,omitempty"`
+	State        string                  `json:"state"`
+	StateReason  string                  `json:"state_reason,omitempty"`
 	Text         string                  `json:"text,omitempty"`
 	TextWithheld string                  `json:"text_withheld,omitempty"`
 	Purged       bool                    `json:"purged,omitempty"`

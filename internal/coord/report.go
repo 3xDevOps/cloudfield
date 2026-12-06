@@ -295,10 +295,15 @@ func (s *Service) Report(ctx context.Context, run domain.RunID, p protocol.RunRe
 				"state must be \""+string(agentstatus.Working)+"\" or \""+string(agentstatus.Idle)+"\", or omitted with input_updates or subagent")
 		}
 	}
+	turnEnd, ok := agentstatus.ParseTurnEnd(p.TurnEnd)
+	if !ok {
+		return protocol.RunReportResult{}, invalidParams(method, "turn_end must be \"done\", \"failed\" or \"cancelled\", or omitted")
+	}
 	if s.cfg.Reports == nil {
 		return protocol.RunReportResult{}, internalError(protocol.MethodRunReport, ErrNoReportSink)
 	}
-	report := agentstatus.Report{State: state, Reason: reportReason(p.Reason), InputUpdates: p.InputUpdates, SessionID: p.SessionID,
+	reason := reportReason(agentstatus.StateReason(state, turnEnd, p.Tasks, p.UsageLimit, reportReason(p.Reason)))
+	report := agentstatus.Report{State: state, Reason: reason, InputUpdates: p.InputUpdates, SessionID: p.SessionID,
 		UsageLimit: p.UsageLimit && state == agentstatus.Idle, Tools: p.Tools && state == agentstatus.Working, Subagent: p.Subagent,
 		TurnStart: p.TurnStart && state == agentstatus.Working, LastMessage: p.LastMessage,
 		SessionEnd: p.SessionEnd && state == agentstatus.Idle}

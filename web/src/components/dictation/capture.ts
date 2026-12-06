@@ -3,8 +3,12 @@ import { maxSeconds } from '@/components/dictation/wav'
 const flushTimeout = 2_000
 
 export interface Capture {
+  /** The hardware sample rate. */
+  rate: number
   /** Input loudness from 0 to 1, read from an AnalyserNode. */
   level: () => number
+  /** The mono samples recorded since the last take; after `stop`, the rest it flushed. */
+  take: () => Float32Array
   /** Releases the microphone and returns the mono samples at `rate`. */
   stop: () => Promise<{ samples: Float32Array; rate: number }>
   /** Releases the microphone and drops the audio. */
@@ -69,6 +73,16 @@ export async function startCapture(): Promise<Capture> {
     const limit = maxSeconds * audio.sampleRate
     const chunks: Float32Array[] = []
     let length = 0
+    let taken = 0
+    const copy = (from: number, to: number) => {
+      const samples = new Float32Array(to - from)
+      let at = 0
+      for (const chunk of chunks) {
+        if (at + chunk.length > from && at < to) samples.set(chunk.subarray(Math.max(0, from - at), to - at), Math.max(0, at - from))
+        at += chunk.length
+      }
+      return samples
+    }
     const done = new Promise<void>((resolve) => {
       node.port.onmessage = (event: MessageEvent<Float32Array | 'done'>) => {
         if (event.data === 'done') resolve()
@@ -84,12 +98,18 @@ export async function startCapture(): Promise<Capture> {
     node.connect(audio.destination)
     await audio.resume()
     return {
+      rate: audio.sampleRate,
       level: () => {
         analyser.getFloatTimeDomainData(frame)
         let sum = 0
         for (const sample of frame) sum += sample * sample
         const db = 10 * Math.log10(sum / frame.length || 1e-10)
         return Math.min(1, Math.max(0, (db + 60) / 50))
+      },
+      take: () => {
+        const from = taken
+        taken = Math.min(length, limit)
+        return copy(from, taken)
       },
       stop: async () => {
         for (const track of stream.getTracks()) track.stop()
@@ -102,14 +122,7 @@ export async function startCapture(): Promise<Capture> {
           clearTimeout(timer)
           void audio.close()
         }
-        const samples = new Float32Array(Math.min(length, limit))
-        let at = 0
-        for (const chunk of chunks) {
-          if (at >= samples.length) break
-          samples.set(chunk.subarray(0, samples.length - at), at)
-          at += chunk.length
-        }
-        return { samples, rate: audio.sampleRate }
+        return { samples: copy(0, Math.min(length, limit)), rate: audio.sampleRate }
       },
       cancel: release,
     }

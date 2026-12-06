@@ -17,10 +17,10 @@ import (
 // KnowledgeDelivery is the newest context pack session p.RunID was given,
 // as reader may see it: nothing but the switch while its workspace's
 // knowledge switch is off, only the lines reader may read, and, when asked
-// for, the pack's text only for the workspace's admins and for the
-// session's owner while it was never handed off, each when they may read
-// every line (docs/privacy.md). A delivery does not record whom it was
-// resolved for, so after a handoff no owner, old or new, is trusted with it.
+// for, the pack's text only for the workspace's admins and for the member
+// it was resolved for, each when they may read every line
+// (docs/privacy.md). A pack recorded before deliveries named their member
+// goes to the session's owner only while it was never handed off.
 func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeDeliveryParams) (protocol.KnowledgeDeliveryResult, error) {
 	const method = protocol.MethodKnowledgeDelivery
 	if p.RunID == "" {
@@ -63,9 +63,19 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 	}
 	view := &protocol.KnowledgeDelivery{Seq: d.Seq, Event: string(d.Event), Channel: d.Channel, CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
 		FileState: string(d.File), FileError: d.FileError, Purged: d.Purged, Lines: []protocol.KnowledgeDeliveryLine{}}
+	view.State, view.StateReason = deliveryState(d)
+	// The section shows what the route gave the agent or, for an open
+	// that reached none, the whole pack it recorded.
+	form, text := store.KnowledgeFormInline, d.InlineBody
+	if d.Unreached {
+		form, text = store.KnowledgeFormFile, d.Body
+	}
 	var named []domain.MemberID
 	var versions []*store.KnowledgeVersion
 	for _, l := range d.Lines {
+		if l.Form != form {
+			continue
+		}
 		line := protocol.KnowledgeDeliveryLine{ID: l.ItemID, Version: l.Version, Block: l.Block, Shown: l.Shown, Why: l.Why, HeldBack: heldBack(l)}
 		var v *store.KnowledgeVersion
 		if l.RunID != "" {
@@ -110,16 +120,19 @@ func (s *Service) KnowledgeDelivery(ctx context.Context, reader domain.MemberID,
 		}
 	}
 	admin := adminIn(member, run.WorkspaceID)
+	given := d.Member != "" && reader == d.Member || d.Member == "" && !handedOff && reader == run.MemberID
 	switch {
 	case d.Purged:
-	case !admin && handedOff:
+	case !admin && !given && handedOff && d.Member != "":
+		view.TextWithheld = protocol.KnowledgeTextMadeForAnother
+	case !admin && !given && handedOff:
 		view.TextWithheld = protocol.KnowledgeTextHandedOff
-	case !admin && reader != run.MemberID:
+	case !admin && !given:
 		view.TextWithheld = protocol.KnowledgeTextNotOwner
 	case view.Unreadable > 0:
 		view.TextWithheld = protocol.KnowledgeTextUnreadable
 	case p.Text:
-		view.Text = d.Body
+		view.Text = text
 	}
 	out.Delivery = view
 	return out, nil
@@ -153,6 +166,24 @@ func (s *Service) sessionTitle(ctx context.Context, id domain.RunID, reach []dom
 	}
 	title, _, _ := strings.Cut(strings.TrimSpace(r.Task), "\n")
 	return title, nil
+}
+
+// deliveryState is whether d reached its session's agent, and why not
+// when the first message it waited for never carried it.
+func deliveryState(d *store.KnowledgeDelivery) (string, string) {
+	switch {
+	case d.File == store.KnowledgeFileFailed || d.FileError != "":
+		return protocol.KnowledgeWriteFailed, ""
+	case d.File != store.KnowledgeFileWritten:
+		return protocol.KnowledgeNotWritten, ""
+	case d.FirstMessage == store.KnowledgeFirstMessageWaiting:
+		return protocol.KnowledgeFirstMessage, ""
+	case d.FirstMessage == store.KnowledgeFirstMessageNotGiven:
+		return protocol.KnowledgeNotGiven, d.FirstMessageReason
+	case d.Unreached:
+		return protocol.KnowledgeNotReached, ""
+	}
+	return protocol.KnowledgeGiven, ""
 }
 
 // heldBack is why line was not given in full, "" when it was: over the

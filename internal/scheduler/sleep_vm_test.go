@@ -52,6 +52,8 @@ type saveRuntime struct {
 	// state, as a restore that never gets an answer from its VM does.
 	restoreHang bool
 	restores    int
+	// onRestore, when set, sees each restore as it begins.
+	onRestore func(runtime.ID)
 	// restoreTime is what was left of the last restore's ctx as it began.
 	restoreTime time.Duration
 	// commands holds the command each container starts from its disk with.
@@ -157,6 +159,9 @@ func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *saveRuntime) Restore(ctx context.Context, id runtime.ID) error {
+	if r.onRestore != nil {
+		r.onRestore(id)
+	}
 	r.saveMu.Lock()
 	r.restores++
 	if deadline, ok := ctx.Deadline(); ok {
