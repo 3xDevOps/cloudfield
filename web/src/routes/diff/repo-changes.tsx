@@ -43,7 +43,10 @@ function plural(count: number): string {
 
 export function RepoTabs({ run, selected }: { run: RunRecord; selected: string }) {
   const repos = useRepoRuns(run)
-  const primaryCount = useStore((s) => s.diffs[run.id]?.snapshots[0]?.files.length)
+  const primaryCount = useStore((s) => {
+    const latest = s.diffs[run.id]?.snapshots[0]
+    return latest?.notCurrent ? undefined : latest?.files.length
+  })
   return (
     <div className="flex h-9 shrink-0 items-center border-b border-seam px-2 coarse:h-12">
       <Tabs value={selected} onValueChange={(value) => select(run.id, value === allRepos ? allRepos : repos.find((entry) => entry.repo.workspace_id === value)!.repo)}>

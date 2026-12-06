@@ -78,6 +78,17 @@ it('lists the repos with their file counts and reads a repo\'s changes through t
   expect(screen.queryByRole('region', { name: 'cmd/main.go' })).toBeNull()
 })
 
+it('counts the primary repo from its patch while its diff is not current', async () => {
+  seed()
+  act(() => useStore.getState().noteDiffSnapshot(multi.id, {
+    time: '2026-08-14T10:02:00Z', files: [], notCurrent: { since: '2026-08-14T10:02:00Z', error: 'git diff: exit status 128' },
+  }))
+  renderDiff()
+
+  const tabs = within(screen.getByRole('tablist', { name: 'Repos' })).getAllByRole('tab')
+  await waitFor(() => expect(tabs[0]!.textContent).toBe('main-repo1'))
+})
+
 it('opens Publish for the repo, naming it', async () => {
   seed({ repo: docs.id })
   renderDiff()
