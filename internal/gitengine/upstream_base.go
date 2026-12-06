@@ -1,8 +1,10 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"unicode/utf8"
@@ -33,14 +35,32 @@ func (e *Engine) effectiveBase(ctx context.Context, run domain.RunID, checkout, 
 	if err != nil {
 		return "", err
 	}
-	base, err := e.git(ctx, store, "merge-base", head, tip)
+	// merge-base exits 1 with nothing on stderr for no answer; a commit it
+	// cannot read also exits 1, saying so on stderr.
+	var answered bool
+	mergeBase := func(args ...string) (string, error) {
+		cmd, cmdErr := e.repoCommand(ctx, store, append([]string{"-C", store, "-c", "safe.directory=*", "merge-base"}, args...)...)
+		if cmdErr != nil {
+			return "", cmdErr
+		}
+		cmd.Env = e.gitEnv()
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		runErr := cmd.Run()
+		var exit *exec.ExitError
+		answered = runErr == nil || errors.As(runErr, &exit) && exit.ExitCode() == 1 && stderr.Len() == 0
+		if runErr != nil {
+			return "", fmt.Errorf("gitengine: git merge-base %s: %w: %s", strings.Join(args, " "), runErr, strings.TrimSpace(stderr.String()))
+		}
+		return strings.TrimSpace(stdout.String()), nil
+	}
+	base, err := mergeBase(head, tip)
 	if err == nil && validObjectID(base) {
-		if _, err = e.git(ctx, store, "merge-base", "--is-ancestor", forkPoint, base); err == nil {
+		if _, err = mergeBase("--is-ancestor", forkPoint, base); err == nil {
 			return base, nil
 		}
 	}
-	var exit *exec.ExitError
-	if err == nil || errors.As(err, &exit) && exit.ExitCode() == 1 {
+	if answered {
 		return forkPoint, nil
 	}
 	if gitDir, openErr := e.openCheckoutGit(checkout); openErr == nil {
@@ -79,8 +99,8 @@ func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) (strin
 		return "", err
 	}
 	for _, ref := range []string{snapshotUpstreamRef, "refs/aether/base"} {
-		if tree, _, refErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", ref); refErr == nil {
-			return strings.TrimSpace(tree), nil
+		if tree, refErr := e.refTip(ctx, store, ref); refErr != nil || tree != "" {
+			return tree, refErr
 		}
 	}
 	return "", nil

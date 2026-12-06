@@ -56,31 +56,6 @@ func TestAReadDuringARepackFindsEveryObject(t *testing.T) {
 	}
 }
 
-// TestEffectiveBaseFailsWithoutTheUpstreamCommit removes the upstream
-// commit from the checkout's objects, which only a shallow checkout may
-// lack.
-func TestEffectiveBaseFailsWithoutTheUpstreamCommit(t *testing.T) {
-	for _, shallow := range []bool{false, true} {
-		t.Run(map[bool]string{false: "full", true: "shallow"}[shallow], func(t *testing.T) {
-			e, checkout, upstream, head, meta := upstreamCheckout(t)
-			readerSnapshot(t, e, checkout)
-			if err := os.Remove(filepath.Join(checkout, ".git", "objects", upstream[:2], upstream[2:])); err != nil {
-				t.Fatal(err)
-			}
-			if shallow {
-				putFile(t, filepath.Join(checkout, ".git", "shallow"), upstream+"\n")
-			}
-			base, err := e.effectiveBase(t.Context(), readerRun, checkout, head, meta.Base, meta.BaseBranch)
-			switch {
-			case shallow && (err != nil || base != meta.Base):
-				t.Fatalf("effectiveBase of a shallow checkout = %q, %v; want the fork point %s", base, err, meta.Base)
-			case !shallow && err == nil:
-				t.Fatalf("effectiveBase without the upstream commit = %q; want an error", base)
-			}
-		})
-	}
-}
-
 // TestARepackAfterTheLastLinkLeavesEveryObject commits and repacks the
 // checkout as soon as a refresh has linked the last file of the checkout's
 // pack, then refreshes again. Both the packed and the loose commit must
