@@ -289,8 +289,8 @@ describe('needs you conditions', () => {
   it.each([
     ['turn interrupted', 'Turn interrupted · reply to continue'],
     [
-      'turn interrupted; the session could not show dismissed Codex questions: acphost: item log closed',
-      'Turn interrupted — The session could not show dismissed Codex questions: acphost: item log closed · reply to continue',
+      'turn interrupted; Codex dismissed questions that could not be recorded for you to see: acphost: item log closed',
+      'Turn interrupted · reply to continue',
     ],
     ['turn ended: max_tokens', 'Stopped: the reply reached its token limit · reply to continue'],
     [
@@ -298,8 +298,8 @@ describe('needs you conditions', () => {
       'Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue',
     ],
     [
-      'wait broken: pr:o/r#12:checks resolved, but the agent was not woken; the session could not show dismissed Codex questions: no space left on device',
-      'Wait broken: pr:o/r#12:checks resolved, but the agent was not woken — The session could not show dismissed Codex questions: no space left on device · reply to continue',
+      'wait broken: pr:o/r#12:checks resolved, but the agent was not woken; Codex dismissed questions that could not be recorded for you to see: no space left on device',
+      'Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue',
     ],
   ])('asks for a reply to continue an Enhanced session parked with %j', (reason, shown) => {
     const parked = record({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason })
@@ -415,8 +415,8 @@ describe('needs you conditions', () => {
         .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', 'Open'])
       expect(shown(parked({ stalled: 'some-later-rule', reason: 'wait broken: the deploy is held' }))).toEqual(['Stalled: the deploy is held', 'Open'])
       expect(shown(parked({ mode: 'headless', stalled: 'owed-wake', reason: mail }))).toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn', 'Open'])
-      expect(shown(parked({ stalled: 'owed-wake', reason: `${mail}; the session could not show dismissed Codex questions: no space left on device` })))
-        .toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn — The session could not show dismissed Codex questions: no space left on device · reply to continue', 'Reply'])
+      expect(shown(parked({ stalled: 'owed-wake', reason: `${mail}; Codex dismissed questions that could not be recorded for you to see: no space left on device` })))
+        .toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue', 'Reply'])
     })
 
     it('reads a broken wait that ends with a rule\'s instruction as that rule, and nothing else', () => {

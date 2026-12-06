@@ -280,8 +280,8 @@ describe('plainReason', () => {
     ['turn ended: something_new', "The agent's turn ended (something_new)"],
     ['working in background: 1 task', 'Working in background: 1 task'],
     [
-      'turn ended without a report; the session could not show dismissed Codex questions: acphost: item log closed',
-      'Turn ended without a report — The session could not show dismissed Codex questions: acphost: item log closed',
+      'turn ended without a report; Codex dismissed questions that could not be recorded for you to see: acphost: item log closed',
+      'Turn ended without a report',
     ],
     ['no update for 30m: CI on PR 12', 'No update for 30m: CI on PR 12'],
     ['waiting for 1 child run', 'Waiting for 1 subsession'],

@@ -5,18 +5,13 @@ export const stalledPrefix = 'stalled:'
 export const possibleStallPrefix = 'stalled: possibly — '
 
 // Mirrors domain.UnshownWarningPrefix: an Enhanced session's warning, after "; ".
-const unshownWarning = /^(.*?); (the session could not show .*)$/s
+const unshownWarning = /^(.*?); (Codex dismissed questions that could not be recorded for you to see: .*)$/s
 
 /** The reason without the warning an Enhanced session adds to it. */
 export const withoutWarning = (reason: string) => unshownWarning.exec(reason)?.[1] ?? reason
 
-const shownWarning = (warning: string) => ` — ${warning[0].toUpperCase()}${warning.slice(1)}`
-
-/** How a reason shows the warning an Enhanced session added to it, '' for none. */
-export const warned = (reason: string) => {
-  const warning = unshownWarning.exec(reason)?.[2]
-  return warning ? shownWarning(warning) : ''
-}
+/** The warning an Enhanced session added to a reason, shown apart from it. */
+export const reasonWarning = (reason?: string) => (reason ? unshownWarning.exec(reason)?.[2] : undefined)
 
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {
@@ -45,7 +40,7 @@ const stallPhases: Record<string, string> = {
 const savedResults = "the subsession's saved results"
 
 const plainReasons: [RegExp, (...groups: string[]) => string][] = [
-  [unshownWarning, (rest, warning) => `${plainReason(rest)}${shownWarning(warning)}`],
+  [unshownWarning, (rest) => plainReason(rest)],
   [/^(.*); retained container$/, (rest) => plainReason(rest)],
   [/^agent reported success$/, () => 'Agent reported success'],
   [/^agent reported failure$/, () => 'Agent reported failure'],

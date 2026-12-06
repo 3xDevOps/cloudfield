@@ -19,6 +19,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou, type StateContext } from '@/lib/needs-you'
+import { reasonWarning } from '@/lib/reasons'
 import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
 import { targetRoute } from '@/routes/board/card-action'
@@ -440,6 +441,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     workspaceName,
     title,
     words.detail,
+    reasonWarning(run.reason),
     counts,
     unopened && 'Not opened yet',
     timeAgo(since),

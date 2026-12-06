@@ -5,6 +5,7 @@ import { ArrowUp, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
+import { ReasonWarning } from '@/components/reason-warning'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { copyText } from '@/lib/clipboard'
@@ -338,7 +339,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
           <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
         )}
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}
-        {run.reason && <Row label="Last reason">{plainReason(run.reason)}</Row>}
+        {run.reason && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning reason={run.reason} className="mt-1" /></Row>}
       </dl>
     </Section>
   )

@@ -1153,7 +1153,10 @@ prints, a secret included, can be in it
   you send starts a turn or an autonomous turn starts. A turn the server
   starts, such as the [report reminder](#report-reminder) or a wake for
   mail, keeps it. An agent's question or reported outcome replaces it. The
-  dashboard and `attention.list` show it after the reason, past a dash. The
+  dashboard shows it whole on a line of its own, with a warning icon in the
+  warning colour, under the session's header, under the state in the
+  sidebar row's hover box and under **Last reason** in Details;
+  `attention.list` shows it after the reason, past a dash. The
   whole reason stays within 256 characters: the part before the warning is
   cut in the middle, and the warning, past half of that, at its end. It
   shows only in the server log for a dismissal while the session is idle,

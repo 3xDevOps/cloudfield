@@ -466,6 +466,29 @@ describe('run rows', () => {
       }
     })
 
+    it('shows the warning a reason carries on its own line under the state in the details', () => {
+      vi.useFakeTimers()
+      try {
+        const warning = 'Codex dismissed questions that could not be recorded for you to see: no space left on device'
+        seed({ reason: `working in background: 1 task; ${warning}` })
+        render(<AppShell />)
+
+        expect(row().getAttribute('aria-label')).toContain(`Working in background: 1 task · ${warning} · `)
+        fireEvent.pointerMove(row())
+        act(() => {
+          vi.advanceTimersByTime(400)
+        })
+        const state = within(details()!).getByText(/^Working since .*Working in background: 1 task/)
+        expect(state.textContent).not.toContain('Codex dismissed')
+        const line = within(details()!).getByText(warning).parentElement!
+        expect(line.previousElementSibling).toBe(state.parentElement)
+        expect(line.className).toContain('text-state-needs-you')
+        expect(line.querySelector('svg')).not.toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('names the account in the details only for a server with logins or a run that carries one', () => {
       vi.useFakeTimers()
       try {
