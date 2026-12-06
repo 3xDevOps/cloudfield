@@ -335,3 +335,111 @@ func TestKnowledgeDeliveryOfALegacyPackAfterAHandoff(t *testing.T) {
 		t.Errorf("old owner's legacy delivery after the handoff = %+v; want the text withheld as handed off", got)
 	}
 }
+
+// A member's own pin, decision and rule show in a session's Context
+// section only to that member: a viewer of the session and a workspace
+// admin get no line, count or text that names one, and still get the
+// workspace's pin.
+func TestKnowledgeDeliveryShowsAMembersOwnItemsOnlyToThatMember(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Config{Store: f.db, Bus: f.bus, Log: f.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada, ola := f.member("Ada", domain.RoleAdmin), f.member("Ola", domain.RoleViewer)
+	if _, err = f.db.SetWorkspaceOwner(ctx, f.ws.ID, ada.ID, f.member("Sam", domain.RoleSuperAdmin).ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*domain.Member{f.dana, ola} {
+		if err = f.db.GrantWorkspace(ctx, f.ws.ID, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The build cache needs its lock.", Pin: true}).Item
+	own := map[string]string{}
+	for _, item := range []protocol.MemoryItem{
+		f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Dana answers in short lines.", Pin: true, Scope: protocol.MemoryScopeMember}).Item,
+		f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Dana ships on Tuesdays.", Scope: protocol.MemoryScopeMember}).Item,
+	} {
+		own[item.ID] = item.Title
+	}
+	rule := f.rule(ada, protocol.KnowledgeWriteParams{Scope: "member", ScopeRef: string(f.dana.ID), Text: "Dana's sessions run the linter first."})
+	own[rule.ID] = "Dana's sessions run the linter first."
+	r := f.run(f.dana, "claude", "ship")
+	whole, given, err := svc.KnowledgePack(ctx, f.dana.ID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, false, func(string) int { return 1 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := range own {
+		if !strings.Contains(given.Text, id) {
+			t.Fatalf("Dana's pack =\n%s\nwant her own item %s in it", given.Text, id)
+		}
+	}
+	var lines []store.KnowledgePackLine
+	for _, form := range []struct {
+		name  string
+		lines []protocol.KnowledgeContextLine
+	}{{store.KnowledgeFormFile, whole.Lines}, {store.KnowledgeFormInline, given.Lines}} {
+		for _, l := range form.lines {
+			line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Form: form.name, Block: l.Block, Shown: l.Shown, Why: l.Why}
+			if l.Session {
+				line.ItemID, line.RunID = "", domain.RunID(l.ID)
+			}
+			lines = append(lines, line)
+		}
+	}
+	gen, err := f.db.MarkKnowledgeResolve(ctx, r.ID, string(store.KnowledgeLaunch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: r.ID, Member: r.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
+		Channel: "system prompt", Attempt: "launch", Body: whole.Text, InlineBody: given.Text, Lines: lines}); err != nil {
+		t.Fatal(err)
+	}
+	for _, reader := range []*domain.Member{ola, ada, f.dana} {
+		for _, text := range []bool{false, true} {
+			out, err := svc.KnowledgeDelivery(ctx, reader.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID), Text: text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := out.Delivery
+			if d == nil {
+				t.Fatalf("%s, text %v: no delivery", reader.DisplayName, text)
+			}
+			ids := map[string]bool{}
+			for _, l := range d.Lines {
+				ids[l.ID] = true
+			}
+			if !ids[shared.ID] {
+				t.Errorf("%s, text %v: lines %+v; want the workspace pin %s", reader.DisplayName, text, d.Lines, shared.ID)
+			}
+			if reader == f.dana {
+				for id := range own {
+					if !ids[id] {
+						t.Errorf("Dana, text %v: lines %+v; want her own item %s", text, d.Lines, id)
+					}
+				}
+				if text && d.Text != given.Text {
+					t.Errorf("Dana: text %q, withheld %q; want her pack's text", d.Text, d.TextWithheld)
+				}
+				continue
+			}
+			raw, err := json.Marshal(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for id, title := range own {
+				if strings.Contains(string(raw), id) || strings.Contains(string(raw), title) {
+					t.Errorf("%s, text %v: delivery %s names Dana's own item %s %q", reader.DisplayName, text, raw, id, title)
+				}
+			}
+			if d.Unreadable != 0 || d.Overflow != 0 || d.CountedOnly != 0 || d.Text != "" || d.TextWithheld != protocol.KnowledgeTextNotOwner {
+				t.Errorf("%s, text %v: delivery %+v; want no count and the text withheld as not_owner", reader.DisplayName, text, d)
+			}
+		}
+	}
+}

@@ -560,7 +560,10 @@ the session's newest pack:
   the agent nothing, the lines and text are the whole pack it recorded.
 
 You see only the lines you may read; a count stands for the rest, items
-removed since or outside the workspaces you reach. Workspace admins read
+removed since or outside the workspaces you reach. A member's own rules,
+pins and decisions show only to that member: anyone else, admins too,
+gets no line or count for one, and not the text of a pack that holds
+one. Workspace admins read
 the pack's text, and so does the member it was made for, also after a
 handoff; a new owner does not, since the pack may quote what only the
 member it was made for could read. A pack recorded before packs named

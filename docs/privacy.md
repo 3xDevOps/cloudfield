@@ -556,7 +556,9 @@ copies in every live session concerned
 The rest goes with the session or its workspace. A member who may view
 the session reads what its newest pack named, each item and session only
 if they may read it, in its
-[Context section](knowledge.md#the-context-section). Workspace admins
+[Context section](knowledge.md#the-context-section). A member's own
+rules, pins and decisions show there only to that member, and a pack
+that holds one keeps its text from everyone else. Workspace admins
 read the pack's text, and so does the member it was resolved for, also
 after the session changed hands; a pack recorded without its member goes
 to the session's owner only if the session was never handed off. Either
