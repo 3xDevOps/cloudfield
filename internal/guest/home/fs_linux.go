@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,7 +64,7 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	}
 	fsys := &filesystem{ops: o}
 	if locks {
-		o.locks, o.runs = newLockTable(), map[string]bool{}
+		o.locks, o.runs, o.claims = newLockTable(), map[string]bool{}, make(chan struct{}, 1)
 		fsys.lockOn(o.locks)
 		fsys.writeBack = func(f *file) syscall.Errno { return f.inode.NotifyContent(0, 0) }
 		go fsys.recoverLosses()
@@ -112,8 +113,9 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 		err = fuseDevicesCloseOnExec()
 	}
 	syscall.ForkLock.RUnlock()
+	served := make(chan struct{})
 	if err == nil {
-		go server.Serve()
+		go func() { server.Serve(); close(served) }()
 		err = server.WaitMount()
 	}
 	if err != nil {
@@ -127,6 +129,9 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool)
 	bdi := fmt.Sprintf("/sys/class/bdi/%d:%d/read_ahead_kb", unix.Major(st.Dev), unix.Minor(st.Dev))
 	if err = os.WriteFile(bdi, []byte(strconv.Itoa(readAheadKiB)), 0); err != nil {
 		return fmt.Errorf("set the home's read-ahead: %w", err)
+	}
+	if locks {
+		fsys.renewing(served)
 	}
 	return nil
 }
@@ -201,6 +206,9 @@ type ops struct {
 	// nor named as heard.
 	locks *lockTable
 	runs  map[string]bool
+	// claims, with locks, tells the renewer of a run first heard in the
+	// reply to a call that is not a lock call, which would have claimed it.
+	claims chan struct{}
 }
 
 func newOps() (*ops, error) {
@@ -234,10 +242,23 @@ func (o *ops) hear(ctx context.Context, method string, req, reply any, cc *grpc.
 			// Before the reply's answer is applied: answers to calls sent
 			// to the run before are then stale.
 			o.locks.newRun(s[0])
+			if !lockCalls[path.Base(method)] {
+				select {
+				case o.claims <- struct{}{}:
+				default:
+				}
+			}
 		}
 		o.mu.Unlock()
 	}
 	return err
+}
+
+// outgoing names attempt of operation n, sent with heard the run heard
+// before it began.
+func (o *ops) outgoing(ctx context.Context, n uint64, attempt int, heard string) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, OpIDKey, o.boot+"-"+strconv.FormatUint(n, 10), AttemptKey, strconv.Itoa(attempt),
+		DoneBelowKey, strconv.FormatUint(o.doneBelow(), 10), ServiceKey, heard)
 }
 
 func (o *ops) end(n uint64) {
@@ -273,10 +294,8 @@ func call[R reply](ctx context.Context, fsys *filesystem, op func(context.Contex
 	defer cancel()
 	n, heard := fsys.ops.begin()
 	defer fsys.ops.end(n)
-	id := fsys.ops.boot + "-" + strconv.FormatUint(n, 10)
 	for attempt := 1; ; attempt++ {
-		r, err := op(metadata.AppendToOutgoingContext(ctx, OpIDKey, id, AttemptKey, strconv.Itoa(attempt),
-			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10), ServiceKey, heard))
+		r, err := op(fsys.ops.outgoing(ctx, n, attempt, heard))
 		if err == nil {
 			return r, syscall.Errno(r.GetErrno())
 		}

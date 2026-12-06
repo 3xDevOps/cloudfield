@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -78,7 +77,6 @@ func (r rawHooks) Writev(cancel <-chan struct{}, in *fuse.WriteIn, data [][]byte
 func lockOp[R reply](ctx context.Context, fsys *filesystem, wait bool, op func(context.Context, ...grpc.CallOption) (R, error)) (r R, run string, refused bool) {
 	n, heard := fsys.ops.begin()
 	defer fsys.ops.end(n)
-	id := fsys.ops.boot + "-" + strconv.FormatUint(n, 10)
 	for attempt := 1; ; attempt++ {
 		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 		stop := func() bool { return false }
@@ -92,8 +90,7 @@ func lockOp[R reply](ctx context.Context, fsys *filesystem, wait bool, op func(c
 		} else {
 			fsys.others <- struct{}{}
 		}
-		r, err = op(metadata.AppendToOutgoingContext(actx, OpIDKey, id, AttemptKey, strconv.Itoa(attempt),
-			DoneBelowKey, strconv.FormatUint(fsys.ops.doneBelow(), 10), ServiceKey, heard), grpc.Header(&md))
+		r, err = op(fsys.ops.outgoing(actx, n, attempt, heard), grpc.Header(&md))
 		if wait {
 			fsys.sliceCancels.Delete(&actx)
 		} else {
