@@ -17,11 +17,6 @@ import (
 // written in place.
 const maxStaged = 1 << 20
 
-// publishPrefix and 26 characters of rand.Text name a staged version
-// between its link into the pinned file's directory and its rename over the
-// file; only a service that died in between leaves one.
-const publishPrefix = ".cloudfield-publish-"
-
 // stage is one VM's version of a pinned file while the VM has it open for
 // writing: an unnamed file in the pinned file's directory that every handle
 // of the VM writing the file, and every one opened while the stage holds an

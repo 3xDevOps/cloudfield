@@ -73,6 +73,12 @@ type Reserve struct {
 	MinFree int64
 }
 
+// publishPrefix and 26 characters of rand.Text name a staged version of a
+// pinned file between its link into the file's directory and its rename
+// over the file; only a service that died in between leaves one. No guest
+// path names one.
+const publishPrefix = ".cloudfield-publish-"
+
 // maxPath is Linux's PATH_MAX.
 const maxPath = 4096
 
