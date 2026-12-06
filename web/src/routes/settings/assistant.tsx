@@ -3,6 +3,7 @@ import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { useAssistantAvailable } from '@/components/assistant/button'
 import { AssistantSignIn } from '@/components/assistant/sign-in'
 import { Confirm } from '@/components/confirm'
+import { ModelPicker } from '@/components/launch/model-picker'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -29,9 +30,9 @@ const scope: [string, string][] = [
 export function AssistantSection({ client }: { client: Api }) {
   const available = useAssistantAvailable()
   const cap = useCapability()
-  const [loaded, setLoaded] = useState<boolean | null>(null)
+  const [loaded, setLoaded] = useState<AssistantSettings | null>(null)
   const stored = useStore((s) => s.assistantStatus?.auto_approve)
-  const on = loaded === null ? null : (stored ?? loaded)
+  const on = loaded === null ? null : (stored ?? loaded.auto_approve)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -41,7 +42,7 @@ export function AssistantSection({ client }: { client: Api }) {
     if (!available) return
     let live = true
     client.assistantSettings().then(
-      (s) => live && setLoaded(s.auto_approve),
+      (s) => live && setLoaded(s),
       (err: unknown) => live && setError(errorSentence(err)),
     )
     return () => {
@@ -52,7 +53,7 @@ export function AssistantSection({ client }: { client: Api }) {
   if (!available) return null
 
   const show = (s: AssistantSettings) => {
-    setLoaded(s.auto_approve)
+    setLoaded(s)
     const status = useStore.getState().assistantStatus
     if (status) useStore.getState().setAssistantStatus({ ...status, ...s })
   }
@@ -76,6 +77,7 @@ export function AssistantSection({ client }: { client: Api }) {
   return (
     <>
     <SignInSection client={client} />
+    <ModelSection client={client} settings={loaded} onSaved={show} />
     <SettingsSection title="Approvals" id="auto-approve" scope="Your account">
       <SettingRow
         label={autoApproveLabel}
@@ -121,6 +123,47 @@ export function AssistantSection({ client }: { client: Api }) {
     </SettingsSection>
     {cap.hasMethod('assistant.rules') && <ApprovalRulesSection client={client} />}
     </>
+  )
+}
+
+/** The model the assistant uses, from the list the launch dialog's model picker shows for its agent. */
+function ModelSection({ client, settings, onSaved }: { client: Api; settings: AssistantSettings | null; onSaved: (s: AssistantSettings) => void }) {
+  const agent = useStore((s) => s.assistantStatus?.agent)
+  const name = useStore((s) => s.assistantStatus?.agents.find((a) => a.name === agent)?.display_name) ?? agent
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const value = agent && settings?.model_agent === agent ? (settings.model ?? '') : ''
+  const pick = (model: string) => {
+    if (!agent || model === value) return
+    setBusy(true)
+    setError(null)
+    client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setBusy(false))
+  }
+  const help = !agent
+    ? 'Choose the assistant’s agent first: open the assistant and sign in.'
+    : settings === null
+      ? 'Reading the setting…'
+      : `${name} uses it from the assistant’s next turn. If ${name} refuses it, the assistant answers on its current model and says why.`
+  return (
+    <SettingsSection title="Model" id="assistant-model" scope="Your account">
+      <SettingRow
+        label="Model the assistant uses"
+        labelFor="settings-assistant-model"
+        help={help}
+        control={agent && (
+          <ModelPicker
+            id="settings-assistant-model"
+            harness={agent}
+            value={value}
+            onChange={pick}
+            disabled={settings === null || busy}
+            className="w-full sm:w-64"
+          />
+        )}
+      >
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      </SettingRow>
+    </SettingsSection>
   )
 }
 

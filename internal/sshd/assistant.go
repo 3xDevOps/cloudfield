@@ -311,7 +311,7 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	}
 	var settings protocol.AssistantSettings
 	var err error
-	if p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil {
+	if p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil {
 		settings, err = svc.SetSettings(ctx, member, p)
 	} else {
 		settings, err = svc.Settings(ctx, member)
@@ -413,6 +413,8 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoRule):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
+	case errors.Is(err, assistant.ErrUnknownModel):
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, assistant.ErrTurnRunning), errors.Is(err, assistant.ErrQueueFull):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNotRunning), errors.Is(err, assistant.ErrNoAgent), errors.Is(err, assistant.ErrClosed), errors.Is(err, assistant.ErrRemoving):

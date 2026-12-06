@@ -3445,6 +3445,12 @@ CREATE TRIGGER knowledge_packs_run_purge AFTER DELETE ON runs BEGIN
 		SELECT delivery_id FROM knowledge_delivery_items WHERE run_id = old.id);
 END;
 `,
+	// v149: the model each member's assistant uses, for the agent
+	// model_agent names (store/assistant.go); '' leaves the agent's default.
+	`
+ALTER TABLE assistant_settings ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_settings ADD COLUMN model_agent TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -194,6 +194,8 @@ type member struct {
 	sentAfter int64
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
+	// modelNoted keys the last model failure noted, under op.
+	modelNoted string
 
 	wmu      sync.Mutex
 	watchers map[chan struct{}]struct{}
@@ -205,6 +207,10 @@ type session struct {
 	identity   string
 	acp        *acphost.Session
 	exec       runtime.ManagedExec
+	// startModel is the model the agent reported when the session opened,
+	// and model the member's choice last applied to it; both under m.op.
+	startModel string
+	model      string
 	cancel     context.CancelFunc
 	ended      chan struct{}
 
@@ -525,6 +531,8 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	live.cancel = cancel
+	live.startModel = live.acp.Model()
+	s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
 	// The next turn's end starts its adapter in this container.
 	s.spawn(func() {
@@ -891,6 +899,7 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if err != nil {
 		return false, err
 	}
+	s.applyModel(ctx, m, live)
 	m.mu.Lock()
 	wait := m.notesSettled
 	m.mu.Unlock()

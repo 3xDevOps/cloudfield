@@ -90,12 +90,16 @@ func (w *queueWorld) start() {
 	}
 }
 
-// agentLister lists Claude Code as the member's agent.
+// agentLister lists Claude Code as the member's agent, and two of its
+// models.
 type agentLister struct{}
 
 func (agentLister) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if method == protocol.MethodAgentList {
 		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code"}]}`), nil
+	}
+	if method == protocol.MethodAgentModels {
+		return json.RawMessage(`{"models":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}],"source":"agent"}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }
