@@ -140,7 +140,7 @@ x86 kernels cap the whole line at 2047 bytes, and `KernelArgs` fails past it.
 | `aether.net=<address>/<prefix>,<gateway>` | IPv4 address of the VM's one network device and its default route. |
 | `aether.dns=<server>[,<server>...]` | Name servers for `/etc/resolv.conf`. Without it the image's file stays. |
 | `aether.search=<domain>[,<domain>...]` | Search domains for that `/etc/resolv.conf`. |
-| `aether.mount=<volume>,<source>,<target>[,ro\|,overlay]` | Bind `<source>` of a volume at `<target>`, in command-line order. |
+| `aether.mount=<volume>,<source>,<target>[,ro\|,overlay\|,pinned]` | Bind `<source>` of a volume at `<target>`, in command-line order. `pinned` marks a `home` mount of one login file ([the file service](#the-file-service)). |
 | `aether.checkout=<serial>,<key>,<target>` | Mount the checkout disk with virtio serial `<serial>` for the git service under `<key>` and bind its checkout at `<target>`. |
 | `aether.sock=<port>,<path>` | Listen on `<path>` and relay each connection to vsock port `<port>` on the host. |
 | `aether.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
@@ -363,7 +363,9 @@ mounted. It is package `internal/guest/home`, API
   pinned login (`~/.claude/.credentials.json` or
   `~/.gemini/oauth_creds.json`, one file bound over its own path in the
   VM) answers a rename over it with `EBUSY`, so the agent rewrites it in
-  place, and another session can read it empty for a moment
+  place: a truncate to zero, then a write. The next point says how a VM
+  keeps that from emptying the file on the host; elsewhere, another
+  session can read it empty for a moment
   ([failure-handling.md](failure-handling.md#a-login-reads-as-signed-out-for-a-moment)).
   A rename over it on the host still causes the cut-short read above, and
   not only while the guest trusts the name, because the bind keeps one
@@ -375,6 +377,36 @@ mounted. It is package `internal/guest/home`, API
   ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
   [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
   cause, the measured rates and the designs tried.
+- On a server whose sessions run in VMs, the scheduler marks each pinned
+  login `pinned` (`aether.mount=home,<index>,<target>,pinned`), and the
+  helper applies a truncate to zero of it together with the first write:
+  - A truncate to zero sent through a write handle that is not
+    `O_APPEND`, or by path while exactly one write handle of the helper
+    has the file open (the kernel sends an `open` with `O_TRUNC` that
+    way), is held on that handle and not sent. Until it is sent, the
+    helper answers the file's size as 0 and a read as the end of the file.
+  - That handle's first write at offset 0 goes as `WriteCut`: the service
+    writes the data at 0, then cuts the file to the end of what it wrote.
+    The host file goes from the old content to the new and keeps its
+    inode. When the new content is shorter, a reader outside the VM can
+    see the new bytes before the old tail between the two steps.
+  - A first write at another offset, a size other than 0, a sync with no
+    write, and a write, a size change or a write open through another
+    handle of the file send the held truncate first, then the request.
+  - A handle closed with nothing written drops the truncate, so a writer
+    killed between its truncate and its write leaves the old file. So does
+    `: > file`, and so does a `truncate(path, 0)` that was held on another
+    program's write handle that then closes without writing.
+  - A service without `WriteCut` answers `Unimplemented`; the helper sends
+    the truncate and the write, and holds nothing more until it hears from
+    another run of the service, as after a restore.
+  - The state is the helper's, in the VM's memory, so a save and restore
+    between the truncate and the write keeps it. The service keeps none.
+
+  A rewrite sent in several writes lets a reader outside the VM see a
+  prefix of the new content, never an empty file. Not covered: readers
+  inside the writing VM, Docker servers, and a VM created before its
+  server had this change.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
@@ -824,6 +856,7 @@ mounted. It is package `internal/guest/home`, API
   filesystem fell below: it can reach as many bytes as it held on disk
   before the first such truncate. That bound is each file's own and is set
   once, so truncating and rewriting never holds more than the files did.
+  A `WriteCut` counts as a truncate to zero followed by its write.
   A write is checked against the file's size before it, so a client that
   sends several appends to one such file at once, which the guest kernel
   does not, can pass the bound once.
