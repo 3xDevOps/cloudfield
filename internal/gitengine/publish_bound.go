@@ -643,8 +643,11 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		if err == nil && reported != "" && reported != head {
 			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
 		}
-		if _, statErr := os.Stat(filepath.Join(store, vmCommitRefusedFile)); err == nil && statErr == nil {
+		if failed, readErr := os.ReadFile(filepath.Join(store, vmCommitRefusedFile)); err == nil && readErr == nil {
 			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
+			if len(failed) > 0 {
+				err = fmt.Errorf("the server's commit of its VM's changes failed, so they are on the VM's disk alone: %s", failed)
+			}
 		}
 	} else if err == nil {
 		if head, err = e.checkoutHead(ctx, run, checkout); err == nil {
