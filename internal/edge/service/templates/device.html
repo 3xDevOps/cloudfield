@@ -1,6 +1,6 @@
 {{define "device"}}{{template "top" .}}
 <div class="panel">
-<p>Enter the code that <code>cloudfield login</code> printed in your terminal.</p>
+<p>Enter the code that <code>cloudfield login</code> or <code>aether login</code> printed in your terminal.</p>
 <form method="post" action="/device">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16"></label>

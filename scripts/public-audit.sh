@@ -173,6 +173,7 @@ stays 'cmd/aether-server/install\.go' '"aether (login|link|mcp)' # a person at a
 stays 'cmd/aether/init\.go' 'aether link <host>:2222' # a person at a client that has not connected yet
 stays 'internal/sshd/server\.go' '(on this machine run `aether login\%\[1\]s`, then `aether link --claim <code>\%\[1\]s`|in another terminal `aether link 127\.0\.0\.1:\%\[2\]s`)' # the first-admin banner, before any client gate; --claim also takes aether:// links
 stays 'internal/sshd/connector\.go' '(a code from aether mcp|binds it with aether member link --reviewer|role with aether member role)' # a browser on the connector consent page, for another computer
+stays 'internal/edge/service/pages\.go' 'run cloudfield login or aether login again' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
 stays 'internal/edge/proto/refused\.go' '(\\n|")  sudo aether-server device (approve \%s|review)(\\n|")' # the edge's refusal banner: the server host it names may predate cloudfield-server
 stays 'docs/edge\.md' '(  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
 stays 'docs/install\.md' '`aether (login` and|link --claim <code>` on your computer)' # people comparing setup's steps in cmd/aether-server/install.go

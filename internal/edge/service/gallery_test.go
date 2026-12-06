@@ -114,7 +114,7 @@ func galleryStates(t *testing.T) []galleryState {
 		{"devices-empty", "devices", 200, in(me, "Devices", []edgestore.Device(nil))},
 		{"device", "device", 200, in(me, "Sign in a device", nil)},
 		{"device-bad-code", "device", 400, withErr(in(me, "Sign in a device", nil), "a code has 8 letters, like BCDF-GHJK; check what your terminal shows")},
-		{"device-expired", "device", 404, withErr(in(me, "Sign in a device", nil), "no sign-in is waiting for code BCDFGHJK; codes expire after 10m0s, so run cloudfield login again")},
+		{"device-expired", "device", 404, withErr(in(me, "Sign in a device", nil), "no sign-in is waiting for code BCDFGHJK; codes expire after 10m0s, so run cloudfield login or aether login again")},
 		{"device-confirm", "device_confirm", 200, in(me, "Confirm this device", confirm)},
 		{"device-confirm-elsewhere", "device_confirm", 200, in(long, "Confirm this device", elsewhere)},
 		{"device-approved", "device_done", 200, in(me, "Device signed in", struct {

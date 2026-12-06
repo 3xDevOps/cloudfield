@@ -127,7 +127,7 @@ func (s *Service) pendingDevice(r *http.Request, v visitor) (edgestore.DeviceAut
 	a, err := s.store.PendingDeviceAuth(r.Context(), edgeproto.HashToken(code), s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusNotFound,
-			"no sign-in is waiting for code %s; codes expire after %s, so run cloudfield login again", code, deviceCodeTTL)
+			"no sign-in is waiting for code %s; codes expire after %s, so run cloudfield login or aether login again", code, deviceCodeTTL)
 	}
 	if p := s.pair(r); err == nil && !startedAt(a, p) && sameOrigin(a.SigninOrigin, p.signin) {
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusForbidden,
@@ -150,7 +150,7 @@ func (s *Service) deviceDecide(w http.ResponseWriter, r *http.Request, v visitor
 	approve := r.PostForm.Get("decision") == "approve"
 	err = s.store.DecideDeviceAuth(r.Context(), a.UserCodeHash, v.AccountID, approve, s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return pageErr(http.StatusNotFound, "the sign-in for code %s ended before you confirmed it; run cloudfield login again", code)
+		return pageErr(http.StatusNotFound, "the sign-in for code %s ended before you confirmed it; run cloudfield login or aether login again", code)
 	}
 	if err != nil {
 		return err

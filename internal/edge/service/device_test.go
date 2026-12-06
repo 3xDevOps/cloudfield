@@ -404,12 +404,16 @@ func TestJoinPage(t *testing.T) {
 	}
 }
 
-// The pages name the client as cloudfield. aether link stays: an
-// aether:// link on Windows goes through cmd.exe, which splits it at its
-// &, and cloudfield.cmd passes it on that way. aether-server stays: the
-// server host that runs it may predate cloudfield-server.
+// The pages name a client command as cloudfield, then as aether: a client
+// before v0.8.7-beta.15 has only aether, and a page cannot tell which
+// client its reader has. aether link stays alone: an aether:// link on
+// Windows goes through cmd.exe, which splits it at its &, and
+// cloudfield.cmd passes it on that way. aether-server stays: the server
+// host that runs it may predate cloudfield-server.
 func TestPagesNameTheClientAsCloudfield(t *testing.T) {
-	old := regexp.MustCompile(`aether (login|mcp|device|member|status)`)
+	both := regexp.MustCompile(`<code>cloudfield ([^<]+)</code> or <code>aether ([^<]+)</code>`)
+	old := regexp.MustCompile(`aether (login|mcp|device|member|status|\{\{)`)
+	named := map[string]bool{}
 	err := fs.WalkDir(templateFS, "templates", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") {
 			return err
@@ -418,15 +422,29 @@ func TestPagesNameTheClientAsCloudfield(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if m := old.Find(body); m != nil {
-			t.Errorf("%s says %q, want the cloudfield command", path, m)
+		pairs := both.FindAllSubmatch(body, -1)
+		for _, p := range pairs {
+			if !bytes.Equal(p[1], p[2]) {
+				t.Errorf("%s names cloudfield %q but aether %q", path, p[1], p[2])
+			}
 		}
+		if n := len(old.FindAll(body, -1)); n != len(pairs) {
+			t.Errorf("%s names an aether command %d times, %d of them after the cloudfield one", path, n, len(pairs))
+		}
+		named[path] = len(pairs) > 0
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := transferCommand, "cloudfield member transfer <member id>"; got != want {
-		t.Errorf("transferCommand = %q, want %q", got, want)
+	for _, page := range []string{"account", "choose", "device", "devices"} {
+		if !named["templates/"+page+".html"] {
+			t.Errorf("templates/%s.html names no command as cloudfield, then aether", page)
+		}
+	}
+	b := signedInBrowser(t, newHarness(t))
+	resp, page := b.post(t, "/device", url.Values{"user_code": {"BCDF-GHJK"}})
+	if want := "run cloudfield login or aether login again"; resp.StatusCode != http.StatusNotFound || !strings.Contains(page, want) {
+		t.Errorf("POST /device with an unknown code: %s, want a page containing %q\n%s", resp.Status, want, page)
 	}
 }
