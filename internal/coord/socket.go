@@ -169,6 +169,22 @@ func (s *Service) WriteFiles(run domain.RunID, files map[string][]byte) error {
 	return nil
 }
 
+// RemoveFile removes the run's file name, which the container may be
+// reading; a file that is not there is already removed.
+func (s *Service) RemoveFile(run domain.RunID, name string) error {
+	dir, err := s.runDir(run)
+	if err != nil {
+		return err
+	}
+	if err = checkAssetName(name); err != nil {
+		return err
+	}
+	if err = os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("coord: remove %s: %w", filepath.Join(dir, name), err)
+	}
+	return nil
+}
+
 func replaceFile(dir, name string, body []byte) error {
 	path := filepath.Join(dir, name)
 	tmp, err := os.CreateTemp(dir, "."+name+"-*")
@@ -543,7 +559,7 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result, rpcErr = s.ownStatus(ctx, run)
 	case protocol.MethodCoordHookStatus:
 		if !hookWaitRequest(req) {
-			result, rpcErr = s.commandHookStatus(ctx, run)
+			result, rpcErr = s.commandHookStatus(ctx, run, hookContextRequest(bytes.TrimSpace(req.Params)))
 			break
 		}
 		p, perr := decodeParams[protocol.CoordHookStatusParams](req.Method, req.Params)

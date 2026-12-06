@@ -441,8 +441,13 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	// A sleeping session's VM is restored or started from its disk: a
 	// restored agent survives, and a start from the disk gives the pack
 	// in its command (setBootCommand).
+	// Nothing in the sandbox runs again before its files hold no pack it
+	// must not read.
+	if err = s.clearForeignPack(ctx, entry); err != nil {
+		return nil, rollback(err)
+	}
 	if !paused || !asleep {
-		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+		if err = s.packStandardSurviving(ctx, entry); err != nil {
 			return nil, rollback(err)
 		}
 	}
@@ -472,7 +477,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		defer s.endStartPriority(cid)
 		resumed = true
 		if how.restored {
-			if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+			if err = s.packStandardSurviving(ctx, entry); err != nil {
 				return nil, rollback(err)
 			}
 		}
@@ -1994,8 +1999,16 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 			slog.Warn("scheduler: restart diff watch", "run", r.ID, "error", werr)
 		}
 		// The agent survived the restart: a file that cannot be rewritten
-		// leaves it running, on the pack it had, and says so.
-		if rerr := s.packStandardSurviving(ctx, entry, false); rerr != nil {
+		// is taken out, and the agent goes on without it. One that cannot
+		// be taken out either leaves the session to the next start, its
+		// container kept.
+		if rerr := s.packStandardSurviving(ctx, entry); rerr != nil {
+			if errors.Is(rerr, errContextStayed) {
+				_ = att.Close()
+				s.cfg.Git.StopDiffWatch(r.ID)
+				s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "session not taken up after the restart: "+rerr.Error())
+				return
+			}
 			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "instructions file not rewritten: "+rerr.Error())
 		}
 		if serr := s.resumeRecoveredAgent(ctx, entry, att); serr != nil {

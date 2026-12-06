@@ -33,6 +33,9 @@ type fakeCoordinator struct {
 	// failWrite, when set, refuses a WriteFiles call whose files it
 	// returns an error for.
 	failWrite func(files map[string][]byte) error
+	// failRemove, when set, refuses a RemoveFile call whose name it
+	// returns an error for.
+	failRemove func(name string) error
 
 	// remind answers RemindReport; nil refuses every report reminder.
 	remind func(context.Context, domain.RunID, string) error
@@ -48,13 +51,18 @@ type fakeCoordinator struct {
 	coAuthorWrites map[domain.RunID]int
 }
 
-func (f *fakeCoordinator) Provision(_ context.Context, run domain.RunID, _ map[string][]byte) (string, error) {
+func (f *fakeCoordinator) Provision(_ context.Context, run domain.RunID, files map[string][]byte) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
 	dir := filepath.Join(f.root, string(run))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+			return "", err
+		}
 	}
 	return dir, nil
 }
@@ -95,6 +103,18 @@ func (f *fakeCoordinator) WriteFiles(run domain.RunID, files map[string][]byte) 
 		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (f *fakeCoordinator) RemoveFile(run domain.RunID, name string) error {
+	if f.failRemove != nil {
+		if err := f.failRemove(name); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(filepath.Join(f.root, string(run), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

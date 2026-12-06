@@ -231,6 +231,13 @@ type CoordStatusResult struct {
 	Overlaps         []CoordOverlap `json:"overlaps,omitempty"`
 	// VMHeldBack is run.held's lines for the caller's own VM.
 	VMHeldBack []string `json:"vm_held_back,omitempty"`
+	// ContextPack is the whole context pack the caller was last given,
+	// set only for a coord.hook.status that asks for it, and only while
+	// the workspace's knowledge switch is on, the pack was given, is the
+	// owner's and was not purged. ContextPackError is why it could not
+	// be read.
+	ContextPack      string `json:"context_pack,omitempty"`
+	ContextPackError string `json:"context_pack_error,omitempty"`
 }
 
 // CoordOverlap is one run whose edits overlap the caller's. Only
@@ -243,9 +250,12 @@ type CoordOverlap struct {
 
 // CoordHookStatusParams opts a native hook into one bounded, non-consuming
 // mailbox observation. SeenMessageIDs is the observed set, not notified mail.
+// Context asks instead for the status a command hook gets with the
+// caller's context pack, and no observation.
 type CoordHookStatusParams struct {
 	WaitSeconds    int      `json:"wait_seconds"`
 	SeenMessageIDs []string `json:"seen_message_ids"`
+	Context        bool     `json:"context,omitempty"`
 }
 
 // ValidCoordMessageID accepts bounded opaque identities without interpreting

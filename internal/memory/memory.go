@@ -52,6 +52,9 @@ type Config struct {
 	Bus events.Bus
 	// Log holds the run.diff snapshots whose HEAD an agent's note cites.
 	Log events.EventLog
+	// Removed, when set, runs after notes of workspace are removed, whose
+	// removal purged the context packs that held them.
+	Removed func(context.Context, domain.WorkspaceID)
 }
 
 type Service struct {
@@ -547,6 +550,9 @@ func (s *Service) Remove(ctx context.Context, member domain.MemberID, p protocol
 	}
 	if ids == nil {
 		ids = []string{}
+	}
+	if len(ids) > 0 && s.cfg.Removed != nil {
+		s.cfg.Removed(ctx, workspace)
 	}
 	var warnings []string
 	for _, id := range ids {

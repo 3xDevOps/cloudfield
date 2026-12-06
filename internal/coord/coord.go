@@ -89,6 +89,12 @@ type Runs interface {
 	ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*store.RunSummary, error)
 }
 
+// ContextPacks reads the context pack a session was last given, "" for
+// none it may be given again: see protocol.CoordStatusResult.ContextPack.
+type ContextPacks interface {
+	CurrentContextPack(ctx context.Context, run domain.RunID) (string, error)
+}
+
 // DevelopmentService supplies only implemented run-scoped development methods.
 // The transport binds identity, applies its explicit allowlist, and owns request
 // cancellation. Capabilities must describe current availability for this run.
@@ -129,6 +135,9 @@ type Config struct {
 	Dir string
 	// Store resolves runs and members.
 	Store Runs
+	// ContextPacks, when set, gives a command hook that asks for it the
+	// session's context pack.
+	ContextPacks ContextPacks
 	// Self reads the row of the run that calls, which may be a spare
 	// session no member can see; Store.GetRun when unset.
 	Self func(context.Context, domain.RunID) (*domain.Run, error)

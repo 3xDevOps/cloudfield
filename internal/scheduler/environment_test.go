@@ -512,7 +512,7 @@ func TestSessionVariablesReadWhatTheLastWriterMeant(t *testing.T) {
 	}
 	// v0.10.0's next-command file for a switch to Standard of a steered agent.
 	oldToStandard := shell(enhanced, "unset AETHER_ENHANCED CLOUDFIELD_ENHANCED\nexport AETHER_IDLE_WAKE='1'\nexport AETHER_MANAGED_HOOKS='1'\nexec env\n")
-	toStandard := shell(enhanced, string(nextCommand("n", []string{"env"}, map[string]string{coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"})))
+	toStandard := shell(enhanced, string(nextCommand("n", "", []string{"env"}, map[string]string{coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"})))
 	for _, tc := range []struct {
 		what    string
 		process map[string]string

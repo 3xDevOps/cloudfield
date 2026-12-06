@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -131,9 +132,14 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	ctx = context.WithoutCancel(ctx)
 	s.publishMode(ctx, entry, actor, events.RunModePayload{Mode: mode, Previous: from, Switching: mode, Reason: "Switching to " + modeName(mode) + "…"})
 	sw := modeSwitch{s: s, c: c, entry: entry, run: r, profile: profile, cid: cid, session: session}
-	if mode == domain.LaunchTUI {
+	// Before either agent stops: a context file that cannot be taken out
+	// refuses the switch with the session as it was. The new mode's open
+	// writes it again.
+	switch err = s.removeContext(run); {
+	case err != nil:
+	case mode == domain.LaunchTUI:
 		err = sw.toStandard(ctx)
-	} else {
+	default:
 		err = sw.toEnhanced(ctx)
 	}
 	s.mu.Lock()
@@ -316,13 +322,21 @@ func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, h
 		return nil, "", 0, false, err
 	}
 	nonce := rand.Text()
-	script, files, reporter, idleWake, err := m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	unlock := m.s.lockPackFiles(m.entry.runID)
+	var script []byte
+	var files map[string][]byte
+	var reporter harness.Reporter
+	var idleWake bool
+	if err = m.s.standingPack(ctx, open); err == nil {
+		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	}
 	if err == nil {
 		files[coordtransport.NextCommandName] = script
 		if err = m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
 			err = fmt.Errorf("write the agent's command: %w", err)
 		}
 	}
+	unlock()
 	if err != nil {
 		return open, "", 0, false, err
 	}
@@ -363,7 +377,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	launch, err := newCoordinationLaunch(m.c.enabled, dir, &tui, m.profile, native, instructions)
+	launch, err := newCoordinationLaunch(m.c.enabled, dir, &tui, m.profile, native, instructions, true)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -386,12 +400,12 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	} else {
 		argv = append(argv, launch.args...)
 	}
-	return nextCommand(nonce, native.Command(argv), env), maps.Clone(launch.files), launch.reporter, native.IdleWake, nil
+	return nextCommand(nonce, dir, native.Command(argv), env), maps.Clone(launch.files), launch.reporter, native.IdleWake, nil
 }
 
 func (m modeSwitch) writeShell() (string, error) {
 	nonce := rand.Text()
-	if err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, nil, nil)}); err != nil {
+	if err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, "", nil, nil)}); err != nil {
 		return "", fmt.Errorf("write the shell command: %w", err)
 	}
 	return nonce, nil
@@ -459,9 +473,20 @@ type switchIntent struct {
 	IdleWake bool              `json:"idle_wake,omitempty"`
 }
 
+// The instruction argument's value in a next-command argv, plain and
+// quoted. The script reads it from the session directory's
+// InstructionArgName file as it runs, so the next-command file never
+// holds it. NUL is in no argument.
+const (
+	instructionArgMarker       = "\x00instructions\x00"
+	quotedInstructionArgMarker = "\x00instructions_quoted\x00"
+)
+
 // nextCommand is the supervisor's next-command file: "# <nonce>", then a
-// script that runs argv with env, or nothing for a login shell.
-func nextCommand(nonce string, argv []string, env map[string]string) []byte {
+// script that runs argv with env, or nothing for a login shell. dir is
+// the container path of the session directory. A value file that is
+// missing gives empty instructions.
+func nextCommand(nonce, dir string, argv []string, env map[string]string) []byte {
 	var b strings.Builder
 	b.WriteString("# " + nonce + "\n")
 	if len(argv) == 0 {
@@ -477,10 +502,25 @@ func nextCommand(nonce string, argv []string, env map[string]string) []byte {
 	for _, key := range slices.Sorted(maps.Keys(exports)) {
 		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(exports[key]) + "\n")
 	}
-	b.WriteString("exec")
-	for _, arg := range argv {
-		b.WriteString(" " + shellquote.QuoteAlways(arg))
+	words := make([]string, len(argv))
+	var read, quoted bool
+	for i, arg := range argv {
+		words[i] = shellquote.QuoteAlways(arg)
+		for _, marker := range []string{instructionArgMarker, quotedInstructionArgMarker} {
+			if before, after, ok := strings.Cut(arg, marker); ok {
+				words[i] = shellquote.QuoteAlways(before) + `"$instructions"` + shellquote.QuoteAlways(after)
+				read, quoted = true, quoted || marker == quotedInstructionArgMarker
+			}
+		}
 	}
-	b.WriteString("\n")
+	if read {
+		// printf keeps the value's trailing newlines from the substitution.
+		b.WriteString("instructions=$(cat " + shellquote.QuoteAlways(path.Join(dir, coordtransport.InstructionArgName)) + " 2>/dev/null; printf x)\n")
+		b.WriteString("instructions=${instructions%x}\n")
+	}
+	if quoted {
+		b.WriteString(`[ -n "$instructions" ] || instructions='""'` + "\n")
+	}
+	b.WriteString("exec " + strings.Join(words, " ") + "\n")
 	return []byte(b.String())
 }

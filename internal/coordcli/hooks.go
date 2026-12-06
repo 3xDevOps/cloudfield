@@ -126,7 +126,11 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var status protocol.CoordStatusResult
-	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordHookStatus, nil, &status); err != nil {
+	var params any
+	if event == "SessionStart" || event == "sessionStart" {
+		params = protocol.CoordHookStatusParams{Context: true}
+	}
+	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordHookStatus, params, &status); err != nil {
 		return ExitFailure, fmt.Errorf("hook: %w", err)
 	}
 	if subagent {
@@ -173,14 +177,25 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		defer writeHookNotices(path, announced)
 	}
 	text := coordhooks.Named(hookContext(notices, stopping), cfg.cli)
-	if starting && envname.Getenv(coordtransport.RoleCardEnv) != "1" {
+	// The server gives the pack only where the knowledge switch is on, in
+	// place of the brief.
+	pack := status.ContextPack
+	if status.ContextPackError != "" {
+		pack = "Context pack unavailable: " + status.ContextPackError
+	}
+	switch {
+	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
 		g := coordhooks.StatusGuide(status)
 		g.CLI = cfg.cli
 		card := coordhooks.RoleCard(g)
-		if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
+		if pack != "" {
+			card += "\n" + pack
+		} else if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
 			card += "\n" + brief
 		}
 		text = strings.TrimSuffix(card+"\n"+text, "\n")
+	case pack != "" && (input.Source == "resume" || input.Source == "compact"):
+		text = strings.TrimSuffix(pack+"\n"+text, "\n")
 	}
 	if text == "" {
 		return ExitOK, nil

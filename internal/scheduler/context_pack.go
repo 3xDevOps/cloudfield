@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -113,11 +114,13 @@ func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error)
 
 // contextPack is what a launch or open carries in the brief's slot: the
 // pack recorded as delivery, with text the bytes its route gives, "" for
-// an open that reaches no agent, and owner the member it was resolved
-// for. atStart is a pack whose write waits for its agent's start.
+// an open that reaches no agent, file the whole pack the session's
+// context file holds, and owner the member it was resolved for. atStart
+// is a pack whose write waits for its agent's start.
 type contextPack struct {
 	channel  string
 	text     string
+	file     string
 	owner    domain.MemberID
 	delivery *store.KnowledgeDelivery
 	atStart  bool
@@ -291,20 +294,36 @@ func (s *Scheduler) ownedRun(ctx context.Context, run *domain.Run) (*domain.Run,
 const maxPackResolves = 3
 
 // resolvePack resolves run's context pack, records it as its launch gives
-// it on channel, has publish, when set, put it where the route reads it,
-// and records that write: the store's fence comes after the bytes are in
-// place and before any agent reads them. A pack the store refuses at that
-// fence, because a purge came between, is resolved again. A pack that
-// cannot be built refuses the launch with the error. A failed write, or a
-// failure to record it, is returned with the pack it was for.
+// it on channel, puts it in the session's context file and, through
+// publish when set, where the route reads it, and records that write. One
+// session's packs are recorded, put in place and fenced one at a time, so
+// only a purge between them reaches the store's fence after the bytes are
+// in place: the pack is then resolved again, and its bytes replaced. A
+// pack that cannot be built refuses the launch with the error. A failed
+// write, or a failure to record it, is returned with the pack it was for.
+// Whatever fails takes the session's context file out, so it never keeps
+// an older pack, or one the store refused; a file that stays is
+// errContextStayed.
 func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, route packRoute, publish func(*contextPack) error) (*contextPack, error) {
+	unlock := s.lockPackFiles(run.ID)
+	defer unlock()
+	if publish == nil {
+		publish = func(p *contextPack) error { return s.writeContext(run.ID, p) }
+	}
+	pack, err := s.resolvePackLocked(ctx, run, route, publish)
+	if err != nil {
+		if rerr := s.removeContextLocked(run.ID); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return pack, err
+}
+
+func (s *Scheduler) resolvePackLocked(ctx context.Context, run *domain.Run, route packRoute, publish func(*contextPack) error) (*contextPack, error) {
 	for try := 1; ; try++ {
 		pack, gen, err := s.recordPack(ctx, run, route)
 		if err == nil {
-			var writeErr error
-			if publish != nil {
-				writeErr = publish(pack)
-			}
+			writeErr := publish(pack)
 			if route.atStart && writeErr == nil {
 				return pack, nil
 			}
@@ -331,19 +350,190 @@ func (s *Scheduler) resolvePack(ctx context.Context, run *domain.Run, route pack
 	}
 }
 
+// errContextStayed is a session's context file that could not be taken
+// out: an open that gives no pack fails rather than leave it.
+var errContextStayed = errors.New("the session's context file still holds an earlier pack")
+
+// packFileLock lives only while someone holds or waits on it.
+type packFileLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockPackFiles holds run's pack files: its context file, its
+// instructions file where it carries the pack, and its instruction
+// argument's value.
+// It is held for the store reads and writes and the file writes of one
+// pack's recording or clearing, or of building and writing an agent's
+// command and the files it reads, and nobody waits on ownership, a swap
+// or another session while holding it.
+func (s *Scheduler) lockPackFiles(run domain.RunID) func() {
+	s.ownersMu.Lock()
+	if s.packFiles == nil {
+		s.packFiles = make(map[domain.RunID]*packFileLock)
+	}
+	l := s.packFiles[run]
+	if l == nil {
+		l = new(packFileLock)
+		s.packFiles[run] = l
+	}
+	l.refs++
+	s.ownersMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.ownersMu.Lock()
+		defer s.ownersMu.Unlock()
+		if l.refs--; l.refs == 0 {
+			delete(s.packFiles, run)
+		}
+	}
+}
+
+// writeContext puts pack in run's context file, and takes out the
+// instruction argument's value, which holds an earlier pack.
+func (s *Scheduler) writeContext(run domain.RunID, pack *contextPack) error {
+	c := s.coordinationSeam()
+	if err := c.svc.WriteFiles(run, contextFiles(nil, pack)); err != nil {
+		return fmt.Errorf("write the session's context file: %w", err)
+	}
+	if err := c.svc.RemoveFile(run, coordtransport.InstructionArgName); err != nil {
+		return fmt.Errorf("%w: %w", errContextStayed, err)
+	}
+	return nil
+}
+
+// contextFiles adds pack's context file to files.
+func contextFiles(files map[string][]byte, pack *contextPack) map[string][]byte {
+	if files == nil {
+		files = make(map[string][]byte, 1)
+	}
+	files[coordtransport.ContextName] = []byte(pack.file)
+	return files
+}
+
+// CurrentContextPack is the whole pack session run was given last, for a
+// hook to give it again: "" while its workspace's knowledge switch is off,
+// and when that delivery was not given, was resolved for a member other
+// than the session's owner, or a purge deleted its text. Giving it again
+// records nothing: the agent gets bytes a delivery already records.
+func (s *Scheduler) CurrentContextPack(ctx context.Context, run domain.RunID) (string, error) {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("read the session: %w", err)
+	}
+	packed, err := s.carriesPack(ctx, r.WorkspaceID)
+	if err != nil || !packed {
+		return "", err
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.Member != r.MemberID || latest.File != store.KnowledgeFileWritten {
+		return "", nil
+	}
+	d, err := s.cfg.Store.GetKnowledgeDelivery(ctx, latest.ID)
+	if err != nil {
+		return "", fmt.Errorf("read the session's context pack: %w", err)
+	}
+	return d.Body, nil
+}
+
+// removeContext takes run's context file and its instruction argument's
+// value out, so neither holds a pack: what an open that gives none, or
+// gives what the switch off gives, leaves.
+func (s *Scheduler) removeContext(run domain.RunID) error {
+	unlock := s.lockPackFiles(run)
+	defer unlock()
+	return s.removeContextLocked(run)
+}
+
+func (s *Scheduler) removeContextLocked(run domain.RunID) error {
+	c := s.coordinationSeam()
+	if c == nil || c.svc == nil {
+		return nil
+	}
+	for _, name := range []string{coordtransport.ContextName, coordtransport.InstructionArgName} {
+		if err := c.svc.RemoveFile(run, name); err != nil {
+			return fmt.Errorf("%w: %w", errContextStayed, err)
+		}
+	}
+	return nil
+}
+
 // openPack is resolvePack for an open, which gives no pack when it cannot
 // build one: the open goes on without, and the session's timeline says
-// why.
-func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRoute) *contextPack {
-	pack, err := s.resolvePack(ctx, run, route, nil)
+// why. It fails only when the session's context file could not be taken
+// out.
+func (s *Scheduler) openPack(ctx context.Context, run *domain.Run, route packRoute) (*contextPack, error) {
+	pack, err := s.resolvePack(ctx, run, route, s.whileStanding(ctx, run, nil))
+	if errors.Is(err, errContextStayed) {
+		return nil, err
+	}
 	if err != nil {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not given: "+err.Error())
-		return nil
+		return nil, nil
 	}
 	if !route.atStart {
 		s.notePack(ctx, run, pack)
 	}
-	return pack
+	return pack, nil
+}
+
+var (
+	errPackWithdrawn = errors.New("withdrawn")
+	errKnowledgeOff  = errors.New("the knowledge switch is off")
+	errPackPurged    = errors.New("a purge deleted its text")
+	errPackReplaced  = errors.New("a newer pack replaced it")
+)
+
+// packWithdrawn is why pack, nil for none, may no longer be written to
+// run's files: errKnowledgeOff, errPackPurged or errPackReplaced; nil
+// while it stands. packed is the knowledge switch. The caller holds the
+// session's pack files, so no switch-off or purge sweep falls between this
+// read and the write.
+func (s *Scheduler) packWithdrawn(ctx context.Context, run *domain.Run, pack *contextPack) (packed bool, why, err error) {
+	if packed, err = s.carriesPack(ctx, run.WorkspaceID); err != nil {
+		return false, nil, err
+	}
+	if !packed {
+		return false, errKnowledgeOff, nil
+	}
+	if pack == nil {
+		return true, nil, nil
+	}
+	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run.ID)
+	if err != nil {
+		return true, nil, fmt.Errorf("read the session's context pack: %w", err)
+	}
+	if latest == nil || latest.ID != pack.delivery.ID {
+		return true, errPackReplaced, nil
+	}
+	purged, err := s.packPurged(ctx, latest)
+	if err != nil || !purged {
+		return true, nil, err
+	}
+	return true, errPackPurged, nil
+}
+
+// whileStanding is publish, the context file's write when nil, once
+// packWithdrawn finds the pack still standing; otherwise nothing is
+// written and the write fails with errPackWithdrawn and why.
+func (s *Scheduler) whileStanding(ctx context.Context, run *domain.Run, publish func(*contextPack) error) func(*contextPack) error {
+	if publish == nil {
+		publish = func(p *contextPack) error { return s.writeContext(run.ID, p) }
+	}
+	return func(p *contextPack) error {
+		_, why, err := s.packWithdrawn(ctx, run, p)
+		if err != nil {
+			return err
+		}
+		if why != nil {
+			return fmt.Errorf("%w: %w", errPackWithdrawn, why)
+		}
+		return publish(p)
+	}
 }
 
 // startedPack records the write of a pack its agent's start gives:
@@ -400,7 +590,7 @@ func (s *Scheduler) recordPack(ctx context.Context, run *domain.Run, route packR
 	if err != nil {
 		return nil, gen, err
 	}
-	return &contextPack{channel: route.channel, text: given.Text, owner: run.MemberID, delivery: d, atStart: route.atStart}, gen, nil
+	return &contextPack{channel: route.channel, text: given.Text, file: whole.Text, owner: run.MemberID, delivery: d, atStart: route.atStart}, gen, nil
 }
 
 // withPack is a session's instructions followed by the context pack they
@@ -463,12 +653,30 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	if err != nil {
 		return err
 	}
+	unlock := s.lockPackFiles(run.ID)
+	defer unlock()
 	return s.writeInstructionsFile(ctx, entry, run, profile, false, nil)
 }
 
-// writeInstructionsFile writes the instructions file of entry's Standard
+// instructionFiles are the session-directory files that give profile's
+// Standard agent its instructions: its instructions file, and the value
+// of its instruction argument.
+func instructionFiles(profile harness.Profile, instructions string) map[string][]byte {
+	files := map[string][]byte{}
+	if profile.InstructionsFile != "" {
+		files[profile.InstructionsFile] = []byte(instructions + "\n")
+	}
+	if len(profile.InstructionArgs) > 0 {
+		files[coordtransport.InstructionArgName] = []byte(profile.InstructionArgValue(instructions))
+	}
+	return files
+}
+
+// writeInstructionsFile writes the instruction files of entry's Standard
 // agent of profile with what provision writes for run, with pack where
-// packed.
+// packed, and pack in the session's context file. With no pack, the
+// context file is taken out. The caller holds the session's pack files,
+// and only resolvePack writes a pack.
 func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, packed bool, pack *contextPack) error {
 	s.mu.Lock()
 	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
@@ -477,7 +685,15 @@ func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised
 	if err != nil {
 		return err
 	}
-	if err = s.coordinationSeam().svc.WriteFiles(run.ID, map[string][]byte{profile.InstructionsFile: []byte(instructions + "\n")}); err != nil {
+	files := instructionFiles(profile, instructions)
+	if pack == nil {
+		if err = s.removeContextLocked(run.ID); err != nil {
+			return err
+		}
+	} else {
+		contextFiles(files, pack)
+	}
+	if err = s.coordinationSeam().svc.WriteFiles(run.ID, files); err != nil {
 		return fmt.Errorf("write the session's instructions: %w", err)
 	}
 	return nil

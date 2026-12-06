@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -74,6 +75,7 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		return 1, "", err
 	}
 	nonce, body, _ := strings.Cut(string(raw), "\n")
+	body = ranCommand(body, filepath.Join(f.coord.root, string(f.run)))
 	if nonce != "# "+argv[4] {
 		return 2, "", errors.New("the swap does not name the next command's nonce")
 	}
@@ -128,8 +130,9 @@ func (e *switchEnv) launch(t *testing.T, task string, mode domain.LaunchMode) *d
 }
 
 // restart closes the scheduler and recovers the run in a new one, which
-// settles any switch the first left unfinished.
-func (e *switchEnv) restart(t *testing.T) *Scheduler {
+// settles any switch the first left unfinished. before runs on the new
+// scheduler before it starts.
+func (e *switchEnv) restart(t *testing.T, before ...func(*Scheduler)) *Scheduler {
 	t.Helper()
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
@@ -142,6 +145,9 @@ func (e *switchEnv) restart(t *testing.T) *Scheduler {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
+	for _, f := range before {
+		f(s2)
+	}
 	startScheduler(t, s2)
 	waitFor(t, "the recovered run", func() bool {
 		s2.mu.Lock()
@@ -169,6 +175,13 @@ func modeEvents(t *testing.T, sub events.Subscription, run domain.RunID, n int) 
 		}
 	}
 	return got
+}
+
+// ranCommand is script as it runs from session directory dir: with the
+// instruction argument's value the directory holds then.
+func ranCommand(script, dir string) string {
+	value, _ := os.ReadFile(filepath.Join(dir, coordtransport.InstructionArgName))
+	return strings.ReplaceAll(script, `"$instructions"`, shellquote.QuoteAlways(string(value)))
 }
 
 func (f *fakeCoordinator) fileBody(run domain.RunID, name string) string {

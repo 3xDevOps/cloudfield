@@ -437,7 +437,10 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	held := entry.asleepHeld
 	s.mu.Unlock()
 	if held {
-		if err = s.packStandardSurviving(ctx, entry, false); err != nil {
+		if err = s.clearForeignPack(ctx, entry); err != nil {
+			return woke{}, err
+		}
+		if err = s.packStandardSurviving(ctx, entry); err != nil {
 			return woke{}, err
 		}
 		// The VM run again keeps its conversation: see packSurviving.

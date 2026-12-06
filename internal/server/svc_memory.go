@@ -1,19 +1,23 @@
 package server
 
 import (
+	"context"
 	"errors"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memory"
 )
 
 // newMemory builds team memory before any service builder runs, so every
 // builder that serves it shares one: coord on run sockets, sshd to members.
-func newMemory(d Deps) (*memory.Service, error) {
+// removed clears the context packs a note's removal purged from live
+// sessions' files.
+func newMemory(d Deps, removed func(context.Context, domain.WorkspaceID)) (*memory.Service, error) {
 	notes, ok := d.Store.(memory.Store)
 	if !ok {
 		return nil, errors.New("team memory needs a store with the memory table")
 	}
-	return memory.New(memory.Config{Store: notes, Self: d.Spares.GetRun, Bus: d.Bus, Log: d.Events})
+	return memory.New(memory.Config{Store: notes, Self: d.Spares.GetRun, Bus: d.Bus, Log: d.Events, Removed: removed})
 }
 
 func init() {

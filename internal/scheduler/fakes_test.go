@@ -35,13 +35,15 @@ type fakeRuntime struct {
 	containerIP string
 	createErr   error
 	createHook  func()
-	idByName    bool // one id per container name, as the VM runtime gives a session
-	stopErr     error
-	destroyErr  error
-	findErr     error
-	waitCalls   int
-	startErr    error
-	waitErr     error
+	// resumeHook, when set, runs as each Resume starts.
+	resumeHook func()
+	idByName   bool // one id per container name, as the VM runtime gives a session
+	stopErr    error
+	destroyErr error
+	findErr    error
+	waitCalls  int
+	startErr   error
+	waitErr    error
 	// waitHook runs at the start of every Wait.
 	waitHook    func()
 	inspectWait time.Duration
@@ -297,6 +299,9 @@ func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
 }
 
 func (r *fakeRuntime) Resume(_ context.Context, id runtime.ID) error {
+	if r.resumeHook != nil {
+		r.resumeHook()
+	}
 	c, err := r.get(id)
 	if err != nil {
 		return err

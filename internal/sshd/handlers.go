@@ -1011,6 +1011,11 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 			return errFirstDelivery
 		}
 		defer release()
+		// The new owner's agent never reads the previous owner's pack: it
+		// leaves the session's files before ownership moves.
+		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
+			return fmt.Errorf("take the context pack out of the session's files: %w", err)
+		}
 		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
 			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
 			ActorID: member, FromMemberID: from, ToMemberID: to,

@@ -134,6 +134,10 @@ IDs. The result adds optional `wait_supported`, `unread_message_ids`, and
 `coord.hook.status` result also adds `overlaps`: up to 32 sessions whose edits
 currently overlap the caller's, each with `run_id` and up to 16 `files`,
 whether or not the caller may message them.
+A params object with `context: true`, which the `SessionStart` hook sends,
+asks for no wait and adds `context_pack`, the session's
+[context pack](knowledge.md#how-a-session-gets-it) when the server may give
+it again, or `context_pack_error` when it cannot read it.
 Observer mode never returns bodies or acknowledgement tokens and never
 consumes the inbox. An admitted wake response is an input action; ordinary
 status is not. The CLI helper supplies its own 30-second default and always

@@ -41,6 +41,7 @@ type Coordinator interface {
 	Provision(ctx context.Context, run domain.RunID, files map[string][]byte) (string, error)
 	WriteCoAuthors(run domain.RunID, trailers []string) error
 	WriteFiles(run domain.RunID, files map[string][]byte) error
+	RemoveFile(run domain.RunID, name string) error
 	Release(run domain.RunID) error
 	WakeIdle(run domain.RunID)
 	EnhancedSessionOpened(run domain.RunID)
@@ -149,8 +150,10 @@ type coordinationLaunch struct {
 
 // newCoordinationLaunch wires lifecycle reporting and, for a launch that
 // does not speak ACP, instructions into context the agent keeps through
-// compaction. dir is the container path of the session directory.
-func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, instructions string) (coordinationLaunch, error) {
+// compaction. dir is the container path of the session directory. With
+// marked, the instruction argument holds a marker for the value its file
+// holds, which the next-command script reads as it runs (nextCommand).
+func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, instructions string, marked bool) (coordinationLaunch, error) {
 	l := coordinationLaunch{files: make(map[string][]byte), reporter: harness.ReporterNone}
 	maps.Copy(l.files, native.Files)
 	// Lifecycle reporting follows conflict policy; instructions only need the
@@ -171,10 +174,12 @@ func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile ha
 		l.env[coordtransport.WakeEnv] = "1"
 	}
 	if !run.ACP && instructions != "" {
-		l.args = append(l.args, profile.InstructionLaunchArgs(dir, instructions)...)
-		if profile.InstructionsFile != "" {
-			l.files[profile.InstructionsFile] = []byte(instructions + "\n")
+		if marked {
+			l.args = append(l.args, profile.InstructionArgsWith(dir, instructionArgMarker, quotedInstructionArgMarker)...)
+		} else {
+			l.args = append(l.args, profile.InstructionLaunchArgs(dir, instructions)...)
 		}
+		maps.Copy(l.files, instructionFiles(profile, instructions))
 		env := map[string]string{coordtransport.RoleCardEnv: "1"}
 		maps.Copy(env, profile.InstructionLaunchEnv(dir))
 		if l.env == nil {
@@ -189,7 +194,8 @@ func newCoordinationLaunch(enabled bool, dir string, run *domain.Run, profile ha
 
 func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, entry *supervised, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, digest, bin string, cliMounts []runtime.Mount, move *standardOpen) (mounts []runtime.Mount, launchArgs []string, launchEnv map[string]string, err error) {
 	// A launch gives the pack on its own route, under the knowledge switch
-	// it read as it built its command; an Enhanced agent's first
+	// it read as it built its command, unless the switch is off or a purge
+	// withdrew the pack by its write; an Enhanced agent's first
 	// conversation carries that pack. A Standard move is an open, which
 	// gives move's pack; an Enhanced one gives it as it opens its
 	// conversation. A launch whose agent has no route gives what it gives
@@ -223,8 +229,11 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, given, p); perr != nil {
 			return perr
 		}
-		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions); perr != nil {
+		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions, false); perr != nil {
 			return perr
+		}
+		if p != nil {
+			contextFiles(launch.files, p)
 		}
 		if dir != "" {
 			if perr = c.svc.WriteFiles(run.ID, launch.files); perr != nil {
@@ -254,9 +263,20 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		if run.ACP {
 			route = acpLaunchRoute(profile)
 		}
-		pack, err = s.resolvePack(ctx, run, route, publish)
+		if pack, err = s.resolvePack(ctx, run, route, s.whileStanding(ctx, run, publish)); errors.Is(err, errPackWithdrawn) {
+			on := !errors.Is(err, errKnowledgeOff)
+			pack, packed, given = nil, on, on
+			err = publish(nil)
+		}
 	} else {
-		err = publish(move.givenPack())
+		unlock := s.lockPackFiles(run.ID)
+		if err = s.standingPack(ctx, move); err == nil && move != nil {
+			given = move.packed
+		}
+		if err == nil {
+			err = publish(move.givenPack())
+		}
+		unlock()
 	}
 	if err != nil {
 		return nil, nil, nil, err
@@ -296,6 +316,13 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	entry.reporter = reporter
 	sc := entry.sidecar()
 	s.mu.Unlock()
+	// A switch-off or purge sweep that ran before coordDir was published
+	// skipped the session, so it is cleared here once.
+	if pack != nil || move.givenPack() != nil {
+		if err = s.clearWithdrawnPack(ctx, entry); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	// A handoff that committed before coordDir was published skipped its
 	// refresh, so the first list is written only after publishing it.
 	if err = s.refreshCoAuthorsErr(ctx, run.ID); err != nil {

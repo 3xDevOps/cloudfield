@@ -238,9 +238,12 @@ type Scheduler struct {
 	// delivery of its launch's context pack (holdForLaunch). launchHolds
 	// are the releases of the holds launches took, kept until whoever
 	// gives that delivery takes them.
+	// packFiles serializes, per run, recording a pack with putting it
+	// where the agent reads it, and taking a pack out of those files.
 	ownersMu    sync.Mutex
 	owners      map[domain.RunID]*ownerLock
 	launchHolds map[domain.RunID]func()
+	packFiles   map[domain.RunID]*packFileLock
 
 	cfg Config
 	// frozenTTL is RunContainerTTL for a closed session's container that

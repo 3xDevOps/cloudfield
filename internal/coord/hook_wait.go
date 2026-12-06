@@ -60,11 +60,19 @@ func sameMessageIDs(current []string, seen map[string]struct{}) bool {
 
 // commandHookStatus adds the unread message IDs to status without waiting or
 // admitting a wake, so a command hook can tell new mail from mail it already
-// announced even when the unread count is unchanged.
-func (s *Service) commandHookStatus(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
+// announced even when the unread count is unchanged, and, for withContext,
+// the session's context pack.
+func (s *Service) commandHookStatus(ctx context.Context, run domain.RunID, withContext bool) (protocol.CoordStatusResult, *protocol.Error) {
 	status, rpcErr := s.hookRunStatus(ctx, run)
 	if rpcErr != nil {
 		return status, rpcErr
+	}
+	if withContext && s.cfg.ContextPacks != nil {
+		pack, err := s.cfg.ContextPacks.CurrentContextPack(ctx, run)
+		if err != nil {
+			status.ContextPackError = err.Error()
+		}
+		status.ContextPack = pack
 	}
 	mail, supported := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
 	if !supported || status.Unread == 0 {
