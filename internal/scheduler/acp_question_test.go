@@ -3,9 +3,11 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -304,5 +306,41 @@ func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 	}
 	if p := nextActivity(t, sub, run.ID, &seq); p.Reason != "blocked: on review" {
 		t.Fatalf("an agent's reason that reads like a warning shows %q", p.Reason)
+	}
+}
+
+// A dismissal the session could not record in a turn that ended without a
+// report shows once the report reminder's turn ends, and when wake admission
+// refuses the reminder.
+func TestACPWarningOfAnUnreportedTurnOutlastsTheReportReminder(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	coord, _ := withCoordination(t, e)
+	var reminders atomic.Int32
+	var refuse atomic.Bool
+	coord.remind = func(ctx context.Context, run domain.RunID, prompt string) error {
+		reminders.Add(1)
+		if refuse.Load() {
+			return errors.New("session is protected")
+		}
+		return e.sched.Wake(ctx, run, prompt)
+	}
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the reminder's turn", turnEnded("end_turn", 2))
+	e.waitRunReason(t, run.ID, turnEndedReason)
+	if err := e.sched.acp.session(run.ID).Log().Close(); err != nil {
+		t.Fatal(err)
+	}
+	const warning = turnEndedReason + "; " + domain.UnshownWarningPrefix + "dismissed Codex questions: acphost: record notice: acphost: item log closed"
+	for i, refused := range []bool{false, true} {
+		refuse.Store(refused)
+		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskAsync}, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the report reminder", func() bool { return reminders.Load() == int32(i+2) })
+		waitFor(t, fmt.Sprintf("the warning after a reminder refused %v", refused), func() bool {
+			r, err := e.db.GetRun(t.Context(), run.ID)
+			return err == nil && r.Status == domain.RunNeedsAttention && r.Reason == warning
+		})
 	}
 }

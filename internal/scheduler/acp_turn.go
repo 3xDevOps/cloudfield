@@ -48,6 +48,12 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	d.s.mu.Lock()
 	refused := entry.authRefused
 	entry.authRefused = nil
+	// Before askReport holds the turn's end: the reminder's fallback shows
+	// the warning too. A new session's first state carries no warning,
+	// though no turn started: only a turn start clears it.
+	if st.Warning != "" || st.Working && (st.Reason != "background" || st.Autonomous) {
+		entry.warning = st.Warning
+	}
 	d.s.mu.Unlock()
 	switch {
 	case st.Working || st.Failed != nil:
@@ -88,11 +94,6 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	}
 	d.s.mu.Lock()
 	entry.betweenTurns = st.Working && st.Reason == "background" && !st.Autonomous
-	// A new session's first state carries no warning, though no turn
-	// started: only a turn start clears it.
-	if st.Warning != "" || st.Working && (st.Reason != "background" || st.Autonomous) {
-		entry.warning = st.Warning
-	}
 	d.s.mu.Unlock()
 	report := agentstatus.Report{State: agentstatus.Working}
 	switch {

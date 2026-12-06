@@ -331,7 +331,7 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		s.mu.Unlock()
 		return false, nil
 	}
-	ack := s.startTurnLocked(blocks, delivered, tagOf(ctx))
+	ack := s.beginTurnLocked(blocks, delivered, tagOf(ctx))
 	s.mu.Unlock()
 	if _, err := awaitAccept(ctx, ack); err != nil {
 		return false, err
@@ -351,13 +351,21 @@ func (s *Session) validatePromptImages(blocks []acp.ContentBlock) error {
 }
 
 func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(error), tag string) *turnAck {
+	s.warning = ""
+	return s.beginTurnLocked(blocks, delivered, tag)
+}
+
+// beginTurnLocked starts a turn that keeps the warning: a prompt the server
+// sends, such as the report reminder that holds back the end of the turn
+// that warned, has no member to see it.
+func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, delivered func(error), tag string) *turnAck {
 	// Before the turn is recorded: Cancel does not take mu, and a cancel
 	// sent after the turn shows in the log must wait for its prompt.
 	sent := s.conn.w.sendingPrompt(tag, s.turn+1)
 	ack := &turnAck{done: make(chan struct{}), delivered: delivered}
 	s.starting = ack
 	s.turn++
-	s.turnActive, s.holdIdle, s.owedUntil, s.warning = true, false, time.Time{}, ""
+	s.turnActive, s.holdIdle, s.owedUntil = true, false, time.Time{}
 	s.turnAt = time.Now()
 	s.emitLocked(Item{Kind: KindTurnStart})
 	s.relogTasksLocked()

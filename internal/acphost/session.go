@@ -146,7 +146,8 @@ type TurnState struct {
 	// connected.
 	Failed error
 	// Warning says what the session could not record for the member to see
-	// since the last prompt or autonomous turn started.
+	// since the last Prompt or autonomous turn started; a PromptIdle turn
+	// keeps it.
 	Warning string
 	// TurnStartedAt is when the turn the state belongs to started, before
 	// its prompt reached the agent: the state's callback can run after the

@@ -1148,10 +1148,11 @@ prints, a secret included, can be in it
   the questions, and the session's reason gains `; the session could not show
   dismissed Codex questions: <error>`, without the log's path. It shows from
   the turn's end or the next change in its background work, not the moment
-  it happens, and follows whatever reason the session shows until the next
-  prompt or autonomous turn starts; an agent's question or reported outcome
-  replaces it. The dashboard and `attention.list` show it after the
-  reason, past a dash. The whole reason stays within 256 characters: the part before the
+  it happens, and follows whatever reason the session shows until a message
+  you send starts a turn or an autonomous turn starts. A turn the server
+  starts, such as the [report reminder](#report-reminder) or a wake for
+  mail, keeps it. An agent's question or reported outcome replaces it. The
+  dashboard and `attention.list` show it after the reason, past a dash. The whole reason stays within 256 characters: the part before the
   warning is cut in the middle, and the warning, past half of that, at its
   end. A dismissal while the session is idle, with no turn or
   background work to report, shows only in the server log, and a server
