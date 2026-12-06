@@ -846,8 +846,39 @@ func (e *Engine) packScratch(ctx context.Context, run domain.RunID, store string
 	if _, err = borrowObjects(scratch, filepath.Join(store, "objects"), run); err != nil {
 		return "", err
 	}
-	if shallow != nil {
-		if err = os.WriteFile(filepath.Join(scratch, "shallow"), shallow, 0o600); err != nil {
+	if shallow == nil {
+		return scratch, nil
+	}
+	// git fetch --depth lists a commit it fetched even when the checkout
+	// already holds its parents; the walk must not end there.
+	listing, err := e.gitInput(ctx, scratch, e.gitEnv(), shallow, "rev-list", "--no-walk", "--parents", "--ignore-missing", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	var lines [][]string
+	var parents []string
+	for line := range strings.SplitSeq(listing, "\n") {
+		if fields := strings.Fields(line); len(fields) > 1 {
+			lines = append(lines, fields)
+			parents = append(parents, fields[1:]...)
+		}
+	}
+	present, err := e.presentObjects(ctx, scratch, parents)
+	if err != nil {
+		return "", err
+	}
+	held := make(map[string]bool, len(present))
+	for _, id := range present {
+		held[id] = true
+	}
+	var cut strings.Builder
+	for _, fields := range lines {
+		if slices.ContainsFunc(fields[1:], func(id string) bool { return !held[id] }) {
+			cut.WriteString(fields[0] + "\n")
+		}
+	}
+	if cut.Len() > 0 {
+		if err = os.WriteFile(filepath.Join(scratch, "shallow"), []byte(cut.String()), 0o600); err != nil {
 			return "", fmt.Errorf("gitengine: copy checkout shallow: %w", err)
 		}
 	}

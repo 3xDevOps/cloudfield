@@ -1607,9 +1607,9 @@ a tree entry naming a commit would keep nothing through `git gc`. The fork
 point is the same for the whole session, so it is added once, and the pin
 gains no parent on later receives. A checkout whose HEAD reaches a shallow
 fetch (`git fetch --depth`) or a filtered one (`git fetch --filter`) lacks
-history or files behind it, so the guest packs with the checkout's
-`.git/shallow` and `--missing=allow-any`, and the pack names what it
-leaves out. `index-pack --strict` takes it only when the workspace
+history or files behind it, so the guest packs with the entries of the
+checkout's `.git/shallow` whose parents it lacks and with
+`--missing=allow-any`, and the pack names what it leaves out. `index-pack --strict` takes it only when the workspace
 repository holds the rest, as when the fetch came from it or from the
 upstream it mirrors, and the server then adds each commit the pack carries
 or names as a parent that the repository holds and the store does not to

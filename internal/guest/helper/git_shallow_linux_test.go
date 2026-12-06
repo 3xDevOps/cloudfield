@@ -132,40 +132,94 @@ func TestVMRemovalKeepsHistoryItCannotPublish(t *testing.T) {
 // is pruned.
 func TestVMPublishesHistoryTheWorkspaceHolds(t *testing.T) {
 	for name, fetch := range fetches {
-		t.Run(name, func(t *testing.T) {
-			p, head := upstreamPair(t, true, fetch...)
-			ctx := testContext(t)
-			runGit(t, p.repo, "config", "receive.maxInputSize", "1")
-			if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
-				t.Fatal(err)
-			}
-			p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.Head == head && hasFile("dirty.txt")(d) })
-			p.host.StopDiffWatch(testRun)
-			runGit(t, p.repo, "update-ref", "-d", "refs/heads/upstream")
-			runGit(t, p.repo, "reflog", "expire", "--expire=now", "--all")
-			runGit(t, p.repo, "gc", "--quiet", "--prune=now")
-			store := filepath.Join(filepath.Dir(filepath.Dir(p.repo)), "checkouts", string(testRun)+".diffsnap")
-			runGit(t, store, "rev-list", "--objects", "--quiet", head)
-			if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
-				t.Fatalf("%s moved to %s past the bound", p.branch, got)
-			}
-			runGit(t, p.repo, "config", "receive.maxInputSize", "0")
-			commit, err := p.host.CommitAll(ctx, testRun, "final", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil)
-			if err != nil || commit == "" {
-				t.Fatalf("CommitAll = %q, %v", commit, err)
-			}
-			if err = p.host.PublishKept(ctx, testRun); err != nil {
-				t.Fatalf("PublishKept: %v", err)
-			}
-			if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != commit {
-				t.Fatalf("%s = %s, want %s", p.branch, got, commit)
-			}
-			if shallow := runGit(t, p.repo, "rev-parse", "--is-shallow-repository"); shallow != "false" {
-				t.Fatalf("the workspace repository became shallow: %s", shallow)
-			}
-			runGit(t, p.repo, "rev-list", "--objects", "--quiet", commit)
-		})
+		for _, how := range []string{"snapshot", "publish"} {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				vmPublishesHistoryTheWorkspaceHolds(t, how, fetch)
+			})
+		}
 	}
+}
+
+// vmPublishesHistoryTheWorkspaceHolds brings the session's HEAD to the
+// server first in a snapshot, or in a publish the workspace's bound refuses.
+func vmPublishesHistoryTheWorkspaceHolds(t *testing.T, how string, fetch []string) {
+	p, head := upstreamPair(t, true, fetch...)
+	ctx := testContext(t)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "1")
+	if how == "snapshot" {
+		if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+			t.Fatal(err)
+		}
+		p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.Head == head && hasFile("dirty.txt")(d) })
+		p.host.StopDiffWatch(testRun)
+	} else if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 1 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	runGit(t, p.repo, "update-ref", "-d", "refs/heads/upstream")
+	runGit(t, p.repo, "reflog", "expire", "--expire=now", "--all")
+	runGit(t, p.repo, "gc", "--quiet", "--prune=now")
+	store := filepath.Join(filepath.Dir(filepath.Dir(p.repo)), "checkouts", string(testRun)+".diffsnap")
+	runGit(t, store, "rev-list", "--objects", "--quiet", head)
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
+		t.Fatalf("%s moved to %s past the bound", p.branch, got)
+	}
+	runGit(t, p.repo, "config", "receive.maxInputSize", "0")
+	commit, err := p.host.CommitAll(ctx, testRun, "final", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil)
+	if err != nil || commit == "" {
+		t.Fatalf("CommitAll = %q, %v", commit, err)
+	}
+	if err = p.host.PublishKept(ctx, testRun); err != nil {
+		t.Fatalf("PublishKept: %v", err)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != commit {
+		t.Fatalf("%s = %s, want %s", p.branch, got, commit)
+	}
+	if shallow := runGit(t, p.repo, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("the workspace repository became shallow: %s", shallow)
+	}
+	runGit(t, p.repo, "rev-list", "--objects", "--quiet", commit)
+}
+
+// A fetch with --depth into a checkout that already holds the fetched
+// commit's history lists that commit as shallow; the VM still sends the
+// history behind it, which the server has not received yet.
+func TestVMSendsHistoryBehindACompleteShallowEntry(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	other := filepath.Join(t.TempDir(), "other.git")
+	runGit(t, filepath.Dir(other), "init", "--quiet", "--bare", other)
+	for _, name := range []string{"c1", "c2"} {
+		if err := os.WriteFile(filepath.Join(p.checkout, name+".txt"), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, p.checkout, "add", name+".txt")
+		runGit(t, p.checkout, "commit", "--quiet", "-m", name)
+	}
+	runGit(t, p.checkout, "push", "--quiet", other, "HEAD:refs/heads/main")
+	c2 := runGit(t, p.checkout, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(p.checkout, "c3.txt"), []byte("c3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, p.checkout, "add", "c3.txt")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "c3")
+	runGit(t, p.checkout, "fetch", "--quiet", "--depth=1", "file://"+other, "main")
+	if data, err := os.ReadFile(filepath.Join(p.checkout, ".git", "shallow")); err != nil || strings.TrimSpace(string(data)) != c2 {
+		t.Fatalf(".git/shallow = %q, %v; want %s", data, err, c2)
+	}
+	if err := os.WriteFile(filepath.Join(p.checkout, "c4.txt"), []byte("c4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit, err := p.host.CommitAll(ctx, testRun, "final", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil)
+	if err != nil || commit == "" {
+		t.Fatalf("CommitAll = %q, %v", commit, err)
+	}
+	if err = p.host.PublishKept(ctx, testRun); err != nil {
+		t.Fatalf("PublishKept: %v", err)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != commit {
+		t.Fatalf("%s = %s, want %s", p.branch, got, commit)
+	}
+	runGit(t, p.repo, "rev-list", "--objects", "--quiet", commit)
 }
 
 // Without the history a shallow or filtered fetch left out, the server
