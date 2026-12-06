@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func TestModelChoiceReachesTheAgent(t *testing.T) {
@@ -35,9 +36,9 @@ func TestModelChoiceReachesTheAgent(t *testing.T) {
 	if running.acp.Model() != "sonnet" {
 		t.Fatalf("model of the turn's session = %q, want sonnet", running.acp.Model())
 	}
-	// Each later adapter gets it as it starts, before any prompt.
-	w.until(w.prompt("run echo two", "k2").ID, protocol.AssistantQueueDone)
-	live := w.nextLive(running)
+	// Each later adapter gets it as it starts, before any prompt. Every
+	// turn ends its adapter, so adapter n takes turn n+1.
+	live := w.adapter(1)
 	if live.acp.Model() != "sonnet" {
 		t.Fatalf("model of the next session = %q, want sonnet", live.acp.Model())
 	}
@@ -46,11 +47,11 @@ func TestModelChoiceReachesTheAgent(t *testing.T) {
 	if got, err = w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &none}); err != nil || got.Model != "" || got.ModelAgent != "" {
 		t.Fatalf("choose the default = %+v, %v", got, err)
 	}
-	w.until(w.prompt("run echo three", "k3").ID, protocol.AssistantQueueDone)
+	w.until(w.prompt("run echo two", "k2").ID, protocol.AssistantQueueDone)
 	if live.acp.Model() != live.defaultModel || live.defaultModel == "" {
 		t.Fatalf("model of the turn after choosing the default = %q, want the agent's default %q", live.acp.Model(), live.defaultModel)
 	}
-	if next := w.nextLive(live); next.acp.Model() != live.defaultModel {
+	if next := w.adapter(2); next.acp.Model() != live.defaultModel {
 		t.Fatalf("model of the adapter after it = %q, want the agent's default %q", next.acp.Model(), live.defaultModel)
 	}
 }
@@ -147,7 +148,7 @@ func TestDefaultModelOfAnEarlierConversation(t *testing.T) {
 	if _, err = w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{Model: &none}); err != nil {
 		t.Fatal(err)
 	}
-	live := w.nextLive(nil)
+	live := w.adapter(1)
 	w.until(w.prompt("run echo two", "k2").ID, protocol.AssistantQueueDone)
 	if live.defaultModel != def || live.acp.Model() != def {
 		t.Fatalf("after Agent default: default %q, model %q; want both %q", live.defaultModel, live.acp.Model(), def)
@@ -221,16 +222,18 @@ func (failingModels) Call(context.Context, string, json.RawMessage) (json.RawMes
 	return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "agent.models: probe failed"}
 }
 
-// nextLive waits for the member's live session to be one other than old.
-func (w *queueWorld) nextLive(old *session) *session {
+// adapter waits for the n-th adapter started since the service started to
+// be the member's live session, and returns it.
+func (w *queueWorld) adapter(n int) *session {
 	w.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if live := w.svc.member(w.member).live(); live != nil && live != old {
+		started := w.host.started()
+		if live := w.svc.member(w.member).live(); live != nil && len(started) > w.from+n && live.exec == runtime.ManagedExec(started[w.from+n]) {
 			return live
 		}
 		if time.Now().After(deadline) {
-			w.t.Fatal("no new session started")
+			w.t.Fatalf("adapter %d is not the live session", n)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

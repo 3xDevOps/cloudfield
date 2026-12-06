@@ -652,13 +652,15 @@ applies from the next turn, with no restart. **Agent default** sets the model
 the agent reported when it started the conversation (for one started before
 this setting, when the server first loaded it), which the server keeps with it,
 so a resumed conversation that still reports an earlier choice goes back too;
-choosing it never needs the list. A new model the agent does not list is
-refused with the list it offers. A model chosen earlier that the list no longer
-has stays chosen, marked `Not in <agent>'s list now`, and is still asked for.
-If the agent refuses the model when a turn starts, the assistant still answers,
-on the model it runs, and a **Model not set** notice in the conversation gives
-the agent's error, once per conversation and choice; an agent that does not
-answer the change within 30 seconds counts as refusing it.
+choosing it never needs the list. A conversation keeps the agent default it
+started with; after the agent's own default changes, a new conversation picks
+up the new one. A new model the agent does not list is refused with the list it
+offers. A model chosen earlier that the list no longer has stays chosen, marked
+`Not in <agent>'s list now`, and is still asked for. If the agent refuses the
+model when a turn starts, the assistant still answers, on the model it runs,
+and a **Model not set** notice in the conversation gives the agent's error,
+once per conversation and choice; an agent that does not answer the change
+within 30 seconds counts as refusing it.
 
 ## Conversations
 

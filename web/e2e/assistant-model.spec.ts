@@ -43,7 +43,6 @@ async function plant(page: Page, alice: Member, { agent = true, stored, listFail
   await page.route('**/api/v1/agent.models', (route) => json(route, listFails
     ? { source: 'none', models: [], error: 'claude did not report its models; update Claude Code' }
     : models))
-  const saves: unknown[] = []
   const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true, approval_chosen: true }
   await page.route('**/api/v1/assistant.settings', (route) => {
     const params = route.request().postDataJSON() as { model?: string }
@@ -51,7 +50,6 @@ async function plant(page: Page, alice: Member, { agent = true, stored, listFail
       if (reading) return new Promise<void>(() => {})
       return json(route, stored ? { ...settings, model: stored, model_agent: 'claude' } : settings)
     }
-    saves.push(params)
     if (refuse) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: -32602, message: refusal } }) })
     return json(route, { ...settings, model: params.model, model_agent: 'claude' })
   })
@@ -59,7 +57,6 @@ async function plant(page: Page, alice: Member, { agent = true, stored, listFail
   url.searchParams.set('page', 'settings')
   url.searchParams.set('id', 'assistant')
   await page.goto(url.toString())
-  return saves
 }
 
 const picker = (page: Page) => page.getByRole('region', { name: 'Model' }).getByRole('combobox', { name: 'Model the assistant uses' })
@@ -76,12 +73,15 @@ async function shoot(page: Page, name: string) {
 test('a member picks the assistant’s model and it saves for the assistant’s agent', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
-  const saves = await plant(page, alice, {})
+  await plant(page, alice, {})
   await expect(picker(page)).toHaveText('Agent default · Opus 5.5')
   await picker(page).click()
+  // The pick shows before the save answers, so the request is the proof.
+  const saved = page.waitForRequest((request) => request.url().endsWith('/assistant.settings') && 'model' in (request.postDataJSON() as object))
   await page.getByRole('option', { name: /^Sonnet 5.5/ }).click()
+  expect((await saved).postDataJSON()).toEqual({ model: 'sonnet', model_agent: 'claude' })
+  await expect(picker(page)).toBeEnabled()
   await expect(picker(page)).toHaveText('Sonnet 5.5')
-  expect(saves).toEqual([{ model: 'sonnet', model_agent: 'claude' }])
 })
 
 const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page) => Promise<void> }[] = [
