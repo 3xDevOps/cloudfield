@@ -7,8 +7,9 @@ import (
 )
 
 // MethodMemberSignInsImport adds the Claude Code sign-ins of a file made by
-// member.signins.export as the caller's own added logins; it writes nothing
-// in the home. Only the member in person may call it, as the export.
+// member.signins.export as the caller's own added logins, and saves its
+// Linear key when the caller has none; it writes nothing in the home. Only
+// the member in person may call it, as the export.
 const MethodMemberSignInsImport = "member.signins.import"
 
 // MemberSignInsImportParams carries the sign-ins file, at most 1 MiB, and
@@ -23,7 +24,7 @@ type MemberSignInsImportParams struct {
 }
 
 // What a sign-ins import does with a sign-in: add it as a new Claude Code
-// login, skip it, or, after an add was tried, fail.
+// login or as the Linear key, skip it, or, after an add was tried, fail.
 const (
 	SignInAdd    = "add"
 	SignInSkip   = "skip"

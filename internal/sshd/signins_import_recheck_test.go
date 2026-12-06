@@ -3,12 +3,14 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -29,6 +31,7 @@ var (
 	importedCodex  = signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"auth_mode": json.RawMessage(`"chatgpt"`), "tokens": json.RawMessage(`{"refresh_token":"made-up-imported"}`)}}
 	importedWork   = signinfile.SignIn{Agent: signinfile.Claude, Slot: "work", Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-work"}`)}}
 	importedClaude = signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"refreshToken":"made-up-imported"}`)}}
+	importedLinear = signinfile.SignIn{Agent: signinfile.Linear, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"api_key": json.RawMessage(`"made-up-linear-imported"`)}}
 )
 
 // The plan holds the file and each outcome: another file with the same
@@ -61,7 +64,7 @@ func TestSignInsImportRechecksTheMemberBeforeAdding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	e := newImportEnv(t)
-	sealed := sealSignIns(t, importedClaude, importedWork)
+	sealed := sealSignIns(t, importedClaude, importedWork, importedLinear)
 	preview := e.preview(t, sealed)
 	e.notices.then = func() {
 		if _, err := e.db.SetMemberRole(ctx, e.member.ID, domain.RoleViewer, ""); err != nil {
@@ -71,8 +74,8 @@ func TestSignInsImportRechecksTheMemberBeforeAdding(t *testing.T) {
 	if _, err := e.confirm(sealed, preview.Plan); rpcCode(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "nothing was imported") {
 		t.Fatalf("an import by a member made a viewer meanwhile = %v, want denied", err)
 	}
-	if len(e.seam.added) != 0 {
-		t.Fatalf("a refused import added %+v", e.seam.added)
+	if _, keyErr := e.keys.Get(e.member.ID); len(e.seam.added) != 0 || !errors.Is(keyErr, api.ErrNotConnected) {
+		t.Fatalf("a refused import added %+v, Linear key read %v", e.seam.added, keyErr)
 	}
 	entries, auditErr := e.db.ListAudit(ctx, store.AuditQuery{Member: e.member.ID, Limit: 2})
 	if auditErr != nil || len(entries) != 2 || entries[0].Code != protocol.CodeDenied || entries[0].Security || !entries[1].Security || entries[1].Method != protocol.MethodMemberSignInsImport {
@@ -89,8 +92,35 @@ func TestSignInsImportRechecksTheMemberBeforeAdding(t *testing.T) {
 	if _, err := removed.confirm(sealed, preview.Plan); rpcCode(err) != protocol.CodeNotFound {
 		t.Fatalf("an import by a member removed meanwhile = %v, want -32000", err)
 	}
-	if len(removed.seam.added) != 0 {
-		t.Fatalf("an import by a removed member added %+v", removed.seam.added)
+	if _, keyErr := removed.keys.Get(removed.member.ID); len(removed.seam.added) != 0 || !errors.Is(keyErr, api.ErrNotConnected) {
+		t.Fatalf("an import by a removed member added %+v, Linear key read %v", removed.seam.added, keyErr)
+	}
+}
+
+// A Linear key saved since the preview, after its plan was checked, is
+// kept, and the file's is skipped.
+func TestSignInsImportKeepsALinearKeySavedMeanwhile(t *testing.T) {
+	t.Parallel()
+	e := newImportEnv(t)
+	sealed := sealSignIns(t, importedLinear)
+	preview := e.preview(t, sealed)
+	if got, want := signInOutcomes(preview), []string{"linear default add "}; !slices.Equal(got, want) {
+		t.Fatalf("preview = %q, want %q", got, want)
+	}
+	e.notices.then = func() {
+		if err := e.keys.Put(e.member.ID, "made-up-linear-here"); err != nil {
+			t.Error(err)
+		}
+	}
+	res, err := e.confirm(sealed, preview.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := signInOutcomes(res), []string{"linear default skip " + linearKept}; !slices.Equal(got, want) {
+		t.Fatalf("import = %q, want %q", got, want)
+	}
+	if key, keyErr := e.keys.Get(e.member.ID); key != "made-up-linear-here" || keyErr != nil {
+		t.Fatalf("Linear key = %q, %v; want the one saved meanwhile kept", key, keyErr)
 	}
 }
 

@@ -120,8 +120,8 @@ func signInOutcomes(res protocol.MemberSignInsImportResult) []string {
 
 // A file cloudfield export --logins made on one server imports on another:
 // each Claude Code sign-in, the default one too, is only added as an added
-// login, and nothing in the home is written: Codex and GitHub are left out
-// to be signed in again, as is a Linear key. Nothing is added before the
+// login, the Linear key is saved, and nothing in the home is written: Codex
+// and GitHub are left out to be signed in again. Nothing is added before the
 // confirmed call, which carries the preview's plan; the member is told,
 // and the import audited as a security entry by the file's SHA-256, before
 // anything is added.
@@ -171,15 +171,15 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		"claude work add ",
 		"codex default skip " + "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin",
 		"github octo-test skip " + "sign in again here: run cloudfield github connect",
-		"linear default skip " + linearReason,
+		"linear default add ",
 	}
 	if got := signInOutcomes(preview); !slices.Equal(got, want) || preview.SHA256 != exported.SHA256 || len(preview.Plan) != 64 ||
 		!slices.Equal(preview.SignInAgain, []string{signinfile.Codex, signinfile.GitHub}) ||
 		preview.SignIns[1].Account != "team, alice@example.com, Work Org" || !preview.SignIns[0].Moves || preview.SignIns[2].Moves {
 		t.Fatalf("preview = %q (%+v), want %q", got, preview, want)
 	}
-	if len(to.seam.added) != 0 || len(to.notices.notices()) != 0 {
-		t.Fatalf("a preview added %+v, told %+v", to.seam.added, to.notices.notices())
+	if _, keyErr := to.keys.Get(to.member.ID); len(to.seam.added) != 0 || len(to.notices.notices()) != 0 || !errors.Is(keyErr, api.ErrNotConnected) {
+		t.Fatalf("a preview added %+v, told %+v, Linear key read %v", to.seam.added, to.notices.notices(), keyErr)
 	}
 
 	res, err := to.confirm(exported.Content, preview.Plan)
@@ -198,8 +198,8 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	if hosts, _ := os.ReadFile(filepath.Join(to.home, signinfile.GitHubFile)); string(hosts) != hostsHere {
 		t.Fatalf("hosts.yml became %s; want it kept", hosts)
 	}
-	if key, keyErr := to.keys.Get(to.member.ID); !errors.Is(keyErr, api.ErrNotConnected) {
-		t.Fatalf("Linear key = %q, %v; want none imported", key, keyErr)
+	if key, keyErr := to.keys.Get(to.member.ID); key != "made-up-linear" || keyErr != nil {
+		t.Fatalf("Linear key = %q, %v; want the file's imported", key, keyErr)
 	}
 	if len(to.seam.added) != 2 || to.seam.added[0].name != importedDefaultName || !strings.Contains(to.seam.added[0].credentials, "made-up-claude-refresh") ||
 		strings.Contains(to.seam.added[0].credentials, "made-up-mcp") ||
@@ -240,7 +240,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 		`claude work skip you have a login named "work": ` + scheduler.ErrLoginKept.Error(),
 		"codex default skip " + "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin",
 		"github octo-test skip " + "sign in again here: run cloudfield github connect",
-		"linear default skip " + linearReason,
+		"linear default skip " + linearKept,
 	}; !slices.Equal(again, want) {
 		t.Fatalf("the same file again = %q, want %q", again, want)
 	}

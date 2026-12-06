@@ -96,15 +96,17 @@ func importSignIns(c *protocol.Client, content []byte, dryRun, yes bool, in io.R
 // it added, which of them move, and the agents to sign in again here.
 func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult) error {
 	var b strings.Builder
-	skipped, failed := 0, 0
+	skipped, failed, saved := 0, 0, 0
 	var added, moved []string
 	for _, s := range res.SignIns {
 		b.WriteString(signInLine(s, false))
-		switch s.Outcome {
-		case protocol.SignInSkip:
+		switch {
+		case s.Outcome == protocol.SignInSkip:
 			skipped++
-		case protocol.SignInFailed:
+		case s.Outcome == protocol.SignInFailed:
 			failed++
+		case s.Agent == signinfile.Linear:
+			saved++
 		default:
 			added = append(added, visible(s.Login)+" ("+visible(s.Agent)+")")
 			if s.Moves {
@@ -131,7 +133,7 @@ func printSignInsImported(out io.Writer, res protocol.MemberSignInsImportResult)
 		return err
 	}
 	if failed > 0 {
-		return fmt.Errorf("%s of %d failed; %d added, %d skipped", counted(failed, "sign-in"), len(res.SignIns), len(added), skipped)
+		return fmt.Errorf("%s of %d failed; %d added, %d skipped", counted(failed, "sign-in"), len(res.SignIns), len(added)+saved, skipped)
 	}
 	return nil
 }
@@ -170,6 +172,9 @@ func signInLine(s protocol.MemberSignInImport, preview bool) string {
 			protocol.SignInAdd:  "would add" + strings.TrimPrefix(action, "added"),
 			protocol.SignInSkip: "would skip: " + escapeInvisible(s.Reason),
 		}[s.Outcome]
+	}
+	if s.Outcome == protocol.SignInAdd && s.Agent == signinfile.Linear {
+		action = map[bool]string{false: "saved as your Linear key", true: "would save as your Linear key"}[preview]
 	}
 	if s.Moves && s.Outcome != protocol.SignInSkip && s.Outcome != protocol.SignInFailed {
 		action += "; MOVES"

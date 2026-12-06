@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -43,12 +46,14 @@ func signInAgainHere(it protocol.MemberSignInImport) string {
 // memberhome would not record is left out.
 const unrecordable = "the file gives its account a field over 256 bytes or with a control character, which this server does not record"
 
-// linearReason is why a Linear key of the file is left out.
-const linearReason = "Linear keys are not imported yet; connect it in Settings, Connections, Linear"
+// linearKept is why the file's Linear key is left out when the member has
+// a key saved here.
+const linearKept = "you have a Linear key saved here, which is kept; to use the file's instead, disconnect Linear in Settings, Connections, Linear and import again"
 
 // memberSignInsImport opens the caller's sign-ins file and adds each of
-// its Claude Code sign-ins as a new added login; it writes nothing in the
-// home, so Codex, GitHub and Linear are left out to be signed in again.
+// its Claude Code sign-ins as a new added login, and saves its Linear key
+// when the caller has none; it writes nothing in the home, so Codex and
+// GitHub are left out to be signed in again.
 // Every call plans each sign-in as a preview; a write carries the plan of
 // the preview it follows and is refused when the plan has changed. Before
 // anything is added the member is told, and the security entry recorded.
@@ -173,7 +178,9 @@ func (s *Server) planSignIns(ctx context.Context, member domain.MemberID, ins []
 				planned[it.Login] = recordedAccount(in.Account)
 			}
 		case signinfile.Linear:
-			it.Reason = linearReason
+			if it.Reason = s.linearRefusal(member); it.Reason == "" {
+				it.Outcome = protocol.SignInAdd
+			}
 		default:
 			it.Reason = signInAgainHere(it)
 			again = append(again, in.Agent)
@@ -210,13 +217,46 @@ func (s *Server) addedSignInRefusal(ctx context.Context, member domain.MemberID,
 	return ""
 }
 
+// linearRefusal is why the file's Linear key would not be saved; empty
+// when it would.
+func (s *Server) linearRefusal(member domain.MemberID) string {
+	svc := s.cfg.Services.Linear
+	if svc == nil {
+		return "this server keeps no Linear keys"
+	}
+	_, err := svc.Key(member)
+	switch {
+	case errors.Is(err, api.ErrNotConnected):
+		return ""
+	case err != nil:
+		return err.Error()
+	}
+	return linearKept
+}
+
+// saveLinearKey saves the file's Linear key, keeping a key saved since the
+// plan.
+func (s *Server) saveLinearKey(member domain.MemberID, in signinfile.SignIn, out *protocol.MemberSignInImport) {
+	var key string
+	_ = json.Unmarshal(in.Fields["api_key"], &key)
+	err := s.cfg.Services.Linear.SaveIfNone(member, strings.TrimSpace(key))
+	switch {
+	case errors.Is(err, api.ErrConnected):
+		out.Outcome, out.Reason = protocol.SignInSkip, linearKept
+	case err != nil:
+		out.Outcome, out.Reason = protocol.SignInFailed, err.Error()
+	}
+}
+
 func recordedAccount(a signinfile.Account) memberhome.LoginIdentity {
 	return memberhome.LoginIdentity{Email: a.Email, OrganizationID: a.OrganizationID, OrganizationName: a.OrganizationName}
 }
 
-// addSignIns adds each login planned to be added, and marks one that
-// fails. Under the launch authorization lock, which a role change and a
-// removal take, it first checks the member may still launch sessions.
+// addSignIns adds each login and saves the Linear key planned, and marks
+// one that fails. Under the launch authorization lock, which a role change
+// and a removal take, it first checks the member may still launch
+// sessions. A removal and a merge delete the member's Linear key under
+// that lock too, so a key saved here is never left for a member gone.
 func (s *Server) addSignIns(ctx context.Context, member domain.MemberID, ins []signinfile.SignIn, out []protocol.MemberSignInImport) *protocol.Error {
 	const method = protocol.MethodMemberSignInsImport
 	s.authorizationMu.Lock()
@@ -227,6 +267,10 @@ func (s *Server) addSignIns(ctx context.Context, member domain.MemberID, ins []s
 	}
 	for i, in := range ins {
 		if out[i].Outcome != protocol.SignInAdd {
+			continue
+		}
+		if in.Agent == signinfile.Linear {
+			s.saveLinearKey(member, in, &out[i])
 			continue
 		}
 		credentials, err := json.MarshalIndent(in.Fields, "", "  ")
