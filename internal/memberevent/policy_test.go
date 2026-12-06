@@ -3,6 +3,7 @@ package memberevent
 import (
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -40,10 +41,15 @@ func TestCapabilityLeavesAUsageLimitToAPerson(t *testing.T) {
 	if c, ok := Capability(report); !ok || c != store.CapActMessage {
 		t.Errorf("a blocked session takes %q, %v; want act.message", c, ok)
 	}
-	report.Payload.ReasonPrefix = ReasonPrefix(domain.UsageLimitReasonPrefix + "claude")
+	report.Payload.ReasonPrefix = ReasonPrefix(agentstatus.ReasonReporterPrefix + domain.UsageLimitReasonPrefix + "claude")
 	if c, ok := Capability(report); !ok || c != store.CapActMessage {
-		t.Errorf("a reason that reads like a usage limit takes %q, %v; want act.message", c, ok)
+		t.Errorf("an agent's text that reads like a usage limit takes %q, %v; want act.message", c, ok)
 	}
+	report.Payload.ReasonPrefix = ReasonPrefix(domain.UsageLimitReasonPrefix + "claude's account; fallback is off for this session")
+	if c, ok := Capability(report); ok {
+		t.Errorf("a session stopped on a usage limit before its value was recorded takes %q; want no capability", c)
+	}
+	report.Payload.ReasonPrefix = ""
 	report.UsageLimit = true
 	if c, ok := Capability(report); ok {
 		t.Errorf("a recorded usage limit takes %q; want no capability", c)

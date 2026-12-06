@@ -329,9 +329,9 @@ func TestAServerUsageStopIsForAPerson(t *testing.T) {
 				t.Fatal(err)
 			}
 			lookAlike := e.waitStoreStatus(t, other.ID, domain.RunNeedsAttention)
-			lookAlike.Reason = tc.reason
+			lookAlike.Reason = agentstatus.ReasonReporterPrefix + tc.reason
 			if !record(lookAlike) {
-				t.Error("a reason that only starts like the server's usage stop: no delegate's grant was read for it; want an ordinary event")
+				t.Error("an agent's text that reads like the server's usage stop: no delegate's grant was read for it; want an ordinary event")
 			}
 		})
 	}
