@@ -4,6 +4,9 @@ package runtime
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,20 +35,16 @@ func TestDockerOOMContained(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, stderr, err := d.Exec(ctx, oom, []string{"python3", "-c", `
+open("/proc/self/oom_score_adj", "w").write("1000")
 chunks = [b"x" * (1 << 20) for _ in range(256)]
 print(len(chunks), flush=True)
 `}, "")
 	if err != nil || code != 137 {
 		t.Fatalf("expected the allocation to be SIGKILLed: code=%d out=%q stderr=%q err=%v", code, out, stderr, err)
 	}
-	code, events, stderr, err := d.Exec(ctx, oom, []string{"sh", "-c", `
-if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
-  cat /sys/fs/cgroup/memory.events
-else
-  cat /sys/fs/cgroup/memory/memory.oom_control
-fi`}, "")
-	if err != nil || code != 0 {
-		t.Fatalf("read the cgroup OOM counter: code=%d stderr=%q err=%v", code, stderr, err)
+	events, err := readOOMCounter(ctx, d, oom)
+	if err != nil {
+		t.Fatalf("read the cgroup OOM counter: %v", err)
 	}
 	killed := false
 	for line := range strings.Lines(events) {
@@ -63,6 +62,39 @@ fi`}, "")
 	if err != nil || code != 0 || out != "alive" {
 		t.Fatalf("other container did not survive OOM: code=%d out=%q stderr=%q err=%v", code, out, stderr, err)
 	}
+}
+
+// readOOMCounter reads the counter from the host, so the OOM container need
+// not be alive. Docker removes a dead container's cgroup; the exec read then
+// is the fallback, and a failure reports what the daemon knows of the container.
+func readOOMCounter(ctx context.Context, d *Docker, id ID) (string, error) {
+	path, err := d.Cgroups(ctx)(id)
+	if err != nil {
+		return "", err
+	}
+	file := filepath.Join("/sys/fs/cgroup", path, "memory.events")
+	if _, statErr := os.Stat("/sys/fs/cgroup/cgroup.controllers"); statErr != nil {
+		file = filepath.Join("/sys/fs/cgroup/memory", path, "memory.oom_control")
+	}
+	if events, readErr := os.ReadFile(file); readErr == nil {
+		return string(events), nil
+	}
+	code, events, stderr, err := d.Exec(ctx, id, []string{"sh", "-c", `
+if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+  cat /sys/fs/cgroup/memory.events
+else
+  cat /sys/fs/cgroup/memory/memory.oom_control
+fi`}, "")
+	if err == nil && code == 0 {
+		return events, nil
+	}
+	state := "unavailable"
+	if info, inspectErr := d.cli.ContainerInspect(ctx, string(id), client.ContainerInspectOptions{}); inspectErr != nil {
+		state = inspectErr.Error()
+	} else if st := info.Container.State; st != nil {
+		state = fmt.Sprintf("Status=%s ExitCode=%d OOMKilled=%t Error=%q", st.Status, st.ExitCode, st.OOMKilled, st.Error)
+	}
+	return "", fmt.Errorf("code=%d stderr=%q err=%v; container state: %s", code, stderr, err, state)
 }
 
 func TestDockerPIDLimitEnforced(t *testing.T) {
