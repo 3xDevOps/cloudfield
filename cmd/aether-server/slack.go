@@ -11,15 +11,15 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/slack"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/slack"
 )
 
 const slackUsage = "usage: cloudfield-server slack <setup|remove> [--config <file>]"
 
 func slackCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(slackUsage)
+		return errors.New(named(slackUsage))
 	}
 	sub := args[0]
 	o, _, rest, err := loadOptions("slack "+sub, args[1:], nil)
@@ -27,7 +27,7 @@ func slackCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(slackUsage)
+		return errors.New(named(slackUsage))
 	}
 	dir := slack.Dir(*o.dataDir)
 	switch sub {
@@ -42,7 +42,7 @@ func slackCmd(args []string) error {
 			fmt.Printf("Slack is not set up: %s holds no tokens\n", dir)
 			return nil
 		}
-		fmt.Printf("removed the Slack tokens from %s\napply it with:\n  %s\n", dir, serversetup.RestartCommand)
+		fmt.Printf("removed the Slack tokens from %s\napply it with:\n  %s\n", dir, serversetup.RestartCommand())
 		return nil
 	}
 	return fmt.Errorf("unknown slack command %q (want setup or remove)", sub)
@@ -83,7 +83,7 @@ func slackSetup(ctx context.Context, w io.Writer, stdin io.Reader, dir string) e
 	if err := slack.WriteTokens(dir, app, bot); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "Slack bot %s in workspace %s; its tokens are in %s\napply it with:\n  %s\n", name, team, dir, serversetup.RestartCommand)
-	_, _ = fmt.Fprintln(w, "then each member links their Slack account with: aether slack link")
+	_, _ = fmt.Fprintf(w, "Slack bot %s in workspace %s; its tokens are in %s\napply it with:\n  %s\n", name, team, dir, serversetup.RestartCommand())
+	_, _ = fmt.Fprintln(w, "then each member links their Slack account with: cloudfield slack link")
 	return nil
 }

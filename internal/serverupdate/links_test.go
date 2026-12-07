@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/serverunit"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 )
 
 const unitText = "[Service]\nExecStart=/usr/local/bin/aether-server serve\n"
@@ -116,6 +116,21 @@ func TestLinkUnitLeavesAnythingElseAtTheName(t *testing.T) {
 	}
 }
 
+// On a host moved to the Cloudfield names the unit file has the second
+// name, and the first is the alias LinkUnit makes.
+func TestLinkUnitGivesAMovedUnitItsOldName(t *testing.T) {
+	units := t.TempDir()
+	if err := os.WriteFile(filepath.Join(units, serverunit.Alias), []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := (Host{UnitDir: units}).LinkUnit(); err != nil || !created {
+		t.Fatalf("LinkUnit = %v, %v; want the old name created", created, err)
+	}
+	if target, err := os.Readlink(filepath.Join(units, "aether-server.service")); err != nil || target != serverunit.Alias {
+		t.Fatalf("aether-server.service -> %q, %v; want a link to %s", target, err, serverunit.Alias)
+	}
+}
+
 func TestLinkUnitWithoutTheUnitLinksNothing(t *testing.T) {
 	units := t.TempDir()
 	if created, err := (Host{UnitDir: units}).LinkUnit(); err != nil || created {
@@ -142,5 +157,26 @@ func TestALinkThatCannotBeMadeNeverFailsTheUpdate(t *testing.T) {
 	}
 	if rec, err := loadRecord(e.state); err != nil || rec.Phase != recordVerifying {
 		t.Fatalf("swap record = %+v, %v; want the update applied", rec, err)
+	}
+}
+
+// The server's manual commands are read on other machines, so they keep
+// cloudfield where the host's CLI also answers to cfd.
+func TestCLIUpdateNameKeepsCloudfieldBesideCfd(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"aether", "aether-server"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := selfupdate.CommandName(filepath.Join(dir, "aether")); got != "cfd" {
+		t.Fatalf("CommandName = %q, want cfd proven on this host", got)
+	}
+	if got := cliUpdateNameFor(filepath.Join(dir, "aether-server")); got != "cloudfield" {
+		t.Fatalf("cliUpdateNameFor = %q, want cloudfield", got)
 	}
 }

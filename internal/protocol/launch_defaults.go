@@ -81,6 +81,9 @@ type LaunchDefaultsResult struct {
 	UpdatedAt string               `json:"updated_at,omitempty"`
 	Invalid   []LaunchDefaultIssue `json:"invalid,omitempty"`
 	Unknown   []LaunchDefaultIssue `json:"unknown,omitempty"`
+	// PermissionPrompts is the caller's setting, changed only with
+	// member.permission_prompts.set.
+	PermissionPrompts PermissionPromptsResult `json:"permission_prompts"`
 }
 
 // LaunchDefaultIssue names a saved field ("agent", "agents.<name>",

@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
 // migratedName marks that the home keys of earlier releases were moved. A
@@ -76,9 +76,9 @@ func (s *Service) Key(member domain.MemberID) ([]byte, error) {
 }
 
 // Ensure returns the member's public key line, generating the key on first
-// call. It writes the public half to ~/.ssh/aether_signing.pub and points
-// the home's git at it, so commits in the member's containers sign through
-// the agent.
+// call. It points the home's git at it, so commits in the member's
+// containers sign through the agent, and then writes the public half to
+// ~/.ssh/cloudfield_signing.pub.
 func (s *Service) Ensure(ctx context.Context, member domain.MemberID, identity domain.GitIdentity) (string, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
@@ -98,10 +98,10 @@ func (s *Service) Ensure(ctx context.Context, member domain.MemberID, identity d
 	if err != nil {
 		return "", err
 	}
-	if err := s.homes.WriteSigningPublicKey(member, line); err != nil {
+	if err := s.homes.ConfigureGit(ctx, member, identity, line); err != nil {
 		return "", err
 	}
-	if err := s.homes.ConfigureGit(ctx, member, identity, line); err != nil {
+	if err := s.homes.WriteSigningPublicKey(member, line, false); err != nil {
 		return "", err
 	}
 	return line, nil
@@ -203,7 +203,7 @@ func (s *Service) Migrate(ctx context.Context, members []*domain.Member) error {
 func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
 	legacy, err := s.homes.LegacySigningKey(m.ID)
 	if err != nil {
-		slog.Warn("signing: the home signing key cannot be read, so it stays in the home; aether github connect makes a new one",
+		slog.Warn("signing: the home signing key cannot be read, so it stays in the home; cloudfield github connect makes a new one",
 			"member", m.ID, "error", err)
 		return nil
 	}
@@ -211,7 +211,7 @@ func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
 		return nil
 	}
 	if _, err = ssh.ParsePrivateKey(legacy); err != nil {
-		slog.Warn("signing: the home signing key cannot be parsed, so it stays in the home; aether github connect makes a new one",
+		slog.Warn("signing: the home signing key cannot be parsed, so it stays in the home; cloudfield github connect makes a new one",
 			"member", m.ID, "error", err)
 		return nil
 	}
@@ -233,11 +233,12 @@ func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
 	// A .gitconfig still naming ~/.ssh/aether_signing keeps signing, because
 	// ssh-keygen falls back to the .pub beside a missing key and finds that
 	// key in the agent.
-	if err = s.homes.WriteSigningPublicKey(m.ID, line); err != nil {
-		slog.Warn("signing: rewrite the home's signing public key", "member", m.ID, "error", err)
+	gitErr := s.homes.ConfigureGit(ctx, m.ID, m.GitIdentity(), line)
+	if gitErr != nil {
+		slog.Warn("signing: point the home's git at the signing agent", "member", m.ID, "error", gitErr)
 	}
-	if err = s.homes.ConfigureGit(ctx, m.ID, m.GitIdentity(), line); err != nil {
-		slog.Warn("signing: point the home's git at the signing agent", "member", m.ID, "error", err)
+	if err = s.homes.WriteSigningPublicKey(m.ID, line, gitErr != nil); err != nil {
+		slog.Warn("signing: rewrite the home's signing public key", "member", m.ID, "error", err)
 	}
 	return s.homes.RemoveLegacySigningKey(m.ID)
 }
@@ -297,7 +298,7 @@ func publicLine(key []byte, member domain.MemberID) (string, error) {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " " + comment(member), nil
 }
 
-func comment(member domain.MemberID) string { return "aether " + string(member) }
+func comment(member domain.MemberID) string { return "cloudfield " + string(member) }
 
 func syncDir(dir string) error {
 	d, err := os.Open(dir)

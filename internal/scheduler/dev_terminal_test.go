@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Use the existing scheduler runtime seam and fake process, but independent
@@ -34,13 +34,15 @@ type terminalTestRuntime struct {
 	// binary predates them.
 	keepers     bool
 	keeperTerms map[string]*testTermKeeper
+	keeperArgv  [][]string
 	gone        map[string]bool
 	// failAttach is how many more keeper bridges fail to start.
 	failAttach int
 	loseReady  bool
 	resumes    atomic.Int32
 	// recoverHold, once set, holds every RecoverExec until it closes or the
-	// caller's context ends, as a frozen guest does.
+	// caller's context ends, as a frozen guest does. Cut short, it fails as
+	// the VM runtime does when the read of an exit record is cut short.
 	recoverHold chan struct{}
 }
 
@@ -129,9 +131,10 @@ func (r *terminalTestRuntime) RecoverExec(ctx context.Context, identity runtime.
 	if hold != nil {
 		select {
 		case <-hold:
+			return nil, runtime.ErrExecUnavailable
 		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: execution %s: %w", runtime.ErrNotFound, identity.ExecID, ctx.Err())
 		}
-		return nil, runtime.ErrExecUnavailable
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

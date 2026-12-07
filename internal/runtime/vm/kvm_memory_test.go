@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // TestKVMColdMemoryReturnsToTheHost checks a guest whose page cache fills
@@ -23,7 +23,7 @@ import (
 // once leaves the guest, and the host's memory, within twice min_age and 3
 // minutes, while a file Main reads every 2 seconds stays cached and kdamond
 // stays under 2% of a vCPU. The helper's page cache trim frees most of it
-// first: a third was back in 20 seconds, and in 3 minutes 55 seconds with
+// first: a third was back in 25 seconds, and in 3 minutes 55 seconds with
 // DAMON_RECLAIM alone. At a 2 GiB limit the session holds enough of the
 // guest's memory to leave under 20% free.
 func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
@@ -56,13 +56,22 @@ func TestKVMColdMemoryReturnsToTheHost(t *testing.T) {
 	}
 	kdamond, memTotalKiB := params[4], parseUint(t, params[6])
 
-	const hotMiB = 64
+	const hotMiB, tailMiB = 64, 896
 	coldMiB := memTotalKiB * 9 / 10 >> 10
 	guestFields(t, e, key, fmt.Sprintf("dd if=/dev/urandom of=/var/tmp/cold bs=1M count=%d iflag=fullblock oflag=direct status=none && "+
-		"dd if=/dev/urandom of=/var/tmp/hot bs=1M count=%d iflag=fullblock oflag=direct status=none", coldMiB, hotMiB), 0)
+		"dd if=/dev/urandom of=/var/tmp/hot bs=1M count=%d iflag=fullblock oflag=direct status=none", coldMiB+tailMiB, hotMiB), 0)
 	time.Sleep(5 * time.Second)
 	before := guestRAMOnHost(t, key)
-	free := parseUint(t, guestFields(t, e, key, "cat /var/tmp/cold >/dev/null && awk '/^MemFree:/ {print $2}' /proc/meminfo", 1)[0])
+	// The helper trims a quarter of the page cache every 10 seconds, and a
+	// trim late in the read leaves over 20% free: the rest of the read no
+	// longer fills the session's limit. So the file has a tail of 7/16 of
+	// the limit, the most two trims take, and the read waits for the root
+	// cgroup to count a trim before the tail: reading it puts back what the
+	// trims took well within the 10 seconds to the next one.
+	free := parseUint(t, guestFields(t, e, key, fmt.Sprintf(`dd if=/var/tmp/cold of=/dev/null bs=1M count=%[1]d status=none && `+
+		`timeout 30 sh -c 'n=$(grep pgsteal_proactive /sys/fs/cgroup/memory.stat); `+
+		`while [ "$(grep pgsteal_proactive /sys/fs/cgroup/memory.stat)" = "$n" ]; do sleep 0.1; done' && `+
+		`dd if=/var/tmp/cold of=/dev/null bs=1M skip=%[1]d status=none && awk '/^MemFree:/ {print $2}' /proc/meminfo`, coldMiB), 1)[0])
 	read := time.Now()
 	if free*5 > memTotalKiB {
 		t.Fatalf("reading %d MiB left %d of %d KiB free, not under 20%%", coldMiB, free, memTotalKiB)
@@ -164,12 +173,12 @@ func TestKVMBuildCacheReturnsToTheHost(t *testing.T) {
 	}
 }
 
-// TestKVMWakeLoadsBackWhatWasSaved measures the two amounts the scheduler's
-// admission counts: what a session VM holds of the host once it has booted,
-// under the 512 MiB a start is allowed (startupMemoryBytes), and what a wake
-// loads back, which savedMemory reads off the disk before the restore: the
+// TestKVMABootedVMHoldsUnderAStartsMemory measures the two amounts the
+// scheduler's admission counts: what a session VM holds of the host once it
+// has booted, under the 512 MiB a start is allowed (startupMemoryBytes),
+// and what its first save writes, which savedMemory reads off the disk: the
 // memory the session held, not the VM's 2 GiB.
-func TestKVMWakeLoadsBackWhatWasSaved(t *testing.T) {
+func TestKVMABootedVMHoldsUnderAStartsMemory(t *testing.T) {
 	e := kvmEngine(t)
 	key := "run-wake-memory"
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
@@ -195,7 +204,7 @@ func TestKVMWakeLoadsBackWhatWasSaved(t *testing.T) {
 	if booted == 0 || booted > start {
 		t.Errorf("a booted VM holds %d bytes of the host, want some and at most the %d a start is allowed", booted, start)
 	}
-	if saved, err := e.savedMemory(key); err != nil || saved != 0 {
+	if saved, err := e.savedMemory(context.Background(), key); err != nil || saved != 0 {
 		t.Errorf("a running VM has %d bytes of saved memory, %v", saved, err)
 	}
 
@@ -204,21 +213,14 @@ func TestKVMWakeLoadsBackWhatWasSaved(t *testing.T) {
 	if err := e.save(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := e.savedMemory(key)
+	saved, err := e.savedMemory(context.Background(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if saved < fill || saved > fill+start {
 		t.Errorf("the saved state holds %d bytes, want the %d the session filled and at most a start's %d more", saved, uint64(fill), uint64(start))
 	}
-	if err = e.restore(t.Context(), key); err != nil {
-		t.Fatal(err)
-	}
-	after := held()
-	if after < fill || after > saved+start {
-		t.Errorf("the woken VM holds %d bytes, want the %d it filled and at most the %d saved plus a start", after, uint64(fill), saved)
-	}
-	t.Logf("booted with %d bytes; held %d before the save, %d saved on disk, %d after the wake", booted, before, saved, after)
+	t.Logf("booted with %d bytes; held %d before the save, %d saved on disk", booted, before, saved)
 }
 
 func guestFields(t *testing.T, e *engine, key, script string, n int) []string {

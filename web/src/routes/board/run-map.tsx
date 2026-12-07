@@ -21,6 +21,9 @@ type MapProps = {
   agentNames: Record<string, string>
   actions?: ReactNode
   empty?: ReactNode
+  /** The server holds sessions in scope that `cards` leave out, `failedLeft` of which ended failed or interrupted. */
+  partial?: boolean
+  failedLeft?: number
 }
 
 export function RunMap({ cards, ...props }: MapProps & { cards: MapCard[] }) {
@@ -38,7 +41,7 @@ export function RunMap({ cards, ...props }: MapProps & { cards: MapCard[] }) {
   return <MapViewport key={props.scope} layout={layout} cards={cards} {...props} />
 }
 
-function MapViewport({ layout, cards, scope, agentNames, actions, empty }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
+function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial, failedLeft }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
   const setSavedViewport = useStore((s) => s.setBoardMapViewport)
   const setFolded = useStore((s) => s.setBoardMapFolded)
   const [viewport, setViewport] = useState<BoardMapViewport>(() =>
@@ -153,14 +156,15 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty }: MapPr
     const node = layout.nodes.find((entry) => entry.key === key)
     const element = canvas.current
     if (!node || !element) return false
+    // Focus before centring: keyboard focus pans the card into view from where it is still drawn, which would move the centred map.
+    const card = [...element.querySelectorAll<HTMLElement>('[data-map-node]')].find((el) => el.dataset.glideKey === `n:${key}`)
+    card?.querySelector<HTMLElement>('[data-card-open]')?.focus({ preventScroll: true })
     const zoom = camera.current.zoom < legibleZoom ? 1 : camera.current.zoom
     commit({
       x: element.clientWidth / 2 - (node.x + node.width / 2) * zoom,
       y: element.clientHeight / 2 - (node.y + node.height / 2) * zoom,
       zoom,
     })
-    const card = [...element.querySelectorAll<HTMLElement>('[data-map-node]')].find((el) => el.dataset.glideKey === `n:${key}`)
-    card?.querySelector<HTMLElement>('[data-card-open]')?.focus({ preventScroll: true })
     return true
   }, [commit, layout.nodes])
 
@@ -276,6 +280,8 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty }: MapPr
     <section aria-label="Workspace session map" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <MapHeader
         cards={cards}
+        partial={partial}
+        failedLeft={failedLeft}
         actions={actions}
         onReveal={reveal}
         camera={
@@ -291,7 +297,7 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty }: MapPr
         Drag the canvas or use the arrow keys to pan. Scroll to pan; Control or Command plus scroll zooms around the pointer.
         On touch screens, drag to pan or pinch to zoom. Plus and minus zoom; Home or zero fits all sessions. Tab reaches each session and its controls.
         Sessions read newest first; subsessions sit under the session that started them, whose fold button hides or shows them.
-        The needs you and failed counts open lists that bring a session into view. Needs you includes sessions from every workspace, even with Mine selected.
+        The needs you and failed counts open lists that bring a session into view. Needs you includes sessions from every workspace and every person, whatever the owner filter shows.
       </p>
       <div
         ref={canvas}

@@ -16,10 +16,12 @@
 // and build of a new nightly, and whether nightly.json gets its first
 // pointer.
 //
-//	nightly-plan prune -releases <file> -pointers <dir> -manifests <dir> -now <RFC 3339>
+//	nightly-plan prune -releases <file> -pointers <dir> -manifests <dir> -now <RFC 3339> -keep <duration>
 //
 // prints "<tag> <commit>" for each published nightly to prune: older than
-// 14 days, at or below stable.json's build, and not the newest nightly.
+// -keep, at or below stable.json's build, not the newest nightly, and not
+// the build and commit of a published beta or stable, which is how a
+// promotion names the nightly it rebuilt.
 //
 //	nightly-plan key-check
 //
@@ -35,7 +37,8 @@
 // -releases holds "<tag> <draft> <published_at>" lines for every release,
 // -pointers the channels release's nightly.json, beta.json, stable.json and
 // their signatures, as far as they exist, and -manifests <tag>/aether-release.json
-// with its .sig for each tag manifests or prune asked for.
+// with its .sig for each tag manifests asked for, and for prune each
+// nightly older than -keep and each published beta and stable.
 package main
 
 import (
@@ -54,11 +57,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
-
-// pruneAge is how long a nightly's release and images are kept.
-const pruneAge = 14 * 24 * time.Hour
 
 // keyEnv holds the nightly signing key, a base64 ed25519 seed.
 const keyEnv = "AETHER_NIGHTLY_SIGNING_KEY"
@@ -333,12 +333,13 @@ func prune(args []string, out io.Writer) error {
 	pointers := fs.String("pointers", "", "directory holding the channels release's pointers")
 	manifestDir := fs.String("manifests", "", "directory of <tag>/"+selfupdate.ManifestName)
 	nowFlag := fs.String("now", "", "the time to measure ages from, RFC 3339")
+	keep := fs.Duration("keep", 0, "how long a nightly's release and images are kept")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	now, err := time.Parse(time.RFC3339, *nowFlag)
-	if err != nil || *releasesFile == "" || *pointers == "" || *manifestDir == "" || fs.NArg() != 0 {
-		return errors.New("usage: nightly-plan prune -releases <file> -pointers <dir> -manifests <dir> -now <RFC 3339>")
+	if err != nil || *releasesFile == "" || *pointers == "" || *manifestDir == "" || *keep <= 0 || fs.NArg() != 0 {
+		return errors.New("usage: nightly-plan prune -releases <file> -pointers <dir> -manifests <dir> -now <RFC 3339> -keep <duration>")
 	}
 	releases, err := readReleases(*releasesFile)
 	if err != nil {
@@ -356,13 +357,31 @@ func prune(args []string, out io.Writer) error {
 	if !ok {
 		return errors.New("nightly.json is missing; nothing is pruned until it can be read and verified")
 	}
-	var tags []string
+	type source struct {
+		build  int
+		commit string
+	}
+	promoted := map[source]bool{}
+	var tags, unread []string
 	for tag, r := range releases {
-		if nightRe.MatchString(tag) && !r.draft && now.Sub(r.published) >= pruneAge {
-			tags = append(tags, tag)
+		switch {
+		case r.draft:
+		case nightRe.MatchString(tag):
+			if now.Sub(r.published) >= *keep {
+				tags = append(tags, tag)
+			}
+		case betaRe.MatchString(tag) || stableRe.MatchString(tag):
+			m, err := readManifest(filepath.Join(*manifestDir, tag, selfupdate.ManifestName), tag)
+			if err != nil {
+				unread = append(unread, tag)
+				continue
+			}
+			promoted[source{m.Build, m.Commit}] = true
 		}
 	}
 	sort.Strings(tags)
+	sort.Strings(unread)
+nightlies:
 	for _, tag := range tags {
 		m, err := readManifest(filepath.Join(*manifestDir, tag, selfupdate.ManifestName), tag)
 		if err != nil {
@@ -371,6 +390,18 @@ func prune(args []string, out io.Writer) error {
 		}
 		if m.Channel != selfupdate.ChannelNightly || m.Build > stable.Build || tag == nightly.Tag || m.Build >= nightly.Build {
 			continue
+		}
+		if promoted[source{m.Build, m.Commit}] {
+			fmt.Fprintf(os.Stderr, "nightly-plan: keeping %s: a beta or stable was promoted from it\n", tag)
+			continue
+		}
+		// A promotion is published after its nightly, so only a beta or
+		// stable published later can have been promoted from this one.
+		for _, other := range unread {
+			if releases[other].published.After(releases[tag].published) {
+				fmt.Fprintf(os.Stderr, "nightly-plan: keeping %s: %s, published after it, has no manifest that verifies\n", tag, other)
+				continue nightlies
+			}
 		}
 		if _, err := fmt.Fprintf(out, "%s %s\n", tag, m.Commit); err != nil {
 			return err

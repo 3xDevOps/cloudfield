@@ -3,13 +3,15 @@ package scheduler
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -27,6 +29,8 @@ const (
 	diskHeldNote     = "Paused: the server is low on disk, and this session's disks were filling it. It resumes on its own once there is space again."
 	diskReheldNote   = "Paused again: the server is still low on disk, and this session's disks filled it again soon after it resumed. Resume it yourself once there is space."
 	diskReleasedNote = "Resumed: the server has disk space again."
+	diskRetryNote    = "Could not resume this session now that the server has disk space again. Cloudfield tries again, less often each time, and you can resume it yourself. Error: %s"
+	diskLeftNote     = "Stopped trying to resume this session, which the server paused while it was low on disk. Resume it yourself. Error: %s"
 )
 
 func (s *Scheduler) watchVMDisks(ctx context.Context) {
@@ -46,11 +50,13 @@ func (s *Scheduler) watchVMDisks(ctx context.Context) {
 }
 
 // guardVMDisks keeps session VMs, whose sparse disks grow as their guests
-// write, from filling the data filesystem. Only a session whose disks grew
-// is ever paused, and only the guard's own pauses are resumed. The baseline
-// it measures growth against is taken when the filesystem first falls below
-// the reserve and kept until it recovers, so a session filling the disk
-// slowly is caught once it has grown enough in total, not only in one check.
+// write, from taking the room the data filesystem keeps for saving VM
+// memory. Only a session whose disks grew is ever paused, and only the
+// guard's own pauses are resumed. The baseline it measures growth against is
+// taken when the filesystem first falls below its growth line (disk.Lines)
+// and kept until it is back at its reclaim line, so a session filling the
+// disk slowly is caught once it has grown enough in total, not only in one
+// check.
 func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime)
 	if !ok {
@@ -63,16 +69,21 @@ func (s *Scheduler) guardVMDisks(ctx context.Context) {
 		slog.Warn("scheduler: disk guard: measure the data filesystem", "error", err)
 		return
 	}
-	floor := diskReserve(data.TotalBytes, s.cfg.MinFreeBytes)
-	recovered := s.cfg.MinFreeBytes < 0 || data.FreeBytes >= floor+reclaimHeadroom || floor+reclaimHeadroom >= data.TotalBytes
+	lines := s.cfg.Ledger.Lines(disk.DataFilesystem, data.TotalBytes)
+	recovered := s.cfg.MinFreeBytes < 0 || data.FreeBytes >= lines.Reclaim || lines.Reclaim >= data.TotalBytes
 	if recovered {
 		s.releaseHeldVMs(ctx)
 		s.vmDiskLow, s.vmDiskBase = false, nil
 		return
 	}
-	if data.FreeBytes >= floor {
-		// Between the reserve and its headroom: hold the baseline, neither
-		// pause nor resume, so the two thresholds do not flap.
+	if data.FreeBytes >= lines.Growth {
+		// Between the two lines: hold the baseline, neither pause nor
+		// resume, so the two thresholds do not flap.
+		return
+	}
+	// Spares go before any session is paused; the next check measures what
+	// that freed.
+	if s.dropSpares(ctx, false, nil) {
 		return
 	}
 	use, err := vms.DiskUse(ctx)
@@ -121,6 +132,7 @@ func (s *Scheduler) holdForDisk(ctx context.Context, vms runtime.DiskUseRuntime,
 	paused, rehold := e.paused, time.Since(e.diskReleasedAt) < vmDiskRehold
 	if !paused {
 		e.diskHeld = !rehold
+		e.diskRetries, e.diskRetryAt = 0, time.Time{}
 	}
 	s.mu.Unlock()
 	if !paused {
@@ -144,7 +156,11 @@ func (s *Scheduler) holdForDisk(ctx context.Context, vms runtime.DiskUseRuntime,
 
 // releaseHeldVMs resumes the sessions the guard paused. One a member closed,
 // woke or already resumed is no longer the guard's to resume: its hold is
-// just dropped, so the guard never fights the member or retries forever.
+// just dropped, so the guard never fights the member or retries forever. A
+// resume that fails is tried again after a wait that doubles from one check,
+// and the timeline says why the first time. Once that wait would reach
+// vmDiskRehold the session is its member's to resume, as one held twice is.
+// A resume a shutdown cut short changes nothing.
 func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 	s.mu.Lock()
 	var held []*supervised
@@ -157,19 +173,41 @@ func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 	for _, e := range held {
 		s.mu.Lock()
 		resumable := e.paused && !e.retained && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal()
+		waiting := s.cfg.Now().Before(e.diskRetryAt)
 		s.mu.Unlock()
 		if !resumable {
 			s.setDiskHeld(e, false)
 			continue
 		}
-		if err := s.Resume(ctx, e.runID, ""); err != nil {
-			slog.Warn("scheduler: disk guard: resume a session", "run", e.runID, "error", err)
+		if waiting {
 			continue
 		}
+		err := s.Resume(ctx, e.runID, "")
 		s.mu.Lock()
-		e.diskReleasedAt = time.Now()
+		// Resume also fails after it resumed the session, when it could not
+		// recover the session's terminals.
+		resumed := err == nil || !e.paused
+		wait := vmDiskCheck << e.diskRetries
+		if resumed {
+			e.diskReleasedAt = time.Now()
+		} else if ctx.Err() == nil {
+			e.diskRetries++
+			e.diskRetryAt = s.cfg.Now().Add(wait)
+		}
 		s.mu.Unlock()
-		s.publishTimeline(ctx, e.workspaceID, e.runID, "", events.TimelineNote, diskReleasedNote)
+		if err != nil {
+			slog.Warn("scheduler: disk guard: resume a session", "run", e.runID, "resumed", resumed, "error", err)
+		}
+		switch {
+		case resumed:
+			s.publishTimeline(ctx, e.workspaceID, e.runID, "", events.TimelineNote, diskReleasedNote)
+		case ctx.Err() != nil:
+		case wait >= vmDiskRehold:
+			s.setDiskHeld(e, false)
+			s.publishTimeline(ctx, e.workspaceID, e.runID, "", events.TimelineNote, fmt.Sprintf(diskLeftNote, publicRunStatusReason(err.Error())))
+		case wait == vmDiskCheck:
+			s.publishTimeline(ctx, e.workspaceID, e.runID, "", events.TimelineNote, fmt.Sprintf(diskRetryNote, publicRunStatusReason(err.Error())))
+		}
 	}
 }
 

@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -35,17 +35,15 @@ type workspaceMirrorAdoptOptions struct {
 	workspace  string
 	generation int64
 	commit     string
-	yes        bool
 }
 
 type workspaceMirrorWorkspaceOptions struct {
 	workspace string
-	yes       bool
 }
 
 func workspaceMirror(args []string) error {
 	if len(args) < 1 {
-		return errors.New(workspaceMirrorUsage)
+		return errors.New(named(workspaceMirrorUsage))
 	}
 	switch args[0] {
 	case "status":
@@ -67,10 +65,10 @@ func parseWorkspaceMirrorStatusArgs(args []string) (string, error) {
 	fs := newFlagSet("workspace mirror status")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	if err := fs.Parse(args); err != nil {
-		return "", fmt.Errorf("%w\n%s", err, workspaceMirrorStatusUsage)
+		return "", fmt.Errorf("%w\n%s", err, named(workspaceMirrorStatusUsage))
 	}
 	if fs.NArg() != 0 {
-		return "", errors.New(workspaceMirrorStatusUsage)
+		return "", errors.New(named(workspaceMirrorStatusUsage))
 	}
 	return *workspace, nil
 }
@@ -84,13 +82,13 @@ func parseWorkspaceMirrorConfigureArgs(args []string) (workspaceMirrorConfigureO
 	githubAccountID := fs.Int64("github-account-id", 0, "expected numeric GitHub account ID (github auth only)")
 	knownHostsFile := fs.String("known-hosts-file", "", "known_hosts text file for generic SSH deploy-key sources")
 	if err := fs.Parse(args); err != nil {
-		return workspaceMirrorConfigureOptions{}, fmt.Errorf("%w\n%s", err, workspaceMirrorConfigureUsage)
+		return workspaceMirrorConfigureOptions{}, fmt.Errorf("%w\n%s", err, named(workspaceMirrorConfigureUsage))
 	}
 	if fs.NArg() != 0 {
-		return workspaceMirrorConfigureOptions{}, errors.New(workspaceMirrorConfigureUsage)
+		return workspaceMirrorConfigureOptions{}, errors.New(named(workspaceMirrorConfigureUsage))
 	}
 	if *source == "" {
-		return workspaceMirrorConfigureOptions{}, fmt.Errorf("%s: --source is required", workspaceMirrorConfigureUsage)
+		return workspaceMirrorConfigureOptions{}, fmt.Errorf("%s: --source is required", named(workspaceMirrorConfigureUsage))
 	}
 	if !domain.MirrorAuth(*auth).Valid() {
 		return workspaceMirrorConfigureOptions{}, fmt.Errorf("invalid --auth %q: want public, deploy-key, or github", *auth)
@@ -112,13 +110,13 @@ func parseWorkspaceMirrorRefreshArgs(args []string) (string, error) {
 	fs := newFlagSet("workspace mirror refresh")
 	workspace := fs.String("workspace", "", "workspace ID or name")
 	if err := fs.Parse(args); err != nil {
-		return "", fmt.Errorf("%w\n%s", err, workspaceMirrorRefreshUsage)
+		return "", fmt.Errorf("%w\n%s", err, named(workspaceMirrorRefreshUsage))
 	}
 	if fs.NArg() != 0 {
-		return "", errors.New(workspaceMirrorRefreshUsage)
+		return "", errors.New(named(workspaceMirrorRefreshUsage))
 	}
 	if *workspace == "" {
-		return "", fmt.Errorf("%s: --workspace is required", workspaceMirrorRefreshUsage)
+		return "", fmt.Errorf("%s: --workspace is required", named(workspaceMirrorRefreshUsage))
 	}
 	return *workspace, nil
 }
@@ -130,27 +128,27 @@ func parseWorkspaceMirrorAdoptArgs(args []string) (workspaceMirrorAdoptOptions, 
 	commit := fs.String("commit", "", "full observed candidate commit explicitly reviewed for adoption")
 	yes := fs.Bool("yes", false, "confirm replacing the accepted base with the candidate")
 	if err := fs.Parse(args); err != nil {
-		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%w\n%s", err, workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%w\n%s", err, named(workspaceMirrorAdoptUsage))
 	}
 	if fs.NArg() != 0 {
-		return workspaceMirrorAdoptOptions{}, errors.New(workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, errors.New(named(workspaceMirrorAdoptUsage))
 	}
 	if *workspace == "" {
-		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --workspace is required", workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --workspace is required", named(workspaceMirrorAdoptUsage))
 	}
 	if *generation <= 0 {
-		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --generation must be greater than zero", workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --generation must be greater than zero", named(workspaceMirrorAdoptUsage))
 	}
 	if *commit == "" {
-		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --commit is required; review the current candidate and supply its full observed commit", workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --commit is required; review the current candidate and supply its full observed commit", named(workspaceMirrorAdoptUsage))
 	}
 	if !domain.ValidMirrorSHA(*commit) || strings.ContainsAny(*commit, "ABCDEF") {
-		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --commit must be a full lowercase SHA-1 or SHA-256 object ID", workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --commit must be a full lowercase SHA-1 or SHA-256 object ID", named(workspaceMirrorAdoptUsage))
 	}
 	if !*yes {
-		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --yes is required because adopt replaces the accepted base", workspaceMirrorAdoptUsage)
+		return workspaceMirrorAdoptOptions{}, fmt.Errorf("%s: --yes is required because adopt replaces the accepted base", named(workspaceMirrorAdoptUsage))
 	}
-	return workspaceMirrorAdoptOptions{workspace: *workspace, generation: *generation, commit: *commit, yes: *yes}, nil
+	return workspaceMirrorAdoptOptions{workspace: *workspace, generation: *generation, commit: *commit}, nil
 }
 
 func parseWorkspaceMirrorDisableArgs(args []string) (workspaceMirrorWorkspaceOptions, error) {
@@ -162,18 +160,18 @@ func parseWorkspaceMirrorWorkspaceArgs(args []string, name, usage string) (works
 	workspace := fs.String("workspace", "", "workspace ID or name")
 	yes := fs.Bool("yes", false, "confirm disabling workspace mirroring")
 	if err := fs.Parse(args); err != nil {
-		return workspaceMirrorWorkspaceOptions{}, fmt.Errorf("%w\n%s", err, usage)
+		return workspaceMirrorWorkspaceOptions{}, fmt.Errorf("%w\n%s", err, named(usage))
 	}
 	if fs.NArg() != 0 {
-		return workspaceMirrorWorkspaceOptions{}, errors.New(usage)
+		return workspaceMirrorWorkspaceOptions{}, errors.New(named(usage))
 	}
 	if *workspace == "" {
-		return workspaceMirrorWorkspaceOptions{}, fmt.Errorf("%s: --workspace is required", usage)
+		return workspaceMirrorWorkspaceOptions{}, fmt.Errorf("%s: --workspace is required", named(usage))
 	}
 	if !*yes {
-		return workspaceMirrorWorkspaceOptions{}, fmt.Errorf("%s: --yes is required because disabling removes the server mirror", usage)
+		return workspaceMirrorWorkspaceOptions{}, fmt.Errorf("%s: --yes is required because disabling removes the server mirror", named(usage))
 	}
-	return workspaceMirrorWorkspaceOptions{workspace: *workspace, yes: *yes}, nil
+	return workspaceMirrorWorkspaceOptions{workspace: *workspace}, nil
 }
 
 func workspaceMirrorStatus(args []string) error {

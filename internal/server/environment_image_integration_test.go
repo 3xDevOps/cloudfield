@@ -15,11 +15,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // imageAgentScript records whether a file installed outside $HOME in the
@@ -258,7 +258,7 @@ func assertImageExcludesHome(ctx context.Context, t *testing.T, rt runtime.Runti
 	if serr := rt.Start(ctx, id); serr != nil {
 		t.Fatalf("start a container from the saved image: %v", serr)
 	}
-	const scan = `for p in /root/.ssh/aether_signing.pub /root/.gitconfig /root/.config/gh/hosts.yml; do
+	const scan = `for p in /root/.ssh/cloudfield_signing.pub /root/.gitconfig /root/.config/gh/hosts.yml; do
 	[ -e "$p" ] && echo "present:$p"
 done
 grep -rls fake-token /root /home /etc /opt /tmp /var

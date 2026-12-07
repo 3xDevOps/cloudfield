@@ -5,22 +5,28 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 type helper interface {
 	Ping(context.Context) (guest.Info, error)
-	Boot(context.Context, guest.BootSpec) error
+	Redial()
+	Boot(context.Context, guest.BootSpec) ([]guest.Step, error)
 	Spawn(context.Context, guest.ProcessSpec) (process, error)
 	Process(id string) process
+	// Connect connects the helper to a Unix socket in the VM and returns
+	// the connection as a process; errors.ErrUnsupported reports a helper
+	// from before the call.
+	Connect(ctx context.Context, id, path string) (process, error)
 	Stats(context.Context) (guest.Stats, error)
 	SyncClock(context.Context, time.Time) error
 	PowerOff(context.Context) error
 	Freeze(ctx context.Context, id string, timeout time.Duration) error
 	Thaw(ctx context.Context, id string) (bool, error)
 	FreezeSession(ctx context.Context, frozen bool) error
-	Sync(context.Context) error
+	Sync(ctx context.Context, frameBytes int) (guest.FreeFrames, error)
+	CacheUse(context.Context) (guest.CacheUse, error)
 	StartBrowser(context.Context, guest.BrowserSpec) error
 	PauseBrowser(ctx context.Context, paused bool) error
 	StopBrowser(context.Context) error
@@ -48,6 +54,14 @@ type guestClient struct{ *guest.Client }
 
 func (c guestClient) Spawn(ctx context.Context, spec guest.ProcessSpec) (process, error) {
 	p, err := c.Client.Spawn(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return guestProcess{p}, nil
+}
+
+func (c guestClient) Connect(ctx context.Context, id, path string) (process, error) {
+	p, err := c.Client.Connect(ctx, id, path)
 	if err != nil {
 		return nil, err
 	}

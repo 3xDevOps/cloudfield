@@ -8,21 +8,23 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlap"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // These tests compose the real thing: a real coord.Service over a real
@@ -399,5 +401,85 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// assertMainAskSchema checks schema is aether_ask's input schema before
+// questions: these three fields, with their words.
+func assertMainAskSchema(t *testing.T, schema []byte) {
+	t.Helper()
+	main, err := jsonschema.For[struct {
+		ToRunID        string `json:"to_run_id" jsonschema:"a peer run_id listed by aether_status"`
+		Body           string `json:"body" jsonschema:"one specific question for that peer"`
+		IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original question_id"`
+	}](nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, wanted any
+	if err := json.Unmarshal(schema, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(want, &wanted); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, wanted) {
+		t.Errorf("aether_ask schema with questions off = %s, want %s", schema, want)
+	}
+}
+
+// aether_report offers questions to a run whose coord.status advertises
+// report questions, and aether_ask offers to owner only where it also
+// advertises asking the owner: a Standard session mail does not wake, in
+// a workspace with questions on, files report questions but cannot ask;
+// with questions off the tools are as they were.
+func TestBridgeOffersAskOwnerOnlyWithQuestionsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		ask, questions bool
+		extra          []string
+	}{
+		{name: "off"},
+		{name: "on, mail does not wake", questions: true, extra: []string{protocol.CapabilityReportQuestions}},
+		{name: "on", ask: true, questions: true, extra: []string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner}},
+	} {
+		capabilities := append([]string{protocol.MethodCoordStatus, protocol.MethodCoordAsk, protocol.MethodCoordReport}, tc.extra...)
+		status, err := json.Marshal(protocol.CoordStatusResult{WireVersion: protocol.CoordWireVersion, RunID: "run-1", Capabilities: capabilities})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := newFakeCoord(t, func(protocol.Request) protocol.Response { return protocol.Response{Result: status} })
+		tools, err := session(t, fake.path, nil).ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offered := map[string]bool{}
+		for _, tool := range tools.Tools {
+			schema, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch tool.Name {
+			case toolAsk:
+				if !tc.ask {
+					assertMainAskSchema(t, schema)
+				}
+				offered["ask to"] = strings.Contains(string(schema), `"to":`)
+				offered["ask description"] = strings.Contains(tool.Description, "With to owner")
+			case toolReport:
+				offered["report questions"] = strings.Contains(string(schema), `"questions":`)
+				offered["report description"] = strings.Contains(tool.Description, "questions for your owner")
+			}
+		}
+		for what, want := range map[string]bool{"ask to": tc.ask, "ask description": tc.ask,
+			"report questions": tc.questions, "report description": tc.questions} {
+			if offered[what] != want {
+				t.Errorf("%s: %s offered = %t, want %t", tc.name, what, offered[what], want)
+			}
+		}
 	}
 }

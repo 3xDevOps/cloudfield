@@ -13,16 +13,18 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 // edgeWorld is a signed-in client machine and a server it reaches: host is
@@ -271,13 +273,13 @@ func TestDialLinkedKeepsDirectRefusalBannerForFailure(t *testing.T) {
 			if !strings.Contains(out, addr) || !strings.Contains(out, "through "+edge.URL) {
 				t.Fatalf("stderr %q lacks the address or the edge", out)
 			}
-			if strings.Contains(out, "aether device approve") {
+			if strings.Contains(out, "device approve ABCD-EFGH") {
 				t.Fatalf("stderr %q repeats the refusal banner though the edge admitted the device", out)
 			}
 
 			down := w.edge(t, edgeproto.RefusalNotConnected)
 			_, err = Dial(Config{Addr: addr, EdgeURL: down.URL, ServerID: w.serverID()})
-			if err == nil || !strings.Contains(err.Error(), "aether device approve ABCD-EFGH") {
+			if err == nil || !strings.Contains(err.Error(), "device approve ABCD-EFGH") {
 				t.Fatalf("Dial with both paths refused = %v, want the server's banner", err)
 			}
 		})
@@ -378,6 +380,116 @@ func TestDialLinkedNamesTheFailedLayer(t *testing.T) {
 		if !errors.As(err, &path) || path.Layer != LayerClientEdge {
 			t.Fatalf("HTTP %d from something in between: %v", status, err)
 		}
+	}
+}
+
+// relayFirstEdge is an edge that answers a connect request asking for a
+// regional relay with a route to relay, counted in asked, and hands any
+// other request to then.
+func relayFirstEdge(t *testing.T, relay string, asked *atomic.Int32, then http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	now := time.Now()
+	pass, err := edgeproto.SignRegionalPass(testhome.Ed25519Key(t), edgeproto.RegionalPass{
+		Relay: relay, ConnID: edgeproto.NewConnID(), Side: edgeproto.SideClient, IssuedAt: now, ExpiresAt: now.Add(edgeproto.GrantTTL)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(edgeproto.HeaderRegionalRelay) != edgeproto.RegionalRelayAccept {
+			then(rw, r)
+			return
+		}
+		asked.Add(1)
+		rw.Header().Set(edgeproto.HeaderVersion, strconv.Itoa(edgeproto.Version))
+		rw.Header().Set(edgeproto.HeaderRegionalRelay, relay)
+		rw.Header().Set(edgeproto.HeaderRegionalPass, pass)
+		rw.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(e.Close)
+	return e
+}
+
+// When the regional relay the edge names fails, the link comes through the
+// edge and says why on stderr, also when the server then refuses the
+// device; the next connection asks for no relay, so it neither waits for
+// one nor says it again.
+func TestDialLinkedReportsARegionalRelayFailure(t *testing.T) {
+	for name, refusal := range map[string]string{"server admits": "", "server refuses": "this device is not admitted"} {
+		t.Run(name, func(t *testing.T) {
+			w := newEdgeWorld(t)
+			w.refusal = refusal
+			relay := closedAddr(t)
+			var asked atomic.Int32
+			edge := relayFirstEdge(t, "http://"+relay, &asked, func(rw http.ResponseWriter, r *http.Request) {
+				ws, err := websocket.Accept(rw, r, nil)
+				if err == nil {
+					w.serve(websocket.NetConn(context.Background(), ws, websocket.MessageBinary))
+				}
+			})
+			w.signIn(t, edge.URL)
+			cfg := Config{EdgeURL: edge.URL, ServerID: w.serverID()}
+			dial := func() string {
+				stderr := captureStderr(t)
+				conn, err := Dial(cfg)
+				out := stderr()
+				if (err == nil) != (refusal == "") {
+					t.Fatalf("Dial with the relay down = %v, want an error only when the server refuses", err)
+				}
+				if err == nil {
+					_ = conn.Close()
+				}
+				return out
+			}
+			out := dial()
+			first := fmt.Sprintf("cloudfield: connect to server %s through a regional relay: %s: ", w.serverID(), relay)
+			last := fmt.Sprintf("\ncloudfield: reached server %s through %s instead\n", w.serverID(), strings.TrimPrefix(edge.URL, "http://"))
+			if !strings.HasPrefix(out, first) || !strings.HasSuffix(out, last) || strings.Count(out, "\n") != 2 {
+				t.Fatalf("stderr = %q, want the relay's failure, then the edge that carried the connection", out)
+			}
+			if out = dial(); out != "" || asked.Load() != 1 {
+				t.Fatalf("the next connection asked for a relay %d times in all and said %q, want once and nothing", asked.Load(), out)
+			}
+		})
+	}
+}
+
+// When the regional relay and then the edge fail, the failed layer is the
+// edge's failure and the error names the relay's: an edge that does not
+// answer is this machine's way to the edge though the relay refused the
+// pass, and an edge refusing for the server's registration is that.
+func TestDialLinkedLayerAfterARegionalRelayFailure(t *testing.T) {
+	relay := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(rw).Encode(edgeproto.ErrorBody{Error: "pass refused: regional pass signature is not from the pinned edge key"})
+	}))
+	t.Cleanup(relay.Close)
+	for _, tc := range []struct {
+		name  string
+		then  http.HandlerFunc
+		layer string
+	}{
+		{"edge does not answer", func(rw http.ResponseWriter, _ *http.Request) {
+			if conn, _, err := rw.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}, LayerClientEdge},
+		{"edge refuses", func(rw http.ResponseWriter, _ *http.Request) {
+			rw.WriteHeader(edgeproto.RefusalNotAttached.Status())
+			_ = json.NewEncoder(rw).Encode(edgeproto.ErrorBody{Error: string(edgeproto.RefusalNotAttached)})
+		}, LayerRegistration},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newEdgeWorld(t)
+			var asked atomic.Int32
+			edge := relayFirstEdge(t, relay.URL, &asked, tc.then)
+			w.signIn(t, edge.URL)
+			_, err := DialLinked(context.Background(), Config{ServerID: w.serverID(), EdgeURL: edge.URL}, "aether")
+			var path *EdgePathError
+			if !errors.As(err, &path) || path.Layer != tc.layer || asked.Load() != 1 ||
+				!strings.Contains(err.Error(), strings.TrimPrefix(relay.URL, "http://")+" refused: pass refused") {
+				t.Fatalf("DialLinked = %v, want layer %s and the relay's refusal", err, tc.layer)
+			}
+		})
 	}
 }
 

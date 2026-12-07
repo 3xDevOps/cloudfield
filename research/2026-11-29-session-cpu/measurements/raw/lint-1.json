@@ -1,0 +1,40 @@
+{
+ "label": "lint-1",
+ "started_utc": "2026-11-29T23:22:48Z",
+ "command": [
+  "make",
+  "lint"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 450.0,
+ "user_s": 326.3,
+ "sys_s": 29.8,
+ "cpu_over_wall": 0.79,
+ "max_rss_mib": 1640,
+ "machine_stat_delta_s": {
+  "user": 312.65,
+  "nice": 0.0,
+  "system": 45.01,
+  "idle": 25.14,
+  "iowait": 12.46,
+  "irq": 0.0,
+  "softirq": 0.13,
+  "steal": 60.59
+ },
+ "psi_cpu_delta_s": {
+  "some": 92.17,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 23.56,
+  "full": 12.64
+ },
+ "psi_memory_delta_s": {
+  "some": 1.16,
+  "full": 0.82
+ }
+}

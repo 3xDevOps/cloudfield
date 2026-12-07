@@ -12,6 +12,7 @@ import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
 import { openAgent } from '@/routes/run/subagent-cards'
 import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
+import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
 import { useChildRunFacts, useNeedsYouRuns, useRunPresentation } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { noAgents } from '@/store/subagents'
@@ -52,7 +53,7 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
       aria-controls={workflowPanelID}
       aria-label={`Session tree: ${text}`}
       hint={open ? 'Hide the session tree' : 'Show the session tree'}
-      className="ml-1 shrink-0"
+      className="-mx-1.5 shrink-0 text-text"
       onClick={(event) => onToggle(event.currentTarget)}
     >
       <StatusDot tone={toneOf(shown)} pulse={state === 'working'} />
@@ -104,6 +105,7 @@ export function WorkflowPanel({ run, view, agent, nav, onClose, onLeave, classNa
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 [&>*]:shrink-0">
         <WorkflowTree root={tree} label="Session tree" onSelect={select} />
+        <SubsessionsNotice run={run} className="px-1" />
         {run.branch && view !== 'changes' && <GitFlow runId={run.id} compact />}
       </div>
     </div>

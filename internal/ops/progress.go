@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
 	notInReports = "not in the last 100 reports"
 	notTracked   = "Cloudfield does not track releases or deployments of this repository"
-	sourceRecord = "aether record"
+	sourceRecord = "cloudfield record"
 	sourceGitHub = "github"
 )
 

@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Review records what actor did with a run's outcome. complete accepts it:
@@ -21,6 +23,35 @@ import (
 // not closed; a completed run's acceptance requires it still completed
 // under s.mu.
 func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error) {
+	return s.review(ctx, run, actor, action, reportedOnly, nil)
+}
+
+// CloseForParent closes a child run as actor when its parent closed with
+// outcome: as CloseRun, or for a completed parent as Review's complete.
+// attached is asked under the locks the close or the acceptance commits
+// under, and its error refuses it.
+func (s *Scheduler) CloseForParent(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, attached func() error) error {
+	if outcome == domain.RunCompleted {
+		_, err := s.review(ctx, run, actor, protocol.RunReviewComplete, false, attached)
+		return err
+	}
+	spec := humanClose(outcome, actor)
+	spec.allowed = attached
+	return refusedAs(s.closeByMember(ctx, run, spec), attached)
+}
+
+// refusedAs is allowed's refusal when err is a write that found the child
+// detached, and err otherwise.
+func refusedAs(err error, allowed func() error) error {
+	if allowed != nil && errors.Is(err, store.ErrConflict) {
+		if refusal := allowed(); refusal != nil {
+			return refusal
+		}
+	}
+	return err
+}
+
+func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool, allowed func() error) (*domain.Run, error) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return nil, err
@@ -30,12 +61,12 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 		if r.Review != domain.ReviewReady && r.Review != domain.ReviewLater {
 			return nil, fmt.Errorf("%w: session %s has no reported success to review later", ErrInvalidTransition, run)
 		}
-		return s.setReview(ctx, run, actor, domain.ReviewLater, domain.ReviewReady)
+		return s.setReview(ctx, run, actor, nil, domain.ReviewLater, domain.ReviewReady)
 	case protocol.RunReviewNotYet:
 		if r.Review != domain.ReviewReady && r.Review != domain.ReviewLater {
 			return nil, fmt.Errorf("%w: session %s has no reported success to mark not finished", ErrInvalidTransition, run)
 		}
-		return s.setReview(ctx, run, actor, "", domain.ReviewReady, domain.ReviewLater)
+		return s.setReview(ctx, run, actor, nil, "", domain.ReviewReady, domain.ReviewLater)
 	case protocol.RunReviewComplete:
 	default:
 		return nil, fmt.Errorf("%w: review action must be %q, %q or %q, got %q", ErrInvalidTransition,
@@ -49,16 +80,25 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 	case r.Status.Live():
 		spec := humanClose(domain.RunCompleted, actor)
 		spec.reportedOnly = reportedOnly
+		spec.allowed = allowed
+		var closed bool
+		spec.wrote = &closed
 		if err := s.closeRun(ctx, run, spec); err != nil {
-			return nil, err
+			return nil, refusedAs(err, allowed)
 		}
 		if err := s.dismissFinished(ctx, run, actor); err != nil {
 			return nil, err
 		}
+		fresh, err := s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
+		if err != nil && closed && allowed != nil && allowed() != nil {
+			// The close took effect while attached; only the acceptance is refused.
+			return s.cfg.Store.GetRun(ctx, run)
+		}
+		return fresh, err
 	case r.Status != domain.RunCompleted:
 		return nil, fmt.Errorf("%w: a %s session cannot be marked complete", ErrInvalidTransition, r.Status)
 	}
-	return s.setReview(ctx, run, actor, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
+	return s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
 }
 
 // setReview moves the run's review and announces it. s.mu orders the write
@@ -66,9 +106,15 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 // and against a Relaunch that reopens the run between its close and here.
 // Only a completed run is accepted and only a live one is not finished yet:
 // a completed run that dropped its review would read as an ordinary close.
-func (s *Scheduler) setReview(ctx context.Context, run domain.RunID, actor domain.MemberID, review domain.RunReview, from ...domain.RunReview) (*domain.Run, error) {
+// allowed, when set, is asked under s.mu, and its error refuses the move.
+func (s *Scheduler) setReview(ctx context.Context, run domain.RunID, actor domain.MemberID, allowed func() error, review domain.RunReview, from ...domain.RunReview) (*domain.Run, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return nil, err
+		}
+	}
 	if review == domain.ReviewAccepted || review == "" {
 		current, err := s.cfg.Store.GetRun(ctx, run)
 		if err != nil {
@@ -81,9 +127,18 @@ func (s *Scheduler) setReview(ctx context.Context, run domain.RunID, actor domai
 			return nil, fmt.Errorf("%w: session %s is %s; relaunch it to keep working", ErrInvalidTransition, run, current.Status)
 		}
 	}
-	stamp, changed, err := s.cfg.Store.SetRunReview(ctx, run, review, from...)
+	write := s.cfg.Store.SetRunReview
+	if allowed != nil {
+		write = s.cfg.Store.SetAttachedRunReview
+	}
+	stamp, changed, err := write(ctx, run, review, from...)
 	if err != nil {
 		return nil, err
+	}
+	if !changed && allowed != nil {
+		if refusal := allowed(); refusal != nil {
+			return nil, refusal
+		}
 	}
 	fresh, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {

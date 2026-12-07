@@ -21,12 +21,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // githubAgentScript is the run half of the scenario. It reports the origin
@@ -41,7 +41,7 @@ printf 'from the run\n' > pushed.txt
 git add pushed.txt
 git commit -q -m "agent commit"
 git push -q origin HEAD:refs/heads/from-run
-printf '%s %s\n' "$GIT_AUTHOR_EMAIL" "$(cat "$HOME/.ssh/aether_signing.pub")" > /tmp/allowed-signers
+printf '%s %s\n' "$GIT_AUTHOR_EMAIL" "$(cat "$HOME/.ssh/cloudfield_signing.pub")" > /tmp/allowed-signers
 git -c gpg.ssh.allowedSignersFile=/tmp/allowed-signers log -1 --format='%G?' HEAD > sig.txt
 `
 
@@ -293,7 +293,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	}
 	// No gh anywhere means the image is what has to change, and the
 	// member still has to reopen the container it starts.
-	if missing.Remedy != "aether terminal stop" || missing.AdminRemedy == "" {
+	if missing.Remedy != "cloudfield terminal stop" || missing.AdminRemedy == "" {
 		t.Errorf("remedy = (%q, %q), want the reopen and an admin command", missing.Remedy, missing.AdminRemedy)
 	}
 	err = ctrl.Call(protocol.MethodGitHubConnect, struct{}{}, nil)
@@ -374,7 +374,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	if _, err = os.Lstat(filepath.Join(home, ".ssh", "aether_signing")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("private key in the member home: stat = %v, want none", err)
 	}
-	pub := readHomeFile(t, home, ".ssh/aether_signing.pub")
+	pub := readHomeFile(t, home, ".ssh/cloudfield_signing.pub")
 	if pub != conn.SigningKey+"\n" {
 		t.Errorf("signing key file = %q, want the reported key %q", pub, conn.SigningKey)
 	}
@@ -398,7 +398,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	wantCalls := []string{
 		"auth status --hostname github.com --json hosts",
 		"auth setup-git --hostname github.com",
-		"ssh-key add .ssh/aether_signing.pub --type signing --title aether " + string(member.ID),
+		"ssh-key add .ssh/cloudfield_signing.pub --type signing --title cloudfield " + string(member.ID),
 		"ssh-key list",
 	}
 	// Every probe and every connect asks the version first; what this
@@ -439,7 +439,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 		t.Errorf("git's verdict on the run's own commit = %q, want G", got)
 	}
 	runGit(t, seedDir, gitEnv, append(verify, "FETCH_HEAD")...)
-	const wantTip = "Aether <aether@localhost> committed for Octo Cat <octo@example.com>"
+	const wantTip = "Cloudfield <cloudfield@localhost> committed for Octo Cat <octo@example.com>"
 	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce> committed for %an <%ae>", "FETCH_HEAD")); got != wantTip {
 		t.Errorf("run branch tip = %q, want %q", got, wantTip)
 	}

@@ -11,23 +11,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// SudoRunner runs a run's sudo command and reports its exit code. A
-// *protocol.Error is a refusal the shim prints as it is.
+// SudoRunner runs a run's sudo command and reports its exit code. from is
+// when the command's connection was accepted. A *protocol.Error is a
+// refusal the shim prints as it is.
 type SudoRunner interface {
-	Sudo(ctx context.Context, run domain.RunID, p protocol.RunSudoParams, stdin []byte, stdout, stderr io.Writer) (int, error)
+	Sudo(ctx context.Context, run domain.RunID, from time.Time, p protocol.RunSudoParams, stdin []byte, stdout, stderr io.Writer) (int, error)
 }
 
 // serveSudo answers run.sudo, the last request on its connection. The
 // command's input follows the request line; its output goes back as
 // run.sudo.output notifications ahead of the response. The command lives no
 // longer than the connection or the run.
-func (s *Service) serveSudo(ctx context.Context, conn net.Conn, r *bufio.Reader, capped *capReader, run domain.RunID, req protocol.Request, resp protocol.Response) {
+func (s *Service) serveSudo(ctx context.Context, conn net.Conn, r *bufio.Reader, capped *capReader, run domain.RunID, from time.Time, req protocol.Request, resp protocol.Response) {
 	stream := &sudoStream{conn: conn, idle: s.cfg.idle}
-	code, rpcErr := s.runSudo(ctx, run, req, r, capped, stream)
+	code, rpcErr := s.runSudo(ctx, run, from, req, r, capped, stream)
 	if rpcErr == nil {
 		resp.Result, _ = json.Marshal(protocol.RunSudoResult{ExitCode: code})
 	}
@@ -35,7 +36,7 @@ func (s *Service) serveSudo(ctx context.Context, conn net.Conn, r *bufio.Reader,
 	_ = stream.write(resp)
 }
 
-func (s *Service) runSudo(ctx context.Context, run domain.RunID, req protocol.Request, r *bufio.Reader, capped *capReader, stream *sudoStream) (int, *protocol.Error) {
+func (s *Service) runSudo(ctx context.Context, run domain.RunID, from time.Time, req protocol.Request, r *bufio.Reader, capped *capReader, stream *sudoStream) (int, *protocol.Error) {
 	if s.cfg.Sudo == nil {
 		return 0, &protocol.Error{Code: protocol.CodeUnavailable, Message: req.Method + ": sudo is unavailable on this server"}
 	}
@@ -64,7 +65,7 @@ func (s *Service) runSudo(ctx context.Context, run domain.RunID, req protocol.Re
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(closing, cancel)()
-	code, err := s.cfg.Sudo.Sudo(ctx, run, p, stdin, sudoOutput{stream, false}, sudoOutput{stream, true})
+	code, err := s.cfg.Sudo.Sudo(ctx, run, from, p, stdin, sudoOutput{stream, false}, sudoOutput{stream, true})
 	var refusal *protocol.Error
 	switch {
 	case errors.As(err, &refusal):

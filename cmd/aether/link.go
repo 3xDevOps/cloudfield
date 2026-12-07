@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,19 +9,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 func init() {
@@ -71,16 +71,30 @@ type linkOptions struct {
 	direct    string
 }
 
-const linkUsage = "usage: cloudfield link <addr | server id> [--invite] [--key] [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
-	"       aether link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
-	"       aether link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
-	"       aether link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]"
+// verbatimCommand is the command for a hint whose argument can be an
+// aether:// link or text the person typed: on Windows the cfd.cmd and
+// cloudfield.cmd shims pass it through cmd.exe, which splits it at & and
+// expands %, so there only aether.exe takes it whole.
+func verbatimCommand() string {
+	if runtime.GOOS == "windows" {
+		return "aether"
+	}
+	return cli.SelfCommand()
+}
+
+func linkUsage() string {
+	link := verbatimCommand()
+	return named("usage: cloudfield link <addr | server id> [--invite] [--key] [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
+		"       " + link + " link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
+		"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
+		"       " + link + " link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]")
+}
 
 func parseLinkArgs(args []string) (linkOptions, error) {
 	fs := newFlagSet("link")
 	invite := fs.String("invite", "", "one-time invite code")
 	name := fs.String("name", "", "profile label for this link (also the display name when joining via invite)")
-	repo := fs.String("repo", "", "local git repository to add the aether remote to")
+	repo := fs.String("repo", "", "local git repository to add the git remote for this server to")
 	workspace := fs.String("workspace", "", "workspace name or id for the git remote")
 	keyFlag := fs.String("key", "", "SSH private key to authenticate with (default ~/.ssh/id_ed25519); saved in the config for later commands")
 	claim := fs.String("claim", "", "claim code or claim link printed by cloudfield-server setup; claims the server through the edge and links it")
@@ -92,13 +106,13 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	switch {
 	case (*claim != "") != (*fromEdge != "") && addr == "" && fs.NArg() == 0:
 		if *fromEdge != "" && !edgeproto.ValidServerID(*fromEdge) {
-			return linkOptions{}, fmt.Errorf("link --from-edge: %q is not a server id; aether servers lists them", *fromEdge)
+			return linkOptions{}, fmt.Errorf(named("link --from-edge: %q is not a server id; cloudfield servers lists them"), *fromEdge)
 		}
 		addr = *fromEdge
 	case err != nil:
-		return linkOptions{}, fmt.Errorf("%w\n%s", err, linkUsage)
+		return linkOptions{}, fmt.Errorf("%w\n%s", err, linkUsage())
 	case addr == "" || *claim != "" || *fromEdge != "":
-		return linkOptions{}, errors.New(linkUsage)
+		return linkOptions{}, errors.New(linkUsage())
 	}
 	var join string
 	_, _, _, _, joinErr := edgeproto.ParseJoinLink(addr)
@@ -106,13 +120,13 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	switch {
 	case joinErr == nil:
 		if *invite != "" || *keyFlag != "" || *edge != "" {
-			return linkOptions{}, errors.New("link: --invite, --key and --edge do not apply to a join link, which names its edge and authenticates with the device key from aether login")
+			return linkOptions{}, errors.New(named("link: --invite, --key and --edge do not apply to a join link, which names its edge and authenticates with the device key from cloudfield login"))
 		}
 		join, addr = addr, ""
-	case strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
-		return linkOptions{}, errors.New("link: a claim link goes after --claim: aether link --claim '<claim link>'")
+	case strings.HasPrefix(strings.ToLower(addr), "cloudfield://claim"), strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
+		return linkOptions{}, errors.New("link: a claim link goes after --claim: " + verbatimCommand() + " link --claim '<claim link>'")
 	case codeErr == nil:
-		return linkOptions{}, errors.New("link: that is a claim code, which goes after --claim: aether link --claim <code>")
+		return linkOptions{}, errors.New(named("link: that is a claim code, which goes after --claim: cloudfield link --claim <code>"))
 	case strings.Contains(addr, "://"):
 		return linkOptions{}, fmt.Errorf("link: %w; an address looks like host[:port], and a claim link goes after --claim", joinErr)
 	}
@@ -132,7 +146,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 		*claim, *edge = code, linkEdge
 	}
 	if (*claim != "" || *fromEdge != "") && (*invite != "" || *keyFlag != "") {
-		return linkOptions{}, fmt.Errorf("link: --invite and --key do not apply to an edge link, which authenticates with the device key from aether login")
+		return linkOptions{}, errors.New(named("link: --invite and --key do not apply to an edge link, which authenticates with the device key from cloudfield login"))
 	}
 	repoPath, err := absolutePath(*repo)
 	if err != nil {
@@ -180,7 +194,7 @@ func runLink(args []string) error {
 	}
 	if linkOpts.ServerID == "" && linkOpts.Claim == "" && linkOpts.Join == "" {
 		if opts.direct != "" || opts.edge != "" {
-			return fmt.Errorf("link: --edge and --addr apply to edge links, and %s is not a server id; aether servers lists them", opts.addr)
+			return fmt.Errorf(named("link: --edge and --addr apply to edge links, and %s is not a server id; cloudfield servers lists them"), opts.addr)
 		}
 		linkOpts = cli.LinkOptions{Addr: opts.addr, Key: opts.key, Invite: opts.invite, Name: opts.name}
 	}
@@ -193,7 +207,7 @@ func runLink(args []string) error {
 		claimed := errors.As(err, &edgeRefused) && edgeproto.Refusal(edgeRefused.Message) == edgeproto.RefusalClaimed ||
 			errors.As(err, &refused) && refused.Kind == edgeproto.RefusedClaimed
 		if _, serverID, parseErr := edgeproto.ParseClaimCode(opts.claim); claimed && parseErr == nil {
-			return fmt.Errorf("%w; link it with: aether link %s", err, serverID)
+			return fmt.Errorf(named("%w; link it with: cloudfield link %s"), err, serverID)
 		}
 		return err
 	}
@@ -227,13 +241,13 @@ func runLink(args []string) error {
 		fmt.Printf("joined server %s as %s (%s)\n", cfg.ServerID, who, member.Role)
 	}
 	if member.Pending {
-		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: aether member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
+		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: cloudfield member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
 	} else {
 		fmt.Printf("linked to %s as %s (%s)\n", linkTarget(cfg), who, member.Role)
 	}
 	if perr := cli.UpgradeRequired(result.Info); perr != nil {
 		if opts.repo != "" {
-			fmt.Println("git remote not set; re-run aether link --repo after aether update")
+			fmt.Println(named("git remote not set; re-run cloudfield link --repo after cloudfield update"))
 		}
 		return perr
 	}
@@ -274,19 +288,18 @@ func runLink(args []string) error {
 	return recordWorkspaceOrigin(c, wl.Workspaces, wsID, opts.repo)
 }
 
-func linkClone(cfg cli.Config, workspaceID, repo string) (string, error) {
-	_, url, out, err := localops.LinkRepo(cfg, repo, workspaceID)
+func linkClone(cfg cli.Config, workspaceID, repo string) (localops.Remote, error) {
+	_, remote, out, err := localops.LinkRepo(cfg, repo, workspaceID)
 	if err != nil {
-		return "", err
+		return localops.Remote{}, err
 	}
 	_, _ = fmt.Fprint(os.Stderr, out)
-	fmt.Printf("git remote aether -> %s\n", url)
-	return url, nil
+	fmt.Printf("git remote %s -> %s\n", remote.Name, remote.URL)
+	return remote, nil
 }
 
-func linkRepoCommand(cfg cli.Config, workspaceID, repo string) string {
-	return fmt.Sprintf("aether link %s --repo %s --workspace %s",
-		shellquote.Quote(cmp.Or(cfg.ServerID, cfg.Addr)), shellquote.Quote(repo), workspaceID)
+func linkRepoCommand(name string, cfg cli.Config, workspaceID, repo string) string {
+	return cli.LinkCommand(name, cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
 }
 
 // joinRetry is how often aether link tries a join again while the server
@@ -377,7 +390,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	}
 	i := slices.IndexFunc(servers, func(s edgeproto.ServerInfo) bool { return s.ID == serverID })
 	if i < 0 {
-		return fmt.Errorf("link --from-edge: %s lists no server %s for your account; aether servers lists them", client.Host(), serverID)
+		return fmt.Errorf(named("link --from-edge: %s lists no server %s for your account; cloudfield servers lists them"), client.Host(), serverID)
 	}
 	fingerprint, err := cli.HostKeyFingerprint(ctx, client.URL(), serverID)
 	if err != nil {
@@ -385,14 +398,14 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	}
 	s := servers[i]
 	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s: %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy, policyMeaning(s.AccessPolicy))
-	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on aether accepts only this host key for the link, directly\n"+
+	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on cloudfield accepts only this host key for the link, directly\n"+
 		"and through the edge. An edge that lists a false id can send a first link to another server: compare the\n"+
 		"id with the one the server's admin gives you, or that aether-server edge status prints on the server.\n", client.Host())
 	if yes {
 		return nil
 	}
 	if !interactive {
-		return fmt.Errorf("link --from-edge: no terminal to confirm on; pass --yes once you compared the id, or link by the id the server's admin gave you: aether link %s", serverID)
+		return fmt.Errorf(named("link --from-edge: no terminal to confirm on; pass --yes once you compared the id, or link by the id the server's admin gave you: cloudfield link %s"), serverID)
 	}
 	_, _ = fmt.Fprint(out, "link and pin this server? [y/N]: ")
 	line, err := bufio.NewReader(in).ReadString('\n')

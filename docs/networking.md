@@ -48,7 +48,8 @@ or invite code.
 
    Give your team the name it prints, such as `my-server.tailnet-name.ts.net`.
 
-2. Run `sudo cloudfield-server setup` ([install.md](install.md#first-boot)). It
+2. Run `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
+   `sudo cloudfield-server setup` where `cfd-server` is not found. It
    finds tailscaled, names its tailnet and asks `Use Tailscale to reach this
    server`. Enter answers yes; no turns tailnet sign-in off. Setup ends by
    printing the host name to link to.
@@ -58,7 +59,7 @@ or invite code.
 
    ```sh
    sudo tailscale up
-   cloudfield link my-server
+   cfd link my-server
    ```
 
    A bare host name uses port `:2222`. The first link saves the host key in
@@ -66,7 +67,7 @@ or invite code.
 
 > [!WARNING]
 > The server looks for the tailscaled socket once, at startup. Start
-> Tailscale before the server, and run `sudo systemctl restart aether-server`
+> Tailscale before the server, and run `sudo systemctl restart cloudfield-server`
 > if you add it later. Without it the server accepts SSH keys only.
 
 ### Who is let in
@@ -79,17 +80,17 @@ part before the `@` becomes the display name.
   then, a first super admin SSH key is taken only over the tailnet or from the
   server itself, so a port 2222 open beyond the tailnet cannot be used to take
   super admin first.
-- Everyone after that joins as a pending collaborator. `cloudfield link` prints
-  `linked to <server> as <name> (collaborator, pending); an admin runs: aether
+- Everyone after that joins as a pending collaborator. `cfd link` prints
+  `linked to <server> as <name> (collaborator, pending); an admin runs: cloudfield
   member approve <member-id>`, and every other command fails with `membership
-  pending admin approval; ask an admin to run: aether member approve
-  <member-id>` until one does. Roles change with `cloudfield member role`
+  pending admin approval; ask an admin to run: cloudfield member approve
+  <member-id>` until one does. Roles change with `cfd member role`
   ([teams.md](teams.md)).
 - `--tailnet-auto-join` skips approval, for teams whose tailnet already is the
   team boundary.
 - Removing someone from the tailnet, or denying them the server in your
   Tailscale ACLs, locks them out of this path. Their other sign-ins stay until
-  `cloudfield member remove <member-id>`. [Single sign-on](teams.md#single-sign-on)
+  `cfd member remove <member-id>`. [Single sign-on](teams.md#single-sign-on)
   covers signing the tailnet in through your identity provider.
 
 ### What an attacker can and cannot do
@@ -111,26 +112,40 @@ while tailscaled is down.
 | Message on the client | What happened |
 | --- | --- |
 | `tailnet identity unavailable; key authentication required` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections |
-| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cloudfield-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cloudfield-server config set tailnet-require-key false`, then `sudo systemctl restart aether-server` |
+| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cfd-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cfd-server config set tailnet-require-key false`, then `sudo systemctl restart cloudfield-server` |
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
 --operator=<user>`.
+
+### Hosts on a tailnet
+
+A [host](machines.md), a machine that runs session VMs for this server,
+signs in with its own SSH key, never by its tailnet identity. When the server
+can ask tailscaled about a host's connection, the host's node must be
+tagged, at the join and at every connection; an untagged one is refused with
+`a host on a tailnet must be a tagged node`, so a host cannot be a person's
+device. Tag it in your Tailscale ACLs, for example `tag:cloudfield-host`.
+
+The server also gives no tailnet identity to the address a host last
+connected from: a person on that machine gets `tagged tailnet node; key
+authentication required` and must use a key. A server that started without
+tailscaled checks none of this, as for members.
 
 ## Through an edge
 
 An edge is a relay on the public internet. The server and the client both dial
 out to it, so neither needs an open port, a tailnet or a copied SSH key, and
 people sign in with GitHub. The project runs one at
-`https://edge.cloudfield.ai`. `cloudfield-server setup` turns it on when the host has
+`https://edge.cloudfield.ai`. `cfd-server setup` turns it on when the host has
 no tailscaled or you answer no to its tailnet question. You can also
 [run your own](edge.md#running-your-own-edge).
 
 ```sh
-cloudfield login                        # sign in with GitHub; --json prints the address and code as JSON
-cloudfield link --claim '<claim link>'  # the owner, with the claim link or code cloudfield-server setup printed
-cloudfield link '<invite link>'         # anyone an admin invited, with the link the admin sent
-cloudfield status                       # what this computer is linked to, and the next step
+cfd login                        # sign in with GitHub; --json prints the address and code as JSON
+cfd link --claim '<claim link>'  # the owner, with the claim link or code cfd-server setup printed
+cfd link '<invite link>'         # anyone an admin invited, with the link the admin sent
+cfd status                       # what this computer is linked to, and the next step
 ```
 
 On Windows, run the two `link` lines with `aether`: `cloudfield.cmd` splits a
@@ -148,6 +163,19 @@ sees who connects to which server and when. The [edge guide](edge.md) covers
 the policies, what an attacker needs under each, and claiming. Invitations and
 device approval are in [teams.md](teams.md#through-an-edge).
 
+An edge can also list [regional relays](edge.md#regional-relays), hosts
+that carry connections on a shorter path. The server then sends HTTPS
+requests to each relay's host to time it
+([How a server chooses](edge.md#how-a-server-chooses)), and attaches its
+side of a connection at the relay it chose, so it needs outbound TCP 443 to
+each relay's host, through `HTTPS_PROXY` when that is set. A relay it cannot
+reach is never chosen, and one it cannot attach at is left until its next
+measurement.
+
+When an edge names a regional relay for a connection, the client also needs
+outbound TCP 443 to that relay's host. If it cannot use the relay, the
+connection goes through the edge and the client says why on stderr.
+
 ## Plain LAN, VPN, or a cloud box
 
 With no tailnet and no edge, SSH keys and invite codes identify people.
@@ -155,7 +183,7 @@ With no tailnet and no edge, SSH keys and invite codes identify people.
 ### The first admin
 
 ```sh
-cloudfield link 192.168.1.50:2222
+cfd link 192.168.1.50:2222
 ```
 
 The first key to link a fresh server becomes the super admin. Without an edge or
@@ -168,7 +196,7 @@ The CLI offers `~/.ssh/id_ed25519` and any key in your ssh-agent, and creates
 `~/.ssh/id_ed25519` if it finds none. For another key:
 
 ```sh
-cloudfield link 192.168.1.50:2222 --key ~/.ssh/aether_ed25519
+cfd link 192.168.1.50:2222 --key ~/.ssh/aether_ed25519
 ```
 
 When the server has an edge, the first super admin's key must come from a loopback
@@ -177,14 +205,14 @@ port could otherwise take super admin before the owner claims the server.
 
 ```sh
 ssh -L 2222:127.0.0.1:2222 <user>@<server-host>   # keep it open
-cloudfield link 127.0.0.1:2222                        # in another terminal
+cfd link 127.0.0.1:2222                        # in another terminal
 ```
 
 From any other address the handshake fails and the server's message names the
 claim instead: `sudo cloudfield-server edge claim-code` on the server, then
-`cloudfield login` and `cloudfield link --claim <code>` on your machine
+`cfd login` and `cfd link --claim <code>` on your machine
 ([edge.md](edge.md#server-id-and-claiming)). Once you are admin, your key works
-from any address: `cloudfield link <server-host>:2222`.
+from any address: `cfd link <server-host>:2222`.
 
 `link` saves the path in the client's `config.json` (`~/.config/aether/` on
 Linux, `~/Library/Application Support/aether/` on macOS). `git push aether`
@@ -199,7 +227,7 @@ An unknown key is refused with `no Cloudfield member for this key`. An admin
 creates a one-time code (`--ttl` is in seconds, default 24 hours):
 
 ```sh
-cloudfield invite --ttl 3600
+cfd invite --ttl 3600
 ```
 
 ```
@@ -211,7 +239,7 @@ The teammate redeems it once, which registers their key as a collaborator and
 burns the code:
 
 ```sh
-cloudfield link <server-host> --invite <invite-code> --name "Example"
+cfd link <server-host> --invite <invite-code> --name "Example"
 ```
 
 ```
@@ -229,14 +257,14 @@ keys as secrets.
 
 There are two dashboards, and they are independent.
 
-| | `cloudfield gui` | Server-hosted |
+| | `cfd gui` | Server-hosted |
 | --- | --- | --- |
-| Sessions on | Your own machine, on `127.0.0.1` | The server |
+| Runs on | Your own machine, on `127.0.0.1` | The server |
 | Reaches the server | Over the same SSH link as the CLI | Directly, over HTTPS |
 | Works with | Every path above | Tailscale only |
 | Good for | Computers: has the directory picker and other local actions ([local-gateway.md](local-gateway.md)) | Phones and borrowed laptops: open a URL, already signed in |
 
-`cloudfield gui` changes nothing about the server's network shape. The
+`cfd gui` changes nothing about the server's network shape. The
 server-hosted dashboard is the server's only HTTP port, and it listens on the
 host's tailnet addresses only. It needs tailscaled running before the server,
 MagicDNS and HTTPS certificates enabled for the tailnet (Tailscale admin
@@ -244,15 +272,15 @@ console, DNS page), and root or the tailscaled operator to fetch the
 certificate. Plain HTTP is never offered. Turn it on:
 
 ```sh
-sudo cloudfield-server config set web-port 443
-sudo systemctl restart aether-server
+sudo cfd-server config set web-port 443
+sudo systemctl restart cloudfield-server
 ```
 
 Any device on the tailnet then opens the server's MagicDNS name, already signed
 in, with no token or install: `https://my-server.tailnet-name.ts.net/` (other
 ports append `:<port>`). `web-port` defaults to `0`, SSH only.
-`cloudfield-server setup` offers `443` after you answer yes to its tailnet
-question, and `cloudfield-server install --web-port 443` sets it without questions.
+`cfd-server setup` offers `443` after you answer yes to its tailnet
+question, and `cfd-server install --web-port 443` sets it without questions.
 
 Requests are identified by the same tailnet lookup as SSH, on every request
 with no session or token. The joining, approval and role rules above apply, and
@@ -285,7 +313,7 @@ On iOS, Web Push works only for the installed app, and has these limits:
   is on, and clears at 0. The push carries no count, so a closed app keeps
   the badge it last had until you open it.
 
-Install the server URL, not a `cloudfield gui` one. A `cloudfield gui` URL carries a
+Install the server URL, not a `cfd gui` one. A `cfd gui` URL carries a
 per-process token that the home-screen icon drops, so the app opens
 unauthenticated. There is no offline mode: away from the tailnet the app shows
 the same connection error as the browser.
@@ -331,16 +359,18 @@ in **Settings → Notifications**: by default what needs you is pushed at once
 and a finished or failed session waits for a digest every 30 minutes. Pushes
 within 2 minutes of another join it as one quiet summary, and
 [quiet hours](watches.md#notification-preferences) hold every push for a digest
-sent when they end. An [assistant card](watches.md#assistant-cards) is pushed with
+sent when they end. A session's [question to its owner](coordination.md#where-a-person-sees-a-question)
+is pushed, to whoever may answer it, as a need unless it is `fyi` or the session's questions keep
+taking their default, which go to the digest. An [assistant card](watches.md#assistant-cards) is pushed with
 **Review…**, which opens the card where you approve it, and **Decline**,
-where the device shows them. Runs the
+where the device shows them. Sessions the
 [assistant](assistant.md#notifications) launched for you also notify you when
 they finish, through the [watch](watches.md#assistant-watches) it keeps on
 them.
 
 It needs:
 
-- The server-hosted dashboard. `cloudfield gui` does not offer the switch. The
+- The server-hosted dashboard. `cfd gui` does not offer the switch. The
   [desktop app](install.md#desktop-app) shows its own notification while open.
 - A browser with Web Push: Chrome, Edge and Firefox on a computer or Android,
   Safari on a Mac. On an iPhone or iPad it works only in the dashboard added to
@@ -366,7 +396,7 @@ The app's WebView has no Web Push, so the app subscribes itself through
 as [ntfy](https://ntfy.sh) from Google Play or F-Droid, holds one connection
 to its push server for every app that uses it. The switch is the same
 **Settings → Notify this device when a session needs me**, in either
-connection mode, `cloudfield gui`'s Edge gateway included.
+connection mode, `cfd gui`'s Edge gateway included.
 
 Turning it on asks Android for permission to notify, then asks the
 distributor for an address and Web Push keys, picking the default
@@ -464,7 +494,7 @@ login and a tagged node has none` (tagged nodes use a key over SSH), or `503`
 not on the tailnet).
 
 `web-port` is off by default because it needs tailscaled, MagicDNS and HTTPS
-certificates that an existing install may lack. On a fresh config `cloudfield-server
+certificates that an existing install may lack. On a fresh config `cfd-server
 setup` checks that tailscaled answers, that HTTPS certificates are on, that the
 host holds its tailnet addresses (tailscaled with `--tun=userspace-networking`
 does not) and that nothing listens on port 443. If a check fails it offers `0`

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestTerminalUsageRejectsMalformedSubcommands(t *testing.T) {
@@ -19,7 +19,7 @@ func TestTerminalUsageRejectsMalformedSubcommands(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			err := runTerminal(args)
-			if err == nil || !strings.Contains(err.Error(), "usage: cloudfield terminal") {
+			if err == nil || !strings.Contains(err.Error(), named("usage: cloudfield terminal")) {
 				t.Fatalf("runTerminal(%v) = %v, want usage error", args, err)
 			}
 		})

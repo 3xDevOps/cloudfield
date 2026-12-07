@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -13,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func transportSocket(t *testing.T, serve func(net.Conn)) string {
@@ -136,14 +137,14 @@ func TestCallCancellationClosesInFlightDevelopmentRequest(t *testing.T) {
 	for _, method := range []string{protocol.MethodDevBrowserOpen, protocol.MethodDevTerminalWait} {
 		t.Run(method, func(t *testing.T) {
 			accepted := make(chan struct{})
-			disconnected := make(chan struct{})
+			disconnected := make(chan error, 1)
 			path := transportSocket(t, func(conn net.Conn) {
 				if _, err := protocol.ReadLine(bufio.NewReader(conn)); err != nil {
 					return
 				}
 				close(accepted)
-				_, _ = conn.Read(make([]byte, 1))
-				close(disconnected)
+				_, err := conn.Read(make([]byte, 1))
+				disconnected <- err
 			})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -163,10 +164,8 @@ func TestCallCancellationClosesInFlightDevelopmentRequest(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("cancel did not interrupt blocked response")
 			}
-			select {
-			case <-disconnected:
-			case <-time.After(2 * time.Second):
-				t.Fatal("cancel retained socket")
+			if err := <-disconnected; errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("cancel retained socket: the server's read ran out its own deadline: %v", err)
 			}
 		})
 	}

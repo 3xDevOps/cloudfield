@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type failingRunStatusStore struct {
@@ -85,6 +85,63 @@ func TestKill(t *testing.T) {
 		t.Fatal("kill must preserve the worktree")
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
+}
+
+// A parent's stop that had to wait for the child's other operation stops
+// nothing when its caller gave up meanwhile, or when the child is no longer
+// the parent's once the wait is over.
+func TestStopForParentAfterWaitingForTheChild(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "busy child")
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	untouched := func(after string) {
+		t.Helper()
+		e.sched.mu.Lock()
+		killed := entry.killRequested
+		e.sched.mu.Unlock()
+		if c := e.rt.byName(string(run.ID)); killed || c == nil || c.currentState() != "running" {
+			t.Fatalf("%s stopped the session", after)
+		}
+	}
+
+	entry.lifecycleMu.Lock()
+	gone, leave := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer leave()
+	err := e.sched.StopForParent(gone, run.ID, "run-parent", func() error { return nil })
+	entry.lifecycleMu.Unlock()
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), string(run.ID)) {
+		t.Fatalf("stop whose caller gave up = %v, want the caller's error naming session %s", err, run.ID)
+	}
+	untouched("a stop whose caller gave up")
+
+	detached := errors.New("handed off meanwhile")
+	if err = e.sched.StopForParent(t.Context(), run.ID, "run-parent", func() error { return detached }); !errors.Is(err, detached) {
+		t.Fatalf("stop of a child handed off meanwhile = %v, want %v", err, detached)
+	}
+	untouched("a stop of a child handed off meanwhile")
+}
+
+// A session recovery has not adopted has no lifecycle lock to wait for, but
+// its stop still commits and publishes first, so a handoff can land then.
+func TestStopForParentOfAnUnsupervisedChildHandedOffMeanwhile(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, container := e.launchFake(t, "child before recovery")
+	if err := e.sched.Close(); err != nil {
+		t.Fatalf("Close scheduler: %v", err)
+	}
+	recovered := e.newScheduler(t, e.rt, newFakePTY())
+	detached := errors.New("handed off meanwhile")
+	if err := recovered.StopForParent(t.Context(), run.ID, "run-parent", func() error { return detached }); !errors.Is(err, detached) {
+		t.Fatalf("stop of a child handed off meanwhile = %v, want %v", err, detached)
+	}
+	if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
+		t.Fatal("a stop of a child handed off meanwhile stopped its container")
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 }
 
 func TestPauseResumeAndStallExemption(t *testing.T) {
@@ -246,7 +303,7 @@ func TestInject(t *testing.T) {
 	ctx := t.Context()
 
 	run, c := e.launchFake(t, "task")
-	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "focus on the tests"}, false, nil); err != nil {
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "focus on the tests", Via: domain.ViaAssistant}, false, nil); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}
 	inj := e.pty.injected()
@@ -258,8 +315,8 @@ func TestInject(t *testing.T) {
 	})
 	ev := waitTimelineEvent(t, sub, run.ID, events.TimelineSteer)
 	p := ev.Payload.(events.TimelinePayload)
-	if p.Message != "focus on the tests" {
-		t.Fatalf("steer message = %q", p.Message)
+	if p.Message != "focus on the tests" || p.Via != domain.ViaAssistant {
+		t.Fatalf("steer message = %q via %q", p.Message, p.Via)
 	}
 	if ev.ActorID != e.member.ID {
 		t.Fatalf("steer actor = %s", ev.ActorID)
@@ -789,7 +846,7 @@ func TestCloseRunWithoutRetentionCommitsAndPublishes(t *testing.T) {
 		defer e.sched.mu.Unlock()
 		return e.sched.runs[run.ID] == nil
 	})
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: no-retention close" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: no-retention close" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {
@@ -994,21 +1051,22 @@ func TestMemberDismissalOpensAnAlreadyFinishedRun(t *testing.T) {
 
 func TestCloseRunRelabelsWhileExitCleanupFinalizes(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
 	barrier := &destroyBarrierRuntime{
-		Runtime: e.rt,
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+	e := newTestEnv(t, func(cfg *Config) {
+		barrier.Runtime = cfg.Runtime
+		cfg.Runtime = barrier
+	})
 	t.Cleanup(barrier.releaseNow)
-	e.sched.cfg.Runtime = barrier
 
 	run, c := e.launchFake(t, "close during exit cleanup")
 	c.exitNow(0)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 	select {
 	case <-barrier.started:
-	case <-time.After(time.Second):
+	case <-time.After(waitTimeout):
 		t.Fatal("container destroy did not start")
 	}
 

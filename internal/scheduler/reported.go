@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // reportFinishDeadline is the existing fallback for outcome settlement when a
@@ -25,19 +25,21 @@ const reportFinishDeadline = 2 * time.Minute
 const (
 	reportedSuccessReason         = domain.ReportedSuccessReason
 	reportedFailureReason         = domain.ReportedFailureReason
-	reportedSuccessRetainedReason = reportedSuccessReason + "; retained container"
-	reportedFailureRetainedReason = reportedFailureReason + "; retained container"
+	reportedSuccessRetainedReason = reportedSuccessReason + domain.RetainedReasonSuffix
+	reportedFailureRetainedReason = reportedFailureReason + domain.RetainedReasonSuffix
 	blockedReasonPrefix           = domain.BlockedReasonPrefix
 	needsInputReasonPrefix        = domain.NeedsInputReasonPrefix
 	exitedCompletedReason         = "agent exited; results committed"
 	exitedFailedReasonPrefix      = "agent exited "
 	evidenceUnavailableReason     = "evidence unavailable: session checkout missing"
 	evidenceOverLimitReason       = "evidence unavailable: evidence storage limit exceeded"
-	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"
+	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone"
+	// workLostReason is workUncapturedReason as older servers stored it.
+	workLostReason = "work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"
 )
 
 // cleanupNotes are the notes checkout cleanup appends to a terminal reason.
-var cleanupNotes = []string{evidenceUnavailableReason, evidenceOverLimitReason, workUncapturedReason}
+var cleanupNotes = []string{evidenceUnavailableReason, evidenceOverLimitReason, workUncapturedReason, workLostReason}
 
 // withoutCleanupNote strips the note checkout cleanup appended, returning it,
 // so the retention reasons below still match exactly.
@@ -76,11 +78,31 @@ type closeSpec struct {
 	// reportedOnly closes only a live run whose reported success awaits
 	// review, checked under the locks Relaunch and setReview take.
 	reportedOnly bool
+	// allowed, when set, is asked under the same locks, and its error
+	// refuses the close.
+	allowed func() error
+	// note is written on the timeline of a live session this close ends
+	// with its work committed and its sandbox kept, and of no other.
+	note string
+	// acknowledged is the boot error a person was shown before closing
+	// (CloseRunAnyway).
+	acknowledged string
+	// wrote, when set, is set once this close writes its outcome.
+	wrote *bool
+}
+
+func (c closeSpec) written() {
+	if c.wrote != nil {
+		*c.wrote = true
+	}
 }
 
 func (c closeSpec) cause() finishCause {
 	if c.reported {
 		return causeReported
+	}
+	if c.allowed != nil {
+		return causeParent
 	}
 	return memberCause(c.actor)
 }
@@ -115,6 +137,12 @@ func retainedReason(status domain.RunStatus, reason string) bool {
 // retained container its sidecar records.
 func retentionValid(mode domain.LaunchMode, status domain.RunStatus, reason string) bool {
 	return mode.Interactive() && retainedReason(status, reason)
+}
+
+// Relaunchable reports whether Relaunch takes run: a closed interactive
+// session whose row still promises its sandbox.
+func Relaunchable(run *domain.Run) bool {
+	return retentionValid(run.Mode, run.Status, run.Reason)
 }
 
 // releasedReason is the reason a retained run keeps once its container is
@@ -154,6 +182,7 @@ func (s *Scheduler) relabelLocked(ctx context.Context, run domain.RunID, workspa
 	if err != nil {
 		return err
 	}
+	s.judgeExposed(ctx, run, status)
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
 		RunID:       run,
@@ -326,6 +355,11 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		// Only after the fences: a refusal releases the report's key, which
 		// an older report must keep.
 		return coord.ErrHumanOpen
+	case strings.HasPrefix(reason, answeredReasonPrefix) && reportedIdleReason(entry.idleReason) &&
+		!entry.turnStartedAt.IsZero() && !entry.idleReportAt.Before(entry.turnStartedAt):
+		// The turn already reported success or failure, which saying it
+		// replied does not take back.
+		return nil
 	}
 	old := entry.sidecar()
 	entry.idleReason, entry.idleShown = reason, false
@@ -409,8 +443,9 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	if writeErr != nil {
 		return fmt.Errorf("scheduler: finish reported session %s over its exit: %w", run, writeErr)
 	}
+	s.judgeExposed(ctx, run, outcome)
 	if e := s.runs[run]; e != nil {
-		e.status, e.reason, e.activity, e.cause = outcome, reason, "", ""
+		e.status, e.reason, e.warned, e.activity, e.cause = outcome, reason, "", "", ""
 	}
 	s.publish(ctx, events.Event{
 		WorkspaceID: r.WorkspaceID,
@@ -589,6 +624,35 @@ func (s *Scheduler) answerReached(run domain.RunID, sent time.Time) error {
 		return fmt.Errorf("scheduler: resume the answered session %s: %w", run, err)
 	}
 	entry.parkedAt, entry.postParkActivity = time.Time{}, time.Time{}
+	return nil
+}
+
+// inputAnswered marks run's open needs-input question superseded, with the
+// questions setting on, once a working report cleared the question it
+// showed: an answer typed into a Standard run's terminal reaches no server
+// method, and a session that then ends must not list it as unanswered.
+func (s *Scheduler) inputAnswered(ctx context.Context, run domain.RunID, ws domain.WorkspaceID) error {
+	questions, ok := s.cfg.Store.(store.QuestionStore)
+	if !ok {
+		return nil
+	}
+	w, err := s.cfg.Store.GetWorkspace(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("scheduler: read the workspace of answered session %s: %w", run, err)
+	}
+	if !w.Questions {
+		return nil
+	}
+	closed, err := questions.SupersedeNeedsInputQuestions(ctx, run, "")
+	if err != nil {
+		return fmt.Errorf("scheduler: settle the answered question of %s: %w", run, err)
+	}
+	for _, q := range closed {
+		if _, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+			Payload: events.RunQuestionPayload{QuestionID: q.ID, State: q.State}}); err != nil {
+			return fmt.Errorf("scheduler: announce the answered question %s: %w", q.ID, err)
+		}
+	}
 	return nil
 }
 

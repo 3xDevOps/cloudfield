@@ -12,7 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
 )
 
 // ExitRelaunch is the exit status a supervised gateway uses to tell the
@@ -187,7 +188,7 @@ func (g *Gateway) startAppRebuild(bin, tag string) rebuildOutcome {
 	}
 	if g.cfg.Supervised && handoffOS == "windows" && !g.cfg.ShellQuitsOnHandoff {
 		g.recordRebuildFailure("this desktop app is too old to update itself on Windows: " +
-			"quit it and run `aether gui build`, or reinstall the desktop app")
+			"quit it and run `" + cli.SelfCommand() + " gui build`, or reinstall the desktop app")
 		return rebuildNone
 	}
 	if running, ok := g.rebuild.claim(tag); !ok {

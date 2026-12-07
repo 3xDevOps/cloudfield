@@ -12,13 +12,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 func publishChannel(t *testing.T, rel *releasetest.Release, channel, tag string, build int) {
@@ -146,8 +146,12 @@ func TestIntegrationReleaseChannelWaitsForTheLowerChannel(t *testing.T) {
 	}
 	wantCode(t, srv.update(protocol.ServerUpdateParams{}), protocol.CodeInternal, replayed)
 
-	// Once beta reaches build 412 the server takes beta.2, the same code
-	// under the beta label, by itself at the first idle moment.
+	// Once beta reaches build 412 a server that updates itself when idle
+	// takes beta.2, the same code under the beta label, at the first idle
+	// moment.
+	if err := srv.srv.Store().SetAutoUpdate(ctx, store.AutoUpdateIdle); err != nil {
+		t.Fatal(err)
+	}
 	srv.setChannel(t, protocol.ServerReleaseChannelSetParams{Channel: selfupdate.ChannelBeta})
 	publishChannel(t, release, selfupdate.ChannelBeta, "v0.9.0-beta.2", 412)
 	h.skew.Store(int64(2 * time.Minute))
@@ -179,6 +183,9 @@ func TestIntegrationServerAppliesANewerBuildByItself(t *testing.T) {
 	h := newUpdateHarness(t, release)
 	srv := h.start(t, ctx, "v0.9.0-nightly.12")
 
+	if err := srv.srv.Store().SetAutoUpdate(ctx, store.AutoUpdateIdle); err != nil {
+		t.Fatal(err)
+	}
 	srv.setChannel(t, protocol.ServerReleaseChannelSetParams{Channel: selfupdate.ChannelNightly})
 	select {
 	case <-h.drained:

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
@@ -184,6 +184,7 @@ func diskBySerial(serial string) (string, uint64, error) {
 func mountVolumes(mounts []guest.Mount) error {
 	roots := map[guest.Volume]string{guest.VolumeHelper: selfExe}
 	var errs []error
+	pinned := pinnedShares(mounts)
 	for v, root := range map[guest.Volume]string{
 		guest.VolumeShare: shareRoot, guest.VolumeData: dataRoot, guest.VolumeHome: homeRoot, guest.VolumeCache: cacheRoot,
 		guest.VolumeState: stateRoot,
@@ -191,7 +192,7 @@ func mountVolumes(mounts []guest.Mount) error {
 		if !slices.ContainsFunc(mounts, func(m guest.Mount) bool { return m.Volume == v || (v == guest.VolumeData && m.Overlay) }) {
 			continue
 		}
-		if err := mountVolume(v, root); err != nil {
+		if err := mountVolume(v, root, pinned); err != nil {
 			errs = append(errs, fmt.Errorf("mount the %s volume: %w", v, err))
 			continue
 		}
@@ -209,7 +210,18 @@ func mountVolumes(mounts []guest.Mount) error {
 	return errors.Join(errs...)
 }
 
-func mountVolume(v guest.Volume, root string) error {
+// pinnedShares are the indexes of the home's shares marked pinned.
+func pinnedShares(mounts []guest.Mount) []int {
+	var pinned []int
+	for _, m := range mounts {
+		if i, err := strconv.Atoi(m.Source); err == nil && m.Volume == guest.VolumeHome && m.Pinned {
+			pinned = append(pinned, i)
+		}
+	}
+	return pinned
+}
+
+func mountVolume(v guest.Volume, root string, pinned []int) error {
 	switch v {
 	case guest.VolumeShare:
 		return mountOnce(mountSpec{guest.ShareTag, root, "virtiofs", unix.MS_NOSUID | unix.MS_NODEV, ""})
@@ -217,7 +229,7 @@ func mountVolume(v guest.Volume, root string) error {
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return err
 		}
-		return home.Mount(root, func(context.Context) (net.Conn, error) { return vsock.Dial(vsock.Host, home.Port, nil) })
+		return home.Mount(root, func(context.Context) (net.Conn, error) { return vsock.Dial(vsock.Host, home.Port, nil) }, pinned)
 	}
 	device, _, err := diskBySerial(string(v))
 	if err != nil {

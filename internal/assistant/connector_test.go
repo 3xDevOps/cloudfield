@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/preference"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
@@ -29,7 +29,7 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 	}
 	prefs := preference.New(liveStore{db}, filepath.Join(dir, "tombstones"))
 	for _, text := range []string{"I live at 4 Elm Street", "Elm Street apartment nine", "my door code is 1234", "my door code is 1234 5678", "I prefer table output", "I bank with AT&T Credit", "zip codes 90210 10001 60601"} {
-		if _, err = prefs.Add(t.Context(), ada.ID, text, "", protocol.PreferenceSourceSettings, ""); err != nil {
+		if _, err = prefs.Add(t.Context(), ada.ID, text, "", protocol.PreferenceSourceSettings, "", true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,7 +127,7 @@ func TestGrantGateRefusesARevokedConnectorsTurn(t *testing.T) {
 			return nil, errors.New("it was revoked")
 		}})
 	t.Cleanup(func() { _ = s.Close() })
-	m := s.member("mem-1")
+	m := inTurn(s.member("mem-1"))
 	gate := grantGate{Caller: &actionServer{}, s: s, m: m}
 	params := json.RawMessage(`{"run_id":"run-1"}`)
 	if _, perr := gate.Call(t.Context(), protocol.MethodRunPause, params); perr != nil {
@@ -143,7 +143,7 @@ func TestGrantGateRefusesARevokedConnectorsTurn(t *testing.T) {
 		t.Fatalf("read in a revoked connector's turn = %v", perr)
 	}
 	watch := json.RawMessage(`{"target":{"kind":"run","run_id":"run-1"},"relay_to":["run-2"]}`)
-	m.actions.hold(context.Background(), protocol.AssistantAction{Method: protocol.MethodWatchCreate}, watch, time.Time{})
+	m.actions.hold(context.Background(), protocol.AssistantAction{Method: protocol.MethodWatchCreate}, watch, time.Time{}, nil, "")
 	if _, perr := gate.Call(t.Context(), protocol.MethodWatchCreate, watch); perr != nil {
 		t.Fatalf("approved relaying watch in a revoked connector's turn = %v, want it run as approved", perr)
 	}
@@ -178,7 +178,7 @@ func TestGrantTurnFindsTheConnectorsWaitingPrompt(t *testing.T) {
 func TestConnectorTurnSeesNoViewContext(t *testing.T) {
 	s := New(Config{Dir: filepath.Join(t.TempDir(), "assistant"), Store: newMemStore(), Host: &fakeHost{}})
 	t.Cleanup(func() { _ = s.Close() })
-	m := s.member("mem-1")
+	m := inTurn(s.member("mem-1"))
 	m.mu.Lock()
 	m.view, m.viewSource = &protocol.AssistantViewContext{Route: protocol.AssistantViewEntry{Name: "run", RunID: "run-1"}}, "prompt"
 	m.mu.Unlock()
@@ -204,7 +204,7 @@ func TestGrantGateRefusesWhatTheScopesDoNotCover(t *testing.T) {
 			return map[string][]string{protocol.MethodRunPause: {"write"}}[method]
 		}})
 	t.Cleanup(func() { _ = s.Close() })
-	m := s.member("mem-1")
+	m := inTurn(s.member("mem-1"))
 	m.mu.Lock()
 	m.origin = ConnectorOrigin("ChatGPT", "con-1", "con-1", []string{"read", "write"})
 	m.mu.Unlock()

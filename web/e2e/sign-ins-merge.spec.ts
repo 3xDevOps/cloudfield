@@ -35,7 +35,7 @@ test('a merge code from one member is previewed by another, and the refusal is s
   const code = (await minting.getByRole('group', { name: 'Merge code' }).locator('code').textContent())?.trim() ?? ''
   expect(code).toMatch(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/)
   await expect(minting.getByRole('timer')).toContainText(/This code expires in (10:00|9:\d\d)/)
-  await expect(minting).toContainText(`aether member merge ${code}`)
+  await expect(minting).toContainText(`cloudfield member merge ${code}`)
 
   const bobContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
   const bobPage = await bobContext.newPage()

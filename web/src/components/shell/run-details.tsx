@@ -1,16 +1,19 @@
 import { Tooltip as TooltipPrimitive } from 'radix-ui'
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement } from 'react'
 import { Avatar } from '@/components/ui/avatar'
+import { PerUseBadge } from '@/components/per-use-badge'
+import { ReasonWarning } from '@/components/reason-warning'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
-import { clipLabel, runLabel, stateTitle, toneOf, type PresentationState } from '@/lib/status'
+import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
+import { clipLabel, runLabel, stateTitle, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { cn, surface } from '@/lib/utils'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import type { RunStatusCause, RunWait } from '@/lib/types'
+import type { RunWait } from '@/lib/types'
 
 interface Shown {
   run: RunRecord
@@ -19,7 +22,7 @@ interface Shown {
   waiting: boolean
   reason: string
   next?: string
-  cause?: RunStatusCause
+  cause?: StateCause
   wait?: RunWait
   since: string
   /** A run's child-run counts. */
@@ -92,6 +95,8 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
   const mergedInto = useStore((s) => s.mergedInto)
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const agent = useStore((s) => s.agentList?.agents.find((a) => a.name === run.harness)?.display_name) || run.harness
+  const account = useRunAccountLine(run)
+  const payer = useRunPayer(run)
   const name = (id: string) => `${memberName({ members, mergedInto }, id)}${id === self ? ' (you)' : ''}`
   const person = (id: string) => (
     <span className="flex min-w-0 items-center gap-1.5">
@@ -138,6 +143,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
             {stateTitle({ state, reason, next, cause, wait }, since)}
           </span>
         </p>
+        <ReasonWarning warning={run.warning} textClassName={squeeze < peopleLines ? 'line-clamp-3' : 'line-clamp-1'} />
       </div>
       <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-1 [&_dt]:text-muted">
         <dt>Workspace</dt>
@@ -162,6 +168,12 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
         )}
         <dt>Owner</dt>
         <dd>{person(run.member_id)}</dd>
+        {account && (
+          <>
+            <dt>Account</dt>
+            <dd className="break-words">{account}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</dd>
+          </>
+        )}
       </dl>
       {(people.length > 0 || unattended) && (
         <div className="flex flex-col gap-1 border-t border-seam pt-2.5">

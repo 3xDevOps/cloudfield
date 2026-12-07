@@ -6,7 +6,38 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 )
+
+func TestMain(m *testing.M) {
+	serverunit.AliasResolves = func() bool { return false }
+	os.Exit(m.Run())
+}
+
+func TestServeHelpNamesCloudfieldVariables(t *testing.T) {
+	if os.Getenv("CLOUDFIELD_TEST_SERVE_HELP") != "" {
+		os.Args = []string{"/usr/local/bin/cloudfield-server", "serve", "-h"}
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestServeHelpNamesCloudfieldVariables$")
+	cmd.Env = []string{"CLOUDFIELD_TEST_SERVE_HELP=1"}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("serve -h: %v, stderr %q", err, stderr.String())
+	}
+	help := stderr.String()
+	for _, name := range []string{"CLOUDFIELD_BROWSER_IMAGE", "CLOUDFIELD_AGENT_DEFINITIONS", "CLOUDFIELD_NO_UPDATE_CHECK"} {
+		if !strings.Contains(help, name) {
+			t.Errorf("serve -h does not name %s:\n%s", name, help)
+		}
+	}
+	if strings.Contains(help, "AETHER_") {
+		t.Errorf("serve -h names an AETHER_ variable:\n%s", help)
+	}
+}
 
 func TestSessionCLINames(t *testing.T) {
 	if name := os.Getenv("AETHER_SERVER_ARGV0"); name != "" {

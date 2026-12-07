@@ -12,18 +12,20 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/oauth2"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 // Config configures a Service. Client ids and secrets come from the
@@ -44,6 +46,12 @@ type Config struct {
 	// request is served by the pair its host name belongs to, and no
 	// pair is preferred.
 	MorePairs []Pair
+	// Retiring marks pairs retiring, each by its relay origin.
+	Retiring []Retiring
+	// Retired are pairs taken out of service. New deletes the device
+	// tokens, sessions and device authorizations issued at their sign-in
+	// origins, and those with no recorded origin.
+	Retired []Retired
 	// Clock is time.Now when nil.
 	Clock func() time.Time
 	// OpenAIChallenge is the token the relay origin serves at
@@ -56,6 +64,14 @@ type Config struct {
 	// Reviewer, when set, is the reviewer account an app directory's
 	// reviewer signs in with at PathReviewerSignin. Nil serves 404 there.
 	Reviewer *ReviewerAccount
+	// RecordOrigins has the edge record which origin pair each server,
+	// device token, session and connector request is on, for aether-edge
+	// retiring. aether-edge serve sets it with --retiring-pairs; the edge
+	// records whenever Retired is set, whatever RecordOrigins says.
+	RecordOrigins bool
+	// Command is the name the edge was started as, which its hints tell
+	// the operator to run.
+	Command string
 }
 
 // OAuthApp is a GitHub OAuth app. AuthURL, TokenURL and APIURL, the base
@@ -77,6 +93,13 @@ type Pair struct {
 	GitHub       *OAuthApp
 }
 
+// Retiring marks the served pair whose relay origin is RelayOrigin
+// retiring, in favour of the served pair whose relay origin is
+// Replacement. Date, YYYY-MM-DD or empty, is only shown.
+type Retiring struct {
+	RelayOrigin, Replacement, Date string
+}
+
 // pair is a Pair as the Service serves it.
 type pair struct {
 	signin, relay         string
@@ -85,9 +108,31 @@ type pair struct {
 	githubAPI             string
 	// deviceLogins counts device tokens issued on the sign-in origin.
 	deviceLogins atomic.Uint64
+	// retiring is set while the pair is retiring.
+	retiring *retiring
+}
+
+// retiring is a retiring pair's replacement, by both its origins.
+type retiring struct {
+	relay, signin, date string
 }
 
 type pairKey struct{}
+
+// signinOrigin is the sign-in origin of the pair Handler picked for the
+// request ctx belongs to, "" before a recording run started
+// (StartRecording) or when no pair was picked.
+func (s *Service) signinOrigin(ctx context.Context) string {
+	if p, ok := ctx.Value(pairKey{}).(*pair); ok && s.recording.Load() {
+		return p.signin
+	}
+	return ""
+}
+
+// sameOrigin reports whether a and b, valid origins, name one origin.
+func sameOrigin(a, b string) bool {
+	return edgeproto.CanonicalOrigin(a) == edgeproto.CanonicalOrigin(b)
+}
 
 // pair is the pair Handler picked for r, or the first for a request
 // handed to a handler directly.
@@ -130,9 +175,11 @@ type ServerLink interface {
 	// Online reports whether the claimed server serverID holds a control
 	// channel.
 	Online(serverID string) bool
-	// Unenroll tells serverID, if connected, that its owner removed it,
-	// and closes its control channel.
-	Unenroll(serverID string)
+	// Remove forgets serverID through the Service's RemoveOwnedServer,
+	// as owner asked, then tells the server, if connected, and closes its
+	// control channel, in sequence with the server's enrollments. It
+	// tells the server nothing when RemoveOwnedServer fails.
+	Remove(ctx context.Context, serverID string, owner edgeproto.Account) error
 	// RevokeDevice closes the device's live connections and tells the
 	// servers they reach.
 	RevokeDevice(deviceID string)
@@ -172,6 +219,29 @@ type Service struct {
 	githubErrors    atomic.Uint64
 	openAIChallenge string
 	clientHosts     []string
+	recordOrigins   bool
+	command         string
+	// recording is set once StartRecording began a recording run.
+	recording atomic.Bool
+	// seen holds, by server id, the stale enrollment times that the next
+	// flushEnrolled records; stopFlush ends the goroutine StartRecording
+	// starts to flush them, which closes flushed as it returns. That
+	// goroutine flushes at each flushTick, which only tests set, or every
+	// enrolledFlushInterval.
+	seenMu    sync.Mutex
+	seen      map[string]edgestore.Seen
+	stopFlush chan struct{}
+	flushed   chan struct{}
+	flushTick <-chan time.Time
+	// retired holds the hosts of the retired pairs by host name;
+	// retiredHosts lists them in the order Config names them.
+	retired      map[string]*retiredHost
+	retiredHosts []*retiredHost
+	// retiredPairs are the retired pairs, whose sign-ins StartRecording
+	// deletes.
+	retiredPairs []Retired
+	// notices are the unsigned notices of the retiring and retired pairs.
+	notices []edgeproto.Notice
 
 	signinLimit *limiter[netip.Prefix]
 	startLimit  *limiter[netip.Prefix]
@@ -204,7 +274,7 @@ type Service struct {
 // on first start.
 func New(cfg Config) (*Service, error) {
 	var pairs []*pair
-	byHost := map[string]*pair{}
+	byHost, byCanonicalHost := map[string]*pair{}, map[string]*pair{}
 	for i, cp := range append([]Pair{{cfg.SigninOrigin, cfg.RelayOrigin, cfg.GitHub}}, cfg.MorePairs...) {
 		noApp := "edge: no GitHub OAuth app is configured; set --github-client-id and its client secret"
 		if i > 0 {
@@ -215,12 +285,23 @@ func New(cfg Config) (*Service, error) {
 			return nil, err
 		}
 		for _, host := range []string{p.signinHost, p.relayHost} {
-			if other := byHost[host]; other != nil {
-				return nil, fmt.Errorf("edge: the origin pairs %s %s and %s %s share the host name %s", other.signin, other.relay, p.signin, p.relay, host)
+			if other := byCanonicalHost[edgeproto.CanonicalHost(host)]; other != nil {
+				return nil, fmt.Errorf("edge: the origin pairs %s %s and %s %s share the host name %s", other.signin, other.relay, p.signin, p.relay, edgeproto.CanonicalHost(host))
 			}
-			byHost[host] = p
+			byHost[host], byCanonicalHost[edgeproto.CanonicalHost(host)] = p, p
 		}
 		pairs = append(pairs, p)
+	}
+	byRelay := map[string]*pair{}
+	for _, p := range pairs {
+		byRelay[p.relay] = p
+	}
+	for _, r := range cfg.Retiring {
+		old, repl := byRelay[r.RelayOrigin], byRelay[r.Replacement]
+		if old == nil || repl == nil || old == repl {
+			return nil, fmt.Errorf("edge: retiring %s in favour of %s: both must be relay origins of two pairs this edge serves", r.RelayOrigin, r.Replacement)
+		}
+		old.retiring = &retiring{relay: repl.relay, signin: repl.signin, date: r.Date}
 	}
 	if cfg.DataDir == "" {
 		return nil, errors.New("edge: data directory is required")
@@ -248,6 +329,9 @@ func New(cfg Config) (*Service, error) {
 		openAIChallenge:   cfg.OpenAIChallenge,
 		clientHosts:       cfg.ConnectorClientHosts,
 		reviewer:          cfg.Reviewer,
+		command:           cfg.Command,
+		recordOrigins:     cfg.RecordOrigins || len(cfg.Retired) > 0,
+		seen:              map[string]edgestore.Seen{},
 		reviewerChecks:    make(chan struct{}, reviewerMaxChecks),
 	}
 	s.tokenLimit.scale = func(k serverBlock) int { return edgeproto.RateLimitScale(k.block) }
@@ -258,13 +342,17 @@ func New(cfg Config) (*Service, error) {
 	if s.pages, err = parsePages(); err != nil {
 		return nil, err
 	}
+	if s.retiredPairs, err = s.newRetired(cfg.Retired); err != nil {
+		return nil, err
+	}
+	s.notices = noticesOf(pairs, s.retiredPairs)
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("edge: create data directory: %w", err)
 	}
 	if s.store, err = edgestore.Open(filepath.Join(cfg.DataDir, "edge.db")); err != nil {
 		return nil, err
 	}
-	if s.key, err = loadKey(cfg.DataDir, s.store); err != nil {
+	if s.key, err = loadKey(cfg.DataDir, cfg.Command, s.store); err != nil {
 		s.store.Close() //nolint:errcheck // the key error takes precedence
 		return nil, err
 	}
@@ -275,8 +363,114 @@ func New(cfg Config) (*Service, error) {
 // a request.
 func (s *Service) SetLink(l ServerLink) { s.link = l }
 
-// Close closes the store.
-func (s *Service) Close() error { return s.store.Close() }
+// StartRecording, when the edge records origins, deletes the sign-ins of
+// the retired pairs and records the pairs it serves and the start of its
+// recording run, in one transaction. Call it once the edge's listeners are
+// bound, so a start that fails before it changes nothing. An edge with a
+// retired pair always records origins.
+func (s *Service) StartRecording(ctx context.Context) error {
+	if !s.recordOrigins {
+		return nil
+	}
+	run := edgestore.Run{Pairs: map[string]string{}, Retire: len(s.retiredPairs) > 0}
+	for _, p := range s.pairs {
+		run.Pairs[p.relay] = p.signin
+	}
+	if run.Retire {
+		pairings, err := s.store.Pairings(ctx)
+		if err != nil {
+			return err
+		}
+		if run.RetiredSignIns, err = s.retiredSignIns(ctx, s.retiredPairs, pairings); err != nil {
+			return err
+		}
+	}
+	n, err := s.store.RecordPairs(ctx, run, s.now())
+	if err != nil {
+		return err
+	}
+	if run.Retire {
+		slog.Info("edge: deleted the sign-ins of retired pairs and those with no recorded origin",
+			"devices", n.Devices, "sessions", n.Sessions, "authorizations", n.Authorizations)
+	}
+	if !s.recording.Load() {
+		s.stopFlush, s.flushed = make(chan struct{}), make(chan struct{})
+		go s.flushEnrolledEvery(s.flushTick)
+	}
+	s.recording.Store(true)
+	return nil
+}
+
+// enrolledFlushInterval is how often the edge records the enrollment
+// times queued since the last flush: the most of them a crash loses.
+const enrolledFlushInterval = 10 * time.Second
+
+// queueEnrolled queues seen for the next flushEnrolled.
+func (s *Service) queueEnrolled(seen edgestore.Seen) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	s.seen[seen.ID] = seen
+}
+
+// flushEnrolled records the queued enrollment times in one transaction.
+// When that fails it queues them again, unless a newer one of the same
+// server was queued meanwhile.
+func (s *Service) flushEnrolled(ctx context.Context) error {
+	s.seenMu.Lock()
+	batch := s.seen
+	s.seen = map[string]edgestore.Seen{}
+	s.seenMu.Unlock()
+	seen := make([]edgestore.Seen, 0, len(batch))
+	for _, e := range batch {
+		seen = append(seen, e)
+	}
+	err := s.store.RefreshEnrolled(ctx, seen)
+	if err != nil {
+		s.seenMu.Lock()
+		for id, e := range batch {
+			if _, ok := s.seen[id]; !ok {
+				s.seen[id] = e
+			}
+		}
+		s.seenMu.Unlock()
+	}
+	return err
+}
+
+func (s *Service) flushEnrolledEvery(tick <-chan time.Time) {
+	defer close(s.flushed)
+	if tick == nil {
+		t := time.NewTicker(enrolledFlushInterval)
+		defer t.Stop()
+		tick = t.C
+	}
+	for {
+		select {
+		case <-s.stopFlush:
+			return
+		case <-tick:
+			if err := s.flushEnrolled(context.Background()); err != nil {
+				slog.Warn("edge: record enrollment times", "err", err)
+			}
+		}
+	}
+}
+
+// Close records the enrollment times still queued and then the end of a
+// recording run StartRecording began, and closes the store. When those
+// times are not recorded, the run stays without a clean stop, so the
+// next one begins a new recording period.
+func (s *Service) Close() error {
+	var err error
+	if s.recording.Swap(false) {
+		close(s.stopFlush)
+		<-s.flushed
+		if err = s.flushEnrolled(context.Background()); err == nil {
+			err = s.store.StopRecording(context.Background(), s.now())
+		}
+	}
+	return errors.Join(err, s.store.Close())
+}
 
 // Ping checks that the edge database answers a read.
 func (s *Service) Ping(ctx context.Context) error { return s.store.Ping(ctx) }
@@ -290,6 +484,21 @@ func (s *Service) DeviceLogins() map[string]uint64 {
 	out := make(map[string]uint64, len(s.pairs))
 	for _, p := range s.pairs {
 		out[p.signin] = p.deviceLogins.Load()
+	}
+	return out
+}
+
+// noticesOf are the unsigned notices of the retiring pairs among pairs
+// and of the retired pairs.
+func noticesOf(pairs []*pair, retired []Retired) []edgeproto.Notice {
+	var out []edgeproto.Notice
+	for _, p := range pairs {
+		if p.retiring != nil {
+			out = append(out, edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: p.relay, Replacement: p.retiring.relay, Date: p.retiring.date})
+		}
+	}
+	for _, r := range retired {
+		out = append(out, edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: r.RelayOrigin, Replacement: r.Replacement})
 	}
 	return out
 }
@@ -309,7 +518,9 @@ func (s *Service) moreRelayOrigins() []string {
 // the other is refused with 421 Misdirected Request naming the right
 // origin, so no signed-in page, cookie or API answer is served on the
 // relay host.
-// GET /healthz answers on any host. Call SetLink first.
+// GET /healthz answers on any host, and OPTIONS * on any host that is not
+// retired, for a server with DisableGeneralOptionsHandler set, which an
+// edge with a retired pair needs. Call SetLink first.
 func (s *Service) Handler() http.Handler {
 	pages := http.NewServeMux()
 	pages.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -368,12 +579,23 @@ func (s *Service) Handler() http.Handler {
 			return
 		}
 		host := edgeproto.RequestHost(r)
+		if h := s.retired[host]; h != nil {
+			s.serveRetired(w, r, h)
+			return
+		}
+		if r.Method == http.MethodOptions && r.RequestURI == "*" {
+			w.Header().Set("Content-Length", "0")
+			return
+		}
 		p := s.byHost[host]
 		if p == nil {
 			http.Error(w, fmt.Sprintf("this edge serves %s, not the host %q", s.originList(), host), http.StatusMisdirectedRequest)
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), pairKey{}, p))
+		if p.retiring != nil {
+			w.Header().Set(edgeproto.HeaderRetiring, edgeproto.FormatRetiring(p.retiring.relay, p.retiring.date))
+		}
 		if host == p.signinHost {
 			if routes(relay, r) {
 				misdirected(w, r, p.relay)

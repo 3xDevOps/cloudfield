@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // A server whose first admin joined with an SSH key has members and no
@@ -32,7 +32,7 @@ func TestAdminConnectsTheirAccount(t *testing.T) {
 	inv := protocol.MemberInvitationCreateParams{Login: bob.Login, Role: "collaborator"}
 	var pe *protocol.Error
 	if err = ctl.Call(protocol.MethodMemberInvitationCreate, inv, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState ||
-		!strings.Contains(pe.Message, "aether edge connect") {
+		!strings.Contains(pe.Message, "cloudfield edge connect") {
 		t.Fatalf("invitation on a server the edge has not recorded = %v, want CodeInvalidState", err)
 	}
 	csc, err := dialKey(a, collabKey)

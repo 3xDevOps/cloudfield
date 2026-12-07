@@ -19,16 +19,16 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/disk"
-	edgeagent "github.com/3xDevOps/Aether/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/server"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/serverunit"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 func install(args []string) error {
@@ -71,7 +71,7 @@ func refuseKeptChanges(configPath string, values map[string]string) error {
 	var sets []string
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if options.Lookup(key).Value.String() != values[key] {
-			sets = append(sets, fmt.Sprintf("  %saether-server config set %s %s%s", sudoPrefix(), key, shellquote.Quote(values[key]), configFlag(configPath)))
+			sets = append(sets, fmt.Sprintf("  %s%s config set %s %s%s", sudoPrefix(), selfupdate.ServerCommand(), key, shellquote.Quote(values[key]), configFlag(configPath)))
 		}
 	}
 	if len(sets) == 0 {
@@ -90,7 +90,7 @@ func sudoPrefix() string {
 }
 
 func configFlag(configPath string) string {
-	if configPath == serversetup.DefaultConfigPath {
+	if configPath == serversetup.ConfigFile() {
 		return ""
 	}
 	return " --config " + shellquote.Quote(configPath)
@@ -102,13 +102,16 @@ func configFlag(configPath string) string {
 // host without KVM gets nothing written, and leaves Sysbox out: sessions
 // and environment terminals then run their own Docker daemon in their VM.
 func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool) error {
-	vm, kernel, err := installsVMs(configPath, values, force)
+	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
+		return err
+	}
+	if err = server.CheckDataDir(hostRoot, dataDir, configPath); err != nil {
 		return err
 	}
 	if vm {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel)
+		err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir)
 		stop()
 		if err != nil {
 			return err
@@ -123,7 +126,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	if sysbox {
 		switch {
 		case !docker:
-			_, _ = fmt.Fprintln(w, "\n"+sysboxNeedsDocker)
+			_, _ = fmt.Fprintln(w, "\n"+sysboxNeedsDocker())
 		case !sysboxOn():
 			_, _ = fmt.Fprintln(w)
 			installSysbox(w)
@@ -133,7 +136,7 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	if err != nil {
 		return err
 	}
-	warnHost(w, options.Lookup("data-dir").Value.String())
+	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
 	if _, err := reportEdge(w, options, false); err != nil {
 		return err
 	}
@@ -142,30 +145,34 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 
 // installsVMs reports whether the config file install leaves behind, the
 // kept one or the one written from values, runs sessions in VMs, and which
-// guest kernel it names.
-func installsVMs(configPath string, values map[string]string, force bool) (bool, string, error) {
+// guest kernel and data directory it names.
+func installsVMs(configPath string, values map[string]string, force bool) (vm bool, kernel, dataDir string, err error) {
 	options := serveFlagSet()
 	if _, err := os.Stat(configPath); err == nil && !force {
 		if options, err = configuredOptions(configPath); err != nil {
-			return false, "", err
+			return false, "", "", err
 		}
 	} else if _, err := serversetup.Apply(options, values); err != nil {
-		return false, "", err
+		return false, "", "", err
 	}
-	return options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM, options.Lookup("vm-kernel").Value.String(), nil
+	value := func(name string) string { return options.Lookup(name).Value.String() }
+	return value("session-runtime") == server.SessionRuntimeVM, value("vm-kernel"), value("data-dir"), nil
 }
 
 // The least a run needs to start, from internal/scheduler/capacity.go: 2
 // GiB of memory kept free plus 512 MiB for the starting run, and the
-// smallest disk reserve, 5 GiB, plus 1 GiB. docs/install.md states them.
+// smallest disk reserve, 5 GiB, plus 1 GiB. A host of session VMs also
+// keeps at least 4 GiB free for saving their memory (disk.SaveBand).
+// docs/install.md states them.
 const (
 	minAvailableMemory = 5 << 29
 	minFreeDisk        = 6 << 30
+	minFreeDiskVM      = 10 << 30
 )
 
 // warnHost warns rather than fails: automation may install what is missing
-// next.
-func warnHost(w io.Writer, dataDir string) {
+// next. vm says the host is to run sessions in VMs.
+func warnHost(w io.Writer, dataDir string, vm bool) {
 	var lacks []string
 	for _, tool := range []string{"git", "ssh-keygen"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -186,8 +193,12 @@ func warnHost(w io.Writer, dataDir string) {
 		}
 		dir = filepath.Dir(dir)
 	}
-	if free, err := disk.Free(dir); err == nil && free < minFreeDisk {
-		lacks = append(lacks, fmt.Sprintf("%s free disk for %s, below the %s minimum", gib(free), dataDir, gib(minFreeDisk)))
+	need := uint64(minFreeDisk)
+	if vm {
+		need = minFreeDiskVM
+	}
+	if free, err := disk.Free(dir); err == nil && free < need {
+		lacks = append(lacks, fmt.Sprintf("%s free disk for %s, below the %s minimum", gib(free), dataDir, gib(need)))
 	}
 	if len(lacks) > 0 {
 		_, _ = fmt.Fprintf(w, "\nwarning: %s (docs/install.md#server-prerequisites)\n", strings.Join(lacks, "; "))
@@ -251,7 +262,7 @@ func writeAndReport(w io.Writer, unitPath, configPath string, values map[string]
 	} else {
 		_, _ = fmt.Fprintf(w, "wrote %s\n", res.ConfigPath)
 	}
-	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  aether-server config set <key> <value>\n")
+	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  %s config set <key> <value>\n", selfupdate.ServerCommand())
 	return nil
 }
 
@@ -334,7 +345,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 			host = net.JoinHostPort(host, port)
 		}
 		line := "on your computer, on the same tailnet: in the Cloudfield app's Connect step choose\n" +
-			"     Tailscale and enter " + host + "; in a terminal:\n       " + show("aether link "+host)
+			"     Tailscale and enter " + host + "; in a terminal:\n       " + show("cloudfield link "+host)
 		if web := options.Lookup("web-port").Value.String(); web != "0" {
 			url := "https://" + tailnetHost + "/"
 			if web != "443" {
@@ -349,11 +360,11 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		computer = append(computer, relayFrom+": in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
 			"     with GitHub and paste the claim link above; in a terminal:\n       "+claim(claimCode))
 	case edgeURL != "" && owner == nil:
-		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+"aether-server edge claim-code"+configFlag(configPath)))
+		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+selfupdate.ServerCommand()+" edge claim-code"+configFlag(configPath)))
 		computer = append(computer, relayFrom+", sign in and claim the server with that code:\n       "+claim("<code>"))
 	case !tailnet:
 		computer = append(computer, "on your computer (the first link on a fresh server becomes admin):\n       "+
-			show("aether link "+net.JoinHostPort(cmp.Or(listen, "<this-host>"), port)))
+			show("cloudfield link "+net.JoinHostPort(cmp.Or(listen, "<this-host>"), port)))
 	}
 	install := "on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):\n       " + show(clientInstall)
 	reach := append(here, append([]string{install}, computer...)...)
@@ -364,7 +375,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		steps = slices.Insert(steps, 0, "install or start Docker on this machine:\n       "+show(dockerInstall))
 	}
 	if edgeURL != "" {
-		steps = append(steps, "optional, to run agents from ChatGPT or Claude, on that computer:\n       "+show("aether mcp"))
+		steps = append(steps, "optional, to run agents from ChatGPT or Claude, on that computer:\n       "+show("cloudfield mcp"))
 	}
 	_, _ = fmt.Fprintf(w, "\n%s\n", show("next:"))
 	for i, step := range steps {
@@ -382,7 +393,7 @@ func claimCommands(edgeURL, code string) []string {
 	if !edgeclient.Hosted(edgeURL) {
 		edge = " --edge " + edgeURL
 	}
-	return []string{"aether login" + edge, "aether link --claim " + code + edge}
+	return []string{"cloudfield login" + edge, "cloudfield link --claim " + code + edge}
 }
 
 // requireRoot refuses before anything is written rather than leaving a

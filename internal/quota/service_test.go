@@ -1,6 +1,7 @@
 package quota
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,13 +15,88 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
+
+// A member signed in through the Anthropic Console is billed by the API:
+// usage says so, and neither calls them signed out nor asks the vendor.
+func TestReadReportsAConsoleSignInAsAPIBilling(t *testing.T) {
+	oldTransport := usageHTTPClient.Transport
+	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("unexpected request to %s", req.URL)
+	})
+	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
+	for name, tc := range map[string]struct {
+		login      string
+		files      map[string]string
+		wantStatus string
+		want       string
+	}{
+		"API key": {
+			files: map[string]string{".claude.json": `{"primaryApiKey":"fixture-key"}`},
+			want:  "Anthropic Console sign-in (~/.claude.json) is billed by the API and has no usage windows",
+		},
+		"API key beside a signed-out login file": {
+			login: `{"claudeAiOauth":{"accessToken":"","refreshToken":""}}`,
+			files: map[string]string{".claude.json": `{"primaryApiKey":"fixture-key"}`},
+			want:  "Anthropic Console sign-in (~/.claude.json) is billed by the API and has no usage windows",
+		},
+		"API key beside a login file that is not JSON": {
+			login: `not json`,
+			files: map[string]string{".claude.json": `{"primaryApiKey":"fixture-key"}`},
+			want:  "Anthropic Console sign-in (~/.claude.json) is billed by the API and has no usage windows",
+		},
+		"profile": {
+			files: map[string]string{
+				".config/anthropic/configs/default.json":     `{"authentication":{"type":"user_oauth"}}`,
+				".config/anthropic/credentials/default.json": `{"access_token":"fixture-access"}`,
+			},
+			want: "Anthropic Console sign-in (~/.config/anthropic) is billed by the API and has no usage windows",
+		},
+		// Claude Code renews an expired login that has a refresh token, so
+		// the subscription is still the login in use.
+		"API key beside a login the agent renews": {
+			login:      `{"claudeAiOauth":{"accessToken":"fixture-access","refreshToken":"fixture-refresh","expiresAt":1}}`,
+			files:      map[string]string{".claude.json": `{"primaryApiKey":"fixture-key"}`},
+			wantStatus: "unauthenticated",
+			want:       "Claude OAuth credential is expired",
+		},
+		"sign-in the server cannot read": {
+			files:      map[string]string{".claude.json": `not json`},
+			wantStatus: "unauthenticated",
+			want:       "Claude OAuth credential not found; a sign-in outside the login file cannot be read",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			homes, member := fixtureHomes(t, tc.login, "")
+			home, err := homes.Path(member)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rel, body := range tc.files {
+				if err = os.MkdirAll(filepath.Dir(filepath.Join(home, rel)), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			providers, err := New(homes, nil).Read(context.Background(), member, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claude := providers[0]
+			if claude.Provider != "claude" || claude.Status != cmp.Or(tc.wantStatus, "unsupported") || claude.Error != tc.want || len(claude.Windows) != 0 {
+				t.Fatalf("Claude provider = %#v, want %s with %q", claude, cmp.Or(tc.wantStatus, "unsupported"), tc.want)
+			}
+		})
+	}
+}
 
 func TestReadCollectsClaudeAndCodexWithoutLeakingCredentialBodies(t *testing.T) {
 	homes, member := fixtureHomes(t, `{"claudeAiOauth":{"accessToken":"claude-secret","expiresAt":4102444800000,"scopes":["user:inference"],"subscriptionType":"max"}}`, `{"tokens":{"access_token":"codex-secret","account_id":"acct-1"}}`)
@@ -50,7 +126,7 @@ func TestReadCollectsClaudeAndCodexWithoutLeakingCredentialBodies(t *testing.T) 
 	})
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 
-	service := New(homes)
+	service := New(homes, nil)
 	providers, err := service.Read(context.Background(), member, false)
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +142,12 @@ func TestReadCollectsClaudeAndCodexWithoutLeakingCredentialBodies(t *testing.T) 
 	}
 	if providers[1].Provider != "codex" || providers[1].Status != "ok" || providers[1].Plan != "plus" || len(providers[1].Windows) != 2 {
 		t.Fatalf("Codex provider = %#v", providers[1])
+	}
+	for i, want := range []string{"30 minutes", "7 days"} {
+		window := providers[1].Windows[i]
+		if window.Label != want {
+			t.Errorf("Codex window %s label = %q, want %q", window.ID, window.Label, want)
+		}
 	}
 	if requests.Load() != 2 {
 		t.Fatalf("request count = %d, want 2", requests.Load())
@@ -93,7 +175,7 @@ func TestReadHonorsIdentityChangeAndDoesNotServeOldCache(t *testing.T) {
 	})
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 
-	service := New(homes)
+	service := New(homes, nil)
 	if _, err := service.Read(context.Background(), member, false); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +212,7 @@ func TestReadStaleDropsWindowsAfterResetAndHonorsRetryAfter(t *testing.T) {
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 
 	current := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
-	service := New(homes)
+	service := New(homes, nil)
 	service.now = func() time.Time { return current }
 	if got, err := service.Read(context.Background(), member, false); err != nil || got[0].Status != "ok" {
 		t.Fatalf("initial read = %#v, %v", got, err)
@@ -182,7 +264,7 @@ func TestReadPreservesInitialFailureDuringRetryCooldown(t *testing.T) {
 	})
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 	current := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
-	service := New(homes)
+	service := New(homes, nil)
 	service.now = func() time.Time { return current }
 	first, err := service.Read(context.Background(), member, true)
 	if err != nil {
@@ -213,7 +295,7 @@ func TestReadRejectsQuotaWithNoValidWindows(t *testing.T) {
 		return fixtureResponse(`{"five_hour":{"utilization":null,"resets_at":null},"seven_day":{"utilization":101,"resets_at":"2100-01-01T00:00:00Z"}}`), nil
 	})
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
-	got, err := New(homes).Read(context.Background(), member, true)
+	got, err := New(homes, nil).Read(context.Background(), member, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +354,7 @@ func TestReadCoalescesRequestsAndCanceledLeaderDoesNotCancelFlight(t *testing.T)
 	})
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 
-	service := New(homes)
+	service := New(homes, nil)
 	leaderCtx, cancel := context.WithCancel(context.Background())
 	leaderDone := make(chan error, 1)
 	go func() {
@@ -347,5 +429,82 @@ func fixtureResponseWithStatus(status int, body string, headers http.Header) *ht
 		StatusCode: status,
 		Header:     headers,
 		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+// A read asked for fresh does not take the answer of a read in flight that
+// may have come from the cache.
+func TestAFreshReadDoesNotJoinACachedOne(t *testing.T) {
+	homes, member := fixtureHomes(t, `{"claudeAiOauth":{"accessToken":"token","expiresAt":4102444800000,"scopes":["user:inference"]}}`, ``)
+	oldTransport := usageHTTPClient.Transport
+	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return fixtureResponse(`{"five_hour":{"utilization":20,"resets_at":"2100-01-01T00:00:00Z"}}`), nil
+	})
+	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
+	service := New(homes, nil)
+	cached := &readFlight{done: make(chan struct{}), cached: true, providers: []Provider{{Provider: "claude", Status: "ok", Windows: []Window{{ID: "five_hour", UsedPercent: 96}}}}}
+	service.mu.Lock()
+	service.flight[string(member)] = cached
+	service.mu.Unlock()
+	time.AfterFunc(50*time.Millisecond, func() { close(cached.done) })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got, err := service.Read(ctx, member, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Status != "ok" || got[0].Windows[0].UsedPercent != 20 {
+		t.Fatalf("fresh read = %+v; want the vendor's 20%%, not the read in flight", got[0])
+	}
+}
+
+// A read the cache answers is marked so, which keeps a fresh read from
+// taking it.
+func TestAReadTheCacheAnswersIsMarkedCached(t *testing.T) {
+	homes, member := fixtureHomes(t, `{"claudeAiOauth":{"accessToken":"token","expiresAt":4102444800000,"scopes":["user:inference"]}}`, ``)
+	oldTransport := usageHTTPClient.Transport
+	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return fixtureResponse(`{"five_hour":{"utilization":20,"resets_at":"2100-01-01T00:00:00Z"}}`), nil
+	})
+	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
+	service := New(homes, nil)
+	if _, err := service.Read(t.Context(), member, false); err != nil {
+		t.Fatal(err)
+	}
+	flight := &readFlight{done: make(chan struct{})}
+	service.lead(string(member), domain.AccountOf(member), flight)
+	if !flight.cached {
+		t.Fatal("a read the cache answered is not marked cached")
+	}
+}
+
+// A fresh read that starts while another read is at the vendor waits for
+// it, rather than be answered from the request floor that read started, and
+// gets what the vendor reported.
+func TestAFreshReadWaitsForAReadAtTheVendor(t *testing.T) {
+	homes, member := fixtureHomes(t, `{"claudeAiOauth":{"accessToken":"token","expiresAt":4102444800000,"scopes":["user:inference"]}}`, ``)
+	atVendor, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	oldTransport := usageHTTPClient.Transport
+	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		once.Do(func() {
+			close(atVendor)
+			<-release
+		})
+		return fixtureResponse(`{"five_hour":{"utilization":99,"resets_at":"2100-01-01T00:00:00Z"}}`), nil
+	})
+	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
+	service := New(homes, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _, _ = service.Read(ctx, member, false) }()
+	<-atVendor
+	time.AfterFunc(50*time.Millisecond, func() { close(release) })
+	got, err := service.Read(ctx, member, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Status != "ok" || len(got[0].Windows) != 1 || got[0].Windows[0].UsedPercent != 99 {
+		t.Fatalf("fresh read = %+v; want the vendor's 99%% from the read it waited for", got[0])
 	}
 }

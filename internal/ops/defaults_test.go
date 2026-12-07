@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 var savedChoices = protocol.LaunchDefaultsResult{Revision: 4, Defaults: protocol.LaunchDefaults{
@@ -56,11 +56,11 @@ func TestLaunchAppliesSavedDefaults(t *testing.T) {
 		t.Fatalf("defaults_applied = %v, run.launch params %s", applied, f.acted().params)
 	}
 
-	// The assistant's card is told what saved defaults filled; its socket
-	// takes that off before the server sees it.
+	// The assistant's card reads the saved defaults itself, so the tool
+	// sends none.
 	f = savedFake(t, savedChoices)
 	run(t, assistantSession(t, f.call), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
-	if !strings.Contains(f.acted().params, `"saved_defaults":{"applied":["account_member_id","fallback","harness","mode","model"]}`) {
+	if strings.Contains(f.acted().params, "saved_defaults") {
 		t.Fatalf("assistant run.launch params = %s", f.acted().params)
 	}
 }

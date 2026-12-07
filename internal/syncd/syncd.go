@@ -23,9 +23,9 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -137,7 +137,7 @@ func New(cfg Config) (*Daemon, error) {
 		return nil, errors.New("syncd: repo path required")
 	}
 	if cfg.User == "" {
-		cfg.User = "aether"
+		cfg.User = "cloudfield"
 	}
 	if cfg.Remote == "" {
 		cfg.Remote = "aether"
@@ -352,7 +352,7 @@ func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 	}
 	hostKeys, err := knownhosts.New(d.cfg.KnownHostsPath)
 	if err != nil {
-		return nil, fmt.Errorf("known_hosts (run aether link once, or point --known-hosts at a file listing the server's host key): %w", err)
+		return nil, fmt.Errorf("known_hosts (run %s link once, or point --known-hosts at a file listing the server's host key): %w", cli.SelfCommand(), err)
 	}
 	auth := cli.ResolveAuth(cli.Config{Key: d.cfg.KeyPath})
 	defer auth.Close()

@@ -27,15 +27,16 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/time/rate"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestConnectorEndToEnd drives the real handler over HTTP with go-sdk's
@@ -208,7 +209,7 @@ func TestConnectorScopes(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"aether_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
 		"aether_message_session": {"run_id": "run-1", "message": "m"},
-		"aether_stop_session":    {"run_id": "run-1"},
+		"aether_stop_session":    {"run_id": "run-1", "acknowledge": true},
 		"aether_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
 	} {
 		res, err := reader.session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -715,7 +716,7 @@ type connection struct {
 // The connector's tools by scope.
 var (
 	readTools = []string{"aether_list_workspaces", "aether_list_sessions", "aether_get_session", "aether_session_history",
-		"aether_needs_attention", "aether_activity_summary", "aether_session_changes",
+		"aether_needs_attention", "aether_read_request", "aether_activity_summary", "aether_session_changes",
 		"aether_pr_status", "aether_overlaps", "aether_memory_search", "search", "fetch", "aether_launch_options", "aether_changes", "aether_watches"}
 	writeTools = []string{"aether_launch_session", "aether_message_session", "aether_answer", "aether_pause_session",
 		"aether_resume_session", "aether_mark_reviewed", "aether_session_lifecycle", "aether_memory_add", "aether_memory_pin",
@@ -957,22 +958,78 @@ type (
 )
 
 // edgeAt is an edge at origin speaking version, as far as connectors go.
+// relays, when set, are its relay origins instead of origin alone, and
+// notices are the verified notices it sent.
 type edgeAt struct {
 	sshd.EdgeOwner
 	origin  string
 	version atomic.Int64
+	mu      sync.Mutex
+	relays  []string
+	notices edgeagent.StoredNotices
+	err     error
+	// unclaimed is an edge that reports the server not claimed.
+	unclaimed atomic.Bool
+	// dropAfter, when set, is how many more EdgeVersion reads see the
+	// edge before it drops to version 0.
+	dropAfter atomic.Int64
+	// reads counts Notices calls.
+	reads atomic.Int64
 }
 
-func (e *edgeAt) Origin() string         { return e.origin }
-func (e *edgeAt) EdgeVersion() int       { return int(e.version.Load()) }
-func (e *edgeAt) RelayOrigins() []string { return []string{e.origin} }
+func (e *edgeAt) ConnectorOrigins() []string {
+	if e.version.Load() < int64(edgeproto.VersionRelayOrigin) || e.unclaimed.Load() {
+		return nil
+	}
+	return e.RelayOrigins()
+}
+
+func (e *edgeAt) Origin() string { return e.origin }
+
+func (e *edgeAt) EdgeVersion() int {
+	if e.dropAfter.Load() > 0 && e.dropAfter.Add(-1) == 0 {
+		defer e.version.Store(0)
+	}
+	return int(e.version.Load())
+}
+
+func (e *edgeAt) RelayOrigins() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.relays != nil {
+		return slices.Clone(e.relays)
+	}
+	return []string{e.origin}
+}
+
+func (e *edgeAt) Notices() (edgeagent.StoredNotices, error) {
+	e.reads.Add(1)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.notices, e.err
+}
+
+func (e *edgeAt) setErr(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.err = err
+}
+
+func (e *edgeAt) set(relays []string, notices edgeagent.StoredNotices) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.relays, e.notices = relays, notices
+}
 
 // fakeRuns records launches, with the connector client each came via, and
-// answers the reads a run snapshot makes.
+// closes, and answers the reads a run snapshot makes.
 type fakeRuns struct {
 	sshd.RunController
-	mu       sync.Mutex
-	launched []string
+	mu        sync.Mutex
+	launched  []string
+	closed    []string
+	closeErr  error
+	retention scheduler.RetentionInfo
 }
 
 func (f *fakeRuns) Launch(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode) (*domain.Run, error) {
@@ -1015,16 +1072,47 @@ func (*fakeRuns) SettleSleep(context.Context, domain.RunID) error              {
 func (*fakeRuns) DefaultMode(context.Context, domain.MemberID, domain.MemberID, string) (domain.LaunchMode, error) {
 	return domain.LaunchACP, nil
 }
-func (*fakeRuns) PendingInputs(domain.RunID) []domain.RunInputRequest { return nil }
-func (*fakeRuns) LoginProblem(domain.MemberID, string, harness.Profile) (string, bool, error) {
+func (*fakeRuns) PendingInputs(domain.RunID) []domain.RunInputRequest      { return nil }
+func (*fakeRuns) InputState(domain.RunID) ([]domain.RunInputRequest, bool) { return nil, false }
+func (*fakeRuns) LoginProblem(domain.MemberID, domain.MemberID, string, harness.Profile) (string, bool, error) {
 	return "", false, nil
 }
-func (*fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
-func (*fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
+func (*fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause  { return "" }
+func (*fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
+func (*fakeRuns) Warning(domain.RunID, domain.RunActivity) string               { return "" }
+func (*fakeRuns) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }
+func (*fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait         { return nil }
 func (*fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 	return domain.RunLiveness{}, false
 }
 func (*fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }
-func (*fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
-	return scheduler.RetentionInfo{}, nil
+func (*fakeRuns) Owned() ([]domain.RunID, error)           { return nil, nil }
+func (f *fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.retention, nil
+}
+func (*fakeRuns) PublishRefusals(context.Context, *domain.Run) []protocol.PublishRefusal {
+	return nil
+}
+
+// A client whose client_name is the Assistant's mark, or holds a hidden or
+// direction character, is refused before anyone is asked to approve it.
+func TestClientNamedTheAssistantIsRefused(t *testing.T) {
+	var name atomic.Value
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "https://" + r.Host + "/client.json", "client_name": name.Load(), "redirect_uris": []string{"https://" + r.Host + "/cb"}})
+	}))
+	defer ts.Close()
+	h := &handler{fetch: ts.Client()}
+	for _, c := range []struct {
+		name    string
+		refused bool
+	}{{"Test client", false}, {"the \u0410ssistant", false}, {"the Assistant", true}, {"THE ASSISTANT ", true}, {"Chat\u202eGPT", true}} {
+		name.Store(c.name)
+		_, err := h.fetchClient(t.Context(), ts.URL+"/client.json")
+		if refused := err != nil && strings.Contains(err.Error(), "client name"); refused != c.refused || (!c.refused && err != nil) {
+			t.Errorf("client_name %q: %v, want refused %v", c.name, err, c.refused)
+		}
+	}
 }

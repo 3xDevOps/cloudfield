@@ -18,13 +18,13 @@ import (
 
 	"github.com/dustin/go-humanize"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/server"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/serverunit"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 const (
@@ -45,7 +45,7 @@ func migrating(database string, want int, seen *int) bool {
 	}
 	if current != *seen {
 		*seen = current
-		fmt.Printf("aether-server is migrating the database at schema %d to %d; waiting for it\n", current, want)
+		fmt.Printf("%s is migrating the database at schema %d to %d; waiting for it\n", selfupdate.ServerCommand(), current, want)
 	}
 	return true
 }
@@ -62,10 +62,10 @@ func updateCmd(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 || *channel != "" && *tag != "" || *yes && *channel == "" {
-		return errors.New("usage: cloudfield-server update [--version <tag>] | --channel <stable|beta|nightly> [--yes]")
+		return errors.New(named("usage: cloudfield-server update [--version <tag>] | --channel <stable|beta|nightly> [--yes]"))
 	}
 	if os.Geteuid() != 0 {
-		return errors.New("run it as root: sudo aether-server update")
+		return errors.New("run it as root: sudo " + selfupdate.ServerCommand() + " update")
 	}
 	// Progress goes to stdout between stopping and starting the unit: a
 	// reader that goes away, as `| head` does, must not end the update there.
@@ -74,11 +74,12 @@ func updateCmd(args []string) error {
 	// directory with root's ownership.
 	out, err := exec.Command("systemctl", "cat", updateUnit).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("aether-server update restarts the %s systemd unit, and this host has none (systemctl cat %s: %w: %s); replace the binaries with `sudo aether update` and restart aether-server yourself",
-			updateUnit, updateUnit, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s update restarts the %s systemd unit, and this host has none (systemctl cat %s: %w: %s); replace the binaries with `sudo aether update` and restart the server yourself",
+			selfupdate.ServerCommand(), updateUnit, updateUnit, err, strings.TrimSpace(string(out)))
 	}
 	if user := unitProperty("User"); user != "" && user != "root" {
-		return fmt.Errorf("the %s unit runs as %s: aether-server update needs the root unit that `aether-server install` writes; use `sudo aether update` and restart aether-server instead", updateUnit, user)
+		return fmt.Errorf("the %s unit runs as %s: %[3]s update needs the root unit that `%[3]s install` writes; use `sudo aether update` and restart the server instead",
+			updateUnit, user, selfupdate.ServerCommand())
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -98,6 +99,10 @@ func updateCmd(args []string) error {
 		return fmt.Errorf("the %s unit runs %s, not this binary (%s): run `sudo %s update`", updateUnit, unitExe, self, unitExe)
 	}
 	stateDir, database := server.UpdateStateDir(*o.dataDir), server.StorePath(*o.dataDir)
+	ledger, err := server.DataLedger(*o.dataDir, *o.minFreeDisk, *o.sessionRuntime)
+	if err != nil {
+		return err
+	}
 	baseURL := selfupdate.DefaultChecker().BaseURL()
 	if *channel != "" {
 		return setChannel(context.Background(), os.Stdout, baseURL, stateDir, database, *channel, *yes)
@@ -126,7 +131,7 @@ func updateCmd(args []string) error {
 		}
 		return restartIfStale(self, *o.addr, database, prepareVMs)
 	}
-	fmt.Printf("aether-server %s -> %s\n%s/releases/tag/%s\n", version.Version, target, baseURL, target)
+	fmt.Printf("%s %s -> %s\n%s/releases/tag/%s\n", selfupdate.ServerCommand(), version.Version, target, baseURL, target)
 
 	var staged *serverupdate.Staged
 	if err := step(os.Stdout, "checking and downloading the release", func() (err error) {
@@ -135,6 +140,7 @@ func updateCmd(args []string) error {
 			Self:     self,
 			StateDir: stateDir,
 			Database: database,
+			Ledger:   ledger,
 			// Read without opening the store, so without migrating it.
 			Schema: func(context.Context) (int, error) { return store.ReadSchemaVersion(database) },
 			Now:    time.Now,
@@ -146,7 +152,7 @@ func updateCmd(args []string) error {
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if out, err := exec.CommandContext(probeCtx, self, "version").CombinedOutput(); err != nil {
-		return errors.Join(fmt.Errorf("the new aether-server does not run: %w: %s", err, strings.TrimSpace(string(out))), staged.Undo())
+		return errors.Join(fmt.Errorf("the new %s does not run: %w: %s", selfupdate.ServerCommand(), err, strings.TrimSpace(string(out))), staged.Undo())
 	}
 	// After an undo the previous binary is back, and may still be running:
 	// it puts back its own files, which the failed step may have replaced.
@@ -233,7 +239,7 @@ func updateTarget(ctx context.Context, w io.Writer, baseURL, stateDir, database,
 	running := selfupdate.Running()
 	if !serverupdate.Offers(channel, running, m.Release()) {
 		if serverupdate.Waits(running, m.Release()) {
-			_, _ = fmt.Fprintf(w, "aether-server %s stays on its build until %s reaches it: %s is at %s\n",
+			_, _ = fmt.Fprintf(w, "%s %s stays on its build until %s reaches it: %s is at %s\n", selfupdate.ServerCommand(),
 				buildLabel(running), channel, channel, buildLabel(m.Release()))
 		}
 		return version.Version, nil
@@ -246,7 +252,7 @@ func updateTarget(ctx context.Context, w io.Writer, baseURL, stateDir, database,
 // binary again instead. So does a start systemd refuses, which leaves no
 // process to count the trial and roll it back.
 func restartOnto(staged *serverupdate.Staged, database string) error {
-	if err := step(os.Stdout, "stopping aether-server; sessions keep running", func() error {
+	if err := step(os.Stdout, "stopping "+selfupdate.ServerCommand()+"; sessions keep running", func() error {
 		if out, err := exec.Command("systemctl", "stop", updateUnit).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl stop %s: %w: %s", updateUnit, err, out)
 		}
@@ -264,9 +270,9 @@ func restartOnto(staged *serverupdate.Staged, database string) error {
 			snapErr = errors.Join(snapErr, staged.Undo())
 		}
 	}
-	starting := "starting aether-server"
+	starting := "starting " + selfupdate.ServerCommand()
 	if snapErr != nil {
-		starting = "starting the previous aether-server " + version.Version + " again"
+		starting = "starting the previous " + selfupdate.ServerCommand() + " " + version.Version + " again"
 	}
 	var out []byte
 	err := step(os.Stdout, starting, func() (err error) {
@@ -297,7 +303,7 @@ func restartOnto(staged *serverupdate.Staged, database string) error {
 // awaitUpdate says what it waits for, waits for the new binary to commit
 // or be rolled back, and prints one line per component.
 func awaitUpdate(stateDir, database, target string, staged *serverupdate.Staged, pidBefore string, began time.Time) error {
-	fmt.Printf("waiting for aether-server %s to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session\n", target)
+	fmt.Printf("waiting for %s %s to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session\n", selfupdate.ServerCommand(), target)
 	deadline := time.Now().Add(updateTimeout)
 	var out serverupdate.Outcome
 	seen := -1
@@ -321,9 +327,9 @@ func awaitUpdate(stateDir, database, target string, staged *serverupdate.Staged,
 	if out.RolledBack {
 		return fmt.Errorf("the update to %s was rolled back: %s\n%s", target, out.Error, updateJournal)
 	}
-	fmt.Printf("aether-server  %s -> %s  restarted in %s (pid %s -> %s)\n", version.Version, target, time.Since(began).Round(time.Second), pidBefore, unitPID())
+	fmt.Printf("%-17s  %s -> %s  restarted in %s (pid %s -> %s)\n", selfupdate.ServerCommand(), version.Version, target, time.Since(began).Round(time.Second), pidBefore, unitPID())
 	for _, path := range staged.Binaries[1:] {
-		fmt.Printf("%-14s %s  %s\n", filepath.Base(path), path, target)
+		fmt.Printf("%-17s  %s  %s\n", filepath.Base(path), path, target)
 	}
 	return nil
 }
@@ -385,7 +391,7 @@ func restartIfStale(self, addr, database string, prepareVMs func(context.Context
 			return fmt.Errorf("read the binary %s pid %s runs: %w", updateUnit, pid, serr)
 		}
 		if os.SameFile(installed, running) {
-			fmt.Printf("aether-server %s is up to date\n", version.Version)
+			fmt.Printf("%s %s is up to date\n", selfupdate.ServerCommand(), version.Version)
 			return nil
 		}
 		verb = "restart"
@@ -419,9 +425,9 @@ func restartIfStale(self, addr, database string, prepareVMs func(context.Context
 			if conn, derr := net.DialTimeout("tcp", dial, time.Second); derr == nil {
 				_ = conn.Close()
 				if verb == "start" {
-					fmt.Printf("aether-server  %s  started (pid %s)\n", version.Version, started)
+					fmt.Printf("%s  %s  started (pid %s)\n", selfupdate.ServerCommand(), version.Version, started)
 				} else {
-					fmt.Printf("aether-server  %s  restarted onto the installed binary (pid %s -> %s)\n", version.Version, pid, started)
+					fmt.Printf("%s  %s  restarted onto the installed binary (pid %s -> %s)\n", selfupdate.ServerCommand(), version.Version, pid, started)
 				}
 				return nil
 			}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 )
 
 // autonomousQuiet ends an autonomous turn whose agent reports no result for
@@ -50,7 +50,7 @@ var claudeFrames = []map[string]string{
 type Task struct {
 	ID string `json:"id"`
 	// Type is Claude Code's task type, such as local_bash, local_agent or
-	// local_workflow.
+	// local_workflow, or subagent for an OpenCode child session.
 	Type        string `json:"type,omitempty"`
 	Description string `json:"description,omitempty"`
 	// Holds says the run stays working until the task ends.
@@ -62,6 +62,9 @@ type liveTask struct {
 	ambient          bool
 	// dismissed marks a task the user cancelled the wait for.
 	dismissed bool
+	// turn is the prompted turn an OpenCode child started in, zero for one
+	// started with no prompt open.
+	turn int64
 }
 
 // holds reports whether the run waits for the task (agentstatus.HeldTask).
@@ -91,9 +94,10 @@ type sdkMessage struct {
 }
 
 type updateHead struct {
-	Kind   string `json:"sessionUpdate"`
-	Status string `json:"status"`
-	Meta   struct {
+	Kind       string `json:"sessionUpdate"`
+	Status     string `json:"status"`
+	ToolCallID string `json:"toolCallId"`
+	Meta       struct {
 		Origin *struct {
 			Kind string `json:"kind"`
 		} `json:"_claude/origin"`
@@ -181,8 +185,14 @@ func (s *Session) sdkMessage(raw json.RawMessage) {
 	default:
 		return
 	}
+	s.tasksChangedLocked(held)
+}
+
+// tasksChangedLocked records the live task set after a change from held
+// tasks the run waited for.
+func (s *Session) tasksChangedLocked(held int) {
 	if s.heldLocked() < held {
-		// Claude Code reports back on the task in a turn of its own, which
+		// The agent reports back on the task in a turn of its own, which
 		// starts right after the running turn, if any, ends.
 		if s.turnActive || s.autonomous {
 			s.endedInTurn = true
@@ -192,6 +202,58 @@ func (s *Session) sdkMessage(raw json.RawMessage) {
 	}
 	s.logTasksLocked()
 	s.settleLocked()
+}
+
+// childUpdateMethod is the notification opencode acp sends about its child
+// sessions once the client sets _meta["opencode/child-session-updates"].
+const childUpdateMethod = "opencode/session/child_update"
+
+// childUpdate is one childUpdateMethod notification: a status of the child
+// session, or an update it streamed.
+type childUpdate struct {
+	RootSessionID  string          `json:"rootSessionId"`
+	ChildSessionID string          `json:"childSessionId"`
+	Title          string          `json:"title"`
+	Type           string          `json:"type"`
+	Status         string          `json:"status"`
+	Update         json.RawMessage `json:"update"`
+}
+
+// childUpdate holds the run while an OpenCode child session runs. OpenCode
+// runs every subagent in the background and starts a turn of its own on its
+// result.
+func (s *Session) childUpdate(u childUpdate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.progressAt = time.Now()
+	s.subagentAt = s.progressAt
+	t := s.tasks[u.ChildSessionID]
+	if u.Type == "update" {
+		// Without the request, OpenCode sends these as session/update while
+		// the prompt that started the child is open, and drops the rest.
+		if t != nil && s.turnActive && t.turn == s.turn {
+			s.updateLocked("", u.Update)
+		}
+		return
+	}
+	held := s.heldLocked()
+	switch u.Status {
+	case "created", "running":
+		if t != nil || len(s.tasks) >= maxChildren {
+			return
+		}
+		description, _ := cutTail(u.Title, maxShrunkString)
+		t = &liveTask{typ: "subagent", description: description}
+		if s.turnActive {
+			t.turn = s.turn
+		}
+		s.tasks[u.ChildSessionID] = t
+	case "completed", "failed", "interrupted":
+		delete(s.tasks, u.ChildSessionID)
+	default:
+		return
+	}
+	s.tasksChangedLocked(held)
 }
 
 // trackTaskCallLocked fills in the type of the task a tool call started and
@@ -372,18 +434,32 @@ func (s *Session) trackLocked(head updateHead) {
 }
 
 // openAutonomousLocked starts an autonomous turn for agent work that arrived
-// with no prompt open, from an agent whose adapter runs turns of its own.
+// with no prompt open, from an agent whose adapter runs turns of its own, or
+// from OpenCode while the run waits on its child or the turn reporting back
+// on one.
 func (s *Session) openAutonomousLocked() {
-	if !s.cfg.ClaudeCode || s.turnActive || s.autonomous || s.closed {
+	own := s.cfg.ClaudeCode || s.cfg.ChildUpdates && s.backgroundLocked()
+	if !own || s.turnActive || s.autonomous || s.closed {
 		return
 	}
 	s.proj.closeText()
 	s.turn++
-	s.autonomous, s.resulted, s.origin, s.holdIdle = true, false, "", false
+	s.autonomous, s.resulted, s.origin, s.holdIdle, s.warning = true, false, "", false, ""
 	s.turnAt = time.Now()
 	s.lastUpdate, s.owedUntil = time.Now(), time.Time{}
 	s.emitLocked(Item{Kind: KindTurnStart, Autonomous: true})
 	s.relogTasksLocked()
+}
+
+// yieldAutonomousLocked ends OpenCode's autonomous turn for a prompt, which
+// opencode acp takes at once: a new session/prompt stops its reading of the
+// turn it started on its own and keeps following its children
+// (packages/cli/src/acp/turn.ts open at v2.4.5). OpenCode sends nothing when
+// that turn ends, so the prompt would otherwise wait out autonomousQuiet.
+func (s *Session) yieldAutonomousLocked() {
+	if s.cfg.ChildUpdates && s.autonomous && !s.turnActive {
+		s.endAutonomousLocked("end_turn")
+	}
 }
 
 // settleLocked ends the autonomous turn once the agent reported its result,
@@ -421,7 +497,7 @@ func (s *Session) autonomousOverLocked() bool {
 		return false
 	}
 	limit := autonomousQuiet
-	if s.proj.toolsOpen() {
+	if s.proj.toolsAwaited() || s.adoptedTurn && s.proj.toolsOpen() {
 		limit = autonomousStale
 	}
 	quiet := time.Since(s.lastUpdate)
@@ -453,8 +529,11 @@ func (s *Session) quietCheck() {
 
 func (s *Session) endAutonomousLocked(stop string) {
 	s.proj.endTurn()
+	if s.steeredReset {
+		s.clearedLocked()
+	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: stop, Autonomous: true, Origin: s.origin})
-	s.autonomous, s.resulted, s.origin, s.compacting = false, false, "", false
+	s.autonomous, s.adoptedTurn, s.resulted, s.origin, s.compacting = false, false, false, "", false
 	// A prompt that stopped short before its background wait keeps its
 	// reason through the follow-ups.
 	if s.idleStop == "" || s.idleStop == "end_turn" {
@@ -463,7 +542,7 @@ func (s *Session) endAutonomousLocked(stop string) {
 	if len(s.queue) > 0 && !s.closingLocked() {
 		next := s.queue[0]
 		s.queue = s.queue[1:]
-		s.startTurnLocked(next.blocks, next.delivered, next.tag)
+		s.startQueuedLocked(next, next.delivered)
 		return
 	}
 	s.followUpLocked()
@@ -473,7 +552,10 @@ func (s *Session) stateLocked(st TurnState) {
 	s.reported = st
 	s.reported.Failed = nil
 	if s.cfg.OnState != nil {
-		st.TurnStartedAt, st.Turn = s.turnAt.UTC(), s.turn
+		st.TurnStartedAt, st.Turn, st.Warning = s.turnAt.UTC(), s.turn, s.warning
+		if s.warning != "" {
+			s.shown = s.warnings
+		}
 		s.callback(func() { s.cfg.OnState(st) })
 	}
 }

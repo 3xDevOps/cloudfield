@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -49,13 +49,16 @@ type terminalSupervision struct {
 	metadataPending  bool
 	ownershipBlocked bool
 	persistPending   bool
+	// freshShell marks a main shell this server started, which must not
+	// inherit the terminal state recorded from the tab's previous process.
+	freshShell bool
 	// cleanupPending keeps the registry and container identity in place when
 	// an exited terminal cannot yet be destroyed or its row removed.
 	cleanupPending bool
 }
 
 func terminalContainerName(member domain.MemberID) string {
-	return "aether-terminal-" + string(member)
+	return "terminal-" + string(member)
 }
 
 func terminalCreationKey(member domain.MemberID) string {
@@ -124,13 +127,16 @@ func (s *Scheduler) ensureTerminalAdmittedLocked(ctx context.Context, member dom
 		terminal, err = s.ensureTerminalLocked(ctx, member)
 	}
 	if !errors.Is(err, ErrDiskFull) || ctx.Err() != nil {
+		s.countRefusal(ctx, &memoryClaim{op: opStart}, err)
 		return terminal, err
 	}
 	lock := s.terminalLock(member)
 	lock.Unlock()
 	s.reclaimDisk(ctx, member)
 	lock.Lock()
-	return s.ensureTerminalLocked(ctx, member)
+	terminal, err = s.ensureTerminalLocked(ctx, member)
+	s.countRefusal(ctx, &memoryClaim{op: opStart}, err)
+	return terminal, err
 }
 
 func (s *Scheduler) ensureTerminalLocked(ctx context.Context, member domain.MemberID) (*domain.Terminal, error) {
@@ -234,6 +240,7 @@ func (s *Scheduler) ensureTerminalLocked(ctx context.Context, member domain.Memb
 	terminal := &domain.Terminal{Member: member, ContainerID: string(cid), Image: image, StartedAt: st.startedAt}
 	sup := s.registerTerminal(terminal, terminalReservation.userReservation, plan.Home)
 	sup.persistPending = true
+	sup.freshShell = true
 	if err := s.ensureTerminalReady(ctx, sup, terminal); err != nil {
 		return nil, err
 	}
@@ -301,7 +308,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		NestedDocker:     true,
 		Sudo:             plan.Sudo,
 	}
-	spec.Fingerprint = terminalFingerprint(spec, s.cfg.StandardImage)
+	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
 	createdUser := plan.User
@@ -329,9 +336,17 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 // created from. The image is the standard image, not the member's: saving
 // the environment changes the member's image without changing the kept
 // container, and only the standard image can differ for a given container
-// otherwise. Env values are hashed, never stored.
+// otherwise. Env values are hashed, never stored. The pinned mark is left
+// out: a terminal made before the mark keeps its unmarked pins until it is
+// made again, rather than being replaced and losing what it did not save.
 func terminalFingerprint(spec runtime.Spec, standardImage string) string {
 	spec.Image, spec.Name, spec.CreationKey, spec.Fingerprint = standardImage, "", "", ""
+	spec.Mounts = slices.Clone(spec.Mounts)
+	for i := range spec.Mounts {
+		if spec.Mounts[i].Kind == runtime.MountPinned {
+			spec.Mounts[i].Kind = ""
+		}
+	}
 	data, err := json.Marshal(spec)
 	if err != nil {
 		panic(fmt.Sprintf("scheduler: fingerprint terminal spec: %v", err))
@@ -411,10 +426,16 @@ func (s *Scheduler) DestroyStoppedTerminal(ctx context.Context, member domain.Me
 }
 
 // destroyKeptTerminalLocked destroys the container found by the member's
-// creation key. With onlyStopped, a supervised or running one is left alone.
+// creation key. With onlyStopped, a supervised or running one is left alone;
+// without, the Docker container a VM replaced as the terminal goes too.
 func (s *Scheduler) destroyKeptTerminalLocked(ctx context.Context, member domain.MemberID, onlyStopped bool) (bool, error) {
 	if onlyStopped && s.lookupLiveTerminal(member) != nil {
 		return false, nil
+	}
+	if kept, ok := s.cfg.Runtime.(replacedContainerRemover); ok && !onlyStopped {
+		if _, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member), false); err != nil {
+			return false, fmt.Errorf("scheduler: destroy kept terminal: %w", err)
+		}
 	}
 	cid, err := s.cfg.Runtime.FindByCreationKey(ctx, terminalCreationKey(member))
 	if errors.Is(err, runtime.ErrNotFound) {
@@ -580,10 +601,13 @@ func (s *Scheduler) ensureTerminalReady(ctx context.Context, sup *terminalSuperv
 		s.mu.Unlock()
 	}
 	if !s.hasTerminalSession(sup.member, terminalTabMain) {
-		if err := s.attachTerminalSession(ctx, sup.member, sup.containerID); err != nil {
+		if err := s.attachTerminalSession(ctx, sup.member, sup.containerID, sup.freshShell); err != nil {
 			return fmt.Errorf("scheduler: attach terminal: %w", err)
 		}
 	}
+	s.mu.Lock()
+	sup.freshShell = false
+	s.mu.Unlock()
 	if sup.persistPending {
 		if err := s.cfg.Store.PutTerminal(ctx, terminal); err != nil {
 			return fmt.Errorf("scheduler: persist terminal: %w", err)
@@ -776,7 +800,7 @@ func (s *Scheduler) hasTerminalSession(member domain.MemberID, tab string) bool 
 	return slices.Contains(s.cfg.PTY.ActiveSessions(terminalPrefix(member)), key)
 }
 
-func (s *Scheduler) attachTerminalSession(ctx context.Context, member domain.MemberID, cid runtime.ID) error {
+func (s *Scheduler) attachTerminalSession(ctx context.Context, member domain.MemberID, cid runtime.ID, fresh bool) error {
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err != nil {
 		return err
@@ -785,7 +809,11 @@ func (s *Scheduler) attachTerminalSession(ctx context.Context, member domain.Mem
 		_ = att.Close()
 		return nil
 	}
-	if sessionErr := s.cfg.PTY.StartSession(ctx, ptyhost.TerminalSession(member, terminalTabMain), att); sessionErr != nil {
+	start := s.cfg.PTY.StartSession
+	if fresh {
+		start = s.cfg.PTY.StartFreshSession
+	}
+	if sessionErr := start(ctx, ptyhost.TerminalSession(member, terminalTabMain), att); sessionErr != nil {
 		_ = att.Close()
 		return fmt.Errorf("scheduler: start terminal: %w", sessionErr)
 	}
@@ -918,7 +946,7 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 			return fmt.Errorf("scheduler: exec terminal tab %q fallback: %w", tab, err)
 		}
 	}
-	if err := s.cfg.PTY.StartSession(ctx, ptyhost.TerminalSession(member, tab), att); err != nil {
+	if err := s.cfg.PTY.StartFreshSession(ctx, ptyhost.TerminalSession(member, tab), att); err != nil {
 		_ = att.Close()
 		return fmt.Errorf("scheduler: start terminal tab %q: %w", tab, err)
 	}

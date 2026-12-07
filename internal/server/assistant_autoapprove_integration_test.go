@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // TestIntegrationAssistantAutoApprove drives auto-approval through the wired
@@ -46,9 +46,7 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 	if st := env.status(); st.AutoApprove {
 		t.Fatalf("auto-approval of a new member = %+v, want off", st)
 	}
-	if perr := env.call(protocol.MethodAssistantStart, protocol.AssistantStartParams{}, nil); perr != nil {
-		t.Fatalf("assistant.start: %v", perr)
-	}
+	env.holdTurn(nil)
 	frames := env.watch(ctx, 0)
 	conn, err := net.Dial("unix", filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock"))
 	if err != nil {

@@ -1,10 +1,10 @@
 import type { ComponentType } from 'react'
-import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, ServerCog, Settings, Sparkles } from '@/components/icons'
-import type { Capability } from '@/store/hooks'
+import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Sparkles } from '@/components/icons'
+import type { Capability } from '@/lib/capability'
 
-export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'remote-access'
+export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'machines' | 'remote-access'
 
-export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean }
+export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean }
 
 export type Category = {
   id: CategoryID
@@ -32,11 +32,12 @@ export const categories: Category[] = [
   { id: 'notifications', group: 'You', title: 'Notifications', purpose: 'Where and how often Cloudfield pushes to you.', Icon: Bell },
   { id: 'watches', group: 'You', title: 'Watches', purpose: 'Sessions and pull requests the server watches for you, and what it told you.', Icon: Eye },
   { id: 'memory', group: 'You', title: 'Memory', purpose: 'Private preferences the assistant uses.', Icon: Brain },
-  { id: 'assistant', group: 'You', title: 'Assistant', purpose: 'What the built-in assistant may do without asking.', Icon: Sparkles },
+  { id: 'assistant', group: 'You', title: 'Assistant', purpose: 'Whether you use the built-in assistant, its model and what it may do without asking.', Icon: Sparkles },
   { id: 'children', group: 'You', title: 'Subsessions', purpose: 'Whether agents in your sessions may start other agents, and on which accounts.', Icon: Network },
   { id: 'usage', group: 'You', title: 'Usage', purpose: 'Subscription usage of your agent accounts.', Icon: Gauge },
   { id: 'this-computer', group: 'This computer', title: 'This computer', purpose: 'The server this computer links to and the files it syncs.', Icon: Monitor },
   { id: 'server', group: 'Server', title: 'Server', purpose: 'The Cloudfield server every member shares.', Icon: ServerCog },
+  { id: 'machines', group: 'Server', title: 'Machines', purpose: 'What the machine has free for sessions, and why a launch or a wake was refused.', Icon: Server },
   { id: 'remote-access', group: 'Server', title: 'Remote access', purpose: 'How this server is reached from outside its network.', Icon: Globe },
 ]
 
@@ -51,6 +52,7 @@ export const entries: SettingEntry[] = [
   { id: 'saved-launch-defaults', category: 'launch', label: 'Saved defaults', help: 'The agent, mode, model, account and fallback a launch starts from.', keywords: 'launch defaults agent mode model account fallback remember preselect shared', visible: (g) => g.member && g.cap.hasMethod('launch.defaults.get') },
   { id: 'agents-list', category: 'agents', label: 'Agent sign-in', help: 'Each agent\'s sign-in state, with the Agents page to install, sign in or update.', keywords: 'agents agent claude codex opencode login log in sign in signin auth install update cli account', visible: (g) => g.cap.hasMethod('agent.list') },
   { id: 'connectors', category: 'connections', label: 'ChatGPT and Claude', help: 'Connect ChatGPT or Claude to Cloudfield over MCP.', keywords: 'mcp connector chatgpt claude plugin oauth pairing code revoke' },
+  { id: 'linear', category: 'connections', label: 'Linear', help: 'Connect Linear with a personal API key to list your issues and start sessions from them.', keywords: 'linear issues tickets api key', visible: (g) => g.cap.hasMethod('linear.status') },
   { id: 'github', category: 'connections', label: 'GitHub', help: 'Connect GitHub to choose repositories and let sessions publish changes.', keywords: 'github oauth repository import', visible: (g) => g.admin && g.cap.hasMethod('github.oauth.status') },
   { id: 'push', category: 'notifications', label: 'Notify this device when a session needs me', help: 'Push notifications on this device.', keywords: 'notification alert phone browser push' },
   { id: 'level', category: 'notifications', label: 'How often', help: 'Push what blocks you at once and batch the rest, daily or every 30 minutes, or push everything.', keywords: 'notification level digest batch daily summary often frequency', visible: (g) => g.cap.hasMethod('notify.prefs.get') },
@@ -60,6 +62,9 @@ export const entries: SettingEntry[] = [
   { id: 'watch-list', category: 'watches', label: 'Watches', help: 'What the server watches for you, its state and every notice it sent.', keywords: 'watch follow notify subscribe session pull request ci merged review', visible: (g) => g.member && g.cap.hasMethod('watch.list') },
   { id: 'preferences-enabled', category: 'memory', label: 'Use my preferences in the assistant', help: 'Turn off to stop the assistant reading or saving preferences.', keywords: 'memory remember preferences assistant private', visible: (g) => g.member && g.assistant && g.cap.hasMethod('preference.list') },
   { id: 'preference-list', category: 'memory', label: 'What the assistant remembers about me', help: 'Add, edit, turn off or forget your private preferences.', keywords: 'memory remember preferences forget private assistant', visible: (g) => g.member && g.cap.hasMethod('preference.list') },
+  { id: 'export-import', category: 'memory', label: 'Export and import', help: 'One file with your preferences, the team-memory notes you typed and your environment recipe.', keywords: 'export import download backup move file portable json recipe environment', visible: (g) => g.member && g.cap.hasMethod('member.export') },
+  { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
+  { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },
   { id: 'auto-approve', category: 'assistant', label: 'Let the assistant act without asking', help: 'Launch, message and stop your runs without an approval card.', keywords: 'auto approve approval card', visible: (g) => g.assistant },
   { id: 'approval-rules', category: 'assistant', label: 'Approval rules', help: 'The kinds of action the assistant does without asking, and Revoke for each.', keywords: 'always approve rule revoke approval card', visible: (g) => g.assistant && g.cap.hasMethod('assistant.rules') },
   { id: 'child-runs', category: 'children', label: 'Let my sessions start subsessions', help: 'Agents in your sessions start other agents, such as a reviewer on another model.', keywords: 'subsessions delegate subagent review agent', visible: (g) => g.member && g.cap.hasMethod('child.settings') },
@@ -71,12 +76,15 @@ export const entries: SettingEntry[] = [
   { id: 'danger-zone', category: 'this-computer', label: 'Clear local state', help: 'Forget every server, edge sign-in and device key on this computer.', keywords: 'reset logout disconnect clear forget danger', visible: (g) => g.cap.hasLocal('link.reset') },
   { id: 'version', category: 'server', label: 'Version', help: 'Server version and updates.', keywords: 'update upgrade release tailnet' },
   { id: 'release-channel', category: 'server', label: 'Release channel', help: 'Stable, Beta or Nightly: the releases the server and its apps follow.', keywords: 'update upgrade nightly beta stable channel promote', visible: (g) => g.cap.hasMethod('server.release_channel_set') },
+  { id: 'auto-update', category: 'server', label: 'Automatic updates', help: 'Whether the server installs a release by itself: off, when idle, or as soon as it is out.', keywords: 'update upgrade automatic auto idle restart nightly', visible: (g) => g.autoUpdate && g.cap.hasMethod('server.auto_update_set') },
   { id: 'disk', category: 'server', label: 'Disk and performance', help: 'CPU, memory, disk and Docker storage.', keywords: 'disk storage cpu memory insights system' },
   { id: 'run-limits', category: 'server', label: 'Session limits', help: 'Memory, CPU and process ceiling for every session.', keywords: 'memory cpu pids processes limit ceiling resources oom', visible: (g) => g.superAdmin && g.cap.hasMethod('server.run_limits') },
+  { id: 'live-session-limit', category: 'server', label: 'Live sessions per member', help: 'How many live sessions and subsessions a member may have when they start or reopen one.', keywords: 'limit cap sessions subsessions member saturate', visible: (g) => g.superAdmin && g.cap.hasMethod('server.live_session_limit') },
   { id: 'docker', category: 'server', label: 'Docker inside sessions', help: 'Lets agents build and run containers inside their sessions.', keywords: 'sysbox docker compose buildx container', visible: (g) => g.superAdmin && g.cap.hasMethod('server.sysbox.status') },
   { id: 'retained-containers', category: 'server', label: 'Retained sandboxes', help: 'Remove sandboxes that finished sessions keep.', keywords: 'cleanup free disk release', visible: (g) => g.admin && g.cap.hasMethod('run.release') },
   { id: 'workspace-settings', category: 'server', label: 'Workspace settings and budget', help: "The active workspace's settings, on its page.", keywords: 'budget limit workspace repository', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.workspace && g.cap.hasMethod('workspace.settings') },
   { id: 'members', category: 'server', label: 'Members and devices', help: 'Invite members and approve devices, on the Members page.', keywords: 'invite member device approve', link: { name: 'members' }, visible: (g) => g.admin && g.cap.hasMethod('member.list') },
+  { id: 'machine', category: 'machines', label: 'Machine capacity', help: 'Free memory and disk against what a launch needs, session VMs, and why the last launch and wake were refused.', keywords: 'capacity machine host memory ram disk storage stall pressure floor reserve vm frozen asleep saved room refused refusal launch wake waiting subsession queued counters idle', visible: (g) => g.cap.hasMethod('server.capacity') },
   { id: 'edge', category: 'remote-access', label: 'Remote access', help: 'Edge, server id, access policy and owner.', keywords: 'edge owner claim server id policy tunnel', visible: (g) => g.cap.hasMethod('server.edge') },
 ]
 

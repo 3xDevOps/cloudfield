@@ -61,10 +61,10 @@ describe('where the gateway says the failure happened', () => {
       connection: 'reconnecting',
       linkStatus: edgeLink,
       unreachable: 'edge-refused',
-      unreachableAt: { layer: 'server-registration', server_id: 'srv123', edge: 'edge.onaether.dev' },
+      unreachableAt: { layer: 'server-registration', server_id: 'srv123', edge: 'edge.cloudfield.ai' },
     })
     expect(renderHook(useConnectionProblem).result.current).toBe(
-      'Server registration failed · edge.onaether.dev refused the connection to server srv123',
+      'Server registration failed · edge.cloudfield.ai refused the connection to server srv123',
     )
   })
 
@@ -97,4 +97,18 @@ it('names the servers the edge does see online when the linked one is not', () =
   expect(renderHook(useConnectionProblem).result.current).toBe(
     'Server registration failed · edge.example.test has no live registration for server srv123 - compare with sudo aether-server edge status on that host; edge.example.test sees workstation (srv456) online, and this dashboard is linked to server srv123',
   )
+})
+
+it('shows the edge text of a refusal from a retired address', () => {
+  useStore.setState({
+    connection: 'reconnecting',
+    linkStatus: { ...linkStatus, addr: '', edge_url: 'https://old.example.test', server_id: 'srv123' },
+    unreachable: 'edge-refused',
+    retiredText: 'https://old.example.test is retired; this edge is at https://new.example.test',
+  })
+  expect(renderHook(useConnectionProblem).result.current).toBe(
+    'Authorization failed · old.example.test refused the connection to server srv123: https://old.example.test is retired; this edge is at https://new.example.test',
+  )
+  useStore.getState().setUnreachable(null)
+  expect(useStore.getState().retiredText).toBeNull()
 })

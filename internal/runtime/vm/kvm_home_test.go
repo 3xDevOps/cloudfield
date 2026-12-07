@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,9 +22,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/3xDevOps/Aether/internal/guest/guestpb"
-	"github.com/3xDevOps/Aether/internal/guest/home"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const sessionUser = "1000:1000"
@@ -261,6 +262,38 @@ func TestKVMIsolatedHomeWritesOnlyItsLogin(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(memberHome, "escaped")); err == nil {
 		t.Error("a guest process wrote the real home through the file service")
+	}
+}
+
+// TestKVMHomeTakesNoSpaceBelowTheDiskReserve runs a session on a server
+// whose reserve no filesystem has free.
+func TestKVMHomeTakesNoSpaceBelowTheDiskReserve(t *testing.T) {
+	e := kvmEngine(t)
+	e.cfg.MinFreeDisk = math.MaxInt64
+	memberHome := filepath.Join(e.root, "..", "src-reserve")
+	t.Cleanup(func() { _ = os.RemoveAll(memberHome) })
+	writeHome(t, memberHome, map[string]string{"notes": "hello", "login.json": "token-1", "old": "x"})
+	kvmUserSession(t, e, "run-vmhome-r", runtime.Mount{HostPath: memberHome, ContainerPath: "/root"})
+	if out, code := vmRun(t, e, "run-vmhome-r", "head -c 2097152 /dev/zero >> /root/notes"); code == 0 || !strings.Contains(out, "No space left on device") {
+		t.Errorf("a 2 MiB append to the home below the reserve: %d %q", code, out)
+	}
+	if out, code := vmRun(t, e, "run-vmhome-r", "head -c 4 /dev/zero > /root/new"); code == 0 || !strings.Contains(out, "No space left on device") {
+		t.Errorf("a new file in the home below the reserve: %d %q", code, out)
+	}
+	script := "printf HELLO | dd of=/root/notes conv=notrunc status=none && printf token-2 > /root/login.json && rm /root/old && mkdir /root/dir && mv /root/new /root/dir/new && cat /root/notes /root/login.json && truncate -s 2 /root/notes"
+	if out, code := vmRun(t, e, "run-vmhome-r", script); code != 0 || out != "HELLOtoken-2" {
+		t.Errorf("an overwrite, a login written again, a delete, a rename and a truncate below the reserve: %d %q", code, out)
+	}
+	if out, code := vmRun(t, e, "run-vmhome-r", "stat -f -c %a /root"); code != 0 || strings.TrimSpace(out) != "0" {
+		t.Errorf("the home's available blocks below the reserve: %d %q", code, out)
+	}
+	for name, want := range map[string]string{"notes": "HE", "login.json": "token-2", "dir/new": ""} {
+		if data, err := os.ReadFile(filepath.Join(memberHome, name)); err != nil || string(data) != want {
+			t.Errorf("the home's %s holds %q, %v; want %q", name, data, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(memberHome, "old")); err == nil {
+		t.Error("a file deleted below the reserve is still in the home")
 	}
 }
 

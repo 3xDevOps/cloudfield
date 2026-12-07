@@ -5,16 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // gatedEnv builds a test env whose fakePTY enforces the real write gate
@@ -215,7 +216,7 @@ func TestWorkspaceSettingsRechecksAdminAfterDemotion(t *testing.T) {
 	ctx := context.Background()
 	_, _ = addMember(t, e, "Second admin", domain.RoleAdmin, false)
 	params, err := json.Marshal(protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: domain.SteerOthersAdminsOnly,
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +271,7 @@ func TestSteerOthersAdminsOnly(t *testing.T) {
 	admin := controlClient(t, e)
 	var sr protocol.WorkspaceSettingsResult
 	if err := admin.Call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: domain.SteerOthersAdminsOnly,
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly),
 	}, &sr); err != nil {
 		t.Fatalf("workspace.settings: %v", err)
 	}
@@ -306,7 +307,7 @@ func TestSteerOthersAdminsOnly(t *testing.T) {
 
 	// workspace.settings itself is admin-only.
 	wantDenied(t, cc.Call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: "",
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(""),
 	}, nil), "collaborator workspace.settings")
 }
 
@@ -341,10 +342,41 @@ func TestHandoffOwnerOrAdminOnly(t *testing.T) {
 		t.Fatalf("subscribe: %v", err)
 	}
 	defer sub.Close() //nolint:errcheck
+	// The transfer happens under the session's ownership, which a launch
+	// holds while it gives its context pack's first delivery.
+	owners := make(chan domain.MemberID, 2)
+	owner := func() {
+		got, gerr := e.store.GetRun(ctx, own.ID)
+		if gerr != nil {
+			t.Error(gerr)
+			return
+		}
+		owners <- got.MemberID
+	}
+	e.runs.mu.Lock()
+	e.runs.onHold = func(run domain.RunID) (func(), bool) {
+		if run != own.ID {
+			return func() {}, true
+		}
+		owner()
+		return owner, true
+	}
+	e.runs.mu.Unlock()
 	if herr := cc.Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
 		RunID: string(own.ID), ToMemberID: string(om.ID),
 	}, nil); herr != nil {
 		t.Fatalf("owner handoff: %v", herr)
+	}
+	e.runs.mu.Lock()
+	e.runs.onHold = nil
+	e.runs.mu.Unlock()
+	close(owners)
+	var seen []domain.MemberID
+	for o := range owners {
+		seen = append(seen, o)
+	}
+	if !slices.Equal(seen, []domain.MemberID{cm.ID, om.ID}) {
+		t.Errorf("owners as the hold began and ended = %v; want the transfer inside it", seen)
 	}
 	select {
 	case ev := <-sub.Events():

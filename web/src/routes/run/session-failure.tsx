@@ -1,5 +1,6 @@
 import { signedOutTitle } from '@/components/agents/agent-copy'
-import { useState } from 'react'
+import { agentLabel } from '@/components/launch/modes'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -14,8 +15,8 @@ import {
 import { AskAssistantButton } from '@/components/assistant/ask'
 import { CloseWarnings, useCloseCheck, warningScroll } from '@/components/close-warnings'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
-import { api } from '@/lib/api'
+import { CalloutRow } from '@/components/ui/callout'
+import { api, ApiError } from '@/lib/api'
 import { closeWarned } from '@/lib/close-check'
 import { errorSentence } from '@/lib/format'
 import { focusRingShown } from '@/lib/utils'
@@ -26,13 +27,14 @@ import { useStore } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import type { AcpSession } from '@/store/sessions'
 import { sessionLease } from '@/store/session-stream'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 const adapterFailed = ['Enhanced agent failed', 'Enhanced agent exited']
 const authError = /authentication required|authrequired|not logged in|not signed in/i
 
 type SessionFailure =
   | { kind: 'adapter'; title: string; detail?: string; seq?: number }
-  | { kind: 'auth'; detail?: string; seq?: number }
+  | { kind: 'auth'; detail?: string; seq?: number; stopped: boolean }
 
 function sessionFailure(session: AcpSession | undefined): SessionFailure | null {
   if (!session) return null
@@ -50,33 +52,37 @@ function sessionFailure(session: AcpSession | undefined): SessionFailure | null 
   }
   const authNone = session.state?.auth?.authStatus?.kind === 'none'
   const detail = notice?.notice?.description
-  if ((detail && authError.test(detail)) || authNone) return { kind: 'auth', detail, seq: notice?.seq }
-  if (notice && !session.live && adapterFailed.includes(notice.notice!.title)) return { kind: 'adapter', title: notice.notice!.title, detail, seq: notice.seq }
+  const stopped = !!notice && !session.live && adapterFailed.includes(notice.notice!.title)
+  if ((detail && authError.test(detail)) || authNone) return { kind: 'auth', detail, seq: notice?.seq, stopped }
+  if (stopped) return { kind: 'adapter', title: notice!.notice!.title, detail, seq: notice!.seq }
   return null
 }
 
 function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: boolean; nav: RunNavigation }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A switch needs a conversation the agent reported, which one that never started has not.
+  const [fresh, setFresh] = useState(!switchable)
   const check = useCloseCheck(confirm ? run.id : null, 'abandoned')
   const act = async () => {
     setBusy(true)
     try {
-      if (switchable) {
+      if (!fresh) {
         useStore.getState().upsertRun(await api.runModeSwitch(run.id, 'tui', sessionLease(useStore, run.id)))
         nav.go('terminal')
         return
       }
       // The run's owner keeps the account they chose, its fallback and its
       // child-run setting; a teammate's launch runs on their own, as any
-      // launch of theirs does.
+      // launch of theirs does. The run does not say whether its login was
+      // named or chosen, so the replacement names none.
       const own = run.member_id === useStore.getState().info?.member.id
       const account = run.requested_account_member_id ?? run.account_member_id
       const extras = run.repos?.filter((repo) => !repo.primary).map((repo) => repo.workspace_id) ?? []
       const fallback = run.no_fallback ? { no_fallback: true } : run.fallback_account_member_ids?.length ? { fallback_account_member_ids: run.fallback_account_member_ids } : {}
       const next = await api.runLaunch({
         workspace_id: run.workspace_id,
-        task: run.task,
+        task: run.task_bytes === undefined ? run.task : (await api.runGet(run.id)).task,
         harness: run.harness,
         mode: 'tui',
         ...(run.model ? { model: run.model } : {}),
@@ -90,7 +96,10 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
       useStore.getState().upsertRun(await api.runClose(run.id, 'abandoned'))
       useStore.getState().navigate('run', { runId: next.id })
     } catch (err) {
-      toast.error(`Open in Standard failed: ${errorSentence(err)}`)
+      if (!fresh && err instanceof ApiError && err.data?.reason === 'session_not_reported') {
+        setFresh(true)
+        setConfirm(true)
+      } else toast.error(`Open in Standard failed: ${errorSentence(err)}`)
     } finally {
       setBusy(false)
     }
@@ -101,8 +110,8 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
         size="sm"
         variant="secondary"
         disabled={busy}
-        hint={switchable ? 'Resumes this conversation in the agent’s own terminal' : 'Starts a new Standard session with the same task and closes this one'}
-        onClick={() => (switchable ? void act() : setConfirm(true))}
+        hint={fresh ? 'Starts a new Standard session with the same task and closes this one' : 'Resumes this conversation in the agent’s own terminal'}
+        onClick={() => (fresh ? setConfirm(true) : void act())}
       >
         Open in Standard
       </Button>
@@ -111,7 +120,7 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
           <AlertDialogHeader>
             <AlertDialogTitle>Start a Standard session instead?</AlertDialogTitle>
             <AlertDialogDescription>
-              This agent cannot move a running conversation between modes. Cloudfield starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.
+              Cloudfield cannot move this conversation to Standard. It starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {check ? <CloseWarnings check={check} run={run} onLeave={() => setConfirm(false)} className={warningScroll} /> : <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
@@ -127,7 +136,7 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
   )
 }
 
-function LoginActions({ run, command, methods, shells, nav }: { run: RunRecord; command: string | undefined; methods: AuthMethod[]; shells: RunShells; nav: RunNavigation }) {
+function LoginActions({ run, command, methods, shells, nav, secondary }: { run: RunRecord; command: string | undefined; methods: AuthMethod[]; shells: RunShells; nav: RunNavigation; secondary: boolean }) {
   const terminal = methods.filter((method) => method.type === 'terminal')
   const openShell = async (typed?: string) => {
     nav.go('terminal', { remember: false })
@@ -140,15 +149,27 @@ function LoginActions({ run, command, methods, shells, nav }: { run: RunRecord; 
   return (
     <>
       {terminal.map((method) => (
-        <Button key={method.id} size="sm" onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
+        <Button key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
           {method.name}
         </Button>
       ))}
-      <Button size="sm" variant={terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
+      <Button size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
         Open a terminal
       </Button>
     </>
   )
+}
+
+/** agent.login.list's added_refused for agent, read once while `enabled`; null until read. A failed read leaves Sign in offered: the sign-in dialog reads the list itself and shows the refusal. */
+function useAddedRefused(agent: string, enabled: boolean): string | null {
+  const [refused, setRefused] = useState<string | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    api.agentLoginState(agent).then((state) => live && setRefused(state.added_refused || null), () => {})
+    return () => { live = false }
+  }, [agent, enabled])
+  return enabled ? refused : null
 }
 
 export function SessionFailureCallout({ run, session, switchable, shells, nav }: {
@@ -161,44 +182,17 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const [retrying, setRetrying] = useState(false)
   const own = useStore((s) => (run.account_member_id || run.member_id) === s.info?.member.id)
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
-  const signedOut = own && agent?.login_problem ? agent : undefined
+  const canSignIn = useCanSignIn()
+  // The added login the session runs on; the default login otherwise.
+  const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
+  const addedName = added && (run.account_login_name || added)
   const failure = sessionFailure(session)
+  const addedRefused = useAddedRefused(run.harness, failure?.kind === 'auth' && !isTerminal(run.status) && own && !!added && canSignIn)
+  const signIn = own && canSignIn && !(added && addedRefused)
+  // agent.list diagnoses only the default login.
+  const signedOut = own && !added && agent?.login_problem ? agent : undefined
   if (!failure || isTerminal(run.status)) return null
   const target = { kind: 'failure' as const, workspace_id: run.workspace_id, run_id: run.id, failure: failure.kind, seq: failure.seq, label: failure.kind === 'auth' ? 'Agent not signed in' : failure.title }
-  if (failure.kind === 'auth') {
-    const label = session?.state?.auth?.authStatus?.label
-    const methods = session?.state?.auth_methods ?? []
-    return (
-      <Callout
-        tone="needs-you"
-        title={signedOut ? signedOutTitle(signedOut) : 'The agent is not signed in'}
-        actions={
-          <>
-            {own && <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('agents')}>Sign in on Agents</Button>}
-            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} />
-            <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
-          </>
-        }
-      >
-        {signedOut ? (
-          <>
-            <p>Sign in again on the Agents page, or from a terminal in this session, then send your message again.</p>
-            {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
-          </>
-        ) : own ? (
-          <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, then send your message again.</p>
-        ) : (
-          <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">aether agent login {run.harness}</code>; then send your message again.</p>
-        )}
-        {methods.length > 0 && (
-          <ul className="mt-1 list-disc pl-5 text-ui-sm">
-            {methods.map((method) => <li key={method.id}>{method.name}{method.description ? `: ${method.description}` : ''}</li>)}
-          </ul>
-        )}
-        {failure.detail && <pre className="mt-1 font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{failure.detail}</pre>}
-      </Callout>
-    )
-  }
   const retry = async () => {
     setRetrying(true)
     try {
@@ -210,21 +204,73 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       setRetrying(false)
     }
   }
+  const retryButton = (variant?: 'secondary') => (
+    <Button size="sm" variant={variant} disabled={retrying} hint="Pauses and resumes the session, which starts the agent again" onClick={() => void retry()}>
+      {retrying ? 'Retrying…' : 'Retry Enhanced'}
+    </Button>
+  )
+  if (failure.kind === 'auth') {
+    // Signing in restarts no agent that failed to start.
+    const { stopped } = failure
+    const then = stopped ? 'then choose Retry Enhanced' : 'then send your message again'
+    const label = session?.state?.auth?.authStatus?.label
+    const methods = session?.state?.auth_methods ?? []
+    return (
+      <CalloutRow
+        tone="needs-you"
+        title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
+        inline={failure.detail || (signedOut?.login_blocks_launch && signedOut.login_problem) || addedRefused || label}
+        // Signing in again does not fix a session on an added login; only its steps say so.
+        defaultOpen={!!added && signIn}
+        actions={
+          <>
+            {signIn && <Button size="sm" hint={addedName ? undefined : `Opens the sign-in dialog; ${then}`} onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
+            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
+            {stopped && retryButton('secondary')}
+            <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
+          </>
+        }
+      >
+        {signedOut ? (
+          <>
+            <p>Sign in again, or log in from a terminal in this session, {then}.</p>
+            {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
+          </>
+        ) : own && added && signIn ? (
+          <p>{label ? `${label}. ` : ''}This session keeps its old sign-in until it ends. Sign in to {addedName} again, then start a new session on {addedName}, or log in from a terminal in this session and {stopped ? 'choose Retry Enhanced' : 'send your message again'}.</p>
+        ) : own ? (
+          <>
+            <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
+            {added && addedRefused && <p className="mt-1 font-code text-ui-sm break-words">{addedRefused}</p>}
+          </>
+        ) : addedName ? (
+          <p>{label ? `${label}. ` : ''}This session signs in with another member's login {addedName}. Its owner signs it in again with Sign in again on its row on their Agents page; this session keeps its old sign-in until it ends, so start a new session after that.</p>
+        ) : (
+          <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">cloudfield agent login {run.harness}</code>; {then}.</p>
+        )}
+        {methods.length > 0 && (
+          <ul className="mt-1 list-disc pl-5 text-ui-sm">
+            {methods.map((method) => <li key={method.id}>{method.name}{method.description ? `: ${method.description}` : ''}</li>)}
+          </ul>
+        )}
+        {failure.detail && <pre className="mt-1 max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{failure.detail}</pre>}
+      </CalloutRow>
+    )
+  }
   return (
-    <Callout
+    <CalloutRow
       tone="failed"
       title={failure.title}
+      inline={failure.detail?.match(/^\w*Error: .*/m)?.[0] ?? failure.detail}
       actions={
         <>
-          <Button size="sm" disabled={retrying} hint="Pauses and resumes the session, which starts the agent again" onClick={() => void retry()}>
-            {retrying ? 'Retrying…' : 'Retry Enhanced'}
-          </Button>
+          {retryButton()}
           <OpenInStandard run={run} switchable={switchable} nav={nav} />
           <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}>Fix this</AskAssistantButton>
         </>
       }
     >
       {failure.detail && <pre className="max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap">{failure.detail}</pre>}
-    </Callout>
+    </CalloutRow>
   )
 }

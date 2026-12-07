@@ -11,13 +11,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Send rate per run: a token bucket that lets a burst of replies through
@@ -25,11 +25,13 @@ import (
 const (
 	sendBurst  = 5
 	sendRefill = 5 * time.Second
-
-	// Evidence capture may perform bounded Git and transcript I/O. Keep the
-	// request finite even when the connection remains open.
-	reportCaptureTimeout = 2 * time.Minute
 )
+
+// Evidence capture may perform bounded Git and transcript I/O. Keep the
+// request finite even when the connection remains open.
+var reportCaptureTimeout = 2 * time.Minute
+
+var errReportCaptureTimeout = errors.New("evidence capture time limit")
 
 const (
 	inboxBurst  = 10
@@ -51,6 +53,16 @@ var coordinationCapabilities = []string{
 	protocol.MethodCoordAsk,
 	protocol.MethodCoordReply,
 	protocol.MethodCoordReport,
+}
+
+// ownStatus is Status with what held the run's own VM back, for the
+// agent's status command. Hooks read Status and are not told.
+func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
+	status, rpcErr := s.Status(ctx, run)
+	if rpcErr == nil && s.cfg.Held != nil {
+		status.VMHeldBack = s.cfg.Held.Held(run).Lines
+	}
+	return status, rpcErr
 }
 
 // Status answers coord.status for run: who it is, exactly the peers it
@@ -119,6 +131,16 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	task, taskBytes, taskTruncated := boundStatusText(self.Task)
 	for _, capability := range coordinationCapabilities {
 		capabilities = appendCapability(capabilities, capability)
+	}
+	on, err := s.questionsOn(ctx, self)
+	if err != nil {
+		return protocol.CoordStatusResult{}, internalError(method, err)
+	}
+	if on {
+		capabilities = appendCapability(capabilities, protocol.CapabilityReportQuestions)
+		if s.mailWakes(self) {
+			capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
+		}
 	}
 	return protocol.CoordStatusResult{
 		WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
@@ -204,6 +226,7 @@ func turnStateReport(params json.RawMessage) bool {
 	var p struct {
 		State        string `json:"state"`
 		Reason       string `json:"reason"`
+		Tasks        int    `json:"tasks"`
 		TurnStart    bool   `json:"turn_start"`
 		InputUpdates []struct {
 			Operation string `json:"operation"`
@@ -212,8 +235,8 @@ func turnStateReport(params json.RawMessage) bool {
 	if json.Unmarshal(params, &p) != nil {
 		return false
 	}
-	if p.State == string(agentstatus.Idle) || p.TurnStart ||
-		(p.State == string(agentstatus.Working) && strings.HasPrefix(p.Reason, agentstatus.ReasonBackground)) {
+	if _, legacyTasks := agentstatus.Legacy(agentstatus.State(p.State), reportReason(p.Reason)); p.State == string(agentstatus.Idle) || p.TurnStart ||
+		(p.State == string(agentstatus.Working) && (p.Tasks > 0 || legacyTasks > 0)) {
 		return true
 	}
 	for _, u := range p.InputUpdates {
@@ -300,6 +323,16 @@ func (s *Service) Ask(ctx context.Context, from domain.RunID, p protocol.CoordAs
 		return protocol.CoordAskResult{}, runClosing(method)
 	}
 	defer s.leaveRun(from)
+	switch p.To {
+	case protocol.CoordAskOwner:
+		return s.askOwner(ctx, from, p)
+	case "":
+	default:
+		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf("to must be %q or left out", protocol.CoordAskOwner))
+	}
+	if !p.Empty() {
+		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency and in_person are only for to owner")
+	}
 	to := domain.RunID(p.ToRunID)
 	if err := validateMessageParams(method, from, to, p.Body, p.IdempotencyKey); err != nil {
 		return protocol.CoordAskResult{}, err
@@ -392,6 +425,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if s.cfg.Disabled {
 		return protocol.CoordInboxResult{}, unavailable(method)
 	}
+	begun := s.turnBegun(run)
 	if !s.enterRun(run) {
 		return protocol.CoordInboxResult{}, runClosing(method)
 	}
@@ -495,6 +529,14 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 			}
 			if rerr == nil && report.RunID == m.FromRun {
 				item.Kind, item.Outcome = protocol.CoordMessageKindReport, string(report.Outcome)
+				// A caller from before report bodies prints body alone.
+				switch {
+				case report.Body == "":
+				case p.ReportBodies:
+					item.ReportBody = report.Body
+				default:
+					item.Body += "\n\n" + report.Body
+				}
 			}
 		}
 		out = append(out, item)
@@ -503,12 +545,23 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 	if err != nil {
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
+	s.noteRead(ctx, run, begun, out)
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 
-// resolveRun loads a run, mapping the unknown case to CodeNotFound.
+// resolveRun loads the run that calls, mapping the unknown case to
+// CodeNotFound.
 func (s *Service) resolveRun(ctx context.Context, method string, run domain.RunID) (*domain.Run, *protocol.Error) {
-	r, err := s.cfg.Store.GetRun(ctx, run)
+	return resolveWith(ctx, method, run, s.cfg.Self)
+}
+
+// resolvePeer is resolveRun for a run the caller names.
+func (s *Service) resolvePeer(ctx context.Context, method string, run domain.RunID) (*domain.Run, *protocol.Error) {
+	return resolveWith(ctx, method, run, s.cfg.Store.GetRun)
+}
+
+func resolveWith(ctx context.Context, method string, run domain.RunID, get func(context.Context, domain.RunID) (*domain.Run, error)) (*domain.Run, *protocol.Error) {
+	r, err := get(ctx, run)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, unknownRun(method, run)
 	}
@@ -566,9 +619,32 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	if summary == "" {
 		return protocol.CoordReportResult{}, invalidParams(method, "summary is required")
 	}
+	final := p.Outcome == protocol.CoordOutcomeSuccess || p.Outcome == protocol.CoordOutcomeFailure || p.Outcome == protocol.CoordOutcomeBlocked
+	if p.Body != "" && !final {
+		return protocol.CoordReportResult{}, invalidParams(method, "body is only valid with the \"success\", \"failure\" or \"blocked\" outcome")
+	}
+	if err := protocol.ValidateReportBody(summary, p.Body); err != nil {
+		return protocol.CoordReportResult{}, invalidParams(method, err.Error())
+	}
+	body := strings.ReplaceAll(p.Body, "\r\n", "\n")
 	specs, problem := parseUntil(p.Outcome, p.Until)
 	if problem != "" {
 		return protocol.CoordReportResult{}, invalidParams(method, problem)
+	}
+	if len(p.Questions) > 0 {
+		self, rpcErr := s.resolveRun(ctx, method, run)
+		if rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+		on, err := s.questionsOn(ctx, self)
+		if err != nil {
+			return protocol.CoordReportResult{}, internalError(method, err)
+		}
+		if !on {
+			p.Questions = nil
+		} else if problem := validateReportQuestions(p.Questions); problem != "" {
+			return protocol.CoordReportResult{}, invalidParams(method, problem)
+		}
 	}
 	if p.Outcome == protocol.CoordOutcomeNeedsInput || p.Outcome == protocol.CoordOutcomeWaiting || p.Outcome == protocol.CoordOutcomeAnswered {
 		s.forgetMailRefusal(run)
@@ -633,7 +709,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	}
 	report := &store.CoordReport{
 		WorkspaceID: self.WorkspaceID, RunID: run, Outcome: store.CoordOutcome(p.Outcome),
-		Summary: summary, NextAction: nextAction, EvidenceRefs: refs, IdempotencyKey: p.IdempotencyKey,
+		Summary: summary, NextAction: nextAction, EvidenceRefs: refs, IdempotencyKey: p.IdempotencyKey, Body: body,
 	}
 	supersededMessage := fmt.Sprintf("%s: the report under idempotency_key %q was superseded; report again with a new idempotency key", method, p.IdempotencyKey)
 	if _, err := s.cfg.Mail.GetCoordStateReport(ctx, run, p.IdempotencyKey); err == nil {
@@ -661,7 +737,11 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
 			return protocol.CoordReportResult{}, internalError(method, err)
 		}
-		return coordReportResult(report), nil
+		result := coordReportResult(report)
+		if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+		return result, nil
 	}
 
 	var packet protocol.EvidencePacket
@@ -672,14 +752,19 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			return protocol.CoordReportResult{}, internalError(method, loadErr)
 		}
 	} else {
-		captureCtx, cancel := context.WithTimeout(ctx, reportCaptureTimeout)
+		captureCtx, cancel := context.WithTimeoutCause(ctx, reportCaptureTimeout, errReportCaptureTimeout)
 		packet, err = s.cfg.Evidence.Capture(captureCtx, evidence.Request{
 			RunID: run, Origin: store.EvidenceOrigin{Kind: store.EvidenceOriginRun, ID: string(run)},
 			PublicationOwner: store.EvidencePublicationOwnerCoordReport,
 			Trigger:          store.EvidenceReport, Objective: self.Task, IdempotencyKey: report.IdempotencyKey,
 			NextAction: report.NextAction, Provenance: "coord.report",
 		})
+		timedOut := errors.Is(context.Cause(captureCtx), errReportCaptureTimeout)
 		cancel()
+		if err != nil && timedOut {
+			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf(
+				"capture evidence: ran out of time (the limit is %s); the work is not lost, report again: %w", reportCaptureTimeout, err))
+		}
 		if err != nil {
 			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("capture evidence: %w", err))
 		}
@@ -721,7 +806,11 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			slog.Warn("coord: report publication deferred", "report_id", report.ID, "error", rpcErr)
 		}
 	}
-	return coordReportResult(report), nil
+	result := coordReportResult(report)
+	if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
+		return protocol.CoordReportResult{}, rpcErr
+	}
+	return result, nil
 }
 
 // publishOutcomeNote records the outcome note a finalized report wrote or
@@ -753,7 +842,7 @@ func coordReportResult(report *store.CoordReport) protocol.CoordReportResult {
 	return protocol.CoordReportResult{
 		ReportID: report.ID, Outcome: string(report.Outcome), Summary: report.Summary,
 		NextAction: report.NextAction, EvidenceRef: lastEvidenceRef(report.EvidenceRefs),
-		EvidenceRefs: append([]string(nil), report.EvidenceRefs...),
+		EvidenceRefs: append([]string(nil), report.EvidenceRefs...), BodyBytes: len(report.Body),
 	}
 }
 func lastEvidenceRef(refs []string) string {
@@ -1217,7 +1306,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		if rpcErr != nil {
 			return nil, "", rpcErr
 		}
-		target, rpcErr := s.resolveRun(ctx, method, to)
+		target, rpcErr := s.resolvePeer(ctx, method, to)
 		if rpcErr != nil {
 			return nil, "", rpcErr
 		}
@@ -1241,7 +1330,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 	if rpcErr != nil {
 		return nil, "", rpcErr
 	}
-	target, rpcErr := s.resolveRun(ctx, method, to)
+	target, rpcErr := s.resolvePeer(ctx, method, to)
 	if rpcErr != nil {
 		return nil, "", rpcErr
 	}
@@ -1251,10 +1340,22 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 	}
 	if target.Status.Terminal() {
-		return nil, "", &protocol.Error{
-			Code:    protocol.CodeUnavailable,
-			Message: fmt.Sprintf("%s: session %s has finished", method, to),
+		ended := string(target.Status)
+		if target.Reason != "" {
+			ended += ": " + target.Reason
 		}
+		msg := fmt.Sprintf("%s: session %s has finished (%s) and reads no mail", method, to, ended)
+		if target.Branch != "" {
+			next := "it cannot be reopened, but its owner can launch a session on that branch"
+			if s.cfg.Relaunchable != nil && s.cfg.Relaunchable(target) {
+				next = fmt.Sprintf("its owner can reopen it with Relaunch or `cloudfield reopen %s` while its sandbox is kept, or launch a session on that branch", to)
+			}
+			msg += fmt.Sprintf(". Its work is on branch %s: %s", target.Branch, next)
+			if target.OutcomeHeld() {
+				msg += fmt.Sprintf("; its parent session fetches that work with `%s subsession fetch --run-id %s`, merges it and starts a new subsession", s.cli(ctx, target.ParentRunID), to)
+			}
+		}
+		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: msg}
 	}
 	if !correlated {
 		if rpcErr := s.authorize(ctx, method, sender, target); rpcErr != nil {

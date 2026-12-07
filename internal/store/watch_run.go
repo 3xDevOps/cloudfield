@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // RunWait is one condition a run registered with coord.report until: a
@@ -228,9 +228,9 @@ func insertRunWait(ctx context.Context, tx *sql.Tx, w *RunWait) error {
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO watches (id, member_id, workspace_id, target_kind, repo, pr_number, created_at,
 		   target_title, conditions, label, state, error, failures, observed, fired, updated_at, expires_at,
-		   last_check_at, next_check_at, ended_at, source, relay_to,
+		   last_check_at, next_check_at, ended_at, source, relay_to, adopted,
 		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		append(append([]any{id, w.MemberID, w.WorkspaceID, w.TargetKind, w.Repo, w.Number, created}, args...),
 			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA)...); err != nil {
 		return fmt.Errorf("store: record wait: %w", mapConstraint(err, ErrNotFound))
@@ -480,4 +480,26 @@ func (d *DB) SetRunWaitDelivery(ctx context.Context, w *RunWait, del WatchDelive
 		return fmt.Errorf("store: set wait delivery: %w", err)
 	}
 	return nil
+}
+
+// RunStatusActor is the member on run's latest run.status event that
+// changed its status, when that change was to status; empty otherwise. A
+// relabel, such as a retained container's cleanup, keeps the status and is
+// not that change, and an earlier stay in status is not this one.
+func (d *DB) RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error) {
+	var actor domain.MemberID
+	var to domain.RunStatus
+	err := d.db.QueryRowContext(ctx, `SELECT actor_id, json_extract(payload, '$.to') FROM events INDEXED BY idx_events_run_type
+		WHERE run_id = ? AND type = 'run.status' AND json_extract(payload, '$.from') IS NOT json_extract(payload, '$.to')
+		ORDER BY seq DESC LIMIT 1`, run).Scan(&actor, &to)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: read who moved session %s to %s: %w", run, status, err)
+	}
+	if to != status {
+		return "", nil
+	}
+	return actor, nil
 }

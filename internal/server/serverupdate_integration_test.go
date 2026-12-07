@@ -18,14 +18,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 const (
@@ -239,7 +239,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 
 	// A clean TUI harness exit leaves a reusable login shell, so the run
 	// remains active until the operator explicitly resolves it.
-	att.waitOutput(t, "[aether] harness exited with code 0")
+	att.waitOutput(t, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: launched.Run.ID, Message: "printf 'update-login-shell-ready\\n'", IdempotencyKey: "serverupdate-login",
 	}, nil); err != nil {

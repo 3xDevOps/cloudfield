@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/push"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // PushService is the seam for Web Push notifications. Satisfied by
@@ -23,6 +23,9 @@ type PushService interface {
 	Test(ctx context.Context, member domain.MemberID, endpoint string) error
 	// Active records that member is using a dashboard.
 	Active(member domain.MemberID)
+	// Inform tells member n at once on every device and in Slack, for a
+	// notice no quiet hours or open dashboard may hold back.
+	Inform(ctx context.Context, member domain.MemberID, topic string, n push.Notice) (sinkErr, err error)
 }
 
 func init() {

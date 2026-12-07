@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -26,10 +26,10 @@ func memberAssistant(args []string) error {
 	fs := newFlagSet("member assistant")
 	auto := fs.String("auto-approve", "", "on or off")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\n%s", err, memberAssistantUsage)
+		return fmt.Errorf("%w\n%s", err, named(memberAssistantUsage))
 	}
 	if fs.NArg() > 0 {
-		return errors.New(memberAssistantUsage)
+		return errors.New(named(memberAssistantUsage))
 	}
 	var p protocol.AssistantSettingsParams
 	switch *auto {
@@ -64,10 +64,10 @@ func memberAssistantRules(args []string) error {
 	fs := newFlagSet("member assistant rules")
 	revoke := fs.String("revoke", "", "the id of the rule to revoke")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\n%s", err, memberAssistantRulesUsage)
+		return fmt.Errorf("%w\n%s", err, named(memberAssistantRulesUsage))
 	}
 	if fs.NArg() > 0 {
-		return errors.New(memberAssistantRulesUsage)
+		return errors.New(named(memberAssistantRulesUsage))
 	}
 	return withControl(func(c *protocol.Client) error { return assistantRules(c, os.Stdout, *revoke) })
 }

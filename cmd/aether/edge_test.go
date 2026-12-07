@@ -3,12 +3,12 @@ package main
 import (
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestEdgeConnectArgs(t *testing.T) {
 	for _, args := range [][]string{nil, {"status"}, {"connect", "extra"}} {
-		if err := runEdge(args); err == nil || err.Error() != edgeUsage {
+		if err := runEdge(args); err == nil || err.Error() != named(edgeUsage) {
 			t.Errorf("%q: err = %v, want the usage", args, err)
 		}
 	}

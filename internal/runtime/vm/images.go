@@ -11,8 +11,8 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
 // checkLifetime bounds an image check's VM, which a server crash would
@@ -58,6 +58,17 @@ func (r *Runtime) ListImageTags(ctx context.Context, repo string) ([]string, err
 	return slices.Compact(tags), nil
 }
 
+// VMImageTags lists the tags under repo in this runtime's own image store,
+// without the Docker daemon's.
+func (r *Runtime) VMImageTags(repo string) ([]string, error) {
+	return r.vms.cfg.Images.Tags(repo)
+}
+
+// UntagVMImage untags ref in this runtime's own image store only.
+func (r *Runtime) UntagVMImage(ref string) error {
+	return r.vms.cfg.Images.Untag(ref)
+}
+
 func (r *Runtime) TagImage(ctx context.Context, source, target string) error {
 	if _, ok, err := r.base(source); err != nil {
 		return err
@@ -80,6 +91,17 @@ func (r *Runtime) ImageUser(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("vm runtime: image %s: %w", ref, err)
 	}
 	return b.Config.User, nil
+}
+
+// ImageID returns the id of the base disk a VM created from ref now boots
+// from, which Inspect reports as the VM's ImageID. It overrides the embedded
+// Docker runtime's, whose IDs a VM never reports.
+func (r *Runtime) ImageID(ctx context.Context, ref string) (string, error) {
+	b, err := r.vms.cfg.Images.BaseDisk(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("vm runtime: image %s: %w", ref, err)
+	}
+	return b.ID, nil
 }
 
 func (r *Runtime) ImageCacheEnvironment(ctx context.Context, ref string) (map[string]string, error) {
@@ -128,6 +150,9 @@ func (r *Runtime) CheckImage(ctx context.Context, ref, user string) (err error) 
 }
 
 func (r *Runtime) Commit(ctx context.Context, id runtime.ID, tag string, labels map[string]string) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("commit")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.commit(ctx, key, tag, labels)
 	}

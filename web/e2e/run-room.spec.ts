@@ -101,6 +101,9 @@ test('two members share notes, moderated messages, and explicit control transfer
     for (const viewerPage of [page, bobPage]) {
       const facts = viewerPage.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Details' })
       await expect(facts.getByRole('img', { name: bobDisplayName, exact: true })).toBeVisible()
+      const watching = facts.locator('div', { has: viewerPage.locator('dt', { hasText: /^Watching$/ }) }).locator('dd')
+      await expect(watching.getByRole('img', { name: bobDisplayName, exact: true })).toBeVisible()
+      await expect(watching.getByRole('img', { name: aliceDisplayName, exact: true })).toHaveCount(0)
     }
 
     const nativeRequest = { id: 'room-native-question', session_id: 'room-native-session', kind: 'question' }
@@ -129,7 +132,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     const withDetails = terminalSizes.at(-1)!.cols
     for (const viewerPage of [page, bobPage]) {
       const details = viewerPage.getByRole('complementary', { name: 'Session details' })
-      const terminal = viewerPage.getByRole('tabpanel').filter({ has: viewerPage.locator('.xterm') })
+      const terminal = viewerPage.getByRole('tabpanel', { name: 'Terminal', exact: true })
       const terminalBox = await terminal.boundingBox()
       const detailsBox = await details.boundingBox()
       if (!terminalBox || !detailsBox) throw new Error('the terminal and Session details must have visible geometry')

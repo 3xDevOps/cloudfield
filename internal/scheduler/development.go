@@ -12,12 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/browser"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/browser"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // LiveRun is resolved from the durable run and the exact supervised container,
@@ -113,7 +114,7 @@ func (s *Scheduler) developmentState() *developmentState {
 	defer s.developmentMu.Unlock()
 	if s.development == nil {
 		d := &developmentState{locks: make(map[domain.RunID]*sync.Mutex), reserved: make(map[domain.RunID]bool), sweepFailures: make(map[string]string)}
-		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), s.cfg.Runtime, browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 1 << 30})
+		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), s.browserRuntime(), browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 3 << 29})
 		s.development = d
 	}
 	return s.development
@@ -258,6 +259,7 @@ func (s *Scheduler) developmentAuthorization(ctx context.Context, id domain.RunI
 		if !shared {
 			return fmt.Errorf("%w: backing account is not shared", permissions.ErrDenied)
 		}
+		return fallback.ResolveRunLogin(ctx, s.cfg.Store, actor, run, nil)
 	}
 	return nil
 }

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Local copies of the Wave 1 contract's consumer-side seam interfaces
@@ -1954,6 +1954,45 @@ func TestTranscriptPathReplacesSessionKeySeparators(t *testing.T) {
 	}
 }
 
+func TestEndedSignInTabKeepsNothing(t *testing.T) {
+	h, dir := newTestHost(t)
+	signIn, other := TerminalSession("m1", "login-claude-ab12cd"), TerminalSession("m1", "work")
+	for _, key := range []SessionKey{signIn, other} {
+		att := newFakeAtt()
+		if err := h.StartSession(context.Background(), key, att); err != nil {
+			t.Fatalf("start %s: %v", key, err)
+		}
+		att.writeOutput(t, "open https://example.test/oauth and enter code TEST-0000\r\n")
+		if err := att.outW.Close(); err != nil {
+			t.Fatalf("end %s: %v", key, err)
+		}
+	}
+	waitFor(t, "sign-in tab dropped", func() bool { return h.lookup(signIn) == nil })
+	waitFor(t, "other tab recorded", func() bool {
+		kept, err := os.ReadFile(filepath.Join(dir, "terminal-m1-work.cast"))
+		return err == nil && bytes.Contains(kept, []byte("TEST-0000"))
+	})
+
+	left, err := filepath.Glob(filepath.Join(dir, "terminal-m1-login-claude-ab12cd*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("sign-in tab files left = %v (%v), want none", left, err)
+	}
+	h.mu.Lock()
+	_, snapshot := h.snapshots[signIn]
+	h.mu.Unlock()
+	if snapshot {
+		t.Fatal("sign-in tab snapshot kept")
+	}
+	waitFor(t, "other tab ended", func() bool { return !h.lookup(other).isActive() })
+	// stop waits for the end to finish, which is when a sign-in tab's recording goes.
+	if err := h.StopSession(context.Background(), other); err != nil {
+		t.Fatalf("stop other tab: %v, want its session kept", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "terminal-m1-work.cast")); err != nil {
+		t.Fatalf("other tab transcript after it ended: %v, want it kept", err)
+	}
+}
+
 func TestRemoveRunTranscripts(t *testing.T) {
 	h, dir := newTestHost(t)
 	for _, name := range []string{
@@ -2033,7 +2072,8 @@ func TestRemoveRunTranscripts(t *testing.T) {
 	if _, err := os.Stat(checkpointPath(current)); err != nil {
 		t.Fatalf("repaired checkpoint missing before removal: %v", err)
 	}
-	for _, path := range []string{current + ".next", castRetentionPath(current), castRetentionPath(current) + ".next"} {
+	itemLog := h.ItemLogPath("run-1")
+	for _, path := range []string{current + ".next", castRetentionPath(current), castRetentionPath(current) + ".next", itemLog, itemLog + ".compact"} {
 		if err := os.WriteFile(path, []byte("obsolete sidecar"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -2050,6 +2090,8 @@ func TestRemoveRunTranscripts(t *testing.T) {
 		current + ".next",
 		castRetentionPath(current),
 		castRetentionPath(current) + ".next",
+		itemLog,
+		itemLog + ".compact",
 		filepath.Join(dir, "run-shell-run-1-main.cast"),
 		filepath.Join(dir, "run-shell-run-1-main.screen"),
 		filepath.Join(dir, "run-shell-run-1-main.~123.cast"),

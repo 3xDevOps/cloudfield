@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Aether Windows client and, by default, its desktop app.
+  Installs the Cloudfield Windows client and, by default, its desktop app.
 
 .DESCRIPTION
   PowerShell 5.1 and PowerShell 7 are supported.  There is no elevation,
@@ -9,7 +9,11 @@
   temporary directory, checked against checksums.txt and aether-release.json,
   then copied beside and atomically swapped into the installed CLI path.  The
   desktop app is installed by the new CLI's `gui build`, whose output is shown
-  as it runs.
+  as it runs, and opened from its Start Menu shortcut when the installer runs
+  in a console that is not elevated or redirected.
+
+.EXAMPLE
+  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
 
 .EXAMPLE
   powershell -NoProfile -File .\scripts\install.ps1
@@ -18,17 +22,22 @@
   pwsh -NoProfile -File .\scripts\install.ps1 -Version v0.4.0-alpha.6 -Role none
 
 .PARAMETER Version
-  Release tag.  AETHER_VERSION is used when omitted; otherwise the newest
+  Release tag.  CLOUDFIELD_VERSION is used when omitted; otherwise the newest
   complete GitHub release is installed.  A pinned tag is installed exactly or
   not at all.
 
 .PARAMETER BinDir
-  CLI installation directory.  AETHER_BIN_DIR is used when omitted; otherwise
-  %LOCALAPPDATA%\Programs\Aether is used.
+  CLI installation directory.  CLOUDFIELD_BIN_DIR is used when omitted;
+  otherwise %LOCALAPPDATA%\Programs\Aether is used.
 
 .PARAMETER Role
   client (the default) installs the CLI and the desktop app.  none installs
-  only the CLI.  AETHER_ROLE supplies the default.
+  only the CLI.  CLOUDFIELD_ROLE supplies the default.
+
+.NOTES
+  CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
+  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  the release assets (default https://github.com/<repo>/releases/download).
 #>
 [CmdletBinding()]
 param(
@@ -759,7 +768,7 @@ function Format-AetherRunningMessage {
     $lines = @($Problem)
     $Processes = @($Processes)
     if ($Processes.Count -gt 0) {
-        $lines += 'Aether is running from the install directories:'
+        $lines += 'Cloudfield is running from the install directories:'
         foreach ($process in $Processes) {
             $lines += ('  {0} (pid {1}) {2}' -f $process.ProcessName, $process.Id, $process.Path)
         }
@@ -774,7 +783,7 @@ function Format-AetherRunningMessage {
         $lines += '  schtasks /End /TN aether-daemon'
     }
     if ($Processes.Count -gt 0) {
-        $lines += 'Close Aether, or stop it with:'
+        $lines += 'Close Cloudfield, or stop it with:'
         $lines += ('  Stop-Process -Id {0}' -f (($Processes | ForEach-Object { $_.Id }) -join ','))
     }
     $lines += ('Then rerun: {0}' -f $script:AetherRerun)
@@ -837,21 +846,32 @@ function Install-AetherCli {
     return $destination
 }
 
-# Byte for byte the cloudfield.cmd internal/selfupdate's writeShim writes.
+# Byte for byte the shim internal/selfupdate's writeShim writes. Returns
+# 'ours' when Name holds that shim afterwards, 'taken' when it holds
+# anything else, which is left as it is, and 'failed' after a warning.
 function Add-AetherShim {
-    param([Parameter(Mandatory = $true)][string] $Directory)
-    $shim = Join-Path $Directory 'cloudfield.cmd'
-    $stage = Join-Path $Directory ('.cloudfield.cmd.{0}.tmp' -f ([Guid]::NewGuid().ToString('N')))
+    param(
+        [Parameter(Mandatory = $true)][string] $Directory,
+        [Parameter(Mandatory = $true)][string] $Name
+    )
+    $shim = Join-Path $Directory $Name
+    $stage = Join-Path $Directory ('.{0}.{1}.tmp' -f $Name, ([Guid]::NewGuid().ToString('N')))
+    $text = '@"%~dp0aether.exe" %*' + "`r`n"
     try {
         # Test-Path follows a link, so it misses one that dangles.
-        if ([System.IO.Directory]::GetFileSystemEntries($Directory, 'cloudfield.cmd').Length -gt 0) { return }
-        [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes('@"%~dp0aether.exe" %*' + "`r`n"))
+        if ([System.IO.Directory]::GetFileSystemEntries($Directory, $Name).Length -gt 0) {
+            if ((Test-Path -LiteralPath $shim -PathType Leaf) -and [System.IO.File]::ReadAllText($shim) -ceq $text) { return 'ours' }
+            return 'taken'
+        }
+        [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes($text))
         # File.Move refuses an existing destination, so a file that appeared
         # since the check is not replaced.
         [System.IO.File]::Move($stage, $shim)
+        return 'ours'
     }
     catch {
         Write-Warning ("could not write {0}: {1}; aether works as before" -f $shim, $_.Exception.GetBaseException().Message.TrimEnd('.'))
+        return 'failed'
     }
     finally {
         if (Test-Path -LiteralPath $stage) {
@@ -885,6 +905,7 @@ function Invoke-AetherGuiBuild {
     $oldCloudfieldBin = [Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN', 'Process')
     $previousExit = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
     $oldEap = $ErrorActionPreference
+    $oldOutputEncoding = [Console]::OutputEncoding
     $rerun = "& '{0}' gui build" -f $CliPath.Replace("'", "''")
     try {
         [Environment]::SetEnvironmentVariable('AETHER_BIN', $CliPath, 'Process')
@@ -892,14 +913,24 @@ function Invoke-AetherGuiBuild {
         # npm and electron-builder write progress to stderr; under Windows
         # PowerShell 5.1 that must not become an installer error.
         $ErrorActionPreference = 'Continue'
-        & $CliPath gui build
+        # PowerShell decodes a native command's piped stdout with the console
+        # code page; the CLI writes UTF-8, as a non-ASCII profile path needs.
+        # Without a console, as under CI, the setter throws; nothing then
+        # depends on it.
+        try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+        $launcher = $null
+        & $CliPath gui build | ForEach-Object {
+            Write-Host $_
+            if ($_ -like 'launcher *') { $launcher = $_.Substring('launcher '.Length) }
+        }
         $exitCode = [int]$global:LASTEXITCODE
     }
     catch {
-        throw ("aether gui build failed: {0}. The CLI is installed; rerun: {1}" -f $_.Exception.Message.TrimEnd('.'), $rerun)
+        throw ("the desktop app build failed: {0}. The CLI is installed; rerun: {1}" -f $_.Exception.Message.TrimEnd('.'), $rerun)
     }
     finally {
         $ErrorActionPreference = $oldEap
+        try { [Console]::OutputEncoding = $oldOutputEncoding } catch { }
         if ($hadAetherBin) {
             [Environment]::SetEnvironmentVariable('AETHER_BIN', $oldAetherBin, 'Process')
         }
@@ -917,8 +948,74 @@ function Invoke-AetherGuiBuild {
         }
     }
     if ($exitCode -ne 0) {
-        throw ("aether gui build exited with code {0}. The CLI is installed; rerun: {1}" -f $exitCode, $rerun)
+        throw ("the desktop app build exited with code {0}. The CLI is installed; rerun: {1}" -f $exitCode, $rerun)
     }
+    return $launcher
+}
+
+# Whether this process's token is elevated, read from its integrity label
+# (S-1-16-<level>, High from 12288 up) rather than from Administrators
+# membership, which misses operator groups UAC also elevates. whoami is
+# found through the OS's System folder, not the SystemRoot variable. A token
+# whose label cannot be read counts as elevated.
+function Test-AetherElevated {
+    $previousExit = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    try {
+        $groups = & (Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe') /groups /fo csv /nh
+        if ($global:LASTEXITCODE -ne 0) { return $true }
+        return Test-AetherHighIntegrity $groups
+    }
+    catch {
+        return $true
+    }
+    finally {
+        if ($null -ne $previousExit) {
+            $global:LASTEXITCODE = $previousExit
+        }
+        else {
+            Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# Whether `whoami /groups /fo csv` output carries a High or higher integrity
+# label, or none at all.
+function Test-AetherHighIntegrity {
+    param([AllowNull()][string[]] $Groups)
+    $levels = @($Groups | ForEach-Object { if ($_ -match '"S-1-16-(\d+)"') { [int]$Matches[1] } })
+    if ($levels.Count -eq 0) { return $true }
+    return [bool](@($levels | Where-Object { $_ -ge 12288 }).Count)
+}
+
+# A person at this machine's screen runs the installer as themselves: CI and
+# scripts redirect the console, a service has no desktop, and an elevated
+# token would start the app elevated.
+function Test-AetherSomeoneToSee {
+    if (-not [string]::IsNullOrEmpty($env:CI)) { return $false }
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
+    if (-not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { return $false }
+    return -not (Test-AetherElevated)
+}
+
+# Starts the app through the Start Menu shortcut `gui build` printed, as the
+# Start Menu would. Returns why it did not, or $null.
+function Open-AetherDesktop {
+    param([AllowNull()][string] $Launcher)
+    if ([string]::IsNullOrEmpty($Launcher) -or -not [IO.Path]::IsPathRooted($Launcher) -or -not $Launcher.EndsWith('.lnk', [StringComparison]::OrdinalIgnoreCase)) {
+        return 'the desktop app build printed no launcher'
+    }
+    $start = New-Object System.Diagnostics.ProcessStartInfo $Launcher
+    $start.UseShellExecute = $true
+    try {
+        $process = [Diagnostics.Process]::Start($start)
+        if ($null -ne $process) { $process.Dispose() }
+    }
+    catch {
+        $failure = $_.Exception
+        if ($null -ne $failure.InnerException) { $failure = $failure.InnerException }
+        return $failure.Message
+    }
+    return $null
 }
 
 function Get-AetherUserPathRaw {
@@ -1133,10 +1230,12 @@ function Invoke-AetherInstall {
     }
     $destination = $wanted.Installed
     $desktopPaths = @($desktopDirs | ForEach-Object { Join-Path $_ 'aether-desktop.exe' })
+    $opened = $false
+    $openFailure = $null
     $script:AetherStep = 0
     $script:AetherSteps = if ($role -eq 'client') { 3 } else { 2 }
     $scope = if ($role -eq 'client') { 'CLI and desktop app' } else { 'CLI only' }
-    Write-Host ('aether install: windows/{0}, {1}' -f $architecture, $scope)
+    Write-Host ('cloudfield install: windows/{0}, {1}' -f $architecture, $scope)
     $tempRoot = $null
     try {
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('.aether-install-{0}' -f ([Guid]::NewGuid().ToString('N')))
@@ -1163,7 +1262,7 @@ function Invoke-AetherInstall {
         if ($runningPaths.Count -gt 0) {
             $running = @(Get-AetherRunningProcess $runningPaths)
             if ($running.Count -gt 0) {
-                throw (Format-AetherRunningMessage 'Aether must be closed to replace it.' $running)
+                throw (Format-AetherRunningMessage 'Cloudfield must be closed to replace it.' $running)
             }
         }
         if ($release.Unchanged) {
@@ -1180,33 +1279,50 @@ function Invoke-AetherInstall {
             $destination = Install-AetherCli $release.Path $binDir $release.Expected (@($destination) + $desktopPaths)
         }
         Write-AetherDetail $destination
-        Add-AetherShim $binDir
+        $cloudfieldShim = Add-AetherShim $binDir 'cloudfield.cmd'
+        $cfdShim = Add-AetherShim $binDir 'cfd.cmd'
+        $cliName = if ($cfdShim -eq 'ours') { 'cfd' } elseif ($cloudfieldShim -eq 'ours') { 'cloudfield' } else { 'aether' }
+        if ($cfdShim -eq 'taken') {
+            Write-AetherDetail ("{0} is not Cloudfield's, so it was left as it is; type {1}" -f (Join-Path $binDir 'cfd.cmd'), $cliName)
+        }
         try {
             $pathChanged = Update-AetherPath $binDir
         } catch {
             throw ("CLI installed at {0}, but could not update the user PATH: {1}" -f $destination, $_.Exception.Message)
         }
         if ($pathChanged) {
-            Write-AetherDetail ('added {0} to the user PATH; terminals opened from now on find aether' -f $binDir)
+            Write-AetherDetail ('added {0} to the user PATH; terminals opened from now on find {1}' -f $binDir, $cliName)
         }
         Warn-AetherShadowing $binDir $destination
 
         if ($role -eq 'client') {
             Write-AetherStep 'installing the desktop app (the build output follows)'
-            Invoke-AetherGuiBuild $destination
+            $launcher = Invoke-AetherGuiBuild $destination
             # Both folders can exist; the one the install filled was written last.
             $installed = @($desktopPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object { (Get-Item -LiteralPath (Split-Path -Parent $_)).LastWriteTimeUtc })
             Write-AetherDetail ('installed {0}' -f $(if ($installed.Count -gt 0) { $installed[-1] } else { $desktopPaths[0] }))
+            if (Test-AetherSomeoneToSee) {
+                $openFailure = Open-AetherDesktop $launcher
+                $opened = $null -eq $openFailure
+            }
         }
         Write-Host 'next:'
-        if ($role -eq 'client') {
+        if ($opened) {
+            Write-Host '  Cloudfield is starting: link your server in its window, or from a new terminal:'
+        }
+        elseif ($role -eq 'client') {
             Write-Host '  open Cloudfield from the Start menu, or link from a new terminal:'
         }
-        Write-Host '  aether link <server-host>      # on a tailnet: the server''s tailnet name'
-        Write-Host '  aether login                   # otherwise, sign in to the edge, Cloudfield''s relay'
-        Write-Host '  aether link --claim <code>     # with the claim link server setup printed'
-        Write-Host '  aether link ''<invite link>''    # or with an invite link from an admin'
-        Write-AetherStatus 'done:' Green ('Aether {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
+        # A claim link would reach cmd.exe through the .cmd shims, which split
+        # it at &, so the step asks for the code.
+        Write-Host ('  {0,-30} # on a tailnet: the server''s tailnet name' -f "$cliName link <server-host>")
+        Write-Host ('  {0,-30} # otherwise, sign in to the edge, Cloudfield''s relay' -f "$cliName login")
+        Write-Host ('  {0,-30} # with the claim code server setup printed' -f "$cliName link --claim <code>")
+        Write-Host ('  {0,-30} # or with an invite link from an admin' -f "$cliName link '<invite link>'")
+        if ($null -ne $openFailure) {
+            Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
+        }
+        Write-AetherStatus 'done:' Green ('Cloudfield {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
     }
     finally {
         if ($null -ne $tempRoot -and (Test-Path -LiteralPath $tempRoot)) {
@@ -1230,7 +1346,7 @@ try {
     Invoke-AetherInstall $Version $BinDir $Role
 }
 catch {
-    [Console]::Error.WriteLine(("aether install: error: {0}" -f $_.Exception.Message))
+    [Console]::Error.WriteLine(("cloudfield install: error: {0}" -f $_.Exception.Message))
     # Run with -File or from a prompt, exit sets $LASTEXITCODE without a
     # second error record. From another script, rethrow so its catch runs;
     # under Invoke-Expression, exit would close the user's session.

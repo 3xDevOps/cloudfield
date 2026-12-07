@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // acpOptionTimeout bounds a config option change, which waits for the
@@ -43,8 +43,18 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
 	}
+	always, perr := s.checkAlways(ctx, member, run, protocol.MethodRunInputAnswer, p.RequestID, p.OptionID, p.Always, p.Client)
+	if perr != nil {
+		return nil, perr
+	}
 	return struct{}{}, s.admitACP(ctx, member, run, p.ACPLease, func() error {
-		return s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values)
+		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputAnswer, always); err != nil {
+			return err
+		}
+		if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
+			return err
+		}
+		return s.applyAlways(ctx, member, run, always)
 	})
 }
 
@@ -181,9 +191,9 @@ func acpError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "earlier agent conversation history has expired"}
 	case errors.Is(err, acphost.ErrUnknownRequest), errors.Is(err, scheduler.ErrACPItemNotFound):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
-	case errors.Is(err, acphost.ErrUnknownOption):
+	case errors.Is(err, acphost.ErrUnknownOption), errors.Is(err, scheduler.ErrNoSuchOption):
 		return invalidParams(err.Error())
-	case errors.Is(err, scheduler.ErrACPNotRunning), errors.Is(err, acphost.ErrClosed):
+	case errors.Is(err, scheduler.ErrACPNotRunning), errors.Is(err, scheduler.ErrAppServerUnavailable), errors.Is(err, acphost.ErrClosed):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, control.ErrStale), errors.Is(err, control.ErrOccupied), errors.Is(err, control.ErrInvalidSession):
 		code, message := attachControlError(err)

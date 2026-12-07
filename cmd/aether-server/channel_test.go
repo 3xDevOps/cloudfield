@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // `aether-server update --channel` prints the confirmation with the real
@@ -76,7 +76,7 @@ func TestUpdateChannelOnTheHost(t *testing.T) {
 	if err != nil || target != version.Version {
 		t.Fatalf("update target = %q, %v; want the running version", target, err)
 	}
-	if got := out.String(); got != "aether-server v0.9.0-nightly.12 (build 412) stays on its build until beta reaches it: beta is at v0.9.0-beta.1 (build 380)\n" {
+	if got := out.String(); got != "cloudfield-server v0.9.0-nightly.12 (build 412) stays on its build until beta reaches it: beta is at v0.9.0-beta.1 (build 380)\n" {
 		t.Fatalf("update printed %q", got)
 	}
 

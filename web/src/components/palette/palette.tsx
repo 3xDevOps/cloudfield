@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { FolderGit2 } from '@/components/icons'
+import { Avatar } from '@/components/ui/avatar'
 import { StatusDot } from '@/components/ui/status-dot'
 import {
   CommandEmpty,
@@ -16,14 +18,19 @@ import {
   useCommandRunner,
   type Command,
 } from '@/lib/commands'
+import { api } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
 import { runLabel, stateLabel, stateTone } from '@/lib/status'
 import { surfaces } from '@/lib/surfaces'
 import { useStore } from '@/store'
-import { useCapability, useListedRuns, useSelf, useStale } from '@/store/hooks'
-import type { RunRecord } from '@/store/runs'
+import { useCapability, useSelf, useStale, useStateContext } from '@/store/hooks'
+import { toRecord, type RunRecord } from '@/store/runs'
+import { listedRuns, ownedBy, type RunRow } from '@/store/selectors'
 
 // Browsing shows the most urgent runs; a search reaches every run.
 const browseRunLimit = 50
+const peopleShown = 3
+const personRunLimit = 8
 
 const destinationCommandIDs: Record<string, true> = {
   board: true,
@@ -55,12 +62,13 @@ export function PaletteBody({
   onConfirm: (run: RunRecord, command: Command & { confirm: NonNullable<Command['confirm']> }) => void
 }) {
   const activeWorkspace = useStore((s) => s.activeWorkspace)
-  const runs = useListedRuns(activeWorkspace)
+  const ctx = useStateContext()
   const runMap = useStore((s) => s.runs)
   const workspaces = useStore((s) => s.workspaces)
   const members = useStore((s) => s.members)
   const route = useStore((s) => s.route)
   const navigate = useStore((s) => s.navigate)
+  const setOwnerFilter = useStore((s) => s.setOwnerFilter)
   const pausedRuns = useStore((s) => s.pausedRuns)
   const predicting = useStore((s) => s.predicting)
   const stale = useStale()
@@ -68,6 +76,34 @@ export function PaletteBody({
   const self = useSelf(activeWorkspace)
   const focusedSelf = useSelf(route.params.runId ? runMap[route.params.runId]?.workspace_id : undefined)
   const [search, setSearch] = useState('')
+  // The store holds the current sessions and the newest finished ones; a server that pages finds older ones by the words typed.
+  // The hits stay with the palette: a list shows what its pages read, and opening a hit reads it into the store.
+  const paged = useStore((s) => s.runsPaged)
+  const [found, setFound] = useState<Record<string, RunRecord>>({})
+  useEffect(() => {
+    const query = search.trim()
+    if (!query || !paged) return
+    let current = true
+    const timer = setTimeout(() => {
+      api.runList({ workspace_id: activeWorkspace, query }).then(
+        (page) => {
+          if (current) setFound((held) => ({ ...held, ...Object.fromEntries(page.runs.map((hit) => [hit.id, toRecord(hit)])) }))
+        },
+        // One toast, replaced as the words change.
+        (err: unknown) => {
+          if (current) toast.error(errorSentence(err), { id: 'palette-search' })
+        },
+      )
+    }, 200)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [search, activeWorkspace, paged])
+  const runs = useMemo(
+    () => listedRuns(activeWorkspace, search ? { ...ctx, runs: { ...found, ...ctx.runs } } : ctx),
+    [activeWorkspace, ctx, found, search],
+  )
   const selected = useRef<Command | null>(null)
   const complete = () => {
     const command = selected.current
@@ -94,6 +130,11 @@ export function PaletteBody({
     state,
     value: `${runLabel(run)} ${run.branch} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`,
   }))
+  const query = search.trim().toLowerCase()
+  const people = query.length < 2 ? [] : Object.values(members)
+    .filter((member) => !member.pending && member.display_name.toLowerCase().includes(query))
+    .sort((a, b) => Number(b.id === self.id) - Number(a.id === self.id) || a.display_name.localeCompare(b.display_name))
+    .slice(0, peopleShown)
   const workspaceItems = Object.values(workspaces).map((workspace) => ({
     workspace,
     value: `${workspace.name} ${workspace.base_branch} ${workspace.id}`,
@@ -103,6 +144,26 @@ export function PaletteBody({
     onDone(false)
     navigate(name, params)
   }
+
+  const runItem = ({ run, state }: Pick<RunRow, 'run' | 'state'>, value: string) => (
+    <CommandItem
+      key={value}
+      value={value}
+      onSelect={() => go('run', { runId: run.id })}
+      className="items-start py-1"
+    >
+      <StatusDot tone={stateTone[state]} className="mx-1 mt-1 shrink-0" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{runLabel(run)}</span>
+        <span className="block truncate text-ui-sm text-muted">
+          {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.branch || 'No branch'}
+        </span>
+      </span>
+      <span className="shrink-0 text-ui-sm font-medium text-muted">
+        {stateLabel[state]}
+      </span>
+    </CommandItem>
+  )
 
   const item = (command: Command) => (
     <CommandItem
@@ -153,10 +214,10 @@ export function PaletteBody({
       <CommandInput
         value={search}
         onValueChange={setSearch}
-        placeholder="Search commands, sessions, workspaces…"
+        placeholder="Search commands, sessions, people, workspaces…"
       />
       <CommandList browseOrder={browseOrder} className="min-h-0 px-1 pb-1">
-        <CommandEmpty className="py-4">No commands, sessions, or workspaces match.</CommandEmpty>
+        <CommandEmpty className="py-4">No commands, sessions, people, or workspaces match.</CommandEmpty>
 
         <CommandGroup heading="Navigate">
           {navigationCommands.map(item)}
@@ -172,26 +233,27 @@ export function PaletteBody({
           ))}
         </CommandGroup>
 
+        {people.map((member) => {
+          const you = member.id === self.id
+          return (
+            <CommandGroup key={member.id} heading={you ? `${member.display_name} (you)` : member.display_name}>
+              <CommandItem
+                value={`${member.display_name} show only sessions ${member.id}`}
+                onSelect={() => {
+                  setOwnerFilter(member.id)
+                  go('board')
+                }}
+              >
+                <span aria-hidden className="flex shrink-0"><Avatar name={member.display_name} color={member.color} /></span>
+                <span className="min-w-0 flex-1 truncate">{you ? 'Show only your sessions' : `Show only ${member.display_name}'s sessions`}</span>
+              </CommandItem>
+              {runs.filter(({ run }) => ownedBy(ctx, run, member.id)).slice(0, personRunLimit).map((row) => runItem(row, `${member.display_name} ${runLabel(row.run)} ${row.run.id}`))}
+            </CommandGroup>
+          )
+        })}
+
         <CommandGroup heading="Sessions">
-          {runItems.map(({ run, state, value }) => (
-            <CommandItem
-              key={run.id}
-              value={value}
-              onSelect={() => go('run', { runId: run.id })}
-              className="items-start py-1"
-            >
-              <StatusDot tone={stateTone[state]} className="mx-1 mt-1 shrink-0" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">{runLabel(run)}</span>
-                <span className="block truncate text-ui-sm text-muted">
-                  {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.branch || 'No branch'}
-                </span>
-              </span>
-              <span className="shrink-0 text-ui-sm font-medium text-muted">
-                {stateLabel[state]}
-              </span>
-            </CommandItem>
-          ))}
+          {runItems.map(({ value, ...row }) => runItem(row, value))}
         </CommandGroup>
 
         <CommandGroup heading="Workspaces">

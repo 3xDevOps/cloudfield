@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 func TestDispatchHelp(t *testing.T) {
@@ -22,16 +22,20 @@ func TestDispatchHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bare aether: %v", err)
 	}
-	for _, name := range []string{"daemon", "version", "init", "link", "session", "attach", "terminal", "sessions", "pull", "workspace", "member", "invite", "gui", "gui build", "profile", "kill", "delete", "archive", "unarchive", "pause", "resume", "message", "close", "reopen", "who", "handoff", "timeline", "cost", "budget", "template", "schedule", "protect", "unprotect"} {
+	for _, name := range []string{"daemon", "version", "init", "link", "session", "attach", "terminal", "sessions", "pull", "workspace", "member", "invite", "gui", "gui build", "profile", "kill", "delete", "archive", "unarchive", "pause", "resume", "adopt", "message", "close", "reopen", "who", "handoff", "timeline", "cost", "budget", "template", "schedule", "protect", "unprotect"} {
 		if !strings.Contains(out, name) {
 			t.Errorf("help missing %q:\n%s", name, out)
 		}
+	}
+	if strings.Contains(out, "knowledge") {
+		t.Errorf("help lists the unlisted knowledge command:\n%s", out)
 	}
 	if !strings.Contains(out, "reopen a finished session that still keeps its sandbox") {
 		t.Errorf("relaunch help = %q, want the kept-container wording", out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if tail := strings.Join(lines[len(lines)-2:], "\n"); !strings.Contains(tail, "cloudfield status") || !strings.Contains(tail, "coding agents: cloudfield help agents") {
+	name := cli.SelfCommand()
+	if tail := strings.Join(lines[len(lines)-2:], "\n"); !strings.Contains(tail, name+" status") || !strings.Contains(tail, "coding agents: "+name+" help agents") {
 		t.Errorf("help ends with %q, want where to start and the agents guide", tail)
 	}
 }
@@ -81,7 +85,7 @@ func TestEveryCommandAnswersHelp(t *testing.T) {
 				t.Errorf("aether %s --help: %v", path, herr)
 				continue
 			}
-			if !strings.HasPrefix(out, "usage: cloudfield "+path) {
+			if !strings.HasPrefix(out, "usage: "+cli.SelfCommand()+" "+path) {
 				t.Errorf("aether %s --help prints %q, want its usage first", path, out)
 			}
 			if slices.Contains(flagSubcommands, path) && !strings.Contains(out, "\nflags:\n  -") {
@@ -90,7 +94,7 @@ func TestEveryCommandAnswersHelp(t *testing.T) {
 			if path != c.name {
 				continue
 			}
-			for _, want := range append(strings.Split(c.usage, "\n"), c.short, "\nexample:\n  cloudfield "+c.name) {
+			for _, want := range append(strings.Split(named(c.usage), "\n"), named(c.short), "\nexample:\n  "+cli.SelfCommand()+" "+c.name) {
 				if !strings.Contains(out, want) {
 					t.Errorf("aether %s --help lacks %q:\n%s", c.name, want, out)
 				}
@@ -128,11 +132,11 @@ func TestSubcommandHelpShowsFlagDefaults(t *testing.T) {
 
 func TestFlagSetHelpAndErrors(t *testing.T) {
 	out, err := captureStdout(t, func() error { return dispatch([]string{"sessions", "--json", "-h"}) })
-	if err != nil || !strings.Contains(out, "\nflags:\n  -archived") {
+	if err != nil || !strings.Contains(out, "\nflags:\n  -all") {
 		t.Errorf("aether sessions --json -h = %q, %v; want the flags and no error", out, err)
 	}
 	err = dispatch([]string{"sessions", "--nope"})
-	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -nope; see cloudfield sessions --help") {
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -nope; see "+cli.SelfCommand()+" sessions --help") {
 		t.Errorf("aether sessions --nope = %v, want the flag error and the help command", err)
 	}
 	out, err = captureStdout(t, func() error { return dispatch([]string{"help", "agents"}) })
@@ -159,8 +163,12 @@ func TestDispatchUnknownCommand(t *testing.T) {
 }
 
 func TestDispatchVersion(t *testing.T) {
-	if err := dispatch([]string{"version"}); err != nil {
+	out, err := captureStdout(t, func() error { return dispatch([]string{"version"}) })
+	if err != nil {
 		t.Fatalf("version: %v", err)
+	}
+	if !strings.HasPrefix(out, cli.SelfCommand()+" ") {
+		t.Fatalf("version printed %q, want it to start with %s", out, cli.SelfCommand())
 	}
 }
 func TestParseLeadingArgSupportsBothFlagOrders(t *testing.T) {
@@ -207,26 +215,33 @@ func TestAbsolutePath(t *testing.T) {
 }
 
 func TestSteerUsage(t *testing.T) {
+	unlinked(t)
 	cases := []struct {
 		args []string
 		want string
 	}{
-		{[]string{"kill"}, "usage: cloudfield kill <session-id>"},
-		{[]string{"delete"}, "usage: cloudfield delete <session-id>"},
-		{[]string{"delete", "run-1", "run-2"}, "usage: cloudfield delete <session-id>"},
-		{[]string{"archive"}, "usage: cloudfield archive <session-id>"},
-		{[]string{"archive", "run-1", "run-2"}, "usage: cloudfield archive <session-id>"},
-		{[]string{"unarchive"}, "usage: cloudfield unarchive <session-id>"},
-		{[]string{"pause"}, "usage: cloudfield pause <session-id>"},
-		{[]string{"resume"}, "usage: cloudfield resume <session-id>"},
-		{[]string{"message"}, "usage: cloudfield message <session-id> <message...>"},
-		{[]string{"message", "run-1"}, "usage: cloudfield message <session-id> <message...>"},
-		{[]string{"close"}, "usage: cloudfield close <session-id> --outcome merged|abandoned"},
-		{[]string{"close", "run-1"}, "usage: cloudfield close <session-id> --outcome merged|abandoned"},
-		{[]string{"reopen"}, "usage: cloudfield reopen <session-id>"},
-		{[]string{"env"}, "usage: cloudfield env save|reset"},
-		{[]string{"env", "save", "extra"}, "usage: cloudfield env save|reset"},
-		{[]string{"env", "reset", "extra"}, "usage: cloudfield env save|reset"},
+		{[]string{"kill"}, named("usage: cloudfield kill <session-id>")},
+		{[]string{"delete"}, named("usage: cloudfield delete <session-id>")},
+		{[]string{"delete", "run-1", "run-2"}, named("usage: cloudfield delete <session-id>")},
+		{[]string{"archive"}, named("usage: cloudfield archive <session-id>")},
+		{[]string{"archive", "run-1", "run-2"}, named("usage: cloudfield archive <session-id>")},
+		{[]string{"unarchive"}, named("usage: cloudfield unarchive <session-id>")},
+		{[]string{"pause"}, named("usage: cloudfield pause <session-id>")},
+		{[]string{"resume"}, named("usage: cloudfield resume <session-id>")},
+		{[]string{"interrupt"}, named("usage: cloudfield interrupt <session-id>")},
+		{[]string{"session", "set", "run-1"}, named("usage: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n   (give at least one)")},
+		{[]string{"session", "set", "run-1", "--model", "opus", "high"}, named("usage: cloudfield session set <session-id> [--model <model>] [--effort <level>]")},
+		{[]string{"session", "set", "run-1", "--model", "opus", "--permission-prompts="}, named("--permission-prompts must be allow, ask or follow\nusage: cloudfield session set")},
+		{[]string{"session", "set", "run-1", "--permission-prompts="}, named("--permission-prompts must be allow, ask or follow\nusage: cloudfield session set")},
+		{[]string{"message"}, named("usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-")},
+		{[]string{"message", "--steer", "run-1"}, named("usage: cloudfield message [--steer] [--attach <path>]... <session-id> <message...>|-")},
+		{[]string{"close"}, named("usage: cloudfield close <session-id> --outcome merged|abandoned")},
+		{[]string{"close", "run-1"}, named("usage: cloudfield close <session-id> --outcome merged|abandoned")},
+		{[]string{"reopen"}, named("usage: cloudfield reopen <session-id>")},
+		{[]string{"env"}, named("usage: cloudfield env save|reset")},
+		{[]string{"env", "save", "extra"}, named("usage: cloudfield env save|reset")},
+		{[]string{"env", "reset", "extra"}, named("usage: cloudfield env save|reset")},
+		{[]string{"env", "draft", "--force"}, named("usage: cloudfield env save|reset [--yes]|draft [--overwrite]")},
 	}
 	for _, tc := range cases {
 		err := dispatch(tc.args)

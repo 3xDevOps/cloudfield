@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // listTree lists every entry under dir, one line per path, each file's
@@ -158,7 +158,7 @@ func TestRunPatchRendersWorkingDiff(t *testing.T) {
 // git via colon-split GIT_ALTERNATE_OBJECT_DIRECTORIES broke exactly here.
 func TestRunPatchColonInDataDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "aether:prod")
-	e, err := New(Config{
+	e, err := newConfiguredEngine(Config{
 		ReposDir:     filepath.Join(dir, "repos"),
 		CheckoutsDir: filepath.Join(dir, "checkouts"),
 	})

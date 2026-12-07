@@ -18,7 +18,7 @@ const key = (session: string, kind: string, id: string) => JSON.stringify([sessi
 function warnOnce(err: unknown): void {
   if (shared.warned) return
   shared.warned = true
-  console.warn('[aether] status report failed:', err)
+  console.warn('[cloudfield] status report failed:', err)
 }
 
 function spawnReport(body: string): Promise<void> {
@@ -40,7 +40,7 @@ function spawnReport(body: string): Promise<void> {
 function report(): void {
   const body = JSON.stringify({
     ...(shared.state ? { state: shared.state } : {}),
-    ...(shared.state === 'waiting' ? { reason: 'agent idle' } : {}),
+    ...(shared.state === 'waiting' ? { turn_end: 'done' } : {}),
     ...(shared.session ? { session_id: shared.session } : {}),
     input_updates: [{ operation: 'replace', requests: [...shared.pending.values()] }],
   })

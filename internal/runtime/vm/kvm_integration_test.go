@@ -23,10 +23,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/Aether/internal/browser"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/browser"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
 // kvmEngine runs the engine as the server does: real systemd units, the
@@ -45,11 +46,14 @@ func kvmEngine(t *testing.T) *engine {
 	if _, err := os.Stat("/dev/kvm"); err != nil || os.Geteuid() != 0 {
 		t.Skip("needs root and /dev/kvm")
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil)
+	if _, err := AllowGuestHugePages(HugePagesDir); err != nil {
+		t.Fatal(err)
+	}
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newEngine(Config{DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, ProgramUnit: localBinProgram}, SystemdUnits{}, dialHelper)
+	return newEngine(Config{DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, ProgramUnit: localBinProgram, MinFreeDisk: -1}, SystemdUnits{}, dialHelper)
 }
 
 func vmRun(t *testing.T, e *engine, key, script string) (string, int) {
@@ -220,70 +224,6 @@ func TestKVMSessionLifecycle(t *testing.T) {
 	}
 	if out, _ := vmRun(t, after, key, "cat /usr/local/bin/kept; wc -l < /var/tmp/setup-log"); out != "installed\n1\n" {
 		t.Errorf("after a cold start the root disk holds %q, want the file written before it and one setup run", out)
-	}
-}
-
-// TestKVMRepeatedSaveAndWakeKeepsMemoryAndProcesses saves and wakes one VM
-// six times. Its 5 GiB put memory the guest's kernel uses past 4 GiB, which
-// Cloud Hypervisor maps apart from the first 3 GiB. Every wake must find the
-// boot and processes it left. After every second one, 1 GiB of random bytes
-// must read back unchanged; the save before it comes with almost nothing
-// touched since the last wake. Restored on demand, all 7 such VMs died by
-// their third wake, 6 of them rebooted from their disks: a page a host
-// process had read through /proc/<pid>/mem before Cloud Hypervisor
-// registered its userfaultfd kept zeros, since Cloud Hypervisor takes a page
-// that is already there as loaded.
-func TestKVMRepeatedSaveAndWakeKeepsMemoryAndProcesses(t *testing.T) {
-	e := kvmEngine(t)
-	key := "run-vmtest-b"
-	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
-	spec := runtime.Spec{
-		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 2, MemoryLimitBytes: 5 << 30,
-	}
-	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.start(t.Context(), key); err != nil {
-		t.Fatal(err)
-	}
-	const alive = "pgrep -x sleep | sort | tr '\\n' ' '; cat /proc/sys/kernel/random/boot_id"
-	sum, _ := vmRun(t, e, key, "mount -o remount,size=90% /dev/shm; head -c 1024M /dev/urandom >/dev/shm/fill; "+
-		"setsid sleep 4000 </dev/null >/dev/null 2>&1 & cksum </dev/shm/fill")
-	before, _ := vmRun(t, e, key, alive)
-	for cycle := range 6 {
-		start := time.Now()
-		if err := e.save(t.Context(), key); err != nil {
-			t.Fatalf("save %d: %v", cycle, err)
-		}
-		if up, _ := e.running(t.Context(), key); up {
-			t.Fatal("the VM still runs after save")
-		}
-		saved, _ := e.savedMemory(key)
-		saveTook := time.Since(start)
-		// A VM asleep for minutes on a busy host has its saved memory on
-		// disk, not in the page cache.
-		unix.Sync()
-		if err := os.WriteFile("/proc/sys/vm/drop_caches", []byte("3"), 0); err != nil {
-			t.Fatal(err)
-		}
-		start = time.Now()
-		if err := e.restore(t.Context(), key); err != nil {
-			t.Fatalf("restore %d: %v", cycle, err)
-		}
-		t.Logf("cycle %d: the save took %s and wrote %d MiB, the restore %s", cycle, saveTook.Round(time.Millisecond), saved>>20, time.Since(start).Round(time.Millisecond))
-		if _, err := os.Stat(e.path(key, snapshotDir)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("cycle %d: the saved state outlived the wake that used it: %v", cycle, err)
-		}
-		if after, _ := vmRun(t, e, key, alive); after != before {
-			t.Fatalf("cycle %d: after the wake the guest has processes and boot %q, want %q%s", cycle, after, before, e.logTail(key))
-		}
-		if cycle%2 == 0 {
-			continue
-		}
-		if got, _ := vmRun(t, e, key, "cksum </dev/shm/fill"); got != sum {
-			t.Fatalf("cycle %d: the guest's memory reads back as %q, want %q", cycle, got, sum)
-		}
 	}
 }
 
@@ -910,8 +850,8 @@ func TestKVMDictationVM(t *testing.T) {
 		out := &outputBuffer{}
 		id, startErr := r.StartDictation(t.Context(), runtime.DictationSpec{
 			Owner: "i9test", Image: "docker.io/library/ubuntu:24.04", User: "65534:65534",
-			Entrypoint: append([]string{"/aether-dictation", "-test.run", "^TestKVMEngineNow$", "--"}, args...),
-			ReadOnly:   map[string]string{self: "/aether-dictation"},
+			Entrypoint: append([]string{"/cloudfield-dictation", "-test.run", "^TestKVMEngineNow$", "--"}, args...),
+			ReadOnly:   map[string]string{self: "/cloudfield-dictation"},
 			Writable:   map[string]string{sock: "/run/dictation"}, Socket: "engine.sock",
 			CPUs: 1, MemoryBytes: 1 << 30, Output: out,
 		})

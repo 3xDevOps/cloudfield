@@ -3,17 +3,20 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/ops"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestConnectorMethodScopesNameRegisteredMethods(t *testing.T) {
@@ -110,7 +113,7 @@ func TestConnectorScopesGateEachMethod(t *testing.T) {
 		{"write scope cannot switch mode", connector(write), protocol.MethodRunModeSwitch, run, "run.mode.switch needs the control scope"},
 		{"write scope cannot hand off", connector(write), protocol.MethodRunHandoff, run, "run.handoff needs the control scope"},
 		{"unlisted method", connector(all), protocol.MethodMemberRole, json.RawMessage(`{}`),
-			"member.role: ChatGPT connector con-test cannot call this method; no connector can, so use the Cloudfield app or the aether CLI"},
+			"member.role: ChatGPT connector con-test cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"},
 		{"dashboard is unscoped", e.srv.Local(e.member.ID), protocol.MethodMemberList, nil, ""},
 		{"dashboard stops", e.srv.Local(e.member.ID), protocol.MethodRunKill, run, ""},
 		{"assistant is unscoped", e.srv.AssistantLocal(e.member.ID), protocol.MethodRunKill, run, ""},
@@ -376,5 +379,42 @@ func TestAuditNamesTargetsAndKeepsOnlyChangesSecure(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("audit = %q, want %q", got, want)
+	}
+}
+
+// memberLookupFails is a store that cannot read members while failing is
+// set.
+type memberLookupFails struct {
+	storetest.Unscoped
+	failing *atomic.Bool
+}
+
+func (m memberLookupFails) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
+	if m.failing.Load() {
+		return nil, errors.New("database is locked in this test")
+	}
+	return m.Unscoped.GetMember(ctx, id)
+}
+
+// CheckConnectorGrant tells a grant it refuses for good, whose member or
+// device is gone, from a failure to check it, which trying again can cure.
+func TestCheckConnectorGrantTellsARefusalFromAFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var failing atomic.Bool
+	e := newTestEnv(t, func(c *Config) {
+		c.Store = memberLookupFails{Unscoped: c.Store.(storetest.Unscoped), failing: &failing}
+	})
+	for name, g := range map[string]ConnectorGrant{
+		"a removed member": {Member: "mem-gone-test"},
+		"a removed device": {Member: e.member.ID, Device: "dev-gone-test"},
+	} {
+		if err := e.srv.CheckConnectorGrant(ctx, g); !errors.As(err, new(GrantRefused)) {
+			t.Errorf("a grant of %s = %v, want GrantRefused", name, err)
+		}
+	}
+	failing.Store(true)
+	if err := e.srv.CheckConnectorGrant(ctx, ConnectorGrant{Member: e.member.ID}); err == nil || errors.As(err, new(GrantRefused)) || !strings.Contains(err.Error(), "database is locked") {
+		t.Fatalf("a grant the store cannot check = %v, want the store's error, not a refusal", err)
 	}
 }

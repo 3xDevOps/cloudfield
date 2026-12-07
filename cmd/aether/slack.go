@@ -8,7 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 func init() {
@@ -33,7 +34,11 @@ func runSlack(args []string) error {
 			if err := c.Call(protocol.MethodSlackStatus, struct{}{}, &st); err != nil {
 				return olderServer(err)
 			}
-			return printSlackStatus(os.Stdout, st)
+			var info protocol.ServerInfoResult
+			if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+				return err
+			}
+			return printSlackStatus(os.Stdout, st, info.ServerVersion)
 		})
 	case len(args) == 1 && args[0] == "link":
 		return withControl(func(c *protocol.Client) error {
@@ -50,15 +55,24 @@ func runSlack(args []string) error {
 				return olderServer(err)
 			}
 			fmt.Printf("unlinked Slack user %s (workspace %s); the bot no longer messages you\n", res.Link.UserID, res.Link.TeamID)
+			if res.LastMessageError != "" {
+				fmt.Println("slack last message failed: " + visible(res.LastMessageError))
+			}
 			return nil
 		})
 	}
-	return errors.New(slackUsage)
+	return errors.New(named(slackUsage))
 }
 
-func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
+// printSlackStatus prints st from a server of serverVersion, whose host
+// has the cloudfield-server command from v0.8.7-beta.15 on.
+func printSlackStatus(w io.Writer, st protocol.SlackStatusResult, serverVersion string) error {
 	if !st.Configured {
-		_, _ = fmt.Fprintln(w, "This server has no Slack bot; an admin sets one up with: sudo aether-server slack setup (docs/slack.md)")
+		server := "cloudfield-server"
+		if selfupdate.Behind(serverVersion, "v0.8.7-beta.15") {
+			server = "aether-server"
+		}
+		_, _ = fmt.Fprintf(w, "This server has no Slack bot; an admin sets one up with: sudo %s slack setup (docs/slack.md)\n", server)
 		return nil
 	}
 	state := "connected"
@@ -67,7 +81,7 @@ func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
 	}
 	_, _ = fmt.Fprintf(w, "Slack bot  %s in workspace %s, %s\n", cmp.Or(st.Bot, "(unknown yet)"), cmp.Or(st.Team, "(unknown yet)"), state)
 	if st.Link == nil {
-		_, _ = fmt.Fprintln(w, "Your link  none; link your Slack account with: aether slack link")
+		_, _ = fmt.Fprintln(w, named("Your link  none; link your Slack account with: cloudfield slack link"))
 		return nil
 	}
 	linked, err := time.Parse(time.RFC3339, st.Link.LinkedAt)
@@ -75,7 +89,7 @@ func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
 		return fmt.Errorf("slack.status: linked_at: %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "Your link  Slack user %s, since %s\n", st.Link.UserID, linked.Local().Format(time.DateOnly))
-	_, _ = fmt.Fprintln(w, "Unlink it: aether slack unlink")
+	_, _ = fmt.Fprintln(w, named("Unlink it: cloudfield slack unlink"))
 	return nil
 }
 

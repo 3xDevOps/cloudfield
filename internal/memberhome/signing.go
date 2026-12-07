@@ -12,19 +12,22 @@ import (
 	"path"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
 // The container mounts the home as $HOME. Only the public half of the
 // signing key lives here; gh ssh-key add uploads it from this path.
 const (
-	sshDirName     = ".ssh"
-	signingKeyName = ".ssh/aether_signing"
-	signingPubName = "aether_signing.pub"
-	gitConfigName  = ".gitconfig"
+	sshDirName           = ".ssh"
+	signingKeyName       = ".ssh/aether_signing"
+	signingPubName       = "cloudfield_signing.pub"
+	legacySigningPubName = "aether_signing.pub"
+	gitConfigName        = ".gitconfig"
 	// stagedGitConfigPrefix names ConfigureGit's temp files; nothing else in a home carries it.
-	stagedGitConfigPrefix = gitConfigName + ".aether-tmp"
+	stagedGitConfigPrefix = gitConfigName + ".cloudfield-tmp"
+	// legacyStagedGitConfigPrefix is the prefix earlier releases left behind.
+	legacyStagedGitConfigPrefix = gitConfigName + ".aether-tmp"
 )
 
 // Read limits for member-home files, which are agent-written input: a planted
@@ -34,9 +37,12 @@ const (
 	maxGitConfigBytes  = 256 << 10
 )
 
-// WriteSigningPublicKey replaces whatever occupies ~/.ssh/aether_signing.pub
-// with line.
-func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string) error {
+// WriteSigningPublicKey replaces whatever occupies
+// ~/.ssh/cloudfield_signing.pub with line. A .gitconfig from before the
+// signing migration names ~/.ssh/aether_signing, and ssh-keygen signs
+// through the .pub beside it: legacy writes line to aether_signing.pub as
+// well, and otherwise that file is removed.
+func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string, legacy bool) error {
 	root, err := m.openHome(member)
 	if err != nil {
 		return err
@@ -50,21 +56,29 @@ func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string) err
 		return fmt.Errorf("memberhome: open %s for %q: %w", sshDirName, member, err)
 	}
 	defer func() { _ = sshRoot.Close() }()
-	if err = sshRoot.RemoveAll(signingPubName); err != nil {
-		return fmt.Errorf("memberhome: replace the signing public key for %q: %w", member, err)
+	names := []string{signingPubName}
+	if legacy {
+		names = append(names, legacySigningPubName)
+	} else if err = sshRoot.RemoveAll(legacySigningPubName); err != nil {
+		return fmt.Errorf("memberhome: remove %s for %q: %w", legacySigningPubName, member, err)
 	}
-	pub, err := sshRoot.OpenFile(signingPubName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return fmt.Errorf("memberhome: write the signing public key for %q: %w", member, err)
-	}
-	if _, err = pub.Write([]byte(line + "\n")); err == nil {
-		err = chownFileLikeHome(root, pub)
-	}
-	if closeErr := pub.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return fmt.Errorf("memberhome: write the signing public key for %q: %w", member, err)
+	for _, name := range names {
+		if err = sshRoot.RemoveAll(name); err != nil {
+			return fmt.Errorf("memberhome: replace %s for %q: %w", name, member, err)
+		}
+		var pub *os.File
+		if pub, err = sshRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
+			return fmt.Errorf("memberhome: write %s for %q: %w", name, member, err)
+		}
+		if _, err = pub.Write([]byte(line + "\n")); err == nil {
+			err = chownFileLikeHome(root, pub)
+		}
+		if closeErr := pub.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return fmt.Errorf("memberhome: write %s for %q: %w", name, member, err)
+		}
 	}
 	return nil
 }
@@ -128,7 +142,7 @@ func (m *Manager) ConfigureGit(ctx context.Context, member domain.MemberID, iden
 	if err != nil {
 		return fmt.Errorf("memberhome: read %s for %q: %w", gitConfigName, member, err)
 	}
-	scratch, err := os.CreateTemp("", "aether-gitconfig-*")
+	scratch, err := os.CreateTemp("", "cloudfield-gitconfig-*")
 	if err != nil {
 		return fmt.Errorf("memberhome: stage %s for %q: %w", gitConfigName, member, err)
 	}
@@ -380,7 +394,7 @@ func clearStaged(root *os.Root) error {
 		return err
 	}
 	for _, name := range entries {
-		if !strings.HasPrefix(name, stagedGitConfigPrefix) {
+		if !strings.HasPrefix(name, stagedGitConfigPrefix) && !strings.HasPrefix(name, legacyStagedGitConfigPrefix) {
 			continue
 		}
 		if err := root.RemoveAll(name); err != nil {

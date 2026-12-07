@@ -44,12 +44,12 @@ export default function (pi: ExtensionAPI) {
           if (typeof pkg !== 'string') selectors.push(...(pkg.extensions ?? []))
         }
         if (selectors.some(selector => selector.startsWith('!') || selector.startsWith('-'))) {
-          console.error('Aether mailbox: automatic pi integration disabled by extension exclusions; explicitly load a trusted manual copy if desired.')
+          console.error('Cloudfield mailbox: automatic pi integration disabled by extension exclusions; explicitly load a trusted manual copy if desired.')
           return
         }
       }
     } catch (error) {
-      console.error('Aether mailbox: automatic pi integration disabled because native extension settings could not be read.', error)
+      console.error('Cloudfield mailbox: automatic pi integration disabled because native extension settings could not be read.', error)
       return
     }
   }
@@ -83,7 +83,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   function report(error: unknown) {
-    const message = `Aether mailbox: ${error instanceof Error ? error.message : String(error)}`
+    const message = `Cloudfield mailbox: ${error instanceof Error ? error.message : String(error)}`
     if (message === lastError) return
     lastError = message
     try {

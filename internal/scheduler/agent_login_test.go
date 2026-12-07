@@ -13,16 +13,16 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 )
 
 const (
 	fixtureLogin   = `{"claudeAiOauth":{"accessToken":"fixture-access","refreshToken":"fixture-refresh","expiresAt":%d,"scopes":["user:inference"]}}`
 	fixtureNoToken = `{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"scopes":["user:inference"]}}`
 	noTokenProblem = "~/.claude/.credentials.json: Claude OAuth access token is missing or invalid"
-	claudeSignIn   = "dashboard Agents page, or aether agent login claude"
+	claudeSignIn   = "dashboard Agents page, or cloudfield agent login claude"
 	refused        = acpTurnFailedReason + `acphost: session/prompt: {"code":-32000,"message":"Authentication required"}; `
 	refusedProblem = "the agent refused: Authentication required"
 )
@@ -58,7 +58,7 @@ func signedIn() string {
 func loginProblem(t *testing.T, e *testEnv) (string, bool) {
 	t.Helper()
 	profile, _ := harness.Lookup("claude")
-	problem, blocks, err := e.sched.LoginProblem(e.member.ID, "claude", profile)
+	problem, blocks, err := e.sched.LoginProblem(e.member.ID, e.member.ID, "claude", profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +107,32 @@ func TestLaunchRefusesASignedOutLoginAndSaysHowToSignIn(t *testing.T) {
 	}
 }
 
+// For a member who keeps no added login, a workspace variable lifts the
+// signed-out refusal exactly as before logins existed: any value of
+// CLAUDE_CODE_USE_BEDROCK does, and CLAUDE_CODE_USE_FOUNDRY does not.
+func TestASignedOutLaunchReadsWorkspaceVariablesAsBefore(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		variable, value string
+		refused         bool
+	}{
+		{"CLAUDE_CODE_USE_BEDROCK", "0", false},
+		{"CLAUDE_CODE_USE_VERTEX", "off", false},
+		{"CLAUDE_CODE_USE_FOUNDRY", "1", true},
+	} {
+		e := newTestEnv(t, nil)
+		writeClaudeLogin(t, e, fixtureNoToken)
+		e.ws.Environment.Variables[tc.variable] = tc.value
+		if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "task", "claude", domain.LaunchTUI)
+		if refused := errors.Is(err, ErrSignedOut); refused != tc.refused || (err != nil && !refused) {
+			t.Errorf("%s=%s: Launch = %v; want refused %v", tc.variable, tc.value, err, tc.refused)
+		}
+	}
+}
+
 func TestLoginProblemReadsTheLoginFile(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -134,7 +160,10 @@ func newClaudeACPEnv(t *testing.T) (*testEnv, *acpRuntime, *domain.Run) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.opened(t, run.ID)
+	if e.sched.acp.session(run.ID) == nil {
+		t.Fatal("the launch's open ended without an agent session")
+	}
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 	return e, rt, run
 }
@@ -193,7 +222,7 @@ func TestRefusedTurnIsRememberedForTheAccountUntilATurnWorks(t *testing.T) {
 	e, rt, run := newClaudeACPEnv(t)
 	rt.fixture.RefuseNext.Store(1)
 	refuse(t, e, run.ID)
-	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: "+claudeSignIn)
+	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: "+claudeSignIn)
 	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
 		t.Fatalf("after one refusal = %q, %v, want %q without blocking a launch", problem, blocks, refusedProblem)
 	}
@@ -233,6 +262,119 @@ func TestRefusalsWarnWithoutBlockingLaunchesUntilTheMemberSignsInAgain(t *testin
 	}
 }
 
+// homeOf is the home of the test's member.
+func homeOf(t *testing.T, e *testEnv) string {
+	t.Helper()
+	home, err := e.sched.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// Claude Code keeps an Anthropic Console sign-in outside its login file,
+// which stays the empty placeholder Cloudfield mounts: in its configuration
+// file when it created an API key, in an Anthropic profile when it did not.
+var consoleSignIns = map[string]map[string]string{
+	"API key": {".claude.json": `{"primaryApiKey":"fixture-key"}`},
+	"profile": {
+		".config/anthropic/configs/default.json":     `{"authentication":{"type":"user_oauth"}}`,
+		".config/anthropic/credentials/default.json": `{"access_token":"fixture-access","refresh_token":"fixture-refresh"}`,
+	},
+}
+
+// A member whose agent was refused for want of a sign-in, and who then
+// signs in through the Anthropic Console, is no longer told the agent
+// refused.
+func TestAConsoleSignInClearsARememberedRefusal(t *testing.T) {
+	t.Parallel()
+	for name, files := range consoleSignIns {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, run := newClaudeACPEnv(t)
+			writeClaudeLogin(t, e, "")
+			before := len(rt.all())
+			rt.fixture.RefuseNext.Store(1)
+			refuse(t, e, run.ID)
+			waitFor(t, "the restarted agent", func() bool { return len(rt.all()) == before+1 && e.sched.acp.session(run.ID) != nil })
+			if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
+				t.Fatalf("after the refusal = %q, %v, want %q without blocking a launch", problem, blocks, refusedProblem)
+			}
+			writeHomeFile(t, homeOf(t, e), ".claude.json", `{"numStartups":2}`)
+			if problem, _ := loginProblem(t, e); problem != refusedProblem {
+				t.Fatalf("after the agent rewrote its configuration file = %q, want %q still", problem, refusedProblem)
+			}
+
+			for rel, body := range files {
+				writeHomeFile(t, homeOf(t, e), rel, body)
+			}
+			if problem, blocks := loginProblem(t, e); problem != "" || blocks {
+				t.Fatalf("after the Console sign-in = %q, %v, want no problem", problem, blocks)
+			}
+		})
+	}
+}
+
+// A Console sign-in signs in the owner's own launches whatever the login
+// file holds. A launch by a member the account is shared with carries the
+// login file alone, so the file's problem still refuses it.
+func TestAConsoleSignInSignsInTheOwnersOwnLaunchesOnly(t *testing.T) {
+	t.Parallel()
+	for name, files := range consoleSignIns {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			writeClaudeLogin(t, e, fixtureNoToken)
+			for rel, body := range files {
+				writeHomeFile(t, homeOf(t, e), rel, body)
+			}
+			if problem, blocks := loginProblem(t, e); problem != "" || blocks {
+				t.Fatalf("the owner's own launch = %q, %v, want no problem", problem, blocks)
+			}
+			if _, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "task", "claude", domain.LaunchTUI); err != nil {
+				t.Fatalf("Launch on a Console sign-in = %v", err)
+			}
+			profile, _ := harness.Lookup("claude")
+			problem, blocks, err := e.sched.LoginProblem("mem-borrower", e.member.ID, "claude", profile)
+			if err != nil || problem != noTokenProblem || !blocks {
+				t.Fatalf("a borrower's launch = %q, %v, %v, want %q blocking it", problem, blocks, err, noTokenProblem)
+			}
+		})
+	}
+}
+
+// A Console sign-in the server cannot read proves nothing: the login file's
+// problem still refuses the launch, and a remembered refusal still stands
+// and still clears when the login file changes.
+func TestAnUnreadableConsoleSignInLeavesTheLoginFileInCharge(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	writeClaudeLogin(t, e, fixtureNoToken)
+	writeHomeFile(t, homeOf(t, e), ".claude.json", `{"primaryApiKey":`)
+	want := noTokenProblem + `; a sign-in outside that file cannot be read: memberhome: read claude login of "` + string(e.member.ID) + `": .claude.json: unexpected end of JSON input`
+	if problem, blocks := loginProblem(t, e); problem != want || !blocks {
+		t.Fatalf("signed out beside an unreadable configuration file = %q, %v, want %q blocking a launch", problem, blocks, want)
+	}
+	if _, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "task", "claude", domain.LaunchTUI); !errors.Is(err, ErrSignedOut) {
+		t.Fatalf("Launch = %v, want the signed-out refusal", err)
+	}
+
+	writeClaudeLogin(t, e, signedIn())
+	profile, _ := harness.Lookup("claude")
+	stamp, err := e.sched.loginStamp(e.member.ID, "claude", profile)
+	if err != nil {
+		t.Fatalf("loginStamp beside an unreadable configuration file = %v", err)
+	}
+	e.sched.loginRefused(domain.AccountOf(e.member.ID), "claude", stamp, acp.NewAuthRequired(nil))
+	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
+		t.Fatalf("after the refusal = %q, %v, want %q", problem, blocks, refusedProblem)
+	}
+	writeClaudeLogin(t, e, signedIn())
+	if problem, _ := loginProblem(t, e); problem != "" {
+		t.Fatalf("after signing in again = %q, want no problem", problem)
+	}
+}
+
 // A turn that a workspace variable signed in says nothing about the
 // account's login, so it does not clear a refusal.
 func TestATurnSignedInByTheWorkspaceKeepsTheRefusal(t *testing.T) {
@@ -242,7 +384,7 @@ func TestATurnSignedInByTheWorkspaceKeepsTheRefusal(t *testing.T) {
 	rt.fixture.RefuseNext.Store(1)
 	refuse(t, e, run.ID)
 	waitFor(t, "the restarted agent", func() bool { return len(rt.all()) == before+1 && e.sched.acp.session(run.ID) != nil })
-	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: "+claudeSignIn)
+	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: "+claudeSignIn)
 	e.ws.Environment.Variables["ANTHROPIC_API_KEY"] = "fixture-key"
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
 		t.Fatal(err)
@@ -266,7 +408,7 @@ func TestRememberedRefusalKeepsOnlyTheAgentsMessage(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	cause := fmt.Errorf("open the agent conversation: %w; stderr: fixture stderr tail", acp.NewAuthRequired(map[string]string{"detail": "fixture data"}))
-	e.sched.loginRefused(e.member.ID, "claude", "", cause)
+	e.sched.loginRefused(domain.AccountOf(e.member.ID), "claude", "", cause)
 	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
 		t.Fatalf("LoginProblem = %q, %v, want %q", problem, blocks, refusedProblem)
 	}
@@ -280,11 +422,11 @@ func TestBackgroundRefusalSaysHowToSignIn(t *testing.T) {
 	rt.fixture.RefusePrompts = true
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
-	if want := refused + "Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or aether agent login opencode"; got.Reason != want {
+	if want := refused + "Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login opencode"; got.Reason != want {
 		t.Fatalf("reason %q, want %q", got.Reason, want)
 	}
 	profile, _ := harness.Lookup(enhancedAgent)
-	if problem, _, err := e.sched.LoginProblem(e.member.ID, enhancedAgent, profile); err != nil || problem != refusedProblem {
+	if problem, _, err := e.sched.LoginProblem(e.member.ID, e.member.ID, enhancedAgent, profile); err != nil || problem != refusedProblem {
 		t.Fatalf("LoginProblem = %q, %v, want %q", problem, err, refusedProblem)
 	}
 }
@@ -299,7 +441,7 @@ func TestRefusalAfterSigningInAgainRestartsTheAgent(t *testing.T) {
 	rt.fixture.RefuseNext.Store(1)
 	refuse(t, e, run.ID)
 	waitFor(t, "the restarted agent", func() bool { return len(rt.all()) == before+1 && e.sched.acp.session(run.ID) != nil })
-	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: "+claudeSignIn)
+	waitReason(t, e, run.ID, refused+"Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: "+claudeSignIn)
 
 	writeClaudeLogin(t, e, signedIn())
 	rt.fixture.RefuseNext.Store(1)
@@ -345,7 +487,7 @@ func TestBackgroundRefusedOpenKeepsTheSignInText(t *testing.T) {
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
 	want := acpFailedReason + `open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; ` +
-		"Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or aether agent login opencode"
+		"Ada's OpenCode login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login opencode"
 	if got.Reason != want {
 		t.Fatalf("reason %q, want %q", got.Reason, want)
 	}
@@ -356,13 +498,13 @@ func TestBackgroundRefusedOpenKeepsTheSignInText(t *testing.T) {
 func TestClearingARefusalLeavesALaterOne(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	key := loginKey{e.member.ID, "claude"}
-	e.sched.loginRefused(e.member.ID, "claude", "", acp.NewAuthRequired(nil))
+	key := loginKey{domain.AccountOf(e.member.ID), "claude"}
+	e.sched.loginRefused(domain.AccountOf(e.member.ID), "claude", "", acp.NewAuthRequired(nil))
 	e.sched.mu.Lock()
 	seen := e.sched.loginRefusals[key]
 	e.sched.mu.Unlock()
 	time.Sleep(time.Millisecond)
-	e.sched.loginRefused(e.member.ID, "claude", "", acp.NewAuthRequired(nil))
+	e.sched.loginRefused(domain.AccountOf(e.member.ID), "claude", "", acp.NewAuthRequired(nil))
 	e.sched.mu.Lock()
 	later := e.sched.loginRefusals[key]
 	e.sched.mu.Unlock()

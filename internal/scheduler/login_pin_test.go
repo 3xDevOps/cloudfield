@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -22,10 +22,13 @@ const (
 
 // newSharerEnv is a shareEnv where the launcher (Ada) has shared their own
 // account with the owner (Grace).
-func newSharerEnv(t *testing.T) *shareEnv {
+func newSharerEnv(t *testing.T, mutate ...func(*Config)) *shareEnv {
 	t.Helper()
 	e := newShareEnv(t, func(cfg *Config) {
 		cfg.Harnesses["codex"] = HarnessSpec{TUIArgs: []string{"fake-codex", "{task}"}}
+		for _, m := range mutate {
+			m(cfg)
+		}
 	})
 	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, e.owner.ID); err != nil {
 		t.Fatal(err)
@@ -175,8 +178,7 @@ func (preSubpathEngine) CheckSubpathAPI(context.Context) error {
 // login either, nothing is pinned and the member's own run still starts.
 func TestOlderEngineLaunchesWithoutPins(t *testing.T) {
 	t.Parallel()
-	e := newSharerEnv(t)
-	e.sched.cfg.Runtime = preSubpathEngine{e.rt}
+	e := newSharerEnv(t, func(cfg *Config) { cfg.Runtime = preSubpathEngine{cfg.Runtime.(*fakeRuntime)} })
 	e.assertLoginMounts(t, e.ownRun(t), "runs")
 }
 
@@ -282,6 +284,21 @@ func TestCheckSharedLaunchMatchesLaunch(t *testing.T) {
 	}
 	if got := check(e.member.ID, e.owner.ID, "aider"); got != SharedOwnDefinitionOnly {
 		t.Fatalf("the launcher's own definition on a shared account = %v, want SharedOwnDefinitionOnly", got)
+	}
+	// The owner's Anthropic Console sign-in is not shared, and the refusal
+	// says so.
+	if err := os.WriteFile(filepath.Join(e.ownerHome, ".claude.json"), []byte(`{"primaryApiKey":"fixture-key"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(e.member.ID, e.owner.ID, "claude"); got != SharedLoginMissing {
+		t.Fatalf("claude with only the owner's Console sign-in = %v, want SharedLoginMissing", got)
+	}
+	wantRefusal := "is not logged in to claude with a login Cloudfield shares: ~/.claude.json holds an Anthropic Console sign-in"
+	if _, err := e.launch(t, "claude"); err == nil || !strings.Contains(err.Error(), wantRefusal) {
+		t.Fatalf("launch with only the owner's Console sign-in = %v, want %q", err, wantRefusal)
+	}
+	if err := os.Remove(filepath.Join(e.ownerHome, ".claude.json")); err != nil {
+		t.Fatal(err)
 	}
 	if got := check(e.member.ID, e.member.ID, "aider"); got != SharedLaunchable {
 		t.Fatalf("the launcher's own definition on their own account = %v, want SharedLaunchable", got)

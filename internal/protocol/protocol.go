@@ -84,6 +84,9 @@ const (
 	MethodEnvSave = "env.save"
 	// MethodEnvReset stops the caller's environment terminal and returns it to the standard image.
 	MethodEnvReset = "env.reset"
+	// MethodEnvDraft drafts an environment recipe from what the caller's
+	// environment terminal holds, and writes it unless one exists.
+	MethodEnvDraft = "env.draft"
 	// MethodGitHubConnect finishes the GitHub login the caller started
 	// with gh auth login in their environment terminal.
 	MethodGitHubConnect = "github.connect"
@@ -128,9 +131,18 @@ const (
 	MethodWorkspaceOrigin = "workspace.origin"
 	// MethodRunProtect toggles a run's protected flag (owner or admin).
 	MethodRunProtect = "run.protect"
+	// MethodRunAdopt brings a session its owner received by handoff under
+	// their grants (the owner, in person; never a connector or the
+	// assistant).
+	MethodRunAdopt = "run.adopt"
 	// MethodRunArchive hides or restores a finished run; its data is
 	// untouched (same gate as run.delete: Kill).
 	MethodRunArchive = "run.archive"
+	// MethodRunRepublish publishes an ended session's unpublished branches
+	// again now, as the hourly retry does, and answers them after the try
+	// (Kill-gated, like run.close; no connector, assistant or agent may
+	// call it).
+	MethodRunRepublish = "run.republish"
 	// MethodRunSeen records that the caller opened a run: it clears
 	// finish_unopened, and outcome_unseen too when the caller owns the run.
 	MethodRunSeen = "run.seen"
@@ -151,6 +163,7 @@ const (
 	MethodWorkspaceMirrorRefresh   = "workspace.mirror.refresh"
 	MethodWorkspaceMirrorAdopt     = "workspace.mirror.adopt"
 	MethodWorkspaceMirrorDisable   = "workspace.mirror.disable"
+	MethodWorkspaceMirrorWarm      = "workspace.mirror.warm"
 )
 
 // JSON-RPC 2.0 error codes.
@@ -204,6 +217,12 @@ func (e *Error) Error() string {
 // UpdateCommand updates a CLI to the newest release.
 const UpdateCommand = "aether update"
 
+// CloudfieldUpdateCommand is UpdateCommand under the name clients from
+// v0.8.7-beta.15 on install beside aether. A refusal naming it also names
+// UpdateCommand: an older updater, or install.sh before v0.9.0-beta.3,
+// leaves such a client with only aether.
+const CloudfieldUpdateCommand = "cloudfield update"
+
 // FirstAdminRefusal opens the SSH banner a fresh server with an edge sends
 // when it refuses a first admin key from a remote address. The banner says
 // how to claim the server, so the CLI adds no SSH key advice after it.
@@ -218,10 +237,29 @@ type UpgradeRequiredData struct {
 	Command          string `json:"command"`
 }
 
-// UpgradeRequired is the refusal of a client older than minClientVersion.
-// Clients from before this code print Message verbatim, so it names the
-// fix on its own.
-func UpgradeRequired(clientVersion, serverVersion, minClientVersion string) *Error {
+// UpgradeRequired is the refusal a server gives a client older than
+// minClientVersion. Clients from before this code print Message verbatim,
+// so it names the fix on its own, down to the old Android app's file;
+// command is the one that client has. Data.Command stays UpdateCommand,
+// the one command every client has.
+func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
+	fallback := ""
+	if command == CloudfieldUpdateCommand {
+		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
+	}
+	return upgradeRequired(clientVersion, serverVersion, minClientVersion,
+		"run `"+command+"` ("+fallback+"desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk)")
+}
+
+// SelfUpgradeRequired is the refusal a client of this release words about
+// itself: command is the one proven to run it, and every app that runs this
+// code has Update.
+func SelfUpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
+	return upgradeRequired(clientVersion, serverVersion, minClientVersion,
+		"run `"+command+"` (desktop or Android: Update in the app)")
+}
+
+func upgradeRequired(clientVersion, serverVersion, minClientVersion, fix string) *Error {
 	client := clientVersion
 	if client == "" {
 		client = "older than " + minClientVersion
@@ -233,11 +271,9 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion string) *Err
 		Command:          UpdateCommand,
 	})
 	return &Error{
-		Code: CodeUpgradeRequired,
-		Message: fmt.Sprintf("this aether is %s and the server runs %s; update this client first: run `%s` "+
-			"(desktop: Update in the app; Android: install the latest aether-android.apk), then retry",
-			client, serverVersion, UpdateCommand),
-		Data: data,
+		Code:    CodeUpgradeRequired,
+		Message: fmt.Sprintf("this client is %s and the server runs %s; update this client first: %s, then retry", client, serverVersion, fix),
+		Data:    data,
 	}
 }
 

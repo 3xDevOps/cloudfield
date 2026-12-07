@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/push"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 var bg = context.Background()
@@ -66,7 +66,7 @@ func TestDirectMessagesFromStrangers(t *testing.T) {
 
 	h.svc.handle(bg, eventEnvelope("e", "Ev3", dm("U2", "hello")))
 	posts := h.slack.posts()
-	if len(posts) != 1 || !strings.Contains(posts[0].Text, "aether slack link") {
+	if len(posts) != 1 || !strings.Contains(posts[0].Text, "cloudfield slack link") {
 		t.Fatalf("stranger's DM reply = %+v, want the link instructions", posts)
 	}
 }
@@ -188,6 +188,20 @@ func TestNeedWithoutButtons(t *testing.T) {
 	}
 }
 
+func TestStandardRequestPointsAtTheTerminal(t *testing.T) {
+	h := newHarness(t)
+	h.link()
+	run := h.newRun("Standard")
+	h.local.setItems(protocol.AttentionItem{Kind: protocol.AttentionKindQuestion, RunID: string(run.ID),
+		Request: &protocol.AttentionRequest{ID: "q1", Kind: protocol.AttentionKindQuestion}})
+
+	h.need(run, push.Need{Member: run.MemberID, Key: "k", Body: "Question: answer in the terminal", Answer: "q1"})
+	l := layoutOf(t, h.slack.waitPosts(1)[0])
+	if !strings.Contains(l.context, "Answer it in the session's terminal") || strings.Contains(l.context, "Reply in this thread") {
+		t.Fatalf("context = %q, want the terminal and no invitation to reply", l.context)
+	}
+}
+
 func TestAgentTextIsEscaped(t *testing.T) {
 	h := newHarness(t)
 	h.link()
@@ -230,6 +244,15 @@ func TestThreadReplyReachesRun(t *testing.T) {
 	if last := posts[len(posts)-1]; !strings.Contains(last.Text, "not linked") || len(h.local.calls(protocol.MethodRunInject)) != 1 {
 		t.Fatalf("unlinked user: reply %q, %d injects; want the not-linked message and no new inject", last.Text, len(h.local.calls(protocol.MethodRunInject)))
 	}
+
+	h.local.mu.Lock()
+	h.local.inject = `{"message":{"id":"m2","state":"not_sent","failure":{"code":"prompt_not_sent","message":"agent prompt was not sent: the agent is waiting for an answer in its terminal; answer it there, then send the message again"}}}`
+	h.local.mu.Unlock()
+	h.svc.handle(bg, eventEnvelope("e3", "Ev11", threadReply("U1", "use eu-west", ts)))
+	posts = h.slack.posts()
+	if last, want := posts[len(posts)-1], "The message is not sent: agent prompt was not sent: the agent is waiting for an answer in its terminal; answer it there, then send the message again."; last.Text != want {
+		t.Fatalf("refused reply = %q, want %q", last.Text, want)
+	}
 }
 
 func TestRevokedGrantStopsActions(t *testing.T) {
@@ -238,7 +261,7 @@ func TestRevokedGrantStopsActions(t *testing.T) {
 	run := h.newRun("Fix auth")
 	h.need(run, push.Need{Member: run.MemberID, Key: "k", Body: "Needs you"})
 	ts := h.message(run).TS
-	h.local.setErr(errors.New("device revoked"))
+	h.local.setErr(sshd.GrantRefused{Err: errors.New("device revoked")})
 	other := h.newRun("Other work")
 	if err := h.svc.Need(bg, other, push.Need{Member: other.MemberID, Key: "k", Body: "Needs you"}); err != nil {
 		t.Fatalf("Need with a revoked link = %v, want nil: trying again cannot deliver it", err)
@@ -457,5 +480,23 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	}
 	if want := "<https://box.tail.ts.net/?page=workspace&id=" + string(h.ws.ID) + "|Open in Cloudfield>"; l.context != want {
 		t.Fatalf("context = %q, want %q", l.context, want)
+	}
+
+	if err := h.svc.Notice(bg, h.ada.ID, push.Notice{Title: "Your sign-ins were exported", Body: "At 2026-12-03 09:00 UTC"}); err != nil {
+		t.Fatalf("Notice of no workspace: %v", err)
+	}
+	if l = layoutOf(t, h.slack.posts()[2]); l.context != "<https://box.tail.ts.net/|Open in Cloudfield>" {
+		t.Fatalf("context of a notice of no workspace = %q, want the dashboard", l.context)
+	}
+
+	h.local.setErr(sshd.GrantRefused{Err: errors.New("member removed in this test")})
+	err := h.svc.Notice(bg, h.ada.ID, n)
+	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || !strings.Contains(err.Error(), "slack link again") || len(h.slack.posts()) != 3 {
+		t.Fatalf("Notice on a link that no longer works = %v, want a Final error to link again and no post", err)
+	}
+	h.local.setErr(errors.New("database is locked in this test"))
+	err = h.svc.Notice(bg, h.ada.ID, n)
+	if err == nil || errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "database is locked in this test") || strings.Contains(err.Error(), "link again") {
+		t.Fatalf("Notice while the link cannot be checked = %v, want a retryable error that does not say to link again", err)
 	}
 }

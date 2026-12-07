@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func newSigningManager(t *testing.T) (*Manager, string) {
@@ -28,16 +28,19 @@ func newSigningManager(t *testing.T) (*Manager, string) {
 	return manager, home
 }
 
-const testPublicLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl aether member-1"
+const testPublicLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl cloudfield member-1"
 
 // The .pub is what gh ssh-key add uploads, and the container can replace
 // it, so every write replaces whatever is there instead of writing through.
 func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 	manager, home := newSigningManager(t)
-	if err := manager.WriteSigningPublicKey("member-1", testPublicLine); err != nil {
+	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
 		t.Fatalf("WriteSigningPublicKey: %v", err)
 	}
-	pubPath := filepath.Join(home, ".ssh", "aether_signing.pub")
+	if _, err := os.Lstat(filepath.Join(home, ".ssh", "aether_signing.pub")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a new home's aether_signing.pub stat = %v, want none", err)
+	}
+	pubPath := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.WriteFile(elsewhere, []byte("untouched\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -49,7 +52,7 @@ func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := manager.WriteSigningPublicKey("member-1", testPublicLine); err != nil {
+	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
 		t.Fatalf("second WriteSigningPublicKey: %v", err)
 	}
 	for path, want := range map[string]os.FileMode{
@@ -69,6 +72,40 @@ func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 	}
 	if got, err := os.ReadFile(elsewhere); err != nil || string(got) != "untouched\n" {
 		t.Errorf("symlink target = %q (%v), want it untouched", got, err)
+	}
+}
+
+// A home from an earlier release holds aether_signing.pub. It is kept in
+// step with the key while the home's .gitconfig may still sign through it,
+// and removed once it does not.
+func TestWriteSigningPublicKeyKeepsTheLegacyFileOnlyWhileGitMayReadIt(t *testing.T) {
+	manager, home := newSigningManager(t)
+	legacy := filepath.Join(home, ".ssh", "aether_signing.pub")
+	current := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
+	if err := os.Mkdir(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("ssh-ed25519 AAAAearlier aether member-1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, true); err != nil {
+		t.Fatalf("WriteSigningPublicKey for a legacy .gitconfig: %v", err)
+	}
+	for _, path := range []string{legacy, current} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != testPublicLine+"\n" {
+			t.Errorf("%s = %q (%v), want %q", path, got, err, testPublicLine)
+		}
+	}
+
+	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
+		t.Fatalf("WriteSigningPublicKey: %v", err)
+	}
+	if _, err := os.Lstat(legacy); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("aether_signing.pub stat = %v, want it gone", err)
+	}
+	if got, err := os.ReadFile(current); err != nil || string(got) != testPublicLine+"\n" {
+		t.Errorf("cloudfield_signing.pub = %q (%v), want %q", got, err, testPublicLine)
 	}
 }
 
@@ -226,7 +263,7 @@ func TestReadsRefuseAnOversizeFile(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Errorf("the two capped reads took %v, want a refusal without reading 2 GiB", elapsed)
 	}
-	staged, err := filepath.Glob(filepath.Join(home, ".gitconfig.aether-tmp*"))
+	staged, err := filepath.Glob(filepath.Join(home, stagedGitConfigPrefix+"*"))
 	if err != nil || len(staged) != 0 {
 		t.Errorf("staged files = %v (%v), want none", staged, err)
 	}
@@ -234,27 +271,26 @@ func TestReadsRefuseAnOversizeFile(t *testing.T) {
 
 // A directory planted where ConfigureGit stages the edited config used to
 // block every later call; the staged path is cleared and the name is
-// fresh each time.
+// fresh each time. Leftovers under the prefix of earlier releases go too.
 func TestConfigureGitClearsAStaleStagedConfig(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
 	manager, home := newSigningManager(t)
-	stale := filepath.Join(home, ".gitconfig.aether-tmp")
-	if err := os.Mkdir(stale, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stale, "planted"), []byte("in the way\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, prefix := range []string{stagedGitConfigPrefix, legacyStagedGitConfigPrefix} {
+		stale := filepath.Join(home, prefix)
+		if err := os.Mkdir(stale, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stale, "planted"), []byte("in the way\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if err := manager.ConfigureGit(t.Context(), "member-1", domain.GitIdentity{Name: "Ada", Email: "ada@example.com"}, testPublicLine); err != nil {
 		t.Fatalf("ConfigureGit: %v", err)
 	}
-	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
-		t.Errorf("stale staged path stat = %v, want it gone", err)
-	}
-	left, err := filepath.Glob(filepath.Join(home, ".gitconfig.aether-tmp*"))
+	left, err := filepath.Glob(filepath.Join(home, ".gitconfig.*"))
 	if err != nil || len(left) != 0 {
 		t.Errorf("staged files after ConfigureGit = %v (%v), want none", left, err)
 	}

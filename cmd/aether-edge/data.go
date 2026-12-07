@@ -17,10 +17,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/version"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // The data directory's locks. The edge and every command that may migrate
@@ -34,16 +34,16 @@ const (
 )
 
 // errLocked reports a lock another process holds.
-var errLocked = errors.New("another aether-edge process holds the lock")
+var errLocked = errors.New("another " + commandName + " process holds the lock")
 
 func versionCmd(args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("aether-edge version", flag.ContinueOnError)
+	flags := flag.NewFlagSet(commandName+" version", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "print JSON")
 	if err := parseFlags(flags, args, 0); err != nil {
 		return err
 	}
 	if !*asJSON {
-		_, err := fmt.Fprintln(out, "aether-edge", version.String())
+		_, err := fmt.Fprintln(out, commandName, version.String())
 		return err
 	}
 	type protocol struct {
@@ -64,7 +64,7 @@ func versionCmd(args []string, out io.Writer) error {
 }
 
 func schemaCmd(args []string, getenv func(string) string, out io.Writer) error {
-	flags := flag.NewFlagSet("aether-edge schema", flag.ContinueOnError)
+	flags := flag.NewFlagSet(commandName+" schema", flag.ContinueOnError)
 	dataDir := flags.String("data", dataDirDefault(getenv), "data directory of the edge")
 	asJSON := flags.Bool("json", false, "print JSON")
 	if err := parseFlags(flags, args, 0); err != nil {
@@ -90,13 +90,13 @@ func schemaCmd(args []string, getenv func(string) string, out io.Writer) error {
 			Supported   int `json:"supported"`
 		}{s.Version, s.CompatFloor, edgestore.SchemaVersion()})
 	}
-	_, err = fmt.Fprintf(out, "%s: schema %d, compat floor %d; this aether-edge supports schema %d\n",
-		db, s.Version, s.CompatFloor, edgestore.SchemaVersion())
+	_, err = fmt.Fprintf(out, "%s: schema %d, compat floor %d; this %s supports schema %d\n",
+		db, s.Version, s.CompatFloor, commandName, edgestore.SchemaVersion())
 	return err
 }
 
 func backupCmd(args []string, getenv func(string) string, out, errOut io.Writer) error {
-	flags := flag.NewFlagSet("aether-edge backup", flag.ContinueOnError)
+	flags := flag.NewFlagSet(commandName+" backup", flag.ContinueOnError)
 	dataDir := flags.String("data", dataDirDefault(getenv), "data directory of the edge")
 	withKey := flags.Bool("with-key", false, "copy the signing key edge_key to <file>.key too")
 	if err := parseFlags(flags, args, 1); err != nil {
@@ -185,7 +185,7 @@ func backupToStdout(db, dir string, out, errOut io.Writer) error {
 }
 
 func restoreCmd(args []string, getenv func(string) string, out io.Writer) error {
-	flags := flag.NewFlagSet("aether-edge restore", flag.ContinueOnError)
+	flags := flag.NewFlagSet(commandName+" restore", flag.ContinueOnError)
 	dataDir := flags.String("data", dataDirDefault(getenv), "data directory of the edge")
 	keyPath := flags.String("key", "", "restore this file as the signing key edge_key too")
 	if err := parseFlags(flags, args, 1); err != nil {
@@ -205,7 +205,7 @@ func restoreCmd(args []string, getenv func(string) string, out io.Writer) error 
 	defer unlock()
 	unlockDB, err := lockPath(filepath.Join(data, dbLockFile), exclusive)
 	if errors.Is(err, errLocked) {
-		err = fmt.Errorf("%w; another aether-edge command has %s open: wait for it to finish, then restore", err, filepath.Join(data, "edge.db"))
+		err = fmt.Errorf("%w; another %s command has %s open: wait for it to finish, then restore", err, commandName, filepath.Join(data, "edge.db"))
 	}
 	if err != nil {
 		return err
@@ -384,7 +384,7 @@ func edgeDB(dataDir string) (string, error) {
 	path := filepath.Join(dataDir, "edge.db")
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("no edge database: %w; name the data directory with --data or AETHER_EDGE_DATA", err)
+		return "", fmt.Errorf("no edge database: %w; name the data directory with --data or CLOUDFIELD_EDGE_DATA", err)
 	}
 	return path, checkOwner(path, info)
 }

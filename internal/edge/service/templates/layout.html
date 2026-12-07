@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#070b11">
+<meta name="theme-color" content="#181825">
 <title>{{.Title}} - Cloudfield Edge</title>
 <link rel="icon" href="/cloudfield-favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
@@ -25,6 +25,8 @@
 </nav>{{end}}
 </header>
 <main>
+{{with .Retiring}}<p class="warning" role="status">This address of the edge is retiring{{if .Date}} on {{.Date}}{{end}}. Its new address is <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
+{{end -}}
 <h1>{{.Title}}</h1>
 {{if and .Error (ne .Title "Account")}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 {{end}}

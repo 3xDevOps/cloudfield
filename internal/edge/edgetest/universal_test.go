@@ -21,10 +21,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 var (
@@ -181,6 +181,10 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
+			// The connector is the same at an edge with regional relays.
+			if policy == edgeproto.PolicyAccount {
+				h.listRegionals(1)
+			}
 			client := newConnectorClient(t)
 			s1 := h.newConnectorServer(policy, client, sshd.Services{})
 			s2 := h.newConnectorServer(policy, client, sshd.Services{})
@@ -271,8 +275,8 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				}
 				names = append(names, tool.Name)
 			}
-			if len(names) != 28 {
-				t.Fatalf("tools with read and write = %v, want 28", names)
+			if len(names) != 29 {
+				t.Fatalf("tools with read and write = %v, want 29", names)
 			}
 			t.Logf("tools/list on %s as %s: %d tools: %s", base, bobName, len(names), strings.Join(names, " "))
 			list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})
@@ -363,7 +367,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				grant := sshd.ConnectorGrant{Member: conns[0].Member, Provider: conns[0].Provider, Subject: conns[0].Subject}
 				_, perr := s2.ssh.ConnectorLocal(grant, conns[0].ID, "Test client", conns[0].Scopes).Call(t.Context(), protocol.MethodMemberInvite, json.RawMessage(`{}`))
 				if want := "member.invite: Test client connector " + conns[0].ID +
-					" cannot call this method; no connector can, so use the Cloudfield app or the aether CLI"; perr == nil || perr.Message != want {
+					" cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"; perr == nil || perr.Message != want {
 					t.Fatalf("member.invite through alice's connector = %v, want %q", perr, want)
 				}
 				bobID := s1.memberOf(t, bob).ID
@@ -383,7 +387,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				s2.restart(edgeproto.PolicyApprovedDevices)
 				eventually(t, "server 2 to refuse the connector authorized without a code", func() error {
 					if r, b := bearer(alices.AccessToken); r.StatusCode != http.StatusUnauthorized ||
-						!strings.Contains(b, "which edge-access approved-devices does not admit; connect again with a code from aether mcp") {
+						!strings.Contains(b, "which edge-access approved-devices does not admit; connect again with a code from cloudfield mcp") {
 						return fmt.Errorf("%s %s", r.Status, b)
 					}
 					return nil

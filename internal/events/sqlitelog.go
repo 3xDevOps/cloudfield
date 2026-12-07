@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const eventsSchema = `
@@ -30,6 +30,10 @@ CREATE INDEX IF NOT EXISTS idx_events_workspace_seq ON events (workspace_id, seq
 CREATE INDEX IF NOT EXISTS idx_events_type ON events (type);
 CREATE INDEX IF NOT EXISTS idx_events_run_type ON events (run_id, type);
 CREATE INDEX IF NOT EXISTS idx_events_workspace_type ON events (workspace_id, type);
+CREATE TABLE IF NOT EXISTS overlap_compaction (
+	id  INTEGER PRIMARY KEY CHECK (id = 1),
+	seq INTEGER NOT NULL
+);
 `
 
 // SQLiteLog is the EventLog backed by a SQLite events table
@@ -54,7 +58,9 @@ var sqliteURIPath = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23")
 // and ensures the events table exists.
 func OpenSQLiteLog(path string) (*SQLiteLog, error) {
 	file := "file:" + sqliteURIPath.Replace(path)
-	db, err := sql.Open("sqlite", file+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	// secure_delete overwrites the file lists CompactOverlaps takes out of
+	// rows, as the store overwrites what it deletes. Appends free nothing.
+	db, err := sql.Open("sqlite", file+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(1)")
 	if err != nil {
 		return nil, fmt.Errorf("events: open sqlite log: %w", err)
 	}

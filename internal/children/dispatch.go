@@ -1,6 +1,7 @@
 package children
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/linear"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // dispatch starts queued children while their parent has free slots, the
@@ -43,8 +44,39 @@ func (s *Service) dispatch(ctx context.Context) error {
 		}
 		for free := limits.MaxLive - counts.Busy; free > 0 && len(list) > 0; free-- {
 			c := list[0]
+			// A waiting subsession whose owner is still at their live
+			// session limit is not tried, and takes no server-wide retry
+			// that another member's subsession waits for; it shows the
+			// limit as what it waits on. Once its wait has run out it is
+			// tried, to be refused.
+			if c.Error != "" && !s.held(c.RunID) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
+				var limit *store.LiveSessionLimitError
+				if err = s.cfg.Store.CheckLiveSessionLimit(ctx, c.OwnerID); errors.As(err, &limit) {
+					if limit.Error() != c.Error {
+						if err = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildQueued, limit.Error(), domain.ChildQueued); err != nil && !errors.Is(err, store.ErrConflict) {
+							return err
+						}
+						s.publish(ctx, c.ParentRunID, "")
+					}
+					break
+				} else if err != nil {
+					return err
+				}
+			}
+			// The launch that queued it again has yet to end, or it waits
+			// for room and its attempt is not due. A younger one of its
+			// parent does not start ahead of it.
+			if s.held(c.RunID) || c.Error != "" && !s.retryDue() {
+				break
+			}
 			list = list[1:]
-			if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildLaunching, "", domain.ChildQueued); err != nil {
+			s.setInFlight(c.RunID, true)
+			// A subsession tried again keeps the refusal it waits on in sight.
+			if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildLaunching, c.Error, domain.ChildQueued); err != nil {
+				s.setInFlight(c.RunID, false)
+				if c.Error != "" {
+					s.retryNow()
+				}
 				if errors.Is(err, store.ErrConflict) {
 					free++
 					continue
@@ -52,19 +84,48 @@ func (s *Service) dispatch(ctx context.Context) error {
 				return err
 			}
 			go s.launch(ctx, c)
+			// Its younger siblings wait for how its attempt ends.
+			if c.Error != "" {
+				break
+			}
 		}
 	}
 	return nil
 }
 
-// launch re-admits a reserved child exactly as a run launch is admitted,
-// then hands it to the scheduler under its reserved ID.
+// launch starts a reserved child, again while its attempt asks for that.
 func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
+	defer s.setInFlight(c.RunID, false)
+	for s.attempt(ctx, c) {
+	}
+}
+
+// attempt re-admits a reserved child exactly as a run launch is admitted,
+// then hands it to the scheduler under its reserved ID. It reports whether
+// the launch is to be tried again at once.
+func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (again bool) {
+	// An attempt that ended any other way than waiting again did not show
+	// the server full: the next one waiting is tried without the delay.
+	waits := false
+	defer func() {
+		if c.Error != "" && !waits {
+			s.retryNow()
+		}
+	}()
+	// A spare the child was reserved under goes with a child that ends here.
+	cancel := func(reason string) {
+		if s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, reason, domain.ChildLaunching) == nil {
+			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
+			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
+		}
+	}
 	refuse := func(reason string) {
 		if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildRefused, reason, domain.ChildLaunching); err != nil {
 			slog.Warn("subsessions: refuse subsession", "child", c.RunID, "error", err)
 			return
 		}
+		s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
+		s.countWaitEnd(ctx, c, "refused", s.cfg.Now())
 		s.publish(ctx, c.ParentRunID, "")
 		// A child that never started has no run to send from.
 		_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
@@ -73,13 +134,13 @@ func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 	p, err := s.resolve(ctx, c.ParentRunID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		_ = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "the parent session was deleted", domain.ChildLaunching)
+		cancel("the parent session was deleted")
 		return
 	case err != nil:
 		refuse(err.Error())
 		return
 	case p.parent.Status.Terminal() && !c.Detached:
-		_ = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "the parent session ended before it started", domain.ChildLaunching)
+		cancel("the parent session ended before it started")
 		return
 	case p.refusal != "":
 		refuse(p.refusal)
@@ -99,55 +160,176 @@ func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 			}
 		}
 	}
-	measured, err := fallback.Measure(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, string(c.AccountID), c.Harness, c.Fallback)
-	if err != nil {
-		refuse(err.Error())
-		return
-	}
-	s.cfg.AuthorizationMu.Lock()
-	unlock := sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
-	defer unlock()
-	// A handoff takes this lock, so the parent read here is the one the
-	// launch runs under.
-	parent, getErr := s.cfg.Store.GetRun(ctx, c.ParentRunID)
-	if getErr != nil || parent.MemberID != c.OwnerID || parent.Status.Terminal() {
-		unlock()
-		refuse("the parent session ended or changed owner before this subsession started")
-		return
-	}
-	workspaces := p.workspaces()
-	requested, err := s.cfg.Authorize(ctx, s.cfg.Store, c.OwnerID, string(c.AccountID), workspaces)
-	if err != nil {
-		unlock()
-		refuse(err.Error())
-		return
-	}
-	account, excluded := fallback.Select(ctx, s.cfg.Store, measured, c.OwnerID, requested, workspaces, c.Fallback, func(ctx context.Context, account domain.MemberID) (bool, error) {
-		if p.settings.Off.Covers(c.Harness, account) {
-			return false, nil
+	unlock := func() {}
+	defer func() { unlock() }()
+	account, opts, err := s.launchOf(ctx, p, c, func() (*domain.Run, error) {
+		s.cfg.AuthorizationMu.Lock()
+		unlock = sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
+		// A handoff takes this lock, so the parent read here is the one the
+		// launch runs under.
+		parent, getErr := s.cfg.Store.GetRun(ctx, c.ParentRunID)
+		if getErr != nil || parent.MemberID != c.OwnerID || parent.Status.Terminal() {
+			return nil, errors.New("the parent session ended or changed owner before this subsession started")
 		}
-		return s.cfg.Runs.FallbackLaunchable(ctx, c.OwnerID, requested, account, c.Harness, c.Mode)
+		return parent, nil
 	})
-	if excluded != nil {
-		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
+	if err != nil {
+		unlock()
+		refuse(err.Error())
+		return
 	}
 	created := false
-	_, err = s.cfg.Runs.LaunchWithOptions(ctx, c.WorkspaceID, c.OwnerID, account, c.Task, c.Harness, c.Mode, domain.LaunchOptions{
-		Model: c.Model, Permission: parent.Permission, RequestedAccount: requested, Fallback: c.Fallback, ReservedRunID: c.RunID,
-		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:], Admitted: unlock,
-		Created: func(domain.RunID) {
-			created = true
-			if stateErr := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildLaunching); stateErr != nil {
-				slog.Warn("subsessions: mark subsession started", "child", c.RunID, "error", stateErr)
-			}
-		},
-	})
-	if err != nil && !created {
+	var startedAt time.Time
+	opts.ReservedRunID, opts.Retry, opts.Admitted = c.RunID, c.Error != "", unlock
+	opts.Created = func(domain.RunID) {
+		created, startedAt = true, s.cfg.Now()
+		if stateErr := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildLaunching); stateErr != nil {
+			slog.Warn("subsessions: mark subsession started", "child", c.RunID, "error", stateErr)
+		}
+	}
+	_, err = s.cfg.Runs.LaunchWithOptions(ctx, c.WorkspaceID, c.OwnerID, account, c.Task, c.Harness, c.Mode, opts)
+	if err != nil && !created && s.cfg.Runs.SpareMissed(err) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
+		// The removal of the spare it missed is waited for with the lock
+		// released: every launch on the server takes that lock.
 		unlock()
+		s.cfg.Runs.AwaitSpare(ctx, c.RunID)
+		return ctx.Err() == nil
+	}
+	if err != nil && !created {
+		// A member at their live session limit waits as for room, with
+		// the limit's own words.
+		var limit *store.LiveSessionLimitError
+		if errors.As(err, &limit) {
+			err = limit
+		}
+		// Queued again before the lock goes, so a cancel behind it finds
+		// the subsession in the queue.
+		waits = (limit != nil || s.cfg.Runs.CapacityRefused(err)) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit && s.wait(ctx, c, err.Error())
+		unlock()
+		if waits {
+			s.toldWaiting(ctx, c, err.Error())
+			return
+		}
 		refuse(err.Error())
 		return
 	}
+	if created {
+		// Counted here and not in Created, which runs under the launch lock.
+		s.countWaitEnd(ctx, c, "started", startedAt)
+	}
 	s.Kick()
+	return false
+}
+
+const (
+	// capacityRetryEvery is the least time between two attempts to start
+	// any subsession the server had no room for: each attempt may reclaim
+	// disk or save idle VMs under the launch lock.
+	capacityRetryEvery = 30 * time.Second
+	// capacityWaitLimit is how long after it was asked for a subsession
+	// still waits for room; after it a capacity refusal is final.
+	capacityWaitLimit = 24 * time.Hour
+)
+
+// wait returns a subsession the server had no room for to the queue, to be
+// tried again after capacityRetryEvery, and reports whether it did.
+func (s *Service) wait(ctx context.Context, c *domain.ChildReservation, reason string) bool {
+	s.mu.Lock()
+	s.retryAt = s.cfg.Now().Add(capacityRetryEvery)
+	s.mu.Unlock()
+	if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildQueued, reason, domain.ChildLaunching); err != nil {
+		slog.Warn("subsessions: queue a subsession the server had no room for", "child", c.RunID, "error", err)
+		return false
+	}
+	slog.Info("subsessions: no room to start a subsession; it waits", "child", c.RunID, "parent", c.ParentRunID, "reason", reason)
+	return true
+}
+
+// waitOp names subsessions in the capacity counters.
+const waitOp = "subsession"
+
+// countWaitEnd counts how the wait for room of c ended at the time at, if
+// it waited, with how long: since the parent was told it waits, or since it
+// was asked for when that notice was never sent.
+func (s *Service) countWaitEnd(ctx context.Context, c *domain.ChildReservation, cause string, at time.Time) {
+	if c.Error == "" {
+		return
+	}
+	since := c.CreatedAt
+	if notice, err := s.cfg.Store.GetRunMessageByIdempotency(ctx, c.ParentRunID, waitingNoticeKey+string(c.RunID)); err == nil {
+		since = notice.CreatedAt
+	}
+	s.count(ctx, domain.CapacityEvent{Kind: domain.CapacityWaitEnd, Op: waitOp, Cause: cause, Run: c.RunID, Waited: at.Sub(since)})
+}
+
+// count logs e as the scheduler logs its capacity events and adds it to
+// its counter. Never called under the launch lock.
+func (s *Service) count(ctx context.Context, e domain.CapacityEvent) {
+	e.At = s.cfg.Now()
+	slog.Info("subsessions: capacity: "+e.Kind, "op", e.Op, "cause", e.Cause, "run", e.Run, "waited", e.Waited, "text", e.Text)
+	if err := s.cfg.Store.CountCapacityEvent(ctx, e); err != nil {
+		slog.Warn("subsessions: capacity: count "+e.Kind, "child", e.Run, "error", err)
+	}
+}
+
+const waitingNoticeKey = "child-waiting:"
+
+// toldWaiting tells subscribers a subsession waits for room, and its parent
+// the first time it does.
+func (s *Service) toldWaiting(ctx context.Context, c *domain.ChildReservation, reason string) {
+	if c.Error == "" {
+		s.count(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitOp, Run: c.RunID, Text: reason})
+	}
+	s.publish(ctx, c.ParentRunID, "")
+	key := waitingNoticeKey + string(c.RunID)
+	if _, err := s.cfg.Store.GetRunMessageByIdempotency(ctx, c.ParentRunID, key); !errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	// A cancel may have taken it from the queue since the launch lock went.
+	if now, err := s.cfg.Store.GetChild(ctx, c.RunID); err != nil || now.State == domain.ChildCancelled {
+		return
+	}
+	_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
+		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within 24 hours of your request. To stop waiting: %s subsession cancel --run-id %s",
+			c.RunID, c.Purpose, reason, s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID), key)
+}
+
+// retryDue reports whether a subsession that waits for room may be tried
+// now, and if so puts the next attempt capacityRetryEvery away.
+func (s *Service) retryDue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.cfg.Now()
+	if now.Before(s.retryAt) {
+		return false
+	}
+	s.retryAt = now.Add(capacityRetryEvery)
+	return true
+}
+
+// retryNow lets the next subsession that waits for room be tried at once.
+func (s *Service) retryNow() {
+	s.mu.Lock()
+	s.retryAt = time.Time{}
+	s.mu.Unlock()
+}
+
+// held reports whether a launch goroutine holds run's reservation.
+func (s *Service) held(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inFlight[run]
+}
+
+// setInFlight records whether a launch goroutine holds run's reservation.
+func (s *Service) setInFlight(run domain.RunID, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if on {
+		s.inFlight[run] = true
+	} else {
+		delete(s.inFlight, run)
+	}
 }
 
 // maxNoticeSummary bounds the report summary in a parent's notice, which a
@@ -197,13 +379,7 @@ func (s *Service) settle(ctx context.Context) error {
 			}
 			// The child's result was delivered to the parent and is part of
 			// its work: close it as the parent was.
-			var closeErr error
-			if parent.Status == domain.RunCompleted {
-				_, closeErr = s.cfg.Runs.Review(ctx, c.RunID, c.OwnerID, protocol.RunReviewComplete, false)
-			} else {
-				closeErr = s.cfg.Runs.CloseRun(ctx, c.RunID, c.OwnerID, parent.Status)
-			}
-			if closeErr != nil {
+			if closeErr := s.cfg.Runs.CloseForParent(ctx, c.RunID, c.OwnerID, parent.Status, s.stillAttached(ctx, c.RunID)); closeErr != nil {
 				slog.Warn("subsessions: close the subsession of a closed session", "child", c.RunID, "parent", c.ParentRunID, "error", closeErr)
 				continue
 			}
@@ -283,10 +459,10 @@ const stoppedNoticeAfter = time.Minute
 // noticeIdle tells each parent once per quiet spell about an attached child
 // that has waited, answered or asked its owner for over idleNoticeAfter.
 func (s *Service) noticeIdle(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, domain.RunActivity.Quiet, func(c store.ChildSpell, now time.Time) string {
+	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, domain.RunActivity.Quiet, func(c store.ChildSpell, now time.Time, cli string) string {
 		return fmt.Sprintf("Subsession %s (%s) has been %s for %s.", c.Child.RunID, c.Child.Purpose, c.Run.Activity, now.Sub(c.Since).Round(time.Minute)) +
-			"\nCheck what it is doing, then wake it with an instruction: aether-internal send --to " + string(c.Child.RunID) +
-			" --body <text>, or stop it: aether-internal subsession cancel --run-id " + string(c.Child.RunID)
+			"\nCheck what it is doing, then wake it with an instruction: " + cli + " send --to " + string(c.Child.RunID) +
+			" --body <text>, or stop it: " + cli + " subsession cancel --run-id " + string(c.Child.RunID)
 	})
 }
 
@@ -311,24 +487,37 @@ func stopped(activity domain.RunActivity, reason string) bool {
 // noticeStopped tells each parent once per stopped spell about an attached
 // child that stopped for over stoppedNoticeAfter.
 func (s *Service) noticeStopped(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time) string {
+	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time, cli string) string {
 		id := string(c.Child.RunID)
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
+		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.InterruptOrWait) {
+			// A message to it would wait behind the same turn.
+			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +
+				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." +
+				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		}
+		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.MergeOrQueueIt) {
+			// Its wait is healthy: the merge it waits for wakes it.
+			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +
+				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." +
+				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		}
 		if c.Run.Activity == domain.ActivityDisconnected {
 			msg += "\nIts agent is not running, so messages wait unread until a person reopens it with Retry Enhanced in its Chat view."
 		} else {
-			msg += "\nOnce the cause below is fixed, wake it with an instruction: aether-internal send --to " + id + " --body <text>."
+			msg += "\nOnce the cause below is fixed, wake it with an instruction: " + cli + " send --to " + id + " --body <text>."
 		}
-		return msg + "\nTo go on without it: aether-internal subsession cancel --run-id " + id
+		return msg + "\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 	})
 }
 
 // noticeSpells tells each parent once per spell about an attached child
 // whose states have satisfied in for longer than after; head writes the
-// first lines of the message. The notice's key holds the spell's start, so
-// new work starts a new spell. A run a person paused, or whose result already
-// reached its parent, is left alone.
-func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, head func(store.ChildSpell, time.Time) string) error {
+// first lines of the message with the command name of the parent's
+// container. The notice's key holds the spell's start, so new work starts a
+// new spell. A run a person paused, or whose result already reached its
+// parent, is left alone.
+func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, head func(store.ChildSpell, time.Time, string) string) error {
 	now := s.cfg.Now()
 	spells, err := s.cfg.Store.ChildrenInSpell(ctx, now.Add(-after), in)
 	if err != nil {
@@ -353,7 +542,7 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		}
 		// The commands come before the reason and report, which a long
 		// question can push past the mailbox's body limit.
-		msg := head(c, now)
+		msg := head(c, now, s.cfg.Runs.RunCLI(ctx, c.Child.ParentRunID))
 		if c.Run.Reason != "" {
 			msg += "\nIts status reason: " + truncateSummary(c.Run.Reason)
 		}
@@ -372,4 +561,70 @@ func truncateSummary(summary string) string {
 		return strings.ToValidUTF8(summary[:maxNoticeSummary], "") + "…"
 	}
 	return summary
+}
+
+// launchOf chooses the launch c is started with: the account it runs on and
+// the options of the launch but for those that tie it to its reservation.
+// start reserves a spare session with what it returns and attempt launches
+// with it, so the two cannot name different launches while nothing
+// changes between them. lead gives the parent the launch runs under, after
+// the usage of c's account was read.
+func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReservation, lead func() (*domain.Run, error)) (domain.MemberID, domain.LaunchOptions, error) {
+	// The parent's login is checked again here: its owner may have turned
+	// it off for shares, or it may have stopped signing in, since the
+	// subsession was queued.
+	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	payer := sync.OnceValues(func() (string, error) {
+		return s.cfg.Runs.LoginPayer(ctx, c.WorkspaceID, c.OwnerID, c.Harness, c.Mode)
+	})
+	// A subsession names no login, so one billed per use, or whose kind
+	// cannot be read, serves it only when no login with readable usage left
+	// can, unless something else signs the agent in: that pays on every
+	// account.
+	unknown, err := s.cfg.Runs.LoginUsageUnknown(ctx, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	if unknown {
+		paidBy, payerErr := payer()
+		if payerErr != nil {
+			return "", domain.LaunchOptions{}, payerErr
+		}
+		unknown = paidBy == ""
+	}
+	measured, err := fallback.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	parent, err := lead()
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	workspaces := p.workspaces()
+	requested, err := s.cfg.Authorize(ctx, s.cfg.Store, c.OwnerID, string(c.AccountID), workspaces)
+	if err != nil {
+		return "", domain.LaunchOptions{}, err
+	}
+	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
+		if p.settings.Off.Covers(c.Harness, account.Member) {
+			return false, nil
+		}
+		if account.Login.Added() {
+			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {
+				return false, payerErr
+			}
+		}
+		return s.cfg.Runs.FallbackLaunchable(ctx, c.OwnerID, requested, account, c.Harness, c.Mode, parent.Permission)
+	})
+	if excluded != nil {
+		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
+	}
+	return chosen.Member, domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,
+		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:],
+		LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
+	}, nil
 }

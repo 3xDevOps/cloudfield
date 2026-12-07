@@ -5,15 +5,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // memoryRuntime gives saveRuntime a host whose available memory a save
@@ -32,7 +33,7 @@ type memoryRuntime struct {
 	savedErr error
 }
 
-func (r *memoryRuntime) SavedMemory(id runtime.ID) (uint64, error) {
+func (r *memoryRuntime) SavedMemory(_ context.Context, id runtime.ID) (uint64, error) {
 	r.memMu.Lock()
 	defer r.memMu.Unlock()
 	if r.savedErr != nil {
@@ -129,17 +130,17 @@ func newMemoryEnv(t *testing.T) (*testEnv, *memoryRuntime) {
 }
 
 // newMemoryEnvWith is newMemoryEnv with wrap's runtime around the host's.
-func newMemoryEnvWith(t *testing.T, wrap func(*memoryRuntime) runtime.Runtime) (*testEnv, *memoryRuntime) {
+func newMemoryEnvWith(t *testing.T, wrap func(*memoryRuntime) runtime.Runtime, opts ...func(*Config)) (*testEnv, *memoryRuntime) {
 	t.Helper()
 	var mr *memoryRuntime
-	e, _ := newACPEnv(t, func(cfg *Config) {
+	e, _ := newACPEnv(t, append([]func(*Config){func(cfg *Config) {
 		sr := &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
 		mr = &memoryRuntime{saveRuntime: sr, available: 24 << 30, vm: map[runtime.ID]uint64{}, loading: map[runtime.ID]bool{}}
 		cfg.Runtime = wrap(mr)
 		cfg.hostMemory = mr.hostMemory
 		cfg.sleepAnyAgent = true
-	})
-	e.onGuestCPU("0")
+	}}, opts...)...)
+	e.idleGuestCPU()
 	return e, mr
 }
 
@@ -161,6 +162,13 @@ func (e *testEnv) launchVM(t *testing.T, mr *memoryRuntime, task string, memory 
 		})
 	}
 	cid := e.cid(t, run.ID)
+	// The open holds the guest a moment longer than awaitOpening waits, and
+	// the brake leaves out a VM whose guest is needed.
+	waitFor(t, "the open letting go of the guest", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.guestsNeeded[cid] == 0
+	})
 	mr.memMu.Lock()
 	mr.vm[cid] = memory
 	mr.memMu.Unlock()
@@ -204,7 +212,7 @@ func (e *testEnv) guard(t *testing.T) {
 // A save that hangs, here of a VM recorded asleep and still running as a
 // restart takes one up, holds up the guard for memorySaveHold, and then goes
 // on alone: that check saves no other VM, and a later one saves the next
-// once the disk has room for both VMs' memory.
+// once the disk has room for it beside what the hung save booked.
 func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnv(t)
@@ -214,13 +222,13 @@ func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	e.sched.mu.Lock()
 	asleep := e.sched.runs[bigRun]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(asleep); err != nil {
+	if err := e.sched.markAsleep(asleep, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	// A 100 GiB disk keeps 5 GiB, and below 9 GiB free disk reclaim deletes
-	// other sessions' saved memory: 12 GiB free holds either VM's, not both.
+	// A 100 GiB disk keeps 5 GiB: 8.5 GiB free holds either VM's memory, not
+	// both.
 	var free atomic.Uint64
-	free.Store(12 << 30)
+	free.Store(17 << 29)
 	setFreeBytes(e, &free)
 	hold := make(chan struct{})
 	unhang := sync.OnceFunc(func() { close(hold) })
@@ -252,7 +260,7 @@ func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	if mr.isSaved(small) {
 		t.Fatal("the guard saved a VM whose memory fits on disk only if the hung save writes nothing")
 	}
-	free.Store(13 << 30)
+	free.Store(9 << 30)
 	e.guard(t)
 	if !mr.isSaved(small) || mr.isSaved(big) {
 		t.Fatalf("with room on disk the guard saved the small VM %v, the hung one %v; want the small one while the other hangs", mr.isSaved(small), mr.isSaved(big))
@@ -287,7 +295,11 @@ func TestAHungWakeHoldsUpNeitherTheGuardNorAShutdown(t *testing.T) {
 		defer close(guarded)
 		e.sched.watchVMMemory(ctx)
 	}()
-	waitFor(t, "the guard waking the saved VM", func() bool { return e.sched.Sleep(run).Waking })
+	waitFor(t, "the guard's wake of the saved VM reaching its restore", func() bool {
+		mr.saveMu.Lock()
+		defer mr.saveMu.Unlock()
+		return mr.restores != 0 && e.sched.Sleep(run).Waking
+	})
 	mr.setAvailable(3 << 30)
 	waitFor(t, "the guard saving the other VM while the wake hangs", func() bool { return mr.isSaved(other) })
 
@@ -378,6 +390,30 @@ func TestTheMemoryGuardSavesAWorkingVMWhenNoneIsIdleAndWakesEachOnceItsMemoryFit
 	if sess := e.sched.acp.session(bigRun); sess == nil || !sess.State().TurnInFlight {
 		t.Fatal("the woken session's turn did not carry on")
 	}
+}
+
+func TestAnInterruptOfAVMSavedWhileItWorkedIsRefusedUntilItWakes(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	id := e.runOf(t, e.launchVM(t, mr, acpmock.PromptWait, 3<<30))
+	run := e.waitStoreStatus(t, id, domain.RunRunning)
+	mr.setAvailable(3 << 30)
+	e.guard(t)
+	if e.memorySaved(id) == 0 {
+		t.Fatal("the guard did not save the working VM")
+	}
+	if err := e.interrupt(t, run); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "cloudfield resume "+string(id)) {
+		t.Fatalf("Interrupt of a VM saved while it worked = %v, want it refused naming cloudfield resume", err)
+	}
+	mr.setAvailable(2*memoryFloor(32<<30) + 3<<30)
+	e.guard(t)
+	if err := e.interrupt(t, run); err != nil {
+		t.Fatalf("Interrupt once the VM woke: %v", err)
+	}
+	waitFor(t, "the woken turn stopped", func() bool {
+		sess := e.sched.acp.session(id)
+		return sess != nil && !sess.State().TurnInFlight
+	})
 }
 
 func TestAMemoryRefusalSavesIdleVMsAndAdmitsAgain(t *testing.T) {
@@ -618,7 +654,7 @@ func TestABootToCommitAndAWakeCountEachOthersMemory(t *testing.T) {
 	mr.memMu.Unlock()
 	mr.setAvailable(memoryFloor(32<<30) + 7<<30)
 
-	release, err := e.sched.reserveBoot(t.Context(), booted)
+	release, err := e.sched.reserveBoot(t.Context(), run, booted)
 	if err != nil {
 		t.Fatalf("a boot to commit with room for its saved memory: %v", err)
 	}
@@ -629,7 +665,7 @@ func TestABootToCommitAndAWakeCountEachOthersMemory(t *testing.T) {
 	if err = e.sched.WakeRun(t.Context(), run, ""); err != nil {
 		t.Fatalf("a wake once the boot ended: %v", err)
 	}
-	if _, err = e.sched.reserveBoot(t.Context(), booted); !errors.Is(err, ErrMemoryPressure) {
+	if _, err = e.sched.reserveBoot(t.Context(), run, booted); !errors.Is(err, ErrMemoryPressure) {
 		t.Fatalf("a boot to commit while a woken VM has 6 GiB to load = %v, want the memory refusal", err)
 	}
 }
@@ -711,11 +747,11 @@ func TestTheMemoryGuardStopsClosedVMsWithoutSavingThem(t *testing.T) {
 	}
 	asleep := e.sched.runs[run]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(asleep); err != nil {
+	if err := e.sched.markAsleep(asleep, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	var free atomic.Uint64
-	free.Store(19 << 29)
+	free.Store(11 << 29)
 	setFreeBytes(e, &free)
 	mr.setAvailable(3 << 30)
 	for range 3 {
@@ -758,10 +794,9 @@ func TestTheMemoryGuardSkipsSavesThatFailedOrWouldNotFitOnDisk(t *testing.T) {
 	mr.saveMu.Lock()
 	mr.saveErr = nil
 	mr.saveMu.Unlock()
-	// A 100 GiB disk keeps 5 GiB, and below 9 GiB free disk reclaim deletes
-	// other sessions' saved memory; 9.5 GiB free has no room for 1 GiB.
+	// A 100 GiB disk keeps 5 GiB; 5.5 GiB free has no room for 1 GiB.
 	var free atomic.Uint64
-	free.Store(19 << 29)
+	free.Store(11 << 29)
 	setFreeBytes(e, &free)
 	e.guard(t)
 	if mr.isSaved(first) || mr.isSaved(second) || mr.saveCount() != 2 {
@@ -788,13 +823,13 @@ func TestAVMSavedWhileItWorkedSurvivesLowDiskAndWakesOnceThereIsRoom(t *testing.
 	}
 
 	var free atomic.Uint64
-	free.Store(5 << 30)
+	free.Store(512 << 20)
 	setFreeBytes(e, &free)
 	e.sched.reclaimDisk(t.Context(), "")
 	mr.setAvailable(2*memoryFloor(32<<30) + 4<<30)
 	e.guard(t)
 	if !mr.isSaved(working) || !e.asleep(run) || e.memorySaved(run) != 3<<30 {
-		t.Fatalf("with the disk at its reserve: saved %v, asleep %v, mark %d; want the saved turn kept and marked",
+		t.Fatalf("with less disk free than a wake needs: saved %v, asleep %v, mark %d; want the saved turn kept and marked",
 			mr.isSaved(working), e.asleep(run), e.memorySaved(run))
 	}
 	free.Store(80 << 30)

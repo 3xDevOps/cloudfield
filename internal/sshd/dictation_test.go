@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/dictation"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/dictation"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // blockingEngine answers every clip with text, after release lets it.
@@ -29,6 +29,16 @@ func (f *blockingEngine) Transcribe(ctx context.Context, _ []byte) (string, erro
 		return "  open the sync d log  ", nil
 	case <-ctx.Done():
 		return "", ctx.Err()
+	}
+}
+
+func (f *blockingEngine) Warm(ctx context.Context) error {
+	f.started <- struct{}{}
+	select {
+	case <-f.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -64,7 +74,7 @@ func testWAV(rate uint32, channels uint16, dataBytes int) string {
 func TestDictationTranscribe(t *testing.T) {
 	dir := t.TempDir()
 	engine := &blockingEngine{started: make(chan struct{}, 8), release: make(chan struct{})}
-	svc := dictation.New(dir, engine)
+	svc := dictation.New(dictation.NewLocal(dir, engine))
 	e := newTestEnv(t, func(c *Config) { c.Services.Dictation = svc })
 	ctx := context.Background()
 	call := func(member domain.MemberID, wav string, hints []string) *protocol.Error {
@@ -82,19 +92,19 @@ func TestDictationTranscribe(t *testing.T) {
 	}
 	clip := testWAV(16000, 1, 96000)
 
-	if slices.Contains(features(), protocol.FeatureDictation) {
+	if slices.Contains(features(), protocol.FeatureDictation) || slices.Contains(features(), protocol.FeatureDictationLive) {
 		t.Fatal("server.info lists dictation before it is installed")
 	}
 	perr := call(e.member.ID, clip, nil)
 	if perr == nil || perr.Code != protocol.CodeUnavailable ||
-		!strings.Contains(perr.Message, filepath.Join(dir, "install.json")) || !strings.Contains(perr.Message, dictation.InstallCommand) {
+		!strings.Contains(perr.Message, filepath.Join(dir, "install.json")) || !strings.Contains(perr.Message, dictation.InstallCommand()) {
 		t.Fatalf("not installed = %v; want unavailable naming the manifest and the install command", perr)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(features(), protocol.FeatureDictation) {
-		t.Fatal("server.info omits dictation once installed")
+	if !slices.Contains(features(), protocol.FeatureDictation) || !slices.Contains(features(), protocol.FeatureDictationLive) {
+		t.Fatal("server.info omits dictation or dictation.live once installed")
 	}
 
 	if c, derr := e.dialWith(newSigner(t), nil); derr == nil {
@@ -182,5 +192,87 @@ func TestDictationTranscribe(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// dictation.stream runs through dispatch like dictation.transcribe: the
+// not-installed error, refused connectors and bad params name their
+// problem. Over SSH, a seq 0 line too large for the small frame gives its
+// slot up while the engine starts, and the text arrives tentative first,
+// then committed at final.
+func TestDictationStream(t *testing.T) {
+	dir := t.TempDir()
+	engine := &blockingEngine{started: make(chan struct{}, 8), release: make(chan struct{})}
+	e := newTestEnv(t, func(c *Config) { c.Services.Dictation = dictation.New(dictation.NewLocal(dir, engine)) })
+	call := func(p any) *protocol.Error {
+		params, _ := json.Marshal(p)
+		_, perr := e.srv.dispatch(context.Background(), e.member.ID, protocol.MethodDictationStream, params)
+		return perr
+	}
+	chunk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat(audioMarker, dictation.MaxChunkBytes/len(audioMarker))))
+
+	perr := call(protocol.DictationStreamParams{Session: "dict-0001", AudioBase64: chunk})
+	if perr == nil || perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, dictation.InstallCommand()) {
+		t.Fatalf("not installed = %v; want unavailable naming the install command", perr)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	params, _ := json.Marshal(protocol.DictationStreamParams{Session: "dict-0001"})
+	if _, perr = connector.Call(context.Background(), protocol.MethodDictationStream, params); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("connector = %v, want denied", perr)
+	}
+	for _, tc := range []struct {
+		name string
+		p    protocol.DictationStreamParams
+		want string
+	}{
+		{"short session", protocol.DictationStreamParams{Session: "dict-01"}, "session is 7 bytes; a dictation session is 8 to 64 characters"},
+		{"session with a space", protocol.DictationStreamParams{Session: "dict 0001"}, "session is 9 bytes"},
+		{"long session", protocol.DictationStreamParams{Session: strings.Repeat("a", 65)}, "session is 65 bytes"},
+		{"not base64", protocol.DictationStreamParams{Session: "dict-0001", AudioBase64: "%%%"}, "audio_base64 is not standard base64"},
+		{"over the base64 cap", protocol.DictationStreamParams{Session: "dict-0001", AudioBase64: strings.Repeat("A", base64.StdEncoding.EncodedLen(dictation.MaxChunkBytes)+4)}, "audio_base64 is 58672 bytes; 44000 bytes of audio, the most one call carries, is 58668 in base64"},
+		{"odd bytes", protocol.DictationStreamParams{Session: "dict-0001", AudioBase64: base64.StdEncoding.EncodeToString([]byte{1, 2, 3})}, "audio is 3 bytes, not whole 16-bit samples"},
+	} {
+		if perr := call(tc.p); perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, tc.want) {
+			t.Errorf("%s = %v; want invalid params containing %q", tc.name, perr, tc.want)
+		}
+	}
+
+	hints := []string{"syncd"}
+	for range 199 {
+		hints = append(hints, strings.Repeat("x", 80))
+	}
+	var res protocol.DictationStreamResult
+	results := make(chan error, 1)
+	sshClient := controlAs(t, e, e.signer)
+	go func() {
+		results <- sshClient.Call(protocol.MethodDictationStream, protocol.DictationStreamParams{Session: "dict-0001", AudioBase64: chunk, Hints: hints}, &res)
+	}()
+	<-engine.started
+	e.srv.mu.Lock()
+	held := len(e.srv.controlFrames)
+	e.srv.mu.Unlock()
+	if held != 0 {
+		t.Fatalf("a dictation waiting for the engine holds %d of the large control-frame slots", held)
+	}
+	engine.release <- struct{}{}
+	<-engine.started
+	engine.release <- struct{}{}
+	if err := <-results; err != nil || res.Committed != "" || res.Tentative != "open the syncd log" {
+		t.Fatalf("seq 0 = %+v, %v; want the hinted text tentative", res, err)
+	}
+	go func() {
+		results <- sshClient.Call(protocol.MethodDictationStream, protocol.DictationStreamParams{Session: "dict-0001", Seq: 1, Final: true}, &res)
+	}()
+	<-engine.started
+	engine.release <- struct{}{}
+	if err := <-results; err != nil || res.Committed != "open the syncd log" || res.Tentative != "" {
+		t.Fatalf("final = %+v, %v; want the hinted text committed", res, err)
+	}
+	if perr := call(protocol.DictationStreamParams{Session: "dict-0001", Seq: 2}); perr == nil || perr.Code != protocol.CodeNotFound || !strings.Contains(perr.Message, "has ended") {
+		t.Fatalf("a call after final = %v; want the session ended", perr)
 	}
 }

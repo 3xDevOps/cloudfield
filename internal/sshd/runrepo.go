@@ -13,15 +13,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	githubservice "github.com/3xDevOps/Aether/internal/github"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runrepo"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	githubservice "github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runrepo"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // RunRepoService resolves only a stored live run. The transport supplies human
@@ -139,8 +139,7 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 			if current.AccountMember() != account {
 				return fmt.Errorf("%w: session account changed; refresh before acting", permissions.ErrDenied)
 			}
-			_, accountErr := fallback.ResolveLaunchAccount(ctx, s.cfg.Store, member, string(account))
-			return accountErr
+			return fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
 		})
 	}
 	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
@@ -350,10 +349,15 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 // failure is only logged: the GitHub side already happened and must not be
 // reported as failed.
 func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.PullRequest, opened bool) {
+	s.recordRunPR(ctx, call.run, &store.RunPullRequest{
+		RunID: call.run.ID, RepoWorkspace: call.repoOwner(), Repository: strings.ToLower(pr.Target.Repository), Number: pr.Number,
+		URL: pr.URL, State: pr.State, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
+	}, opened)
+}
+
+func (s *Server) recordRunPR(ctx context.Context, run domain.Run, pr *store.RunPullRequest, opened bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	run := call.run
-	repository := strings.ToLower(pr.Target.Repository)
 	recorded, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		slog.Warn("sshd: read run pull requests", "run", run.ID, "error", err)
@@ -361,7 +365,7 @@ func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.Pul
 	}
 	var prior *store.RunPullRequest
 	for _, candidate := range recorded {
-		if candidate.Repository == repository && candidate.Number == pr.Number {
+		if candidate.Repository == pr.Repository && candidate.Number == pr.Number {
 			prior = candidate
 		}
 	}
@@ -369,16 +373,12 @@ func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.Pul
 	if opened {
 		record = s.cfg.Store.RecordRunPullRequest
 	}
-	err = record(ctx, &store.RunPullRequest{
-		RunID: run.ID, RepoWorkspace: call.repoOwner(), Repository: repository, Number: pr.Number,
-		URL: pr.URL, State: pr.State, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
-	})
-	if err != nil {
+	if err = record(ctx, pr); err != nil {
 		slog.Warn("sshd: record run pull request", "run", run.ID, "error", err)
 		return
 	}
 	if opened && prior == nil || prior != nil && prChanged(prior, pr.State, pr.MergedAt) {
-		s.publishRunPR(ctx, run, call.repoOwner(), pr.Number, pr.URL, pr.State, pr.MergedAt)
+		s.publishRunPR(ctx, run, pr.RepoWorkspace, pr.Number, pr.URL, pr.State, pr.MergedAt)
 	}
 }
 

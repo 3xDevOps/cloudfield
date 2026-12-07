@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // member role writes the role to the store, never demotes the last
@@ -60,5 +63,48 @@ func TestMemberRoleCommand(t *testing.T) {
 	}
 	if _, err := role("mem-nobody", domain.RoleViewer); err == nil || !strings.Contains(err.Error(), "no member mem-nobody") {
 		t.Fatalf("unknown member = %v", err)
+	}
+}
+
+// member role writes to the database of a running server, so it ends the
+// Always allow choices its change takes the right from, as member.role
+// does: a role lowered and given back finds no choice to bring back.
+func TestMemberRoleCommandEndsTheChoicesItTakesTheRightFrom(t *testing.T) {
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	sam := &domain.Member{DisplayName: "Sam", TailnetLogin: "sam@", Color: "#e6194b", Role: domain.RoleSuperAdmin}
+	bob := &domain.Member{DisplayName: "Bob", TailnetLogin: "bob@", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	for _, m := range []*domain.Member{sam, bob} {
+		if err = db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &domain.Workspace{Name: "web", OwnerID: sam.ID}
+	if err = db.CreateWorkspace(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.GrantWorkspace(ctx, w.ID, bob.ID, sam.ID); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: w.ID, MemberID: sam.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err = db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: bob.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator} {
+		if err = memberRole(ctx, io.Discard, db, bob.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a, err := db.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.Source != domain.AutoAllowSourceSteerLost || a.SetBy != bob.ID {
+		t.Fatalf("after Bob's role was lowered and given back: %+v, %v", a, err)
 	}
 }

@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRef } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { DictationButton } from '@/components/dictation/dictation-button'
-import { insertTranscript } from '@/components/dictation/text'
+import { insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
+import { api, type DictationStreamParams, type DictationStreamResult } from '@/lib/api'
 import { useStore } from '@/store'
 import { alice, serverInfo, workspace } from '@/test/fixtures'
 
@@ -17,8 +17,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
 const hardwareRate = 48_000
 const track = { stop: vi.fn() }
 const getUserMedia = vi.fn(async () => ({ getTracks: () => [track] }))
+let worklet: FakeWorklet | null = null
 
 class FakeWorklet {
+  constructor() {
+    worklet = this
+  }
   port = {
     onmessage: null as ((event: { data: unknown }) => void) | null,
     // One second of a quiet tone, then the end of the recording.
@@ -44,6 +48,7 @@ beforeEach(() => {
   track.stop.mockClear()
   getUserMedia.mockClear()
   vi.mocked(api.dictationTranscribe).mockReset()
+  vi.mocked(api.dictationStream).mockReset()
   vi.stubGlobal('AudioContext', FakeContext)
   vi.stubGlobal('AudioWorkletNode', FakeWorklet)
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
@@ -102,6 +107,7 @@ describe('DictationButton', () => {
     await waitFor(() => expect(document.activeElement).toBe(box))
     expect(box.selectionStart).toBe('fix hello world'.length)
     expect(api.assistantPrompt).not.toHaveBeenCalled()
+    expect(api.dictationStream).not.toHaveBeenCalled()
   })
 
   it('shows nothing while the server lacks the dictation feature', () => {
@@ -119,6 +125,16 @@ describe('DictationButton', () => {
 
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
     expect(box.value).toBe('fix the bug')
+  })
+
+  it.each(['cfd-server', 'cloudfield-server', 'aether-server'])('sets the %s install command apart in the server error', async (binary) => {
+    const command = `sudo ${binary} dictation install`
+    vi.mocked(api.dictationTranscribe).mockRejectedValue(new Error(`dictation is not installed; run: ${command}`))
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
+
+    expect((await screen.findByText(command)).tagName).toBe('CODE')
   })
 
   it('names a refused microphone by the browser error', async () => {
@@ -193,6 +209,208 @@ describe('DictationButton', () => {
     expect(track.stop).toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Dictate', pressed: false })).toBeTruthy()
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+})
+
+describe('DictationButton with live text', () => {
+  const stream = vi.mocked(api.dictationStream)
+  const words = (params: DictationStreamParams): Promise<DictationStreamResult> =>
+    Promise.resolve(params.seq === 0 ? { committed: '', tentative: '' } : { committed: 'hello', tentative: `world ${params.seq}` })
+  const speak = (seconds: number) => act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate * seconds).fill(0.25) }))
+  const greyed = () => document.querySelector('[data-slot="dictation-veil"] [data-slot="dictation-live"]')?.textContent ?? null
+  const typed = (box: HTMLTextAreaElement) => {
+    const event = new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true })
+    box.dispatchEvent(event)
+    return !event.defaultPrevented
+  }
+
+  async function record(box: HTMLTextAreaElement) {
+    box.setSelectionRange(4, 4)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix hello world 1 the bug'))
+    return stop
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+    useStore.setState({ info: { ...serverInfo, member: alice, features: ['dictation', 'dictation.live'] } })
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('shows the words greyed at the caret while recording, then puts the final text there', async () => {
+    let finish = (_: DictationStreamResult) => {}
+    stream.mockImplementation((params) => params.final ? new Promise((resolve) => { finish = resolve }) : words(params))
+    const box = mount()
+    box.setSelectionRange(4, 4)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    expect(box.value).toBe('fix Listening… the bug')
+    expect(greyed()).toBe('Listening…')
+    expect(stream.mock.calls[0][0]).toEqual({ session: expect.any(String), seq: 0, hints: expect.arrayContaining(['aether']) })
+
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix hello world 1 the bug'))
+    expect(greyed()).toBe('hello world 1')
+    expect(typed(box)).toBe(false)
+    expect((screen.getByRole('button', { name: /^Send/ }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(stop)
+    expect(await screen.findByText('Finishing…')).toBeTruthy()
+    const last = stream.mock.calls.at(-1)![0]
+    expect([last.seq, atob(last.audio_base64 ?? '').length, last.final]).toEqual([2, 32_000, true])
+    await act(async () => finish({ committed: 'Hello world.', tentative: '' }))
+
+    await waitFor(() => expect(box.value).toBe('fix Hello world. the bug'))
+    expect(greyed()).toBeNull()
+    expect(typed(box)).toBe(true)
+    await waitFor(() => expect(document.activeElement).toBe(box))
+    expect(box.selectionStart).toBe('fix Hello world.'.length)
+    expect(screen.getByRole('status').textContent).toBe('Dictation inserted')
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    expect(api.assistantPrompt).not.toHaveBeenCalled()
+  })
+
+  it('puts the box back and says so when the final text is empty', async () => {
+    stream.mockImplementation((params) => params.final ? Promise.resolve({ committed: '', tentative: '' }) : words(params))
+    const box = mount()
+    fireEvent.click(await record(box))
+    expect(await screen.findByText('No speech was recognized.')).toBeTruthy()
+    expect(box.value).toBe('fix the bug')
+    expect(greyed()).toBeNull()
+  })
+
+  it('puts the box back on Escape and drops the session without waiting', async () => {
+    stream.mockImplementation(words)
+    const box = mount()
+    await record(box)
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe('fix the bug')
+    expect(greyed()).toBeNull()
+    expect(track.stop).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Dictate', pressed: false })).toBeTruthy()
+    await waitFor(() => expect(stream.mock.calls.at(-1)![0]).toEqual({ session: expect.any(String), seq: 2, cancel: true }))
+  })
+
+  it('keeps what something else writes into the box while the words are live', async () => {
+    stream.mockImplementation((params) => params.final ? Promise.resolve({ committed: 'Hello world.', tentative: '' }) : words(params))
+    const box = mount()
+    const stop = await record(box)
+    act(() => useStore.getState().setAssistantDraft(`${box.value}\n\nRetry: the import`))
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix hello world 2 the bug\n\nRetry: the import'))
+    expect(greyed()).toBe('hello world 2')
+
+    act(() => useStore.getState().setAssistantDraft('Retry: the import'))
+    fireEvent.click(stop)
+    await waitFor(() => expect(box.value).toBe('Retry: the import Hello world.'))
+    expect(greyed()).toBeNull()
+  })
+
+  it('puts back the selection the words replaced when it is cancelled after something else wrote the box', async () => {
+    stream.mockImplementation(words)
+    const box = mount()
+    box.setSelectionRange(4, 11)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix hello world 1'))
+    act(() => useStore.getState().setAssistantDraft(`${box.value}\n\nRetry: the import`))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe('fix the bug\n\nRetry: the import')
+  })
+
+  it.each([
+    { caret: 4, live: 'fix hello world 1 the bug', written: 'fix hello world 1T', left: 'fix T' },
+    { caret: 11, live: 'fix the bug hello world 1', written: 'fix the Thello world 1', left: 'fix the T' },
+  ])('takes the words out when something else wrote over the space beside them, leaving "$left"', async ({ caret, live, written, left }) => {
+    stream.mockImplementation(words)
+    const box = mount()
+    box.setSelectionRange(caret, caret)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe(live))
+    act(() => useStore.getState().setAssistantDraft(written))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe(left)
+  })
+
+  it('keeps what was typed while the microphone was starting', async () => {
+    stream.mockImplementation(words)
+    let allow = (_: { getTracks: () => typeof track[] }) => {}
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve }))
+    const box = mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    fireEvent.change(box, { target: { value: 'fix the bug and the lexer' } })
+    box.setSelectionRange(25, 25)
+    await act(async () => allow({ getTracks: () => [track] }))
+    await waitFor(() => expect(box.value).toBe('fix the bug and the lexer Listening…'))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+    expect(box.value).toBe('fix the bug and the lexer')
+  })
+
+  it('transcribes the whole recording after a failed stream request, showing no error for it', async () => {
+    stream.mockImplementation((params) => params.seq === 2 ? Promise.reject(new Error('dictation.stream: dictation is busy')) : words(params))
+    vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello world' })
+    const box = mount()
+    const stop = await record(box)
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    await waitFor(() => expect(box.value).toBe('fix the bug'))
+    expect(greyed()).toBeNull()
+    expect(typed(box)).toBe(true)
+    expect(screen.getByRole('button', { name: 'Dictate', pressed: true })).toBe(stop)
+
+    fireEvent.click(stop)
+    await waitFor(() => expect(box.value).toBe('fix hello world the bug'))
+    expect(wav(vi.mocked(api.dictationTranscribe).mock.calls[0][0]).getUint32(40, true)).toBe(3 * 16_000 * 2)
+    expect(stream).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('uses the old path when the gateway does not forward dictation.stream', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.transcribe', 'assistant.prompt'], ws: [] } })
+    vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello' })
+    const box = mount()
+    box.setSelectionRange(11, 11)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
+    await waitFor(() => expect(box.value).toBe('fix the bug hello'))
+    expect(stream).not.toHaveBeenCalled()
+  })
+})
+
+describe('withoutTranscript', () => {
+  // `draft` with `said` put at the selection is what dictation wrote; `now` is the box after something else wrote it.
+  it.each([
+    { name: 'text added after the words', draft: 'fix the bug', at: [4, 4], said: 'hello', now: 'fix hello the bug\n\nRetry', left: 'fix the bug\n\nRetry', caret: [4, 4] },
+    { name: 'a replaced selection goes back', draft: 'fix the bug', at: [4, 11], said: 'hello', now: 'fix hello\n\nRetry', left: 'fix the bug\n\nRetry', caret: [4, 11] },
+    { name: 'the space after the words taken', draft: 'fix the bug', at: [4, 4], said: 'hello', now: 'fix helloT', left: 'fix T', caret: [4, 4] },
+    { name: 'the space before the words taken', draft: 'fix the bug', at: [11, 11], said: 'hello', now: 'fix the Thello', left: 'fix the T', caret: [9, 9] },
+    { name: 'text put between that space and the words', draft: 'fix', at: [3, 3], said: 'hello', now: 'fix Thello', left: 'fix T', caret: [5, 5] },
+    { name: 'short words that also sit inside another word', draft: 'fix the bug', at: [11, 11], said: 'he', now: 'Fix: the bug he', left: 'Fix: the bug', caret: [12, 12] },
+    { name: 'words the draft already holds', draft: 'fix the bug', at: [11, 11], said: 'the', now: 'Review the bug the', left: 'Review the bug', caret: [14, 14] },
+    { name: 'the whole box replaced', draft: 'fix the bug', at: [11, 11], said: 'he', now: 'Fix the login', left: 'Fix the login', caret: [13, 13] },
+    { name: 'the words themselves changed', draft: 'fix the bug', at: [4, 4], said: 'hello world', now: 'fix hello, world the bug', left: 'fix hello, world the bug', caret: [24, 24] },
+  ])('$name', ({ draft, at: [start, end], said, now, left, caret }) => {
+    const { body, caret: after } = insertTranscript(draft, said, start, end)
+    expect(withoutTranscript({ body, start: after - said.length, end: after }, { value: draft, start, end }, now)).toEqual({ value: left, start: caret[0], end: caret[1] })
   })
 })
 

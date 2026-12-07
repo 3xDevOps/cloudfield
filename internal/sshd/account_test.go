@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/quota"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/quota"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type relaunchRunLookupGate struct {
@@ -177,8 +177,8 @@ func TestLaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}()
 	select {
 	case <-lookupStarted:
-	case <-time.After(time.Second):
-		t.Fatal("launch guard did not reach actor check")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before the guard's actor check: %+v", perr)
 	}
 
 	revokeDone := make(chan *protocol.Error, 1)
@@ -226,8 +226,8 @@ func TestLaunchAdmissionSerializesAccountRevoke(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("launch did not reach scheduler admission")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before scheduler admission: %+v", perr)
 	}
 
 	revokeDone := make(chan *protocol.Error, 1)
@@ -282,8 +282,8 @@ func TestAccountRevokeFencesAdmittedProvisioningRun(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("launch did not reach provisioning")
+	case perr := <-launchDone:
+		t.Fatalf("launch returned before provisioning: %+v", perr)
 	}
 	active, err := e.store.ListActiveRuns(ctx)
 	if err != nil {
@@ -408,23 +408,25 @@ func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}()
 	select {
 	case <-lookupStarted:
-	case <-time.After(time.Second):
-		t.Fatal("relaunch guard did not resolve its target")
+	case perr := <-relaunchDone:
+		t.Fatalf("relaunch returned before the guard resolved its target: %+v", perr)
 	}
-
-	revoked := make(chan *protocol.Error, 1)
-	go func() {
-		_, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodAccountRevoke, revokeParams)
-		revoked <- perr
-	}()
-	select {
-	case perr := <-revoked:
-		if perr != nil {
-			t.Fatalf("account revoke: %+v", perr)
+	parked := true
+	defer func() {
+		if parked {
+			close(releaseLookup)
+			<-relaunchDone
 		}
-	case <-time.After(time.Second):
-		t.Fatal("account revoke did not complete before fresh relaunch check")
+	}()
+
+	if !e.srv.authorizationMu.TryLock() {
+		t.Fatal("relaunch holds the authorization lock before its fresh check")
 	}
+	e.srv.authorizationMu.Unlock()
+	if _, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodAccountRevoke, revokeParams); perr != nil {
+		t.Fatalf("account revoke: %+v", perr)
+	}
+	parked = false
 	close(releaseLookup)
 
 	if perr := <-relaunchDone; perr == nil ||
@@ -434,6 +436,57 @@ func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	}
 	if calls := e.runs.Calls(); len(calls) != 0 {
 		t.Fatalf("scheduler calls after denied relaunch = %v, want none", calls)
+	}
+}
+
+// A launch whose account share is revoked while it waits for admission is
+// refused and creates no run.
+func TestLaunchRejectsAccountRevokeCompletedWhileWaitingForAdmission(t *testing.T) {
+	t.Parallel()
+	checked := make(chan struct{})
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.Mirrors = warmingMirrors{&mirrorRPCFake{}, func(domain.WorkspaceID) { close(checked) }}
+	})
+	ctx := t.Context()
+	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
+	if _, err := e.store.ShareAccount(ctx, e.member.ID, grantee.ID); err != nil {
+		t.Fatalf("share account: %v", err)
+	}
+	params := launchParams(t, e.ws.ID, e.member.ID)
+	e.srv.authorizationMu.Lock()
+	admit := sync.OnceFunc(e.srv.authorizationMu.Unlock)
+	var perr *protocol.Error
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, perr = e.srv.runLaunch(ctx, grantee.ID, params)
+	}()
+	defer func() {
+		admit()
+		<-ended
+	}()
+	select {
+	case <-checked:
+	case <-ended:
+		t.Fatalf("launch ended before it passed its first access check: %+v", perr)
+	case <-time.After(time.Minute):
+		t.Fatal("launch did not pass its first access check within a minute")
+	}
+	if _, err := e.store.RevokeAccountShare(ctx, e.member.ID, grantee.ID); err != nil {
+		t.Fatalf("revoke account share: %v", err)
+	}
+	admit()
+	<-ended
+
+	if perr == nil ||
+		perr.Code != protocol.CodeDenied ||
+		!strings.Contains(perr.Message, "has not shared") {
+		t.Fatalf("launch after its share was revoked while it waited = %+v, want account denial", perr)
+	}
+	for _, call := range e.runs.Calls() {
+		if strings.HasPrefix(call, "launch:") {
+			t.Fatalf("scheduler calls after denied launch = %v, want no launch", e.runs.Calls())
+		}
 	}
 }
 
@@ -469,12 +522,12 @@ func TestRelaunchAdmissionSerializesWorkspaceSteerRevocation(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("relaunch did not reach scheduler admission")
+	case perr := <-relaunchDone:
+		t.Fatalf("relaunch returned before scheduler admission: %+v", perr)
 	}
 
 	settingsParams, err := json.Marshal(protocol.WorkspaceSettingsParams{
-		WorkspaceID: string(e.ws.ID), SteerOthers: domain.SteerOthersAdminsOnly,
+		WorkspaceID: string(e.ws.ID), SteerOthers: new(domain.SteerOthersAdminsOnly),
 	})
 	if err != nil {
 		t.Fatal(err)

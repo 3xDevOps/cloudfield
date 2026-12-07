@@ -4,6 +4,7 @@ import { memberName } from '@/lib/member-name'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 import { runWatchers } from '@/store/presence'
+import { isTerminal, type RunRecord } from '@/store/runs'
 import { activeTypers, nextTypingExpiry, typingLabel, typingThrottleMs } from '@/store/typing'
 
 /** Tells the run's other watchers this member is typing: at most once per throttle window, and once more when the draft is sent or cleared. */
@@ -37,6 +38,18 @@ export function useTypingSignal(runID: string, body: string): void {
   }, [runID])
 }
 
+/** What a composer calls when its own field changes: starts a sleeping session's wake for a member who may steer it, once per sleep, so it runs while they write. */
+export function useWakeOnTyping(run: RunRecord, maySteer: boolean): (body: string) => void {
+  const woke = useRef<string | undefined>(undefined)
+  return (body) => {
+    const since = run.asleep_since
+    if (!maySteer || since === undefined || run.waking || isTerminal(run.status) || !body.trim() || woke.current === since) return
+    woke.current = since
+    // Only a head start: Send wakes the session too, and shows its error.
+    void api.runWake(run.id).catch(() => {})
+  }
+}
+
 /** Who else is typing in this run, dropping each name when its entry expires. */
 function useTypers(runID: string): string[] {
   const self = useSelf()
@@ -51,17 +64,14 @@ function useTypers(runID: string): string[] {
   return activeTypers(entries, Math.max(now, Date.now()), self.id ?? '')
 }
 
-/** The row keeps its height while others watch the run, so a name appearing never moves the composer. */
+/** The region is always mounted, so a screen reader hears a name arrive; it takes room only while someone types. */
 export function TypingIndicator({ runID }: { runID: string }) {
-  const self = useSelf()
   const typers = useTypers(runID)
-  const shared = useStore((s) => runWatchers(s.presence, runID).some((id) => id !== self.id))
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
-  if (!shared && typers.length === 0) return null
   const label = typingLabel(typers.map((id) => memberName({ members, mergedInto }, id)))
   return (
-    <p role="status" aria-live="polite" className="h-4 truncate px-4 text-ui-sm leading-4 text-muted">
+    <p role="status" aria-live="polite" className={label ? 'h-4 truncate px-4 text-ui-sm leading-4 text-muted' : 'sr-only'}>
       {label && (
         <>
           {label}

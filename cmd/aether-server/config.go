@@ -11,8 +11,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/3xDevOps/Aether/internal/server"
-	"github.com/3xDevOps/Aether/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
 
 func configCmd(args []string) error {
@@ -20,11 +21,11 @@ func configCmd(args []string) error {
 	// flag package stops at the first non-flag argument, so parsing first
 	// would silently drop a --config that follows "show" or "set".
 	if len(args) == 0 {
-		return errors.New("usage: cloudfield-server config <show|path|set|edit> [--config <file>]")
+		return errors.New(named("usage: cloudfield-server config <show|path|set|edit> [--config <file>]"))
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("config", flag.ExitOnError)
-	path := fs.String("config", serversetup.DefaultConfigPath, "options file to read or write")
+	path := fs.String("config", serversetup.ConfigFile(), "options file to read or write")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -45,7 +46,7 @@ func configCmd(args []string) error {
 		return nil
 	case "set":
 		if len(rest) != 2 {
-			return errors.New("usage: cloudfield-server config set <key> <value>")
+			return errors.New(named("usage: cloudfield-server config set <key> <value>"))
 		}
 		return configSet(os.Stdout, *path, rest[0], rest[1])
 	case "edit":
@@ -68,7 +69,7 @@ func configShow(w io.Writer, path string) error {
 		return err
 	}
 	for _, key := range retired {
-		_, _ = fmt.Fprintf(w, "note: %q is no longer an option and is ignored; drop the line with `aether-server config edit`\n", key)
+		_, _ = fmt.Fprintf(w, "note: %q is no longer an option and is ignored; drop the line with `%s config edit`\n", key, selfupdate.ServerCommand())
 	}
 	if len(values) == 0 {
 		_, _ = fmt.Fprintf(w, "%s (no config file; every option is at its default)\n\n", path)
@@ -114,9 +115,9 @@ func configSet(w io.Writer, path, key, value string) error {
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "%s: %s = %s (was %s)\n", path, key, value, was)
-	apply := sudoPrefix() + serversetup.RestartCommand
+	apply := sudoPrefix() + serversetup.RestartCommand()
 	if key == "session-runtime" && value == server.SessionRuntimeVM {
-		apply = sudoPrefix() + "aether-server vm install" + configFlag(path) + " && " + apply
+		apply = sudoPrefix() + selfupdate.ServerCommand() + " vm install" + configFlag(path) + " && " + apply
 	}
 	_, _ = fmt.Fprintf(w, "apply it with:\n  %s\n", apply)
 	return nil
@@ -159,7 +160,7 @@ func configEdit(w io.Writer, path string) error {
 	for _, key := range retired {
 		_, _ = fmt.Fprintf(w, "note: %q is no longer an option and is ignored\n", key)
 	}
-	_, _ = fmt.Fprintf(w, "apply it with:\n  %s\n", serversetup.RestartCommand)
+	_, _ = fmt.Fprintf(w, "apply it with:\n  %s\n", serversetup.RestartCommand())
 	return nil
 }
 

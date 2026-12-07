@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func testRoomMessage(t *testing.T, db *DB, kind RoomMessageKind, key string) *RoomMessage {
@@ -56,6 +56,32 @@ func TestRoomMessageDeliverAfterRoundTrip(t *testing.T) {
 		if got.DeliverAfter != nil {
 			t.Fatalf("%s deliver_after = %v, want immediate nil", kind, got.DeliverAfter)
 		}
+	}
+}
+
+func TestClaimedSteerIsNeverDueAndSettlesOnce(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	msg := testRoomMessage(t, db, RoomMessageSteerRequest, "claimed-1")
+	created, err := db.CreateClaimedRoomMessage(ctx, msg)
+	if err != nil || !created || msg.State != RoomMessageUncertain {
+		t.Fatalf("CreateClaimedRoomMessage = (%v, %v) state %q, want (true, nil) uncertain", created, err, msg.State)
+	}
+	due, err := db.ListDueSteerRequests(ctx, msg.WorkspaceID, time.Now().UTC().Add(time.Hour), "", 10)
+	if err != nil || len(due.Items) != 0 {
+		t.Fatalf("ListDueSteerRequests = (%d items, %v), want none", len(due.Items), err)
+	}
+	if claimed, claimErr := db.ClaimRoomMessage(ctx, msg.ID, time.Now().UTC(), true, "moderator"); claimErr != nil || claimed {
+		t.Fatalf("ClaimRoomMessage = (%v, %v), want (false, nil)", claimed, claimErr)
+	}
+	if transitionErr := db.TransitionRoomMessage(ctx, msg.ID, RoomMessageSent, nil, nil); transitionErr != nil {
+		t.Fatalf("TransitionRoomMessage: %v", transitionErr)
+	}
+	repeat := *msg
+	repeat.ID, repeat.State = "", ""
+	created, err = db.CreateClaimedRoomMessage(ctx, &repeat)
+	if err != nil || created || repeat.ID != msg.ID || repeat.State != RoomMessageSent {
+		t.Fatalf("repeat = (%v, %v) id %q state %q, want (false, nil) and the stored sent row %q", created, err, repeat.ID, repeat.State, msg.ID)
 	}
 }
 

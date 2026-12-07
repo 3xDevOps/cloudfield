@@ -1,7 +1,8 @@
 #!/bin/sh
 # packaging/nginx/aether-edge.conf.example in front of a real edge, with a
-# real nginx: TestBehindNginx in internal/edge/edgetest. It needs nginx on
-# PATH and skips without it.
+# real nginx: TestBehindNginx in internal/edge/edgetest, which includes the
+# edge's route answer to a regional relay. It needs nginx on PATH and skips
+# without it.
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

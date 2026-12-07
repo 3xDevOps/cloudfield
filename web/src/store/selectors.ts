@@ -7,24 +7,31 @@ import {
   presentRun,
   type PresentationState,
   type RunGroup,
+  type StateCause,
 } from '@/lib/status'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
-import type { Member, RunStatusCause, RunWait } from '@/lib/types'
-import type { RootState } from '@/store'
+import type { Member, RunWait } from '@/lib/types'
+import { useStore, type RootState } from '@/store'
+import { serverOffset } from '@/store/assistant-notice'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
-/** An empty workspace scopes nothing, as before hydration names one. */
+/** An empty workspace scopes nothing, as before hydration names one; an empty owner, a member id, filters nobody. */
 export interface RunsInput {
   workspace: string
-  mineOnly: boolean
+  owner: string
   ctx: StateContext
 }
 
-/** Mine is on and hides at least one teammate's session in scope. */
-export function hiddenByMine(s: RunsInput): boolean {
-  return s.mineOnly && Object.values(s.ctx.runs).some(
-    (run) => (!s.workspace || run.workspace_id === s.workspace) && run.member_id !== s.ctx.viewerID,
+/** Whether `run` is `owner`'s, following merges; every run is when `owner` is empty. */
+export function ownedBy(ctx: Pick<StateContext, 'members' | 'mergedInto'>, run: Pick<RunRecord, 'member_id'>, owner: string): boolean {
+  return !owner || resolveMember(ctx, run.member_id).member?.id === owner
+}
+
+/** An owner is chosen and at least one session in scope is someone else's. */
+export function hiddenByOwner(s: RunsInput): boolean {
+  return Object.values(s.ctx.runs).some(
+    (run) => (!s.workspace || run.workspace_id === s.workspace) && !ownedBy(s.ctx, run, s.owner),
   )
 }
 
@@ -33,7 +40,7 @@ export interface RunRow {
   state: PresentationState
   reason: string
   next?: string
-  cause?: RunStatusCause
+  cause?: StateCause
   wait?: RunWait
   needsYou?: NeedsYouID
   group: RunGroup
@@ -47,12 +54,20 @@ export interface RunRow {
 
 /** The runs under a tree's root, at any depth. */
 export interface TreeSummary {
+  /** Over `members` and the `unread` ones, which are all finished. */
   counts: { working: number; needsYou: number; done: number; failed: number }
   members: RunRow[]
+  /** The finished ones the server counts and the store has not read. */
+  unread: number
 }
 
-export function childRunsText({ members }: TreeSummary): string {
-  return `${members.length} ${members.length === 1 ? 'subsession' : 'subsessions'}`
+export function childRunCount({ members, unread }: TreeSummary): number {
+  return members.length + unread
+}
+
+export function childRunsText(summary: TreeSummary): string {
+  const count = childRunCount(summary)
+  return `${count} ${count === 1 ? 'subsession' : 'subsessions'}`
 }
 
 /** `children` are the members that need the viewer, which a folded tree still shows. */
@@ -89,6 +104,10 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     roomMessages: s.roomMessages,
     roomStatus: s.roomStatus,
     pausedRuns: s.pausedRuns,
+    startingRuns: s.startingRuns,
+    endedItems: s.endedItems,
+    askItems: s.askItems,
+    serverOffset: serverOffset(useStore),
     now,
   }
 }
@@ -119,7 +138,8 @@ export function runRows(ctx: StateContext): RunRow[] {
 
 function childRunTree(root: RunRow, members: RunRow[]): RunTree {
   const children = members.filter((row) => row.needsYou)
-  const counts = { working: 0, needsYou: 0, done: 0, failed: 0 }
+  const left = root.run.subsessionsLeft ?? { finished: 0, failed: 0 }
+  const counts = { working: 0, needsYou: 0, done: left.finished - left.failed, failed: left.failed }
   for (const row of members) {
     if (row.needsYou) counts.needsYou++
     else if (row.group === 'working') counts.working++
@@ -132,7 +152,7 @@ function childRunTree(root: RunRow, members: RunRow[]): RunTree {
     group: children.length > 0 ? 'needs-you' : root.group,
     waitingSince: waits.map((row) => row.waitingSince).sort()[0] ?? root.waitingSince,
     children,
-    childRuns: { counts, members },
+    childRuns: { counts, members, unread: left.finished },
   }
 }
 
@@ -149,7 +169,7 @@ export function runTrees(rows: RunRow[]): RunTree[] {
   }
   const trees: RunTree[] = []
   for (const [root, members] of families) {
-    trees.push(members.length > 0 ? childRunTree(root, members) : { ...root, children: [] })
+    trees.push(members.length > 0 || root.run.subsessionsLeft ? childRunTree(root, members) : { ...root, children: [] })
   }
   return trees
 }
@@ -215,7 +235,7 @@ export function runGroups(s: RunsInput): RunGroups {
   for (const tree of runTrees(runRows(s.ctx))) {
     if (tree.group !== 'needs-you') {
       if (s.workspace && tree.run.workspace_id !== s.workspace) continue
-      if (s.mineOnly && tree.run.member_id !== s.ctx.viewerID) continue
+      if (!ownedBy(s.ctx, tree.run, s.owner)) continue
     }
     groups[tree.group].push({
       ...(located(tree, s) as RunTree),
@@ -243,7 +263,7 @@ export function sidebarGroups(s: RunsInput, devices = 0): SidebarGroup[] {
       runs: groups[key].map((tree) => {
         if (!tree.childRuns) return tree
         const members = tree.childRuns.members
-          .filter((row) => key === 'needs-you' || !s.mineOnly || row.run.member_id === s.ctx.viewerID)
+          .filter((row) => key === 'needs-you' || ownedBy(s.ctx, row.run, s.owner))
           .sort((a, b) => a.run.created_at.localeCompare(b.run.created_at) || a.run.id.localeCompare(b.run.id))
           .map((row) => located(row, s))
         return { ...tree, children: members.filter((row) => !settled(row)), settled: members.filter(settled) }

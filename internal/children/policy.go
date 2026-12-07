@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // policy is what a parent's next child is bound by.
@@ -27,7 +27,7 @@ type policy struct {
 // resolve reads the parent's lineage and the owner's authority. It never
 // trusts the agent: the parent is the socket's run.
 func (s *Service) resolve(ctx context.Context, parentID domain.RunID) (*policy, error) {
-	parent, err := s.cfg.Store.GetRun(ctx, parentID)
+	parent, err := s.cfg.Self(ctx, parentID)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Service) resolve(ctx context.Context, parentID domain.RunID) (*policy, 
 	case parent.Children == domain.ChildrenOff:
 		p.refusal = "subsessions are off for this session; its owner can allow them from the session's More menu (Allow subsessions)"
 	case !memberAllows(parent, p.settings):
-		p.refusal = "subsessions are off for this session's owner; they can turn them on in Settings → Subsessions (aether subsessions on) or allow them for this session only from the session's More menu (Allow subsessions)"
+		p.refusal = "subsessions are off for this session's owner; they can turn them on in Settings → Subsessions (cloudfield subsessions on) or allow them for this session only from the session's More menu (Allow subsessions)"
 	}
 	return p, nil
 }

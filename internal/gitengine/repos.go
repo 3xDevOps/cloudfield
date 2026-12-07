@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // Extra repositories are checkouts keyed by domain.RepoKey; the exported per-run
@@ -62,7 +64,18 @@ func (e *Engine) eachExtra(run domain.RunID, history bool, fn func(domain.RunID)
 	return errors.Join(errs...)
 }
 
+// ForgetFinalTrees stops taking the last commit of run and of its extra
+// repositories for what their VM checkouts hold: the session runs on, so a
+// capture of a stopped VM boots it instead.
+func (e *Engine) ForgetFinalTrees(run domain.RunID) error {
+	return errors.Join(e.forgetFinalTree(run), e.eachExtra(run, false, e.forgetFinalTree))
+}
+
 func (e *Engine) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
+	// The session runs again, even when a watch below fails to start.
+	if err := e.ForgetFinalTrees(run); err != nil {
+		return err
+	}
 	if err := e.startDiffWatch(ctx, workspace, run, false); err != nil {
 		return err
 	}
@@ -104,39 +117,95 @@ func (e *Engine) StopDiffWatch(run domain.RunID) {
 	}
 }
 
-// CommitAll still commits the extra repositories when the main checkout is
-// missing, and then reports ErrCheckoutNotFound unless an extra failed.
+// CommitAll commits the extra repositories even when the main one's commit
+// fails, such as a VM's at its workspace's bound, and when the main checkout
+// is missing reports ErrCheckoutNotFound unless an extra failed. Each
+// repository's failure is a FinalFailure.
 func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	commit, err := e.commitAll(ctx, run, message, author, signingKey)
-	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
-		return "", err
-	}
-	if extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
+	err = e.finalFailure(ctx, run, domain.PublishCommitFailed, err)
+	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.commitAll(ctx, key, message, author, signingKey)
-		return keyErr
-	}); extraErr != nil {
+		return e.finalFailure(ctx, key, domain.PublishCommitFailed, keyErr)
+	})
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+		return "", errors.Join(err, extraErr)
+	}
+	if extraErr != nil {
 		return commit, extraErr
 	}
 	return commit, err
 }
 
-// PublishRunBranch handles a missing main checkout as CommitAll does.
+// PublishRunBranch publishes the extra repositories even when the main
+// one's publish is refused at its workspace's bound; any other failure of
+// the main one stops it, as before the bound. It handles a missing main
+// checkout as CommitAll does. Each repository's failure other than a
+// refusal is a FinalFailure.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
-	commit, err := e.publishRunBranch(ctx, run)
-	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
-		return "", err
+	commit, err := e.publishRunBranch(ctx, run, "")
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
+		return "", e.finalFailure(ctx, run, domain.PublishFailed, err)
 	}
-	if extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
-		_, keyErr := e.publishRunBranch(ctx, key)
-		return keyErr
-	}); extraErr != nil {
+	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
+		_, keyErr := e.publishRunBranch(ctx, key, "")
+		return e.finalFailure(ctx, key, domain.PublishFailed, keyErr)
+	})
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+		return "", errors.Join(err, extraErr)
+	}
+	if extraErr != nil {
 		return commit, extraErr
 	}
 	return commit, err
+}
+
+// PublishKept publishes what the kept checkouts of run, and of its extra
+// repositories, hold that their branches lack, as checkout cleanup does: a
+// branch moves only from the tip checked, never over one a member moved
+// elsewhere or deleted. It fails, saying why, while a checkout holds
+// commits it cannot publish, and does nothing for a checkout that is gone.
+// A running VM's HEAD, such as the one its final commit made, may not be
+// staged on the server yet, so it is published first, as before the bound.
+func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
+	one := func(key domain.RunID) error {
+		if e.IsVMCheckout(key) {
+			if _, err := e.publishRunBranch(ctx, key, ""); err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, guest.ErrVMNotRunning) {
+				return err
+			}
+		}
+		return e.PublishKeptBranch(ctx, key)
+	}
+	return errors.Join(one(run), e.eachExtra(run, false, one))
+}
+
+// PublishKeptBranch publishes the kept checkout of run alone, not of its
+// extra repositories, as checkout cleanup does.
+func (e *Engine) PublishKeptBranch(ctx context.Context, run domain.RunID) error {
+	checkout, err := e.checkoutPath(run)
+	if err != nil {
+		return err
+	}
+	return e.keepUnpublished(ctx, run, checkout)
 }
 
 func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {
-	return errors.Join(e.removeRunCheckout(ctx, run), e.eachExtra(run, false, func(key domain.RunID) error {
+	return errors.Join(e.removeRunCheckout(ctx, run), e.eachExtra(run, true, func(key domain.RunID) error {
+		checkout, err := e.checkoutPath(key)
+		if err != nil {
+			return err
+		}
+		store, err := e.snapshotStorePath(key)
+		if err != nil {
+			return err
+		}
+		// An extra whose checkout went before its reader did is finished
+		// here; one with only its history left is not touched.
+		if _, err = os.Lstat(checkout); errors.Is(err, os.ErrNotExist) {
+			if _, err = os.Lstat(filepath.Join(store, checkoutReaderDir)); errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+		}
 		return e.removeRunCheckout(ctx, key)
 	}))
 }
@@ -149,6 +218,7 @@ func (e *Engine) RemoveRunHistory(ctx context.Context, run domain.RunID) error {
 
 // FetchRunBranch copies branch of workspace ws into run into's checkout as
 // ref, and returns the commit. The branch outlives the run that made it.
+// It waits, within ctx, for the check of the checkout's objects.
 func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error) {
 	dst, err := e.readRunMeta(into)
 	if err != nil {
@@ -168,8 +238,95 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
-	if _, err := e.git(ctx, checkout, "fetch", "--quiet", "--no-tags", repo, "+refs/heads/"+branch+":"+ref); err != nil {
+	if !validCheckoutRef(ref) {
+		return "", fmt.Errorf("gitengine: invalid ref %q for session %s", ref, into)
+	}
+	if _, err = e.git(ctx, "", "check-ref-format", ref); err != nil {
+		return "", fmt.Errorf("gitengine: invalid ref %q for session %s: %w", ref, into, err)
+	}
+	gitDir, objects, err := e.openCheckoutDirs(checkout)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
+	old, err := resolveRefIn(gitDir, ref)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	return e.git(ctx, checkout, "rev-parse", "--verify", ref)
+	commit, err := e.git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if commit == old {
+		return commit, nil
+	}
+	scratch, err := e.scratchBeside(into, "fetch")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	reader := filepath.Join(scratch, "reader")
+	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
+		return "", err
+	}
+	if err = e.untilChecked(ctx, into, func() error {
+		_, readerErr := e.scratchObjects(ctx, reader, checkout, into)
+		return readerErr
+	}); err != nil {
+		return "", err
+	}
+	shallow, err := checkoutShallow(gitDir)
+	if err != nil {
+		return "", err
+	}
+	// The pack leaves out what the checkout already holds: its fork point,
+	// the ref's current commit and the published tip, each when both the
+	// workspace repository and the checkout have it. A shallow checkout
+	// lacks history behind those, so it gets the whole history instead.
+	var haves, candidates []string
+	if shallow == nil {
+		candidates = []string{dst.Base, old}
+		if tip, tipErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+dst.Branch); tipErr == nil {
+			candidates = append(candidates, tip)
+		}
+	}
+	for _, have := range candidates {
+		if !validObjectID(have) {
+			continue
+		}
+		if _, inRepo := e.git(ctx, repo, "cat-file", "-e", have+"^{commit}"); inRepo != nil {
+			continue
+		}
+		if _, held := e.git(ctx, reader, "cat-file", "-e", have+"^{commit}"); held == nil {
+			haves = append(haves, have)
+		}
+	}
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), repo, []string{commit}, haves)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	defer release()
+	check := filepath.Join(scratch, "check")
+	if err = e.ensureScratchGitDir(ctx, check, checkout); err != nil {
+		return "", err
+	}
+	// The check reads what the checkout holds now, and the ref goes in only
+	// while .git and its objects are still the ones the pack went into.
+	same := func() error { return e.sameCheckoutDirs(checkout, gitDir, objects) }
+	if err = same(); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if err = e.untilChecked(ctx, into, func() error {
+		_, readerErr := e.scratchObjects(ctx, check, checkout, into)
+		return readerErr
+	}); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if _, err = e.git(ctx, check, "cat-file", "-e", commit+"^{tree}"); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: the checkout cannot read %s after the fetch: %w", branch, into, commit, err)
+	}
+	if err = writeCheckoutRef(gitDir, ref, commit, old, same); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	return commit, nil
 }

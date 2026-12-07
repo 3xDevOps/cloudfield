@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // chaosAgent is the deterministic agent for the reboot scenarios. It makes
@@ -100,7 +100,7 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 		t.Fatalf("run.inject after reboot: %v", err)
 	}
 	waitOutput(t, att, "got:resume-probe")
-	waitOutput(t, att, "[aether] harness exited with code 0")
+	waitOutput(t, att, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: runID, Message: "printf 'reboot-login-shell-ready\\n'", IdempotencyKey: "reboot-login-1",
 	}, nil); err != nil {
@@ -132,8 +132,8 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 	// git survived too: the explicit close committed and published the
 	// agent's work on the run's own branch.
 	head := env.fetchBranch(t, branch)
-	if !strings.Contains(head.message, "aether:") {
-		t.Errorf("run branch head message = %q, want the clean-exit \"aether:\" commit", head.message)
+	if !strings.Contains(head.message, "cloudfield:") {
+		t.Errorf("run branch head message = %q, want the clean-exit \"cloudfield:\" commit", head.message)
 	}
 	if head.files["result.txt"] != "hello-from-agent\n" {
 		t.Errorf("result.txt on the published branch = %q, want the agent's post-reboot write",
@@ -240,7 +240,7 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	waitOutput(t, att, "got:resume-probe")
 	// The harness exits cleanly, but the TUI supervisor keeps the container
 	// alive in its reusable login-shell loop.
-	waitOutput(t, att, "[aether] harness exited with code 0")
+	waitOutput(t, att, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: runID, Message: "printf 'reboot-login-shell-ready\\n'", IdempotencyKey: "reboot-login-2",
 	}, nil); err != nil {
@@ -272,8 +272,8 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	env.waitStatus(t, ctrl, runID, domain.RunMerged)
 
 	head := env.fetchBranch(t, branch)
-	if !strings.Contains(head.message, "aether:") {
-		t.Errorf("run branch head message = %q, want the clean-exit \"aether:\" commit", head.message)
+	if !strings.Contains(head.message, "cloudfield:") {
+		t.Errorf("run branch head message = %q, want the clean-exit \"cloudfield:\" commit", head.message)
 	}
 	if head.files["result.txt"] != "hello-from-agent\n" {
 		t.Errorf("result.txt on the published branch = %q, want the retained agent's result",
@@ -602,9 +602,16 @@ func (e *chaosEnv) fetchBranch(t *testing.T, branch string) branchHead {
 }
 
 // A run launched by the child server carries no test label - the child
-// builds its own Docker runtime - so the scenarios address containers by
-// the name the runtime derives from the run ID.
-func containerName(runID string) string { return "aether-run-" + runID }
+// builds its own Docker runtime - so the scenarios find a run's container by
+// its creation key, the run ID, which holds under either container name
+// prefix. A run with no container yields the current name, for the error.
+func containerName(runID string) string {
+	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=aether.creation-key="+runID).Output()
+	if id := strings.Fields(string(out)); err == nil && len(id) > 0 {
+		return id[0]
+	}
+	return "cloudfield-run-" + runID
+}
 
 func (e *chaosEnv) containerRunning(t *testing.T, runID string) bool {
 	t.Helper()

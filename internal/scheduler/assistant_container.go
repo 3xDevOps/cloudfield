@@ -7,17 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // AssistantCwd is where the assistant container mounts its instructions
@@ -29,9 +31,27 @@ const AssistantCwd = "/assistant"
 const AssistantInstallPath = "/opt/aether-assistant"
 
 // assistantPolicyPaths are where Claude Code and Codex read system-wide
-// managed settings. The assistant container mounts an empty server directory
-// over each, read-only, so neither the image nor the agent supplies one.
-var assistantPolicyPaths = []string{"/etc/claude-code", "/etc/codex"}
+// managed settings, each with the files the server writes there. The
+// assistant container mounts a server directory over each, read-only, so
+// neither the image nor the agent supplies one.
+var assistantPolicyPaths = map[string]map[string][]byte{
+	"/etc/claude-code": {"managed-settings.json": assistantClaudeSettings},
+	"/etc/codex":       {},
+}
+
+// AssistantDeniedTools are the Claude Code tools the assistant may not use:
+// their timers would run in the agent process, outside any turn.
+var AssistantDeniedTools = []string{"ScheduleWakeup", "CronCreate"}
+
+// assistantClaudeSettings is the managed-settings.json Claude Code reads in
+// /etc/claude-code.
+var assistantClaudeSettings = func() []byte {
+	b, err := json.Marshal(map[string]any{"permissions": map[string]any{"deny": AssistantDeniedTools}})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()
 
 // assistantIdle keeps the container up for execs and exits on SIGTERM.
 var assistantIdle = []string{"/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"}
@@ -63,8 +83,39 @@ func AssistantInstallDir(root string, member domain.MemberID, agent string) stri
 	return filepath.Join(root, string(member), "install", agent)
 }
 
-func assistantPolicyDir(root string, member domain.MemberID) string {
-	return filepath.Join(root, string(member), "policy")
+func assistantPolicyDir(root string, member domain.MemberID, containerPath string) string {
+	return filepath.Join(root, string(member), "policy", path.Base(containerPath))
+}
+
+// writeAssistantPolicy writes files into dir. A running assistant container
+// mounts dir, so a file is replaced only when it changed, and by a rename.
+// The container's user is not the server's, and MkdirAll and WriteFile apply
+// the process umask, so the modes are set explicitly.
+func writeAssistantPolicy(dir string, files map[string][]byte) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("scheduler: create the assistant's managed settings: %w", err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return fmt.Errorf("scheduler: open the assistant's managed settings to its user: %w", err)
+	}
+	for name, b := range files {
+		p := filepath.Join(dir, name)
+		if info, err := os.Stat(p); err == nil && info.Mode().Perm() == 0o644 {
+			if got, err := os.ReadFile(p); err == nil && bytes.Equal(got, b) {
+				continue
+			}
+		}
+		if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
+			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+		}
+		if err := os.Chmod(p+".tmp", 0o644); err != nil {
+			return fmt.Errorf("scheduler: open the assistant's managed settings to its user: %w", err)
+		}
+		if err := os.Rename(p+".tmp", p); err != nil {
+			return fmt.Errorf("scheduler: write the assistant's managed settings: %w", err)
+		}
+	}
+	return nil
 }
 
 // assistantInstalled records the adapter in AssistantInstallDir once its
@@ -125,9 +176,9 @@ func (s *Scheduler) memberLock(locks *map[domain.MemberID]*sync.Mutex, member do
 
 // assistantContainerPlan is the member's assistant container: the standard
 // image, the assistant home, and read-only the instructions, every agent's
-// install and empty managed-settings directories. It mounts nothing from the
-// member's home, which their runs write.
-func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.MemberID) (runtime.Spec, error) {
+// install and the managed settings the server writes. It mounts nothing from
+// the member's home, which their runs write.
+func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.MemberID, key string) (runtime.Spec, error) {
 	if s.cfg.AssistantDir == "" {
 		return runtime.Spec{}, errors.New("scheduler: the assistant needs the server's data directory")
 	}
@@ -139,7 +190,7 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	if image == "" {
 		return runtime.Spec{}, errors.New("scheduler: standard image is required")
 	}
-	user, err := s.resolveContainerUser(ctx, image, harness.Profile{})
+	user, err := s.resolveContainerUser(ctx, image)
 	if err != nil {
 		return runtime.Spec{}, fmt.Errorf("scheduler: resolve the assistant's user: %w", err)
 	}
@@ -148,8 +199,7 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	instructions := AssistantInstructionsDir(s.cfg.AssistantDir, member)
 	sock := AssistantSocketDir(s.cfg.AssistantDir, member)
 	install := filepath.Join(s.cfg.AssistantDir, string(member), "install")
-	policy := assistantPolicyDir(s.cfg.AssistantDir, member)
-	for _, dir := range []string{hostHome, instructions, sock, install, policy} {
+	for _, dir := range []string{hostHome, instructions, sock, install} {
 		if err = os.MkdirAll(dir, 0o755); err != nil {
 			return runtime.Spec{}, fmt.Errorf("scheduler: create the assistant's directories: %w", err)
 		}
@@ -159,7 +209,11 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		{HostPath: instructions, ContainerPath: AssistantCwd, ReadOnly: true},
 		{HostPath: install, ContainerPath: AssistantInstallPath, ReadOnly: true},
 	}
-	for _, p := range assistantPolicyPaths {
+	for _, p := range slices.Sorted(maps.Keys(assistantPolicyPaths)) {
+		policy := assistantPolicyDir(s.cfg.AssistantDir, member, p)
+		if err = writeAssistantPolicy(policy, assistantPolicyPaths[p]); err != nil {
+			return runtime.Spec{}, err
+		}
 		mounts = append(mounts, runtime.Mount{HostPath: policy, ContainerPath: p, ReadOnly: true})
 	}
 	if err = runtime.ValidateMounts(mounts, runtime.MountPolicy{OwnedRoots: []string{s.cfg.AssistantDir}}); err != nil {
@@ -186,39 +240,49 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		bins = append(bins, path.Join(AssistantInstallPath, agent, "node_modules", ".bin"))
 	}
 	return runtime.Spec{
-		Name:             "aether-assistant-" + string(member),
+		Name:             strings.Replace(key, ":", "-", 1),
 		Image:            image,
 		Env:              map[string]string{"HOME": home, "PATH": strings.Join(append(bins, assistantPath), ":")},
 		WorkingDir:       AssistantCwd,
 		Command:          assistantIdle,
 		Mounts:           mounts,
 		User:             user,
-		CreationKey:      assistantCreationKey(member),
+		CreationKey:      key,
 		CPULimit:         s.cfg.RunCPULimit,
 		MemoryLimitBytes: s.cfg.RunMemoryBytes,
 		PidsLimit:        s.cfg.RunPidsLimit,
 	}, nil
 }
 
-// createAssistantContainer creates and starts the member's assistant
-// container. Callers hold assistantLock and removed the previous one.
-func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.MemberID) (runtime.ID, error) {
-	spec, err := s.assistantContainerPlan(ctx, member)
+// createAssistantContainer creates and starts a container for the member's
+// assistant under key. Callers hold assistantLock and removed any container
+// under key.
+func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.MemberID, key string) (runtime.ID, runtime.Spec, error) {
+	spec, err := s.assistantContainerPlan(ctx, member, key)
 	if err != nil {
-		return "", err
+		return "", runtime.Spec{}, err
 	}
 	cid, err := s.createContainer(ctx, spec)
 	if err != nil {
-		return "", fmt.Errorf("scheduler: create the assistant container: %w", err)
+		return "", runtime.Spec{}, fmt.Errorf("scheduler: create the assistant container: %w", err)
 	}
 	if err := s.cfg.Runtime.Start(ctx, cid); err != nil {
-		return "", errors.Join(fmt.Errorf("scheduler: start the assistant container: %w", err), s.destroyTerminalContainer(ctx, cid))
+		return "", runtime.Spec{}, errors.Join(fmt.Errorf("scheduler: start the assistant container: %w", err), s.destroyTerminalContainer(ctx, cid))
 	}
-	return cid, nil
+	return cid, spec, nil
 }
 
+// removeAssistantContainer destroys the member's assistant container, under
+// either key, but not the ready one.
 func (s *Scheduler) removeAssistantContainer(ctx context.Context, member domain.MemberID) error {
-	return s.removeByCreationKey(ctx, assistantCreationKey(member))
+	ready := s.readyAssistant(member)
+	var errs []error
+	for _, key := range assistantKeys(member) {
+		if ready == nil || ready.key != key {
+			errs = append(errs, s.removeByCreationKey(ctx, key))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Scheduler) removeByCreationKey(ctx context.Context, key string) error {
@@ -248,13 +312,13 @@ func (s *Scheduler) DiscardAssistantState(ctx context.Context, member domain.Mem
 	return s.sweepAssistantHome(ctx, AssistantHomeDir(s.cfg.AssistantDir, member), false)
 }
 
-// RemoveAssistant destroys the member's assistant and install containers and
-// deletes their whole assistant directory.
+// RemoveAssistant destroys the member's assistant, ready and install
+// containers and deletes their whole assistant directory.
 func (s *Scheduler) RemoveAssistant(ctx context.Context, member domain.MemberID) error {
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	errs := []error{s.removeAssistantContainer(ctx, member), s.removeByCreationKey(ctx, assistantInstallCreationKey(member))}
+	errs := []error{s.releaseReadyAssistant(ctx, member), s.removeAssistantContainer(ctx, member), s.removeByCreationKey(ctx, assistantInstallCreationKey(member))}
 	for _, agent := range assistantAgents {
 		errs = append(errs, s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.AssistantLoginSession(member, agent)))
 	}
@@ -305,7 +369,7 @@ func (s *Scheduler) installAssistant(ctx context.Context, member domain.MemberID
 	if err = os.WriteFile(filepath.Join(dir, "package.json"), manifest, 0o644); err != nil {
 		return fmt.Errorf("scheduler: write the assistant's package.json: %w", err)
 	}
-	user, err := s.resolveContainerUser(ctx, s.cfg.StandardImage, harness.Profile{})
+	user, err := s.resolveContainerUser(ctx, s.cfg.StandardImage)
 	if err != nil {
 		return fmt.Errorf("scheduler: resolve the assistant's user: %w", err)
 	}
@@ -315,7 +379,7 @@ func (s *Scheduler) installAssistant(ctx context.Context, member domain.MemberID
 		return fmt.Errorf("scheduler: hand the assistant's install to its user: %w", err)
 	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
-		Name:             "aether-assistant-install-" + string(member),
+		Name:             "assistant-install-" + string(member),
 		Image:            s.cfg.StandardImage,
 		Env:              map[string]string{"HOME": "/tmp", "PATH": assistantPath},
 		Command:          assistantIdle,

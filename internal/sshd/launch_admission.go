@@ -3,12 +3,12 @@ package sshd
 import (
 	"context"
 	"fmt"
-	"sync"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // LaunchAdmission is the fresh identity and account decision used by both
@@ -80,7 +80,7 @@ func (s *Server) lockAuthorization(fn func() error) error {
 		return fmt.Errorf("sshd: nil launch admission callback")
 	}
 	if s.authorizationMu == nil {
-		s.authorizationMu = &sync.Mutex{}
+		s.authorizationMu = &ctxlock.Mutex{}
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()

@@ -1,9 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -18,7 +19,7 @@ func init() {
 
 func runDelete(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: cloudfield delete <session-id>")
+		return errors.New(named("usage: cloudfield delete <session-id>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		if err := c.Call(protocol.MethodRunDelete, protocol.RunIDParams{RunID: args[0]}, nil); err != nil {

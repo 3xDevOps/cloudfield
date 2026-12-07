@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/3xDevOps/Aether/internal/children"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/children"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Child runs attach to the scheduler, the git engine and the launch
@@ -23,7 +23,7 @@ func init() {
 			return nil, nil
 		}
 		svc, err := children.New(children.Config{
-			Store: st, Runs: d.Runs, Git: d.Git, Usage: d.SSH.Services.Usage, Bus: d.Bus, Recovered: d.Runs.RecoveryReady(),
+			Store: st, Self: d.Spares.GetRun, Runs: d.Runs, Git: d.Git, Usage: d.SSH.Services.Usage, Bus: d.Bus, Recovered: d.Runs.RecoveryReady(),
 			Agents: func() children.Agents {
 				if d.SSHServer == nil {
 					return nil

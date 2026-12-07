@@ -20,11 +20,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -186,7 +187,7 @@ type Config struct {
 	// AuthorizationMu is the shared credential-bearing admission gate used
 	// by account, membership, role, and workspace policy mutations.
 	// Explicit captures require it; trusted lifecycle captures do not.
-	AuthorizationMu *sync.Mutex
+	AuthorizationMu *ctxlock.Mutex
 }
 
 // Request describes one evidence capture. Objective and provenance are bounded
@@ -232,7 +233,7 @@ type Service struct {
 	retention       time.Duration
 	now             func() time.Time
 	fs              FileSystem
-	authorizationMu *sync.Mutex
+	authorizationMu *ctxlock.Mutex
 
 	mu      sync.Mutex
 	locks   map[domain.RunID]*sync.Mutex
@@ -301,6 +302,7 @@ func (s *Service) Capture(ctx context.Context, req Request) (protocol.EvidencePa
 // caller's checkout cleanup. cleanup is called only after Git retention,
 // transcript staging, and metadata persistence have all succeeded, or after
 // req.Uncaptured accepted a checkout Git refused; that returns no packet.
+// On checkout objects the server has not taken, cleanup runs to keep them.
 // cleanup outlives ctx's cancellation and must bound its own work.
 func (s *Service) CaptureBeforeCleanup(ctx context.Context, req Request, cleanup func(context.Context) error) (protocol.EvidencePacket, error) {
 	if err := validateRequest(req); err != nil {
@@ -310,7 +312,8 @@ func (s *Service) CaptureBeforeCleanup(ctx context.Context, req Request, cleanup
 	lock.Lock()
 	defer lock.Unlock()
 	packet, err := s.captureLocked(ctx, req)
-	if err != nil {
+	unchecked := errors.Is(err, gitengine.ErrObjectsRefused) || errors.Is(err, gitengine.ErrObjectsChecking)
+	if err != nil && !unchecked {
 		if req.Uncaptured == nil || !errors.Is(err, gitengine.ErrEvidenceStorageLimit) {
 			return protocol.EvidencePacket{}, err
 		}
@@ -319,9 +322,12 @@ func (s *Service) CaptureBeforeCleanup(ctx context.Context, req Request, cleanup
 		}
 	}
 	if cleanup != nil {
-		if err := cleanup(context.WithoutCancel(ctx)); err != nil {
-			return packet, fmt.Errorf("evidence: cleanup session %s: %w", req.RunID, err)
+		if cleanupErr := cleanup(context.WithoutCancel(ctx)); cleanupErr != nil {
+			return packet, fmt.Errorf("evidence: cleanup session %s: %w", req.RunID, cleanupErr)
 		}
+	}
+	if unchecked {
+		return packet, err
 	}
 	return packet, nil
 }

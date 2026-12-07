@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func (h *coordHarness) dial(t *testing.T, run domain.RunID) *protocol.Client {
@@ -113,6 +113,29 @@ func TestCoordinationSocketRoundTrip(t *testing.T) {
 	var rpcErr *protocol.Error
 	if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
 		t.Fatalf("run.kill over the coordination socket = %v, want method not found", err)
+	}
+	// A member's Linear key stays out of reach of their sessions' agents.
+	for _, method := range []string{
+		protocol.MethodLinearStatus, protocol.MethodLinearConnect, protocol.MethodLinearDisconnect,
+		protocol.MethodLinearTeams, protocol.MethodLinearIssues, protocol.MethodLinearIssue,
+	} {
+		err = clientA.Call(method, nil, nil)
+		if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
+			t.Fatalf("%s over the coordination socket = %v, want method not found", method, err)
+		}
+	}
+	// Only the member signs an agent in, never a session's agent.
+	for _, method := range []string{
+		protocol.MethodAgentLoginList, protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginCancel,
+	} {
+		err = clientA.Call(method, protocol.AgentLoginParams{Agent: "claude"}, nil)
+		if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
+			t.Fatalf("%s over the coordination socket = %v, want method not found", method, err)
+		}
+	}
+	err = clientA.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Replace: "lgn-work000000"}, nil)
+	if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
+		t.Fatalf("sign-in again over the coordination socket = %v, want method not found", err)
 	}
 
 	select {
@@ -310,6 +333,37 @@ func TestRestartRecovery(t *testing.T) {
 		}
 		if len(inbox.Messages) != 1 || inbox.Messages[0].Body != "keep this mailbox" {
 			t.Fatalf("retained inbox = %+v, want preserved message", inbox)
+		}
+	})
+
+	// A spare session waits out a restart for the launch that claims it,
+	// in a VM that was given this socket's path when it booted, and no
+	// list of sessions shows it.
+	t.Run("spare", func(t *testing.T) {
+		h := newHarness(t, 0)
+		h.start()
+		member := h.member(domain.RoleCollaborator).ID
+		waiting := &domain.Run{WorkspaceID: h.workspace, MemberID: member, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: true}
+		ended := &domain.Run{WorkspaceID: h.workspace, MemberID: member, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunFailed, Spare: true}
+		for _, r := range []*domain.Run{waiting, ended} {
+			if err := h.db.CreateRun(ctx, r); err != nil {
+				t.Fatalf("create spare session: %v", err)
+			}
+			if _, err := h.svc.Provision(ctx, r.ID, nil); err != nil {
+				t.Fatalf("Provision(%s): %v", r.ID, err)
+			}
+		}
+		if err := h.svc.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		h.restart(t, false, func(cfg *Config) { cfg.Self = h.db.WithSpares().GetRun })
+		var status protocol.CoordStatusResult
+		if err := h.dial(t, waiting.ID).Call(protocol.MethodCoordStatus, nil, &status); err != nil || status.RunID != string(waiting.ID) {
+			t.Fatalf("a waiting spare's coord.status after recovery = %+v, %v", status, err)
+		}
+		if _, err := os.Lstat(filepath.Join(h.dir, "coord", string(ended.ID))); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the ended spare's directory survived recovery: %v", err)
 		}
 	})
 

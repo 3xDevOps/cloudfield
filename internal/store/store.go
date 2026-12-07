@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 var (
@@ -43,6 +43,8 @@ var (
 // may have any of them.
 type Store interface {
 	WorkspaceAccessStore
+	AgentLoginStore
+	HostStore
 
 	CreateWorkspace(ctx context.Context, w *domain.Workspace) error
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
@@ -54,6 +56,24 @@ type Store interface {
 	// policy ("" or domain.SteerOthersAdminsOnly), leaving every other
 	// field untouched.
 	SetWorkspaceSteerOthers(ctx context.Context, id domain.WorkspaceID, steerOthers string) error
+	// SetWorkspaceQuestions sets only whether the workspace's sessions
+	// may ask their owners questions, and records the member who chose.
+	SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool, by domain.MemberID) error
+	// SetWorkspaceKnowledge sets only whether the workspace's sessions
+	// may reach the knowledge methods.
+	SetWorkspaceKnowledge(ctx context.Context, id domain.WorkspaceID, on bool) error
+
+	// The context packs given to sessions (knowledge_delivery.go).
+	MarkKnowledgeResolve(ctx context.Context, run domain.RunID, cause string) (int64, error)
+	FailKnowledgeResolve(ctx context.Context, run domain.RunID, gen int64, resolveErr error) error
+	LatestKnowledgeDelivery(ctx context.Context, run domain.RunID) (*KnowledgeDelivery, error)
+	GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDelivery, error)
+	RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error)
+	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
+	RecordKnowledgeStart(ctx context.Context, id int64, startErr error) error
+	WaitKnowledgeFirstMessage(ctx context.Context, id int64) error
+	SettleKnowledgeFirstMessage(ctx context.Context, id int64, given bool, reason string) error
+	ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error
 
 	// SetWorkspaceOrigin sets only the workspace's upstream git URL,
 	// leaving every other field untouched. "" clears it.
@@ -127,10 +147,23 @@ type Store interface {
 	DeleteTerminal(ctx context.Context, member domain.MemberID) error
 
 	CreateRun(ctx context.Context, r *domain.Run) error
+	// ClaimSpareRun turns spare run r.ID into the queued run a launch of r
+	// would have created, and unhides it; ErrNotFound when r.ID is no spare.
+	ClaimSpareRun(ctx context.Context, r *domain.Run) error
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error)
 	ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error)
 	ListActiveRuns(ctx context.Context) ([]*domain.Run, error)
+	// ListSpareRuns lists every spare run, whatever its status.
+	ListSpareRuns(ctx context.Context) ([]*domain.Run, error)
+	ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error)
+	ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error)
+	ListFinishedRuns(ctx context.Context, f RunFilter, archived bool, before *RunCursor, limit int) (*FinishedRuns, error)
+	ListSubsessions(ctx context.Context, parents []domain.RunID, reach []domain.WorkspaceID, before *RunCursor, limit int) ([]*domain.Run, *RunCursor, error)
+	CountSubsessions(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) (map[domain.RunID]SubsessionCounts, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	SearchRuns(ctx context.Context, f RunFilter, words []string, limit int) ([]*domain.Run, error)
+	ListAncestors(ctx context.Context, runs []domain.RunID, reach []domain.WorkspaceID) ([]*domain.Run, error)
 	ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error)
 	UpdateRun(ctx context.Context, r *domain.Run) error
 
@@ -153,9 +186,18 @@ type Store interface {
 	// FinishRunByMember is UpdateRunStatus that also clears finish_unopened
 	// in the same write, for the close or kill a member asked for.
 	FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
+	// FinishRunForParent is FinishRunByMember for a child still attached to
+	// its parent; for a detached one, or a missing run, it is ErrConflict.
+	FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
+	// OldestOwedMail returns the oldest mail to run that arrived after
+	// since and that no inbox read has returned, nil when there is none.
+	OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error)
+	// OldestQueuedPrompt is when the oldest of the newest prompts still
+	// marked queued behind run's turn was queued, zero when none is.
+	OldestQueuedPrompt(ctx context.Context, run domain.RunID, newest int) (time.Time, error)
 	// ChildSettings is member's subsession setting, which a subsession's
 	// usage move reads for the accounts its owner turned off.
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)
@@ -171,18 +213,25 @@ type Store interface {
 	SetRunRepos(ctx context.Context, id domain.RunID, repos []domain.RunRepo) error
 	// RunsWithExtraRepo lists the runs that mount a workspace as an extra repository.
 	RunsWithExtraRepo(ctx context.Context, workspace domain.WorkspaceID) ([]domain.RunID, error)
+	// The branches of ended sessions Cloudfield has not published
+	// (store/publish_refusals.go).
+	SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error
+	DeletePublishRefusal(ctx context.Context, run, key domain.RunID) error
+	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	// SetRunAgentSession records only the agent's own session id
 	// (Run.HarnessSessionID), leaving every other field untouched.
 	SetRunAgentSession(ctx context.Context, id domain.RunID, session string) error
 	SetRunMode(ctx context.Context, id domain.RunID, mode domain.LaunchMode, acp bool) error
-	SetRunAccount(ctx context.Context, id domain.RunID, account domain.MemberID, reason string, at time.Time) (int, error)
+	SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error)
 	ListRunAccountSegments(ctx context.Context, id domain.RunID) ([]*RunAccountSegment, error)
 	SetRunModel(ctx context.Context, id domain.RunID, model string) error
 	RefuseRunModel(ctx context.Context, id domain.RunID, model, running, reason string) (bool, error)
 	SetRunEffort(ctx context.Context, id domain.RunID, effort string) error
-	// TransferRun reassigns only the run's owning member (handoff),
-	// leaving every other field untouched.
+	// TransferRun reassigns the run's owning member (handoff) and marks the
+	// run as needing adoption, leaving every other field untouched.
 	TransferRun(ctx context.Context, id domain.RunID, to domain.MemberID) error
+	// AdoptRun clears the run's adoption mark while member owns it.
+	AdoptRun(ctx context.Context, id domain.RunID, member domain.MemberID) error
 	// SetRunProtected sets only the run's protected flag, leaving every
 	// other field untouched.
 	SetRunProtected(ctx context.Context, id domain.RunID, protected bool) error
@@ -198,6 +247,9 @@ type Store interface {
 	// SetRunReview moves the run's review to review when it is one of
 	// from, and reports whether this call changed it.
 	SetRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error)
+	// SetAttachedRunReview is SetRunReview that changes nothing for a child
+	// detached from its parent.
+	SetAttachedRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error)
 	DeleteRun(ctx context.Context, id domain.RunID) error
 	// AddRunSteerer records a member other than the run's owner steering
 	// it, and reports whether this call was the one that added them.
@@ -238,8 +290,13 @@ type Store interface {
 	InsightsStore
 	LaunchReceiptStore
 	LaunchDefaultsStore
+	AutoAllowStore
 	RunLimitStore
+	SessionCapStore
+	DelegateGrantStore
 	CloseCheckStore
+	CapacityStore
+	LaunchIntentStore
 
 	Close() error
 }

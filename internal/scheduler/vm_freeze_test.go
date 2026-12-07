@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // freezeRuntime gives memoryRuntime the cgroup freezer: frozen holds the
@@ -467,6 +467,22 @@ func TestAVMWhoseGuestTheServerNeedsIsThawedAndNotSaved(t *testing.T) {
 	if !slices.Contains(fr.Frozen(), needed) {
 		t.Fatal("the brake left a VM out after the server was done with it")
 	}
+}
+
+// frozenVMs, embedded beside a test runtime, lists as frozen the VMs a test
+// says the memory brake froze.
+type frozenVMs struct {
+	mu     sync.Mutex
+	frozen []runtime.ID
+}
+
+func (f *frozenVMs) Freeze(runtime.ID) (bool, error) { return false, nil }
+func (f *frozenVMs) Thaw(runtime.ID) error           { return nil }
+
+func (f *frozenVMs) Frozen() []runtime.ID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.frozen)
 }
 
 // frozenUseRuntime is useRuntime with frozen frozen.

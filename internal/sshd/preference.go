@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // PreferenceService is the seam for private assistant preferences.
@@ -14,7 +14,7 @@ import (
 // preferences; another member's id reads as not found.
 type PreferenceService interface {
 	List(ctx context.Context, member domain.MemberID, p protocol.PreferenceListParams) (protocol.PreferenceListResult, error)
-	Add(ctx context.Context, member domain.MemberID, text, workspaceID, source, ref string) (protocol.PreferenceResult, error)
+	Add(ctx context.Context, member domain.MemberID, text, workspaceID, source, ref string, enabled bool) (protocol.PreferenceResult, error)
 	Update(ctx context.Context, member domain.MemberID, p protocol.PreferenceUpdateParams, source, ref string) (protocol.PreferenceResult, error)
 	Delete(ctx context.Context, member domain.MemberID, p protocol.PreferenceDeleteParams) (protocol.PreferenceDeleteResult, error)
 	// DeleteMember deletes the member together with their preferences on
@@ -33,7 +33,7 @@ func init() {
 		if err := s.preferenceWorkspace(ctx, m, p.WorkspaceID); err != nil {
 			return nil, err
 		}
-		return svc.Add(ctx, m, p.Text, p.WorkspaceID, protocol.PreferenceSourceSettings, "")
+		return svc.Add(ctx, m, p.Text, p.WorkspaceID, protocol.PreferenceSourceSettings, "", true)
 	}))
 	registerGuarded(protocol.MethodPreferenceUpdate, permissions.View, nil, preferenceMethod(func(s *Server, svc PreferenceService, ctx context.Context, m domain.MemberID, p protocol.PreferenceUpdateParams) (any, error) {
 		if err := sameMember(m, p.ExpectedMemberID); err != nil {

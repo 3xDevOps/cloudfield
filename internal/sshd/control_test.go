@@ -6,16 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/linear"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func controlClient(t *testing.T, e *testEnv) *protocol.Client {
@@ -222,6 +224,9 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "merged"}, &cr); err != nil {
 		t.Fatalf("run.close: %v", err)
 	}
+	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "abandoned", Acknowledged: "boot failed"}, &cr); err != nil {
+		t.Fatalf("acknowledged run.close: %v", err)
+	}
 	if err := c.Call(protocol.MethodRunDelete, protocol.RunIDParams{RunID: string(e.run.ID)}, nil); err != nil {
 		t.Fatalf("run.delete: %v", err)
 	}
@@ -239,6 +244,7 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 		"pause:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"resume:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"close:" + string(e.run.ID) + ":" + string(e.member.ID) + ":merged",
+		"close-anyway:" + string(e.run.ID) + ":" + string(e.member.ID) + ":abandoned:boot failed",
 		"delete:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"relaunch:" + string(e.run.ID) + ":" + string(e.member.ID),
 	}
@@ -579,5 +585,39 @@ func TestLaunchRefusesUnknownParams(t *testing.T) {
 	var runs protocol.RunListResult
 	if err := c.Call(protocol.MethodRunList, map[string]any{"workspace_id": string(e.ws.ID), "unknown": true}, &runs); err != nil {
 		t.Fatalf("run.list with an unknown param = %v, want it ignored", err)
+	}
+}
+
+func TestControlLaunchLinksALinearIssue(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	c := controlClient(t, e)
+	launch := func(p protocol.RunLaunchParams) error {
+		p.WorkspaceID, p.Harness, p.Mode = string(e.ws.ID), "claude", "tui"
+		return c.Call(protocol.MethodRunLaunch, p, nil)
+	}
+	if err := launch(protocol.RunLaunchParams{Task: "fix it", LinearIssueURL: "https://linear.app/acme/issue/eng-1/slug"}); err != nil {
+		t.Fatalf("launch with an explicit link: %v", err)
+	}
+	if err := launch(protocol.RunLaunchParams{Task: "work on https://linear.app/acme/issue/ENG-2/slug, please"}); err != nil {
+		t.Fatalf("launch with a link in the task: %v", err)
+	}
+	if err := launch(protocol.RunLaunchParams{Task: "no link here"}); err != nil {
+		t.Fatalf("launch without a link: %v", err)
+	}
+	var got []string
+	for _, opts := range e.runs.LaunchOptions() {
+		got = append(got, opts.LinearIssueURL)
+	}
+	want := []string{"https://linear.app/acme/issue/ENG-1", "https://linear.app/acme/issue/ENG-2", ""}
+	if !slices.Equal(got, want) {
+		t.Fatalf("launched Linear issues = %q, want %q", got, want)
+	}
+
+	var pe *protocol.Error
+	err := launch(protocol.RunLaunchParams{Task: "fix it", LinearIssueURL: "https://example.com/ENG-1"})
+	if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidParams || !strings.Contains(pe.Message, `"https://example.com/ENG-1"`) ||
+		!strings.Contains(pe.Message, linear.Form) || len(e.runs.LaunchOptions()) != 3 {
+		t.Fatalf("launch with a bad link = %v after %d launches, want CodeInvalidParams quoting the value and the form", err, len(e.runs.LaunchOptions()))
 	}
 }

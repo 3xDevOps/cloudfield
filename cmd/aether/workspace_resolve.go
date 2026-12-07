@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // resolveWorkspace maps a user-supplied workspace name or ID to the ID every
@@ -26,11 +26,11 @@ func pickWorkspace(list []protocol.Workspace, idOrName string) (string, error) {
 	if idOrName == "" {
 		switch len(list) {
 		case 0:
-			return "", errors.New("no workspaces; add one with aether workspace import <path|url>")
+			return "", errors.New(named("no workspaces; add one with cloudfield workspace import <path|url>"))
 		case 1:
 			return list[0].ID, nil
 		default:
-			return "", errors.New("--workspace is required when more than one workspace exists; aether workspace list shows them")
+			return "", errors.New(named("--workspace is required when more than one workspace exists; cloudfield workspace list shows them"))
 		}
 	}
 	return workspaceIDIn(list, idOrName)

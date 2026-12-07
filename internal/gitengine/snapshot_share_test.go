@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // seedSources makes main of ws a commit of this module's internal/ sources,
@@ -52,30 +52,13 @@ func sessionHistory(t *testing.T, e *Engine, run domain.RunID) (string, string) 
 		if err = errors.Join(writeErr, f.Close(), os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(line+"\n"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		tree, err := e.writeSnapshotTree(t.Context(), run, checkout)
+		tree, err := e.writeSnapshotTreeLocked(t.Context(), run, checkout)
 		if err != nil {
 			t.Fatal(err)
 		}
 		trees = append(trees, tree)
 	}
 	return trees[0], trees[1]
-}
-
-func objectBytes(t *testing.T, store string) int64 {
-	t.Helper()
-	var total int64
-	err := filepath.WalkDir(filepath.Join(store, "objects"), func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		info, err := d.Info()
-		total += info.Size()
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return total
 }
 
 // orphanForkPoint leaves the workspace repository with no branch or reflog
@@ -153,7 +136,7 @@ func TestRemovedCheckoutHistoryBorrowsOnlyTheForkPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A checkout read that raced the removal leaves the store as it is.
-	if _, err = e.scratchObjects(store, filepath.Join(filepath.Dir(store), "run1"), "run1"); err != nil {
+	if _, err = e.scratchObjects(ctx, store, filepath.Join(filepath.Dir(store), "run1"), "run1"); err != nil {
 		t.Fatal(err)
 	}
 	if got, borrowErr := e.borrowedRepo(store); borrowErr != nil || got != repo {
@@ -277,10 +260,19 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A share that fails once it pinned the fork point leaves no pin and the
+	// A share that stops before it moves its pack in leaves no pin and the
 	// store as it was.
-	if err = e.shareHistory(ctx, "run1", store, repo, strings.Repeat("1", len(base))); err == nil {
-		t.Fatal("a share that packs a missing object succeeded")
+	stopped, stop := context.WithCancel(ctx)
+	historyShareStep = func(_ domain.RunID, step string) {
+		if step == "move" {
+			stop()
+		}
+	}
+	release, err = e.shareHistory(stopped, "run1", store, repo, "", nil, e.lockHistory)
+	release()
+	historyShareStep = nil
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped share: %v", err)
 	}
 	if pins, _ := e.git(ctx, repo, "for-each-ref", historyPinRoot); pins != "" || objectBytes(t, store) != whole {
 		t.Fatalf("a failed share left pins %q and a store of %d bytes, of %d", pins, objectBytes(t, store), whole)
@@ -318,6 +310,18 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	}
 	if again := objectBytes(t, store); again != shared {
 		t.Fatalf("a second share rewrote the store: %d bytes, then %d", shared, again)
+	}
+	// A store that stops borrowing frees what a VM receive pinned for it.
+	if _, err = e.git(ctx, repo, "update-ref", heldPinRoot+"run1", strings.TrimSpace(base)); err != nil {
+		t.Fatal(err)
+	}
+	release, err = e.shareHistory(ctx, "run1", store, "", "", nil, e.lockHistory)
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pins, _ := e.git(ctx, repo, "for-each-ref", heldPinRoot); pins != "" {
+		t.Fatalf("a store that copied its history in left the held pin %s", pins)
 	}
 
 	// The workspace goes while another workspace's session still shows

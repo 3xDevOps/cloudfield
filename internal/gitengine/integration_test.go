@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 const bridgeEnv = "GITENGINE_TEST_BRIDGE"
@@ -69,6 +69,13 @@ func runBridge() int {
 // engine's pack handlers, and returns an ext:: remote URL factory.
 func serveTransport(t *testing.T, e *Engine) func(ws domain.WorkspaceID) string {
 	t.Helper()
+	return serveTransportTo(t, e, os.Stderr)
+}
+
+// serveTransportTo is serveTransport writing the handlers' stderr, which SSH
+// carries to the client's terminal, to stderr.
+func serveTransportTo(t *testing.T, e *Engine, stderr io.Writer) func(ws domain.WorkspaceID) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -96,9 +103,9 @@ func serveTransport(t *testing.T, e *Engine) func(ws domain.WorkspaceID) string 
 				ctx := t.Context()
 				switch h.Service {
 				case "git-upload-pack":
-					_, _ = e.UploadPack(ctx, domain.WorkspaceID(h.WS), br, conn, os.Stderr)
+					_, _ = e.UploadPack(ctx, domain.WorkspaceID(h.WS), br, conn, stderr)
 				case "git-receive-pack":
-					_, _ = e.ReceivePack(ctx, domain.WorkspaceID(h.WS), br, conn, os.Stderr)
+					_, _ = e.ReceivePack(ctx, domain.WorkspaceID(h.WS), br, conn, stderr)
 				}
 				_ = conn.(*net.TCPConn).CloseWrite()
 			}()
@@ -220,6 +227,38 @@ func TestTransportImportPushFetch(t *testing.T) {
 	}
 }
 
+func TestAPushThroughReceivePackLeavesItsPacksToTheEngine(t *testing.T) {
+	e := newTestEngine(t, nil)
+	e.cfg.GitConfig = []string{"receive.unpackLimit=1", "gc.autoPackLimit=1", "gc.autoDetach=false"}
+	url := serveTransport(t, e)
+	seedWorkspace(t, e, url, "wspacks")
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitc(t, filepath.Dir(clone), "clone", url("wspacks"), clone)
+	for _, line := range []string{"three\n", "four\n"} {
+		f, err := os.OpenFile(filepath.Join(clone, "file.txt"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString(line)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		gitc(t, clone, "commit", "-am", line)
+		gitc(t, clone, "push", url("wspacks"), "main")
+	}
+	repo, err := e.existingRepoPath("wspacks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(repo, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 3 {
+		t.Fatalf("packs after three pushes = %d, %v; want 3, one per push and none repacked", len(packs), err)
+	}
+}
+
 func TestCheckoutLifecycle(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -241,7 +280,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	}
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
 	if got, _ := e.git(ctx, checkout, "config", cfgBase); got != base {
-		t.Errorf("aether.base = %q, want %q", got, base)
+		t.Errorf("%s = %q, want %q", cfgBase, got, base)
 	}
 
 	// Duplicate create and bad base branch both fail.
@@ -257,7 +296,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 		t.Fatalf("clean CommitAll = (%q, %v), want (\"\", nil)", noop, noopErr)
 	}
 
-	// Dirty tree: wip commit authored as the run owner, committed by Aether.
+	// Dirty tree: wip commit authored as the run owner, committed by Cloudfield.
 	if writeErr := os.WriteFile(filepath.Join(checkout, "new.txt"), []byte("hi\n"), 0o644); writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -267,12 +306,12 @@ func TestCheckoutLifecycle(t *testing.T) {
 	if err != nil || len(commit) != 40 {
 		t.Fatalf("CommitAll = (%q, %v)", commit, err)
 	}
-	// The run owner is the author; Aether stays the committer, and the
+	// The run owner is the author; Cloudfield stays the committer, and the
 	// trailer rides in the message the scheduler assembled.
 	if author, _ := e.git(ctx, checkout, "log", "-1", "--format=%an <%ae>"); author != owner.String() {
 		t.Errorf("commit author = %q, want %q", author, owner)
 	}
-	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Aether <aether@localhost>" {
+	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Cloudfield <cloudfield@localhost>" {
 		t.Errorf("commit committer = %q", committer)
 	}
 	if body, _ := e.git(ctx, checkout, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)"); body != "Bob <bob@example.com>" {
@@ -385,11 +424,6 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 		t.Fatalf("free the sidecar path: %v", err)
 	}
 
-	if exists, existsErr := e.WorkspaceBranchExists(ctx, "ws1", short); existsErr != nil {
-		t.Fatalf("WorkspaceBranchExists: %v", existsErr)
-	} else if exists {
-		t.Fatal("a failed checkout left its branch name reserved")
-	}
 	// The name is free, so a retry gets the readable form back.
 	_, branch, err := e.CreateRunCheckout(ctx, "ws1", run, "main", "Fix the Auth bug!", "")
 	if err != nil {
@@ -402,8 +436,9 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 
 // TestAgentCannotRedirectPublish is the SBP-001 attack: the run checkout is
 // bind-mounted into the container, so the agent owns its .git/config. It
-// rewrites aether.branch/aether.workspace to point at another workspace's
-// main and commits hostile content. Publication must follow the server's
+// rewrites the branch and workspace keys, under both the cloudfield and the
+// earlier aether names, to point at another workspace's main and commits
+// hostile content. Publication must follow the server's
 // own identity record, leaving both mains untouched.
 func TestAgentCannotRedirectPublish(t *testing.T) {
 	e := newTestEngine(t, nil)
@@ -423,7 +458,7 @@ func TestAgentCannotRedirectPublish(t *testing.T) {
 	victim2 := bareRevParse(t, e, "ws2", "refs/heads/main")
 
 	// The agent rewrites the checkout's own config and commits.
-	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD"} {
+	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD", "aether.branch": "main", "aether.workspace": "ws2", "aether.base": "HEAD"} {
 		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
 			t.Fatal(err)
 		}

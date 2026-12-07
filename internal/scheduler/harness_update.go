@@ -14,11 +14,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -194,7 +194,7 @@ func (s *Scheduler) runHarnessUpdate(state *harnessUpdateState, update *harnessU
 		s.expireAgentModels(domain.MemberID(filepath.Base(spec.Mounts[0].HostPath)), profile.Name)
 	}
 	if builder, ok := s.cfg.Runtime.(programBuilder); ok && err == nil && after != before {
-		builder.BuildPrograms(vmPrograms(spec.Mounts[0].HostPath, spec.WorkingDir, profile, true))
+		builder.BuildPrograms(vmPrograms(spec.Mounts[0].HostPath, spec.WorkingDir, nil, profile, true))
 	}
 	s.mu.Lock()
 	state.next = s.cfg.Now().Add(next)

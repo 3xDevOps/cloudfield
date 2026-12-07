@@ -9,15 +9,19 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/collab"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+var enhancedExecEnv = []string{coordtransport.EnhancedEnv + "=1", envname.New(coordtransport.EnhancedEnv) + "=1", "NO_BROWSER=1"}
 
 // keeperRecord is how a server process reattaches to the keeper of a run's
 // adapter: its container-local socket, the token the server gave it, and the
@@ -32,24 +36,44 @@ type keeperRecord struct {
 // cannot reach the keeper's socket, its token or its memory.
 const keeperUser = "0"
 
+// keeperCLI is the path a keeper runs as in the container or session VM
+// info describes: the new one only where Docker's inspect reports a
+// read-only bind there from the source of the old path's bind, which only
+// this server's own mounts make. An older server's container has no bind
+// there, and an image volume is not a bind. A VM's info has no binds:
+// nothing records whether a VM's guest helper has the new name, so a VM,
+// on this machine or a host, keeps the old one.
+func (s *Scheduler) keeperCLI(info runtime.ContainerInfo) string {
+	old, okOld := info.ReadOnlyBinds[coordtransport.CLIPath]
+	source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldCLIPath]
+	if okOld && ok && source == old {
+		return coordtransport.CloudfieldCLIPath
+	}
+	return coordtransport.CLIPath
+}
+
 // startKeeper starts command, which serves the ACP server name, under a keeper
 // and returns the keeper's exec once it listens. The keeper starts command as
 // the container's user, as an exec without a user would run. The run records
-// the exec and how to reattach before the adapter can do anything.
-func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, error) {
+// the exec and how to reattach before the adapter can do anything. protect is
+// the environment that has the keeper, and its bridge, rank the agent behind
+// its commands when memory runs out; empty for an agent with no way to tell
+// its commands apart.
+func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, protect []string) (runtime.ManagedExec, error) {
 	info, err := d.s.cfg.Runtime.Inspect(ctx, cid)
 	if err != nil {
 		return nil, fmt.Errorf("inspect the container's user: %w", err)
 	}
 	socket := path.Join(acpkeeper.SocketRoot, strings.ToLower(rand.Text()), "keeper.sock")
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.ServeArgv(coordtransport.CLIPath, socket, normalizeRecoveryRunUser(info.User), command),
+		Argv:        acpkeeper.ServeArgv(d.s.keeperCLI(info), socket, normalizeRecoveryRunUser(info.User), command),
 		User:        keeperUser,
 		WorkingDir:  d.s.cfg.WorktreeMount,
 		CreationKey: "acp-" + rand.Text(),
 		// A container started for a Standard run lacks both.
-		Env: []string{coordtransport.EnhancedEnv + "=1", "NO_BROWSER=1"},
+		Env: append(slices.Clone(enhancedExecEnv), protect...),
 	})
+	runtime.Part(ctx, "keeper_exec")
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
 	}
@@ -63,6 +87,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 		return nil, err
 	}
 	stderr, copied, err := keeperReady(ctx, exec, record.Token)
+	runtime.Part(ctx, "keeper_ready")
 	if err != nil {
 		err = fmt.Errorf("start %s under its keeper: %w", name, err)
 		if stopErr := d.stopExec(exec); stopErr != nil {
@@ -125,12 +150,13 @@ type keeperOutputError struct{ line string }
 func (e *keeperOutputError) Error() string { return fmt.Sprintf("unexpected keeper output %q", e.line) }
 
 // startKept starts command under a new keeper and attaches to it.
-func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
-	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command)
+func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, protect []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command, protect)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	keeper, bridge, err := d.attachKeeper(ctx, entry, managed, cid)
+	keeper, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
+	runtime.Part(ctx, "bridge")
 	if err != nil {
 		err = fmt.Errorf("attach to %s's keeper: %w", name, err)
 		if stopErr := d.stopExec(exec); stopErr != nil {
@@ -147,7 +173,7 @@ func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed ru
 func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
 		Argv: command, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "acp-" + rand.Text(),
-		Env: []string{coordtransport.EnhancedEnv + "=1", "NO_BROWSER=1"},
+		Env: slices.Clone(enhancedExecEnv),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
@@ -171,7 +197,9 @@ func (d *acpDriver) forget(entry *supervised, exec runtime.ManagedExec) {
 func (r *acpRun) release() {
 	if r.keeper != nil {
 		_ = r.keeper.Close()
-		_ = r.bridge.Detach()
+		if r.bridge != nil {
+			_ = r.bridge.Detach()
+		}
 	}
 }
 
@@ -183,9 +211,40 @@ func (r *acpRun) exit() *acpkeeper.Exit {
 	return r.keeper.Exit()
 }
 
-// attachKeeper connects to the run's keeper through a bridge exec as the
-// next generation. The bridge ends with the attachment.
-func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID) (*acpkeeper.Client, runtime.ManagedExec, error) {
+// dialKeeper connects to the keeper that listens on socket in container cid.
+// A runtime that reaches a container's sockets carries the connection itself.
+// Any other, and a session VM booted by a server from before that, runs a
+// bridge exec named by key with env, and dialKeeper returns it with the tail
+// of its stderr; the bridge ends with the connection.
+func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecRuntime, cid runtime.ID, socket, key string, env []string) (io.ReadWriteCloser, runtime.ManagedExec, *tailBuffer, error) {
+	if sockets, ok := s.cfg.Runtime.(runtime.SocketRuntime); ok {
+		conn, err := sockets.DialSocket(ctx, cid, socket)
+		if !errors.Is(err, errors.ErrUnsupported) {
+			return conn, nil, nil, err
+		}
+	}
+	info, err := s.cfg.Runtime.Inspect(ctx, cid)
+	if err != nil {
+		info = runtime.ContainerInfo{}
+	}
+	bridge, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
+		Argv:        acpkeeper.AttachArgv(s.keeperCLI(info), socket),
+		User:        keeperUser,
+		CreationKey: key,
+		Env:         env,
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("start the keeper bridge: %w", err)
+	}
+	att := bridge.Attachment()
+	stderr := &tailBuffer{max: acpStderrTail}
+	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
+	return bridgeConn{att}, bridge, stderr, nil
+}
+
+// attachKeeper connects to the run's keeper as the next generation. bridge
+// is the exec that carries the attachment, nil when the runtime does.
+func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string) (*acpkeeper.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
 	record := entry.agentKeeper
 	d.s.mu.Unlock()
@@ -198,27 +257,27 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 	if err := d.persist(entry, func() { entry.agentKeeper = &next }); err != nil {
 		return nil, nil, fmt.Errorf("record the keeper generation: %w", err)
 	}
-	bridge, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.AttachArgv(coordtransport.CLIPath, next.Socket),
-		User:        keeperUser,
-		CreationKey: "acp-attach-" + rand.Text(),
+	conn, bridge, stderr, err := d.s.dialKeeper(ctx, managed, cid, next.Socket, "acp-attach-"+rand.Text(), protect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect to the keeper: %w", err)
+	}
+	client, err := acpkeeper.Attach(ctx, conn, acpkeeper.Hello{
+		Gen: next.Gen, Token: next.Token,
+		Timing: func(line string) { slog.Info("scheduler: agent timing", "run", entry.runID, "line", line) },
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("start the keeper bridge: %w", err)
-	}
-	att := bridge.Attachment()
-	stderr := &tailBuffer{max: acpStderrTail}
-	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
-	client, err := acpkeeper.Attach(ctx, bridgeConn{att}, acpkeeper.Hello{Gen: next.Gen, Token: next.Token})
-	if err != nil {
 		d.stopBridge(entry.runID, bridge)
-		return nil, nil, adapterError(err, stderr)
+		if stderr != nil {
+			err = adapterError(err, stderr)
+		}
+		return nil, nil, err
 	}
 	return client, bridge, nil
 }
 
-// reattach takes over the keeper an earlier server process left running.
-func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+// reattach takes over the keeper an earlier server process left running,
+// whose agent has a session open, or with held is initialized and has none.
+func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string, held bool) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
 	identity := entry.agentExec
 	d.s.mu.Unlock()
@@ -226,25 +285,38 @@ func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed run
 		return nil, nil, nil, errors.New("the run records no ACP keeper exec")
 	}
 	exec, err := managed.RecoverExec(ctx, *identity)
+	runtime.Part(ctx, "keeper_recover")
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("recover the keeper exec: %w", err)
 	}
-	client, bridge, err := d.attachKeeper(ctx, entry, managed, cid)
+	client, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
+	runtime.Part(ctx, "bridge")
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if state := client.State(); len(state.Initialize) == 0 || len(state.Session) == 0 || state.SessionID == "" {
+	state := client.State()
+	opened := len(state.Session) != 0 && state.SessionID != ""
+	var reason string
+	switch {
+	case len(state.Initialize) == 0:
+		reason = "the server stopped before the agent was initialized"
+	case held && opened:
+		reason = "the agent was asked for a conversation the server did not record"
+	case !held && !opened:
+		reason = "the server stopped before the agent's session opened"
+	}
+	if reason != "" {
 		_ = client.Close()
 		d.stopBridge(entry.runID, bridge)
-		return nil, nil, nil, errors.New("the server stopped before the agent's session opened")
+		return nil, nil, nil, errors.New(reason)
 	}
 	return exec, client, bridge, nil
 }
 
 // Reattached reports whether this server process adopted run's session from
 // the agent's keeper, with the tags of the requests an earlier server process
-// left with the agent. A paused run with a keeper is undecided until its
-// resume reconnected.
+// left with the agent. A paused or waking run with a keeper is undecided
+// until its resume or wake reconnected.
 func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state collab.Reattach) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,7 +325,7 @@ func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state coll
 		return nil, collab.Restored
 	case entry.keeperAdopted:
 		return entry.keeperDelivered, collab.Adopted
-	case (entry.paused || entry.resuming) && entry.agentKeeper != nil:
+	case (entry.paused || entry.resuming || entry.waking != nil) && entry.agentKeeper != nil:
 		return nil, collab.Undecided
 	}
 	return nil, collab.Restored
@@ -275,27 +347,34 @@ func (d *acpDriver) stopExec(exec runtime.ManagedExec) error {
 
 // stopStaleExec stops the keeper, or the adapter an older server ran without
 // one, that an earlier open or server process started and that is not
-// reattached.
-func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) {
+// reattached. One it ran out of time to ask about may still run, so it stays
+// recorded and the open fails rather than start a second agent beside it.
+func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error {
 	d.s.mu.Lock()
 	stale := entry.agentExec
 	d.s.mu.Unlock()
 	if stale == nil {
-		return
+		return nil
 	}
 	if managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok {
 		if exec, err := managed.RecoverExec(ctx, *stale); err == nil {
 			if stopErr := d.stopExec(exec); stopErr != nil {
 				slog.Warn("scheduler: stop the earlier ACP server", "run", entry.runID, "error", stopErr)
 			}
+		} else if ctx.Err() != nil {
+			return fmt.Errorf("%w: find the earlier ACP server to stop it: %w", errKeeperUnreached, err)
 		} else {
 			slog.Info("scheduler: earlier ACP server is gone", "run", entry.runID, "error", err)
 		}
 	}
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = nil, nil })
+	return nil
 }
 
 func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {
+	if bridge == nil {
+		return
+	}
 	if err := d.stopExec(bridge); err != nil {
 		slog.Warn("scheduler: stop the ACP keeper bridge", "run", run, "error", err)
 	}

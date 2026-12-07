@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/cli"
 )
 
 // seedRepos builds a bare "server" repo wired as the `aether` remote of a
@@ -30,7 +32,7 @@ func TestPushSeedsTheRemoteBranch(t *testing.T) {
 	requireGit(t)
 	local, remote := seedRepos(t, "trunk")
 
-	output, err := Push(local, "trunk")
+	output, err := Push(cli.Config{}, local, "trunk")
 	if err != nil {
 		t.Fatalf("Push: %v", err)
 	}
@@ -54,7 +56,7 @@ func TestPushRefusesWithoutCommits(t *testing.T) {
 	git(t, local, "init", "-b", "main")
 	git(t, local, "remote", "add", "aether", t.TempDir())
 
-	_, err := Push(local, "main")
+	_, err := Push(cli.Config{}, local, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -67,7 +69,7 @@ func TestPushRefusesMissingBranchAndNamesTheCurrentOne(t *testing.T) {
 	requireGit(t)
 	local, _ := seedRepos(t, "dev")
 
-	_, err := Push(local, "main")
+	_, err := Push(cli.Config{}, local, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -87,12 +89,13 @@ func TestPushRefusesWithoutTheAetherRemote(t *testing.T) {
 	git(t, local, "add", "f.txt")
 	git(t, local, "commit", "-m", "seed")
 
-	_, err := Push(local, "main")
+	_, err := Push(cli.Config{}, local, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
-	if !strings.Contains(err.Error(), "aether remote") {
-		t.Fatalf("message = %q", err)
+	want := local + " has no aether or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link <server-address-or-id> --repo <path> --workspace <name-or-id>`"
+	if err.Error() != want {
+		t.Fatalf("message = %q, want %q", err, want)
 	}
 }
 
@@ -106,7 +109,7 @@ func TestPushRejectionCarriesGitOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	output, err := Push(local, "main")
+	output, err := Push(cli.Config{}, local, "main")
 	if err == nil {
 		t.Fatal("Push succeeded against a rejecting remote")
 	}
@@ -119,13 +122,13 @@ func TestPushRejectionCarriesGitOutput(t *testing.T) {
 }
 
 func TestPushRejectsUnusableBranchNames(t *testing.T) {
-	if _, err := Push(t.TempDir(), ""); err == nil {
+	if _, err := Push(cli.Config{}, t.TempDir(), ""); err == nil {
 		t.Fatal("Push accepted an empty branch")
 	}
 	// A leading dash would reach git as a flag rather than a ref, a `+`
 	// would force, and a colon would split the refspec in two.
 	for _, branch := range []string{"--force", "+main", "main:refs/heads/evil", "main evil"} {
-		if _, err := Push(t.TempDir(), branch); err == nil {
+		if _, err := Push(cli.Config{}, t.TempDir(), branch); err == nil {
 			t.Fatalf("Push accepted the branch name %q", branch)
 		}
 	}
@@ -139,7 +142,7 @@ func TestPushLeavesTagsBehind(t *testing.T) {
 	git(t, local, "config", "push.followTags", "true")
 	git(t, local, "tag", "-a", "v1", "-m", "release")
 
-	if _, err := Push(local, "main"); err != nil {
+	if _, err := Push(cli.Config{}, local, "main"); err != nil {
 		t.Fatalf("Push: %v", err)
 	}
 	if refs := git(t, remote, "for-each-ref", "--format=%(refname)"); strings.Contains(refs, "refs/tags/") {
@@ -160,7 +163,7 @@ func TestPushDoesNotForceAPlusPrefixedBranch(t *testing.T) {
 	git(t, local, "commit", "--allow-empty", "-m", "local only")
 	git(t, local, "branch", "-f", "+main", "HEAD")
 
-	if _, err := Push(local, "+main"); err == nil {
+	if _, err := Push(cli.Config{}, local, "+main"); err == nil {
 		t.Fatal("Push accepted a branch name that would read as a force refspec")
 	}
 	if after := git(t, remote, "rev-parse", "+main"); after != before {
@@ -175,7 +178,7 @@ func TestPushSeedsABranchThatSharesATagName(t *testing.T) {
 	local, remote := seedRepos(t, "release")
 	git(t, local, "tag", "release")
 
-	if _, err := Push(local, "release"); err != nil {
+	if _, err := Push(cli.Config{}, local, "release"); err != nil {
 		t.Fatalf("Push: %v", err)
 	}
 	want := git(t, local, "rev-parse", "refs/heads/release")
@@ -184,43 +187,87 @@ func TestPushSeedsABranchThatSharesATagName(t *testing.T) {
 	}
 }
 
-func TestAetherRemoteURLReportsWhereTheRepoPoints(t *testing.T) {
+func TestCheckoutRemoteReportsWhereTheRepoPoints(t *testing.T) {
 	requireGit(t)
 	local, remote := seedRepos(t, "main")
 
-	url, err := AetherRemoteURL(local)
+	got, err := CheckoutRemote(cli.Config{}, local)
 	if err != nil {
-		t.Fatalf("AetherRemoteURL: %v", err)
+		t.Fatalf("CheckoutRemote: %v", err)
 	}
-	if url != remote {
-		t.Fatalf("url = %q, want %q", url, remote)
+	if got != (Remote{Name: "aether", URL: remote}) {
+		t.Fatalf("CheckoutRemote = %+v, want aether at %q", got, remote)
 	}
 
 	// No remote is not an error: the caller refuses with its own message.
 	bare := t.TempDir()
 	git(t, bare, "init", "-b", "main")
-	if url, err = AetherRemoteURL(bare); err != nil || url != "" {
-		t.Fatalf("AetherRemoteURL = %q, %v; want empty and no error", url, err)
+	if got, err = CheckoutRemote(cli.Config{}, bare); err != nil || got != (Remote{}) {
+		t.Fatalf("CheckoutRemote = %+v, %v; want none and no error", got, err)
 	}
 }
 
 // Git pushes to remote.aether.pushurl when it is set, so that is the URL
 // a caller must compare against - not the fetch URL.
-func TestAetherRemoteURLReportsThePushURL(t *testing.T) {
+func TestCheckoutRemoteReportsThePushURL(t *testing.T) {
 	requireGit(t)
 	local, remote := seedRepos(t, "main")
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere.git")
 	git(t, local, "remote", "set-url", "--push", "aether", elsewhere)
 
-	url, err := AetherRemoteURL(local)
+	got, err := CheckoutRemote(cli.Config{}, local)
 	if err != nil {
-		t.Fatalf("AetherRemoteURL: %v", err)
+		t.Fatalf("CheckoutRemote: %v", err)
 	}
-	if url == remote {
-		t.Fatal("AetherRemoteURL reported the fetch URL; a push would land elsewhere")
+	if got.URL == remote {
+		t.Fatal("CheckoutRemote reported the fetch URL; a push would land elsewhere")
 	}
-	if url != elsewhere {
-		t.Fatalf("url = %q, want %q", url, elsewhere)
+	if got.URL != elsewhere {
+		t.Fatalf("url = %q, want %q", got.URL, elsewhere)
+	}
+}
+
+// A clone renamed by hand, or by a later release, has a cloudfield remote;
+// a contributor's clone may have a cloudfield remote that is their own
+// upstream. An aether remote is used wherever it points, as before; with
+// none, only a cloudfield remote on the link's git host is the server's.
+func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
+	requireGit(t)
+	direct := cli.Config{Addr: "host:2222"}
+	edge := cli.Config{ServerID: testServerID}
+	onHost := "ssh://aether@host:2222/ws_1.git"
+	onEdge := "ssh://aether@" + testServerID + ".edge.aether.invalid/ws_1.git"
+	onNewEdge := "ssh://cloudfield@" + testServerID + ".edge.cloudfield.invalid/ws_1.git"
+	upstream := "git@github.com:acme/cloudfield.git"
+	for _, tc := range []struct {
+		name    string
+		cfg     cli.Config
+		remotes [][2]string
+		want    Remote
+	}{
+		{"aether only", direct, [][2]string{{"aether", onHost}}, Remote{"aether", onHost}},
+		{"cloudfield only", direct, [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}}, Remote{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}},
+		{"both, one URL", direct, [][2]string{{"aether", onHost}, {"cloudfield", onHost}}, Remote{"aether", onHost}},
+		{"both, two workspaces", direct, [][2]string{{"aether", onHost}, {"cloudfield", "ssh://aether@host:2222/ws_2.git"}}, Remote{"aether", onHost}},
+		{"aether elsewhere, cloudfield on the host", direct, [][2]string{{"aether", "ssh://aether@other:2222/ws_1.git"}, {"cloudfield", onHost}}, Remote{"aether", "ssh://aether@other:2222/ws_1.git"}},
+		{"cloudfield elsewhere", direct, [][2]string{{"aether", onHost}, {"cloudfield", upstream}}, Remote{"aether", onHost}},
+		{"only a cloudfield elsewhere", direct, [][2]string{{"cloudfield", upstream}}, Remote{}},
+		{"cloudfield on another port", direct, [][2]string{{"cloudfield", "ssh://aether@host:2223/ws_1.git"}}, Remote{}},
+		{"aether elsewhere, as before", direct, [][2]string{{"aether", "ssh://aether@other:2222/ws_1.git"}, {"cloudfield", upstream}}, Remote{"aether", "ssh://aether@other:2222/ws_1.git"}},
+		{"edge link, old domain", edge, [][2]string{{"cloudfield", upstream}, {"aether", onEdge}}, Remote{"aether", onEdge}},
+		{"edge link, both domains", edge, [][2]string{{"aether", onEdge}, {"cloudfield", onNewEdge}}, Remote{"aether", onEdge}},
+		{"edge link, new domain", edge, [][2]string{{"cloudfield", onNewEdge}}, Remote{"cloudfield", onNewEdge}},
+		{"edge link, the direct address", edge, [][2]string{{"cloudfield", onHost}}, Remote{}},
+	} {
+		repo := t.TempDir()
+		git(t, repo, "init", "-b", "main")
+		for _, r := range tc.remotes {
+			git(t, repo, "remote", "add", r[0], r[1])
+		}
+		got, err := CheckoutRemote(tc.cfg, repo)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: CheckoutRemote = %+v, %v; want %+v", tc.name, got, err, tc.want)
+		}
 	}
 }
 
@@ -231,7 +278,7 @@ func TestPushRefusesAFolderThatIsNotARepository(t *testing.T) {
 	requireGit(t)
 	gone := t.TempDir()
 
-	_, err := Push(gone, "main")
+	_, err := Push(cli.Config{}, gone, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -241,8 +288,8 @@ func TestPushRefusesAFolderThatIsNotARepository(t *testing.T) {
 
 	// The same failure reached through the remote read carries git's
 	// stderr rather than a bare exit status.
-	if _, err = AetherRemoteURL(gone); err == nil {
-		t.Fatal("AetherRemoteURL succeeded outside a repository")
+	if _, err = CheckoutRemote(cli.Config{}, gone); err == nil {
+		t.Fatal("CheckoutRemote succeeded outside a repository")
 	}
 	if !strings.Contains(err.Error(), "not a git repository") {
 		t.Fatalf("error drops git's stderr: %v", err)
@@ -257,7 +304,7 @@ func TestPushReportsANonFastForwardRejection(t *testing.T) {
 	clone, remote, _ := seededClone(t)
 	advance(t, remote)
 
-	_, err := Push(clone, "main")
+	_, err := Push(cli.Config{}, clone, "main")
 	if !errors.Is(err, ErrPushRejected) {
 		t.Fatalf("err = %v, want a non-fast-forward rejection", err)
 	}
@@ -274,7 +321,7 @@ func TestPushReportsANonFastForwardRejection(t *testing.T) {
 	git(t, clone, "config", "advice.pushNonFastForward", "false")
 	git(t, clone, "config", "advice.pushUpdateRejected", "false")
 	git(t, clone, "config", "advice.pushFetchFirst", "false")
-	if _, err = Push(clone, "main"); !errors.Is(err, ErrPushRejected) {
+	if _, err = Push(cli.Config{}, clone, "main"); !errors.Is(err, ErrPushRejected) {
 		t.Fatalf("err = %v with git's hints off, want a non-fast-forward rejection", err)
 	}
 }

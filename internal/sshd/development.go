@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // DevelopmentService is the authenticated human entry point to the same run
@@ -125,7 +125,7 @@ func (s *Server) developmentAuthority(ctx context.Context, member domain.MemberI
 			current, err = s.cfg.Store.GetRun(ctx, domain.RunID(runID))
 		}
 		if err == nil {
-			_, err = fallback.ResolveLaunchAccount(ctx, s.cfg.Store, member, string(current.AccountMember()))
+			err = fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
 		}
 		if err != nil {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {

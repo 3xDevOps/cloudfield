@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
@@ -65,6 +66,23 @@ func (s *Service) Deliver(ctx context.Context, member domain.MemberID, m Message
 		topic = topicOf(m.Topic)
 	}
 	return s.deliverPayload(ctx, member, payload, topic, urgency)
+}
+
+// Inform tells member n on every device at once, then through the sink: no
+// quiet hours, level or open dashboard holds it back. A device that does
+// not take it is logged. err is a failure to list the devices, after which
+// the sink is not tried; sinkErr is the sink's own.
+func (s *Service) Inform(ctx context.Context, member domain.MemberID, topic string, n Notice) (sinkErr, err error) {
+	results, err := s.Deliver(ctx, member, Message{Title: n.Title, Body: n.Body, Topic: topic, Urgent: true, Notice: true})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range results {
+		if r.Err != nil {
+			slog.Warn("push: notification not delivered", "member", member, "topic", topic, "error", r.Err)
+		}
+	}
+	return s.sink.Notice(ctx, member, n), nil
 }
 
 // Push is Deliver for a new notification: within burstWindow of member's

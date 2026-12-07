@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/templates"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/templates"
 )
 
 // testClock is the cron loop's clock, wound forward by the test instead of
@@ -238,6 +238,7 @@ func TestTemplateSaveRefusesModelTheAgentCannotTake(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 8, 13, 3, 0, 0, 0, time.UTC)}
 	e := templateEnv(t, clock, func(c *Config) {
 		c.Runs = validatingRuns{fakeRuns: c.Runs.(*fakeRuns)}
+		guardWithCosts(t, c)
 	})
 	control := controlAs(t, e, e.signer)
 	save := protocol.TemplateSaveParams{
@@ -267,6 +268,7 @@ func TestTemplateSaveRefusesAnEffortTheAgentHasNoFlagFor(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 8, 13, 3, 0, 0, 0, time.UTC)}
 	e := templateEnv(t, clock, func(c *Config) {
 		c.Runs = validatingRuns{fakeRuns: c.Runs.(*fakeRuns)}
+		guardWithCosts(t, c)
 	})
 	control := controlAs(t, e, e.signer)
 	save := protocol.TemplateSaveParams{

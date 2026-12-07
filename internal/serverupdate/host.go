@@ -10,9 +10,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/serverunit"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 )
 
 // Host carries the three things a self-update does to the machine it runs
@@ -54,11 +54,16 @@ func (h Host) LinkUnit() (bool, error) {
 	if h.UnitDir == "" {
 		return false, nil
 	}
-	unit := filepath.Base(serversetup.UnitPath)
+	unit, alias := filepath.Base(serversetup.UnitPath), serverunit.Alias
 	if _, err := os.Stat(filepath.Join(h.UnitDir, unit)); err != nil {
-		return false, nil
+		// On a host moved to the Cloudfield names the unit file has the
+		// second name, and the first is the alias.
+		if info, err := os.Lstat(filepath.Join(h.UnitDir, alias)); err != nil || !info.Mode().IsRegular() {
+			return false, nil
+		}
+		unit, alias = alias, unit
 	}
-	created, err := selfupdate.Symlink(h.UnitDir, unit, serverunit.Alias)
+	created, err := selfupdate.Symlink(h.UnitDir, unit, alias)
 	if errors.Is(err, selfupdate.ErrNameTaken) {
 		return false, nil
 	}

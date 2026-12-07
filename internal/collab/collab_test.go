@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type collabClock struct {
@@ -78,12 +78,19 @@ func cloneRoomMessage(m *store.RoomMessage) *store.RoomMessage {
 }
 
 func (s *collabStore) CreateRoomMessage(_ context.Context, m *store.RoomMessage) error {
+	s.createRoomMessage(m, store.RoomMessageQueued)
+	return nil
+}
+func (s *collabStore) CreateClaimedRoomMessage(_ context.Context, m *store.RoomMessage) (bool, error) {
+	return s.createRoomMessage(m, store.RoomMessageUncertain), nil
+}
+func (s *collabStore) createRoomMessage(m *store.RoomMessage, steerState store.RoomMessageState) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, prior := range s.messages {
 		if prior.ActorID == m.ActorID && prior.RunID == m.RunID && prior.IdempotencyKey == m.IdempotencyKey {
 			*m = *cloneRoomMessage(prior)
-			return nil
+			return false
 		}
 	}
 	s.next++
@@ -92,7 +99,7 @@ func (s *collabStore) CreateRoomMessage(_ context.Context, m *store.RoomMessage)
 		m.CreatedAt = time.Unix(int64(s.next), 0).UTC()
 	}
 	m.UpdatedAt = m.CreatedAt
-	m.State = store.RoomMessageQueued
+	m.State = steerState
 	if m.Kind != store.RoomMessageSteerRequest {
 		m.State = store.RoomMessageSent
 		if m.DeliveredAt == nil {
@@ -101,7 +108,7 @@ func (s *collabStore) CreateRoomMessage(_ context.Context, m *store.RoomMessage)
 		}
 	}
 	s.messages[m.ID] = cloneRoomMessage(m)
-	return nil
+	return true
 }
 func (s *collabStore) GetRoomMessage(_ context.Context, id string) (*store.RoomMessage, error) {
 	s.mu.Lock()
@@ -236,6 +243,16 @@ func (s *collabStore) MarkRoomMessageAgentQueued(_ context.Context, id string) (
 		return false, nil
 	}
 	m.AgentDelivery = store.AgentQueued
+	return true, nil
+}
+func (s *collabStore) MarkRoomMessageAgentUncertain(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.messages[id]
+	if m == nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued {
+		return false, nil
+	}
+	m.State, m.AgentDelivery, m.Failure = store.RoomMessageUncertain, "", failure
 	return true, nil
 }
 func (s *collabStore) SettleRoomMessageAgentDelivery(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
@@ -413,6 +430,11 @@ type claimHookStore struct {
 func (s *claimHookStore) ClaimRoomMessage(ctx context.Context, id string, now time.Time, force bool, by string) (bool, error) {
 	s.beforeClaim()
 	return s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
+}
+
+func (s *claimHookStore) CreateClaimedRoomMessage(ctx context.Context, m *store.RoomMessage) (bool, error) {
+	s.beforeClaim()
+	return s.collabStore.CreateClaimedRoomMessage(ctx, m)
 }
 
 type collabPTY struct {
@@ -1503,7 +1525,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.Post(context.Background(), MessageInput{
+	result, err := service.Post(domain.WithVia(context.Background(), domain.ViaAssistant), MessageInput{
 		WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID,
 		Kind: store.RoomMessageSteerRequest, Body: "inspect this",
 		Attachments:    []string{"home/.aether/image-1.png", "home/.aether/image-2.png"},
@@ -1518,7 +1540,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 	if injectedActor != other.ID {
 		t.Fatalf("injected actor=%q, want request actor %q", injectedActor, other.ID)
 	}
-	if injectedPrompt.Text != "inspect this" || injectedPrompt.MessageID != result.Message.ID {
+	if injectedPrompt.Text != "inspect this" || injectedPrompt.MessageID != result.Message.ID || injectedPrompt.Via != domain.ViaAssistant {
 		t.Fatalf("injected prompt=%+v, persisted message=%+v", injectedPrompt, result.Message)
 	}
 	if len(injectedPrompt.Attachments) != len(result.Message.Attachments) {
@@ -1529,7 +1551,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 			t.Fatalf("injected attachment %d=%q, want %q", i, injectedPrompt.Attachments[i], ref)
 		}
 	}
-	wantTerminal := "inspect this\n\n--- AETHER ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END AETHER ATTACHMENTS ---"
+	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if got := injectedPrompt.TextWithAttachments(); got != wantTerminal {
 		t.Fatalf("terminal prompt=%q, want %q", got, wantTerminal)
 	}
@@ -1806,6 +1828,66 @@ func TestSteersQueuedBeforeTheRestartSettleByTheAgentsKeeper(t *testing.T) {
 	case body := <-sent:
 		t.Fatalf("sent %q again", body)
 	default:
+	}
+}
+
+// A run that reattaches between two of its messages in one pass of the
+// worker still gets them again in the order they were sent.
+func TestSteersQueuedBeforeTheRestartAreSentAgainInOrder(t *testing.T) {
+	st, clock, ws, _, other, run := setupCollab(t)
+	for _, id := range []string{"first", "second"} {
+		st.messages[id] = &store.RoomMessage{
+			ID: id, WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID,
+			Kind: store.RoomMessageSteerRequest, Body: id,
+			State: store.RoomMessageSent, AgentDelivery: store.AgentQueued, CreatedAt: clock.Now(), UpdatedAt: clock.Now(),
+		}
+		clock.Add(time.Second)
+	}
+	ready := make(chan struct{})
+	close(ready)
+	var mu sync.Mutex
+	var sent []string
+	var asked atomic.Int32
+	service, err := New(Config{
+		Store: st, Runs: st, Workspaces: st, Now: clock.Now, Ready: ready, WorkerInterval: 10 * time.Millisecond,
+		Inject: func(_ context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, delivered func(error)) (string, error) {
+			mu.Lock()
+			sent = append(sent, prompt.Text)
+			mu.Unlock()
+			go delivered(nil)
+			return acphost.OutcomeQueued, nil
+		},
+		Reattached: func(domain.RunID) ([]string, Reattach) {
+			if asked.Add(1) == 1 {
+				return nil, Undecided
+			}
+			return nil, Adopted
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := service.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	for _, id := range []string{"first", "second"} {
+		var got *store.RoomMessage
+		deadline := time.Now().Add(2 * time.Second)
+		for got, _ = st.GetRoomMessage(ctx, id); got.AgentDelivery != store.AgentDelivered && time.Now().Before(deadline); got, _ = st.GetRoomMessage(ctx, id) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got.AgentDelivery != store.AgentDelivered {
+			t.Fatalf("%s after the reattach: %+v", id, got)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(sent, []string{"first", "second"}) {
+		t.Fatalf("sent again %q, want first then second, each once", sent)
 	}
 }
 

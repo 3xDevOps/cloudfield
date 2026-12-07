@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
@@ -32,6 +33,9 @@ var (
 func TestMain(m *testing.M) {
 	// A process spawned with NoNewPrivileges starts as this binary.
 	if len(os.Args) > 2 && os.Args[1] == "guest" {
+		if len(os.Args) > 4 && os.Args[2] == startArg {
+			holdSlowStart(os.Args[4])
+		}
 		os.Exit(Main(os.Args[2:]))
 	}
 	// Orphans of the tests' commands come to this process, as they come to
@@ -177,17 +181,41 @@ func TestTerminalProcess(t *testing.T) {
 	}
 }
 
+// stepBound is longer than testContext, so a step that takes a context fails
+// by its context first.
+const stepBound = 30 * time.Second
+
+// within runs step and fails the test naming it once step has not returned
+// within stepBound. The step stays blocked until its reader or writer closes.
+func within(t *testing.T, name string, step func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		step()
+	}()
+	select {
+	case <-done:
+	case <-time.After(stepBound):
+		t.Fatalf("%s: no answer within %s", name, stepBound)
+	}
+}
+
 // waitFor reads r until it has printed want and returns what it read.
 func waitFor(t *testing.T, r io.Reader, want string) string {
 	t.Helper()
 	var seen bytes.Buffer
-	buf := make([]byte, 4096)
-	for !strings.Contains(seen.String(), want) {
-		n, err := r.Read(buf)
-		seen.Write(buf[:n])
-		if err != nil {
-			t.Fatalf("waiting for %q: read %q, then %v", want, seen.String(), err)
+	var err error
+	within(t, fmt.Sprintf("waiting for %q", want), func() {
+		buf := make([]byte, 4096)
+		for err == nil && !strings.Contains(seen.String(), want) {
+			var n int
+			n, err = r.Read(buf)
+			seen.Write(buf[:n])
 		}
+	})
+	if err != nil {
+		t.Fatalf("waiting for %q: read %q, then %v", want, seen.String(), err)
 	}
 	return seen.String()
 }
@@ -217,6 +245,72 @@ func TestReattachAfterClientRestart(t *testing.T) {
 	}
 	if _, err := second.Process("never spawned").Status(ctx); !errors.Is(err, guest.ErrNotFound) {
 		t.Fatalf("an unknown process: %v", err)
+	}
+}
+
+// TestConnectReachesASocketWithoutAProcess connects to a listener as a
+// keeper's attacher does: the bytes pass both ways, a new client reads on
+// under the same ID, closing the input ends only the write side, and the
+// connection exits once the listener closed it.
+func TestConnectReachesASocketWithoutAProcess(t *testing.T) {
+	socket, first := startHelper(t)
+	ctx := testContext(t)
+	path := filepath.Join(t.TempDir(), "keeper.sock")
+	if _, err := first.Connect(ctx, "early", path); !errors.Is(err, guest.ErrNoSocket) {
+		t.Fatalf("a socket nobody listens on: %v", err)
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		_, _ = io.WriteString(conn, "welcome\n")
+		said, _ := io.ReadAll(conn)
+		_, _ = fmt.Fprintf(conn, "heard %s", said)
+		_ = conn.Close()
+	}()
+	p, err := first.Connect(ctx, "attach", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = first.Connect(ctx, "attach", path); err == nil {
+		t.Fatal("a second connection took a used ID")
+	}
+	a := p.Attach(true)
+	// Leaving "\n" unread keeps this client from asking for the next offset,
+	// which would acknowledge "welcome" and drop it before client two attaches.
+	seen := make([]byte, len("welcome"))
+	within(t, `reading "welcome"`, func() { _, err = io.ReadFull(a.Stdout(), seen) })
+	if err != nil || string(seen) != "welcome" {
+		t.Fatalf("read %q, then %v", seen, err)
+	}
+	_ = a.Close()
+	_ = first.Close()
+
+	second := dial(t, socket)
+	again := second.Process("attach")
+	b := again.Attach(true)
+	defer func() { _ = b.Close() }()
+	waitFor(t, b.Stdout(), "welcome")
+	within(t, "writing hello", func() { _, err = b.Stdin().Write([]byte("hello")) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = again.CloseStdin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rest []byte
+	within(t, "reading the listener's answer", func() { rest, _ = io.ReadAll(b.Stdout()) })
+	if string(rest) != "heard hello" {
+		t.Fatalf("after the input closed the listener sent %q", rest)
+	}
+	if code, err := again.Wait(ctx); err != nil || code != 0 {
+		t.Fatalf("wait: %d, %v", code, err)
 	}
 }
 
@@ -510,10 +604,10 @@ func TestBoot(t *testing.T) {
 	forgetBoot(t)
 	main := guest.ProcessSpec{User: self, Argv: []string{"sh", "-c", `cat "$MARKER"; echo main; read x`}, Env: []string{"MARKER=" + marker, "PATH=" + os.Getenv("PATH")}}
 	spec := guest.BootSpec{Main: main, SetupScript: `echo setup > "$MARKER"`}
-	if err := client.Boot(ctx, spec); err != nil {
+	if _, err := client.Boot(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Boot(ctx, guest.BootSpec{Main: main, SetupScript: "exit 1"}); err != nil {
+	if _, err := client.Boot(ctx, guest.BootSpec{Main: main, SetupScript: "exit 1"}); err != nil {
 		t.Fatalf("a second boot must return the first one's result: %v", err)
 	}
 	a := client.Process(guest.MainID).Attach(true)
@@ -538,7 +632,7 @@ func TestBoot(t *testing.T) {
 func TestBootSetupHasNoInput(t *testing.T) {
 	_, client := startHelper(t)
 	forgetBoot(t)
-	err := client.Boot(testContext(t), guest.BootSpec{
+	_, err := client.Boot(testContext(t), guest.BootSpec{
 		Main:        guest.ProcessSpec{User: self, Argv: []string{"true"}, Env: []string{"PATH=" + os.Getenv("PATH")}},
 		SetupScript: "read answer || true; echo done",
 	})
@@ -552,7 +646,7 @@ func TestBootSetupFails(t *testing.T) {
 	ctx := testContext(t)
 	forgetBoot(t)
 	marker := filepath.Join(t.TempDir(), "main-ran")
-	err := client.Boot(ctx, guest.BootSpec{
+	_, err := client.Boot(ctx, guest.BootSpec{
 		Main:        guest.ProcessSpec{User: self, Argv: []string{"touch", marker}, Env: []string{"PATH=" + os.Getenv("PATH")}},
 		SetupScript: "echo installing; echo broken >&2; exit 7",
 	})
@@ -604,14 +698,13 @@ func TestHostOnly(t *testing.T) {
 
 func TestRecordsStayUntilTheirCallersAreDone(t *testing.T) {
 	_, client := startHelper(t)
-	ctx := testContext(t)
 	unread := spawn(t, client, guest.ProcessSpec{ID: "unread", Argv: []string{"sh", "-c", "echo late output >&2"}, Lossless: true})
 	unwaited := spawn(t, client, guest.ProcessSpec{ID: "unwaited", Argv: []string{"sh", "-c", "exit 7"}, Lossless: true})
 	// The unread one's exit is reported and its stdout read, its stderr
 	// left unread; the
 	// unwaited one's exit is watched in the table, since a Status that sees
 	// an exit reports it.
-	if code, err := unread.Wait(ctx); err != nil || code != 0 {
+	if code, err := unread.Wait(testContext(t)); err != nil || code != 0 {
 		t.Fatalf("wait: %d, %v", code, err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -638,7 +731,7 @@ func TestRecordsStayUntilTheirCallersAreDone(t *testing.T) {
 	_ = a.Close()
 	for i := range maxExited + 8 {
 		p := spawn(t, client, guest.ProcessSpec{ID: fmt.Sprintf("later-%d", i), Argv: []string{"true"}})
-		if _, err := p.Wait(ctx); err != nil {
+		if _, err := p.Wait(testContext(t)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -647,25 +740,24 @@ func TestRecordsStayUntilTheirCallersAreDone(t *testing.T) {
 	if out, err := io.ReadAll(a.Stderr()); err != nil || string(out) != "late output\n" {
 		t.Fatalf("stderr read after %d later exits = %q, %v", maxExited+8, out, err)
 	}
-	if code, err := unwaited.Wait(ctx); err != nil || code != 7 {
+	if code, err := unwaited.Wait(testContext(t)); err != nil || code != 7 {
 		t.Fatalf("exit read after %d later exits = %d, %v", maxExited+8, code, err)
 	}
 }
 
 func TestReadAndAbandonedRecordsAreForgotten(t *testing.T) {
 	_, client := startHelper(t)
-	ctx := testContext(t)
 	run := func(n int, prefix string) {
 		t.Helper()
 		for i := range n {
 			p := spawn(t, client, guest.ProcessSpec{ID: fmt.Sprintf("%s-%d", prefix, i), Argv: []string{"true"}})
-			if _, err := p.Wait(ctx); err != nil {
+			if _, err := p.Wait(testContext(t)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	read := spawn(t, client, guest.ProcessSpec{ID: "read", Argv: []string{"true"}})
-	if _, err := read.Wait(ctx); err != nil {
+	if _, err := read.Wait(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
 	abandoned := spawn(t, client, guest.ProcessSpec{ID: "abandoned", Argv: []string{"sh", "-c", "echo never read"}, Lossless: true})
@@ -687,14 +779,14 @@ func TestReadAndAbandonedRecordsAreForgotten(t *testing.T) {
 	if kept != 0 {
 		t.Errorf("an older record read to its end still holds %d bytes of output", kept)
 	}
-	if _, err := read.Status(ctx); !errors.Is(err, guest.ErrNotFound) {
+	if _, err := read.Status(testContext(t)); !errors.Is(err, guest.ErrNotFound) {
 		t.Fatalf("a record whose exit was read, older than the newest %d: %v; it must be forgotten", maxExited, err)
 	}
-	if _, err := abandoned.Status(ctx); err != nil {
+	if _, err := abandoned.Status(testContext(t)); err != nil {
 		t.Fatalf("a record nobody read yet was forgotten early: %v", err)
 	}
 	run(maxKept, "later")
-	if _, err := abandoned.Status(ctx); !errors.Is(err, guest.ErrNotFound) {
+	if _, err := abandoned.Status(testContext(t)); !errors.Is(err, guest.ErrNotFound) {
 		t.Fatalf("a record nobody read, %d exits old: %v; it must be forgotten", maxKept+maxExited+1, err)
 	}
 	testProcs.mu.Lock()
@@ -707,23 +799,65 @@ func TestReadAndAbandonedRecordsAreForgotten(t *testing.T) {
 
 func TestNewestRecordsStayWhileOlderOnesAreUnread(t *testing.T) {
 	_, client := startHelper(t)
-	ctx := testContext(t)
 	for i := range maxExited + 1 {
 		p := spawn(t, client, guest.ProcessSpec{ID: fmt.Sprintf("unread-%d", i), Argv: []string{"sh", "-c", "echo unread"}, Lossless: true})
-		if _, err := p.Wait(ctx); err != nil {
+		if _, err := p.Wait(testContext(t)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	recent := spawn(t, client, guest.ProcessSpec{ID: "recent", Argv: []string{"sh", "-c", "exit 5"}})
-	if code, err := recent.Wait(ctx); err != nil || code != 5 {
+	if code, err := recent.Wait(testContext(t)); err != nil || code != 5 {
 		t.Fatalf("wait: %d, %v", code, err)
 	}
 	next := spawn(t, client, guest.ProcessSpec{ID: "next", Argv: []string{"true"}})
-	if _, err := next.Wait(ctx); err != nil {
+	if _, err := next.Wait(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
 	// A Wait retried after a lost reply still finds the recent exit.
-	if code, err := recent.Wait(ctx); err != nil || code != 5 {
+	if code, err := recent.Wait(testContext(t)); err != nil || code != 5 {
 		t.Fatalf("a retried wait on one of the newest records = %d, %v", code, err)
+	}
+}
+
+// A boot whose git cannot start in a view reports the view's own error and
+// leaves no scratch folder. Without the right to make namespaces the view
+// fails as it does on a guest kernel that lacks an option it needs. The check
+// runs in a child of the helper: this process may already reap every child,
+// as PID 1 does only after its boot.
+func TestTheBootCheckReportsWhyGitCannotStartInAView(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may make the view's namespaces")
+	}
+	if dir := os.Getenv("AETHER_GIT_VIEW_CHECK_DIR"); dir != "" {
+		fmt.Printf("check=%v\n", checkGitView(dir))
+		return
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "git")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, client := startHelper(t)
+	p := spawn(t, client, guest.ProcessSpec{
+		ID:   rand.Text(),
+		Argv: []string{exe, "-test.run", "^TestTheBootCheckReportsWhyGitCannotStartInAView$"},
+		Env:  []string{"AETHER_GIT_VIEW_CHECK_DIR=" + dir, "PATH=" + os.Getenv("PATH")},
+	})
+	a := p.Attach(true)
+	defer func() { _ = a.Close() }()
+	out, _ := io.ReadAll(a.Stdout())
+	stderr, _ := io.ReadAll(a.Stderr())
+	if code, err := p.Wait(testContext(t)); err != nil || code != 0 {
+		t.Fatalf("check child: exit %d, %v\n%s%s", code, err, out, stderr)
+	}
+	if !strings.Contains(string(out), "check=git view: start ") || !strings.Contains(string(out), "--version in a view: ") {
+		t.Fatalf("check child printed %q, want the view's start error", out)
+	}
+	if entries, readErr := os.ReadDir(parent); readErr != nil || len(entries) != 1 {
+		t.Fatalf("the check left %v behind (%v)", entries, readErr)
 	}
 }

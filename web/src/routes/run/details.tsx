@@ -1,26 +1,40 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
+import { flushSync } from 'react-dom'
+import { ArrowUp, CircleAlert, Copy, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
+import { PerUseBadge } from '@/components/per-use-badge'
+import { ReasonWarning } from '@/components/reason-warning'
 import { Button } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
+import { Code, CodeBlock } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
+import { CountBadge } from '@/components/ui/count-badge'
+import { ServerText } from '@/components/ui/server-text'
+import { copyText } from '@/lib/clipboard'
+import { runLoginName, useRunPayer } from '@/lib/run-account'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { api } from '@/lib/api'
+import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { isRetainedRun } from '@/lib/commands'
-import { formatBytes } from '@/lib/format'
+import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
-import type { RoomMessage } from '@/lib/types'
+import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { ChildRuns } from '@/routes/run/child-runs'
+import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
+import { RunLinearIssue } from '@/routes/run/linear-issue'
 import { NoteComposer } from '@/routes/run/note-composer'
 import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
@@ -30,7 +44,7 @@ import { WaitConditions } from '@/routes/run/wait-conditions'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
-import { useRunPresentation } from '@/store/hooks'
+import { useCapability, useRunPresentation } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
 import { isTerminal, type RunRecord } from '@/store/runs'
@@ -66,36 +80,90 @@ const recentMessages = 5
 function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
   const scope: MessageScope = { kind: 'run', workspaceID: run.workspace_id, runID: run.id }
   const key = messageScopeKey(scope)
-  const messages = useStore(useShallow((s) => (s.messageLists[key]?.ids ?? []).map((id) => s.runMessages[id]!)))
+  const messages = useStore(useShallow((s) => (s.messageLists[key]?.ids ?? []).map((id) => s.runMessages[id]!).reverse()))
   const olderCursor = useStore((s) => s.messageLists[key]?.nextBefore)
   const error = useStore((s) => s.messageErrors[key])
   const [all, setAll] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const readable = useCapability().hasMethod('coord.messages.list')
   const hidden = useStore((s) => s.hiddenAgentMessages[run.id] === true)
+  const [aboveList, setAboveList] = useState<HTMLElement | null>(null)
+  const list = useRef<HTMLOListElement>(null)
+  // The messages listed when the reader scrolled past the top of the list.
+  // Mail that arrives after that waits behind the cue, so the rows being
+  // read stay where they are. Older pages, which go below them, do not wait.
+  const [seen, setSeen] = useState<ReadonlySet<string>>()
+  const lastSeen = seen ? messages.reduce((last, m, i) => (seen.has(m.id) ? i : last), -1) : -1
+  const read = messages.filter((m, i) => i > lastSeen || seen!.has(m.id))
+  const waiting = messages.length - read.length
+  // What the last render listed: the store can already hold mail that is not on screen yet.
+  const listed = useRef<string[]>([])
+  useEffect(() => {
+    listed.current = messages.map((m) => m.id)
+  })
   useMessageList(useStore, api, scope)
-  if (messages.length === 0) return null
+  useEffect(() => {
+    if (!aboveList) return
+    const observer = new IntersectionObserver((entries) => {
+      const atTop = entries.at(-1)!.isIntersecting
+      setSeen((held) => (atTop ? undefined : (held ?? new Set(listed.current))))
+    })
+    observer.observe(aboveList)
+    return () => observer.disconnect()
+  }, [aboveList])
+  // A gateway without the method has nothing to retry.
+  if (messages.length === 0 && (!error || !readable)) return null
   const label = (id: string) => (id === run.id ? 'This session' : undefined)
-  const shown = all ? messages : messages.slice(-recentMessages)
+  const shown = all ? read : read.slice(0, recentMessages)
+  const showNew = () => {
+    // Focus moves to the list before the cue is removed, so it never falls back to the page.
+    list.current?.focus({ preventScroll: true })
+    flushSync(() => setSeen(undefined))
+    // 'nearest' moves only the scroller the list is in; 'start' would also shift every clipped ancestor.
+    list.current?.firstElementChild?.scrollIntoView({ block: 'nearest' })
+  }
   const older = async () => {
     setLoading(true)
     await loadMessagePage(useStore, api, scope, true)
     setLoading(false)
   }
+  const retry = async () => {
+    setRetrying(true)
+    await loadMessagePage(useStore, api, scope)
+    setRetrying(false)
+  }
   return (
     <Section title="Agent messages" count={messages.length} inset={inset}>
-      {messages.length === 0 && <p className="text-ui-sm text-muted">No messages between agents yet.</p>}
-      {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
+      {error && (
+        <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
+          <span className="min-w-0 flex-1 break-words">{errorSentence(error)}</span>
+          <RetryRead retrying={retrying} onRetry={() => void retry()} />
+        </div>
+      )}
+      <div role="status" className="sticky top-2 z-10 -mb-2 flex h-0 justify-center">
+        {waiting > 0 && (
+          <Button size="pill" variant="secondary" className="border-accent shadow-overlay hover:not-aria-disabled:shadow-overlay" onClick={showNew}>
+            <ArrowUp className="text-accent" />
+            {waiting === 1 ? '1 new message' : `${waiting} new messages`}
+          </Button>
+        )}
+      </div>
+      <div className="relative">
+        {/* Reaches from the list's top up past any scroller's top edge, so it leaves the view only when the list's top does, upward. */}
+        <span ref={setAboveList} aria-hidden className="pointer-events-none invisible absolute bottom-full h-[100000px] w-px" />
+        <ol ref={list} tabIndex={-1} className="flex flex-col gap-3">
+          {shown.map((m) => (
+            <li key={m.id} className="scroll-mt-9">
+              <MessageRow message={m} label={label} flush />
+            </li>
+          ))}
+        </ol>
+      </div>
       {all && olderCursor && (
         <Button size="sm" variant="ghost" disabled={loading} onClick={() => void older()}>{loading ? 'Loading…' : 'Show older'}</Button>
       )}
-      <ol className="flex flex-col gap-3">
-        {shown.map((m) => (
-          <li key={m.id}>
-            <MessageRow message={m} label={label} flush />
-          </li>
-        ))}
-      </ol>
-      {!all && (messages.length > recentMessages || olderCursor) && (
+      {!all && (read.length > recentMessages || olderCursor) && (
         <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all</Button>
       )}
       {messages.length > 0 && (
@@ -150,7 +218,7 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
   )
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5">
       <dt className="text-muted">{label}</dt>
@@ -162,6 +230,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function container(run: RunRecord): string {
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
   if (run.asleep_since && !isTerminal(run.status)) {
+    if (run.asleep_in_memory) return run.waking ? 'Waking from memory' : 'Kept in memory while asleep'
     if (run.asleep_saved) return run.waking ? 'Restoring (waking)' : 'Saved to disk while asleep'
     return run.waking ? 'Starting (waking)' : 'Stopped while asleep'
   }
@@ -170,19 +239,347 @@ function container(run: RunRecord): string {
   return run.asleep_saved ? 'Saved to disk, kept for reopening' : 'Stopped, kept for reopening'
 }
 
+export const heldPollMs = 10_000
+
+const heldLabel = (
+  <span className="inline-flex items-center gap-1">
+    Held back
+    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-needs-you" />
+  </span>
+)
+
+// AbortSignal.any is missing on older Android WebViews; there a read is bounded by nothing but closing Details.
+const heldSignal = (stop: AbortSignal) =>
+  typeof AbortSignal.any === 'function' ? AbortSignal.any([stop, AbortSignal.timeout(heldPollMs)]) : stop
+
+/** The server's own sentences on what held the session's VM back for CPU or memory, re-read while the session runs. */
+export function Held({ run }: { run: RunRecord }) {
+  const live = useCapability().hasMethod('run.held') && !isTerminal(run.status)
+  // Mounted only while it may ask, so a finished session drops what it read.
+  return live ? <HeldLines key={run.id} runID={run.id} /> : null
+}
+
+function HeldLines({ runID }: { runID: string }) {
+  const [held, setHeld] = useState<{ lines: string[]; error?: string; absent?: boolean }>()
+  useEffect(() => {
+    const stop = new AbortController()
+    let timer: number | undefined
+    const read = () => {
+      // A stalled call must not end the reads, so each is bounded by the interval.
+      api.runHeld(runID, heldSignal(stop.signal)).then(
+        (answer) => {
+          if (stop.signal.aborted) return
+          setHeld({ lines: answer.lines })
+          timer = window.setTimeout(read, heldPollMs)
+        },
+        (err) => {
+          if (stop.signal.aborted) return
+          // The web gateway lists every method, so an older server is found out only by asking.
+          if (err instanceof ApiError && err.code === codeMethodNotFound) {
+            setHeld({ lines: [], absent: true })
+            return
+          }
+          setHeld((last) => ({ lines: last?.lines ?? [], error: err instanceof ApiError ? message(err) : `run.held: ${message(err)}` }))
+          timer = window.setTimeout(read, heldPollMs)
+        },
+      )
+    }
+    read()
+    return () => {
+      stop.abort()
+      window.clearTimeout(timer)
+    }
+  }, [runID])
+  if (!held || held.absent) return null
+  if (held.lines.length === 0 && !held.error) return null
+  return (
+    <Row label={held.lines.length > 0 ? heldLabel : 'Held back'}>
+      <span className="flex flex-col gap-1.5">
+        {held.lines.map((line) => <span key={line}>{line}</span>)}
+        {held.error && <span className="text-muted">{held.lines.length > 0 ? `Could not refresh: ${held.error}` : held.error}</span>}
+      </span>
+    </Row>
+  )
+}
+
+const contextGroups = [
+  { key: 'authority', title: 'Authority', hint: 'Rules people approved. The agent must follow them.' },
+  { key: 'reference', title: 'Reference', hint: 'Notes and sessions the agent may look up. Not instructions.' },
+  { key: 'held', title: 'Not given in full', hint: 'Over the pack\'s size limit, or left out. Each line says what the pack held.' },
+] as const
+
+const withheldText: Record<string, string> = {
+  made_for_another: 'The session changed hands, so only the member this pack was made for can read its text. Workspace admins can too when it holds no member\'s own rules, pins or decisions.',
+  handed_off: 'The session changed hands, so only workspace admins can read this pack\'s text, when it holds no member\'s own rules, pins or decisions.',
+  not_owner: 'Only the session\'s owner can read this pack\'s text. Workspace admins can too when it holds no member\'s own rules, pins or decisions.',
+  unreadable: 'The text is withheld because it names something you cannot read.',
+}
+
+/** While a session that started this recently has no pack, Details reads again: an Enhanced pack is recorded at its first open, after it runs. */
+export const contextFreshMs = 5 * 60_000
+export const contextPollMs = 5_000
+
+function plural(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
+  const agent = [line.harness, line.model].filter(Boolean).join(', ')
+  const meta = [
+    line.version ? `v${line.version}` : '',
+    line.why,
+    line.approved_by ? `approved by ${line.approved_by}` : line.author ? `written by ${line.author}` : '',
+    line.author_session ? `from session ${line.author_session}${agent ? ` (${agent})` : ''}` : '',
+  ].filter(Boolean)
+  return (
+    <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+      <Badge className="border border-seam">{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
+      <span className="min-w-0 break-words text-text">{line.title || <Code className="whitespace-nowrap">{line.id}</Code>}</span>
+      {line.held_back && (
+        <span className="col-start-2 text-muted">
+          {line.title && !line.session && <><Code className="whitespace-nowrap">{line.id}</Code> · </>}{line.held_back}
+        </span>
+      )}
+      <span className="col-start-2 break-words text-ui-xs text-muted">{meta.join(' · ')}</span>
+      {line.removed && <span className="col-start-2 text-ui-xs text-muted">This version was removed since.</span>}
+    </li>
+  )
+}
+
+function ContextText({ text }: { text: string }) {
+  const block = useRef<HTMLPreElement>(null)
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    const el = block.current
+    if (!el) return
+    const measure = () => setMore(el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+    measure()
+    el.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      el.removeEventListener('scroll', measure)
+      observer.disconnect()
+    }
+  }, [text])
+  return (
+    <div className="relative">
+      <CodeBlock
+        ref={block}
+        data-more={more || undefined}
+        className="max-h-80 min-w-0 overflow-auto p-2 pr-10 coarse:pr-14 font-code text-ui-xs whitespace-pre-wrap [overflow-wrap:anywhere] data-more:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2.5rem),transparent)]"
+      >
+        {text}
+      </CodeBlock>
+      <div className="absolute top-1 right-1"><CopyButton text={text} label="Copy the pack text" source={block} /></div>
+    </div>
+  )
+}
+
+/** One read of `knowledge.delivery`, applied whole: the delivery and, when it was asked for, its text. */
+interface ContextRead {
+  result?: KnowledgeDeliveryResult
+  error?: string
+  text?: string
+  readingText?: boolean
+  textError?: string
+}
+
+function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDelivery; read: ContextRead; onShow: () => void; onHide: () => void }) {
+  const readable = !delivery.purged && !delivery.text_withheld
+  const text = readable ? read.text : undefined
+  const indexed = delivery.lines.filter((l) => l.block === 'authority' && l.shown === 'indexed')
+  const overflow = delivery.overflow ?? 0
+  const counted = delivery.counted_only ?? 0
+  const groups = contextGroups
+    .map((g) => ({ ...g, lines: delivery.lines.filter((l) => (g.key === 'held' ? !!l.held_back : l.block === g.key && !l.held_back)) }))
+    .filter((g) => g.lines.length > 0)
+  const unreadable = delivery.unreadable ?? 0
+  const reached: Record<string, [Tone, string]> = {
+    given: ['done', 'given'],
+    first_message: ['working', 'waiting for the session\'s first message'],
+    not_written: ['working', 'not yet given: the agent is still starting'],
+    not_given: ['neutral', `not given: ${delivery.state_reason ?? ''}`],
+    not_reached: ['neutral', 'not given: this open sent the running agent nothing'],
+    failed: ['failed', `not given: ${delivery.file_error || `its write is ${delivery.file_state}`}`],
+  }
+  const [tone, outcome] = reached[delivery.state] ?? ['neutral', delivery.state]
+  return (
+    <>
+      <dl className="text-ui-sm">
+        <Row label="Version">
+          <span className="flex flex-col">
+            <span>
+              v{delivery.seq}&nbsp;·&nbsp;{delivery.event === 'open' ? 'built when the session reopened' : `built at ${delivery.event}`}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
+            </span>
+            <span className="text-ui-xs text-muted">Goes up when the pack&apos;s contents change.</span>
+          </span>
+        </Row>
+        <Row label="Given">
+          <span className="flex items-start gap-1.5">
+            <StatusDot tone={tone} className="mt-1" />
+            <span role={tone === 'failed' ? 'alert' : undefined}>{outcome}</span>
+          </span>
+        </Row>
+        <Row label="Route">
+          <span className="flex flex-col">
+            <span>{delivery.channel}</span>
+            <span className="text-ui-xs text-muted">The route that carries the pack to the agent.</span>
+          </span>
+        </Row>
+      </dl>
+      {readable && text === undefined && (
+        <Button size="sm" variant="secondary" className="self-start" disabled={read.readingText} onClick={onShow}>
+          {read.readingText ? 'Reading the pack text…' : 'Show the pack text'}
+        </Button>
+      )}
+      {text !== undefined && (
+        <>
+          <Button size="sm" variant="secondary" className="self-start" aria-expanded onClick={onHide}>Hide the pack text</Button>
+          <ContextText text={text} />
+        </>
+      )}
+      {read.textError && <p role="alert" className="text-ui-sm break-words text-state-failed">{read.textError}</p>}
+      {delivery.purged && <p className="text-ui-sm text-muted">The pack&apos;s text was deleted when a note or rule it held was removed.</p>}
+      {delivery.text_withheld && <p className="text-ui-sm text-muted">{withheldText[delivery.text_withheld] ?? `The pack's text is withheld: ${delivery.text_withheld}.`}</p>}
+      {overflow > 0 && (
+        <p className="flex items-start gap-1.5 text-ui-sm text-muted">
+          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 break-words">
+            {plural(overflow, 'authority item', 'authority items')} did not fit the pack&apos;s size limit.
+            {indexed.length > 0 && <> The pack named only {indexed.length === 1 ? 'its id' : 'their ids'}: {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code className="bg-transparent px-0 whitespace-nowrap">{l.id}</Code></span>)}.</>}
+            {counted > 0 && <> {plural(counted, 'was', 'were')} only counted.</>}
+          </span>
+        </p>
+      )}
+      {groups.length === 0 && unreadable === 0 && <p className="text-ui-sm text-muted">The pack names nothing you can read.</p>}
+      {groups.map((g) => (
+        <div key={g.key} className="mt-1 flex flex-col gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-ui-sm font-medium text-text">{g.title} <CountBadge>{g.lines.length}</CountBadge></h3>
+            <p className="text-ui-xs text-muted">{g.hint}</p>
+          </div>
+          <ul className="flex flex-col gap-3 text-ui-sm">
+            {g.lines.map((l) => <ContextLine key={`${l.session ? 'session' : 'item'}:${l.id}`} line={l} />)}
+          </ul>
+        </div>
+      ))}
+      {unreadable > 0 && (
+        <p className="text-ui-sm text-muted">{plural(unreadable, 'line', 'lines')} you cannot read: removed since, or from a workspace you cannot reach.</p>
+      )}
+    </>
+  )
+}
+
+/** The newest context pack the session was given (`knowledge.delivery`), only where its workspace's knowledge switch is on. */
+export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
+  const starting = run.status === 'queued' || run.status === 'provisioning'
+  const memoryChanges = useStore((s) => s.memoryChanges[run.workspace_id] ?? 0)
+  const knowledgeChanges = useStore((s) => s.knowledgeChanges[run.workspace_id] ?? 0)
+  const reachChanges = useStore((s) => s.reachChanges)
+  const [read, setRead] = useState<ContextRead>()
+  const [retrying, setRetrying] = useState(false)
+  // Each read is numbered; only the newest one may land, so a reply a later read made stale is dropped.
+  const reads = useRef(0)
+  const load = useCallback(async (runID: string, text = false) => {
+    const n = ++reads.current
+    if (text) setRead((r) => r && { ...r, readingText: true, textError: undefined })
+    try {
+      const result = await api.knowledgeDelivery(runID, text)
+      if (n === reads.current) setRead({ result, text: text ? result.delivery?.text : undefined })
+    } catch (err) {
+      if (n !== reads.current) return
+      const shown = err instanceof ApiError ? message(err) : `knowledge.delivery: ${message(err)}`
+      // A server or gateway from before the Context section refuses the method: there is nothing to show.
+      if (err instanceof ApiError && err.code === codeMethodNotFound) setRead({ result: { switched_on: false } })
+      else if (text) setRead((r) => r && { ...r, text: undefined, readingText: false, textError: shown })
+      else setRead({ error: shown })
+    }
+  }, [])
+  const textOpen = useRef(false)
+  textOpen.current = read?.text !== undefined
+  // A pack waiting for the first message is settled by that message (which titles a taskless session), a
+  // pause, sleep or other open (which changes its status), a switch to Standard, or the session's end.
+  const waiting = read?.result?.delivery?.state === 'first_message'
+  const settles = waiting ? `${run.title}|${run.status}|${run.acp}` : ''
+  // Read again whenever what the pack shows may have changed: a launch, a handoff, a note
+  // removed, the switch, a session deleted or access changed, or what settles a waiting pack. Open text is read
+  // again with it, and the reply replaces both, so the server's answer decides whether the text stays.
+  useEffect(() => {
+    void load(run.id, textOpen.current)
+    return () => {
+      reads.current++
+    }
+  }, [run.id, starting, run.member_id, memoryChanges, knowledgeChanges, reachChanges, settles, load])
+  const switchedOn = read?.result?.switched_on === true
+  const since = run.started_at ?? run.created_at
+  const awaiting = switchedOn && !read?.result?.delivery && !starting && !isTerminal(run.status) &&
+    Date.now() - Date.parse(since) < contextFreshMs
+  useEffect(() => {
+    if (!awaiting) return
+    const timer = window.setTimeout(() => void load(run.id), contextPollMs)
+    return () => window.clearTimeout(timer)
+  }, [awaiting, read, run.id, load])
+  if (!read || (read.result && !switchedOn)) return null
+  const retry = async () => {
+    setRetrying(true)
+    await load(run.id)
+    setRetrying(false)
+  }
+  const delivery = read.result?.delivery
+  return (
+    <Section id="details-context" title="Context" inset={inset}>
+      {read.error && (
+        <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
+          <span className="min-w-0 flex-1 break-words">{read.error}</span>
+          <RetryRead retrying={retrying} onRetry={() => void retry()} />
+        </div>
+      )}
+      {read.result && (
+        <p className="text-ui-sm text-muted">The context pack is what Cloudfield adds to the agent&apos;s instructions: the workspace&apos;s rules, and team memory notes to look up.</p>
+      )}
+      {read.result && !delivery && (
+        <>
+          <p className="text-ui-sm text-text">{starting ? 'No context pack yet: the session is still starting.' : 'No context pack is recorded for this session.'}</p>
+          {!starting && (
+            <p className="text-ui-sm text-muted">
+              Sessions launched before the workspace&apos;s knowledge switch was on, or on agents with no route for the pack, get the team memory brief, a short list of pinned notes, instead (<ServerText text="docs/knowledge.md#how-a-session-gets-it" />).
+            </p>
+          )}
+        </>
+      )}
+      {delivery && (
+        <ContextPack delivery={delivery} read={read} onShow={() => void load(run.id, true)} onHide={() => setRead((r) => r && { result: r.result })} />
+      )}
+    </Section>
+  )
+}
+
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
   const controllerID = agent.localControl ? selfID : status?.controller?.member_id
+  const watching = status?.watchers.filter((id) => id !== controllerID) ?? []
   const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
+  const login = runLoginName(run)
+  const payer = useRunPayer(run)
+  const autoAllow = autoAllowShown(run, useAutoAllowSupported())
   return (
     <Section id="details-people" title="Details" inset={inset}>
       {run.task.trim() && <p className="max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-ui text-text">{run.task}</p>}
       <dl className="text-ui-sm">
         <Row label="Owner"><Person id={run.member_id} /></Row>
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
+        {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="Agent">{agentName} · {modeLabel[run.mode] ?? run.mode}</Row>
-        <Row label="Branch"><Code>{run.branch}</Code></Row>
+        {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
+        <Row label="Branch">
+          <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${run.branch}`} className="max-w-full" onClick={(event) => void copyText(run.branch, event.currentTarget)}>
+            <span className="min-w-0 truncate font-code">{run.branch}</span>
+            <Copy aria-hidden />
+          </Button>
+        </Row>
+        {run.linear_issue && run.linear_issue_url && <Row label="Linear"><RunLinearIssue run={run} details /></Row>}
         <Row label="Created"><RelativeTime at={run.created_at} /></Row>
         <Row label="Changed"><RelativeTime at={run.stateChangedAt} /></Row>
         {run.last_commit && run.last_commit_at && (
@@ -190,16 +587,17 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         )}
         <Row label="In control">{controllerID ? <Person id={controllerID} /> : 'Nobody'}</Row>
         <Row label="Watching">
-          {status && status.watchers.length > 0
-            ? <span className="flex flex-wrap gap-2">{status.watchers.map((id) => <Person key={id} id={id} />)}</span>
+          {watching.length > 0
+            ? <span className="flex flex-wrap gap-2">{watching.map((id) => <Person key={id} id={id} />)}</span>
             : 'Nobody else'}
         </Row>
         <Row label="Sandbox">{container(run)}</Row>
+        <Held run={run} />
         {containerBytes !== undefined && (
           <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
         )}
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}
-        {run.reason && <Row label="Last reason">{plainReason(run.reason)}</Row>}
+        {run.reason && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
       </dl>
     </Section>
   )
@@ -257,6 +655,7 @@ export function RunDetails({ run, view, agent, agentName, room, nav, inset, note
       <ChildRuns run={run} inset={inset} />
       <AgentMessages run={run} inset={inset} />
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
+      <RunContext run={run} inset={inset} />
       <Facts run={run} agent={agent} agentName={agentName} inset={inset} />
     </div>
   )

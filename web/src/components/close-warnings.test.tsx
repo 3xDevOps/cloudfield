@@ -3,7 +3,7 @@ import { CloseConfirmation, CloseWarnings } from '@/components/close-warnings'
 import { Check } from '@/components/icons'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import { runCommands, useCommandRunner } from '@/lib/commands'
+import { closeCommand, runCommands, useCommandRunner } from '@/lib/commands'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo } from '@/test/fixtures'
@@ -174,5 +174,29 @@ describe('CloseWarnings', () => {
     expect(items[0]).toBe('2 messages from Watcher are unread or arrived in the last 30 minutes.')
     expect(items.at(-1)).toBe('Cleanup failed: remove container: device busy. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.')
     expect(screen.getByRole('time').getAttribute('datetime')).toBe('2026-11-03T18:20:00Z')
+  })
+  it('says a close that acknowledges a boot error leaves the VM\'s work uncaptured, even when the session record shows the error', () => {
+    const stored = 'work in the VM was not captured: vsock connect to port 1024: EOF'
+    useStore.setState({ runs: { run_1: toRecord(run({ id: 'run_1', status: 'completed', cleanup_error: stored })) } })
+    const check = { run_id: 'run_1', warnings: [{ kind: 'cleanup_pending' as const, detail: `Cleanup failed: ${stored}`, boot_error: stored }] }
+    const { unmount } = render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={check} acknowledges />)
+    expect(screen.getByRole('list', { name: 'What closing affects' }).textContent).toBe(`Cleanup failed: ${stored}. Closing anyway does not capture the work in its VM; the VM and its disk stay until a later try captures it or the session is deleted.`)
+    unmount()
+    render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={check} />)
+    expect(screen.getByRole('list', { name: 'What closing affects' }).textContent).toBe(`Cleanup failed: ${stored}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`)
+  })
+  it('says a close that acknowledges a sleeping session\'s unusable saved memory discards it and commits the work from the disk', () => {
+    const loadError = 'the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: restore: monitor exited'
+    const check = { run_id: 'run_1', warnings: [{ kind: 'cleanup_pending' as const, detail: loadError, boot_error: loadError }] }
+    render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={check} acknowledges />)
+    expect(screen.getByRole('list', { name: 'What closing affects' }).textContent).toBe(`${loadError}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`)
+  })
+  it('a merged close\'s confirmation says it discards the saved session\'s boot error', async () => {
+    const loadError = 'the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: restore: monitor exited'
+    const check = { run_id: 'run_1', warnings: [{ kind: 'cleanup_pending' as const, detail: loadError, boot_error: loadError }] }
+    render(<CloseConfirmation />)
+    act(() => useStore.getState().openCloseConfirmation({ check, asked: '', outcome: 'merged', command: closeCommand('run_1', 'merged', loadError) }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
+    expect(dialog.textContent).toContain(`${loadError}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`)
   })
 })

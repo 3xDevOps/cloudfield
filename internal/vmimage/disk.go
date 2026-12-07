@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
 // HelperDisk links path to a read-only ext4 disk holding binary as /init,
@@ -19,17 +21,25 @@ import (
 // is built once per binary digest. Booting it as the kernel's root keeps the
 // helper's pages reclaimable, which an initramfs would not.
 func (s *Store) HelperDisk(ctx context.Context, binary, path string) (Disk, error) {
-	sum, err := fileDigest(binary)
+	info, err := os.Stat(binary)
 	if err != nil {
-		return Disk{}, err
+		return Disk{}, fmt.Errorf("vmimage: helper disk for %s: %w", binary, err)
 	}
 	// Building under the lock keeps a sweep from removing the disk before it
 	// is linked; it happens once per helper binary.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if h := s.helper; h.info == nil || !os.SameFile(h.info, info) || h.info.Size() != info.Size() || !h.info.ModTime().Equal(info.ModTime()) {
+		sum, err := fileDigest(binary)
+		if err != nil {
+			return Disk{}, err
+		}
+		s.helper = helperDigest{info: info, sum: sum}
+	}
+	sum := s.helper.sum
 	dir := filepath.Join(s.helpersDir(), sum)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		if err = s.buildHelper(ctx, binary, dir); err != nil {
+		if err = s.buildHelper(ctx, binary, info.Size(), dir); err != nil {
 			return Disk{}, fmt.Errorf("vmimage: helper disk for %s: %w", binary, err)
 		}
 	} else if err != nil {
@@ -41,7 +51,14 @@ func (s *Store) HelperDisk(ctx context.Context, binary, path string) (Disk, erro
 	return Disk{Path: path, Format: FormatRaw}, nil
 }
 
-func (s *Store) buildHelper(ctx context.Context, binary, dir string) error {
+// buildHelper builds the helper disk of binary, size bytes long, in dir. No
+// VM starts without it, so its two copies of binary are booked as a wake is.
+func (s *Store) buildHelper(ctx context.Context, binary string, size int64, dir string) error {
+	release, err := s.ledger.Book(disk.Wake, 2*uint64(size)+16<<20, "the helper disk every VM starts with")
+	if err != nil {
+		return err
+	}
+	defer release()
 	work, err := os.MkdirTemp(s.tmpDir(), "helper-")
 	if err != nil {
 		return err
@@ -53,18 +70,17 @@ func (s *Store) buildHelper(ctx context.Context, binary, dir string) error {
 			return err
 		}
 	}
-	size, err := copyFile(binary, filepath.Join(stage, "init"))
-	if err != nil {
+	if size, err = copyFile(binary, filepath.Join(stage, "init")); err != nil {
 		return err
 	}
-	disk := filepath.Join(work, "helper.raw")
-	if err := mkfs(ctx, disk, (size+16<<20)&^(1<<20-1), "aether-helper", stage, "-O", "^has_journal"); err != nil {
+	helper := filepath.Join(work, "helper.raw")
+	if err := mkfs(ctx, helper, (size+16<<20)&^(1<<20-1), "aether-helper", stage, "-O", "^has_journal"); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(stage); err != nil {
 		return err
 	}
-	if err := os.Chmod(disk, 0o444); err != nil {
+	if err := os.Chmod(helper, 0o444); err != nil {
 		return err
 	}
 	return os.Rename(work, dir)

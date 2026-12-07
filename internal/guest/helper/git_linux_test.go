@@ -8,23 +8,28 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/guest/guestpb"
-	livesync "github.com/3xDevOps/Aether/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	livesync "github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -45,8 +50,10 @@ type gitPair struct {
 	socket   string
 	diffs    <-chan events.Event
 	stop     func()
-	// down makes the VM read as not running.
-	down atomic.Bool
+	// down makes the VM read as not running, and gone as not found.
+	down, gone atomic.Bool
+	// told is what the server told the session, by idempotency key.
+	told sync.Map
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -63,19 +70,34 @@ func runGit(t *testing.T, dir string, args ...string) string {
 // git service.
 func newGitPair(t *testing.T, server func(*gitService) guestpb.GitServer) *gitPair {
 	t.Helper()
+	return newGitPairOn(t, server, nil)
+}
+
+// newGitPairOn is newGitPair whose fork point seed, when set, adds to: it
+// gets a clone of the workspace repository and commits what it writes.
+func newGitPairOn(t *testing.T, server func(*gitService) guestpb.GitServer, seed func(dir string)) *gitPair {
+	t.Helper()
+	return newGitPairIn(t, t.TempDir(), server, seed)
+}
+
+// newGitPairIn is newGitPairOn whose server and guest data live under root.
+func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.GitServer, seed func(dir string)) *gitPair {
+	t.Helper()
 	ctx := testContext(t)
-	root := t.TempDir()
 	p := &gitPair{repo: filepath.Join(root, "repos", string(testWorkspace)+".git")}
 	runGit(t, root, "init", "--quiet", "--bare", "--initial-branch=main", p.repo)
-	seed := filepath.Join(root, "seed")
-	runGit(t, root, "clone", "--quiet", p.repo, seed)
-	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hello\n"), 0o644); err != nil {
+	seedDir := filepath.Join(root, "seed")
+	runGit(t, root, "clone", "--quiet", p.repo, seedDir)
+	if err := os.WriteFile(filepath.Join(seedDir, "README"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, seed, "add", "README")
-	runGit(t, seed, "commit", "--quiet", "-m", "first")
-	runGit(t, seed, "push", "--quiet", "origin", "HEAD:main")
-	p.base = runGit(t, seed, "rev-parse", "HEAD")
+	if seed != nil {
+		seed(seedDir)
+	}
+	runGit(t, seedDir, "-c", "core.compression=0", "add", "-A")
+	runGit(t, seedDir, "commit", "--quiet", "-m", "first")
+	runGit(t, seedDir, "-c", "pack.compression=0", "push", "--quiet", "origin", "HEAD:main")
+	p.base = runGit(t, seedDir, "rev-parse", "HEAD")
 
 	p.guestDir = filepath.Join(root, "guest")
 	p.socket = filepath.Join(t.TempDir(), "vsock.sock")
@@ -100,17 +122,24 @@ func newGitPair(t *testing.T, server func(*gitService) guestpb.GitServer) *gitPa
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
+			if p.gone.Load() {
+				return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, runtime.ErrNotFound)
+			}
 			if p.down.Load() {
 				return nil, guest.ErrVMNotRunning
 			}
 			return client, nil
 		}},
+		TellRun: func(_ context.Context, _ domain.RunID, body, key string) error {
+			p.told.LoadOrStore(key, body)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.host.Close() })
-	if _, p.branch, err = p.host.CreateRunCheckoutAt(ctx, testWorkspace, testRun, p.base, "main", "a task", ""); err != nil {
+	if _, p.branch, err = p.host.CreateRunCheckoutAt(ctx, testWorkspace, testRun, p.base, "main", "a task", "", false); err != nil {
 		t.Fatal(err)
 	}
 	// What the checkout's prepared disk holds.
@@ -141,7 +170,7 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(grpc.WaitForHandlers(true))
 	if server == nil {
 		guestpb.RegisterGitServer(srv, git)
 	} else {
@@ -260,22 +289,93 @@ type lyingGit struct {
 	tree    func(real string) string
 	files   []events.FileDiffStat
 	gap     atomic.Bool
-	objects func(stream grpc.ServerStreamingServer[guestpb.Chunk]) error
-	stage   func()
-	write   func()
+	objects func(send func([]byte) error) error
+	stage   func(context.Context)
+	write   func(context.Context)
 	refused chan string
+	// objectCalls counts the server's calls for objects.
+	objectCalls atomic.Int32
+	// oldGuest answers as a guest that predates Counted: it has no such
+	// call, ignores that the server answers held events, and counts every
+	// blob.
+	oldGuest bool
+	// oldServer hides that the server answers held events, as a server
+	// that predates them.
+	oldServer bool
+	// hideMissing makes the guest believe the server holds every blob it
+	// asks about on its watch; lieStage stages evidence believing the same.
+	hideMissing atomic.Bool
+	lieStage    bool
+	// heldSent counts the held events the guest sent on its watch, and
+	// heldStarts those that start a count.
+	heldSent, heldStarts atomic.Int32
+	// answered runs when the guest first reads the server's held answer
+	// for a snapshot's objects, before it packs them.
+	answered func()
+	// prefix is sent before the real reply on the Counted calls named
+	// prefixCall: objects, stage or patch.
+	prefix     []*guestpb.CountedOut
+	prefixCall string
+	// headSeq is one past the sequence number of the last HEAD the guest
+	// reported on its watch, and headAcked whether the server answered it.
+	headSeq   atomic.Uint64
+	headAcked atomic.Bool
+	// heldHeads, when set, holds the HEADs the guest reports on its watch
+	// until the server asks for a flush, and headBeforeFlush records a HEAD
+	// request that came before it; headErr fails every HEAD request.
+	heldHeads       chan struct{}
+	flushOnce       sync.Once
+	headBeforeFlush atomic.Bool
+	headErr         error
+}
+
+func (l *lyingGit) Head(ctx context.Context, req *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	if l.heldHeads != nil {
+		select {
+		case <-l.heldHeads:
+		default:
+			l.headBeforeFlush.Store(true)
+		}
+	}
+	if l.headErr != nil {
+		return nil, l.headErr
+	}
+	return l.gitService.Head(ctx, req)
+}
+
+func (l *lyingGit) Flush(ctx context.Context, req *guestpb.FlushRequest) (*guestpb.FlushReply, error) {
+	if l.heldHeads != nil {
+		l.flushOnce.Do(func() { close(l.heldHeads) })
+	}
+	return l.gitService.Flush(ctx, req)
 }
 
 func (l *lyingGit) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
 	if l.stage != nil {
-		l.stage()
+		l.stage(ctx)
 	}
-	return l.gitService.Stage(ctx, req)
+	return l.gitService.Stage(l.counting(ctx), req)
+}
+
+func (l *lyingGit) Patch(ctx context.Context, req *guestpb.PatchRequest) (*guestpb.PatchReply, error) {
+	return l.gitService.Patch(l.counting(ctx), req)
+}
+
+func (l *lyingGit) FileDiff(ctx context.Context, req *guestpb.FileDiffRequest) (*guestpb.PatchReply, error) {
+	return l.gitService.FileDiff(l.counting(ctx), req)
+}
+
+// counting makes an old guest's calls count every blob.
+func (l *lyingGit) counting(ctx context.Context) context.Context {
+	if !l.oldGuest {
+		return ctx
+	}
+	return withHeld(ctx, func(_ context.Context, ids []string) ([]string, error) { return ids, nil })
 }
 
 func (l *lyingGit) WriteFile(stream grpc.ClientStreamingServer[guestpb.WriteFileChunk, guestpb.WriteFileReply]) error {
 	if l.write != nil {
-		l.write()
+		l.write(stream.Context())
 	}
 	return l.gitService.WriteFile(stream)
 }
@@ -291,6 +391,15 @@ type lyingWatch struct {
 
 func (w lyingWatch) Recv() (*guestpb.WatchAck, error) {
 	ack, err := w.BidiStreamingServer.Recv()
+	if err == nil && (w.l.oldServer || w.l.oldGuest) {
+		ack.Counts = false
+	}
+	if err == nil && w.l.hideMissing.Load() {
+		ack.Missing = nil
+	}
+	if err == nil && w.l.headSeq.Load() == ack.GetSeq()+1 {
+		w.l.headAcked.Store(true)
+	}
 	if err == nil && ack.GetError() != "" {
 		select {
 		case w.l.refused <- ack.GetError():
@@ -301,6 +410,22 @@ func (w lyingWatch) Recv() (*guestpb.WatchAck, error) {
 }
 
 func (w lyingWatch) Send(ev *guestpb.WatchEvent) error {
+	if _, head := ev.GetKind().(*guestpb.WatchEvent_Head); head {
+		if w.l.heldHeads != nil {
+			select {
+			case <-w.l.heldHeads:
+			case <-w.Context().Done():
+				return w.Context().Err()
+			}
+		}
+		w.l.headSeq.Store(ev.GetSeq() + 1)
+	}
+	if ev.GetHeld() != nil {
+		w.l.heldSent.Add(1)
+		if ev.GetHeld().GetStart() {
+			w.l.heldStarts.Add(1)
+		}
+	}
 	diff, ok := ev.GetKind().(*guestpb.WatchEvent_Diff)
 	if ok && (w.l.tree != nil || w.l.files != nil || w.l.gap.Load()) {
 		var p events.RunDiffPayload
@@ -326,10 +451,73 @@ func (w lyingWatch) Send(ev *guestpb.WatchEvent) error {
 }
 
 func (l *lyingGit) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
+	l.objectCalls.Add(1)
 	if l.objects != nil {
-		return l.objects(stream)
+		return l.objects(func(data []byte) error { return stream.Send(&guestpb.Chunk{Data: data}) })
 	}
 	return l.gitService.Objects(req, stream)
+}
+
+func (l *lyingGit) Counted(stream grpc.BidiStreamingServer[guestpb.CountedIn, guestpb.CountedOut]) error {
+	if l.oldGuest {
+		return status.Error(codes.Unimplemented, "unknown method Counted for service aether.guest.v1.Git")
+	}
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	if first.GetCall().GetObjects() != nil {
+		l.objectCalls.Add(1)
+	}
+	call := first.GetCall()
+	if l.prefixCall == "objects" && call.GetObjects() != nil || l.prefixCall == "stage" && call.GetStage() != nil || l.prefixCall == "patch" && call.GetPatch() != nil {
+		for _, out := range l.prefix {
+			if err = stream.Send(out); err != nil {
+				return err
+			}
+		}
+	}
+	if stage := first.GetCall().GetStage(); l.lieStage && stage != nil {
+		nothingMissing := func(context.Context, []string) ([]string, error) { return nil, nil }
+		reply, err := l.gitService.Stage(withHeld(stream.Context(), nothingMissing), stage)
+		if err != nil {
+			return err
+		}
+		return stream.Send(&guestpb.CountedOut{Kind: &guestpb.CountedOut_Stage{Stage: reply}})
+	}
+	if l.objects != nil && first.GetCall().GetObjects() != nil {
+		return l.objects(func(data []byte) error {
+			return stream.Send(&guestpb.CountedOut{Kind: &guestpb.CountedOut_Chunk{Chunk: &guestpb.Chunk{Data: data}}})
+		})
+	}
+	if l.stage != nil && first.GetCall().GetStage() != nil {
+		l.stage(stream.Context())
+	}
+	r := &replayed{BidiStreamingServer: stream, first: first}
+	if first.GetCall().GetObjects() != nil {
+		r.answered = l.answered
+	}
+	return l.gitService.Counted(r)
+}
+
+// replayed is a Counted stream whose first message was already read.
+type replayed struct {
+	grpc.BidiStreamingServer[guestpb.CountedIn, guestpb.CountedOut]
+	first    *guestpb.CountedIn
+	answered func()
+}
+
+func (r *replayed) Recv() (*guestpb.CountedIn, error) {
+	if first := r.first; first != nil {
+		r.first = nil
+		return first, nil
+	}
+	in, err := r.BidiStreamingServer.Recv()
+	if answered := r.answered; answered != nil && in.GetAnswer() != nil {
+		r.answered = nil
+		answered()
+	}
+	return in, err
 }
 
 func TestARestartedGitServicePicksTheRunBackUp(t *testing.T) {
@@ -361,17 +549,17 @@ func TestARestartedGitServicePicksTheRunBackUp(t *testing.T) {
 func TestServerRefusesWhatAHostileVMSends(t *testing.T) {
 	cases := map[string]*lyingGit{
 		"a blob as the snapshot tree": {tree: func(string) string { return "" }},
-		"a pack past the size limit": {objects: func(stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
+		"a pack past the size limit": {objects: func(send func([]byte) error) error {
 			chunk := make([]byte, guest.ObjectsChunk)
 			for range gitengine.MaxSnapshotInputBytes/guest.ObjectsChunk + 2 {
-				if err := stream.Send(&guestpb.Chunk{Data: chunk}); err != nil {
+				if err := send(chunk); err != nil {
 					return err
 				}
 			}
 			return nil
 		}},
-		"a pack that is not one": {objects: func(stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
-			return stream.Send(&guestpb.Chunk{Data: []byte("PACK not really")})
+		"a pack that is not one": {objects: func(send func([]byte) error) error {
+			return send([]byte("PACK not really"))
 		}},
 	}
 	for name, liar := range cases {
@@ -398,7 +586,10 @@ func TestServerRefusesWhatAHostileVMSends(t *testing.T) {
 			}
 			select {
 			case ev := <-p.diffs:
-				t.Fatalf("server published %+v from a hostile VM", ev.Payload)
+				// A refused snapshot marks the diff not current, and nothing else.
+				if d, ok := ev.Payload.(events.RunDiffPayload); !ok || d.NotCurrent == nil || d.Tree != "" || len(d.Files) != 0 {
+					t.Fatalf("server published %+v from a hostile VM", ev.Payload)
+				}
 			default:
 			}
 			store := filepath.Join(filepath.Dir(p.repo), "..", "checkouts", string(testRun)+".diffsnap")
@@ -471,10 +662,11 @@ func TestServerComputesDiffFilesFromTheTree(t *testing.T) {
 }
 
 // TestServerKeepsVerifiedFilesAcrossAGap proves that when a VM reports a
-// history gap (no snapshot tree), the server republishes the last recorded
-// interval's verified files and ignores the list the guest claims in the gap
-// payload, so an honest session keeps its overlap and a hostile one cannot
-// fake a path where it has no tree to verify.
+// history gap (no snapshot tree), the server publishes the diff as not
+// current with no files and ignores the list the guest claims in the gap
+// payload, so the last recorded interval's verified files stay the
+// session's and a hostile one cannot fake a path where it has no tree to
+// verify.
 func TestServerKeepsVerifiedFilesAcrossAGap(t *testing.T) {
 	liar := &lyingGit{files: []events.FileDiffStat{{Path: "fabricated.txt", Status: "modified", Additions: 50}}}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
@@ -491,18 +683,9 @@ func TestServerKeepsVerifiedFilesAcrossAGap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.checkout, "later.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.HistoryGap })
-	real, fabricated := false, false
-	for _, f := range gap.Files {
-		switch f.Path {
-		case "real.txt":
-			real = true
-		case "fabricated.txt":
-			fabricated = true
-		}
-	}
-	if !real || fabricated {
-		t.Fatalf("history-gap diff = %+v, want the last verified files and no fabricated path", gap.Files)
+	gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
+	if len(gap.Files) != 0 || gap.NotCurrent.Reported == "" {
+		t.Fatalf("history-gap diff = %+v, want it not current, with no files and the session's text", gap)
 	}
 }
 
@@ -574,8 +757,8 @@ func TestServerBoundsAHostilePackReceive(t *testing.T) {
 	newLiar := func() *lyingGit {
 		return &lyingGit{
 			refused: make(chan string, 1),
-			objects: func(stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
-				return stream.Send(&guestpb.Chunk{Data: oversizePack(over)})
+			objects: func(send func([]byte) error) error {
+				return send(oversizePack(over))
 			},
 		}
 	}
@@ -604,7 +787,9 @@ func TestServerBoundsAHostilePackReceive(t *testing.T) {
 		expectRefused(t, liar)
 		select {
 		case ev := <-p.diffs:
-			t.Fatalf("server published %+v from an oversized pack", ev.Payload)
+			if d, ok := ev.Payload.(events.RunDiffPayload); !ok || d.NotCurrent == nil || d.Tree != "" || len(d.Files) != 0 {
+				t.Fatalf("server published %+v from an oversized pack", ev.Payload)
+			}
 		default:
 		}
 	})
@@ -636,12 +821,15 @@ func TestServerBoundsAHostilePackReceive(t *testing.T) {
 func TestEvidenceStallDoesNotBlockTheEngine(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	liar := &lyingGit{stage: func() {
+	liar := &lyingGit{stage: func(ctx context.Context) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
-		<-release
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 	}}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
 	ctx := testContext(t)
@@ -682,12 +870,15 @@ func TestEvidenceStallDoesNotBlockTheEngine(t *testing.T) {
 func TestFilesWriteStallDoesNotBlockTheEngine(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	liar := &lyingGit{write: func() {
+	liar := &lyingGit{write: func(ctx context.Context) {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
-		<-release
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 	}}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
 	ctx := testContext(t)
@@ -785,7 +976,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 			t.Fatalf("commit's parent is %s, want %s", parent, head)
 		}
 		object := runGit(t, p.checkout, "cat-file", "commit", commit)
-		for _, want := range []string{"author Member <member@localhost>", "committer Aether <aether@localhost>", "gpgsig -----BEGIN SSH SIGNATURE", "\n\naether: a task\n"} {
+		for _, want := range []string{"author Member <member@localhost>", "committer Cloudfield <cloudfield@localhost>", "gpgsig -----BEGIN SSH SIGNATURE", "\n\naether: a task\n"} {
 			if !strings.Contains(object+"\n", want) {
 				t.Errorf("commit lacks %q:\n%s", want, object)
 			}
@@ -848,7 +1039,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = client.Close() })
-		sess, err := livesync.NewSession(livesync.Options{LocalDir: local, DataDir: t.TempDir(), Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		sess, err := livesync.NewSession(livesync.Options{LocalDir: local, Dial: func(ctx context.Context) (io.ReadWriteCloser, error) {
 			return client.Sync(ctx, string(testRun))
 		}})
 		if err != nil {
@@ -932,6 +1123,9 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 	p.down.Store(false)
 	commit, err := p.host.CommitAll(ctx, testRun, "wip: a task", domain.GitIdentity{}, nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err != nil {
 		t.Fatal(err)
 	}
 	p.down.Store(true)

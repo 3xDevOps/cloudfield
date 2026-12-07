@@ -11,11 +11,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func newSigner(t *testing.T) ssh.Signer {
@@ -89,7 +89,10 @@ func sameKeys(a, b map[string]string) bool {
 // after its control channel closed. The proxy records the edge's Ready
 // before passing it on, and a server reading anything else in its place
 // drops the channel, so enrolled means the server's first message after
-// Ready. Hello is the only message the server sends before Ready.
+// Ready. Hello is the only message the server sends before Ready. The
+// relay takes connections to a server it records as signing only once it
+// has verified that first message, after the proxy passed it on, so a
+// claimed server is enrolled once the relay has it online.
 func (h *harness) reenrolled(t *testing.T, s *serverNode, from int) {
 	t.Helper()
 	ready := h.proxy.await(t, "server "+s.id+" enrolled again", from, func(e logEntry) bool {
@@ -99,6 +102,15 @@ func (h *harness) reenrolled(t *testing.T, s *serverNode, from int) {
 	h.proxy.await(t, "server "+s.id+" past ready", from, func(e logEntry) bool {
 		_, hello := e.msg.(edgeproto.Hello)
 		return !e.fromEdge && !hello && e.link == ready.link
+	})
+	if ready.msg.(edgeproto.Ready).State != edgeproto.StateClaimed {
+		return
+	}
+	eventually(t, "server "+s.id+" online at the relay", func() error {
+		if !h.relay().Online(s.id) {
+			return errors.New("not online")
+		}
+		return nil
 	})
 }
 

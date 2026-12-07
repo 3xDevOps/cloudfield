@@ -20,9 +20,11 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/ops"
-	"github.com/3xDevOps/Aether/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/ops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 const (
@@ -90,6 +92,9 @@ func (h *handler) fetchClient(ctx context.Context, clientID string) (clientDoc, 
 		return clientDoc{}, fmt.Errorf("%s names client_id %q, not its own URL", clientID, doc.ClientID)
 	case doc.ClientName == "" || len(doc.RedirectURIs) == 0:
 		return clientDoc{}, fmt.Errorf("%s has no client_name or no redirect_uris", clientID)
+	}
+	if err := domain.CheckClientName(doc.ClientName); err != nil {
+		return clientDoc{}, fmt.Errorf("%s: %w", clientID, err)
 	}
 	return doc, nil
 }
@@ -188,11 +193,11 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 		h.redirectError(w, r, req, "invalid_target", "resource must be "+res.base)
 		return
 	}
-	page := consentPage{Client: clientLabel(req), Write: true, Universal: res.universal()}
+	page := consentPage{Client: clientLabel(req), Write: true, Universal: res.universal(), Retiring: h.retiring(res, h.now())}
 	bound := h.ssh.EdgeBindsSignIn()
 	if bound && r.Method == http.MethodGet && q.Has(edgeproto.ParamAssertion) {
 		h.renderError(w, "The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused. "+
-			"The edge's operator updates it; until then, connect with a code from aether mcp.")
+			"The edge's operator updates it; until then, connect with a code from cloudfield mcp.")
 		return
 	}
 	if signed := q.Get(edgeproto.ParamAssertion); signed != "" && res.universal() && h.ssh.EdgeAccess() == edgeproto.PolicyAccount {
@@ -325,7 +330,7 @@ func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res res
 		return
 	}
 	scopes := grantedScopes(r.PostForm["scope"])
-	page := consentPage{Request: signed, Client: clientLabel(req), Universal: res.universal(),
+	page := consentPage{Request: signed, Client: clientLabel(req), Universal: res.universal(), Retiring: h.retiring(res, h.now()),
 		Write: slices.Contains(scopes, string(ops.ScopeWrite)), Control: slices.Contains(scopes, string(ops.ScopeControl))}
 	now := h.now()
 	if req.Asserted != nil {
@@ -346,7 +351,7 @@ func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res res
 	grant, err := h.ssh.RedeemConnectorCode(r.PostFormValue("code"), now)
 	if errors.Is(err, sshd.ErrConnectorCode) {
 		h.recordWrong(from, now)
-		page.Error = "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or aether mcp, and paste it here."
+		page.Error = "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here."
 		h.renderConsent(w, http.StatusForbidden, page)
 		return
 	}
@@ -540,6 +545,19 @@ type consentPage struct {
 	Control bool
 	// Failed shows only Error, for a request that cannot continue.
 	Failed bool
+	// Retiring is the edge's notice that the address the page is at is
+	// retiring, nil when there is none.
+	Retiring *protocol.ConnectorNotice
+}
+
+// retiring is the edge's notice that res's address is retiring, nil when
+// there is none.
+func (h *handler) retiring(res resource, now time.Time) *protocol.ConnectorNotice {
+	n := h.noticeAt(res.base, now)
+	if n == nil || n.State != edgeproto.NoticeRetiring {
+		return nil
+	}
+	return n
 }
 
 // consentLogo is web/public/cloudfield-logo-small.svg, inlined because the
@@ -555,17 +573,17 @@ var consentTemplate = template.Must(template.New("consent").Funcs(template.FuncM
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#070b11">
+<meta name="theme-color" content="#181825">
 <title>{{if .Failed}}Cannot connect{{else}}Connect {{.Client}} to {{.Server}}{{if .Member}} as {{.Member}}{{end}}{{end}}</title>
 <style>
 /* These tokens mirror internal/edge/service/templates/edge.css. */
 :root{
---canvas:#070b11;--chrome:#0c141f;--raised:#151d2a;
---seam:rgb(247 240 228 / 0.09);--control-border:#717c8d;
---text:#f7f0e4;--text-muted:#97a3b5;
---accent-fill:#f5c542;--accent-fill-hover:#d8ad3a;--on-accent:#070b11;
---accent-text:#54e0d0;--focus-ring:#54e0d0;
---state-failed:#f05c4a;--state-needs-you:#f5c542;
+--canvas:#181825;--chrome:#11111b;--raised:#222233;
+--seam:rgb(205 214 244 / 0.1);--control-border:#8c91a8;
+--text:#cdd6f4;--text-muted:#a6adc8;
+--accent-fill:#fab387;--accent-fill-hover:#dc9e77;--on-accent:#11111b;
+--accent-text:#89dceb;--focus-ring:#89dceb;
+--state-failed:#f38ba8;--state-needs-you:#fab387;
 --card-shadow:0 1px 2px rgb(0 0 0 / 0.4);
 --radius-chip:5px;--radius-control:8px;--radius-panel:12px;
 --duration-hover:150ms;--ease-hover:cubic-bezier(0.25,0.1,0.25,1);
@@ -587,7 +605,9 @@ strong{font-weight:600}
 code{font-family:var(--font-code);font-size:.875em;background:var(--chrome);border:1px solid var(--seam);border-radius:var(--radius-chip);padding:0 4px}
 .note{color:var(--text-muted);font-size:15px}
 .error{padding:12px 16px;background:var(--chrome);border-left:2px solid var(--state-failed);border-radius:0 var(--radius-control) var(--radius-control) 0}
-fieldset{margin:0 0 16px;padding:4px 16px 0;border:1px solid var(--seam);border-radius:var(--radius-control)}
+{{if .Retiring}}.retiring{padding:12px 16px;background:var(--chrome);border-left:2px solid var(--state-needs-you);border-radius:0 var(--radius-control) var(--radius-control) 0}
+time{white-space:nowrap}
+{{end}}fieldset{margin:0 0 16px;padding:4px 16px 0;border:1px solid var(--seam);border-radius:var(--radius-control)}
 legend{padding:0 4px;color:var(--text-muted);font-size:15px;font-weight:500}
 fieldset label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;cursor:pointer}
 input[type=checkbox]{appearance:none;display:grid;place-content:center;width:20px;height:20px;margin:2px 0 0;border:1px solid var(--control-border);border-radius:var(--radius-chip);background:var(--chrome);cursor:pointer}
@@ -618,7 +638,8 @@ button:hover{background:var(--accent-fill-hover)}
 <p class="error">{{.Error}}</p>
 {{else}}
 <h1>Connect <strong>{{.Client}}</strong> to <strong>{{.Server}}</strong>{{if .Member}} as <strong>{{.Member}}</strong>{{end}}</h1>
-<p>Server <strong>{{.Server}}</strong> <code>{{.ServerID}}</code>{{if .Member}}, member <strong>{{.Member}}</strong>{{end}}, client <strong>{{.Client}}</strong>.</p>
+{{with .Retiring}}<p class="retiring">This address is retiring{{with .Date}} on <time>{{.}}</time>{{end}}.{{with .URL}} Add the connector at <code>{{.}}</code> instead.{{else}} Ask this server's admin where to add the connector instead.{{end}} Connecting here still works until it is retired.</p>
+{{end}}<p>Server <strong>{{.Server}}</strong> <code>{{.ServerID}}</code>{{if .Member}}, member <strong>{{.Member}}</strong>{{end}}, client <strong>{{.Client}}</strong>.</p>
 <p>It acts as you. It can always list workspaces, agents and runs and read run history; every member can read every run on this server, so it can read all of them.</p>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <form method="post">
@@ -633,7 +654,7 @@ button:hover{background:var(--accent-fill-hover)}
 <p>Allow only if you started connecting {{.Client}} to Cloudfield yourself just now.</p>
 {{if .Member}}<p>You signed in at the edge as {{.Account}}, which this server admits as {{.Member}}.</p>
 <p><button type="submit" autofocus><strong>Allow</strong></button></p>
-{{else}}<p><label for="code">Paste the code from Settings → ChatGPT and Claude in the Cloudfield app, or <code>aether mcp</code>:</label></p>
+{{else}}<p><label for="code">Paste the code from Settings → ChatGPT and Claude in the Cloudfield app, or <code>cloudfield mcp</code>:</label></p>
 <p class="row"><input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required autofocus><button type="submit"><strong>Allow</strong></button></p>{{end}}
 </form>
 {{end}}

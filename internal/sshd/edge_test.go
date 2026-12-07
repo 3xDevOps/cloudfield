@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,10 +16,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // relayedConn stands in for a WebSocket-backed conn: its RemoteAddr is not
@@ -525,7 +526,7 @@ func (e *testEnv) approvalCode(t *testing.T, signer ssh.Signer, banner string) s
 		return r.ApprovalCode
 	}
 	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(signer.PublicKey()))
-	if err != nil || string(dev.ID) != r.DeviceID || !strings.Contains(banner, "aether device approve "+r.DeviceID+"\n") ||
+	if err != nil || string(dev.ID) != r.DeviceID || !strings.Contains(banner, "cloudfield device approve "+r.DeviceID+"\n") ||
 		dev.ApprovalCode == "" || strings.Contains(banner, dev.ApprovalCode) {
 		t.Fatalf("approval banner = %q for device %+v, %v", banner, dev, err)
 	}
@@ -629,6 +630,66 @@ func TestEdgeDeviceRevokeRefusesAndCloses(t *testing.T) {
 	e.mustRefuseEdge(t, octo, laptop, "laptop", `device "laptop" was revoked`)
 }
 
+// Revoking the device, removing the account or removing the member a
+// connection signed in with answers on that connection before closing it. An hour's
+// revalidateInterval leaves the close to the revoke itself.
+func TestSelfRevokeRepliesThenCloses(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop, phone := newSigner(t), newSigner(t)
+	approveAsAdmin(t, e, e.refusedForApproval(t, octo, laptop, "laptop"))
+	live := e.mustDialEdge(t, octo, laptop, "laptop")
+	self := controlClientOn(t, live)
+	m := serverInfoMember(t, self)
+	approveAsAdmin(t, e, e.refusedForApproval(t, octo, phone, "phone"))
+	other := e.mustDialEdge(t, octo, phone, "phone")
+	serverInfoMember(t, controlClientOn(t, other))
+
+	dev, err := identities(t, e).GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(phone.PublicKey()))
+	if err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	var revoked protocol.MemberDeviceResult
+	if err = controlClientOn(t, other).Call(protocol.MethodMemberDeviceRevoke,
+		protocol.MemberDeviceRevokeParams{DeviceID: string(dev.ID)}, &revoked); err != nil {
+		t.Fatalf("revoke the device of this connection: %v", err)
+	}
+	if revoked.Device.Status != string(domain.DeviceRevoked) {
+		t.Fatalf("revoked device = %+v", revoked.Device)
+	}
+	waitClosed(t, other)
+	serverInfoMember(t, self)
+	tablet := newSigner(t)
+	approveAsAdmin(t, e, e.refusedForApproval(t, octo, tablet, "tablet"))
+	bystander := e.mustDialEdge(t, octo, tablet, "tablet")
+
+	var removed protocol.MemberIdentityRemoveResult
+	if err = self.Call(protocol.MethodMemberIdentityRemove,
+		protocol.MemberIdentityRemoveParams{MemberID: m.ID, Provider: octo.Provider, Subject: octo.Subject}, &removed); err != nil {
+		t.Fatalf("remove the account of this connection: %v", err)
+	}
+	if !slices.ContainsFunc(removed.Revoked, func(d protocol.Device) bool {
+		return d.Label == "laptop" && d.Status == string(domain.DeviceRevoked)
+	}) {
+		t.Fatalf("revoked %+v, want the laptop among them", removed.Revoked)
+	}
+	waitClosed(t, bystander)
+	waitClosed(t, live)
+
+	asSuperAdmin(t, e)
+	signer, admin := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
+	conn, err := e.dialWith(signer, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err = controlClientOn(t, conn).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(admin.ID)}, nil); err != nil {
+		t.Fatalf("remove the member of this connection: %v", err)
+	}
+	waitClosed(t, conn)
+}
+
 func TestEdgeMemberRemovalClosesLiveConnections(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withPolicy(edgeproto.PolicyAccount))
@@ -702,8 +763,8 @@ func TestEdgeHandshakeFloodKeepsDirectPathOpen(t *testing.T) {
 const testClaimCode = "wqc4lsjvzdzrwq3k5dabdtajwj-abcdefghijklmnop"
 
 // fakeClaimCode stands in for the edge agent's claim code state: five
-// attempts, the code destroyed once it claimed, and the admin member the
-// code names, if any.
+// attempts, the code destroyed once it claimed or, when it names an admin
+// member, once the claim called admit, and that admin member, if any.
 type fakeClaimCode struct {
 	mu       sync.Mutex
 	left     int
@@ -714,7 +775,7 @@ type fakeClaimCode struct {
 
 func newFakeClaimCode() *fakeClaimCode { return &fakeClaimCode{left: edgeproto.ClaimCodeAttempts} }
 
-func (f *fakeClaimCode) attempt(code string, claim func(admin string) error) error {
+func (f *fakeClaimCode) attempt(code string, claim func(admin string, admit func() error) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.attempts = append(f.attempts, code)
@@ -726,7 +787,7 @@ func (f *fakeClaimCode) attempt(code string, claim func(admin string) error) err
 		return edgeproto.RefusalClaimWrong
 	}
 	f.left--
-	if err := claim(f.admin); err != nil {
+	if err := claim(f.admin, func() error { f.used = f.admin != ""; return nil }); err != nil {
 		return err
 	}
 	f.used = true
@@ -1077,7 +1138,7 @@ func TestUnclaimedServerRefusesInvitationsAndOwnerlessOneDoesNot(t *testing.T) {
 	var pe *protocol.Error
 	for method, params := range calls {
 		if err := admin.Call(method, params, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState ||
-			!strings.HasPrefix(pe.Message, method+": the edge has not recorded this server yet") || !strings.Contains(pe.Message, "aether edge connect") {
+			!strings.HasPrefix(pe.Message, method+": the edge has not recorded this server yet") || !strings.Contains(pe.Message, "cloudfield edge connect") {
 			t.Fatalf("%s on an unclaimed server = %v, want CodeInvalidState", method, err)
 		}
 	}
@@ -1111,7 +1172,7 @@ func TestEdgeDeviceKeyOnTheDirectPath(t *testing.T) {
 				t.Fatalf("first relayed connection under %s: %v", policy, err)
 			}
 			var banner strings.Builder
-			if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "aether device approve") {
+			if _, err := e.dialWith(laptop, &banner); err == nil || !strings.Contains(banner.String(), "cloudfield device approve") {
 				t.Fatalf("direct dial with an unapproved device key: %v, banner %q", err, banner.String())
 			}
 			if err := approveByCode(controlClient(t, e), e.approvalCode(t, laptop, banner.String()), nil); err != nil {

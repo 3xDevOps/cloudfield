@@ -19,7 +19,7 @@ import {
   terminalZoomKey,
   whenTerminalFontReady,
 } from '@/lib/term-font'
-import { clipboardKeys } from '@/lib/term-clipboard'
+import { clipboardKeys, registerTerminalCopy } from '@/lib/term-clipboard'
 import { standardGeometry } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 
@@ -128,6 +128,8 @@ export interface XtermController {
    */
   hostRef: React.RefCallback<HTMLDivElement>
   terminal: Terminal | null
+  /** Enabled, but waiting for fresh state before the terminal is created. */
+  held: boolean
   ready: boolean
   /** The pane's requested geometry, independent of the shared PTY grid. */
   geometry: () => { cols: number; rows: number }
@@ -343,6 +345,9 @@ export function useXterm({
   // Zoom is one preference across every terminal, so it comes from the store
   // rather than from each caller.
   const fontSize = useStore((s) => s.terminalFontSize)
+  // Saved state paints under a banner that leaves when fresh state lands; a
+  // terminal created before then would size its PTY twice.
+  const fresh = useStore((s) => s.hydrated && s.staleSince === null)
   const appliedFontSize = useRef(fontSize)
   const [modifiers, setModifiers] = useState(noModifiers)
   const modifiersRef = useRef(noModifiers)
@@ -519,7 +524,7 @@ export function useXterm({
 
 
   useEffect(() => {
-    if (!enabled || !host) return
+    if (!enabled || !fresh || !host) return
     serverSize.current = null
     requestedSize.current = standardGeometry
 
@@ -539,6 +544,7 @@ export function useXterm({
       // would throw its scrollback away, so the size is applied below.
       fontSize: (appliedFontSize.current = useStore.getState().terminalFontSize),
       fontFamily: terminalFontFamily,
+      macOptionClickForcesSelection: true,
       scrollback: Math.max(0, Math.floor(scrollback)),
       scrollOnEraseInDisplay: true,
       cursorBlink: false,
@@ -580,6 +586,7 @@ export function useXterm({
       created.loadAddon(searchAddon)
       setSearch(searchAddon)
       created.open(host)
+      const unregisterCopy = registerTerminalCopy(created, host)
       liveTerminal.current = created
       setTerminal(created)
 
@@ -623,7 +630,16 @@ export function useXterm({
       // make the shared PTY smaller than this pane's requested geometry.
       const resize = () => {
         if (followRef.current) return
-        const proposed = fit.proposeDimensions()
+        // A mirror drawn scaled to its pane still asks for the grid its pane holds at the chosen text size.
+        const drawn = created.options.fontSize
+        let proposed = fit.proposeDimensions()
+        if (drawn !== appliedFontSize.current) {
+          const intent = captureViewport(created, viewportInteractionRevision.current)
+          created.options.fontSize = appliedFontSize.current
+          proposed = fit.proposeDimensions()
+          created.options.fontSize = drawn
+          restoreViewport(created, intent, viewportInteractionRevision.current)
+        }
         if (!proposed) return
         requestedSize.current = proposed
         if (!serverSize.current) created.resize(proposed.cols, proposed.rows)
@@ -688,6 +704,7 @@ export function useXterm({
       })
       observer.observe(host)
       teardown = () => {
+        unregisterCopy()
         host.removeEventListener('wheel', noteViewportInteraction)
         host.removeEventListener('touchmove', noteViewportInteraction)
         host.removeEventListener('pointerdown', noteScrollbarInteraction)
@@ -727,7 +744,7 @@ export function useXterm({
         setFindOpen(false)
       }
     }
-  }, [clearModifiers, enabled, host, scrollback, updateModifiers])
+  }, [clearModifiers, enabled, fresh, host, scrollback, updateModifiers])
 
   useEffect(() => {
     resizeRef.current?.()
@@ -751,6 +768,7 @@ export function useXterm({
   return {
     hostRef: setHost,
     terminal,
+    held: enabled && !fresh,
     ready: terminal !== null,
     geometry,
     setGeometry,

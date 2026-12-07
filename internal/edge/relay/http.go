@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // connectorCSP sandboxes every forwarded response. The relay origin also
@@ -84,8 +84,8 @@ func (r *Relay) noteHTTPLimit(serverID string) {
 	r.httpLimited[serverID] = now
 	inProgress := 0
 	if !burst {
-		for _, o := range r.conns {
-			if o.serverID == serverID && o.kind == edgeproto.KindHTTP {
+		for o := range r.byServer[serverID] {
+			if o.kind == edgeproto.KindHTTP {
 				inProgress++
 			}
 		}
@@ -105,8 +105,8 @@ func (r *Relay) admitHTTPLocked(reg *registration) error {
 		return noMCPEndpoint{name: reg.name, id: reg.id, agentVersion: reg.agentVersion}
 	}
 	n := 0
-	for _, o := range r.conns {
-		if o.serverID == reg.id && o.kind == edgeproto.KindHTTP {
+	for o := range r.byServer[reg.id] {
+		if o.kind == edgeproto.KindHTTP {
 			n++
 		}
 	}
@@ -221,8 +221,32 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, serverID strin
 	}
 }
 
-// countConnector counts a connector request to serverID by the relay
-// origin it came in on and the server's protocol version.
+// retiringHeader is edgeproto.HeaderRetiring's value for answers on the
+// relay origin origin, empty unless it is retiring.
+func (r *Relay) retiringHeader(origin string) string {
+	for _, n := range r.notices {
+		if n.State == edgeproto.NoticeRetiring && n.Origin == origin {
+			return edgeproto.FormatRetiring(n.Replacement, n.Date)
+		}
+	}
+	return ""
+}
+
+// connectorUseInterval is the least time between two records of
+// connector requests to one server through one relay origin,
+// connectorRetry the least time before one that failed is tried again,
+// and connectorPruneMin the least size of connectorUsed that drops
+// expired entries.
+const (
+	connectorUseInterval = time.Hour
+	connectorRetry       = time.Minute
+	connectorPruneMin    = 64
+)
+
+type connectorUse struct{ serverID, origin string }
+
+// countConnector counts a connector request to serverID, as it arrives,
+// by the relay origin it came in on and the server's protocol version.
 func (r *Relay) countConnector(req *http.Request, serverID string) {
 	k := ConnectorKey{Origin: r.originOf(req)}
 	r.mu.Lock()
@@ -235,6 +259,48 @@ func (r *Relay) countConnector(req *http.Request, serverID string) {
 	r.refusalsMu.Unlock()
 }
 
+// noteConnector records, with a ConnectorRecorder, a connector request
+// through origin that the edge sent on to reg, the claimed server's
+// registration that admitted its connection: at most once a
+// connectorUseInterval, in the background, and never once the relay is
+// closing.
+func (r *Relay) noteConnector(ctx context.Context, reg *registration, origin string) {
+	if r.connectors == nil {
+		return
+	}
+	use := connectorUse{reg.id, origin}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || now.Sub(r.connectorUsed[use]) < connectorUseInterval {
+		return
+	}
+	if len(r.connectorUsed) >= r.connectorPruneAt {
+		maps.DeleteFunc(r.connectorUsed, func(_ connectorUse, at time.Time) bool { return now.Sub(at) >= connectorUseInterval })
+		r.connectorPruneAt = max(2*len(r.connectorUsed), connectorPruneMin)
+	}
+	r.connectorUsed[use] = now
+	r.recording.Go(func() { r.recordConnector(context.WithoutCancel(ctx), use, now) })
+}
+
+// recordConnector writes use, reserved at reserved in connectorUsed. A
+// failed write keeps the reservation for connectorRetry only, so the next
+// request after that tries again.
+func (r *Relay) recordConnector(ctx context.Context, use connectorUse, reserved time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, directoryTimeout)
+	defer cancel()
+	err := r.connectors.ConnectorUsed(ctx, use.serverID, use.origin)
+	if err == nil {
+		return
+	}
+	slog.Warn("relay: connector request not recorded", "server", use.serverID, "origin", use.origin, "error", err)
+	r.mu.Lock()
+	if r.connectorUsed[use].Equal(reserved) {
+		r.connectorUsed[use] = time.Now().Add(connectorRetry - connectorUseInterval)
+	}
+	r.mu.Unlock()
+}
+
 // forwardOnce sends req to serverID and writes the answer, or the
 // refusal, to w. It writes nothing and returns the refusal when the edge
 // refused the request as not connected before it was written to the
@@ -245,15 +311,29 @@ func (r *Relay) forwardOnce(w http.ResponseWriter, req *http.Request, serverID s
 	defer cancel(nil)
 	cw := &connWait{r: r, serverID: serverID, cancel: cancel}
 	defer cw.got(false)
+	// admitted is the registration that admitted the connection the
+	// request goes out on: only a claimed server's admits one.
+	var admitted *registration
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn: func(string) { cw.wait() },
-		GotConn: func(httptrace.GotConnInfo) { cw.got(true) },
+		GotConn: func(info httptrace.GotConnInfo) {
+			if h, ok := info.Conn.(*httpConn); ok {
+				admitted = h.c.reg
+			}
+			cw.got(true)
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil && admitted != nil {
+				r.noteConnector(client.Context(), admitted, r.originOf(client))
+			}
+		},
 	})
 	req = req.WithContext(ctx)
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	addr, origin := clientAddr(req.RemoteAddr), r.originOf(client)
+	retiring := r.retiringHeader(origin)
 	var unsent error
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -274,10 +354,14 @@ func (r *Relay) forwardOnce(w http.ResponseWriter, req *http.Request, serverID s
 				unsent = err
 				return
 			}
+			// A 1xx answer before the failure cleared the header map.
+			if retiring != "" {
+				w.Header().Set(edgeproto.HeaderRetiring, retiring)
+			}
 			r.refuseHTTP(w, client, serverID, err)
 		},
 	}
-	proxy.ServeHTTP(&responseFilter{ResponseWriter: w}, req)
+	proxy.ServeHTTP(&responseFilter{ResponseWriter: w, retiring: retiring}, req)
 	return unsent
 }
 
@@ -428,7 +512,7 @@ func (r *Relay) dialHTTP(ctx context.Context, _, addr string) (net.Conn, error) 
 	if err != nil {
 		return nil, err
 	}
-	c, server, err := r.open(ctx, edgeproto.KindHTTP, serverID, edgeproto.Account{}, edgeproto.Device{}, netip.AddrPort{}, "")
+	c, server, err := r.open(ctx, edgeproto.KindHTTP, serverID, edgeproto.Account{}, edgeproto.Device{}, netip.AddrPort{}, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -480,11 +564,13 @@ func (h *httpConn) Close() error {
 }
 
 // responseFilter writes a server's answer with only responseHeaders and
-// the CSP stamp. It drops 1xx responses and trailers, which ReverseProxy
-// writes with whatever headers the server sent.
+// the CSP stamp, and retiring, when set, as edgeproto.HeaderRetiring. It
+// drops 1xx responses and trailers, which ReverseProxy writes with
+// whatever headers the server sent.
 type responseFilter struct {
 	http.ResponseWriter
-	wrote bool
+	retiring string
+	wrote    bool
 }
 
 // Header is a scratch map once the header is written, so nothing set
@@ -508,6 +594,9 @@ func (f *responseFilter) WriteHeader(code int) {
 		}
 	}
 	h.Set("Content-Security-Policy", connectorCSP)
+	if f.retiring != "" {
+		h.Set(edgeproto.HeaderRetiring, f.retiring)
+	}
 	f.ResponseWriter.WriteHeader(code)
 }
 

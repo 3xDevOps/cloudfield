@@ -9,13 +9,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestBackoffDelay(t *testing.T) {
@@ -311,7 +312,7 @@ func TestNewValidatesAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := d.cfg
-	if c.User != "aether" || c.Remote != "aether" || c.BaseBranch != "main" || c.GitPath != "git" {
+	if c.User != "cloudfield" || c.Remote != "aether" || c.BaseBranch != "main" || c.GitPath != "git" {
 		t.Errorf("defaults = %+v", c)
 	}
 	if c.PushInterval <= 0 || c.CatchupInterval <= 0 {
@@ -398,6 +399,14 @@ func TestRunExitsWhenExecutableIsReplaced(t *testing.T) {
 	next := path + ".new"
 	if err := os.WriteFile(next, []byte("v2"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	// Windows refuses to rename over a file another handle has open, and the
+	// watcher opens path on every poll, so its updater moves the old file
+	// aside first.
+	if runtime.GOOS == "windows" {
+		if err := os.Rename(path, path+".old"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Rename(next, path); err != nil {
 		t.Fatal(err)

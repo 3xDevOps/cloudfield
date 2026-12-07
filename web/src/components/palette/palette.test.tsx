@@ -6,7 +6,7 @@ import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { agentInfo, alice, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
+import { agentInfo, alice, assistantOn, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async () => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -77,6 +77,57 @@ function SearchButton() {
 }
 
 describe('command palette', () => {
+  // The store holds the newest finished sessions; a server from before pages answers every session to any question.
+  it('asks only a server that pages for older sessions matching the words typed', async () => {
+    const old = run({ id: 'run_old', task: 'port the ledger export', status: 'merged' })
+    vi.mocked(api.runList).mockResolvedValue({ runs: [old] })
+    useStore.setState({ runsPaged: false })
+    open()
+    const search = screen.getByRole('combobox')
+    fireEvent.change(search, { target: { value: 'ledger' } })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(api.runList).not.toHaveBeenCalled()
+
+    act(() => useStore.setState({ runsPaged: true }))
+    expect(await screen.findByRole('option', { name: /port the ledger export/ })).toBeDefined()
+    expect(api.runList).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, query: 'ledger' })
+    // A hit is a row of the palette alone: typing adds no session to the lists behind it.
+    expect(useStore.getState().runs.run_old).toBeUndefined()
+  })
+
+  it("finds a person's sessions by their name and shows only theirs on Home", async () => {
+    const theirs = run({ id: 'run_bob', task: 'port the billing page', member_id: bob.id })
+    useStore.setState({
+      info: serverInfo,
+      members: { [alice.id]: alice, [bob.id]: bob },
+      runs: { [active.id]: toRecord(active), [theirs.id]: toRecord(theirs) },
+      ownerFilter: '',
+      route: { name: 'overview', params: {} },
+    })
+    open()
+    const search = await screen.findByRole('combobox')
+    expect(search.getAttribute('placeholder')).toBe('Search commands, sessions, people, workspaces…')
+
+    fireEvent.change(search, { target: { value: 'billing' } })
+    expect(within(await screen.findByRole('group', { name: 'Sessions' })).getByRole('option', { name: /port the billing page/ })).toBeDefined()
+    expect(screen.queryByRole('group', { name: 'Bob' })).toBeNull()
+
+    fireEvent.change(search, { target: { value: 'ali' } })
+    const yours = await screen.findByRole('group', { name: 'Alice (you)' })
+    expect(within(yours).getByRole('option', { name: 'Show only your sessions' })).toBeDefined()
+    expect(within(yours).getByRole('option', { name: /rewrite the checkout flow/ })).toBeDefined()
+
+    fireEvent.change(search, { target: { value: 'BO' } })
+    const group = await screen.findByRole('group', { name: 'Bob' })
+    expect(within(group).getByRole('option', { name: /port the billing page/ })).toBeDefined()
+    expect(within(group).queryByRole('option', { name: /rewrite the checkout flow/ })).toBeNull()
+    fireEvent.click(within(group).getByRole('option', { name: "Show only Bob's sessions" }))
+
+    expect(useStore.getState().ownerFilter).toBe(bob.id)
+    expect(useStore.getState().route).toEqual({ name: 'board', params: {} })
+    expect(useStore.getState().paletteOpen).toBe(false)
+  })
+
   // xterm swallows Tab, so this shortcut is the way out of a terminal; a modal
   // still claims it.
   it.each([
@@ -224,7 +275,7 @@ describe('command palette', () => {
     useStore.setState({ route: { name: 'run', params: { runId: active.id } } })
     open()
     const search = await screen.findByRole('combobox')
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Open the board' }).getAttribute('aria-selected')).toBe('true'))
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Open Home' }).getAttribute('aria-selected')).toBe('true'))
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(useStore.getState().route).toEqual({ name: 'board', params: {} })
     expect(api.runKill).not.toHaveBeenCalled()
@@ -382,10 +433,10 @@ describe('command palette', () => {
     await userEvent.type(search, 'rewrite')
     await waitFor(() => expect(screen.getByRole('option', { name: /rewrite the checkout flow/ }).getAttribute('aria-selected')).toBe('true'))
     await userEvent.clear(search)
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Open the board' }).getAttribute('aria-selected')).toBe('true'))
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Open Home' }).getAttribute('aria-selected')).toBe('true'))
     await userEvent.type(search, 'rewrite')
     await userEvent.keyboard('{Backspace>7/}')
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Open the board' }).getAttribute('aria-selected')).toBe('true'))
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Open Home' }).getAttribute('aria-selected')).toBe('true'))
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(useStore.getState().route).toEqual({ name: 'board', params: {} })
   })
@@ -578,6 +629,7 @@ describe('command palette', () => {
         route: { name: 'run', params: { runId: active.id } },
         pausedRuns: { [active.id]: false },
         capabilities: { gateway: 'local', methods: ['*'], ws: ['terminal'], local: ['forward.start'] },
+        assistantStatus: assistantOn,
       })
     })
 
@@ -636,7 +688,7 @@ describe('command palette', () => {
 
     it('says so when nothing matches', async () => {
       expect(await search('output')).toEqual([])
-      expect(screen.getByText('No commands, sessions, or workspaces match.')).toBeTruthy()
+      expect(screen.getByText('No commands, sessions, people, or workspaces match.')).toBeTruthy()
     })
   })
 
@@ -649,7 +701,7 @@ describe('command palette', () => {
       useStore.setState({ info: null })
     })
     open()
-    await screen.findByText('Open the board')
+    await screen.findByText('Open Home')
     expect(screen.queryByText('New session…')).toBeNull()
     await userEvent.type(screen.getByRole('combobox'), 'launch')
     expect(screen.queryByText('New session…')).toBeNull()

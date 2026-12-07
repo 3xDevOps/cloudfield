@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // A session idle for 7 days, asleep or waiting for its owner, is closed as
@@ -59,7 +59,7 @@ func TestAnIdleSleepingVMIsClosedOnlyOnceItWakes(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	var free atomic.Uint64
-	free.Store(1 << 30)
+	free.Store(512 << 20)
 	setFreeBytes(e, &free)
 	later := time.Now().UTC().Add(idleCloseAfter + time.Hour)
 

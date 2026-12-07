@@ -14,27 +14,31 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // resolve finds ref in its registry, anonymously as Docker pulls it, or for
-// an aether/ reference in Docker. cleanup removes the spooled docker save.
-func (s *Store) resolve(ctx context.Context, ref string) (v1.Image, func(), error) {
+// an aether/ reference in Docker. digest is the one the registry serves for
+// ref, "" for an image from Docker. cleanup removes the spooled docker save.
+func (s *Store) resolve(ctx context.Context, ref string) (img v1.Image, digest string, cleanup func(), err error) {
 	if runtime.LocalOnlyImage(ref) {
-		return s.fromDocker(ctx, ref)
+		img, cleanup, err = s.fromDocker(ctx, ref)
+		return img, "", cleanup, err
 	}
 	parsed, err := name.ParseReference(ref)
 	if err != nil {
-		return nil, nil, fmt.Errorf("vmimage: image reference %s: %w", ref, err)
+		return nil, "", nil, fmt.Errorf("vmimage: image reference %s: %w", ref, err)
 	}
-	img, err := remote.Image(parsed, remote.WithContext(ctx),
+	desc, err := remote.Get(parsed, remote.WithContext(ctx),
 		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: goruntime.GOARCH}))
-	if err != nil {
-		return nil, nil, fmt.Errorf("vmimage: pull %s: %w", ref, err)
+	if err == nil {
+		img, err = desc.Image()
 	}
-	return img, func() {}, nil
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("vmimage: pull %s: %w", ref, err)
+	}
+	return img, desc.Digest.String(), func() {}, nil
 }
 
 func (s *Store) fromDocker(ctx context.Context, ref string) (v1.Image, func(), error) {
@@ -45,20 +49,13 @@ func (s *Store) fromDocker(ctx context.Context, ref string) (v1.Image, func(), e
 	if err != nil {
 		return nil, nil, err
 	}
-	spool, err := os.CreateTemp(s.tmpDir(), "docker-save-*.tar")
-	if err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("vmimage: spool %s: %w", ref, err), rc.Close())
-	}
-	cleanup := func() { _ = os.Remove(spool.Name()) }
-	_, err = io.Copy(spool, rc)
-	if err = errors.Join(err, rc.Close(), spool.Close()); err != nil {
+	img, cleanup, err := s.spoolImage(ref, "Docker", rc)
+	if closeErr := rc.Close(); closeErr != nil && err == nil {
 		cleanup()
-		return nil, nil, fmt.Errorf("vmimage: read %s from Docker: %w", ref, err)
+		err = fmt.Errorf("vmimage: read %s from Docker: %w", ref, closeErr)
 	}
-	img, err := tarball.ImageFromPath(spool.Name(), nil)
 	if err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("vmimage: read %s from Docker: %w", ref, err)
+		return nil, nil, err
 	}
 	return img, cleanup, nil
 }
@@ -125,10 +122,11 @@ func extractImage(ctx context.Context, img v1.Image, dir string) error {
 	defer func() { _ = root.Close() }()
 	rc := mutate.Extract(img)
 	err = extract(ctx, rc, root)
-	if err == nil {
-		// mutate.Extract ends the tar cleanly even when a layer fails and
-		// reports the failure after it, so read on to the end.
-		_, err = io.Copy(io.Discard, rc)
+	// mutate.Extract ends the tar cleanly even when a layer fails and
+	// reports the failure after it, so a read past where extract stopped
+	// returns that failure, or data when extract stopped on its own error.
+	if _, readErr := rc.Read(make([]byte, 1)); readErr != nil && !errors.Is(readErr, io.EOF) {
+		err = sourceError{fmt.Errorf("vmimage: read image layers: %w", readErr)}
 	}
 	return errors.Join(err, rc.Close())
 }

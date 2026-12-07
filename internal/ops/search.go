@@ -3,10 +3,9 @@ package ops
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // search and fetch take OpenAI's exact deep research shapes, which ChatGPT
@@ -46,49 +45,21 @@ const (
 	maxResults = 10
 )
 
-func hits(text string, words []string) int {
-	text = strings.ToLower(text)
-	n := 0
-	for _, w := range words {
-		if strings.Contains(text, w) {
-			n++
-		}
-	}
-	return n
-}
-
 func search(ctx context.Context, c calls, in searchInput) (string, any, error) {
-	words := strings.Fields(strings.ToLower(in.Query))
 	l, err := dashboardLinks(ctx, c.read)
 	if err != nil {
 		return "", nil, err
 	}
-	var runs protocol.RunListResult
-	if err = c.read(ctx, protocol.MethodRunList, protocol.RunListParams{}, &runs); err != nil {
+	// The server ranks: the sessions holding the most of the words first.
+	var found protocol.RunListResult
+	if err = c.read(ctx, protocol.MethodRunList, protocol.RunListParams{Query: in.Query, Any: true}, &found); err != nil {
 		return "", nil, err
 	}
-	type scored struct {
-		searchResult
-		score int
-		at    string
-	}
-	var found []scored
-	for _, r := range runs.Runs {
-		if n := hits(r.Title+" "+r.Task, words); n > 0 {
-			found = append(found, scored{searchResult{runPrefix + r.ID, runTitle(r), l.run(r.ID)}, n, r.CreatedAt})
-		}
-	}
-	slices.SortStableFunc(found, func(a, b scored) int {
-		if a.score != b.score {
-			return b.score - a.score
-		}
-		return strings.Compare(b.at, a.at)
-	})
 	out := struct {
 		Results []searchResult `json:"results"`
 	}{Results: []searchResult{}}
-	for _, f := range found[:min(len(found), maxResults)] {
-		out.Results = append(out.Results, f.searchResult)
+	for _, r := range found.Runs[:min(len(found.Runs), maxResults)] {
+		out.Results = append(out.Results, searchResult{runPrefix + r.ID, runTitle(r), l.run(r.ID)})
 	}
 	return "", out, nil
 }
@@ -125,6 +96,9 @@ func fetchRun(ctx context.Context, read Call, l links, id string) (fetchResult, 
 	fmt.Fprintf(&b, "Session %s, %s with %s, created %s.\n%s\nTitle: %s\nTask: %s\n", r.ID, r.Status, r.Harness, r.CreatedAt, untrustedBelow, r.Title, r.Task)
 	if r.Reason != "" {
 		fmt.Fprintf(&b, "Reason: %s\n", r.Reason)
+	}
+	if r.Warning != "" {
+		fmt.Fprintf(&b, "Warning: %s\n", r.Warning)
 	}
 	for _, rep := range reps {
 		fmt.Fprintf(&b, "Report %s at %s: %s\n", rep.Outcome, rep.At, rep.Summary)

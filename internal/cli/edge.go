@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // edgeDomain is the domain of the logical host names git remotes use for
@@ -24,16 +26,24 @@ const edgeDomain = "edge.aether.invalid"
 const (
 	// directTimeout is how long a link with an edge waits for its direct
 	// address before it tries the edge.
-	directTimeout    = 3 * time.Second
-	handshakeTimeout = 20 * time.Second
+	directTimeout = 3 * time.Second
 )
+
+// handshakeTimeout bounds an SSH handshake through the edge.
+var handshakeTimeout = 20 * time.Second
 
 // EdgeHost is the logical host name of serverID in git remote URLs.
 func EdgeHost(serverID string) string { return serverID + "." + edgeDomain }
 
-// ServerIDFromEdgeHost returns the server id of a logical edge host name.
+// ServerIDFromEdgeHost returns the server id of a logical edge host name
+// in edgeDomain or in edge.cloudfield.invalid.
 func ServerIDFromEdgeHost(host string) (string, bool) {
-	return edgeproto.ServerIDFromHostname(host, edgeDomain)
+	for _, domain := range []string{edgeDomain, "edge.cloudfield.invalid"} {
+		if id, ok := edgeproto.ServerIDFromHostname(host, domain); ok {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // DialLinked opens an SSH client connection to the server of cfg, a link
@@ -86,7 +96,7 @@ func DialLinked(ctx context.Context, cfg Config, user string) (*ssh.Client, erro
 		case errors.As(directErr, &refused):
 			directErr = refused.err
 		}
-		fmt.Fprintf(os.Stderr, "aether: %v\naether: reached server %s through %s instead\n", directErr, cfg.ServerID, cfg.EdgeURL)
+		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead\n", directErr, cfg.ServerID, cfg.EdgeURL)
 		return client, nil
 	}
 	return nil, fmt.Errorf("cli: server %s is unreachable\n  direct: %w\n  edge: %w", cfg.ServerID, directErr, edgeErr)
@@ -121,12 +131,21 @@ func dialEdge(ctx context.Context, dir string, cfg Config, signer ssh.Signer) (*
 		}
 		return nil, fail
 	}
+	reportFallback(nc, edge, cfg.ServerID)
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(cfg.ServerID), edgeproto.AccountUser(session.Account.Account), signer,
 		pinnedHostKey(cfg.ServerID, "the linked server"))
 	if err != nil {
 		return nil, edgeFailure(edge, cfg.ServerID, &session, handshakeLayer(err), err)
 	}
 	return client, nil
+}
+
+// reportFallback says on stderr why nc, which reached serverID, came
+// through edge instead of the regional relay edge named, when it did.
+func reportFallback(nc *edgeclient.Conn, edge *edgeclient.Client, serverID string) {
+	if nc.Fallback != nil {
+		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead\n", nc.Fallback, serverID, edge.Host())
+	}
 }
 
 // DialClaim claims the server that code, a claim code as aether-server
@@ -165,12 +184,43 @@ func DialClaim(ctx context.Context, cfg Config, code string) (*Conn, error) {
 	if err != nil {
 		return nil, edgeFailure(edge, serverID, &session, relayLayer(err), err)
 	}
+	start := time.Now()
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(serverID), user, signer, pinnedHostKey(serverID, "the server the claim code names"))
 	if err != nil {
-		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), err)
+		// The handshake's own deadline, not the caller's cancellation.
+		timedOut := ctx.Err() == nil && time.Since(start) >= handshakeTimeout
+		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), unconfirmedClaim(err, timedOut))
 	}
 	return &Conn{client: client, cfg: cfg}, nil
 }
+
+// unconfirmedClaim is err, a failed claim handshake, with what to do when
+// the connection ended without the server's answer: dropped, reset,
+// closed by an edge that stopped, which ends the connections it relays
+// with RefusalNotConnected, or, when timedOut, past the handshake's own
+// deadline, whose error the relayed connection reports in more than one
+// form. The server may have spent the code by then, so the advice covers
+// both a code that still works and one that is gone.
+func unconfirmedClaim(err error, timedOut bool) error {
+	var closed websocket.CloseError
+	cutOff := timedOut || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || connReset(err) ||
+		errors.As(err, &closed) && closed.Code == websocket.StatusPolicyViolation && closed.Reason == string(edgeproto.RefusalNotConnected)
+	if handshakeLayer(err) == LayerAuthorization || !cutOff {
+		return err
+	}
+	return &claimNotConfirmed{err}
+}
+
+const claimNotConfirmedAdvice = "The claim was not confirmed. Claim again with the same code; " +
+	"if the claim code is refused, get a new one with sudo cloudfield-server edge claim-code."
+
+type claimNotConfirmed struct{ err error }
+
+func (e *claimNotConfirmed) Error() string {
+	return e.err.Error() + "\n" + claimNotConfirmedAdvice
+}
+
+func (e *claimNotConfirmed) Unwrap() error { return e.err }
 
 // DialJoin sends the join secret only in the SSH user name, after the host
 // key proved the server id in the link, so neither the edge nor a server
@@ -206,6 +256,7 @@ func DialJoin(ctx context.Context, cfg Config, link string) (*Conn, error) {
 	if err != nil {
 		return nil, edgeFailure(edge, serverID, &session, relayLayer(err), err)
 	}
+	reportFallback(nc, edge, serverID)
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(serverID), user, signer, pinnedHostKey(serverID, "the server the invitation link names"))
 	if err != nil {
 		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), err)
@@ -235,6 +286,7 @@ func HostKeyFingerprint(ctx context.Context, edgeURL, serverID string) (string, 
 		return "", edgeFailure(edge, serverID, nil, relayLayer(err), err)
 	}
 	defer func() { _ = nc.Close() }()
+	reportFallback(nc, edge, serverID)
 	pin := pinnedHostKey(serverID, "the listed server")
 	var fingerprint string
 	conf := &ssh.ClientConfig{

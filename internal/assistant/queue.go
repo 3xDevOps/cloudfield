@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -81,6 +81,9 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // failure returned; a caller that leaves meanwhile does not stop it, and
 // gets the entry as queued.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+	if err := s.refuseOff(ctx, id); err != nil {
+		return Entry{}, err
+	}
 	m := s.member(id)
 	a, first := m.begin(key)
 	if !first {
@@ -195,7 +198,7 @@ func (s *Service) advance(ctx context.Context, m *member, want string) error {
 			continue
 		}
 		m.mu.Lock()
-		m.running, m.sentOn = next.ID, nil
+		m.running, m.sentOn, m.origin = next.ID, nil, Origin{}
 		m.mu.Unlock()
 		m.notify()
 		dispatched, err := s.dispatch(ctx, m, next)
@@ -266,8 +269,7 @@ func (m *member) sending(live *session) {
 }
 
 // endEntry moves m's running entry id to state, and stops counting it as
-// running; later calls outside a queued turn raise cards from the
-// dashboard.
+// running.
 func (s *Service) endEntry(m *member, id, state string, move store.AssistantQueueMove) {
 	move.State = state
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -307,7 +309,8 @@ func (s *Service) onState(m *member, sess func() *acphost.Session) func(acphost.
 }
 
 // turnIdle ends the running entry once the agent is idle after the turn
-// its prompt started, with the turn's reply, and sends the next.
+// its prompt started, with the turn's reply, stops the turn's adapter and
+// sends the next.
 func (s *Service) turnIdle(m *member, sess *acphost.Session, st acphost.TurnState) {
 	m.mu.Lock()
 	id, sent, after := m.running, m.sentOn != nil && sess != nil && m.sentOn.acp == sess, m.sentAfter
@@ -333,10 +336,34 @@ func (s *Service) turnIdle(m *member, sess *acphost.Session, st acphost.TurnStat
 			}
 			state, move.Error = protocol.AssistantQueueFailed, why
 		}
+		m.queue.Lock()
 		s.endEntry(m, id, state, move)
+		s.endTurn(m, sess)
+		m.queue.Unlock()
 	}
 	if err := s.advance(s.ctx, m, ""); err != nil && s.ctx.Err() == nil {
 		slog.Warn("assistant: send the next queued prompt", "member", m.id, "error", err)
+	}
+}
+
+// endTurn stops the adapter whose turn ended, and with it every process the
+// turn started, then starts the next adapter in a new container. The caller
+// holds m.queue, so
+// no prompt goes to the old adapter in between.
+func (s *Service) endTurn(m *member, sess *acphost.Session) {
+	m.op.Lock()
+	defer m.op.Unlock()
+	if live := m.live(); live == nil || live.acp != sess {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, startTimeout)
+	defer cancel()
+	if err := s.stop(ctx, m); err != nil {
+		slog.Warn("assistant: stop the adapter at the end of its turn; the next start stops it", "member", m.id, "error", err)
+		return
+	}
+	if _, err := s.ensureLocked(ctx, m, ""); err != nil && s.ctx.Err() == nil {
+		slog.Warn("assistant: start the adapter for the next turn", "member", m.id, "error", err)
 	}
 }
 

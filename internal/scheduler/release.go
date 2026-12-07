@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Release destroys only a terminal run's retained resources. Both the
@@ -102,7 +102,9 @@ func (s *Scheduler) Release(ctx context.Context, run domain.RunID, _ domain.Memb
 		}
 		s.mu.Unlock()
 
-		entry.lifecycleMu.Lock()
+		if err := entry.lockLifecycle(ctx); err != nil {
+			return err
+		}
 		s.mu.Lock()
 		if s.runs[run] != entry {
 			s.mu.Unlock()

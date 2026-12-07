@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // TestKillDuringProvisioning pins the invariant that a Kill landing while
@@ -40,8 +40,9 @@ func TestKillDuringProvisioning(t *testing.T) {
 	if err := e.sched.Kill(ctx, runID, e.member.ID); err != nil {
 		t.Fatalf("Kill during provisioning: %v", err)
 	}
-	waitTimelineEvent(t, sub, runID, events.TimelineKill)
 	close(release)
+	// The stop shows where it ends the launch, once the container exists.
+	waitTimelineEvent(t, sub, runID, events.TimelineKill)
 
 	if err := <-done; err == nil {
 		t.Fatal("Launch must not succeed after a kill during provisioning")

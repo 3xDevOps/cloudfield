@@ -8,16 +8,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/sysstats"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 func init() {
 	registerService("system", func(d Deps) (Service, error) {
 		source, _ := d.Runtime.(sysstats.ContainerSource)
 		svc := &systemService{sampler: sysstats.New(sysstats.Options{Source: source})}
-		d.SSH.Services.System = &systemReader{sampler: svc.sampler, store: d.Store}
+		d.SSH.Services.System = &systemReader{sampler: svc.sampler, store: d.Spares}
 		return svc, nil
 	})
 }
@@ -106,6 +106,9 @@ func (r *systemReader) owner(ctx context.Context, key string) (sysstats.Owner, e
 	}
 	if err != nil {
 		return sysstats.Owner{}, fmt.Errorf("sandbox owner lookup failed for %q: %w", key, err)
+	}
+	if run.Spare {
+		return sysstats.Owner{Kind: "spare"}, nil
 	}
 	return sysstats.Owner{
 		Kind: "run", ID: string(run.ID), MemberID: string(run.MemberID),

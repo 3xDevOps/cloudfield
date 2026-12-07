@@ -13,10 +13,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlay"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // syncAck opens the sync subsystem as signer for run and returns the ack.
@@ -229,7 +229,7 @@ func startOverlay(t *testing.T, e *testEnv, run domain.RunID, localDir string) (
 		}
 		return &bufferedPipe{r: r, pipe: pipe}, nil
 	}
-	sess, err := overlay.NewSession(overlay.Options{LocalDir: localDir, Dial: dial, DataDir: t.TempDir()})
+	sess, err := overlay.NewSession(overlay.Options{LocalDir: localDir, Dial: dial})
 	if err != nil {
 		t.Fatalf("overlay.NewSession: %v", err)
 	}

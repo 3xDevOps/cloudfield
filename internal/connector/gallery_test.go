@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type consentState struct {
@@ -21,7 +23,7 @@ func consentStates() []consentState {
 	base := consentPage{Client: "ChatGPT (chatgpt.com)", Server: "moss", ServerID: "q3k7m2xw4vbn6hzt5rjc8pdyfa", Request: "fixture"}
 	code := base
 	codeErr := base
-	codeErr.Error = "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or aether mcp, and paste it here."
+	codeErr.Error = "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here."
 	codeErr.Write = true
 	member := base
 	member.Universal, member.Member, member.Account, member.Write = true, "octo-dev", "octo-dev", true
@@ -30,11 +32,20 @@ func consentStates() []consentState {
 	long.Server = "team-build-server-in-the-frankfurt-region-number-two"
 	long.Member, long.Account = "a.very.long.address.for.a.person@subdomain.example.com", "a.very.long.address.for.a.person@subdomain.example.com"
 	long.Control = true
+	retiring := code
+	retiring.Retiring = &protocol.ConnectorNotice{State: "retiring", URL: "https://relay-new.example.test/mcp/q3k7m2xw4vbn6hzt5rjc8pdyfa", Date: "2027-03-01"}
+	retiringMember := member
+	retiringMember.Retiring = &protocol.ConnectorNotice{State: "retiring", URL: "https://relay-new.example.test/mcp"}
+	unannounced := code
+	unannounced.Retiring = &protocol.ConnectorNotice{State: "retiring", Date: "2027-03-01"}
 	return []consentState{
 		{"consent-code", code},
 		{"consent-code-error", codeErr},
 		{"consent-member", member},
 		{"consent-long", long},
+		{"consent-retiring", retiring},
+		{"consent-retiring-member", retiringMember},
+		{"consent-retiring-unannounced", unannounced},
 		{"consent-failed", consentPage{Failed: true, Server: "moss", Error: "This form was not issued by this server. Start the connection again from ChatGPT or Claude."}},
 	}
 }

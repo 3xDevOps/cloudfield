@@ -24,9 +24,11 @@ type RunCloseCheckParams struct {
 	Outcome string   `json:"outcome,omitempty"`
 }
 
-// RunCloseCheck.MergedPullRequest reports that a merged pull request of
-// the run's own repository holds its last commit, so a close can record it
-// as merged; IdleSince is when its status, reason or activity last changed.
+// RunCloseCheck.MergedPullRequest reports that the run's work is merged, so
+// a close can record it as merged: its base branch on the server holds its
+// last commit's changes, or a merged pull request recorded for its own
+// repository merged after that commit. IdleSince is when its status, reason
+// or activity last changed.
 type RunCloseCheck struct {
 	RunID             string         `json:"run_id"`
 	Warnings          []CloseWarning `json:"warnings"`
@@ -48,6 +50,10 @@ type CloseWarning struct {
 	Subsession string   `json:"subsession,omitempty"`
 	Number     int      `json:"number,omitempty"`
 	ObservedAt string   `json:"observed_at,omitempty"`
+	// BootError, on the session's own cleanup_pending warning, is its
+	// stored error of a failed boot of its stopped VM to commit its work,
+	// which run.close's acknowledged repeats once a person was shown it.
+	BootError string `json:"boot_error,omitempty"`
 }
 
 type RunCloseCheckResult struct {

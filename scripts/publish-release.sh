@@ -83,7 +83,7 @@ list_releases() {
 
 # The tag may have moved since release-policy resolved it.
 require_tag_commit() {
-	tagged=$(gh api "repos/$repo/commits/$tag" --jq .sha)
+	tagged=$(sh "$script_dir/release-tag-commit.sh" "$tag")
 	[ "$tagged" = "$commit" ] ||
 		fail "tag $tag now names $tagged; this run built $commit, so $tag is not published"
 }
@@ -243,7 +243,7 @@ fi
 
 if [ "$state" = none ]; then
 	require_tag_commit
-	gh release create "$tag" --draft --verify-tag --title "$tag" --generate-notes \
+	gh release create "$tag" --draft --title "$tag" --generate-notes \
 		${previous:+"--notes-start-tag=$previous"}
 fi
 gh release upload "$tag" --clobber "$dist"/*

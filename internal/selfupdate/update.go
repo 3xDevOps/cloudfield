@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/macinstall"
+	"github.com/3xDevOps/cloudfield/internal/macinstall"
 )
 
 // adminInstaller installs one staged file through the platform's
@@ -243,13 +243,13 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 // the user is asked once. The staged file stays for Discard: root copied
 // it rather than renaming it, so committed is never set.
 func (s *Staged) installWithAuthorization(ctx context.Context, admin adminInstaller, tag string) error {
-	prompt := fmt.Sprintf("Cloudfield wants to replace %s with aether %s. "+
+	prompt := fmt.Sprintf("Cloudfield wants to replace %s with Cloudfield %s. "+
 		"macOS shows this request as osascript, the tool Cloudfield asks through. "+
 		"Cloudfield never sees your password.", s.dst, tag)
 	req := macinstall.Request{Src: s.tmp, Dst: s.dst, SHA256: s.sum}
 	for _, n := range newNames {
 		if filepath.Base(s.dst) == n.bin {
-			req.Link = filepath.Join(filepath.Dir(s.dst), n.link)
+			req.Links = append(req.Links, filepath.Join(filepath.Dir(s.dst), n.link))
 		}
 	}
 	err := admin(ctx, req, prompt)
@@ -341,20 +341,31 @@ func privateStageDir() (string, error) {
 	return dir, nil
 }
 
+// executable is os.Executable, behind a variable so a test can stand in
+// for the running binary.
+var executable = os.Executable
+
 // CheckWritable proves dir accepts a new file before anything is
 // downloaded: Apply stages there, and a rename that fails after a
 // hundred-megabyte download is a worse way to learn the binary lives in a
 // root-owned directory. It is also how the server reports whether it can
-// update itself at all.
+// update itself at all. A refusal names the update command by
+// CommandName of the running binary.
 func CheckWritable(dir string) error {
 	f, err := os.CreateTemp(dir, ".aether-update-probe-*")
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
+			name := "aether"
+			if self, serr := executable(); serr == nil {
+				if self, serr = filepath.EvalSymlinks(self); serr == nil {
+					name = CommandName(self)
+				}
+			}
 			// The wrapped error comes first so the command to copy ends
 			// the sentence instead of running into a second colon.
-			rerun := "re-run as `sudo aether update`"
+			rerun := "re-run as `sudo " + name + " update`"
 			if runtime.GOOS == "windows" {
-				rerun = "re-run `aether update` from an elevated terminal"
+				rerun = "re-run `" + name + " update` from an elevated terminal"
 			}
 			return fmt.Errorf("%w: %s is not writable by this user; %s", err, dir, rerun)
 		}

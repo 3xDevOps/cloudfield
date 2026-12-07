@@ -12,9 +12,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/sysstats"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 const (
@@ -135,14 +135,18 @@ func (e *engine) sample(ctx context.Context, key string) (*runtime.ContainerStat
 		ID: idPrefix + key, CreationKey: cmp.Or(rec.CreationKey, key), Read: time.Now(),
 		CPUUsageNanos: g.CPUUsageNanos, CPULimitCores: cores,
 		MemoryBytes: g.MemoryBytes, HostMemoryBytes: held, MemoryLimitBytes: g.MemoryLimitBytes, Pids: g.Pids, PidsLimit: g.PidsLimit,
-		NetRxBytes: counters["net0"]["rx_bytes"], NetTxBytes: counters["net0"]["tx_bytes"],
-		DiskReadBytes:  counters["root"]["read_bytes"] + counters["data"]["read_bytes"],
-		DiskWriteBytes: counters["root"]["write_bytes"] + counters["data"]["write_bytes"],
+		NetRxBytes: counters["net0"].RxBytes, NetTxBytes: counters["net0"].TxBytes,
+		DiskReadBytes:  counters["root"].ReadBytes + counters["data"].ReadBytes,
+		DiskWriteBytes: counters["root"].WriteBytes + counters["data"].WriteBytes,
 	}, err
 }
 
 func (e *engine) unitMemory(key string) (uint64, error) {
 	return sysstats.CgroupWorkingSet(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+}
+
+func (e *engine) unitCPU(key string) (sysstats.CgroupCPUStat, error) {
+	return sysstats.CgroupCPU(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
 }
 
 func (e *engine) filesystem() (runtime.FilesystemCapacity, error) {
@@ -153,7 +157,7 @@ func (e *engine) filesystem() (runtime.FilesystemCapacity, error) {
 	if err != nil {
 		return runtime.FilesystemCapacity{}, err
 	}
-	return runtime.FilesystemCapacity{Name: "Session VM disks", TotalBytes: usage.TotalBytes, FreeBytes: usage.FreeBytes}, nil
+	return runtime.FilesystemCapacity{Name: "Session VM disks", TotalBytes: usage.TotalBytes, FreeBytes: usage.FreeBytes, Holds: runtime.VMStorage}, nil
 }
 
 func (r *Runtime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
@@ -184,6 +188,36 @@ func (e *engine) memoryUse() (map[runtime.ID]uint64, error) {
 			n = uint64(unitMemoryMiB(rec)) << 20
 		}
 		use[runtime.ID(idPrefix+key)] = n
+	}
+	return use, errors.Join(errs...)
+}
+
+func (r *Runtime) CPUUse(context.Context) (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	return r.vms.cpuUse()
+}
+
+// cpuUse reads each running VM unit's CPU counters from its cgroup. A
+// frozen VM has none: it runs nothing.
+func (e *engine) cpuUse() (map[runtime.ID]sysstats.CgroupCPUStat, error) {
+	keys, err := e.keys()
+	if err != nil {
+		return nil, err
+	}
+	use := make(map[runtime.ID]sysstats.CgroupCPUStat, len(keys))
+	var errs []error
+	for _, key := range keys {
+		if e.frozen(key) {
+			continue
+		}
+		st, err := e.unitCPU(key)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("vm runtime: CPU of VM %s: %w", key, err))
+			continue
+		}
+		use[runtime.ID(idPrefix+key)] = st
 	}
 	return use, errors.Join(errs...)
 }

@@ -8,7 +8,7 @@ import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
 import { useStore } from '@/store'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
-import { alice, run, serverInfo, workspace } from '@/test/fixtures'
+import { alice, assistantOn, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -118,6 +118,32 @@ function transcript(): SessionItem[] {
 }
 
 describe('subagents in the session view', () => {
+  const waiting = () => {
+    open()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, status: 'running', state: 'waiting-agents' })))
+    acpSocket().open({}, [item('turn_start', 1), launch(1, 'a1', 'Find usages', 'in_progress'), launch(1, 'a2', 'Check tests', 'in_progress')])
+    return screen.findByText('· 2 agents running')
+  }
+
+  const mode = () => screen.queryByText('Enhanced', { selector: 'header *' })
+
+  it('counts the running subagents once in the header row, on the Session tree chip', async () => {
+    const chip = await waiting()
+    expect(chip.closest('header')!.textContent).not.toContain('subagents running')
+    expect(mode()).not.toBeNull()
+  })
+
+  it('drops the reason whole when it has under 96px beside the view switch', async () => {
+    vi.stubGlobal('ResizeObserver', class extends SizedObserver {
+      observe(target: Element) {
+        SizedObserver.width = target.matches('header > div:not([role])') ? 80 : 736
+        super.observe(target)
+      }
+    })
+    await waiting()
+    expect(mode()).toBeNull()
+  })
+
   it('groups consecutive subagents into cards and opens one in the inspector', async () => {
     open()
     acpSocket().open({}, transcript())
@@ -340,7 +366,7 @@ describe('subagents in the session view', () => {
     atViewport(1500)
     SizedObserver.width = 1180
     useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
-    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', agent: 'a1' } } })
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', agent: 'a1' } }, assistantStatus: assistantOn })
     render(<main id="main"><CenterView /></main>)
     acpSocket().open({}, transcript())
     expect(await screen.findByRole('complementary', { name: 'Subagent' })).toBeDefined()
@@ -521,6 +547,14 @@ describe('the subagents bar', () => {
     // The inspector is a sheet at this width, which hides the bar behind it from the accessibility tree.
     expect(bar.getByRole('button', { name: /^fix-flaky-tests/, hidden: true }).getAttribute('aria-current')).toBe('true')
     expect(bar.getByRole('button', { name: /^Watch CI/, hidden: true }).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('leaves the bar out of a finished session once every subagent is done', async () => {
+    open()
+    acpSocket().open({}, [item('turn_start', 1), launch(1, 'a1', 'Find usages', 'completed'), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    expect(await screen.findByRole('region', { name: 'Subagents and workflows' })).toBeDefined()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, status: 'needs-attention', state: 'finished', reason: 'agent reported success', status_seq: 1 })))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Subagents and workflows' })).toBeNull())
   })
 })
 

@@ -50,8 +50,19 @@ if [ "${GUI_INTERRUPTS:-0}" = 1 ] && [ "${1:-}" = gui ]; then
 	exit 130
 fi
 printf 'aether %s\n' "$*" >>"$CMD_LOG"
-echo "installed /home/tester/.local/share/cloudfield/desktop"
-echo "open it from your application menu as Cloudfield"
+if [ "${1:-}" = version ]; then
+	sed -n 's/^# release \([^ ]*\) .*/\1/p' "$0"
+	exit 0
+fi
+# The last lines the real build prints, which name the launcher.
+if [ "${STUB_OS:-Linux}" = Darwin ]; then
+	echo "installed $HOME/Applications/Cloudfield.app"
+	echo "open it from Spotlight as Cloudfield"
+else
+	echo "installed $HOME/.local/share/cloudfield/desktop"
+	echo "launcher $HOME/.local/share/applications/aether-desktop.desktop"
+	echo "open it from your application menu as Cloudfield"
+fi
 EOF
 
 # Stands in for the real binary. A completed setup writes the systemd unit,
@@ -83,9 +94,13 @@ EOF
 openssl genpkey -algorithm ed25519 -out "$tmp/test-key.pem" 2>/dev/null ||
 	{ echo "install-test: needs OpenSSL 3 to sign fixture releases (macOS ships LibreSSL: brew install openssl@3 and put its bin first on PATH)" >&2; exit 1; }
 test_pub="$(openssl pkey -in "$tmp/test-key.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
+openssl genpkey -algorithm ed25519 -out "$tmp/nightly-key.pem" 2>/dev/null
+nightly_pub="$(openssl pkey -in "$tmp/nightly-key.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
 script="$tmp/install.sh"
-sed "s|^RELEASE_KEYS=.*|RELEASE_KEYS=\"$test_pub\"|" "$script_dir/install.sh" >"$script"
+sed -e "s|^RELEASE_KEYS=.*|RELEASE_KEYS=\"$test_pub\"|" -e "s|^NIGHTLY_KEYS=.*|NIGHTLY_KEYS=\"$nightly_pub\"|" \
+	"$script_dir/install.sh" >"$script"
 grep -q "^RELEASE_KEYS=\"$test_pub\"\$" "$script" || { echo "install-test: could not swap the release key" >&2; exit 1; }
+grep -q "^NIGHTLY_KEYS=\"$nightly_pub\"\$" "$script" || { echo "install-test: could not swap the nightly key" >&2; exit 1; }
 
 platforms="linux-amd64 linux-arm64 darwin-amd64 darwin-arm64"
 
@@ -125,6 +140,17 @@ sign_release() {
 	openssl pkeyutl -sign -inkey "$2" -rawin -in "$fixtures/releases/$1/aether-release.json" |
 		openssl base64 -A >"$fixtures/releases/$1/aether-release.json.sig"
 	echo >>"$fixtures/releases/$1/aether-release.json.sig"
+}
+
+# channel_release TAG CHANNEL KEY [AWK] writes a complete release whose
+# manifest signs CHANNEL and build 7, rewritten by the awk program AWK when
+# given, and signs it with KEY.
+channel_release() {
+	make_release "$1"
+	awk -v c="$2" '{ print } /^  "schema": 1,$/ { printf "  \"channel\": \"%s\",\n  \"build\": 7,\n", c }' \
+		"$fixtures/releases/$1/aether-release.json" | awk "${4:-1}" >"$tmp/manifest"
+	mv "$tmp/manifest" "$fixtures/releases/$1/aether-release.json"
+	sign_release "$1" "$3"
 }
 
 # api TAG:FLAGS ... writes the releases API answer, in that order, listing
@@ -314,6 +340,40 @@ fi
 exec "$@"
 EOF
 
+# Every program the installer opens the app with only logs, so no case
+# starts a real app. STUB_OPEN_FAILS is one that refuses; STUB_MANAGER is
+# the macOS login session launchctl reports.
+gio_dir="$tmp/gio" gtk_dir="$tmp/gtk-launch"
+mkdir -p "$gio_dir" "$gtk_dir"
+for tool in "$gio_dir/gio" "$gtk_dir/gtk-launch" "$bin/open"; do
+	cat >"$tool" <<'EOF'
+#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >>"$CMD_LOG"
+[ "${0##*/}" != gtk-launch ] || printf 'gtk-launch data %s\n' "${XDG_DATA_HOME:-}" >>"$CMD_LOG"
+{ true <&3; } 2>/dev/null && echo "launcher inherited fd 3" >>"$CMD_LOG"
+{ true >&4; } 2>/dev/null && echo "launcher inherited fd 4" >>"$CMD_LOG"
+if [ -n "${STUB_OPEN_FAILS:-}" ]; then
+	printf '%s: cannot open \\the app\n' "${0##*/}" >&2
+	exit 2
+fi
+EOF
+	chmod 0755 "$tool"
+done
+cat >"$bin/launchctl" <<'EOF'
+#!/bin/sh
+echo "${STUB_MANAGER:-Aqua}"
+EOF
+# STUB_MKFIFO_FAILS makes mkfifo fail as it does on a filesystem without FIFOs.
+cat >"$bin/mkfifo" <<'EOF'
+#!/bin/sh
+if [ -n "${STUB_MKFIFO_FAILS:-}" ]; then
+	echo "mkfifo: cannot create fifo '$1': Operation not supported" >&2
+	exit 1
+fi
+exec /usr/bin/env -i PATH=/usr/bin:/bin mkfifo "$@"
+EOF
+chmod 0755 "$bin/mkfifo"
+
 for tool in npm npx; do
 	cat >"$node/$tool" <<EOF
 #!/bin/sh
@@ -327,7 +387,8 @@ chmod 0755 "$bin"/* "$node"/* "$fixtures/aether" "$fixtures/aether-server"
 # client role builds the app on a machine without Node. Dropping the
 # directories that carry npm would also drop sh, awk and mktemp, so those
 # directories are mirrored into a shadow of symlinks with npm and npx left
-# out.
+# out. gio and gtk-launch are left out the same way, for the cases that
+# open the app without them.
 shadow="$tmp/no-node"
 mkdir -p "$shadow"
 no_node_path=""
@@ -335,13 +396,13 @@ oldifs="$IFS"
 IFS=:
 for d in $PATH; do
 	[ -d "$d" ] || continue
-	if [ ! -x "$d/npm" ] && [ ! -x "$d/npx" ]; then
+	if [ ! -x "$d/npm" ] && [ ! -x "$d/npx" ] && [ ! -x "$d/gio" ] && [ ! -x "$d/gtk-launch" ]; then
 		no_node_path="${no_node_path:+$no_node_path:}$d"
 		continue
 	fi
 	for f in "$d"/*; do
 		base="${f##*/}"
-		case "$base" in npm | npx | '*') continue ;; esac
+		case "$base" in npm | npx | gio | gtk-launch | '*') continue ;; esac
 		[ -e "$shadow/$base" ] || ln -s "$f" "$shadow/$base" 2>/dev/null || true
 	done
 	case ":${no_node_path}:" in
@@ -350,6 +411,7 @@ for d in $PATH; do
 	esac
 done
 IFS="$oldifs"
+no_launcher_path="$bin:$node:$bindir:$no_node_path"
 no_node_path="$bin:$bindir:$no_node_path"
 
 export CMD_LOG="$log" FIXTURES="$fixtures" REQ_LOG="$reqs"
@@ -360,7 +422,11 @@ export AETHER_UNIT_PATH="$tmp/aether-server.service"
 # write to the real /usr/local/bin or the real ~/.local/bin.
 export AETHER_SYSTEM_BIN_DIR="$sysbin" HOME="$home"
 export AETHER_VERSION="v0.0.0-test" AETHER_BIN_DIR="$bindir"
-export PATH="$bin:$node:$bindir:$PATH"
+export PATH="$bin:$gio_dir:$gtk_dir:$node:$bindir:$PATH"
+# No desktop session and no sudo unless a case sets one, so whether the app
+# opens never depends on the machine running the tests.
+export DISPLAY="" WAYLAND_DISPLAY=""
+unset SUDO_USER DOAS_USER PKEXEC_UID CI
 
 # --- harness -------------------------------------------------------------
 
@@ -383,7 +449,7 @@ reset() {
 	: >"$reqs"
 	: >"$out"
 	: >"$err"
-	rm -f "$bindir/aether" "$bindir/aether-server" "$bindir/cloudfield" "$bindir/cloudfield-server" \
+	rm -f "$bindir/aether" "$bindir/aether-server" "$bindir/cloudfield" "$bindir/cloudfield-server" "$bindir/cfd" "$bindir/cfd-server" \
 		"$AETHER_UNIT_PATH"
 	chmod 0755 "$sysbin"
 	rm -rf "${sysbin:?}"/* "$home/.local"
@@ -444,13 +510,14 @@ reset "--role server, setup fails"
 SETUP_FAILS=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether-server setup"
 not_ran "aether gui build"
-printed "This machine is your Aether server"
+printed "cloudfield install: running cfd-server setup"
+printed "This machine is your Cloudfield server"
 printed "$quickstart"
 printed "  then, on your computer:"
-printed "  aether link <this-host>        # on a tailnet: the server's tailnet name"
-printed "  aether login                   # otherwise, sign in to the edge, Cloudfield's relay"
-ends_with "  aether link '<invite link>'    # or with an invite link from an admin"
-printed "  sudo cloudfield-server setup   # config, systemd unit, and how to start it"
+printed "  cloudfield link <this-host>    # on a tailnet: the server's tailnet name"
+printed "  cloudfield login               # otherwise, sign in to the edge, Cloudfield's relay"
+ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+printed "  sudo cfd-server setup          # config, systemd unit, and how to start it"
 plain
 
 # --- declining setup exits 0 but writes nothing: no activation line ------
@@ -458,7 +525,7 @@ plain
 reset "--role server, setup declined"
 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "aether-server setup"
-printed "sudo cloudfield-server setup"
+printed "sudo cfd-server setup"
 [ "$(activations)" = 0 ] || fail "offered to activate a service that was never written"
 printed "$quickstart"
 
@@ -472,7 +539,7 @@ touch -t 200001010000 "$AETHER_UNIT_PATH"
 SETUP_DECLINES=1 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  sudo systemctl daemon-reload && sudo systemctl enable --now aether-server"
 [ "$(activations)" = 1 ] || fail "printed the activation line $(activations) times, want once"
-ends_with "  aether link '<invite link>'    # or with an invite link from an admin"
+ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
 
 reset "--role server as root, declined but a unit is already installed"
 touch -t 200001010000 "$AETHER_UNIT_PATH"
@@ -494,8 +561,9 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 [ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
-printed "sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
-not_printed "This machine is your Aether server"
+printed "did not set up the server: cfd-server setup asks questions and there is no terminal"
+printed "sudo cfd-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
+not_printed "This machine is your Cloudfield server"
 
 # --- --role client: aether gui build runs --------------------------------
 
@@ -506,14 +574,130 @@ not_ran "aether-server setup"
 printed "This machine is a client"
 printed "$quickstart"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
-ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
+ends_with "  cfd link '<invite link>'       # or with an invite link from an admin"
 plain
 
 reset "--role client, gui build fails"
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cfd gui build\` exited 1; its error is above"
 not_printed "The desktop app was not built"
+
+# --- a client run from a terminal on the desktop opens the app -----------
+#
+# Through the launcher `gui build` printed, and only for a person at the
+# screen running the installer as themselves. Otherwise the closing lines
+# are the ones above, with nothing about opening the app.
+
+started="  Cloudfield is starting: link your server in its window, or in a terminal:"
+not_opened() {
+	not_ran "gio "
+	not_ran "gtk-launch "
+	not_ran "open "
+	not_printed "Cloudfield is starting"
+	not_printed "did not open"
+}
+
+reset "--role client on a desktop opens the app"
+DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
+not_ran "launcher inherited fd"
+printed "$started"
+not_printed "open Cloudfield from your applications"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
+ends_with "  cfd link '<invite link>'       # or with an invite link from an admin"
+
+reset "--role client on Wayland opens the app"
+WAYLAND_DISPLAY=wayland-0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
+
+reset "--role client without gio opens the app with gtk-launch"
+PATH="$gtk_dir:$no_launcher_path" DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "gtk-launch aether-desktop"
+grep -Fxq "gtk-launch data $home/.local/share" "$log" || fail "gtk-launch did not get the data directory gui build wrote to"
+printed "$started"
+
+reset "--role client on a Mac desktop opens the app"
+STUB_OS=Darwin AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "open $home/Applications/Cloudfield.app"
+printed "$started"
+
+reset "--role client with no display does not open the app"
+AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+
+reset "--role client over SSH to a Mac does not open the app"
+STUB_OS=Darwin STUB_MANAGER=Background AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+
+reset "--role client with no terminal does not open the app"
+DISPLAY=:0 AETHER_TTY="$tmp/no-such-tty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role client as root does not open the app"
+STUB_UID=0 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role client through sudo does not open the app"
+SUDO_USER=tester DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role client through doas does not open the app"
+DOAS_USER=tester DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role client through pkexec does not open the app"
+PKEXEC_UID=1000 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role client in CI with a terminal and a display does not open the app"
+CI=true DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role client without FIFOs still builds and does not open the app"
+STUB_MKFIFO_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "aether gui build"
+printed "launcher $home/.local/share/applications/aether-desktop.desktop"
+not_ran "gio "
+not_printed "Cloudfield is starting"
+printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+tail -n 1 "$out" | grep -q "^cloudfield install: the desktop app is installed but did not open: \`cfd gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
+	fail "the last line is not mkfifo's error"
+
+# The checks for someone to see the app come first, so a run nobody watches
+# says nothing about the FIFO either.
+reset "--role client without FIFOs or a display says nothing about opening"
+STUB_MKFIFO_FAILS=1 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "aether gui build"
+not_opened
+
+reset "--role client whose build fails does not open the app"
+GUI_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cfd gui build\` exited 1; its error is above"
+
+reset "--role server on a desktop does not open the app"
+DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+reset "--role none on a desktop does not open the app"
+DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_opened
+
+# A launch that fails is reported with its own error and fails nothing.
+reset "--role client whose app does not open"
+STUB_OPEN_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
+printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+not_printed "Cloudfield is starting"
+ends_with "cloudfield install: the desktop app is installed but did not open: \`gio launch $home/.local/share/applications/aether-desktop.desktop\` exited 2: gio: cannot open \\the app"
+
+reset "--role client with neither gio nor gtk-launch"
+PATH="$no_launcher_path" DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+printed "  open Cloudfield from your applications to link your server, or in a terminal:"
+ends_with "cloudfield install: the desktop app is installed but did not open: neither gio nor gtk-launch is installed"
 
 # --- --role none: binaries only ------------------------------------------
 
@@ -523,15 +707,15 @@ not_ran "aether gui build"
 not_ran "aether-server setup"
 printed "Nothing else was set up on this machine"
 printed "$quickstart"
-printed "  aether link <server>           # on a tailnet: the server's tailnet name"
-ends_with "  aether link '<invite link>'    # or with an invite link from an admin"
+printed "  cloudfield link <server>       # on a tailnet: the server's tailnet name"
+ends_with "  cloudfield link '<invite link>' # or with an invite link from an admin"
 plain
 
 reset "--role none, unit already installed"
 touch "$AETHER_UNIT_PATH"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
-printed "sudo cloudfield-server update --version v0.0.0-test"
-not_printed "sudo cloudfield-server setup"
+printed "sudo cfd-server update --version v0.0.0-test"
+not_printed "sudo cfd-server setup"
 not_printed "sudo aether-server setup"
 
 # --- the cloudfield names: relative links beside the real files ----------
@@ -540,21 +724,28 @@ not_printed "sudo aether-server setup"
 # an install over the links a v0.8.7 updater made, leaves the same state.
 
 links_are() {
-	for pair in aether:cloudfield aether-server:cloudfield-server; do
+	for pair in aether:cloudfield aether-server:cloudfield-server aether:cfd aether-server:cfd-server; do
 		[ -L "$bindir/${pair#*:}" ] || fail "$bindir/${pair#*:} is not a link"
 		[ "$(readlink "$bindir/${pair#*:}")" = "${pair%%:*}" ] ||
 			fail "$bindir/${pair#*:} links to $(readlink "$bindir/${pair#*:}"), want ${pair%%:*}"
 	done
 	grep -Fq "# release v0.0.0-test" "$bindir/cloudfield" || fail "cloudfield does not run the installed aether"
+	grep -Fq "# release v0.0.0-test" "$bindir/cfd" || fail "cfd does not run the installed aether"
+	grep -Fq "# release v0.0.0-test" "$bindir/cfd-server" || fail "cfd-server does not run the installed aether-server"
 }
 
 reset "a fresh install links the new names, and a rerun keeps them"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 links_are
+not_ran "aether version"
 not_printed "warning"
+not_printed "not Cloudfield's"
+ls -li "$bindir/cfd" "$bindir/cfd-server" "$bindir/cloudfield" "$bindir/cloudfield-server" >"$tmp/layout"
 sh "$script" --role none >"$out" 2>&1 || fail "rerunning the installer failed"
 links_are
 not_printed "warning"
+not_printed "not Cloudfield's"
+ls -li "$bindir/cfd" "$bindir/cfd-server" "$bindir/cloudfield" "$bindir/cloudfield-server" | diff "$tmp/layout" - || fail "rerunning the installer changed the links"
 
 reset "an install over an old one without links adds them"
 printf 'old cli' >"$bindir/aether"
@@ -567,35 +758,180 @@ printf 'old cli' >"$bindir/aether"
 printf 'old server' >"$bindir/aether-server"
 ln -s aether "$bindir/cloudfield"
 ln -s aether-server "$bindir/cloudfield-server"
+ln -s aether "$bindir/cfd"
+ln -s aether-server "$bindir/cfd-server"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 links_are
 not_printed "warning"
+not_printed "not Cloudfield's"
 
 reset "an absolute link to the binary is kept as it is"
 ln -s "$bindir/aether" "$bindir/cloudfield"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(readlink "$bindir/cloudfield")" = "$bindir/aether" ] || fail "the absolute link was replaced"
-printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+printed "  cfd link <server-host>         # on a tailnet: the server's tailnet name"
 
 # Whatever else holds a new name was not made here: it is left as it is,
-# no warning, and the printed commands keep the old names.
+# no warning, and the printed commands keep the old names. Only cfd and
+# cfd-server, names other programs use, get one line each saying so.
 reset "a new name that holds something else is left alone"
 printf 'not ours' >"$bindir/cloudfield"
 ln -s elsewhere "$bindir/cloudfield-server"
+ln -s aether-server "$bindir/cfd"
+ln -s aether "$bindir/cfd-server"
 sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(cat "$bindir/cloudfield")" = "not ours" ] || fail "the installer replaced $bindir/cloudfield"
 [ "$(readlink "$bindir/cloudfield-server")" = elsewhere ] || fail "the installer replaced $bindir/cloudfield-server"
+[ "$(readlink "$bindir/cfd")" = aether-server ] || fail "the installer replaced $bindir/cfd"
+[ "$(readlink "$bindir/cfd-server")" = aether ] || fail "the installer replaced $bindir/cfd-server"
 not_printed "warning"
+printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type aether"
+printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type aether-server"
 printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+status=0
+# shellcheck disable=SC2086
+$guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
+[ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
+printed "did not set up the server: aether-server setup asks questions and there is no terminal"
+printed "sudo aether-server install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
+
+reset "another program at cfd is left alone, said once, and cloudfield is printed"
+printf 'not ours' >"$bindir/cfd"
+sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(cat "$bindir/cfd")" = "not ours" ] || fail "the installer replaced $bindir/cfd"
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
+[ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd was not said exactly once"
+printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type cloudfield"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+
+reset "another program at cfd-server is left alone, said once, and cloudfield-server is printed"
+printf 'not ours' >"$bindir/cfd-server"
+sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(cat "$bindir/cfd-server")" = "not ours" ] || fail "the installer replaced $bindir/cfd-server"
+[ "$(readlink "$bindir/cloudfield-server")" = aether-server ] || fail "cloudfield-server was not linked"
+[ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd-server was not said exactly once"
+printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type cloudfield-server"
+printed "  sudo cloudfield-server setup   # on the server box"
 
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "the CLI was not installed"
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
-printed "aether install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
+printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
+
+# --- either layout: every name runs the release just installed ----------
+#
+# old: aether the file, cloudfield and cfd links to it. swapped: cloudfield
+# the file, aether a link to it, cfd a link to aether. An install, rerun,
+# upgrade or downgrade keeps the layout it finds and moves every name.
+
+make_release v0.0.1-test
+
+# lay_out LAYOUT TAG puts TAG's CLI in $bindir in LAYOUT.
+lay_out() {
+	real=aether
+	[ "$1" = old ] || real=cloudfield
+	cp "$fixtures/releases/$2/aether-linux-amd64" "$bindir/$real"
+	chmod 0755 "$bindir/$real"
+	if [ "$1" = old ]; then
+		ln -s aether "$bindir/cloudfield"
+	else
+		ln -s cloudfield "$bindir/aether"
+	fi
+	ln -s aether "$bindir/cfd"
+}
+
+# layout_is LAYOUT TAG checks the shape of LAYOUT, one copy of the CLI and
+# no staged file left, and that each name prints TAG as its version.
+layout_is() {
+	real=aether link=cloudfield
+	[ "$1" = old ] || { real=cloudfield link=aether; }
+	[ -f "$bindir/$real" ] && [ ! -L "$bindir/$real" ] || fail "$bindir/$real is not a file"
+	[ "$(ls -l "$bindir/$real" | awk '{print $2}')" = 1 ] || fail "$bindir/$real has a second hard link"
+	[ "$(readlink "$bindir/$link")" = "$real" ] || fail "$bindir/$link is not a link to $real"
+	[ "$(readlink "$bindir/cfd")" = aether ] || fail "$bindir/cfd is not a link to aether"
+	! ls -a "$bindir" | grep -q '\.install\.' || fail "a staged file was left in $bindir"
+	for name in aether cloudfield cfd; do
+		[ "$("$bindir/$name" version)" = "$2" ] || fail "$name prints $("$bindir/$name" version), want $2"
+	done
+}
+
+reset "a fresh install makes aether the file"
+sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+layout_is old v0.0.0-test
+printed "installed $bindir/aether v0.0.0-test"
+
+for layout in old swapped; do
+	for move in reinstall:v0.0.0-test:v0.0.0-test upgrade:v0.0.0-test:v0.0.1-test downgrade:v0.0.1-test:v0.0.0-test; do
+		from="${move#*:}"
+		from="${from%%:*}"
+		to="${move##*:}"
+		reset "${move%%:*} over the $layout layout"
+		lay_out "$layout" "$from"
+		AETHER_VERSION="$to" sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+		layout_is "$layout" "$to"
+	done
+done
+printed "installed $bindir/cloudfield v0.0.0-test"
+
+reset "a stale /usr/local/bin in the swapped layout names its file"
+lay_out swapped v0.0.0-test
+mv "$bindir/aether" "$bindir/cloudfield" "$bindir/cfd" "$sysbin/"
+(
+	unset AETHER_BIN_DIR
+	sh "$script" --role client
+) >"$out" 2>&1 || fail "installer exited non-zero"
+printed "sudo rm -f $sysbin/aether $sysbin/cloudfield $sysbin/cfd"
+
+reset "another spelling of /usr/local/bin is not a stale install of itself"
+lay_out swapped v0.0.0-test
+mv "$bindir/aether" "$bindir/cloudfield" "$bindir/cfd" "$sysbin/"
+sh "$script" --role client --bin-dir "$sysbin/." >"$out" 2>&1 || fail "installer exited non-zero"
+not_printed "would shadow"
+[ -f "$sysbin/cloudfield" ] && [ ! -L "$sysbin/cloudfield" ] || fail "$sysbin/cloudfield is not a file"
+
+reset "macOS: the swapped layout prints cloudfield"
+lay_out swapped v0.0.0-test
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+[ -f "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "$bindir/cloudfield is not a file"
+
+# On macOS a release before cfd, started as cfd, saves .../cfd for
+# programs to run, so the installer neither makes cfd nor runs the binary
+# nor names cfd there; a release that knows cfd makes it when it starts.
+reset "macOS: the installer makes no cfd and runs no binary"
+STUB_OS=Darwin sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_ran "aether version"
+[ ! -e "$bindir/cfd" ] && [ ! -L "$bindir/cfd" ] || fail "the installer made $bindir/cfd"
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield was not linked"
+
+reset "macOS: a root-owned directory gets no binary run as root"
+chmod 0555 "$sysbin"
+(
+	unset AETHER_BIN_DIR
+	STUB_OS=Darwin STUB_ROOT_DIR="$sysbin" sh "$script" --role none
+) >"$out" 2>&1 || fail "installer exited non-zero"
+ran "sudo ln -sn aether $sysbin/cloudfield"
+not_ran "aether version"
+[ ! -e "$sysbin/cfd" ] && [ ! -L "$sysbin/cfd" ] || fail "the installer made $sysbin/cfd"
+
+reset "macOS: a release before cfd installed over a cfd link prints cloudfield"
+ln -s aether "$bindir/cfd"
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
+not_printed "cfd link"
+
+reset "macOS leaves another program's cfd alone and does not name it"
+printf 'not ours' >"$bindir/cfd"
+STUB_OS=Darwin sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
+[ "$(cat "$bindir/cfd")" = "not ours" ] || fail "the installer replaced $bindir/cfd"
+not_printed "not Cloudfield's"
+printed "  cloudfield link <server-host>  # on a tailnet: the server's tailnet name"
 
 # --- AETHER_ROLE=client is the same as --role client ---------------------
 
@@ -649,7 +985,7 @@ not_ran "aether gui build"
 reset "--server --role client"
 sh "$script" --server --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_ran "aether gui build"
-printed "the aether CLI was not installed here"
+printed "the cloudfield CLI was not installed here"
 not_printed "No such file or directory"
 printed "$quickstart"
 
@@ -785,7 +1121,7 @@ PATH="$no_node_path" sh "$script" --role client >"$out" 2>&1 || fail "installer 
 ran "aether gui build"
 not_ran "aether-server setup"
 printed "This machine is a client"
-printed "cloudfield link <server-host> "
+printed "cfd link <server-host> "
 not_printed "Node.js 22+"
 printed "$quickstart"
 
@@ -836,6 +1172,7 @@ ran "sudo ln -sn aether-server $sysbin/cloudfield-server"
 reset "--bin-dir wins over the client role"
 sh "$script" --role client --bin-dir "$bindir" >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "--bin-dir was ignored"
+[ "$(readlink "$bindir/cfd")" = aether ] || fail "--bin-dir got no cfd beside aether"
 [ ! -e "$home/.local/bin/aether" ] || fail "--bin-dir still used ~/.local/bin"
 
 reset "--bin-dir wins over the server role"
@@ -854,7 +1191,7 @@ not_printed "would shadow"
 
 # The no-sudo install carries no aether-server, so only a CLI-only install
 # may offer it.
-reset "role none without a usable sudo says aether-server needs root"
+reset "role none without a usable sudo says the server needs root"
 status=0
 (
 	unset AETHER_BIN_DIR
@@ -862,7 +1199,7 @@ status=0
 ) >"$out" 2>&1 || status=$?
 [ "$status" != 0 ] || fail "installer exited 0 though sudo failed"
 printed "a terminal is required to read the password"
-printed "Installing aether-server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
+printed "Installing the server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
 not_printed "sh -s -- --client"
 
 reset "macOS role none without a usable sudo points at the no-sudo client install"
@@ -964,11 +1301,12 @@ not_printed "$sysbin/cloudfield"
 reset "a stale /usr/local/bin/aether and its link"
 : >"$sysbin/aether"
 ln -s aether "$sysbin/cloudfield"
+ln -s aether "$sysbin/cfd"
 (
 	unset AETHER_BIN_DIR
 	sh "$script" --role client
 ) >"$out" 2>&1 || fail "installer exited non-zero"
-printed "sudo rm -f $sysbin/aether $sysbin/cloudfield"
+printed "sudo rm -f $sysbin/aether $sysbin/cloudfield $sysbin/cfd"
 
 reset "stale /usr/local/bin/aether warns for an explicit --bin-dir too"
 : >"$sysbin/aether"
@@ -1143,6 +1481,7 @@ not_requested "https://api.github.com/"
 
 host "prereleases and drafts are ignored, newest semver wins"
 make_release v0.8.0-rc.1
+channel_release v0.8.1-nightly.1 nightly "$tmp/nightly-key.pem"
 make_release v0.7.1
 make_release v0.7.0-alpha.9
 make_release v0.7.0-alpha.10
@@ -1151,13 +1490,14 @@ rm "$fixtures/releases/v0.7.0-alpha.10.5/aether-release.json"
 make_release v0.7.0-alpha.11
 mkdir -p "$fixtures/releases/v0.9.0"
 set_latest v0.9.0
-api v0.7.0-alpha.9: v0.8.0-rc.1:p v0.7.0-alpha.10.5: v0.9.0: v0.7.1:d v0.7.0-alpha.11: v0.7.0-alpha.10: not-a-version:
+api v0.7.0-alpha.9: v0.8.0-rc.1:p v0.8.1-nightly.1:p v0.7.0-alpha.10.5: v0.9.0: v0.7.1:d v0.7.0-alpha.11: v0.7.0-alpha.10: not-a-version:
 STUB_GONE=v0.7.0-alpha.11/aether-server-linux-amd64 latest_install || fail "installer exited non-zero"
 printed "skipping v0.7.0-alpha.11: not fully published (no aether-server-linux-amd64)"
 not_requested "/v0.7.0-alpha.10.5/"
 printed "v0.9.0 is not fully published yet (no checksums.txt); installing v0.7.0-alpha.10, $complete"
 installed_from v0.7.0-alpha.10 linux-amd64
 not_requested "/v0.8.0-rc.1/"
+not_requested "/v0.8.1-nightly.1/"
 not_requested "/v0.7.1/"
 not_requested "/v0.7.0-alpha.9/"
 
@@ -1227,6 +1567,96 @@ if AETHER_VERSION=v0.7.0-alpha.12 sh "$script_dir/install.sh" --role none >"$out
 fi
 printed "is not signed by a trusted release key"
 untouched
+
+host "the shipped installer refuses a nightly signed by another nightly key"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+if sh "$script_dir/install.sh" --role none --version v0.11.0-nightly.5 >"$out" 2>&1; then
+	fail "the real installer accepted a test-signed nightly"
+fi
+printed "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+untouched
+
+pinned() { sh "$script" --role none --version "$1" >"$out" 2>&1; }
+
+host "a nightly signed with the nightly key installs"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+pinned v0.11.0-nightly.5 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against nightly key $nightly_pub"
+installed_from v0.11.0-nightly.5 linux-amd64 aether
+installed_from v0.11.0-nightly.5 linux-amd64 aether-server
+
+host "CLOUDFIELD_VERSION naming a nightly installs it"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+(
+	unset AETHER_VERSION
+	CLOUDFIELD_VERSION=v0.11.0-nightly.5 sh "$script" --role none
+) >"$out" 2>&1 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against nightly key $nightly_pub"
+installed_from v0.11.0-nightly.5 linux-amd64
+
+host "without a named tag, a nightly-key Latest is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+set_latest v0.11.0-nightly.5
+if latest_install; then fail "installed a nightly nobody named"; fi
+printed "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+not_requested "/v0.11.0-nightly.5/aether-linux-amd64"
+untouched
+
+host "a nightly signed with the release key installs"
+channel_release v0.11.0-nightly.5 nightly "$tmp/test-key.pem"
+pinned v0.11.0-nightly.5 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against release key $test_pub"
+installed_from v0.11.0-nightly.5 linux-amd64
+
+# nightly_refused TAG MESSAGE: the pinned install of TAG stops with MESSAGE
+# before any binary is downloaded.
+nightly_refused() {
+	if pinned "$1"; then fail "installed $1"; fi
+	printed "$2"
+	not_requested "/$1/aether-linux-amd64"
+	untouched
+}
+
+host "a beta signed with the nightly key is refused"
+channel_release v0.11.0-beta.1 beta "$tmp/nightly-key.pem"
+nightly_refused v0.11.0-beta.1 'aether-release.json for v0.11.0-beta.1 is signed by a nightly key, but its channel is "beta", not nightly; not installing it'
+
+host "a stable release signed with the nightly key is refused"
+channel_release v0.11.0 stable "$tmp/nightly-key.pem"
+nightly_refused v0.11.0 'aether-release.json for v0.11.0 is signed by a nightly key, but its channel is "stable", not nightly; not installing it'
+
+host "a nightly-key manifest saying nightly for a stable tag is refused"
+channel_release v0.11.0 nightly "$tmp/nightly-key.pem"
+nightly_refused v0.11.0 "aether-release.json for v0.11.0 is signed by a nightly key, but v0.11.0 is not a nightly tag (vX.Y.Z-nightly.N); not installing it"
+
+host "a nightly-key manifest saying beta for a nightly tag is refused"
+channel_release v0.11.0-nightly.5 beta "$tmp/nightly-key.pem"
+nightly_refused v0.11.0-nightly.5 'aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its channel is "beta", not nightly; not installing it'
+
+host "a nightly signed with an unknown key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/other-key.pem"
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+
+host "a nightly-key manifest with a second channel key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } /^  "build": 7,$/ { print "  \"channel\": \"beta\"," }'
+nightly_refused v0.11.0-nightly.5 'aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its top-level key "channel" repeats; not installing it'
+
+host "a nightly-key manifest with an escaped channel key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } /^  "build": 7,$/ { print "  \"ch\\u0061nnel\": \"beta\"," }'
+bs='\'
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its top-level key \"ch${bs}u0061nnel\" is not lowercase ASCII; not installing it"
+
+host "a nightly-key manifest with a miscased channel key is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } /^  "build": 7,$/ { print "  \"Channel\": \"beta\"," }'
+nightly_refused v0.11.0-nightly.5 'aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its top-level key "Channel" is not lowercase ASCII; not installing it'
+
+host "a nightly-key manifest with text after the object is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ print } END { print "{\"channel\": \"beta\"}" }'
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but it is not valid JSON: text follows the object; not installing it"
+
+host "a nightly-key manifest without a positive build is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem" '{ sub(/^  "build": 7,$/, "  \"build\": 0,"); print }'
+nightly_refused v0.11.0-nightly.5 "aether-release.json for v0.11.0-nightly.5 is signed by a nightly key, but its build is 0, not a positive whole number; not installing it"
 
 host "an older release's signed manifest replayed under a new tag"
 make_release v0.7.0-alpha.11
@@ -1474,11 +1904,14 @@ STUB_ARCH=aarch64 latest_install || fail "installer exited non-zero"
 installed_from v0.7.0-alpha.12 linux-arm64 aether
 installed_from v0.7.0-alpha.12 linux-arm64 aether-server
 
-case_name="release keys"
-go_keys="$(sed -n '/^var releaseKeys/,/^)/p' "$script_dir/../internal/selfupdate/keys.go" | grep -o '"[A-Za-z0-9+/]\{43\}="' | tr -d '"' | sort | tr '\n' ' ')"
-sh_keys="$(sed -n 's/^RELEASE_KEYS="\(.*\)"$/\1/p' "$script_dir/install.sh" | tr ' ' '\n' | sort | tr '\n' ' ')"
-[ -n "$go_keys" ] && [ "$go_keys" = "$sh_keys" ] ||
-	fail "RELEASE_KEYS in install.sh ($sh_keys) differs from internal/selfupdate/keys.go ($go_keys)"
+for pair in RELEASE_KEYS:releaseKeys NIGHTLY_KEYS:nightlyKeys; do
+	sh_var="${pair%%:*}" go_var="${pair#*:}"
+	case_name="$sh_var"
+	go_keys="$(sed -n "/^var ${go_var}/,/^)/p" "$script_dir/../internal/selfupdate/keys.go" | grep -o '"[A-Za-z0-9+/]\{43\}="' | tr -d '"' | sort | tr '\n' ' ')"
+	sh_keys="$(sed -n "s/^${sh_var}=\"\(.*\)\"\$/\1/p" "$script_dir/install.sh" | tr ' ' '\n' | sort | tr '\n' ' ')"
+	[ -n "$go_keys" ] && [ "$go_keys" = "$sh_keys" ] ||
+		fail "${sh_var} in install.sh ($sh_keys) differs from ${go_var} in internal/selfupdate/keys.go ($go_keys)"
+done
 
 # --- an unknown role is a usage error ------------------------------------
 
@@ -1488,5 +1921,14 @@ if sh "$script" --role bogus >"$out" 2>&1; then
 fi
 printed "unknown role bogus"
 [ ! -e "$bindir/aether" ] || fail "a bad role downloaded anything"
+
+# --- help names the CLOUDFIELD_ variables --------------------------------
+
+reset "--help"
+sh "$script" --help >"$out" 2>&1 || fail "--help failed"
+printed "CLOUDFIELD_VERSION"
+printed "CLOUDFIELD_BIN_DIR"
+printed "CLOUDFIELD_ROLE"
+printed "AETHER_ form of each is still read"
 
 echo "install-test: ok"

@@ -28,6 +28,30 @@ func TestDiffWatchRefreshDoesNotSpinWhenTreeIdle(t *testing.T) {
 	}
 }
 
+// A file save stages its content beside the target. The watch skips that
+// file, and the one a crash under an earlier release left, but not a
+// person's own file that starts with a dot and the product's name.
+func TestDiffWatchSkipsTheFilesASaveStages(t *testing.T) {
+	w := &diffWatch{checkout: "/checkout"}
+	for path, want := range map[string]bool{
+		"/checkout/src/.cloudfield-file-ABC": true,
+		"/checkout/.aether-file-ABC":         true,
+		"/checkout/src/main.go":              false,
+		"/checkout/.cloudfield-notes":        false,
+	} {
+		if got := w.ignored(path); got != want {
+			t.Errorf("ignored(%s) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestVMDiffCannotSayNotCurrent(t *testing.T) {
+	p, reported, err := decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up"}}`))
+	if err != nil || p.NotCurrent != nil || reported != "made up" {
+		t.Fatalf("decoded = %+v, %q, %v; want no not_current and only its error as the session's text", p, reported, err)
+	}
+}
+
 func TestDiffWatchTreeDeadlineIsNotDelayedByHeadEvents(t *testing.T) {
 	now := time.Now()
 	w := &diffWatch{

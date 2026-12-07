@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Seam for tests: nothing else asks the test machine's Docker.
@@ -37,7 +37,7 @@ func checkDocker(w io.Writer) bool {
 	case errors.Is(err, runtime.ErrSubpathAPI):
 		fix := "Upgrade Docker: " + dockerInstall
 		if strings.Contains(err.Error(), "DOCKER_API_VERSION") {
-			fix = "Unset DOCKER_API_VERSION, or raise it, wherever aether-server runs; upgrading Docker does not change it."
+			fix = "Unset DOCKER_API_VERSION, or raise it, wherever the server runs; upgrading Docker does not change it."
 		}
 		_, _ = fmt.Fprintf(w, "%v\nOnce someone shares their agent account, that person's containers and every session on the account fail on this Docker.\n%s\n\n", err, fix)
 		return true

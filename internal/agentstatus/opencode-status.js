@@ -37,7 +37,7 @@ export const AetherStatus = async ({ client, serverUrl, directory }) => {
     warned = true
     const message = error?.message ?? String(error)
     try {
-      await client.app.log({ body: { service: "aether", level: "error", message: "status reporter: " + message } })
+      await client.app.log({ body: { service: "cloudfield", level: "error", message: "status reporter: " + message } })
     } catch {}
   }
 
@@ -46,7 +46,7 @@ export const AetherStatus = async ({ client, serverUrl, directory }) => {
     const working = busy.size > 0
     const body = JSON.stringify({
       ...(executionKnown ? { state: working ? "working" : "waiting" } : {}),
-      ...(executionKnown && !working ? { reason: "agent idle" } : {}),
+      ...(executionKnown && !working ? { turn_end: "done" } : {}),
       input_updates: [{ operation: "replace", requests: [...pending.values()] }],
     })
     // Repeated Working reports refresh liveness even without output or input changes.

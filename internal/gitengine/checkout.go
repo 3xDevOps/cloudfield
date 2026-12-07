@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // Git config keys recorded in each run checkout at creation. They describe
@@ -18,10 +22,17 @@ import (
 // identity back from them. The checkout is bind-mounted into the run
 // container, so everything under it - .git/config included - is
 // agent-writable. Authoritative identity lives in the sidecar (runMeta).
+// Checkouts made before the rename carry them as aether.*.
 const (
-	cfgBase      = "aether.base"      // fork-point sha (diff baseline)
-	cfgBranch    = "aether.branch"    // the run's branch name
-	cfgWorkspace = "aether.workspace" // owning workspace id
+	cfgBase      = "cloudfield.base"      // fork-point sha (diff baseline)
+	cfgBranch    = "cloudfield.branch"    // the run's branch name
+	cfgWorkspace = "cloudfield.workspace" // owning workspace id
+)
+
+// Commits made before the rename carry aether@localhost.
+const (
+	committerName  = "Cloudfield"
+	committerEmail = "cloudfield@localhost"
 )
 
 // runMeta is the server-owned identity of a run checkout: the workspace
@@ -46,6 +57,15 @@ type runMeta struct {
 	// the tree its last commit recorded since the VM last started.
 	Target    string `json:"target,omitempty"`
 	FinalTree string `json:"final_tree,omitempty"`
+	// Spare marks the checkout of a spare session no launch has claimed:
+	// it is published to spareRef, and Branch is only its name in the
+	// checkout. Claim is the branch NameRunBranch makes for it, recorded
+	// before it is made.
+	Spare bool   `json:"spare,omitempty"`
+	Claim string `json:"claim,omitempty"`
+	// RecordsWatch marks a VM checkout made by a server whose diff watch
+	// writes vmWatchedFile; an older server's left no record of its watch.
+	RecordsWatch bool `json:"records_watch,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -119,22 +139,27 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: base branch %q has no commits: %w", baseBranch, err)
 	}
-	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin)
+	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin, false)
 }
 
 // CreateRunCheckoutAt clones the workspace bare repo into the run's
-// checkout (git clone --local: hard-linked objects, fully self-contained
-// .git that works identically inside the run container) and creates the run
-// branch from the exact baseCommit. Errors if baseCommit is not a full
-// commit id, if the commit is not present in the workspace repository, or if
-// the checkout already exists.
+// checkout (a fully self-contained .git that works identically inside the run
+// container). The clone hard-links the objects (git clone --local), or with
+// copyObjects copies them (--no-hardlinks) so the checkout holds its own object
+// files. It then creates the run branch from the exact baseCommit. Errors if
+// baseCommit is not a full commit id, if the commit is not present in the
+// workspace repository, or if the checkout already exists.
 //
 // A non-empty origin repoints the clone's `origin` remote at the workspace's
 // upstream, so a push or a pull request from inside the run reaches it. The
 // clone leaves origin pointing at the server-side bare repo path, which does
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
-func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error) {
+func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, origin, copyObjects, false)
+}
+
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -157,15 +182,19 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 		return "", "", fmt.Errorf("gitengine: base commit %q for branch %q is not a commit", baseCommit, baseBranch)
 	}
 	if e.cfg.VM != nil {
-		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin)
+		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
-	if _, cloneErr := e.git(ctx, "", "clone", "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
+	objects := "--local"
+	if copyObjects {
+		objects = "--no-hardlinks"
+	}
+	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, objects, "--no-checkout", repo, checkoutPath); cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
 
-	branch, err = e.uniqueRunBranch(ctx, repo, baseCommit, run, task)
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, run, task, spare)
 	if err != nil {
 		cleanup()
 		return "", "", err
@@ -175,7 +204,7 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	// run of the same task onto the full-ID form forever.
 	cleanup = func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", "refs/heads/"+branch, baseCommit); delErr != nil {
+		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch",
 				"run", run, "branch", branch, "error", delErr)
 		}
@@ -197,10 +226,12 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 	if origin != "" {
 		if _, err := e.git(ctx, checkoutPath, "remote", "set-url", "origin", origin); err != nil {
 			cleanup()
-			return "", "", fmt.Errorf("gitengine: point session %s origin at %s: %w", run, origin, err)
+			// git repeats the origin in its arguments and its own message, and it may hold a
+			// credential: this error becomes the session's failure reason, which every reader sees.
+			return "", "", fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
 		}
 	}
-	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws}); err != nil {
+	if err := e.writeRunMeta(run, runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, Spare: spare}); err != nil {
 		cleanup()
 		return "", "", err
 	}
@@ -225,13 +256,9 @@ func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID,
 // because git stores refs/heads/cloudfield as a file where the directory
 // would go, so such a workspace keeps the aether/run- prefix.
 func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run domain.RunID, task string) (string, error) {
-	prefix := runBranchPrefix
-	blocked, err := e.branchExists(ctx, repo, "cloudfield")
+	prefix, err := e.runPrefix(ctx, repo)
 	if err != nil {
 		return "", err
-	}
-	if blocked {
-		prefix = legacyRunBranchPrefix
 	}
 	short := runBranch(prefix, task, shortID(run))
 	claimed, err := e.claimBranch(ctx, repo, short, base)
@@ -250,6 +277,15 @@ func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base string, run dom
 		return "", fmt.Errorf("gitengine: branch %s already exists for session %s", full, run)
 	}
 	return full, nil
+}
+
+// runPrefix is the prefix of the session branches repo can hold.
+func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
+	blocked, err := e.branchExists(ctx, repo, "cloudfield")
+	if err != nil || !blocked {
+		return runBranchPrefix, err
+	}
+	return legacyRunBranchPrefix, nil
 }
 
 // claimBranch creates refs/heads/<branch> at base, reporting false when
@@ -274,7 +310,11 @@ func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bo
 // branchExists reports whether repo holds the exact branch ref. git
 // rev-parse exits 1 for an unknown ref, which is an answer, not a failure.
 func (e *Engine) branchExists(ctx context.Context, repo, branch string) (bool, error) {
-	_, err := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return e.refExists(ctx, repo, "refs/heads/"+branch)
+}
+
+func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) {
+	_, err := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}
@@ -285,39 +325,29 @@ func (e *Engine) branchExists(ctx context.Context, repo, branch string) (bool, e
 	return false, err
 }
 
-// WorkspaceBranchExists reports whether the workspace bare repository
-// contains the exact branch ref.
-func (e *Engine) WorkspaceBranchExists(ctx context.Context, ws domain.WorkspaceID, branch string) (bool, error) {
-	repo, err := e.existingRepoPath(ws)
-	if err != nil {
-		return false, err
-	}
-	return e.branchExists(ctx, repo, branch)
-}
-
 // commitAll stages and commits everything in the run's checkout, authored
-// as author and committed as Aether. Returns "", nil when the tree is
-// clean; a zero author leaves Aether as both. A non-empty signingKey is
+// as author and committed as Cloudfield. Returns "", nil when the tree is
+// clean; a zero author leaves Cloudfield as both. A non-empty signingKey is
 // the OpenSSH private key the commit is signed with.
 //
-// The checkout - .git included - is agent-writable, so anything in it
-// that names a command to run is hostile input that must never execute
-// as the server. Staging therefore runs under the server-owned scratch
-// repository, exactly as a diff snapshot does: the fork point's attributes
-// convert line endings back, linked worktrees stay out, and the checkout's
-// config is not read at all. The commit itself needs the checkout's own
-// refs, so for it hooks are pointed at an empty path, fsmonitor is
-// disabled, attribute lookups read from the empty tree instead of the
-// worktree so a planted .gitattributes cannot select a clean filter, and
-// .git/info/attributes (which GIT_ATTR_SOURCE does not override) is
-// removed outright - it is plumbing no agent legitimately writes.
-//
-// Signing is decided here for the same reason, key or no key: a planted
-// commit.gpgsign=true with gpg.ssh.program pointing into the worktree
-// would have git run that program as the server. Every one of the three
-// settings is therefore passed on the command line, which outranks the
-// checkout's config, and the key itself is copied to a private temp file
-// - never named at a path inside the checkout or the member home.
+// The checkout - .git included - is agent-writable, so git never runs with
+// it as its repository and never writes to it: no config, hook or attribute
+// of its own applies. A private scratch repository, reader, borrows the
+// run's checkout reader (checkoutReader): the commit waits, within ctx, for
+// a pack check, and a refused object, or one still being checked when ctx
+// ends, fails it before git reads the checkout's objects, with nothing
+// written; source borrows the workspace repository and
+// receives as a pack the commits the checkout names. work stages and writes
+// the tree under the fork point's attributes, as a diff snapshot does. In a
+// view, work borrows only reader, which the view holds read-only, the tree
+// comes to source as a pack, where the commit is made, and the commit alone
+// comes back to work, so the checkout's pack holds only what work reads.
+// Without one, git would refresh the times of reader's files, which the
+// checkout's share, so work borrows source, the blobs the index names come
+// to source as a pack first, and the commit is made in work.
+// A pack of the new objects, the branch and the index are then written into
+// the checkout's .git through handles opened without following a link, with
+// git's lock files.
 func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
@@ -326,72 +356,353 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if e.IsVMCheckout(run) {
 		return e.vmCommit(ctx, run, message, author, signingKey)
 	}
-	if rmErr := os.Remove(filepath.Join(checkout, ".git", "info", "attributes")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-		return "", fmt.Errorf("gitengine: drop checkout attributes override: %w", rmErr)
+	// A checkout without its identity record still commits; everything it
+	// reaches then comes from the checkout.
+	var repo string
+	if meta, metaErr := e.readRunMeta(run); metaErr == nil {
+		if repo, err = e.existingRepoPath(meta.Workspace); err != nil {
+			return "", err
+		}
+	} else if !errors.Is(metaErr, ErrRunMetadataNotFound) {
+		return "", metaErr
 	}
-	store, err := e.snapshotStorePath(run)
+	gitDir, objects, err := e.openCheckoutDirs(checkout)
 	if err != nil {
 		return "", err
 	}
-	// The commit is read from the checkout's own object database, so the
-	// blobs staging hashes are written there, not to the scratch store.
-	if _, _, addErr := e.gitWorktreeObjects(ctx, checkout, store, filepath.Join(checkout, ".git", "index"),
-		filepath.Join(checkout, ".git", "objects"), 0, "add", "-A"); addErr != nil {
-		return "", addErr
-	}
-	// The empty tree exists implicitly in every repository, whatever its
-	// object format, so it is resolved here rather than hardcoded.
-	emptyTree, err := e.git(ctx, checkout, "hash-object", "-t", "tree", os.DevNull)
+	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
+	lock, err := lockCheckoutFile(gitDir, "index")
 	if err != nil {
 		return "", err
 	}
-	env := append(e.gitEnv(), "GIT_ATTR_SOURCE="+emptyTree)
-	// core.fsmonitor in the checkout's config would be executed by commit;
-	// false disables it. Hooks likewise come from writable config.
-	neutral := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
-	git := func(args ...string) (string, error) {
-		return e.gitIn(ctx, checkout, env, append(neutral, args...)...)
+	defer lock.release()
+	if err = refuseUnfinishedOperation(gitDir); err != nil {
+		return "", err
 	}
+	scratch, err := e.scratchBeside(run, "commit")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	reader, source, work := filepath.Join(scratch, "reader"), filepath.Join(scratch, "source"), filepath.Join(scratch, "work")
+	staged := reader
+	if e.view == nil {
+		staged = source
+	}
+	borrows := map[string]string{reader: "", source: "", work: filepath.Join(staged, "objects")}
+	if repo != "" {
+		borrows[source] = filepath.Join(repo, "objects")
+	}
+	shallow, err := checkoutShallow(gitDir)
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range []string{reader, source, work} {
+		if err = e.ensureScratchGitDir(ctx, dir, checkout); err != nil {
+			return "", err
+		}
+		if borrows[dir] != "" {
+			if _, err = borrowObjects(dir, borrows[dir], run); err != nil {
+				return "", err
+			}
+		}
+		// A shallow checkout's history ends where its .git/shallow says;
+		// each repository needs the same boundary to walk it.
+		if shallow != nil {
+			if err = os.WriteFile(filepath.Join(dir, "shallow"), shallow, 0o600); err != nil {
+				return "", fmt.Errorf("gitengine: copy checkout shallow: %w", err)
+			}
+		}
+	}
+	index := filepath.Join(work, "index")
+	if err = e.untilChecked(ctx, run, func() error {
+		_, seedErr := e.seedCheckoutIndex(ctx, run, checkout, index)
+		return seedErr
+	}); err != nil {
+		return "", err
+	}
+	ref, head, err := e.checkoutHEADRef(checkout)
+	if err != nil {
+		return "", err
+	}
+	merges, err := checkoutMergeHeads(gitDir)
+	if err != nil {
+		return "", err
+	}
+	pick, err := checkoutPick(gitDir)
+	if err != nil {
+		return "", err
+	}
+	wanted := append([]string{head}, merges...)
+	if pick != "" {
+		wanted = append(wanted, pick)
+	}
+	// Taken after the index and the refs are read, so the objects they name,
+	// which git writes first, are there.
+	if err = e.untilChecked(ctx, run, func() error {
+		_, readerErr := e.scratchObjects(ctx, reader, checkout, run)
+		return readerErr
+	}); err != nil {
+		return "", err
+	}
+	commits, err := e.fetchCheckoutCommits(ctx, reader, source, repo, wanted)
+	if err != nil {
+		return "", err
+	}
+	merges = commits[1 : 1+len(merges)]
+	if e.view == nil {
+		// Line-ending conversion compares with the blobs the index names.
+		blobs, blobsErr := e.missingIndexBlobs(ctx, checkout, work, index)
+		if blobsErr != nil {
+			return "", blobsErr
+		}
+		if len(blobs) > 0 {
+			if err = e.fetchFromReader(ctx, reader, source, blobs, nil); err != nil {
+				return "", err
+			}
+		}
+	}
+	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
+		return "", err
+	}
+	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
 	// Only the index decides whether there is work: a worktree comparison
 	// here would run without the fork point's attributes.
 	var unchanged *exec.ExitError
-	if _, diffErr := git("diff-index", "--cached", "--quiet", "HEAD", "--"); diffErr == nil {
-		return "", nil
+	if _, diffErr := e.gitIn(ctx, work, env, "diff-index", "--cached", "--quiet", head, "--"); diffErr == nil {
+		if err = writeIndex(lock, index); err != nil {
+			return "", err
+		}
+		return "", lock.commit()
 	} else if !errors.As(diffErr, &unchanged) || unchanged.ExitCode() != 1 {
 		return "", diffErr
 	}
-	// The committer is Aether - this commit is the server's act - while the
-	// author is the member the run belongs to, so the branch credits a
-	// person. A run whose owner cannot be resolved keeps Aether as both.
-	args := []string{
-		"-c", "user.name=Aether", "-c", "user.email=aether@localhost",
-		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
-	}
-	if len(signingKey) > 0 {
-		keyPath, cleanup, keyErr := writeTempSigningKey(signingKey)
-		if keyErr != nil {
-			return "", keyErr
-		}
-		defer cleanup()
-		args = append(args, "-c", "user.signingkey="+keyPath, "-c", "commit.gpgsign=true")
-	} else {
-		args = append(args, "-c", "commit.gpgsign=false")
-	}
-	args = append(args, "commit", "-m", message)
-	if author.Name != "" && author.Email != "" {
-		args = append(args, "--author="+author.String())
-	}
-	if _, err := git(args...); err != nil {
+	parents, err := e.commitParents(ctx, gitDir, work, commits[0], merges)
+	if err != nil {
 		return "", err
 	}
-	return git("rev-parse", "HEAD")
+	// A resolved cherry-pick keeps the picked commit's date, and its author
+	// too when none is given and the commit is unsigned: a signature
+	// vouches for the given author alone.
+	var authorDate string
+	if pick != "" {
+		ident, identErr := e.git(ctx, work, "show", "-s", "--date=raw", "--format=%an%x00%ae%x00%ad", commits[len(commits)-1])
+		if identErr != nil {
+			return "", identErr
+		}
+		name, rest, _ := strings.Cut(ident, "\x00")
+		email, date, _ := strings.Cut(rest, "\x00")
+		if (author.Name == "" || author.Email == "") && len(signingKey) == 0 {
+			author = domain.GitIdentity{Name: name, Email: email}
+		}
+		authorDate = "@" + date
+	}
+	tree, err := e.gitIn(ctx, work, env, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	committer := work
+	if e.view != nil {
+		if err = e.fetchFromReader(ctx, work, source, []string{tree}, commits); err != nil {
+			return "", err
+		}
+		committer = source
+	}
+	commit, _, err = e.commitTree(ctx, committer, tree, parents, message, author, authorDate, signingKey)
+	if err != nil {
+		return "", err
+	}
+	if committer != work {
+		if err = e.sendObjects(ctx, source, work, []string{commit}, append([]string{tree}, parents...)); err != nil {
+			return "", err
+		}
+	}
+	if repo != "" {
+		if err = e.refuseCommitUnheld(ctx, run, checkout, repo, reader, work, source, index, commit); err != nil {
+			return "", err
+		}
+	}
+	release, err := e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if err = writeIndex(lock, index); err != nil {
+		return "", err
+	}
+	same := func() error { return e.sameCheckoutDirs(checkout, gitDir, objects) }
+	if err = writeCheckoutRef(gitDir, ref, commit, head, same); err != nil {
+		return "", err
+	}
+	for _, name := range commitStateFiles {
+		if rmErr := gitDir.Remove(name); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return "", fmt.Errorf("gitengine: remove checkout %s: %w", name, rmErr)
+		}
+	}
+	return commit, lock.commit()
+}
+
+// commitStateFiles are the files git commit removes once it has recorded a
+// pending merge, squash, cherry-pick or revert.
+var commitStateFiles = []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "AUTO_MERGE"}
+
+// refuseUnfinishedOperation refuses a checkout in the middle of an operation
+// whose finish git commit would carry on and this commit cannot: a
+// cherry-pick or revert of several commits, or a merge that stashed local
+// changes to put back.
+func refuseUnfinishedOperation(gitDir *os.Root) error {
+	exists := func(name string) (bool, error) {
+		_, err := gitDir.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("gitengine: inspect checkout %s: %w", name, err)
+		}
+		return true, nil
+	}
+	refuse := func(operation, name string) error {
+		return fmt.Errorf("gitengine: the checkout has %s in progress (.git/%s); finish or abort it, then commit", operation, name)
+	}
+	if found, err := exists("MERGE_AUTOSTASH"); found || err != nil {
+		return errors.Join(err, refuse("a merge with stashed changes", "MERGE_AUTOSTASH"))
+	}
+	sequencer, err := exists("sequencer")
+	if !sequencer || err != nil {
+		return err
+	}
+	for _, name := range []string{"CHERRY_PICK_HEAD", "REVERT_HEAD"} {
+		if found, foundErr := exists(name); found || foundErr != nil {
+			return errors.Join(foundErr, refuse("a cherry-pick or revert of several commits", "sequencer"))
+		}
+	}
+	return nil
+}
+
+// checkoutShallow reads the checkout's .git/shallow, nil when there is none.
+func checkoutShallow(gitDir *os.Root) ([]byte, error) {
+	data, err := readGitFile(gitDir, "shallow", maxCheckoutShallowBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for id := range strings.Lines(string(data)) {
+		if !validObjectID(strings.TrimSuffix(id, "\n")) {
+			return nil, fmt.Errorf("gitengine: checkout shallow holds %q, not a commit id", id)
+		}
+	}
+	return data, nil
+}
+
+// checkoutPick reads the commit a resolved cherry-pick took, if any.
+func checkoutPick(gitDir *os.Root) (string, error) {
+	data, err := readGitFile(gitDir, "CHERRY_PICK_HEAD", maxCheckoutRefBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if !validObjectID(id) {
+		return "", fmt.Errorf("gitengine: checkout CHERRY_PICK_HEAD holds %q, not a commit id", id)
+	}
+	return id, nil
+}
+
+// checkoutMergeHeads reads the commits of a pending merge, if any.
+func checkoutMergeHeads(gitDir *os.Root) ([]string, error) {
+	merge, err := readGitFile(gitDir, "MERGE_HEAD", maxCheckoutMergeHeadBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var heads []string
+	for _, id := range strings.Split(strings.TrimSuffix(string(merge), "\n"), "\n") {
+		if !validObjectID(id) {
+			return nil, fmt.Errorf("gitengine: checkout MERGE_HEAD holds %q, not a commit id", id)
+		}
+		heads = append(heads, id)
+	}
+	return heads, nil
+}
+
+// commitParents is head followed by the commits of a pending merge, as git
+// commit records them: reduced to the independent ones unless the merge was
+// made with --no-ff.
+func (e *Engine) commitParents(ctx context.Context, gitDir *os.Root, work, head string, merges []string) ([]string, error) {
+	parents := append([]string{head}, merges...)
+	if len(merges) == 0 {
+		return parents, nil
+	}
+	mode, err := readGitFile(gitDir, "MERGE_MODE", maxCheckoutHeadBytes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if string(mode) == "no-ff" {
+		return parents, nil
+	}
+	independent, err := e.git(ctx, work, append([]string{"merge-base", "--independent"}, parents...)...)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: checkout MERGE_HEAD: %w", err)
+	}
+	return strings.Fields(independent), nil
+}
+
+// missingIndexBlobs lists the blobs the staged index names that work cannot
+// read: those the checkout holds and no commit of the workspace reaches.
+func (e *Engine) missingIndexBlobs(ctx context.Context, checkout, work, index string) ([]string, error) {
+	staged, _, err := e.gitWorktree(ctx, checkout, work, index, -1, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var ids strings.Builder
+	for entry := range strings.SplitSeq(staged, "\x00") {
+		fields := strings.Fields(entry)
+		if len(fields) >= 2 && fields[0] != "160000" {
+			ids.WriteString(fields[1] + "\n")
+		}
+	}
+	if ids.Len() == 0 {
+		return nil, nil
+	}
+	out, err := e.gitInput(ctx, work, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check")
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if id, ok := strings.CutSuffix(line, " missing"); ok {
+			missing = append(missing, id)
+		}
+	}
+	slices.Sort(missing)
+	return slices.Compact(missing), nil
+}
+
+// writeIndex fills the index lock with the staged index and gives it the
+// staged index's modification time, which git compares its entries with.
+func writeIndex(lock *checkoutLock, index string) error {
+	data, err := os.ReadFile(index)
+	if err != nil {
+		return fmt.Errorf("gitengine: read staged index: %w", err)
+	}
+	info, err := os.Stat(index)
+	if err != nil {
+		return fmt.Errorf("gitengine: read staged index: %w", err)
+	}
+	return lock.write(data, info.ModTime())
 }
 
 // writeTempSigningKey copies key into a private file of the server's own
 // so ssh-keygen has a path to read it from. The returned cleanup removes
 // it; callers defer it so the key never outlives the commit.
 func writeTempSigningKey(key []byte) (path string, cleanup func(), err error) {
-	f, err := os.CreateTemp("", "aether-signing-*")
+	f, err := os.CreateTemp("", "cloudfield-signing-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("gitengine: stage signing key: %w", err)
 	}
@@ -408,11 +719,43 @@ func writeTempSigningKey(key []byte) (path string, cleanup func(), err error) {
 	return f.Name(), cleanup, nil
 }
 
-// publishRunBranch fetches the run's branch from its checkout into the
+// cloneAttempts bounds the clones of one launch that lose their walk.
+const cloneAttempts = 3
+
+// lostCloneWalk matches the errors git clone dies with when an object file
+// it listed vanishes or changes before it links or copies the file, as a
+// receive-pack quarantine, a tmp_obj_* or a tmp_pack_* does while a push,
+// publish or fetch writes it (builtin/clone.c, copy_or_link_directory).
+// Ubuntu's git resolves each file it links with strbuf_realpath first,
+// which dies with "Invalid path" when the quarantine directory is gone.
+// gitEnv sets LC_ALL=C, so the messages are git's English ones.
+var lostCloneWalk = regexp.MustCompile(`fatal: (hardlink different from source at '[^\n]*'|failed to (create link|copy file to) '[^\n]*': No such file or directory|Invalid path '[^\n]*/objects/[^\n]*': No such file or directory)`)
+
+// cloneRepo runs git clone with args, the last of them dest, from the
+// repository of ws under the shared workspace lock, retrying a clone that
+// lost its walk to a concurrent write.
+func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest string, args ...string) error {
+	lock := e.repoLock(ws)
+	lock.RLock()
+	defer lock.RUnlock()
+	args = append([]string{"clone"}, args...)
+	_, err := e.git(ctx, "", args...)
+	for attempt := 1; attempt < cloneAttempts && err != nil && lostCloneWalk.MatchString(err.Error()); attempt++ {
+		if removeErr := os.RemoveAll(dest); removeErr != nil {
+			return fmt.Errorf("%w; remove the partial clone: %w", err, removeErr)
+		}
+		_, err = e.git(ctx, "", args...)
+	}
+	return err
+}
+
+// publishRunBranch brings the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
-// is known from the watch registry.
-func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error) {
+// is known from the watch registry. A want other than "" is the HEAD the
+// caller read, and a checkout on the server's disk whose HEAD has moved
+// from it since is not published.
+func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID, want string) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
 		return "", err
@@ -431,28 +774,77 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-
-	ref := "refs/heads/" + meta.Branch
+	_, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return "", err
+	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, ref)
+	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+ref+":"+ref); fetchErr != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
+	// The store's published tip is read through its alternates, so they
+	// name the up-to-date checkout reader first.
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
+		return "", err
 	}
-	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
+	// The branch moves only from the tip the session published, or forward.
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, want, !e.publishedBySession(ctx, run, meta, store, before))
+}
+
+// publishCheckout publishes the HEAD of run's checkout on the server's disk
+// into repo, moving the branch only if it is still at before. A want other
+// than "" is the HEAD the caller checked, and the publish fails if the
+// checkout has moved from it since. With fastForward the branch moves only
+// to a HEAD that descends from before.
+func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta runMeta, checkout, repo, before, want string, fastForward bool) (string, error) {
+	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
 	}
-	if after != head {
-		return "", fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
+	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, staged)
+	if err != nil {
+		return "", err
+	}
+	if want != "" && head != want {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD moved from %s to %s", run, want, head)
+	}
+	if head == before {
+		e.forgetRefusal(run)
+		return head, nil
+	}
+	bound, err := e.publishBound(ctx, run, repo, head)
+	if err != nil {
+		return "", err
+	}
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound, fastForward, false)
+	if err != nil {
+		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
+	}
+	e.forgetRefusal(run)
+	// Cleanup may later rewrite the branch from this tip, which the session
+	// itself published, as when it amended a commit after the publish. A
+	// later publish's tip, which the branch went on to, is not this one's.
+	if after == head {
+		if _, err = e.git(ctx, scratch, "update-ref", publishedTipRef, head); err != nil {
+			return "", fmt.Errorf("gitengine: record the tip session %s published: %w", run, err)
+		}
 	}
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}
 	return after, nil
 }
+
+// publishedTipRef, in a session's store, names the last tip a publish of
+// the session moved its branch to. Members cannot write the store. It is
+// outside refs/aether/, which the diff history owns: the snapshots and the
+// retention of that history must not read or pack the commit it names.
+const publishedTipRef = "refs/cloudfield/published-tip"
+
+// publishingTipRef, beside it, names the tip the session's last publish set
+// out to move its branch to.
+const publishingTipRef = "refs/cloudfield/publishing-tip"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches. Snapshot objects are detached from the checkout's
@@ -467,22 +859,31 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 		return err
 	}
 	e.stopDiffWatch(run, true)
+	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
+		return err
+	}
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}
-	// Detach while source/evidence maintenance is excluded. Acquire this
-	// before the per-run snapshot lock, as CaptureEvidence does.
-	e.repoMaintenanceMu.Lock()
-	defer e.repoMaintenanceMu.Unlock()
-	lock := e.snapshotLock(run)
-	lock.Lock()
-	defer lock.Unlock()
-	if detachErr := e.detachSnapshotStore(ctx, run, checkout); detachErr != nil {
+	// The checkout goes while source/evidence maintenance is excluded.
+	release, detachErr := e.detachSnapshotStore(ctx, run, checkout)
+	defer release()
+	if detachErr != nil {
 		return detachErr
 	}
 	if checkoutErr := e.cfg.RemoveCheckout(ctx, checkout); checkoutErr != nil {
 		return fmt.Errorf("gitengine: remove checkout for session %s: %w", run, checkoutErr)
 	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	if err = e.dropCheckoutReader(ctx, run, store); err != nil {
+		return fmt.Errorf("gitengine: remove the checkout reader of session %s: %w", run, err)
+	}
+	e.mu.Lock()
+	delete(e.captureIDs, run)
+	e.mu.Unlock()
 	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}

@@ -185,6 +185,7 @@ function ReadOnly({ environment }: { environment: WorkspaceEnvironment }) {
                     {variable.secret
                       ? <Badge>Secret</Badge>
                       : <span className="min-w-0 font-code text-ui-sm break-all whitespace-pre-wrap text-muted">{variable.value}</span>}
+                    {variable.note && <p className="basis-full text-ui-sm text-muted">{variable.note}</p>}
                   </li>
                 ))}
               </ul>
@@ -524,6 +525,7 @@ function VariableRow({ row, problem, disabled, onEdit, onPasteLines, onReplace, 
           <X />
         </Button>
       </div>
+      {row.from?.note && row.name === row.from.name && <p className="text-ui-sm text-muted">{row.from.note}</p>}
       {problem && <p id={problemID} className="text-ui-sm text-state-failed">{problem.text}</p>}
     </li>
   )

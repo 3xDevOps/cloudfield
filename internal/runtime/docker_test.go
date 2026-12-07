@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -757,6 +758,7 @@ type fakeDockerAPI struct {
 	infos        int
 	creates      []string
 	bodies       []string
+	names        []string
 }
 
 func (f *fakeDockerAPI) serve(t *testing.T, engineAPI string) *httptest.Server {
@@ -776,6 +778,7 @@ func (f *fakeDockerAPI) serve(t *testing.T, engineAPI string) *httptest.Server {
 			body, _ := io.ReadAll(r.Body)
 			f.mu.Lock()
 			f.creates = append(f.creates, r.URL.Path)
+			f.names = append(f.names, r.URL.Query().Get("name"))
 			f.bodies = append(f.bodies, string(body))
 			f.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
@@ -842,5 +845,80 @@ func TestCreateSubpathMountNeedsAPI145(t *testing.T) {
 				t.Fatalf("create body %s lacks the volume subpath", bodies[0])
 			}
 		})
+	}
+}
+
+// A volume removal the daemon never answers ends at its bound with an
+// error, so the caller keeps the directory for the next try.
+func TestRemoveSubpathVolumeIsBoundedWhenTheDaemonHangs(t *testing.T) {
+	release := make(chan struct{})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer api.Close()
+	defer close(release)
+	cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	bound := volumeRemoveTimeout
+	volumeRemoveTimeout = 50 * time.Millisecond
+	defer func() { volumeRemoveTimeout = bound }()
+	done := make(chan error, 1)
+	go func() {
+		done <- (&Docker{cli: cli}).RemoveSubpathVolume(context.Background(), "/srv/logins/lgn-work000000")
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("RemoveSubpathVolume = %v; want the bound's deadline", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("RemoveSubpathVolume still waits on a daemon that does not answer")
+	}
+}
+
+func TestCreateNamesContainersCloudfieldRun(t *testing.T) {
+	api := &fakeDockerAPI{}
+	srv := api.serve(t, "1.51")
+	cli, err := client.New(client.WithHost("tcp://" + srv.Listener.Addr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	d := &Docker{cli: cli, waitClient: cli, namePrefix: defaultNamePrefix}
+	spec := validSpec()
+	spec.Name = "terminal-m"
+	if _, err := d.Create(t.Context(), spec); err != nil {
+		t.Fatalf("Create() error: %v", err)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if want := []string{"cloudfield-run-terminal-m"}; !slices.Equal(api.names, want) {
+		t.Errorf("container names = %v, want %v", api.names, want)
+	}
+}
+
+func TestSignalSendsTheSignalNumberToTheContainer(t *testing.T) {
+	var got string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.Path[strings.Index(r.URL.Path, "/containers/"):] + "?" + r.URL.RawQuery
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+	cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	if err := (&Docker{cli: cli}).Signal(t.Context(), "c1", syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if want := "POST /containers/c1/kill?signal=10"; got != want {
+		t.Fatalf("request %q, want %q", got, want)
 	}
 }

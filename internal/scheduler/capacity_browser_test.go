@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 type browserAdmissionRuntime struct {
@@ -50,7 +50,7 @@ func TestBrowserProvisioningCapacityAndNativeErrorMapping(t *testing.T) {
 		t.Fatalf("browser create under memory pressure: %v", createErr)
 	}
 	d := e.sched.developmentState()
-	if d.reserved[run.ID] || browserRT.creates != 0 || e.sched.capacityReservations != 0 {
+	if d.reserved[run.ID] || browserRT.creates != 0 || e.sched.cfg.Ledger.Booked() != 0 {
 		t.Fatal("refused browser provisioning consumed a reservation or reached runtime Create")
 	}
 	raw, err := json.Marshal(map[string]any{

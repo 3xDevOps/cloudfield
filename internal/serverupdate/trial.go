@@ -12,13 +12,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
+	"golang.org/x/sys/unix"
 )
 
 // maxTrialBoots is how many times the new binary may start without
@@ -52,6 +56,9 @@ type swapRecord struct {
 	ToBuild     int    `json:"to_build,omitempty"`
 	ToHotfix    int    `json:"to_hotfix,omitempty"`
 	RequestedBy string `json:"requested_by,omitempty"`
+	// Rule is the automatic-updates setting that applied an update the
+	// server scheduled itself.
+	Rule string `json:"rule,omitempty"`
 	// Binaries are the replaced files, the server first; each previous
 	// file sits beside it as <path>.prev.
 	Binaries []string `json:"binaries"`
@@ -67,11 +74,17 @@ type swapRecord struct {
 	At           time.Time `json:"at"`
 	// Recorded is set once the outcome is in the store and on the feed.
 	Recorded bool `json:"recorded"`
+	// unbook gives back the room swap booked for Snapshot. It is set only
+	// on the record swap returns.
+	unbook func()
 }
 
 func recordPath(dir string) string   { return filepath.Join(dir, "swap.json") }
-func snapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
+func snapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.pre-update") }
 func prevPath(path string) string    { return path + ".prev" }
+
+// oldSnapshotPath is the snapshot of releases before cloudfield.db.pre-update.
+func oldSnapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
 
 func loadRecord(dir string) (*swapRecord, error) {
 	data, err := os.ReadFile(recordPath(dir))
@@ -186,22 +199,83 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 	if err := restoreDatabase(rec.Database, rec.Snapshot); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("database restored to its snapshot of %s; changes made after it are lost",
-		info.ModTime().UTC().Format(time.RFC3339)), nil
+	taken := info.ModTime().UTC()
+	return fmt.Sprintf("database restored to the copy taken at %s; everything the server stored in the %s since is lost, including what sessions reported",
+		taken.Format(time.RFC3339), time.Since(taken).Round(time.Second)), nil
 }
 
-// restoreDatabase puts the snapshot back. The WAL and shared-memory files
-// belong to the migrated database, so they go with it.
+// restoreDatabase puts the snapshot back onto the file db names. A release
+// before cloudfield.db records the aether.db link itself; renaming over it
+// would leave cloudfield.db, which the server prefers, on the failed
+// migration. The WAL and shared-memory files belong to the migrated
+// database, so they go with it, under either name. The file a link reaches
+// may be on another filesystem than the snapshot, where no rename can put
+// it back, so that is refused before anything is removed. The restored
+// file keeps the mode of the file it replaces.
 func restoreDatabase(db, snapshot string) error {
-	for _, side := range []string{db + "-wal", db + "-shm"} {
+	file, err := databaseFile(db)
+	if err != nil {
+		return err
+	}
+	if err := canRename(snapshot, file); err != nil {
+		return fmt.Errorf("restore %s: nothing was changed: %w", db, err)
+	}
+	if info, serr := os.Stat(file); serr == nil {
+		if err := os.Chmod(snapshot, info.Mode().Perm()); err != nil {
+			return fmt.Errorf("restore %s: nothing was changed: %w", db, err)
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		return fmt.Errorf("restore %s: nothing was changed: %w", db, serr)
+	}
+	sides := []string{file + "-wal", file + "-shm"}
+	if file != db {
+		sides = append(sides, db+"-wal", db+"-shm")
+	}
+	for _, side := range sides {
 		if err := os.Remove(side); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", side, err)
 		}
 	}
-	if err := os.Rename(snapshot, db); err != nil {
-		return fmt.Errorf("restore %s from %s: %w", db, snapshot, err)
+	if err := os.Rename(snapshot, file); err != nil {
+		return fmt.Errorf("restore %s from %s: %w; the -wal and -shm files of the failed database were already removed; the snapshot is intact at %s, so a second attempt or the by-hand steps in docs/install.md can still restore it", file, snapshot, err, snapshot)
 	}
 	return nil
+}
+
+// canRename reports why snapshot cannot be renamed onto file in one step.
+func canRename(snapshot, file string) error {
+	info, err := os.Lstat(snapshot)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("the snapshot %s is not a regular file", snapshot)
+	}
+	dir := filepath.Dir(file)
+	var d syscall.Stat_t
+	if err := syscall.Stat(dir, &d); err != nil {
+		return fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if info.Sys().(*syscall.Stat_t).Dev != d.Dev {
+		return fmt.Errorf("the snapshot %s and %s are on different filesystems, so the snapshot cannot be renamed onto %s. Copy it into %s, then put the database back by hand with the steps in docs/install.md", snapshot, dir, file, dir)
+	}
+	if err := unix.Access(dir, unix.W_OK); err != nil {
+		return fmt.Errorf("%s is not writable: %w", dir, err)
+	}
+	return nil
+}
+
+// databaseFile is the file db names through any links, or db when nothing
+// is there, so a missing database is restored under its own name.
+func databaseFile(db string) (string, error) {
+	if _, err := os.Lstat(db); errors.Is(err, os.ErrNotExist) {
+		return db, nil
+	}
+	file, err := filepath.EvalSymlinks(db)
+	if err != nil {
+		return "", fmt.Errorf("restore %s: follow its link: %w", db, err)
+	}
+	return file, nil
 }
 
 // takeSnapshot copies the database the swap record names, if any, once
@@ -226,6 +300,16 @@ type Trial struct {
 
 	mu  sync.Mutex
 	rec *swapRecord
+
+	newNames atomic.Bool
+}
+
+// NewHostNames reports whether this start may write Cloudfield names that
+// outlive the process on the host. A trial start may not until it
+// commits: the binary its rollback restores cannot read them. Any other
+// start may at once. It never blocks, Commit included.
+func (t *Trial) NewHostNames() bool {
+	return t.newNames.Load()
 }
 
 // Boot reads the swap record under dir before anything else starts. A
@@ -241,10 +325,12 @@ func Boot(dir string, host Host) (*Trial, error) {
 	rec, err := loadRecord(dir)
 	if err != nil {
 		// Refusing to start over an unreadable record would turn a torn
-		// file into an outage; the start is simply not a trial.
+		// file into an outage; the start is simply not a trial. It may
+		// still be one, so it writes no new host names.
 		slog.Error("serverupdate: ignoring the swap record", "error", err)
 		return t, nil
 	}
+	defer func() { t.newNames.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
 	t.rec = rec
 	switch {
 	case rec == nil:
@@ -292,7 +378,7 @@ func Boot(dir string, host Host) (*Trial, error) {
 // start retries rather than serving on the migrated database.
 func (t *Trial) closeByHand() error {
 	rec := t.rec
-	detail := fmt.Sprintf("aether-server %s started instead of %s before the update finished", version.Version, rec.ToVersion)
+	detail := fmt.Sprintf("%s %s started instead of %s before the update finished", selfupdate.ServerCommand(), version.Version, rec.ToVersion)
 	if version.Version == rec.FromVersion {
 		restored, err := restoreSnapshot(rec)
 		if err != nil {
@@ -361,7 +447,7 @@ const probeTimeout = 30 * time.Second
 
 // ErrRestartUnit is returned instead of re-executing when the systemd unit
 // will start the next binary itself. The caller exits with status 75.
-var ErrRestartUnit = errors.New("exiting with status 75 so systemd starts aether-server")
+var ErrRestartUnit = errors.New("exiting with status 75 so systemd starts the server")
 
 func (h Host) restartsUnit() bool {
 	return h.RestartsOnExit75 != nil && h.RestartsOnExit75()
@@ -373,7 +459,7 @@ func (t *Trial) rollBackAndExec(cause string) error {
 		return fmt.Errorf("serverupdate: %s: %w", t.rec.Error, err)
 	}
 	if !t.host.complete() {
-		return errors.New("serverupdate: rolled back, but this build cannot re-execute; start aether-server again")
+		return errors.New("serverupdate: rolled back, but this build cannot re-execute; start the server again")
 	}
 	if t.host.restartsUnit() {
 		return fmt.Errorf("%w %s", ErrRestartUnit, t.rec.FromVersion)
@@ -396,6 +482,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 		return nil
 	}
 	rec := *t.rec
+	swapped := rec.At
 	rec.At = time.Now().UTC()
 	outcome, phase := store.ServerUpdateRolledBack, events.ServerUpdateRolledBack
 	if rec.Phase != recordRolledBack {
@@ -408,16 +495,17 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 			return err
 		}
 		t.rec = &rec
+		t.newNames.Store(true)
 		if snapshot != "" {
 			if err := os.Remove(snapshot); err != nil && !errors.Is(err, os.ErrNotExist) {
 				slog.Warn("serverupdate: remove the pre-update database snapshot", "path", snapshot, "error", err)
 			}
 		}
 	}
-	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, At: rec.At}
+	attempt := store.ServerUpdateAttempt{Version: rec.ToVersion, Outcome: outcome, Detail: rec.Error, Rule: rec.Rule, At: rec.At}
 	var err error
 	for i := range storeAttempts {
-		if err = st.SetLastServerUpdate(ctx, attempt); err == nil {
+		if err = st.RecordServerUpdateOutcome(ctx, attempt, swapped, domain.MemberID(rec.RequestedBy)); err == nil {
 			break
 		}
 		if i < storeAttempts-1 {
@@ -440,7 +528,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 	}
 	publish(ctx, st, bus, events.ServerUpdatePayload{
 		Phase: phase, Version: rec.ToVersion, FromVersion: rec.FromVersion,
-		ActorID: domain.MemberID(rec.RequestedBy), Detail: rec.Error,
+		ActorID: domain.MemberID(rec.RequestedBy), Detail: rec.Error, Rule: rec.Rule,
 	})
 	rec.Recorded = true
 	t.rec = &rec
@@ -480,18 +568,25 @@ func ExecAfterDrain(dir string, host Host, argv []string) error {
 	if err != nil || rec == nil || rec.Phase != recordVerifying {
 		return errors.Join(fmt.Errorf("serverupdate: no swap to restart onto in %s", dir), err)
 	}
-	cause := takeSnapshot(rec)
+	cause := stoplog.Step("database snapshot", "the copy of the database a rollback restores, which is every page of it where the filesystem cannot clone the file", func() error {
+		return takeSnapshot(rec)
+	})
 	if cause == nil {
 		if host.restartsUnit() {
 			// systemd cannot roll back a binary it fails to exec, and no
 			// Boot would run, so prove the new one starts first.
-			ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-			out, perr := exec.CommandContext(ctx, argv[0], "version").CombinedOutput()
-			cancel()
+			var out []byte
+			perr := stoplog.Step("new binary check", "the new server binary to print its version, for 30 seconds at most", func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+				defer cancel()
+				var runErr error
+				out, runErr = exec.CommandContext(ctx, argv[0], "version").CombinedOutput()
+				return runErr
+			})
 			if perr == nil {
 				return fmt.Errorf("%w %s", ErrRestartUnit, rec.ToVersion)
 			}
-			cause = fmt.Errorf("the new aether-server does not run: %w: %s", perr, bytes.TrimSpace(out))
+			cause = fmt.Errorf("the new server binary does not run: %w: %s", perr, bytes.TrimSpace(out))
 		} else {
 			err = host.Exec(argv[0], argv, os.Environ())
 			if err == nil {

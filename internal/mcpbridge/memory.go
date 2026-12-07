@@ -7,9 +7,9 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -93,7 +93,7 @@ func registerMemoryTools(srv *mcp.Server, socket string) error {
 		Name: toolMemoryAdd,
 		Description: "Record a team memory note that every session in this workspace can search: a gotcha after solving a non-obvious failure, or a decision when choosing between approaches, citing the files it concerns. " +
 			"The server records your member, session, harness and commit, and refuses text holding a secret. Adding the same text again returns the existing note; the result lists up to 3 similar notes. " +
-			"A note reaches new sessions only after a member pins it (aether memory pin <id>); agents cannot pin or remove notes. " +
+			"A note reaches new sessions only after a member pins it (cloudfield memory pin <id>); agents cannot pin or remove notes. " +
 			coordhooks.MemoryRule,
 		InputSchema: add,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in memoryAddInput) (*mcp.CallToolResult, protocol.MemoryAddResult, error) {

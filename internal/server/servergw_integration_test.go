@@ -33,13 +33,13 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"golang.org/x/net/http2"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeagent "github.com/3xDevOps/Aether/internal/edge/agent"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/reachability"
-	"github.com/3xDevOps/Aether/internal/servergw"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/servergw"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 // TestIntegrationServerGateway drives the server-hosted dashboard gateway
@@ -180,7 +180,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// A clean TUI harness exit keeps the supervisor's login shell available;
 	// the attach does not close and the run remains running until an
 	// explicit close.
-	waitTerminalOutput(t, ctx, attach, &output, "[aether] harness exited with code 0")
+	waitTerminalOutput(t, ctx, attach, &output, "[cloudfield] harness exited with code 0")
 	if err := wsjson.Write(ctx, attach, protocol.DashAttachControl{
 		Type: protocol.DashAttachInput, Data: "printf 'gateway-login-shell-ready\\n'\r",
 	}); err != nil {

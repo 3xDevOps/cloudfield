@@ -15,10 +15,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 const testServerID = "wqc4lsjvzdzrwq3k5dabdtajwj"
@@ -257,7 +257,7 @@ func TestLoginNeverPrintsTheToken(t *testing.T) {
 	for _, want := range []string{
 		testServerID, "prod", "yes", "self-hosted",
 		"approved-devices: a new device waits for approval", "account: signing in is enough",
-		"aether link <id>", "aether link --from-edge <id>",
+		named("cloudfield link <id>"), named("cloudfield link --from-edge <id>"),
 	} {
 		if !strings.Contains(listed, want) {
 			t.Fatalf("servers output %q lacks %q", listed, want)

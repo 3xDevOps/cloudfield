@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { clearSnapshot, paintSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import type { ServerInfo } from '@/lib/types'
 import { createRootStore } from '@/store'
-import { run, serverInfo } from '@/test/fixtures'
+import { alice, ownerCounts, run, runHistory, serverInfo } from '@/test/fixtures'
 
 describe('snapshot cache', () => {
   it('paints a saved snapshot as stale, without member git identity or disk usage', () => {
@@ -100,6 +100,23 @@ describe('snapshot cache', () => {
     live.setState({ linkStatus: { edge_url: 'https://edge.example.test' } as never })
     saveSnapshot(live)
     expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
+  })
+
+  // The saved runs are a page of what the server holds: a cold start must not paint smaller numbers than the last visit showed.
+  it('paints the server\'s counts of the sessions it had not sent', () => {
+    window.localStorage.clear()
+    const live = createRootStore()
+    live.getState().setInfo(serverInfo)
+    live.getState().setIdentityKey('o\u0000h\u0000m1')
+    const history = [runHistory({ next_before: '1.run_x', finished: 1200, archived: 60, failed: 50, owners: [ownerCounts(alice, { finished: 300, failed: 12 })] })]
+    live.getState().setRuns([run({ subsessions: { finished: 296, failed: 6 } })], history)
+    live.getState().setHydrated(true)
+    saveSnapshot(live)
+
+    const fresh = createRootStore()
+    paintSnapshot(fresh)
+    expect(fresh.getState().runs.run_1.subsessionsLeft).toMatchObject({ finished: 296, failed: 6 })
+    expect(fresh.getState().runsLeft[run().workspace_id]).toMatchObject({ finished: 1200, archived: 60, failed: 50, owners: { [alice.id]: { finished: 300, failed: 12 } } })
   })
 
   it('saves the current pause and the confirmed change time', () => {

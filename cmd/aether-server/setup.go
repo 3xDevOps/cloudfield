@@ -16,11 +16,13 @@ import (
 	"syscall"
 	"time"
 
-	edgeagent "github.com/3xDevOps/Aether/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/reachability"
-	"github.com/3xDevOps/Aether/internal/serversetup"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"golang.org/x/term"
 )
 
@@ -33,7 +35,7 @@ func setup(args []string) error {
 		return err
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return errors.New("setup asks questions and needs a terminal; use `aether-server install` with flags instead")
+		return errors.New("setup asks questions and needs a terminal; use `" + selfupdate.ServerCommand() + " install` with flags instead")
 	}
 	// Refuse before the questions rather than after them: nobody should
 	// answer six prompts only to be told the write needs sudo.
@@ -119,7 +121,14 @@ func askWithoutDocker(p *prompter) error {
 // code's 30 minutes start when the person can use it. Without Docker the
 // server cannot start, so it issues none and next: says how to get one.
 func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool, tailnetHost string) error {
-	if err := writeAndReport(w, unitPath, configPath, values, force); err != nil {
+	_, _, dataDir, err := installsVMs(configPath, values, force)
+	if err != nil {
+		return err
+	}
+	if err = server.CheckDataDir(hostRoot, dataDir, configPath); err != nil {
+		return err
+	}
+	if err = writeAndReport(w, unitPath, configPath, values, force); err != nil {
 		return err
 	}
 	if sysbox {
@@ -142,7 +151,7 @@ func askSysbox(p *prompter, docker bool) bool {
 	case p.err != nil:
 		return false
 	case !docker:
-		_, _ = fmt.Fprintln(p.w, "\n"+sysboxNeedsDocker)
+		_, _ = fmt.Fprintln(p.w, "\n"+sysboxNeedsDocker())
 		return false
 	case sysboxOn():
 		return false
@@ -174,7 +183,7 @@ func reportEdge(w io.Writer, options *flag.FlagSet, claim bool) (string, error) 
 	if pinned != nil {
 		_, _ = fmt.Fprintf(w, "edge key: %s\n", edgeproto.EdgeKeyFingerprint(pinned))
 	} else {
-		_, _ = fmt.Fprintln(w, "edge key: pinned when the server first connects; `aether-server edge status` shows it")
+		_, _ = fmt.Fprintln(w, "edge key: pinned when the server first connects; `"+selfupdate.ServerCommand()+" edge status` shows it")
 	}
 	owner, err := state.Owner()
 	if err != nil {
@@ -257,7 +266,7 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 				webDefault = strconv.Itoa(dashboardPort)
 				if err := dashboardBlocked(tailscaled, dashboardPort); err != nil {
 					webDefault = "0"
-					_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo aether-server config set web-port %d\n", err, dashboardPort)
+					_, _ = fmt.Fprintf(w, "Defaulting to 0: %v, then run: sudo %s config set web-port %d\n", err, selfupdate.ServerCommand(), dashboardPort)
 				}
 			}
 			values["web-port"] = p.ask("web-port", "Dashboard HTTPS port (0 = off)", webDefault)
@@ -395,7 +404,7 @@ func printEdgeDisclosure(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "open port. SSH runs end to end through it, so the edge cannot read it. It sees")
 	_, _ = fmt.Fprintln(w, "this server's host name, host key and IP address, who signs in, device names,")
 	_, _ = fmt.Fprintln(w, "client IP addresses, and when and how much traffic flows.")
-	_, _ = fmt.Fprintln(w, `Turn it off with: aether-server config set edge-url ""`)
+	_, _ = fmt.Fprintln(w, "Turn it off with: "+selfupdate.ServerCommand()+` config set edge-url ""`)
 }
 
 const edgeAccessQuestion = `
@@ -405,14 +414,14 @@ Who may reach this server through the edge?
      or you approve it, so a taken-over GitHub account or edge cannot add one.
      Recommended for a team with code or credentials to protect.
 Tailscale and SSH key access stay as they are. Change it later with:
-  aether-server config set edge-access <account|approved-devices>
+  cloudfield-server config set edge-access <account|approved-devices>
 `
 
 // askEdgeAccess sets edge-access. The question has no default: it repeats
 // until the answer is 1 or 2, and running out of input is an error, so
 // setup never chooses the policy for the operator.
 func askEdgeAccess(p *prompter, values map[string]string) {
-	_, _ = fmt.Fprint(p.w, edgeAccessQuestion)
+	_, _ = fmt.Fprint(p.w, named(edgeAccessQuestion))
 	for p.err == nil {
 		_, _ = fmt.Fprint(p.w, "\nChoose 1 or 2: ")
 		line, err := p.lines.ReadString('\n')

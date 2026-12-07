@@ -3,12 +3,13 @@ package scheduler
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // installAgent places an executable at rel in home, linked from
@@ -130,6 +131,33 @@ func TestSharedLaunchBorrowsTheOwnersInstallation(t *testing.T) {
 	}
 }
 
+// A session VM that borrows the owner's installation loads the agent's
+// program from the owner's home, where the borrowed mounts show it; one
+// whose launcher has the agent loads the launcher's own.
+func TestASessionVMLoadsABorrowedInstallationFromTheOwnersHome(t *testing.T) {
+	t.Parallel()
+	vms := func(cfg *Config) { cfg.Runtime = vmFakeRuntime{cfg.Runtime.(*fakeRuntime)} }
+	e := newShareEnv(t, vms)
+	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
+	installClaude(t, e.ownerHome)
+	want := []runtime.Program{{Home: e.adaHome, Target: "/root", Owner: e.ownerHome, Executable: "claude", Dirs: map[string]string{
+		".local/bin":          "/root/.aether/account/bin",
+		".local/share/claude": "/root/.local/share/claude",
+	}}}
+	if got := e.launchSpec(t, "claude").Programs; !reflect.DeepEqual(got, want) {
+		t.Fatalf("programs = %+v, want %+v", got, want)
+	}
+
+	own := newShareEnv(t, vms)
+	writeHomeFiles(t, own.ownerHome, ".claude/.credentials.json")
+	installClaude(t, own.ownerHome)
+	installAgent(t, own.adaHome, "claude", ".local/bin/claude", "")
+	want = []runtime.Program{{Home: own.adaHome, Target: "/root", Executable: "claude"}}
+	if got := own.launchSpec(t, "claude").Programs; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with an installation of the launcher's own, programs = %+v, want %+v", got, want)
+	}
+}
+
 // A launcher who has the executable runs their own installation, and a launch
 // where neither side has it mounts no installation: either way only the login
 // comes from the owner and PATH is the launcher's.
@@ -226,7 +254,7 @@ func TestFallbackLaunchableRefusesABorrowedInstallation(t *testing.T) {
 	writeHomeFiles(t, linHome, ".claude/.credentials.json")
 	launchable := func(requested, account domain.MemberID) bool {
 		t.Helper()
-		ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, requested, account, "claude", domain.LaunchTUI)
+		ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, requested, domain.AccountOf(account), "claude", domain.LaunchTUI, "")
 		if err != nil {
 			t.Fatalf("FallbackLaunchable: %v", err)
 		}
@@ -269,13 +297,13 @@ func TestFallbackLaunchableRefusesALoginHeldUnderAnotherUser(t *testing.T) {
 	e.sched.credentialUsers[held] = struct{}{}
 	e.sched.credentialUsers[own] = struct{}{}
 	e.sched.mu.Unlock()
-	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI); ok || err != nil {
+	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, domain.AccountOf(e.owner.ID), "claude", domain.LaunchTUI, ""); ok || err != nil {
 		t.Fatalf("FallbackLaunchable = %v, %v; want the held login refused", ok, err)
 	}
 	e.sched.mu.Lock()
 	delete(e.sched.credentialUsers, held)
 	e.sched.mu.Unlock()
-	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI); !ok || err != nil {
+	if ok, err := e.sched.FallbackLaunchable(t.Context(), e.member.ID, e.member.ID, domain.AccountOf(e.owner.ID), "claude", domain.LaunchTUI, ""); !ok || err != nil {
 		t.Fatalf("FallbackLaunchable = %v, %v; want the free login a fallback", ok, err)
 	}
 }

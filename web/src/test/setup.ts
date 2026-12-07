@@ -24,16 +24,6 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
-// Once a <style> element is disconnected, removing it no longer unregisters
-// its stylesheet, so a sheet orphaned by a discarded subtree stays in
-// `document.styleSheets` and only its rules can still be dropped.
-export function emptyDetachedStyleSheets(): void {
-  for (const sheet of document.styleSheets) {
-    if (sheet.ownerNode?.isConnected !== false) continue
-    while (sheet.cssRules.length > 0) sheet.deleteRule(0)
-  }
-}
-
 // Captured before any test installs fake timers. Radix focus scope returns
 // focus with a real zero-delay timer; that has to run while this document
 // still owns Event. If it fires after the file environment is gone,
@@ -42,8 +32,21 @@ export function emptyDetachedStyleSheets(): void {
 const realSetTimeout = globalThis.setTimeout
 
 afterEach(async () => {
-  emptyDetachedStyleSheets()
   await new Promise((resolve) => realSetTimeout(resolve, 0))
+})
+
+// sonner marks a toast `data-removed` as it leaves, then drops it from React
+// state on a 200 ms timer that unmounting the Toaster does not cancel. Fired
+// after the file environment is gone, that setState throws "window is not
+// defined" and the suite fails with every assertion already passed.
+const sonnerRemovalMs = 200
+let toastLeft = false
+new MutationObserver(() => {
+  toastLeft = true
+}).observe(document, { subtree: true, attributeFilter: ['data-removed'] })
+
+afterAll(async () => {
+  if (toastLeft) await new Promise((resolve) => realSetTimeout(resolve, sonnerRemovalMs))
 })
 
 // Radix measures, scrolls and captures the pointer over whatever it pops out -
@@ -90,3 +93,7 @@ globalThis.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver
+globalThis.IntersectionObserver = class {
+  observe() {}
+  disconnect() {}
+} as unknown as typeof IntersectionObserver

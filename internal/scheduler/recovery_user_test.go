@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // unavailableRunMetadata answers the run's first inspect, which reports its
@@ -67,8 +67,7 @@ func TestRecoveryResolvesUnknownRunUserBeforeTerminalAdoption(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			unavailable := e.newScheduler(t, e.rt, newFakePTY())
-			unavailable.cfg.Runtime = unavailableRunMetadata{Runtime: e.rt, run: container.id, inspect: new(atomic.Int32)}
+			unavailable := e.newScheduler(t, unavailableRunMetadata{Runtime: e.rt, run: container.id, inspect: new(atomic.Int32)}, newFakePTY())
 			unavailable.recoverSupervised(t.Context(), stored)
 			if _, adoptErr := unavailable.EnsureTerminal(t.Context(), e.member.ID); adoptErr == nil {
 				t.Fatal("terminal adopted while the live session's identity was unknown")

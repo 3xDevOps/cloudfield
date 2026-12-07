@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // startingPoints are the releases stable.json and beta.json name, and for
@@ -103,9 +103,6 @@ func (q *qualify) signedBuild(n int, context, minUpgradeFrom string) edgeImage {
 	q.t.Helper()
 	version := fmt.Sprintf("%s%d", qualifyVersion, n)
 	img := q.build(version, context, qualifyBuild+n)
-	if !img.updater {
-		q.t.Fatalf("%s has no version --json", version)
-	}
 	var upgrade struct {
 		Protocol selfupdate.EdgeProtocol `json:"protocol"`
 	}

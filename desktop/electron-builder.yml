@@ -25,6 +25,7 @@ files:
   - main.js
   - cli-binding.js
   - deep-link.js
+  - editor-link.js
   - notify.js
   - sidecar-exit.js
   - user-data.js
@@ -41,7 +42,7 @@ electronLanguages:
 # setAsDefaultProtocolClient alone is not enough there; Linux gets an
 # x-scheme-handler MIME entry in the .desktop file.
 protocols:
-  - name: Aether
+  - name: Cloudfield
     schemes:
       - aether
       - cloudfield

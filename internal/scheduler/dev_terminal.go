@@ -20,13 +20,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // DevelopmentPTYHost is optional so a runtime without owned executions cannot
@@ -51,8 +51,9 @@ type runTerminalSet struct {
 	ContainerID runtime.ID              `json:"container_id"`
 	Closed      bool                    `json:"closed"`
 	Terminals   map[string]*runTerminal `json:"terminals"`
-	// deferred is set while the recovery of terminals waits for the paused
-	// container, which takes no exec, to resume.
+	// deferred is set while terminals wait for the next load to take them
+	// up: the paused container, which takes no exec, has to resume first,
+	// or the context of their recovery ended before the container answered.
 	deferred bool
 }
 
@@ -210,7 +211,12 @@ func (s *Scheduler) recoverRunTerminalLocked(ctx context.Context, run domain.Run
 	execution, err := managed.RecoverExec(ctx, terminal.Identity)
 	if err != nil {
 		terminal.Unavailable = err.Error()
-		if errors.Is(err, runtime.ErrNotFound) {
+		// A runtime cut short while it reads an exit record reports the
+		// execution not found, which proves nothing once ctx has ended.
+		switch {
+		case ctx.Err() != nil:
+			set.deferred = true
+		case errors.Is(err, runtime.ErrNotFound):
 			terminalGone(terminal, err)
 		}
 		return
@@ -596,7 +602,16 @@ func (s *Scheduler) RecoverDevelopmentTerminals(ctx context.Context, run domain.
 	lock := s.lockForShell(run)
 	lock.Lock()
 	defer lock.Unlock()
-	_, err := s.loadRunTerminalsLocked(ctx, run)
+	set, err := s.loadRunTerminalsLocked(ctx, run)
+	taken := 0
+	if set != nil {
+		for _, terminal := range set.Terminals {
+			if terminal.Exec != nil {
+				taken++
+			}
+		}
+	}
+	runtime.Part(ctx, "terminals", "terminals", taken)
 	return err
 }
 

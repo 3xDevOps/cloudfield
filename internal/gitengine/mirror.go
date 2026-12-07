@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -15,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // MirrorFetchFunc is a test-only transport seam. Production callers leave it
@@ -40,6 +41,8 @@ type MirrorRequest struct {
 	PrivateKeyPath string
 	KnownHostsPath string
 	GitHubToken    string `json:"-"`
+	// FetchTimeout bounds the upstream fetch alone; zero leaves it to ctx.
+	FetchTimeout time.Duration
 }
 
 // MirrorResult reports the upstream observation and refs accepted into the
@@ -326,6 +329,9 @@ func (e *Engine) RefreshWorkspaceMirror(ctx context.Context, ws domain.Workspace
 			return result, mirrorErr(MirrorErrorCASConflict, ws, req, base, observed, err)
 		}
 		result.AcceptedCommit, result.BaseCommit, result.CandidateCommit = nextAccepted, nextBase, observed
+		if nextBase != base {
+			e.prepareCheckouts(ws, repo, nextBase)
+		}
 		if status == domain.MirrorStatusRewritten {
 			return result, mirrorErr(MirrorErrorRewritten, ws, req, base, observed, nil)
 		}
@@ -398,6 +404,9 @@ func (e *Engine) AdoptWorkspaceMirror(ctx context.Context, ws domain.WorkspaceID
 		}
 		result.AcceptedCommit, result.BaseCommit, result.CandidateCommit = candidate, candidate, candidate
 		result.Changed = base != candidate || accepted != candidate
+		if base != candidate {
+			e.prepareCheckouts(ws, repo, candidate)
+		}
 		return result, nil
 	}
 	return MirrorResult{WorkspaceID: ws, Generation: generation, CheckedAt: time.Now().UTC(), Status: domain.MirrorStatusError}, mirrorErr(MirrorErrorCASConflict, ws, MirrorRequest{Generation: generation}, "", "", nil)
@@ -538,6 +547,11 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 	if req.Auth == domain.MirrorAuthGitHub && (req.GitHubToken == "" || strings.ContainsAny(req.GitHubToken, "\x00\r\n\t ")) {
 		return &mirrorFetchFailure{err: errors.New("GitHub credential unavailable"), output: "authentication failed"}
 	}
+	if req.FetchTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.FetchTimeout)
+		defer cancel()
+	}
 	if e.cfg.MirrorFetch != nil {
 		return e.cfg.MirrorFetch(ctx, repo, req, incomingRef)
 	}
@@ -564,12 +578,10 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 		// URL-scoped authentication cannot follow a repository URL rewrite to
 		// another host or path. Clear inherited headers and credential helpers.
 		// The encoded secret is never an argv entry or an on-disk Git setting.
-		env = append(env,
-			"GIT_CONFIG_COUNT=3",
-			"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=",
-			"GIT_CONFIG_KEY_1=http."+req.SourceURL+".extraHeader",
-			"GIT_CONFIG_VALUE_1=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+req.GitHubToken)),
-			"GIT_CONFIG_KEY_2=credential.helper", "GIT_CONFIG_VALUE_2=",
+		env = e.gitEnv(
+			"http.extraHeader=",
+			"http."+req.SourceURL+".extraHeader=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+req.GitHubToken)),
+			"credential.helper=",
 		)
 		args = append(args, "-c", "http."+req.SourceURL+".followRedirects=false",
 			"-c", "http."+req.SourceURL+".sslVerify=true",
@@ -589,8 +601,16 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 	args = append(args, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", req.SourceURL, "+refs/heads/"+req.Branch+":"+incomingRef)
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, args...)
 	cmd.Env = env
-	if out, err := cmd.CombinedOutput(); err != nil {
-		output := string(out)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	// The fetch's transport helper outlives a killed git and keeps its
+	// output open, so the call would not return when ctx ends.
+	if err := runInProcessGroup(cmd); err != nil {
+		// A git ended by ctx reports its signal, not why it was sent.
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		output := out.String()
 		if req.Auth == domain.MirrorAuthGitHub {
 			output = redactMirrorGitHubCredential(output, req.GitHubToken)
 		}

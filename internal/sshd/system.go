@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sysstats"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 func init() {
@@ -69,7 +69,12 @@ func (s *Server) systemStats(ctx context.Context, member domain.MemberID, params
 	admin := s.superAdmin(ctx, member)
 	var others protocol.SystemOtherContainers
 	for _, c := range snap.Containers {
-		if c.Owner.Kind == "" || (!admin && c.Owner.MemberID != string(member)) {
+		// No member is shown a spare session, their own included: only a
+		// super admin's count of the sandboxes that are not theirs has it.
+		if c.Owner.Kind == "spare" && !admin {
+			continue
+		}
+		if c.Owner.Kind == "" || c.Owner.Kind == "spare" || (!admin && c.Owner.MemberID != string(member)) {
 			others.Containers++
 			others.MemoryBytes += cmp.Or(c.HostMemoryBytes, c.MemoryBytes)
 			if c.Rates != nil {

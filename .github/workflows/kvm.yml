@@ -1,25 +1,107 @@
 name: VM tests
 
-# make test-kvm on a hosted x86-64 runner, which exposes /dev/kvm through
+# make test-kvm on hosted x86-64 runners, which expose /dev/kvm through
 # nested virtualization. ci-suite.yml calls it in the merge queue for a
 # change that can affect the VM tests and in every nightly run;
-# `gh workflow run kvm.yml --ref <branch>` runs it for any branch. The guest
-# kernel takes up to six minutes to build, so it builds only when its
-# inputs change: the cache is keyed by their hash and written on main. It
-# saves no compiler cache for its static builds: the repository's Actions
-# cache is already over its size limit.
+# `gh workflow run kvm.yml --ref <branch>` runs it for any branch, and with
+# `-f long_chain=300` the long sleep and wake chain in place of the suite,
+# once on a 2 GiB and once on an 8 GiB VM. The tests
+# run in shards, each on a runner of its own and one package at a time
+# there (vm.mk, KVM_SHARD). It saves no compiler cache for its static
+# builds: the repository's Actions cache is already over its size limit.
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      long_chain:
+        description: Cycles of TestKVMSleepWakeLongChain to run in place of the suite (110 or more)
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  # The guest kernel takes up to six minutes to build, so one job gets it
+  # for every shard and builds it only when its inputs changed: it is an
+  # artifact named by their hash, and a run takes the one an earlier run on
+  # main uploaded. An artifact rather than a cache:
+  # the repository's Actions cache is over its size limit and evicted the
+  # kernel within a day of each save.
+  kernel:
+    name: guest kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.kernel.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The config, the build script and the container recipe make kernel
+      # runs are everything that decides the kernel's bytes.
+      - name: Hash the guest kernel's inputs
+        id: kernel
+        run: echo "artifact=guest-kernel-$({ cat images/kernel/*; make -n kernel; } | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      # Any run can upload an artifact of any name, so the kernel is taken
+      # only from a run that could not have been handed its workflow: a
+      # push, scheduled or manual run of this repository, on main, at a
+      # commit that main contains. A pull request's run is none of those
+      # whatever its branches are called, and neither is a tag named main
+      # on some other commit. A failure here builds the kernel.
+      - name: Fetch the guest kernel a run on main built
+        id: fetch
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.kernel.outputs.artifact }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$ARTIFACT&per_page=100" --jq '.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and .workflow_run.head_branch == "main") | "\(.id) \(.workflow_run.id) \(.workflow_run.head_sha)"' > "$RUNNER_TEMP/candidates"
+          # The branch by its full name, and then by its commit: a tag
+          # could be named main too.
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          id=
+          while read -r artifact run sha; do
+            event=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .event) || continue
+            case $event in push | schedule | workflow_dispatch) ;; *) continue ;; esac
+            # main seen from that commit: ahead of it or the same when main
+            # contains it, diverged or behind when it has commits main lacks.
+            main_is=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$main" --jq .status) || continue
+            case $main_is in ahead | identical) id=$artifact; break ;; esac
+          done < "$RUNNER_TEMP/candidates"
+          if [ -z "$id" ]; then
+            echo "No run on main has uploaded $ARTIFACT."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/kernel.zip"
+          unzip -o -d dist "$RUNNER_TEMP/kernel.zip"
+          [ -s dist/aether-vmlinux-x86_64 ]
+          echo found=true >> "$GITHUB_OUTPUT"
+      - name: Build the guest kernel
+        if: ${{ steps.fetch.outputs.found != 'true' }}
+        run: make kernel
+      # Uploaded by every run, for its shards. A run on main keeps it for
+      # later runs, and the nightly run renews it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.kernel.outputs.artifact }}
+          path: dist/aether-vmlinux-x86_64
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 1 }}
+
+  # The shard list is KVM_SHARDS in vm.mk; scripts/kvm-shards-test.sh fails
+  # when the two differ.
   kvm:
-    name: make test-kvm
+    name: make test-kvm (${{ matrix.shard }})
+    needs: kernel
+    if: ${{ !inputs.long_chain }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [sleepwake, checkout, memory, mid, state, vm-rest, scheduler, packages]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,31 +113,74 @@ jobs:
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
-      # The config, the build script and the container recipe make kernel
-      # runs are everything that decides the kernel's bytes.
-      - name: Hash the guest kernel's inputs
-        id: kernel
-        run: echo "key=kernel-v1-$({ cat images/kernel/*; make -n kernel; } | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
-      - id: kernel-cache
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: dist/aether-vmlinux-x86_64
-          key: ${{ steps.kernel.outputs.key }}
-      - name: Build the guest kernel
-        if: ${{ steps.kernel-cache.outputs.cache-hit != 'true' }}
-        run: make kernel
-      - uses: actions/cache/save@v4
-        if: ${{ steps.kernel-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
-        with:
-          path: dist/aether-vmlinux-x86_64
-          key: ${{ steps.kernel.outputs.key }}
+          name: ${{ needs.kernel.outputs.artifact }}
+          path: dist
       # The install a server runs, so the job uses the Cloud Hypervisor pin
-      # and the tool list servers get.
+      # and the tool list servers get. It refuses the runner's own ext4 and
+      # accepts a data directory on XFS with reflink.
       - name: Install what session VMs need (aether-server vm install)
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xfsprogs >/dev/null
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
-          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64"
+          if sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
+            echo "vm install accepted a data directory on $(stat --file-system --format=%T "$RUNNER_TEMP")" >&2
+            exit 1
+          fi
+          truncate -s 1G "$RUNNER_TEMP/data.xfs"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
+          mkdir "$RUNNER_TEMP/data"
+          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
       - name: VM tests (real Cloud Hypervisor VMs)
         env:
           GOFLAGS: -v
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" make test-kvm
+          KVM_SHARD: ${{ matrix.shard }}
+        # The runner is thrown away, so a test may reload its systemd.
+        # go test gives up before the job does, so a hang ends in its
+        # goroutine dump and not in a job that was only cut off.
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
+
+  long-chain:
+    name: long chain, ${{ matrix.mib }} MiB
+    needs: kernel
+    if: ${{ inputs.long_chain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mib: [2048, 8192]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.kernel.outputs.artifact }}
+          path: dist
+      - name: Install what session VMs need (aether-server vm install)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xfsprogs >/dev/null
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
+          truncate -s 1G "$RUNNER_TEMP/data.xfs"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
+          mkdir "$RUNNER_TEMP/data"
+          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+      - name: TestKVMSleepWakeLongChain
+        env:
+          GOFLAGS: -v
+          LONG_CHAIN: ${{ inputs.long_chain }}
+          LONG_CHAIN_MIB: ${{ matrix.mib }}
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" "AETHER_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "AETHER_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" make test-kvm KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m

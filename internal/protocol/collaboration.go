@@ -3,7 +3,7 @@ package protocol
 import (
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // RoomMessageKind and RoomMessageState mirror the durable store vocabulary
@@ -64,7 +64,9 @@ type RoomMessage struct {
 	// message was authored. It remains available after member removal.
 	ActorDisplayName string `json:"actor_display_name,omitempty"`
 	// Via is the connector client, such as ChatGPT, the actor posted
-	// through.
+	// through, "the Assistant" for the member's assistant, or "agent mail" on
+	// the notice the server writes as the run's owner for a mail wake it
+	// holds for the member in control.
 	Via            string              `json:"via,omitempty"`
 	Body           string              `json:"body"`
 	Kind           RoomMessageKind     `json:"kind"`
@@ -84,6 +86,16 @@ type RoomMessage struct {
 	Resolution     RoomResolution      `json:"resolution,omitempty"`
 	CreatedAt      string              `json:"created_at"`
 	UpdatedAt      string              `json:"updated_at"`
+
+	// BehindTurnSince is when the agent's running turn started, on a steer
+	// queued behind it (agent_delivery queued) for ten minutes or more.
+	// Repeating run.inject with its idempotency_key and steer delivers it
+	// into that turn now when behind_turn_steerable is set.
+	BehindTurnSince string `json:"behind_turn_since,omitempty"`
+	// BehindTurnSteerable is set on a steer queued behind the agent's
+	// running turn, whatever its age, when the agent can take it into that
+	// turn: only then does that repeat of run.inject deliver it now.
+	BehindTurnSteerable bool `json:"behind_turn_steerable,omitempty"`
 }
 
 type EvidenceTrigger string
@@ -160,6 +172,9 @@ type EvidencePacket struct {
 type RoomMessageListResult struct {
 	Messages   []RoomMessage `json:"messages"`
 	NextBefore string        `json:"next_before,omitempty"`
+	// ByKey is set on the answer to a lookup by idempotency key, so that a
+	// caller can tell it from the page a server without the lookup returns.
+	ByKey bool `json:"by_key,omitempty"`
 }
 
 type EvidencePacketListResult struct {
@@ -193,6 +208,9 @@ type RunRoomListParams struct {
 	RunID       string `json:"run_id"`
 	Before      string `json:"before,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
+	// IdempotencyKey asks for the one message the caller posted to the run
+	// under that key, or none; never another member's.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type RunRoomStatusParams struct {
@@ -245,6 +263,9 @@ type RunRoomPostResult struct {
 	// Outcome is what an enhanced run's agent did with a delivered steer:
 	// sent, queued or injected.
 	Outcome string `json:"outcome,omitempty"`
+	// NotDelivered is why a repeat of run.inject with steer sent nothing
+	// into the running turn: the message is returned as stored.
+	NotDelivered string `json:"not_delivered,omitempty"`
 }
 
 type RunRoomDecideResult struct {

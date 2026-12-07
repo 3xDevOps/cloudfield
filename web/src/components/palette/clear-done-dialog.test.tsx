@@ -3,13 +3,14 @@ import { vi } from 'vitest'
 import { ClearDoneDialog, ReleaseFinishedDialog } from '@/components/palette/clear-done-dialog'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run } from '@/test/fixtures'
+import { run, runHistory, runsLeft } from '@/test/fixtures'
 
 const archiveMocks = vi.hoisted(() => ({
   runArchive: vi.fn(),
   runRelease: vi.fn(),
   runCloseCheck: vi.fn(),
   runClose: vi.fn(),
+  runList: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({ api: archiveMocks }))
@@ -30,6 +31,7 @@ beforeEach(() => {
     paletteDialog: 'clear-done',
     activeWorkspace: '',
     runs: Object.fromEntries(closed.map((r) => [r.id, toRecord(r)])),
+    runsLeft: {},
     capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
   })
 })
@@ -43,6 +45,23 @@ describe('archive confirmation dialog', () => {
     await waitFor(() => expect(useStore.getState().paletteDialog).toBeNull())
     expect(archiveMocks.runArchive).toHaveBeenNthCalledWith(1, 'run_b', true)
     expect(archiveMocks.runArchive).toHaveBeenNthCalledWith(2, 'run_a', true)
+  })
+
+  // The store holds the newest finished sessions; Archive takes the workspace's older ones too.
+  it('reads the finished sessions the store has not read before it counts them', async () => {
+    const left = runsLeft({ finished: 1, before: '1.run_b' })
+    useStore.setState({ runsPaged: true, runsLeft: { [closed[0].workspace_id]: left } })
+    // Archive takes subsessions too, which the Finished list's own pages leave out: it reads every finished session.
+    archiveMocks.runList.mockResolvedValue({
+      runs: [run({ id: 'run_old', status: 'merged', finished_at: '2026-07-01T10:00:00Z', parent_run_id: closed[0].id })],
+      history: [runHistory({ workspace_id: closed[0].workspace_id, finished: 3 })],
+    })
+    render(<ClearDoneDialog />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive 3' }))
+
+    expect(archiveMocks.runList).toHaveBeenCalledExactlyOnceWith({ workspace_id: closed[0].workspace_id, ancestors: true })
+    await waitFor(() => expect(archiveMocks.runArchive).toHaveBeenCalledWith('run_old', true))
   })
 
   it('offers live sessions idle for over a day, unchecking those with warnings, and closes before archiving', async () => {

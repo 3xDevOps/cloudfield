@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // rawAnswer is a server's answer that tries every way past the edge's
@@ -167,7 +167,7 @@ func TestHTTPHeaders(t *testing.T) {
 	e.dir.mu.Lock()
 	writes := e.dir.dirWrites
 	e.dir.mu.Unlock()
-	send(t, a.ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 		{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "1001", Role: "admin"},
 	}})
 	eventually(t, "directory stored", func() bool {
@@ -224,7 +224,7 @@ func TestHTTPRefusals(t *testing.T) {
 		}
 	}
 
-	send(t, old.ws, edgeproto.Ping{})
+	old.send(t, edgeproto.Ping{})
 	select {
 	case m, ok := <-old.msgs:
 		if _, pong := m.(edgeproto.Pong); !ok || !pong {

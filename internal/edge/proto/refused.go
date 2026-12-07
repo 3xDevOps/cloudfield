@@ -33,6 +33,7 @@ const (
 	RefusedClaimFailed          RefusedKind = "claim-failed"
 	RefusedJoinWrong            RefusedKind = "join-wrong"
 	RefusedInvitationNeedsLink  RefusedKind = "invitation-needs-link"
+	RefusedAdmitFailed          RefusedKind = "admit-failed"
 )
 
 // Refusals the edge answers over HTTP, and the client's own when it holds
@@ -50,6 +51,11 @@ const (
 	RefusedIdentityStale  RefusedKind = "identity-stale"
 	RefusedEdge           RefusedKind = "edge-refused"
 )
+
+// RefusalAdmitFailed is a RefusedAdmitFailed's text. The server also sends
+// it as Refusal, which a client that does not know the kind shows.
+const RefusalAdmitFailed Refusal = "the server failed while admitting this device. Connect again; if it fails again, " +
+	"an admin finds the reason in the server log: sudo journalctl -u aether-server | grep 'sshd: edge admission failed'"
 
 // refusedBanner starts the banner line that carries a Refused as JSON.
 const refusedBanner = "aether-refusal/1 "
@@ -183,7 +189,7 @@ func (r *Refused) Error() string {
 			if r.MemberID != "" {
 				who += ", or you do, from an approved device of yours"
 			}
-			return fmt.Sprintf("%sdevice %q, signed in as %s, %s. %s, or with:\n  aether device approve %s\n"+
+			return fmt.Sprintf("%sdevice %q, signed in as %s, %s. %s, or with:\n  cloudfield device approve %s\n"+
 				"or on the server:\n  sudo aether-server device review",
 				link, r.Device, r.Account, state, who, r.DeviceID)
 		}
@@ -192,7 +198,7 @@ func (r *Refused) Error() string {
 			who = "as an admin, or as the member an account link names; approving it accepts the invitation"
 		}
 		return fmt.Sprintf("%sdevice %q, signed in as %s, %s. Approve it %s:\n"+
-			"  aether device approve %s\nor on the server:\n  sudo aether-server device approve %s",
+			"  cloudfield device approve %s\nor on the server:\n  sudo aether-server device approve %s",
 			link, r.Device, r.Account, state, who, r.ApprovalCode, r.ApprovalCode)
 	case RefusedDeviceRevoked:
 		return fmt.Sprintf("device %q was revoked on this server", r.Device)
@@ -203,7 +209,7 @@ func (r *Refused) Error() string {
 		return r.Account + " is not a member of this server"
 	case RefusedTooManyWaiting:
 		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded. "+
-			"An admin approves or revokes them with:\n  aether device list\nor on the server:\n  sudo aether-server device review",
+			"An admin approves or revokes them with:\n  cloudfield device list\nor on the server:\n  sudo aether-server device review",
 			r.Waiting, r.Account)
 	case RefusedKeyOfAnotherAccount:
 		return "this device key is registered to another account on this server"
@@ -234,6 +240,8 @@ func (r *Refused) Error() string {
 		return "the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one"
 	case RefusedInvitationNeedsLink:
 		return r.Account + " is invited to this server; open the invitation link the admin sent, or run: aether link <link>"
+	case RefusedAdmitFailed:
+		return string(RefusalAdmitFailed)
 	case RefusedNotClaimed:
 		return string(RefusalNotClaimed) + "; the server is finishing its claim, retry in a few seconds"
 	case RefusedNotSignedIn:

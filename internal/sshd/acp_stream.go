@@ -8,12 +8,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 const maxACPViewers = 32
@@ -131,7 +131,7 @@ func (s *Server) serveACP(ctx context.Context, member domain.MemberID, ch subsys
 	}
 	defer stream.Cancel()
 	ack.Seq, ack.Epoch, ack.Replay, ack.Live = stream.Seq, stream.Epoch, len(stream.Replay), stream.Items != nil
-	ack.OldestSeq = stream.OldestSeq
+	ack.OldestSeq, ack.Starting = stream.OldestSeq, stream.Starting
 	ack.TruncatedBefore = stream.TruncatedBefore
 	if stream.State != nil {
 		ack.State, _ = json.Marshal(stream.State)

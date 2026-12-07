@@ -25,10 +25,10 @@ flowchart LR
 
 | Tool | Version | Used for |
 | --- | --- | --- |
-| Go | 1.26 (`go.mod` pins toolchain go1.26.10) | Server, CLI, edge |
+| Go | 1.26 (`go.mod` pins toolchain go1.26.11) | Server, CLI, edge |
 | GNU make | any recent | Builds and checks |
 | Bun | 1.3+ (`web/.bun-version`) | Dashboard dependencies and tests |
-| Node.js | 22+ (22.13+ for `make test-native-hooks`) | Dashboard build and dev server, desktop shell |
+| Node.js | 22+ (22.13+ for `make test-native-hooks`; 22.22.2+, 24.15+ or 26+ for the dashboard component tests) | Dashboard build and dev server, desktop shell |
 | git | recent | Builds, integration tests |
 | Docker | recent | Integration and end-to-end suites, the server's runtime, the Android build |
 | ShellCheck | any | `make lint-workflows` |
@@ -41,7 +41,7 @@ time.
 
 ```sh
 git clone https://github.com/3xDevOps/cloudfield
-cd Aether
+cd cloudfield
 make build
 ```
 
@@ -51,7 +51,7 @@ machine you are on:
 
 | File | What it is |
 | --- | --- |
-| `dist/aether` | The client CLI, which serves the dashboard with `cloudfield gui` |
+| `dist/aether` | The client CLI, which serves the dashboard with `cfd gui` |
 | `dist/aether-server` | The server, Linux only. It serves the dashboard on its tailnet web port |
 | `dist/aether-edge` | The edge relay ([docs/edge.md](docs/edge.md)), Linux only |
 
@@ -63,7 +63,7 @@ Every build is stamped with `git describe --tags --always --dirty`:
 
 ```console
 $ ./dist/aether version
-aether v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
+cloudfield v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
 ```
 
 That is 12 commits past the release `v0.7.1-beta.1`, at commit `abc1234`,
@@ -81,8 +81,8 @@ EDGE_PLATFORMS= CLI_PLATFORMS=` for one server binary.
 
 ## Run a development build
 
-`./dist/aether` does not replace the `aether` on your `PATH`. Call it by its
-path; `aether` keeps meaning the installed release.
+`./dist/aether` does not replace the `cfd` on your `PATH`. Call it by its
+path; `cfd` keeps meaning the installed release.
 
 The two share everything a client stores: the link config
 (`~/.config/aether/config.json` on Linux,
@@ -90,14 +90,14 @@ The two share everything a client stores: the link config
 `%AppData%\aether\config.json` on Windows), the SSH key `~/.ssh/id_ed25519`
 and `~/.ssh/known_hosts`. So `./dist/aether link` changes what the installed
 CLI and a running desktop app connect to. Ports do not clash: every
-`cloudfield gui`, the desktop app's included, binds a free port on 127.0.0.1
+`cfd gui`, the desktop app's included, binds a free port on 127.0.0.1
 unless you pass `--port`, and a taken `--port` fails with
-`aether: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
+`cloudfield: localgw: listen: listen tcp 127.0.0.1:8080: bind: address already in use`.
 
 To give the dev CLI its own key and links on Linux or macOS, point `HOME` and
 `CLOUDFIELD_CONFIG_DIR` at an empty directory and unset `SSH_AUTH_SOCK` for every
 dev CLI command. With `SSH_AUTH_SOCK` set, the dev CLI offers the keys your
-ssh-agent holds: `cloudfield link` creates no key of its own, and the server signs
+ssh-agent holds: `cfd link` creates no key of its own, and the server signs
 you in as your existing member, even with `--invite`. With all three, the dev
 CLI creates its own key, so join with an invite code
 ([docs/teams.md](docs/teams.md)):
@@ -118,7 +118,7 @@ and the invite. Otherwise sign in as a different tailnet login or a different
 invited GitHub account.
 
 > [!WARNING]
-> `cloudfield gui` checks for a newer release when it starts, and the dashboard
+> `cfd gui` checks for a newer release when it starts, and the dashboard
 > offers it ([update prompts](docs/dashboard-frontend.md#update-prompts)).
 > Accepting it, or running `./dist/aether update`, replaces `dist/aether`
 > (and `dist/aether-server` on Linux) with the release and rebuilds an
@@ -130,7 +130,7 @@ invited GitHub account.
 `./dist/aether gui build` replaces your installed desktop app, builds it from
 source, and ties it to the absolute path of `dist/aether`. If `dist/` is then
 deleted or moved, the app stops with `The CLI that installed this app is no
-longer executable at <path>`. Run `cloudfield gui build` with the released CLI to
+longer executable at <path>`. Run `cfd gui build` with the released CLI to
 go back. To try the shell on the dev CLI without touching the installed app:
 
 ```sh
@@ -149,7 +149,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 ```
 
 Open `http://127.0.0.1:3000/?token=<token>` with the token from terminal 1;
-it works until that `cloudfield gui` exits. Edits in `web/src` reload in the
+it works until that `cfd gui` exits. Edits in `web/src` reload in the
 browser. Gateway or server changes need `make build` and a restart.
 
 The server needs Linux, Docker and systemd; see
@@ -157,34 +157,43 @@ The server needs Linux, Docker and systemd; see
 
 ## Test your change
 
-Run these before you open a pull request:
+Pull request CI runs these. Before you open a pull request, run the ones
+that cover what you changed, narrowed to your own tests (`go test -run`)
+where you can:
 
 | Command | Catches |
 | --- | --- |
 | `make fmt-check` | Go files gofmt would change |
 | `make vet` | `go vet` findings |
-| `make lint` | golangci-lint findings, under `go.mod`'s toolchain (no install needed) |
+| `make lint` | golangci-lint findings, then `make vet-client`: `go vet` of the client and its tests for Windows and macOS; both under `go.mod`'s toolchain (no install needed) |
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in dashboard copy, edge pages and listings |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, a `<placeholder>` or a format verb, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
 pinned toolchain can flag files CI accepts. Check with the pinned one:
-`"$(GOTOOLCHAIN=go1.26.10 go env GOROOT)/bin/gofmt" -l .`
+`"$(GOTOOLCHAIN=go1.26.11 go env GOROOT)/bin/gofmt" -l .`
 
-Then run the suites for what you changed: `make test-integration` (real
-Docker and git) for server work that touches containers, git or storage, and
-`make test-e2e` for dashboard flows.
+The merge queue runs the integration and dashboard end-to-end suites, so
+you need not run them before you open a pull request. Run one locally to
+reproduce or debug a failure: `make test-integration` (real Docker and git)
+for server work that touches containers, git or storage, and
+`make test-e2e` for dashboard flows. No job before `main` runs the
+Assistant eval, the Session prompt eval, `make android` or the edge image,
+so run the one your change touches.
 [docs/testing.md](docs/testing.md#which-suite-to-run) maps each kind of
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
-`docs/` or root-level `*.md` files runs the public audit and nothing else. The
-merge queue runs the full suite on every change before it reaches `main`
-([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside an
-Cloudfield run, unset the session's `AETHER_*` variables before testing, or some
+`docs/` or root-level `*.md` files runs the public audit and nothing else.
+The merge queue runs those and the integration and dashboard end-to-end
+suites on every change before it reaches `main` (`gh workflow run
+ci-ready.yml --ref <branch>` runs the latter on a branch before then),
+and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
+([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
+Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
 tests fail
 ([how](docs/testing.md#running-the-docker-suites-inside-a-session)).
 
@@ -217,8 +226,10 @@ descends from (`ghcr.io/3xdevops/aether-standard:v0.7.1-beta.1` for
 Browser tab needs `aether/browser:test`, which the server never pulls, and
 fails with `runtime: image aether/browser:test is built locally and is
 missing from the daemon` until you run `make browser-image` on the target or
-`sudo cloudfield-server config set browser-image ghcr.io/3xdevops/aether-browser:<tag>`
-and restart.
+`sudo cfd-server config set browser-image ghcr.io/3xdevops/aether-browser:<tag>`
+and restart. The server links `cfd-server` beside its binary when systemd
+starts it; where `cfd-server` is not found, type `cloudfield-server`, the same
+command.
 
 ### On a server that runs a release
 
@@ -241,24 +252,28 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+rpc error -32005: this client is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
+
+A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
+`aether update` if `cloudfield` is not found; an older or unversioned one
+is told `aether update` alone.
 
 A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older
 release.
 
-Once a newer release exists, `sudo cloudfield-server update` and the dashboard's
+Once a newer release exists, `sudo cfd-server update` and the dashboard's
 server update prompt offer it, and installing it replaces your dev build and
 the `aether` beside it. Nothing installs on its own: the server only checks,
-about every six hours. Add `AETHER_NO_UPDATE_CHECK=1` to
+about every six hours. Add `CLOUDFIELD_NO_UPDATE_CHECK=1` to
 `/etc/aether/aether-server.env` to stop the check.
 
 If the server has data you want to keep, copy its data directory while it is
 stopped, then deploy:
 
 ```sh
-sudo cloudfield-server config show              # the data-dir row
+sudo cfd-server config show              # the data-dir row
 sudo systemctl stop aether-server
 backup=/var/lib/aether.bak-$(date +%Y%m%d-%H%M%S)
 sudo cp -a /var/lib/aether "$backup"
@@ -269,9 +284,18 @@ Note the printed path. You need it to restore this copy.
 
 ### Test the latest main
 
-No nightly or main-branch release is published: the installer, `cloudfield
-update` and `cloudfield-server update` install only published releases, by
-default the newest that is not a prerelease. Build `main` yourself:
+A nightly release is a `main` commit with green push CI, normally the newest
+one when its run started ([Nightlies](#nightlies)), published and signed
+like any release. A server on the `nightly` channel installs it, and the
+CLI and desktop app follow their default linked server
+([docs/install.md](docs/install.md#release-channel)):
+
+```sh
+sudo cfd-server update --channel nightly --yes
+sudo cfd-server update
+```
+
+For a `main` commit that is not in a nightly yet, build it yourself:
 
 ```sh
 git fetch --tags origin
@@ -279,14 +303,15 @@ git switch --detach origin/main
 make build                          # or: DEPLOY_HOST=user@host make deploy
 ```
 
-CI also keeps the binaries of each merge queue run for seven days, as
-`binaries-go` (Linux and macOS) and `binaries-go-windows`; the run that
-tested the commit `main` points at has them. They are unsigned, come with no
+CI also keeps the binaries of each push to `main` for seven days, as
+`binaries-go` (Linux and macOS) and `binaries-go-windows`; the push run of
+the commit `main` points at has them once its `release-build` job ends,
+about ten minutes after the merge. They are unsigned, come with no
 checksums, and nothing installs them for you:
 
 ```sh
-gh run list --workflow ci.yml --event merge_group --commit "$(git rev-parse origin/main)" --status success --limit 1
-gh run download <session-id> --name binaries-go --dir aether-main
+gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse origin/main)" --limit 1
+gh run download <run-id> --name binaries-go --dir cloudfield-main
 ```
 
 ## Go back to a release
@@ -294,7 +319,7 @@ gh run download <session-id> --name binaries-go --dir aether-main
 On the server, if your branch added no migration:
 
 ```sh
-sudo cloudfield-server update --version <tag>
+sudo cfd-server update --version <tag>
 ```
 
 `<tag>` is the release your build descends from or a newer one. The update
@@ -306,7 +331,7 @@ refuses a database the release cannot open:
 refusing to downgrade: this database is at schema N and <tag> only knows schema M; it could not open it
 ```
 
-An older release needs `cloudfield server update --version <tag>
+An older release needs `cfd server update --version <tag>
 --allow-downgrade` from an admin's client, with the same database check.
 
 If your branch added a migration, restore your copy, then install the
@@ -321,16 +346,16 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 sudo systemctl start aether-server
 ```
 
-On a client the installed `aether` was never replaced. If you ran
-`./dist/aether gui build`, run `cloudfield gui build` to tie the desktop app to
+On a client the installed CLI was never replaced. If you ran
+`./dist/aether gui build`, run `cfd gui build` to tie the desktop app to
 the release again. `make clean` deletes `dist/`.
 
 ## Desktop shell
 
-`desktop/` is an Electron window around `cloudfield gui`. It bundles no CLI: it
+`desktop/` is an Electron window around `cfd gui`. It bundles no CLI: it
 starts the one named by `CLOUDFIELD_BIN`, else the one recorded by the
-`cloudfield gui build` that installed it, else `aether` on `PATH`. Users install
-it with `cloudfield gui build`, which unpacks the sources embedded by
+`cfd gui build` that installed it, else `aether` on `PATH`. Users install
+it with `cfd gui build`, which unpacks the sources embedded by
 `desktop/embed.go` ([docs/install.md](docs/install.md#desktop-app)), so a new
 file the shell needs at run time goes in both `desktop/embed.go` and the
 `files` list in `desktop/electron-builder.yml`. `make test-scripts` runs its
@@ -354,10 +379,10 @@ The Docker image is electron-builder's Wine image. Run it as your own user
 with a writable cache, or it leaves root-owned files in `dist/`:
 
 ```sh
-mkdir -p ~/.cache/aether-desktop-build
+mkdir -p ~/.cache/cloudfield-desktop-build
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/home/builder \
   -v "$PWD:/project" \
-  -v "$HOME/.cache/aether-desktop-build:/home/builder" \
+  -v "$HOME/.cache/cloudfield-desktop-build:/home/builder" \
   electronuserland/builder:wine \
   npx electron-builder --win --publish never
 ```
@@ -383,9 +408,9 @@ python3 -c 'from PIL import Image; d = "desktop/build/icons/"; f = [Image.open(f
 ```
 
 After the set changes, copy, render and build them again. The Play feature
-graphic still shows the Aether mark and name: `python3 scripts/make-icons.py`
-(needs `pillow` and `fonttools[woff]`) draws it from
-`web/public/aether-mark.png`.
+graphic is `web/public/cloudfield-logo-small.svg` on the dark `--canvas`;
+[android/listing/README.md](android/listing/README.md#feature-graphic) has
+the setup and the command that render it again.
 
 The dashboard's icons, favicons and logo are the Cloudfield logo set's files,
 copied unchanged from `public/cloudfield/` of `3xDevOps/aether-web`:
@@ -413,15 +438,22 @@ and commit what it writes. The launcher's background colour is
 ## Android shell
 
 `android/` is a Kotlin WebView app that loads a server's dashboard or, in
-Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
+Cloudfield Edge mode, the local gateway of the `cloudfield` CLI it carries
 ([docs/install.md](docs/install.md#android-app)). It builds in containers
 pinned by digest, so it needs Docker and no Android SDK:
 
 ```sh
-make android         # JUnit tests, then dist/aether-android-unsigned.apk and .aab
+make android         # JUnit tests, then dist/cloudfield-android-unsigned.apk,
+                     # dist/aether-android-unsigned.apk and dist/aether-android-unsigned.aab
 make android-debug   # dist/aether-android-debug.apk, without the tests
 adb install -r dist/aether-android-debug.apk
 ```
+
+One source builds two apps by Gradle flavor. `cloudfield-android.apk` and the
+`.aab` are `ai.cloudfield.android`; `aether-android.apk` and
+`aether-android-debug.apk` are `io.aether.android`, the id the app had before
+the rename. Android treats them as separate installs. The `.aab` file keeps its `aether-` name until the
+release workflow changes.
 
 `make android` first builds the dashboard and the CLI into
 `android/app/src/main/jniLibs/<abi>/libaether.so`. A debug or unsigned APK
@@ -432,8 +464,10 @@ the Play listing in `android/listing/` and [docs/privacy.md](docs/privacy.md).
 <details>
 <summary>Signing, version codes and pinned dependencies</summary>
 
-With signing variables set, `make android` writes `dist/aether-android.apk`
-and `.aab` and fails unless both carry the keystore's certificate. Keep the
+With signing variables set, `make android` writes `dist/cloudfield-android.apk`,
+`dist/aether-android.apk` and `dist/aether-android.aab` and fails unless each
+APK and the bundle carry the keystore's certificate, and unless each APK has
+the package id above. Keep the
 keystore outside the checkout:
 
 ```sh
@@ -477,16 +511,26 @@ GRADLE=$(mktemp -d) && docker run --rm -u "$(id -u):$(id -g)" \
 ## Edge image
 
 `images/edge/Dockerfile` builds the edge's container image. CI builds and
-smoke-tests it on amd64 and arm64 in the merge queue and on `main`. [docs/testing.md](docs/testing.md#the-edge-image)
+smoke-tests it on amd64 and arm64 on every push to `main`. [docs/testing.md](docs/testing.md#the-edge-image)
 has the local check and how to force the CI jobs on a branch.
 
 ## Commits and pull requests
 
 Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
-affects in the same pull request. An agent working inside a Cloudfield run ends
-every pull request description with `Opened from Aether session <session id>`, using
-the `run_id` that `cloudfield-internal status` reports.
+affects in the same pull request. An agent working inside a Cloudfield session ends
+every pull request description with `Opened from Cloudfield session <session id>`, using
+the `run_id` that `cloudfield-internal status` reports, so the server records the
+pull request for that session.
+
+A pull request description follows `.github/pull_request_template.md`: the
+goal in one sentence, `What it looks like` for a change to what a person
+sees, `Found on the way` for faults outside the goal that are the same on `main`, and one
+table line per review round
+([AGENTS.md](AGENTS.md#pull-request-descriptions)). What counts as a review
+finding, when review rounds end, and which changes get a security pass are in
+the merge gate
+([AGENTS.md](AGENTS.md#working-in-parallel-as-a-cloudfield-agent)).
 
 AI tools are welcome under the [AI contributions policy](AI_POLICY.md): you
 own what you submit, you add `This PR was made with the help of <name of
@@ -526,11 +570,11 @@ Maintainers release by pushing a tag: `vMAJOR.MINOR.0`, or a version with
 ([Hotfixes](#hotfixes)). A `-nightly.N` tag is refused. A `main` tag's
 exact commit needs a successful `CI` run from a push to `main`; a pull
 request run, a merge queue run or another commit's session does not count on
-its own. That push session runs the full suite, except that it may run only `changes` and `CI gate`, linking
+its own. That push session runs the full suite, except that it runs only `audit` and the jobs the merge queue leaves to it, linking
 the queue session, when the newest merge queue session of the same commit
 succeeded ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)).
 If you re-run that queue session after the push, re-run the whole push
-session too (`gh run rerun <session-id>`, not `--failed`): the check reads
+session too (`gh run rerun <run-id>`, not `--failed`): the check reads
 only the push session. From a `main` checkout with `gh` and
 `jq`:
 
@@ -567,7 +611,7 @@ installer too when OpenSSL 3 is present. Images carry Sigstore build
 attestations. Windows and macOS binaries are not code-signed.
 
 A failure before publishing leaves at most a draft: fix the cause and run
-`gh run rerun <session-id> --failed`. Published assets are never replaced, so a
+`gh run rerun <run-id> --failed`. Published assets are never replaced, so a
 bad published release needs a new tag.
 
 ### Promote
@@ -586,8 +630,19 @@ tag would refuse the same build), and calls `release-build.yml`, whose `release`
 annotated tag (`vX.Y.Z-beta.N` or `vX.Y.Z`, with a `build:` line) once
 every asset is built. `-f version=X.Y.Z` names another version, at least
 the current nightly base. A failed run is re-run with `gh run rerun
-<session-id> --failed`; a new dispatch of the same commit reuses a tag it
+<run-id> --failed`; a new dispatch of the same commit reuses a tag it
 left without a release.
+
+Promote a nightly to beta only after that nightly has run on a real server
+with real sessions for at least 6 hours. The workflow does not check this.
+Every Promote run waits for a required reviewer of the `release`
+environment; whoever approves one that promotes a nightly writes which server and since when (UTC) in the approval's
+comment, and does not approve without knowing both. Read a run's comments
+back with:
+
+```sh
+gh api repos/3xDevOps/cloudfield/actions/runs/<run-id>/approvals --jq '.[] | .state, .comment'
+```
 
 Promote runs only from `main`, and refuses a dispatcher or re-runner who is
 not a repository admin. An agent promotes by running that command on an
@@ -610,8 +665,9 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until 4
-hours after the last nightly unless an admin ran
+minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
+the newest `main` commit with green push CI, waits until
+50 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -619,18 +675,40 @@ with its minor bumped, or the core of a higher beta (after `v0.8.7`,
 with `AETHER_NIGHTLY_SIGNING_KEY` and moves `nightly.json`; `promote-edge.yml`
 then moves `aether-edge:nightly`. A run that finds a nightly tag its failed
 predecessor left without a release builds that tag again, but not
-before 4 hours have passed since the later of the tag and the newest failed
+before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
+
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so a
+nightly starts about once an hour while new green commits arrive, never
+much closer than an hour after the last. GitHub delays and drops
+scheduled runs under load; the start on a passed push CI does not depend
+on the schedule, so a merge still starts a plan, which builds once the
+50-minute wait has passed or leaves the commit to the next start. A
+`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
+job skips every run but a passed `push` run of `CI` on this repository's
+`main`: never a pull request, a fork or the merge queue.
+
+A run, "build now" included, builds nothing while a `promote.yml` run has
+not ended (`reason=a Promote run holds the channels group until it ends:
+<run URL>`): a Promote holds the `channels` group through its approvals,
+and a nightly queued behind it would hold the `nightly` group, stopping
+every later nightly until the Promote is decided. Once it has ended, runs
+plan as usual.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before
 anything is built or tagged.
 
 With `NIGHTLY_PRUNE_ENABLED` also `true`, it deletes once a day (04:07 UTC) the release
-and images, never the git tag, of each nightly older than 14 days, except
-the newest, every nightly above `stable.json`'s build, and a nightly whose
-image a channel tag (`nightly`, `beta`, `stable` or `latest`) still carries,
-which keeps its release and images. It prunes nothing while `nightly.json` or
+and images, never the git tag, of each nightly older than 3 days
+(`keep_hours` in `scripts/nightly-prune.sh`), except the newest, every
+nightly above `stable.json`'s build, every nightly a published beta or
+stable was promoted from (the same build and commit in its signed
+manifest), and a nightly whose image a channel tag (`nightly`, `beta`,
+`stable` or `latest`) still carries, which keeps its release and images. A
+beta or stable whose manifest cannot be read and verified keeps every
+nightly published before it. It prunes nothing while `nightly.json` or
 `stable.json` cannot be read and verified. This lists what it would
 delete, and deletes nothing (`gh` needs the `read:packages` scope):
 
@@ -815,7 +893,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
    ([Promote](#promote)). It becomes `v0.8.7`, build 1, with the first
    `stable.json` and `beta.json`. A server still on `v0.8.7-beta.N` has no
    signed build, so it shows the update but waits for a super admin's
-   `cloudfield server update`; from `v0.8.7` on it applies updates itself, and
+   `cfd server update`; from `v0.8.7` on it applies updates itself, and
    `AETHER_NO_UPDATE_CHECK=1` stops that.
 8. **The nightly environment and pruning**, before you switch nightlies on:
    - **Settings → Environments → New environment**, named `nightly`:
@@ -823,16 +901,26 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
      secret `AETHER_NIGHTLY_SIGNING_KEY`. Do not put
      `AETHER_RELEASE_SIGNING_KEY` there, and keep no repository-level secret
      of either name.
-   - For pruning, in each of the packages `aether-browser`, `aether-edge` and
-     `aether-standard`, under **Package settings → Manage Actions access**,
-     give this repository the **Admin** role. Without it a prune fails with
-     403 partway: images go first and the release is kept, so the next prune
-     retries.
+   - For pruning, in each of the packages `aether-browser`, `aether-edge`,
+     `aether-standard`, `cloudfield-browser` and `cloudfield-standard`, under
+     **Package settings → Manage Actions access**, give this repository the
+     **Admin** role. Without it a prune fails with 403 partway: images go
+     first and the release is kept, so the next prune retries. A
+     `cloudfield-*` package exists once a release has pushed to it; until
+     then the prune prints `nightly-prune: <package> does not exist yet`
+     and skips it.
+   - Once `release-build.yml` publishes the `cloudfield-*` names, a release
+     pushes each session image to both `aether-*` and `cloudfield-*` with
+     one index digest, and signs both names in `aether-release.json`. GitHub creates a new package private, and the
+     release stops at its anonymous pull of `cloudfield-browser` or
+     `cloudfield-standard` until you set **Package settings → Change
+     visibility → Public** on it. Nothing is published before that step
+     passes, so set it and rerun the failed job.
 9. **Switch nightlies on** when `stable.json` and `beta.json` exist, with
    `gh variable set NIGHTLY_ENABLED` ([Nightlies](#nightlies)). The first
    nightly is `v0.9.0-nightly.1`, build 2. Run the prune dry run, then set
    `NIGHTLY_PRUNE_ENABLED`. Turn them off with `gh variable delete`.
-10. **Point the project's own server at nightly:** `sudo cloudfield-server update
+10. **Point the project's own server at nightly:** `sudo cfd-server update
    --channel nightly --yes` on it.
 
 <details>
@@ -841,7 +929,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
 `packaging/edge/upgrade.json` records what an edge upgrade needs:
 `min_upgrade_from`, the `manual_steps` an operator must take, and the edge
 store schema, protocol and file hashes. A pull request that adds an edge
-migration, protocol version or `AETHER_EDGE_*` variable, or changes the edge
+migration, protocol version or `CLOUDFIELD_EDGE_*` variable, or changes the edge
 image or unit, updates it; `go test ./internal/edge/cmd/release-edge` fails
 until it does. Never remove a step. `min_upgrade_from` and each step's `since`
 name a beta or stable release, never a `-nightly.N` tag: an edge orders itself

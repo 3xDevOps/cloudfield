@@ -12,9 +12,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // maxContainerID is the highest uid or gid a container's user namespace
@@ -101,6 +101,14 @@ func checkImageOwners(r io.Reader) error {
 // from when it was saved: the one to fall back to. Empty means the standard
 // image.
 const previousImageLabel = "aether.previous-image"
+
+// standardImageLabel and standardImageIDLabel name, on a saved image, the
+// standard image its first save started from, and that image's id where
+// the runtime has one. An image saved before they existed has neither.
+const (
+	standardImageLabel   = "aether.standard-image"
+	standardImageIDLabel = "aether.standard-image-id"
+)
 
 func isMemberImage(member domain.MemberID, image string) bool {
 	return strings.HasPrefix(image, memberImageRepo(member)+":")

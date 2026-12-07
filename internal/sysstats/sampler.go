@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -35,7 +35,8 @@ type Options struct {
 }
 
 // Owner.Kind is "run", "browser" (a run's browser sidecar), "member" (a
-// member's environment) or empty for a container with no owner.
+// member's environment), "spare" (a spare session, which names no member
+// or run) or empty for a container with no owner.
 type Owner struct {
 	Kind        string
 	ID          string

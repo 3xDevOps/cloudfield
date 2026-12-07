@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
@@ -24,10 +24,10 @@ import { hasImages, useComposerImages, type ComposerImageState } from '@/routes/
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
 import { commandSuggestions, currentChoice, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
-import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, pillFor, pillHint, saveComposerDraft, sentDraft, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, enhancedBlock, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
 import type { RunRoom } from '@/routes/run/room'
-import { TypingIndicator, useTypingSignal } from '@/routes/run/typing'
+import { TypingIndicator, useTypingSignal, useWakeOnTyping } from '@/routes/run/typing'
 import { sessionColumn } from '@/routes/run/session-rows'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
@@ -45,15 +45,19 @@ interface ComposerProps {
   onFocusChange: (focused: boolean) => void
   /** The gate can keep the box unmounted, so focusing waits for it to mount. */
   autoFocus?: boolean
+  /** One line with a send button, for a docked box nobody has opened. The field is the same one, so a press on it keeps its focus when the box opens. */
+  collapsed?: boolean
+  /** Under a view other than Chat: the frame spans its tile below a seam. */
+  docked?: boolean
   dock?: React.ReactNode
   onEscape: () => void
   onDropStatus?: (status: { limit: number; blocked?: string; upload?: (files: File[]) => Promise<void> }) => void
 }
 
-function ComposerFrame({ children }: { children: React.ReactNode }) {
+function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
   return (
-    <div className="shrink-0 bg-canvas pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]">
-      <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-4')}>{children}</div>
+    <div className={cn('shrink-0 bg-canvas pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam')}>
+      <div className={cn('flex flex-col gap-2', docked ? 'px-4 pt-2 pb-4' : cn(sessionColumn, 'pb-4'))}>{children}</div>
     </div>
   )
 }
@@ -111,9 +115,10 @@ const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'pr
   resume: { label: 'Resume', Icon: Play, variant: 'primary' },
 }
 
-function ComposerBox({ textarea, autoFocus, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, images, attach, footer }: {
+function ComposerBox({ textarea, autoFocus, collapsed, value, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, images, attach, footer }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
   autoFocus?: boolean
+  collapsed?: boolean
   value: string
   onChange: (value: string, caret: number) => void
   onCaret?: (caret: number) => void
@@ -139,9 +144,31 @@ function ComposerBox({ textarea, autoFocus, value, onChange, onCaret, onFocusCha
   const [focused, setFocused] = useState(false)
   const caretPlaced = useRef(false)
   const dictating = useDictationState(textarea).active
+  const more = value.trimEnd().split('\n').length - 1
   useEffect(() => {
     if (autoFocus) textarea.current?.focus()
   }, [autoFocus, textarea])
+  // A draft shows its first line.
+  useLayoutEffect(() => {
+    if (collapsed) textarea.current?.scrollTo(0, 0)
+  }, [collapsed, textarea])
+  // The box opens with its footer where the one line was pressed: for 400ms or until the pointer moves the footer takes no press, or a double-click would open a menu.
+  const [was, setWas] = useState(collapsed)
+  const [opening, setOpening] = useState(false)
+  if (was !== collapsed) {
+    setWas(collapsed)
+    setOpening(!collapsed)
+  }
+  useEffect(() => {
+    if (!opening) return
+    const done = () => setOpening(false)
+    const timer = setTimeout(done, 400)
+    window.addEventListener('pointermove', done, { once: true })
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pointermove', done)
+    }
+  }, [opening])
   // The table stands plain keys down inside a field, so the textarea answers
   // Enter itself; this registration keeps Send listed in the shortcuts reference.
   useKeybindings('composer', focused && !coarse && !dictating ? {
@@ -161,8 +188,13 @@ function ComposerBox({ textarea, autoFocus, value, onChange, onCaret, onFocusCha
       <DictationNotice textarea={textarea} className="mb-2" />
       {menu}
       {drop.count !== null && <DropOverlay count={drop.count} refused={drop.refused} blocked={room.blocked} limit={room.limit} />}
-      <div className={cn('@container overflow-hidden rounded-composer border border-seam bg-chrome', focused && 'border-control')}>
-      {images}
+      <div
+        className={cn('@container relative overflow-hidden rounded-composer border border-seam bg-chrome', focused && 'border-control', collapsed && 'flex items-center pr-1')}
+        onMouseDown={(event) => {
+          if (opening && event.target === event.currentTarget) event.preventDefault()
+        }}
+      >
+      {!collapsed && images}
       <Textarea
         variant="embedded"
         ref={textarea}
@@ -173,12 +205,12 @@ function ComposerBox({ textarea, autoFocus, value, onChange, onCaret, onFocusCha
         aria-controls={combobox?.expanded ? combobox.controls : undefined}
         aria-activedescendant={combobox?.active}
         aria-autocomplete={combobox ? 'list' : undefined}
-        rows={2}
+        rows={collapsed ? 1 : 2}
         value={value}
         readOnly={readOnly}
         onPaste={onPaste}
-        placeholder={placeholder}
-        className="resize-none [field-sizing:content] max-md:[--composer-lines:7.5rem]"
+        placeholder={collapsed ? 'Message the agent' : placeholder}
+        className={cn('resize-none', collapsed ? 'my-2 h-5 min-h-0 flex-1 overflow-hidden py-0 whitespace-pre [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] coarse:h-5' : '[field-sizing:content] max-md:[--composer-lines:7.5rem]')}
         style={{ maxHeight: 'var(--composer-lines, 12rem)' }}
         onFocus={(event) => {
           // A textarea that mounts with a draft starts its caret before the text.
@@ -208,16 +240,25 @@ function ComposerBox({ textarea, autoFocus, value, onChange, onCaret, onFocusCha
           }
         }}
       />
-      <div className="wrap-from-end min-w-0 items-center gap-1 px-2 pb-2">{footer}</div>
+      {collapsed ? (
+        <>
+          {more > 0 && <span className="shrink-0 px-1 text-ui-sm text-muted">+{more} {more === 1 ? 'line' : 'lines'}</span>}
+          <Button variant="ghost" size="icon-sm" label="Send" disabled={!value.trim() || readOnly} onClick={onSend}>
+            <ArrowUp />
+          </Button>
+        </>
+      ) : (
+        <div className={cn('wrap-from-end min-w-0 items-center gap-1 px-2 pb-2', opening && 'pointer-events-none')}>{footer}</div>
+      )}
       </div>
     </div>
   )
 }
 
-function ComposerHint({ id, uploading, description }: { id: string; uploading: boolean; description: string }) {
+function ComposerHint({ id, uploading, shown, description }: { id: string; uploading: boolean; shown?: boolean; description: string }) {
   return uploading
     ? <p id={id} role="status" className="line-clamp-2 px-4 text-ui-sm text-muted">Uploading…</p>
-    : <p id={id} className="sr-only">{description}</p>
+    : <p id={id} className={shown ? 'line-clamp-2 px-4 text-ui-sm text-muted' : 'sr-only'}>{description}</p>
 }
 
 function SendActions({ pill, label, hint, description, disabled, onClick, onCancel, dictation }: {
@@ -276,6 +317,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   const dictating = useDictationState(textarea).active
   const hintID = useId()
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const wakeOnTyping = useWakeOnTyping(run, maySteer)
   const block = composerBlock(run, maySteer, maySteer && cap.hasMethod('run.relaunch') && canReopenRun(run))
   const images = useComposerImages(run.id, !block && cap.hasMethod('terminal.file'))
   const attachOff = busy || !cap.hasMethod('terminal.file')
@@ -323,7 +365,10 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         autoFocus={autoFocus}
         value={body}
         readOnly={Boolean(draft.busy)}
-        onChange={(next) => saveComposerDraft(run.id, { body: next })}
+        onChange={(next) => {
+          saveComposerDraft(run.id, { body: next })
+          wakeOnTyping(next)
+        }}
         onFocusChange={onFocusChange}
         onSend={send}
         onEscape={onEscape}
@@ -377,7 +422,7 @@ function useQueueHeld(active: boolean): boolean {
   return held
 }
 
-function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock, onEscape, onDropStatus }: ComposerProps) {
+function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, onEscape, onDropStatus }: ComposerProps) {
   const mobile = useIsMobile()
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
@@ -401,6 +446,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
   const queueHeld = useQueueHeld(focused)
 
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  // A docked composer unmounts while a wake resubscribes the agent stream, which would take the field from under the member.
+  const wakeOnTyping = useWakeOnTyping(run, maySteer && !docked)
   const state = session?.state
   const stream = session?.stream
   const connecting = stream === 'live' || stream === 'refused' ? undefined : stream === 'reconnecting' || stream === 'offline' ? 'Reconnecting to the agent…' : 'Connecting to the agent…'
@@ -408,12 +455,12 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
   const lastLive = useRef<{ canAct: boolean; waiting: boolean }>(undefined)
   if (stream === 'live') lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
   const shape = lastLive.current
+  const starting = session?.starting ?? false
   const gate = enhancedBlock({
     run,
     maySteer,
     canReopen: maySteer && cap.hasMethod('run.relaunch') && canReopenRun(run),
     refused: stream === 'refused' ? session?.streamError ?? 'The agent stream was refused.' : undefined,
-    sessionLive: shape ? session?.live ?? false : true,
     pending: session?.pending.length ?? 0,
     hasLease: shape?.canAct ?? true,
   })
@@ -421,8 +468,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
   const turnRunning = state?.turn_in_flight ?? false
   const waiting = shape?.waiting ?? false
   const blocked = Boolean(gate || connecting)
-  // A sleeping session's agent reports its prompt types once a wake starts it.
-  const supportsImages = state?.prompt_images === true || Boolean(run.asleep_since)
+  // Only a live agent has reported its prompt types; the server refuses the rest.
+  const supportsImages = !state || state.prompt_images === true || starting
   const images = useComposerImages(run.id, !blocked && cap.hasMethod('terminal.file'))
   const attachOff = busy || blocked || !cap.hasMethod('terminal.file')
   const drop = dropRoom(images, attachOff)
@@ -540,6 +587,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
     }, () => void attempt(() => Promise.reject(new Error(optionUnsent))).then(resolve))
   })
 
+  if (docked && blocked) return null
   if (gate) {
     return (
       <ComposerFrame>
@@ -562,11 +610,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : '')
+  const hintText = connecting ?? (moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
-    <ComposerFrame>
+    <ComposerFrame docked={docked}>
       {dock}
       {images.uploadError && (
         <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
@@ -584,6 +632,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
+        collapsed={collapsed}
         value={body}
         readOnly={busy}
         onPaste={images.onPaste}
@@ -624,6 +673,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
         )}
         onChange={(value, at) => {
           setBody(value)
+          wakeOnTyping(value)
           setCaret(at)
           setActive(0)
           setDismissed(false)
@@ -640,7 +690,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
           if (hasContent) act(turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
-        placeholder={connecting ?? (turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
+        placeholder={connecting ?? (starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
         describedBy={hintID}
         combobox={{ expanded: suggestions.length > 0, controls: listID, active: suggestions.length ? `${listID}-${current}` : undefined }}
         menu={<SuggestionList id={listID} items={suggestions} active={current} onPick={pick} />}
@@ -663,7 +713,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, onFocusChange, dock
           }
         }}
       />
-      <ComposerHint id={hintID} uploading={images.uploading} description={hintText} />
+      <ComposerHint id={hintID} uploading={images.uploading} shown={Boolean(connecting) && hasContent} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>
   )

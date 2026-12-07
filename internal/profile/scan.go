@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/secretscan"
+	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
 // defaultIgnores are the gitignore-style patterns Aether applies to a
@@ -51,7 +51,11 @@ var configIgnores = withDefaultIgnores(map[string][]string{
 	"claude": {
 		"transcripts/", "sessions/", "session-env/", "cache/", "backups/",
 		"plugins/cache/", "plugins/marketplaces/", "plugins/synced/",
-		"skills/synced/",
+		"skills/synced/", "plugins/.trash/", "plugins/plugin-directory-cache-*.json",
+		"telemetry/",
+		// The legacy account config sessions mount; replacing it on the
+		// server detaches their mounts.
+		".config.json",
 	},
 	// Codex's state databases carry a schema version in their names.
 	"codex": {

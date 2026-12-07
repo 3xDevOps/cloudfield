@@ -1,13 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -40,7 +41,7 @@ func runChildren(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 || (*account != "" && *agent == "") || (*agent != "" && on == nil) {
-		return fmt.Errorf("usage: cloudfield subsessions [on|off] [--agent <agent> [--account <member-id>]]\n   or: cloudfield subsessions <session-id>")
+		return errors.New(named("usage: cloudfield subsessions [on|off] [--agent <agent> [--account <member-id>]]\n   or: cloudfield subsessions <session-id>"))
 	}
 	var p protocol.ChildSettingsParams
 	if *agent != "" {
@@ -55,7 +56,7 @@ func runChildren(args []string) error {
 		}
 		fmt.Printf("subsessions  %s\n", onOffWord(out.Enabled))
 		if !out.Enabled {
-			fmt.Println("Your sessions' agents cannot start subsessions. aether session --children on allows one session.")
+			fmt.Println(named("Your sessions' agents cannot start subsessions. cloudfield session --children on allows one session."))
 		}
 		printChildChoices(out)
 		return nil
@@ -122,6 +123,9 @@ func renderChildren(w io.Writer, run string, out protocol.RunChildrenResult) {
 		line := fmt.Sprintf("%s  %-12s  %s  %s  account %s", ch.RunID, ch.State, agent, printable(ch.Purpose), ch.AccountMemberID)
 		if ch.Detached {
 			line += "  detached"
+		}
+		if (ch.State == protocol.ChildQueued || ch.State == protocol.ChildStarting) && ch.Error != "" {
+			line += "  waiting to start: " + printable(ch.Error)
 		}
 		_, _ = fmt.Fprintln(w, line)
 	}

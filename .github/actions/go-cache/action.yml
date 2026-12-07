@@ -2,7 +2,8 @@ name: Go build cache
 description: >
   Restore separate Go module and compiler caches after actions/setup-go
   with its own cache disabled. Only runs on main save; one job per host
-  saves modules, and one job per variant saves its compiler cache.
+  saves modules, and one job per variant saves its compiler cache. In a
+  merge queue run, save uploads the compiler cache as an artifact instead.
   Host, runner environment and resolved toolchain isolate all archives.
 inputs:
   mode:
@@ -62,7 +63,7 @@ runs:
     # refreshes an entry's mtime when a build uses it and the mtime is over an
     # hour old, so entries untouched for 90 minutes were not used by this job.
     - name: Trim the Go compiler cache to what this job used
-      if: inputs.mode == 'save' && github.ref == 'refs/heads/main'
+      if: inputs.mode == 'save'
       shell: bash
       run: |
         if [ -d "${{ steps.paths.outputs.build }}" ]; then
@@ -82,3 +83,30 @@ runs:
       with:
         path: ${{ steps.paths.outputs.build }}
         key: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ inputs.variant }}-${{ github.sha }}
+    # A merge queue run cannot write a cache main reads, so it hands its
+    # compiler cache to the push to main that follows as an artifact named
+    # for the cache key; that push's changes job saves it.
+    - name: Pack the Go compiler cache for the push to main
+      id: pack
+      if: inputs.mode == 'save' && github.event_name == 'merge_group'
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD: ${{ steps.paths.outputs.build }}
+      run: |
+        mkdir "$RUNNER_TEMP/go-build-handoff"
+        printf '%s\n' "$BUILD" > "$RUNNER_TEMP/go-build-handoff/path"
+        tar -C "$BUILD" --use-compress-program zstdmt -cf "$RUNNER_TEMP/go-build-handoff/cache.tar.zst" .
+    # A failed pack or upload costs main a fresh cache, never the queue's
+    # verdict. A re-run of the job replaces the artifact its earlier attempt
+    # uploaded.
+    - name: Hand the Go compiler cache to the push to main
+      if: steps.pack.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        overwrite: true
+        name: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.paths.outputs.toolchain }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ inputs.variant }}-${{ github.sha }}
+        path: ${{ runner.temp }}/go-build-handoff
+        compression-level: 0
+        retention-days: 1

@@ -101,9 +101,12 @@ export function MessageRow({
   attachments,
   border,
   actions,
+  status,
 }: {
   author?: React.ReactNode
   meta?: React.ReactNode
+  /** A longer delivery status, on its own line under the meta line. */
+  status?: React.ReactNode
   children: React.ReactNode
   attachments?: React.ReactNode
   border?: { color?: string; from?: string; until?: string }
@@ -122,6 +125,7 @@ export function MessageRow({
           {meta}
         </div>
       )}
+      {status && <p className="max-w-full px-1 text-right text-ui-sm text-muted tabular-nums">{status}</p>}
       {actions && <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2 px-1">{actions}</div>}
     </div>
   )
@@ -170,12 +174,16 @@ export function WorkGroup({
   trailing,
   expanded,
   controls,
+  wrap,
+  className,
   onToggle,
 }: {
   summary: React.ReactNode
   trailing?: React.ReactNode
   expanded: boolean
   controls?: string
+  wrap?: boolean
+  className?: string
   onToggle: () => void
 }) {
   return (
@@ -187,11 +195,13 @@ export function WorkGroup({
       onClick={onToggle}
       className={cn(
         focusRingInset,
-        'flex h-6 w-full min-w-0 items-center gap-2 rounded-control text-left text-ui-sm text-muted hover:text-text coarse:h-11',
+        'flex w-full min-w-0 items-center gap-2 rounded-control text-left text-ui-sm text-muted hover:text-text',
+        wrap ? 'min-h-6 py-0.5 coarse:min-h-11' : 'h-6 coarse:h-11',
+        className,
       )}
     >
       <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />
-      <span className="min-w-0 flex-1 truncate">{summary}</span>
+      <span className={cn('min-w-0 flex-1', wrap ? 'break-words' : 'truncate')}>{summary}</span>
       {trailing !== undefined && <span className="shrink-0 tabular-nums">{trailing}</span>}
     </button>
   )

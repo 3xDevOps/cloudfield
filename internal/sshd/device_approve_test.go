@@ -3,13 +3,19 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // An admin approves a device by its id alone, after member.device.list
@@ -88,6 +94,156 @@ func TestApproveDeviceByID(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no member.device event for %+v", want)
+		}
+	}
+}
+
+// Every device approval is in audit history: one that accepts an
+// invitation, one by id, and those refused; only those that approved
+// something are security entries. The target is the device the server
+// found, never the caller's text: a pasted code, approval command or
+// unknown id leaves it empty, as does a device the refusal hides.
+func TestDeviceApprovalIsAudited(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	device := func(key ssh.Signer) *domain.Device {
+		t.Helper()
+		dev, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(key.PublicKey()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dev
+	}
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
+	phoneKey := newSigner(t)
+	code := e.refusedForApproval(t, octo, phoneKey, "phone")
+	approveAsAdmin(t, e, code)
+	phone := device(phoneKey)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: mallory().Login, Role: domain.RoleCollaborator})
+	malloryKey := newSigner(t)
+	malloryCode := e.refusedForApproval(t, mallory(), malloryKey, "mallory-phone")
+	malloryPhone := device(malloryKey)
+	raw, _ := json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(malloryPhone.ID)})
+	if _, perr := e.srv.dispatch(withDevice(phone.Member, phone), phone.Member, protocol.MethodMemberDeviceApprove, raw); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Fatalf("admin approving a device on another's invitation = %v, want CodeNotFound", perr)
+	}
+	approveAsAdmin(t, e, malloryCode)
+	malloryPhone = device(malloryKey)
+	laptopKey := newSigner(t)
+	laptopCode := e.refusedForApproval(t, octo, laptopKey, "laptop")
+	laptop := device(laptopKey)
+	// The command line a device nobody else can approve is shown, as a
+	// person would paste it.
+	shown := (&edgeproto.Refused{Kind: edgeproto.RefusedDevicePending, Device: "laptop", ApprovalCode: laptopCode}).Error()
+	var pasted string
+	for line := range strings.Lines(shown) {
+		if strings.Contains(line, "device approve "+laptopCode) {
+			pasted = strings.TrimSpace(line)
+			break
+		}
+	}
+	if pasted == "" {
+		t.Fatalf("refusal %q shows no approval command", shown)
+	}
+
+	raw, _ = json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)})
+	if _, perr := e.srv.dispatch(withDevice(malloryPhone.Member, malloryPhone), malloryPhone.Member, protocol.MethodMemberDeviceApprove, raw); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("collaborator approving another member's device = %v, want CodeDenied", perr)
+	}
+	admin := controlClient(t, e)
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, map[string]string{"device_id": laptopCode, "id": laptopCode}, nil); err == nil {
+		t.Fatal("approving with the approval code as device id succeeded")
+	}
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: pasted}, nil); err == nil {
+		t.Fatal("approving with the pasted approval command as device id succeeded")
+	}
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)}, nil); err != nil {
+		t.Fatalf("approve by id: %v", err)
+	}
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: "dev-unknown"}, nil); err == nil {
+		t.Fatal("approving an unknown device succeeded")
+	}
+
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Member   domain.MemberID
+		Via      string
+		Target   string
+		Code     int
+		Security bool
+	}
+	var got []row
+	for _, a := range slices.Backward(entries) {
+		if a.Method != protocol.MethodMemberDeviceApprove {
+			continue
+		}
+		for _, c := range []string{code, laptopCode} {
+			if strings.Contains(a.Target, c) {
+				t.Errorf("audit target %q holds the approval code", a.Target)
+			}
+		}
+		got = append(got, row{a.Member, a.Via, a.Target, a.Code, a.Security})
+	}
+	want := []row{
+		{e.member.ID, ViaCLI, string(phone.ID), 0, true},
+		{phone.Member, ViaCLI, "", protocol.CodeNotFound, false},
+		{e.member.ID, ViaCLI, string(malloryPhone.ID), 0, true},
+		{malloryPhone.Member, ViaCLI, string(laptop.ID), protocol.CodeDenied, false},
+		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
+		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
+		{e.member.ID, ViaCLI, string(laptop.ID), 0, true},
+		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("member.device.approve audit rows =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// readbackFails fails every device read, as a request cancelled right
+// after its approval was written would.
+type readbackFails struct{ store.IdentityStore }
+
+func (readbackFails) GetDevice(context.Context, domain.DeviceID) (*domain.Device, error) {
+	return nil, context.Canceled
+}
+
+// An approval that was written is a change even when reading the device
+// back fails, for a member's device and for one waiting on an invitation.
+func TestDeviceApprovalWrittenIsAChange(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
+	invitedKey := newSigner(t)
+	e.refusedForApproval(t, octo, invitedKey, "phone")
+	invited, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(invitedKey.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"invitation", "member"} {
+		note := new(auditNote)
+		dev := invited
+		if step == "member" {
+			key := newSigner(t)
+			e.refusedForApproval(t, octo, key, "laptop")
+			if dev, err = identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(key.PublicKey())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := ApproveDevice(context.WithValue(ctx, auditNoteKey{}, note), readbackFails{identities(t, e)}, e.db, dev, e.member.ID); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s device: ApproveDevice = %v, want the readback's error", step, err)
+		}
+		if got, err := identities(t, e).GetDevice(ctx, dev.ID); err != nil || got.Status != domain.DeviceApproved {
+			t.Fatalf("%s device after ApproveDevice = %+v, %v; want it approved", step, got, err)
+		}
+		if !note.changed {
+			t.Errorf("%s device: an approval written before its readback failed is not marked as a change", step)
 		}
 	}
 }

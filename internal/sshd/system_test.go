@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sysstats"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 type fakeSystem struct {
@@ -40,6 +40,7 @@ func TestSystemStatsFiltersContainersToTheCallerAndSumsTheRest(t *testing.T) {
 			{Owner: sysstats.Owner{Kind: "run", ID: "run-busy", MemberID: grace}, MemoryBytes: 100, Rates: cores(2)},
 			{Owner: sysstats.Owner{Kind: "run", ID: "run-admin", MemberID: admin}, MemoryBytes: 500, HostMemoryBytes: 900, Rates: cores(1.5)},
 			{MemoryBytes: 50, Rates: cores(0.25)},
+			{Owner: sysstats.Owner{Kind: "spare"}, MemoryBytes: 7, Rates: cores(0.5)},
 		},
 	}
 	read := func(id domain.MemberID, since int64) protocol.SystemStatsResult {
@@ -71,8 +72,8 @@ func TestSystemStatsFiltersContainersToTheCallerAndSumsTheRest(t *testing.T) {
 	if all.Containers[2].CPUCores != nil {
 		t.Errorf("a container without two samples must omit cpu_cores")
 	}
-	if all.Others == nil || all.Others.Containers != 1 || all.Others.CPUCores != 0.25 || all.Others.MemoryBytes != 50 {
-		t.Errorf("admin others = %+v, want only the unowned container", all.Others)
+	if all.Others == nil || all.Others.Containers != 2 || all.Others.CPUCores != 0.75 || all.Others.MemoryBytes != 57 {
+		t.Errorf("admin others = %+v, want the unowned container and the spare session", all.Others)
 	}
 	if all.ContainersAtMS != 1761100005000 || all.IntervalMS != 5000 || all.RetentionMS != 3600000 || all.Host.CPUCores != 16 || all.Samples[0].TMS != 1761100005000 {
 		t.Errorf("envelope = %+v", all)
@@ -83,7 +84,7 @@ func TestSystemStatsFiltersContainersToTheCallerAndSumsTheRest(t *testing.T) {
 		t.Fatalf("member containers = %+v, want only their own", own.Containers)
 	}
 	if own.Others == nil || own.Others.Containers != 2 || own.Others.CPUCores != 1.75 || own.Others.MemoryBytes != 950 {
-		t.Errorf("member others = %+v, want what the admin run holds of the host and the unowned container", own.Others)
+		t.Errorf("member others = %+v, want what the admin run holds of the host and the unowned container, and no spare session", own.Others)
 	}
 }
 

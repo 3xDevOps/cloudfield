@@ -11,6 +11,28 @@ const frames = (...items: SessionItem[]) => items.map((it) => ({ seq: it.seq, it
 beforeEach(resetItems)
 
 describe('enhanced sessions in the store', () => {
+  it('marks a session whose agent is still starting until an ack finds it live', () => {
+    const store = createRootStore()
+    store.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live: false, starting: true, has_control: false })
+    expect(store.getState().acpSessions.run_1!.starting).toBe(true)
+    store.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: false, state: state() })
+    expect(store.getState().acpSessions.run_1).toMatchObject({ live: true, starting: false })
+  })
+
+  it('lists a starting run only while its stream is live', () => {
+    const store = createRootStore()
+    const starting = { ok: true as const, seq: 0, replay: 0, epoch: 0, live: false, starting: true, has_control: false }
+    store.getState().acpAck('run_1', starting)
+    expect(store.getState().startingRuns).toEqual({})
+    store.getState().acpStream('run_1', 'live')
+    expect(store.getState().startingRuns).toEqual({ run_1: true })
+    store.getState().acpStream('run_1', 'connecting')
+    expect(store.getState().startingRuns).toEqual({})
+    store.getState().acpStream('run_1', 'live')
+    store.getState().acpAck('run_1', { ...starting, starting: false })
+    expect(store.getState().startingRuns).toEqual({})
+  })
+
   it('applies the ack and frames, skips duplicates and keeps requests and options current', () => {
     const store = createRootStore()
     const request = { id: 'q', kind: 'permission' as const, title: 'go test', status: 'pending' as const }
@@ -113,6 +135,9 @@ describe('enhanced sessions in the store', () => {
       expect(wait(store, { status: 'needs-attention', reason: 'stalled: no output or file changes for 10m0s' })).toEqual([held])
       expect(wait(store, { status: 'needs-attention', reason: 'needs input: Which port?' })).toEqual([held])
       expect(wait(store, { status: 'needs-attention', reason: 'turn cancelled' })).toBeNull()
+      // A summary reads like a stall or a question only in its text.
+      expect(wait(store, { status: 'needs-attention', state: 'answered', reason: 'stalled: no output or file changes for 10m0s' })).toBeNull()
+      expect(wait(store, { status: 'needs-attention', state: 'waiting-agents', reason: 'needs input: Which port?' })).toBeNull()
       const running = toRecord(run())
       expect(backgroundWait(running, { ...session, stream: 'connecting' })).toBeNull()
       expect(backgroundWait(running, undefined)).toBeNull()

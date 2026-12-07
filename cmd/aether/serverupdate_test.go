@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestServerRequiresUpdateSubcommand(t *testing.T) {
@@ -19,7 +19,7 @@ func TestServerRequiresUpdateSubcommand(t *testing.T) {
 		if err == nil {
 			t.Fatalf("runServer(%v) succeeded, want a usage error", args)
 		}
-		if got := err.Error(); got != "usage: cloudfield server <update>" {
+		if got := err.Error(); got != named("usage: cloudfield server <update>") {
 			t.Fatalf("runServer(%v) error = %q, want the exact usage line", args, got)
 		}
 	}
@@ -116,7 +116,7 @@ func TestConfirmServerUpdateNowAcceptsY(t *testing.T) {
 		t.Fatal("\"y\" was not accepted")
 	}
 	got := out.String()
-	for _, want := range []string{"v0.2.0", "2 sessions are active", "reattaches", "drop and reconnect"} {
+	for _, want := range []string{"v0.2.0", "2 sessions are active", "reattaches", "ssh connections into sessions", "is refused until it is back; one already starting gets up to 2 minutes"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt %q is missing %q", got, want)
 		}
@@ -291,11 +291,43 @@ func TestParseServerUpdateAllowDowngrade(t *testing.T) {
 }
 
 func TestWaitingLine(t *testing.T) {
+	const retryAt = "2026-11-30T12:05:00Z"
+	tookBack := "the server took the last attempt back and tries again no earlier than " + shortTime(retryAt)
 	for _, tc := range []struct {
 		name string
+		rule string
 		in   *protocol.ServerUpdateWaiting
 		want string
 	}{
+		{
+			name: "a member's update paused after an attempt was taken back",
+			in:   &protocol.ServerUpdateWaiting{RetryAt: retryAt},
+			want: "waiting: " + tookBack,
+		},
+		{
+			name: "paused under the idle rule with a session working",
+			rule: protocol.AutoUpdateIdle,
+			in:   &protocol.ServerUpdateWaiting{Runs: 1, RetryAt: retryAt},
+			want: "waiting: 1 session is still working, " + tookBack,
+		},
+		{
+			name: "paused under the available rule",
+			rule: protocol.AutoUpdateAvailable,
+			in:   &protocol.ServerUpdateWaiting{RetryAt: retryAt},
+			want: "waiting: " + tookBack,
+		},
+		{
+			name: "the available rule waits for no working session",
+			rule: protocol.AutoUpdateAvailable,
+			in:   &protocol.ServerUpdateWaiting{Runs: 4, Shells: 2, Starting: 1},
+			want: "waiting: 1 session is still starting",
+		},
+		{
+			name: "the available rule with an unknown hold",
+			rule: protocol.AutoUpdateAvailable,
+			in:   &protocol.ServerUpdateWaiting{},
+			want: "waiting: the server could not tell whether a session is starting",
+		},
 		{
 			name: "nothing holding it back",
 			in:   nil,
@@ -305,6 +337,11 @@ func TestWaitingLine(t *testing.T) {
 			name: "one session",
 			in:   &protocol.ServerUpdateWaiting{Runs: 1},
 			want: "waiting: 1 session is still working",
+		},
+		{
+			name: "a launching session is named once",
+			in:   &protocol.ServerUpdateWaiting{Runs: 2, Starting: 1},
+			want: "waiting: 1 session is still starting, 1 session is still working",
 		},
 		{
 			name: "sessions and shells",
@@ -325,7 +362,7 @@ func TestWaitingLine(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := waitingLine(tc.in); got != tc.want {
+			if got := waitingLine(tc.in, tc.rule); got != tc.want {
 				t.Fatalf("waitingLine = %q, want %q", got, tc.want)
 			}
 		})
@@ -340,7 +377,7 @@ func TestPrintServerUpdateStatusIncapable(t *testing.T) {
 		ServerVersion:  "v0.1.0",
 		Capable:        false,
 		Incapable:      "its binary directory is not writable by the server process",
-		ManualCommands: []string{"sudo aether update", "sudo systemctl restart aether-server"},
+		ManualCommands: []string{"sudo cloudfield update", "sudo systemctl restart aether-server"},
 	})
 	if err != nil {
 		t.Fatalf("print: %v", err)
@@ -348,7 +385,7 @@ func TestPrintServerUpdateStatusIncapable(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"its binary directory is not writable by the server process",
-		"sudo aether update",
+		"sudo cloudfield update",
 		"sudo systemctl restart aether-server",
 	} {
 		if !strings.Contains(got, want) {
@@ -375,5 +412,82 @@ func TestPrintServerUpdateStatusPendingSaysWhatItWaitsFor(t *testing.T) {
 	}
 	if !strings.Contains(got, "1 session is still working") || !strings.Contains(got, "1 paused session is not holding it back") {
 		t.Fatalf("status %q does not say what it is waiting for", got)
+	}
+}
+
+func TestParseServerUpdateAuto(t *testing.T) {
+	for _, mode := range []string{"off", "idle", "available"} {
+		opts, err := parseServerUpdate([]string{"--auto", mode})
+		if err != nil || opts.auto != mode {
+			t.Fatalf("parse --auto %s = %+v, %v", mode, opts, err)
+		}
+	}
+	if opts, err := parseServerUpdate([]string{"--auto", "available", "--yes"}); err != nil || !opts.yes || opts.auto != "available" {
+		t.Fatalf("parse --auto available --yes = %+v, %v", opts, err)
+	}
+	var out bytes.Buffer
+	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("\n"), &out); err != nil || ok {
+		t.Fatalf("an empty answer confirmed: %v, %v", ok, err)
+	}
+	for _, want := range []string{"ssh connections into sessions are cut", "a launch or wake that arrives while the server restarts is refused until it is back", "looks for a release every 5 minutes", "so on nightly the server restarts up to about once an hour, more when a nightly is built by hand or a release is rolled back", "continue? [y/N]"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the confirmation lacks %q:\n%s", want, out.String())
+		}
+	}
+	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("y\n"), &out); err != nil || !ok {
+		t.Fatalf("y did not confirm: %v, %v", ok, err)
+	}
+	for _, args := range [][]string{{"--auto", "nightly"}, {"--auto", ""}, {"--auto", "idle", "--version", "v0.2.0"}, {"--auto", "idle", "--status"}} {
+		if _, err := parseServerUpdate(args); err == nil {
+			t.Errorf("parse %v succeeded, want it refused", args)
+		}
+	}
+}
+
+// The status names the setting, the note an upgraded server keeps, the
+// release an off server prompts for, and the rule a pending or applied
+// update of the server's own ran under.
+func TestServerUpdateStatusSaysWhichRuleApplies(t *testing.T) {
+	var out bytes.Buffer
+	if err := printServerUpdateStatus(&out, protocol.ServerUpdateStatusResult{
+		ServerVersion: "v0.9.0-nightly.12", Latest: "v0.9.0-nightly.13", UpdateAvailable: true, Capable: true,
+		AutoUpdate: protocol.AutoUpdateOff, AutoUpdateNote: protocol.AutoUpdateNoteDropped, Prompt: "v0.9.0-nightly.13",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"automatic updates  off",
+		"automatic updates are now a choice and are off",
+		"the update this server had scheduled itself was cancelled",
+		"cloudfield server update --auto idle",
+		"v0.9.0-nightly.13 is out and automatic updates are off",
+		"cloudfield server update --version v0.9.0-nightly.13 --when idle",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	if err := printServerUpdateStatus(&out, protocol.ServerUpdateStatusResult{
+		ServerVersion: "v0.9.0-nightly.12", Latest: "v0.9.0-nightly.13", UpdateAvailable: true, Capable: true,
+		AutoUpdate: protocol.AutoUpdateAvailable,
+		Pending:    &protocol.PendingServerUpdate{Version: "v0.9.0-nightly.13", RequestedBy: "server", RequestedAt: "2026-11-29T03:00:00Z", ByServer: true, Rule: protocol.AutoUpdateAvailable},
+		Waiting:    &protocol.ServerUpdateWaiting{Runs: 4, Shells: 2, Starting: 1},
+		Last:       &protocol.ServerUpdateAttempt{Version: "v0.9.0-nightly.12", Outcome: "applied", Rule: protocol.AutoUpdateIdle, At: "2026-11-28T03:00:00Z"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"requested by server at", "(automatic updates: available)",
+		"waiting: 1 session is still starting",
+		"v0.9.0-nightly.12 applied at", "(automatic updates: idle)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "still working") {
+		t.Errorf("an update under the available rule says it waits for working sessions:\n%s", out.String())
 	}
 }

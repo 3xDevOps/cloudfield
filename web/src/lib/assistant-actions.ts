@@ -55,7 +55,6 @@ const toolMethods: Record<string, string | string[] | ((input: Record<string, un
   aether_save_environment: 'env.save',
   aether_pr_merge: 'run.pr.merge',
   aether_pr_create: 'run.pr.create',
-  aether_relaunch_session: 'run.relaunch',
   // The question the answer_id names decides: an agent's or a teammate's.
   aether_answer: ['run.input.respond', 'run.room.post'],
   aether_decide_approval: 'run.input.respond',
@@ -213,6 +212,14 @@ function errorText(result: unknown): string {
   return text(body.error) ?? text(record(body.error).message) ?? text(body.message) ?? JSON.stringify(result)
 }
 
+/** The summary line of a result written as that line then JSON, which `parsed` drops: a refusal's own words. */
+function summaryLine(raw: unknown, result: unknown): string | undefined {
+  if (typeof raw !== 'string' || typeof result === 'string') return undefined
+  const said = raw.trim()
+  const end = said.indexOf('\n')
+  return end > 0 && !/^[[{]/.test(said) ? said.slice(0, end) : undefined
+}
+
 function contentText(call: SessionToolCall): string | undefined {
   return (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n') || undefined
 }
@@ -223,17 +230,23 @@ function contentText(call: SessionToolCall): string | undefined {
  * error}` around the MCP result, and reports the call as a command, which
  * the step drops both of.
  */
-function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown } {
-  if (!call) return { input: record(entry.input), result: parsed(entry.result) }
+function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input: Record<string, unknown>; result: unknown; said?: string } {
+  if (!call) {
+    const result = parsed(entry.result)
+    return { input: record(entry.input), result, said: summaryLine(entry.result, result) }
+  }
   const raw = record(call.raw_input)
   const input = raw.server === 'aether' && 'arguments' in raw ? record(raw.arguments) : raw
   const out = record(call.raw_output)
   if (codexTool(call) && ('result' in out || 'error' in out)) {
     const mcp = record(out.result)
     const said = Array.isArray(mcp.content) ? mcp.content.map((c) => text(record(c).text)).filter(Boolean).join('\n\n') : undefined
-    return { input, result: out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result }
+    const result = out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result
+    return { input, result, said: out.error ? undefined : summaryLine(said, result) }
   }
-  return { input, result: parsed(contentText(call) ?? call.raw_output) }
+  const wrote = contentText(call) ?? call.raw_output
+  const result = parsed(wrote)
+  return { input, result, said: summaryLine(wrote, result) }
 }
 
 function recordApproval(saved: AssistantActionRecord): Approval | undefined {
@@ -326,6 +339,8 @@ interface Draft {
   /** The id of the step block the call ran in. */
   block: string
   methods: string[]
+  /** The line a result opened with before its JSON. */
+  line?: string
   noted?: Approval
   saved?: AssistantActionRecord
 }
@@ -341,6 +356,24 @@ function prKey(pr: string | undefined): string | undefined {
 }
 
 /**
+ * A stop or close the tool refused until it is acknowledged, or a close it
+ * refused over a boot error even acknowledged, never reached its method, so
+ * no record is its. The refusal is its text, or with close warnings the
+ * warnings alone, since a result's first line is dropped.
+ */
+function unacknowledged(d: Draft): boolean {
+  const { tool, input, result } = d.action
+  if (d.entry.status !== 'failed' || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
+  if (Array.isArray(record(record(result).untrusted).warnings)) return true
+  // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
+  // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
+  if (result === undefined) return tool === 'aether_stop_session' && input.acknowledge !== true && text(input.run_id) !== undefined && !text(input.outcome)
+  const said = errorText(result)
+  return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended') ||
+    said.includes('so nothing was closed, and acknowledge true is refused the same way')
+}
+
+/**
  * The call a note belongs to. A record carries no tool call id; it is written
  * while its call runs, so it follows the call's first appearance. It goes to
  * the call that already holds its action, else to an unclaimed call of its
@@ -351,7 +384,7 @@ function prKey(pr: string | undefined): string | undefined {
  * summary, so it goes to the one call that fits; with more, it stays a row.
  */
 function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined {
-  const open = drafts.filter((d) => d.methods.includes(note.method) && !d.noted && !d.saved)
+  const open = drafts.filter((d) => d.methods.includes(note.method) && !d.noted && !d.saved && !unacknowledged(d))
   if (!note.saved) {
     const run = (d: Draft) => text(d.action.input.run_id)
     const fits = open.length > 1 ? open.filter((d) => run(d) && words.includes(run(d)!)) : open
@@ -387,7 +420,12 @@ function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined 
       whole ? value === recorded[key] : !value || !recorded[key] || value === recorded[key])
   })
   const newest = fits.at(-1)?.block
-  return fits.find((d) => d.block === newest)
+  const inBlock = fits.filter((d) => d.block === newest)
+  // A failed stop whose input was dropped names no session: the call after it that names the record's session is the owner.
+  const first = inBlock[0]
+  const blank = first?.action.tool === 'aether_stop_session' && first.entry.status === 'failed' && !text(first.action.input.run_id)
+  const names = (d: Draft) => text(d.action.input.run_id)?.replace(/^run:/, '') === recorded.run_id
+  return (blank && recorded.run_id ? inBlock.find(names) : undefined) ?? first
 }
 
 const recordTone: Partial<Record<AssistantActionRecord['outcome'], Tone>> = {
@@ -452,16 +490,18 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
   const drafts: Draft[] = []
   const toolOf = (step: Step) => step.kind === 'tool' ? aetherTool(step.entry.name) ?? codexTool(calls.get(step.entry.id)) : undefined
   const draft = (entry: WorkItem, tool: string, block: string): AssistantAction => {
+    const values = callValues(calls.get(entry.id), entry)
     const action: AssistantAction = {
       id: entry.id,
       tool,
       read: isRead(tool),
       at: entry.at,
       state: 'running',
-      ...callValues(calls.get(entry.id), entry),
+      input: values.input,
+      result: values.result,
       ...(entry.truncated && entry.seq !== undefined ? { seq: entry.seq } : {}),
     }
-    drafts.push({ action, entry, block, methods: toolMethod(tool, action.input) })
+    drafts.push({ action, entry, block, methods: toolMethod(tool, action.input), line: values.said })
     return action
   }
   const claim = (step: Step | SessionRow): boolean => {
@@ -520,8 +560,8 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
     flush(true)
     if (!working && row.live) out.push({ kind: 'live', id: 'live', at: row.at, ...row.live })
   }
-  for (const { action, entry, methods, noted, saved } of drafts) {
-    const error = entry.status === 'failed' ? errorText(action.result) : undefined
+  for (const { action, entry, methods, noted, saved, line } of drafts) {
+    const error = entry.status === 'failed' ? (line ? `${line}\n${errorText(action.result)}` : errorText(action.result)) : undefined
     // A turn that ends shows its open calls as finished; the call's own status says whether it ever did.
     const status = calls.get(entry.id)?.status
     const cut = entry.status === 'done' && status !== undefined && status !== 'completed'
@@ -595,7 +635,6 @@ function alreadyGone(action: AssistantAction): boolean {
 
 const phrases: Record<string, { verb: Verb | ((action: AssistantAction) => Verb); object: (action: AssistantAction, names: ActionNames) => string }> = {
   aether_launch_session: { verb: ['Launch', 'Launched', 'Launching'], object: launchObject('session') },
-  aether_relaunch_session: runVerb(['Relaunch', 'Relaunched', 'Relaunching']),
   aether_message_session: runVerb(['Message', 'Messaged', 'Messaging']),
   aether_stop_session: {
     verb: (a) => (text(a.input.outcome) ? ['Close', 'Closed', 'Closing'] : ['Stop', 'Stopped', 'Stopping']),

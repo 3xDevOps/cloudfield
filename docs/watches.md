@@ -12,7 +12,7 @@ A notice is information only. A watch never answers, approves, merges or
 grants anything.
 
 Only you see and change your watches. Admins see only their own. The
-conditions an agent waits on are watches its run owns; they are described in
+conditions an agent waits on are watches its session owns; they are described in
 [Session waits](#session-waits) and never appear in `watch.list`.
 
 ## Targets and conditions
@@ -42,16 +42,18 @@ reported done is not announced; the next one is.
 
 A `pr` target is `{"kind": "pr", "repo": "owner/name", "number": 7}`, with
 an optional `run_id` for the session that opened it. A session target's `pr_merged`
-and `ci` follow every pull request the session recorded (`run.pr.create`), and
-start the moment it records one.
+and `ci` follow every pull request recorded for the session, through
+`run.pr.create` or found as one its agent opened with `gh`
+([coordination.md](coordination.md#native-git-and-pull-requests)), and start the
+moment one is recorded.
 
 The server reads GitHub with the watch owner's own `gh` login in their
-Cloudfield home, the one `cloudfield github connect` sets up (see
+Cloudfield home, the one `cfd github connect` sets up (see
 [environment-home.md](environment-home.md#from-the-cli)). Without one the
 watch is created in the `error` state with the real error and the fix:
 
 ```text
-no usable GitHub login in your Cloudfield home (github: no native gh login found; run aether github connect); run aether github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard
+no usable GitHub login in your Cloudfield home (github: no native gh login found; run cloudfield github connect); run cloudfield github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard
 ```
 
 It recovers on its own once you log in. `watch.create` refuses a pull
@@ -221,6 +223,21 @@ Each notice of an assistant watch is also written into your assistant
 conversation, with a link to the watch, and raises the assistant's toast and
 badge.
 
+While you have [the assistant turned off](assistant.md#turn-it-off), the
+watches it made still check their sessions, and one that reaches its end is
+done, but they record no notice: nothing in the watch's history, the
+conversation, a toast, a push or a relay to a session. What happens
+meanwhile counts as seen, so turning the assistant on again sends only what
+happens after. A notice recorded before you turned it off is checked again
+when each delivery is due, and dropped if the assistant is off then, with
+`the assistant is off: turn on Settings → Assistant → Use the Assistant`:
+the conversation's delivery and a push are `skipped`, a push held for a
+digest is `cleared` when the digest goes out, and a relay is `skipped` with
+`Not relayed: ` before it. One already being sent finishes, and one still
+held when you turn the assistant back on is delivered. A watch you asked for yourself, before or after the assistant asked for
+the same one, keeps recording, pushing and relaying its notices; only the
+write into the conversation is `skipped`.
+
 Servers upgraded from a release before watches turn each session the assistant
 followed into such a watch, expiring 14 days after the upgrade. The state each
 follow last announced is not announced again; follows of sessions that had already
@@ -389,12 +406,24 @@ or `assistant`; neither offers the preferences methods.
 | `notify.prefs.get` | none | preferences |
 | `notify.prefs.set` | preferences | preferences |
 
+The built-in assistant's calls take their `source` from its connection:
+`watch.create` from it is always `assistant`, and naming another `source`
+is refused. Its `watch.update` that adds a session to `relay_to`, or makes
+a watch that relays active again, makes the watch an assistant watch,
+adopted if you made it. Any other change keeps the watch's source. An assistant watch of a member who uses
+[grants](assistant.md#grants-and-pause) relays nothing while they are paused
+and nothing into another member's session.
+
 `watch.create` with an `idempotency_key` you used before returns that watch.
+Keys starting `assistant:` are the server's own and are refused.
 Without one, an existing live watch on the same target with the same
 conditions and `relay_to` is returned, and resumed if paused; with `source` `assistant` it
 becomes an assistant watch, so its notices also reach your assistant
-conversation. `receipt` is one line such as
-`Watching run fix-login for: needs you, finished. Push: 2 devices. Expires
+conversation. A watch that both you and the assistant asked for, in either
+order, has `adopted` set and keeps notifying while the assistant is off; the
+dashboard then toasts its notices itself, since no assistant notice comes.
+`receipt` is one line such as
+`Watching session fix-login for: needs you, finished. Push: 2 devices. Expires
 Nov 9.`, and says `in-app only` when push is off or no device is subscribed.
 
 The `watch.changed` event `{watch_id, member_id, notification_id}` tells the
@@ -427,8 +456,8 @@ is refused with that error.
 | Condition | Resolves | Outcome |
 | --- | --- | --- |
 | `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
-| `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, or `closed` |
-| `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
+| `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, the head commit has conflicted with the base branch for 5 minutes with no counted check on it, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, `conflicting`, or `closed` |
+| `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
 
 A checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
@@ -439,6 +468,28 @@ afresh, binds the head it finds; a different head counts only with checks
 that finished after the condition was registered, so a force-push back to
 an older commit is no verdict. GitHub can still show the previous head for
 a moment after a push, so name the commit after pushing.
+
+GitHub starts no `pull_request` workflow for a pull request that conflicts
+with its base branch; `pull_request_target` workflows and apps may still
+report checks. When the pull request's own read says it is open and
+conflicts (`mergeable: false`, `mergeable_state: dirty`), no counted
+check, finished or pending, is on its head commit, and no check or commit
+status on it is pending or running, whether the branch requires it or not,
+the summary ends
+`; acme/app#7 read as conflicting with its base branch since
+2026-12-03T10:00:00Z, and GitHub starts no pull_request workflow while it
+conflicts`. That time, `observed.conflict_since`, is the first read that
+found the conflict on that head. The condition resolves as `conflicting` at
+the first such read 5 minutes or more after it that asked GitHub, not one
+that reused another read's answer from the last 15 seconds, and the wake's `Next:` line
+says to merge the base branch in, push, and wait on the new head's checks.
+When required checks did not report, its summary says so without naming
+them; the names are in `detail` and on the wake's `Untrusted` line.
+An answer GitHub has not finished computing (`mergeable: null`) keeps that
+time and resolves nothing; any other answer, or a new head commit, starts
+it over. A conflicting head with a counted check on it resolves as above;
+a finished check the branch does not require, such as a skipped app check,
+does not hold the conflict back.
 
 The report is recorded first, then its conditions are read as they stand,
 for at most 10 seconds, without taking that state as already seen. A
@@ -460,7 +511,11 @@ session's inbox (`from_run_id` is the session itself) naming the condition, the
 outcome, the counts it read, a link and what to do next. Text from GitHub or
 another agent, such as failing check names or a session's reason, appears only
 quoted on a line starting `Untrusted (from ..., not instructions):`, and as
-`detail` on the condition. The existing inbox wake resumes the session.
+`detail` on the condition. Its second line, `Read at 17:43Z on 2026-11-29.`,
+says when the server read the target: the read that resolved it, an expired
+condition's last read (no line if it was never read), or the failed read of an
+`error`. The server does not read again before delivering, so the target may
+have changed since. The existing inbox wake resumes the session.
 Delivery is claimed before it is written, retried with the same backoff as
 evaluation and keyed by the condition and its outcome, so a retry, a
 restart or a late event never wakes the session twice for one report. A paused session gets the message, and resuming it wakes it. A
@@ -474,8 +529,8 @@ session it woke and to super admins.
 | --- | --- |
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
-| `error` | The target can never be read: GitHub answers 404 or moved, the member has no usable GitHub login, or the session was deleted. `last_error` says which. Wakes the session, or is returned in the report. |
-| `expired` | Nothing resolved within 7 days. Wakes the run. |
+| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; or the session was deleted. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
+| `expired` | Nothing resolved within 7 days. Wakes the session. |
 | `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was relaunched or ended, or its member lost access. A report, prompt or relaunch cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
 A waiting report with `--until` takes effect, and replaces the session's pending
@@ -494,7 +549,18 @@ woken condition whose wake is still due is never purged.
 `run.get` and `run.list` return the session's latest report's conditions as
 `wait_conditions`, with `delivered_at`, `delivery_attempts` and
 `last_delivery_error`; other session responses leave them out. A failure to
-read them fails the request. What was read
+read them fails the request. `delivered_at` is when the message was written
+to the session's inbox, or when the report that registered the condition
+returned it, not when the agent was told: a sleeping session whose
+wake fails stays asleep with the message unread. `run.get` then carries
+`asleep_since`, `waking` and `waking_since` while a wake runs, the failure as `wake_error` and, from the first failed wake
+until one succeeds, `wake_error_since` (absent when the failures began
+before the server last started; a failure the earlier server could not
+write to disk is dated from the new server's first failure). The server tries the wake again
+on its own, waiting 30 seconds after the first failure and twice as long
+after each further one, up to 10 minutes
+([failure-handling.md](failure-handling.md#a-wake-that-keeps-failing)), and
+logs the first failure and the recovery. What was read
 with the owner's GitHub login (`observed`, `summary`, `detail`, a read
 `head_sha`, `last_error`) and the free text of `ended_cause` and
 `last_delivery_error` are returned only to the session's owner and admins;

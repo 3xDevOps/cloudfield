@@ -3,7 +3,7 @@ package gitengine
 import (
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // maxSlugLen caps the task slug embedded in run branch names.
@@ -60,6 +60,10 @@ const (
 	runBranchPrefix       = "cloudfield/run-"
 	legacyRunBranchPrefix = "aether/run-"
 )
+
+func isRunBranch(branch string) bool {
+	return strings.HasPrefix(branch, runBranchPrefix) || strings.HasPrefix(branch, legacyRunBranchPrefix)
+}
 
 // runBranch is the run branch name: <prefix><slug>-<id>. The task leads
 // so the branch reads as what it is in `git branch` output, and the ID

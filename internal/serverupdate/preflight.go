@@ -7,9 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // ErrDowngrade is returned for a target older than the running release
@@ -70,10 +71,16 @@ type Plan struct {
 	// Database is the store's file, snapshotted before a release that
 	// migrates it. Empty skips the snapshot.
 	Database string
+	// Ledger is the data filesystem's, in which the snapshot is booked
+	// before a binary is replaced. Nil books nothing.
+	Ledger *disk.Ledger
 	// Schema reads the database's current schema version.
 	Schema      func(context.Context) (int, error)
 	Now         func() time.Time
 	RequestedBy string
+	// Rule is the automatic-updates setting applying an update the server
+	// scheduled itself, "" for a member's.
+	Rule string
 }
 
 func (s *Service) plan(pending store.PendingServerUpdate) Plan {
@@ -83,6 +90,7 @@ func (s *Service) plan(pending store.PendingServerUpdate) Plan {
 		Self:        s.self,
 		StateDir:    s.cfg.StateDir,
 		Database:    s.cfg.Database,
+		Ledger:      s.cfg.Ledger,
 		Schema:      s.cfg.Store.SchemaVersion,
 		Now:         s.cfg.Now,
 		RequestedBy: string(pending.RequestedBy),

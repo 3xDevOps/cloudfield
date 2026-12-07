@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // ChildSettings is a member's child-run setting. Child runs are on until
@@ -48,6 +48,9 @@ type ChildStore interface {
 	ChildrenInSpell(ctx context.Context, cutoff time.Time, in func(domain.RunActivity, string) bool) ([]ChildSpell, error)
 	// SetChildState moves a reservation from one of from to to.
 	SetChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error
+	// SetAttachedChildState is SetChildState for a child still attached to
+	// its parent; for a detached one it is ErrConflict.
+	SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error
 	// MarkChildEndNotified reports whether this call set the flag.
 	MarkChildEndNotified(ctx context.Context, run domain.RunID) (bool, error)
 	// UnfinishedChildren counts parent's attached children still queued,
@@ -77,7 +80,7 @@ const terminalStatuses = `'completed', 'merged', 'abandoned', 'failed', 'interru
 const childCols = `rc.run_id, rc.parent_run_id, rc.root_run_id, rc.tree_key, rc.workspace_id,
 	rc.owner_member_id, rc.account_member_id, rc.harness, rc.mode, rc.model, rc.purpose, rc.task,
 	rc.base_commit, rc.base_branch, rc.fallback_disabled, rc.fallback_order, rc.idempotency_key, rc.request_hash, rc.state,
-	rc.detached, rc.error, rc.end_notified, rc.created_at`
+	rc.detached, rc.error, rc.end_notified, rc.created_at, rc.account_login`
 
 // childReported holds for a reservation whose run's latest word is a
 // finalized success or failure report, before its run parks on it, and that
@@ -91,12 +94,12 @@ const childReported = `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = 
 // started and provisioning or working. A child that reported, waits on its
 // own children or waits for a human holds none.
 const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
-	SELECT 1 FROM runs r WHERE r.id = rc.run_id AND (r.status IN ('queued', 'provisioning')
+	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND (r.status IN ('queued', 'provisioning')
 		OR (r.status IN ('running', 'needs-attention') AND r.activity IN ('', 'working', 'waiting-ci', 'waiting-tools', 'disconnected'))))))`
 
 // childUnfinished holds for a reservation its parent still waits on.
 const childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
-	SELECT 1 FROM runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
+	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
 		AND r.activity NOT IN ('finished', 'failed', 'answered'))))`
 
 func scanChild(row interface{ Scan(...any) error }) (*domain.ChildReservation, error) {
@@ -108,7 +111,7 @@ func scanChild(row interface{ Scan(...any) error }) (*domain.ChildReservation, e
 	if err := row.Scan(&c.RunID, &c.ParentRunID, &c.RootRunID, &c.TreeKey, &c.WorkspaceID,
 		&c.OwnerID, &c.AccountID, &c.Harness, &c.Mode, &c.Model, &c.Purpose, &c.Task,
 		&c.BaseCommit, &c.BaseBranch, &c.Fallback.Disabled, &order, &c.IdempotencyKey, &c.RequestHash, &c.State,
-		&c.Detached, &c.Error, &c.EndNotified, &createdAt); err != nil {
+		&c.Detached, &c.Error, &c.EndNotified, &createdAt, &c.AccountLogin); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(order), &c.Fallback.Order); err != nil {
@@ -137,6 +140,10 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 	if err != nil {
 		return nil, false, err
 	}
+	// A subsession a spare session waits for takes that session's ID.
+	if c.RunID != "" {
+		id = string(c.RunID)
+	}
 	order, err := jsonText(c.Fallback.Order, "[]")
 	if err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
@@ -149,11 +156,11 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO run_children (run_id, parent_run_id, root_run_id, tree_key, workspace_id,
 			owner_member_id, account_member_id, harness, mode, model, purpose, task, base_commit,
-			base_branch, fallback_disabled, fallback_order, idempotency_key, request_hash, state, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			base_branch, fallback_disabled, fallback_order, idempotency_key, request_hash, state, created_at, account_login)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.RunID, c.ParentRunID, c.RootRunID, c.TreeKey, c.WorkspaceID, c.OwnerID, c.AccountID,
 		c.Harness, c.Mode, c.Model, c.Purpose, c.Task, c.BaseCommit, c.BaseBranch,
-		c.Fallback.Disabled, order, c.IdempotencyKey, c.RequestHash, c.State, createdAt); err != nil {
+		c.Fallback.Disabled, order, c.IdempotencyKey, c.RequestHash, c.State, createdAt, c.AccountLogin); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", mapConstraint(err, ErrNotFound))
 	}
 	if err = tx.Commit(); err != nil {
@@ -186,8 +193,8 @@ func (d *DB) ChildrenInState(ctx context.Context, state domain.ChildState) ([]*d
 func (d *DB) ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, error) {
 	return d.listChildren(ctx, "subsessions to settle",
 		`SELECT `+childCols+` FROM run_children rc
-		 LEFT JOIN runs child ON child.id = rc.run_id
-		 LEFT JOIN runs parent ON parent.id = rc.parent_run_id
+		 LEFT JOIN visible_runs child ON child.id = rc.run_id
+		 LEFT JOIN visible_runs parent ON parent.id = rc.parent_run_id
 		 WHERE (rc.state = 'started' AND rc.end_notified = 0 AND child.status IN (`+terminalStatuses+`))
 		    OR (rc.detached = 0 AND (parent.id IS NULL OR parent.status IN (`+terminalStatuses+`))
 		        AND (rc.state = 'queued' OR (rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`))))
@@ -208,8 +215,8 @@ func (d *DB) ChildrenInSpell(ctx context.Context, cutoff time.Time, in func(doma
 	live, args := liveStatusArgs()
 	cands, err := d.listChildren(ctx, "children in a spell",
 		`SELECT `+childCols+` FROM run_children rc
-		 JOIN runs child ON child.id = rc.run_id
-		 JOIN runs parent ON parent.id = rc.parent_run_id
+		 JOIN visible_runs child ON child.id = rc.run_id
+		 JOIN visible_runs parent ON parent.id = rc.parent_run_id
 		 WHERE rc.detached = 0 AND rc.state = 'started'
 		   AND child.status IN (`+live+`) AND parent.status IN (`+live+`)
 		 ORDER BY rc.created_at`, append(args, args...)...)
@@ -303,8 +310,16 @@ func (d *DB) ChildCounts(ctx context.Context, parent domain.RunID) (ChildCounts,
 }
 
 func (d *DB) SetChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	return d.setChildState(ctx, run, to, errText, "", from...)
+}
+
+func (d *DB) SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	return d.setChildState(ctx, run, to, errText, " AND detached = 0", from...)
+}
+
+func (d *DB) setChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText, attached string, from ...domain.ChildState) error {
 	query := `UPDATE run_children SET state = ?, error = ?
-		WHERE run_id = ? AND state IN (?` + repeatPlaceholders(len(from)-1) + `)`
+		WHERE run_id = ?` + attached + ` AND state IN (?` + repeatPlaceholders(len(from)-1) + `)`
 	args := []any{to, errText, run}
 	for _, s := range from {
 		args = append(args, s)

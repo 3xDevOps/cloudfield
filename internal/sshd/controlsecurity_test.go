@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -13,8 +14,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func expandedInfoPrefix() string {
@@ -113,7 +114,7 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 
 	// The per-member bound covers separate authenticated connections too.
 	secondAlice := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
-	writeControlBytes(t, secondAlice, expandedInfoPrefix())
+	writeControlBytes(t, secondAlice, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(secondAlice)); err == nil {
 		t.Fatal("one member acquired a second expanded frame")
 	}
@@ -122,7 +123,7 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 	writeControlBytes(t, second, expandedInfoPrefix())
 	waitControlFrames(t, e.srv, e.member.ID, bob.ID)
 	third := openSubsystem(t, carolClient, protocol.SubsystemControl, nil)
-	writeControlBytes(t, third, expandedInfoPrefix())
+	writeControlBytes(t, third, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(third)); err == nil {
 		t.Fatal("a third member acquired an expanded frame")
 	}
@@ -312,7 +313,7 @@ func TestControlExpandedAdmissionSpansDispatch(t *testing.T) {
 		t.Fatal("complete request never dispatched")
 	}
 	refused := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
-	writeControlBytes(t, refused, expandedInfoPrefix())
+	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(refused)); err == nil {
 		t.Fatal("dispatch released expanded admission too early")
 	}
@@ -339,17 +340,28 @@ func TestControlIdleChannelsRemainUsable(t *testing.T) {
 	assertControlInfo(t, openSubsystem(t, client, protocol.SubsystemControl, nil), e.member.ID)
 }
 
+type largeTaskRuns struct{ *fakeRuns }
+
+func (r largeTaskRuns) LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
+	run, err := r.fakeRuns.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
+	if run != nil {
+		run.Task = strings.Repeat("t", 3<<20)
+	}
+	return run, err
+}
+
 func TestControlExpandedAdmissionSpansBlockedResponse(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
 		c.controlReadIdleTimeout = 300 * time.Millisecond
-		c.controlFrameTimeout = 5 * time.Second
+		c.Runs = largeTaskRuns{&fakeRuns{}}
 	})
 	client := e.dial(t)
 	pipe := openSubsystem(t, client, protocol.SubsystemControl, nil)
-	// The fake run controller returns the task in its result. Exceed SSH's
-	// 2 MiB receive window so the response cannot finish until we drain it.
+	// The request only has to pass the pending cap to be expanded. The
+	// result exceeds SSH's 2 MiB receive window, so the response cannot
+	// finish until we drain it.
 	params, err := json.Marshal(protocol.RunLaunchParams{
-		WorkspaceID: string(e.ws.ID), Task: strings.Repeat("t", 3<<20), Harness: "claude",
+		WorkspaceID: string(e.ws.ID), Task: strings.Repeat("t", maxPendingLineBytes), Harness: "claude",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +375,7 @@ func TestControlExpandedAdmissionSpansBlockedResponse(t *testing.T) {
 	// deadline and admission still cover the blocked response.
 	time.Sleep(450 * time.Millisecond)
 	refused := openSubsystem(t, client, protocol.SubsystemControl, nil)
-	writeControlBytes(t, refused, expandedInfoPrefix())
+	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(refused)); err == nil {
 		t.Fatal("blocked response released expanded admission")
 	}

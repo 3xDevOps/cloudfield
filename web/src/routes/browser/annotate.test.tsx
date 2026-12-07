@@ -72,7 +72,8 @@ function click(x: number, y: number) {
 beforeEach(() => {
   StubSocket.install()
   patchFeedback('run_1', { notes: [], logs: [], sending: undefined, sent: undefined })
-  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close: () => {} })))
+  // The companion paints twice the page's CSS pixels.
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2560, height: 1600, close: () => {} })))
   vi.stubGlobal('ResizeObserver', class {
     constructor(private readonly report: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -81,7 +82,7 @@ beforeEach(() => {
     unobserve() {}
     disconnect() {}
   })
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ clearRect: () => {}, drawImage: () => {} } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ clearRect: () => {}, drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1280, height: 800 } as DOMRect)
   HTMLCanvasElement.prototype.toBlob = function (done) { done(new Blob(['pixels'], { type: 'image/png' })) }
   useStore.getState().upsertRun(run())
@@ -128,6 +129,8 @@ it('annotates an element of a page the agent is driving and sends it, without ta
   const field = await screen.findByRole('textbox', { name: 'Note 1' })
   expect(document.activeElement).toBe(field)
   expect(await screen.findByText('src/SaveButton.tsx:12:5')).toBeTruthy()
+  // The note's picture is the button and 12 page pixels around it, cut from the frame's own pixels.
+  expect(canvas().getContext('2d')!.drawImage).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), 56, 36, 288, 120, 0, 0, 288, 120)
   await userEvent.type(field, 'The label is cut off.')
   await userEvent.click(screen.getByRole('button', { name: 'Comment' }))
   expect(screen.getByRole('button', { name: 'Note 1: button "Save changes"' })).toBeTruthy()
@@ -205,11 +208,11 @@ it('leaves annotate off, with the server\'s reason, when the companion cannot in
 })
 
 it('keeps a note the page could not describe out of the message and says why', async () => {
-  vi.mocked(api.devBrowserInspect).mockRejectedValue(new ApiError(409, 'dev.browser.inspect: browser: stale_target: Page navigated; take another snapshot', -32003))
+  vi.mocked(api.devBrowserInspect).mockRejectedValue(new ApiError(409, 'dev.browser.inspect: browser: stale_target: Page navigated; list pages again for the current revision', -32003))
   await show()
   await userEvent.click(annotate())
   click(100, 50)
-  expect((await screen.findByRole('alert')).textContent).toContain('Page navigated; take another snapshot')
+  expect((await screen.findByRole('alert')).textContent).toContain('Page navigated; list pages again for the current revision')
   await userEvent.type(screen.getByRole('textbox', { name: 'Note 1' }), 'Words')
   expect((screen.getByRole('button', { name: 'Comment' }) as HTMLButtonElement).disabled).toBe(true)
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))

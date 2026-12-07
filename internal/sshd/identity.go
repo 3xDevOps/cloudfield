@@ -11,12 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -251,7 +252,7 @@ func deviceByCode(ctx context.Context, ids store.IdentityStore, code string) (*d
 		return nil, noDeviceWithCode(code)
 	case errors.Is(err, store.ErrConflict):
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"approval code %q names more than one waiting device, so it approves none; approve the right one on the server with `sudo aether-server device review`", code)}
+			"approval code %q names more than one waiting device, so it approves none; approve the right one on the server with `sudo %s device review`", code, selfupdate.ServerCommand())}
 	case err != nil:
 		return nil, rpcError(err)
 	}
@@ -359,8 +360,14 @@ func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID
 		if p.Code != "" {
 			return nil, noDeviceWithCode(p.Code)
 		}
+		// Only a refusal that admits the device exists names it in the
+		// caller's audit entry.
+		if perr.Code == protocol.CodeDenied {
+			noteDevice(ctx, dev.ID)
+		}
 		return nil, perr
 	}
+	noteDevice(ctx, dev.ID)
 	if perr := awaitingApproval(dev); perr != nil {
 		return nil, perr
 	}
@@ -389,11 +396,14 @@ func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID
 // or binds the account to the member a link names, and uses the
 // invitation up. A device that joined with another invitation's link since
 // dev was read has a new id, so dev is not found and nothing is approved.
+// The call behind ctx is marked as a change once the approval is written,
+// even if reading the device back then fails.
 func ApproveDevice(ctx context.Context, ids store.IdentityStore, members MemberLister, dev *domain.Device, approver domain.MemberID) (*domain.Device, error) {
 	if dev.Invitation == "" {
 		if err := ids.ApproveDevice(ctx, dev.ID, approver); err != nil {
 			return nil, notApproved(dev, err)
 		}
+		noteChange(ctx)
 		return ids.GetDevice(ctx, dev.ID)
 	}
 	all, err := members.ListMembers(ctx)
@@ -406,6 +416,7 @@ func ApproveDevice(ctx context.Context, ids store.IdentityStore, members MemberL
 	if err != nil {
 		return nil, notApproved(dev, err)
 	}
+	noteChange(ctx)
 	slog.Info("sshd: invitation accepted by approving its device", "invitation", dev.Invitation, "member", m.ID,
 		"role", m.Role, "device", dev.ID, "approver", approver, "provider", dev.Provider, "subject", dev.Subject)
 	return ids.GetDevice(ctx, dev.ID)
@@ -449,6 +460,8 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	if dev.Status == domain.DeviceRevoked {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("device %s is already revoked", dev.ID)}
 	}
+	slackErr := s.endSlackLink(ctx, dev.Member, []domain.DeviceID{dev.ID},
+		fmt.Sprintf("the device it was linked from, %s, was revoked", dev.ID), s.callerText(ctx))
 	// Only while its status is the one the check above was made on: a
 	// device approved meanwhile is no longer an admin's to deny.
 	if err = ids.RevokeDevice(ctx, dev.ID, dev.Status); errors.Is(err, store.ErrNotFound) {
@@ -458,13 +471,17 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
-	s.closeConns(func(id connIdentity) bool { return id.device == dev.ID })
+	s.closeConnsAfterReply(ctx, func(id connIdentity) bool { return id.device == dev.ID })
 	if dev, err = ids.GetDevice(ctx, dev.ID); err != nil {
 		return nil, rpcError(err)
 	}
 	s.publishDevice(ctx, member, dev.ID, dev.Status)
 	slog.Info("sshd: device revoked", "actor", member, "member", dev.Member, "device", dev.ID)
-	return protocol.MemberDeviceResult{Device: deviceToWire(dev)}, nil
+	out := protocol.MemberDeviceResult{Device: deviceToWire(dev)}
+	if slackErr != nil {
+		out.SlackMessageError = slackErr.Error()
+	}
+	return out, nil
 }
 
 // newInvitation checks the account an invitation names exactly as the edge
@@ -636,14 +653,29 @@ func (s *Server) memberIdentityRemove(ctx context.Context, member domain.MemberI
 	if perr := s.requireApprovedCaller(ctx, method, false); perr != nil {
 		return nil, perr
 	}
+	devs, err := ids.ListDevices(ctx, target)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	signedIn := []domain.DeviceID{}
+	for _, d := range devs {
+		if d.Provider == p.Provider && d.Subject == p.Subject {
+			signedIn = append(signedIn, d.ID)
+		}
+	}
+	slackErr := s.endSlackLink(ctx, target, signedIn,
+		fmt.Sprintf("the %s account it was linked through was removed from your member", p.Provider), s.callerText(ctx))
 	revoked, err := ids.UnlinkIdentity(ctx, target, p.Provider, p.Subject)
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
-	s.closeConns(func(id connIdentity) bool { return slices.Contains(revoked, id.device) })
+	s.closeConnsAfterReply(ctx, func(id connIdentity) bool { return slices.Contains(revoked, id.device) })
 	s.notifyDirectory()
 	out := protocol.MemberIdentityRemoveResult{Revoked: []protocol.Device{}}
+	if slackErr != nil {
+		out.SlackMessageError = slackErr.Error()
+	}
 	for _, id := range revoked {
 		dev, err := ids.GetDevice(ctx, id)
 		if err != nil {

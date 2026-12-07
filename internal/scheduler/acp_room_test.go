@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/collab"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestEnhancedRunRoomMessageStaysQueuedUntilTheAgentTakesIt(t *testing.T) {
@@ -55,11 +55,12 @@ func TestEnhancedRunRoomMessageStaysQueuedUntilTheAgentTakesIt(t *testing.T) {
 	if _, err := rt.all()[0].Stop(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{waiting, lost} {
-		settles(id, func(m *store.RoomMessage) bool {
-			return m.State == store.RoomMessageNotSent && m.Failure != nil && m.Failure.Code == "agent_disconnected"
-		})
-	}
+	settles(waiting, func(m *store.RoomMessage) bool {
+		return m.State == store.RoomMessageUncertain && m.AgentDelivery == "" && m.Failure != nil && m.Failure.Code == "agent_disconnected"
+	})
+	settles(lost, func(m *store.RoomMessage) bool {
+		return m.State == store.RoomMessageNotSent && m.Failure != nil && m.Failure.Code == "agent_disconnected"
+	})
 }
 
 // The agent keeps running under its keeper, so a message queued behind its
@@ -82,10 +83,16 @@ func TestEnhancedRunShutdownLeavesAQueuedRoomMessageQueued(t *testing.T) {
 	}
 }
 
-func roomPoster(t *testing.T, e *testEnv, run *domain.Run) func(string) string {
+// roomSender is a room for run whose member holds the run's lease, and that
+// member's post of body under body as its idempotency key.
+func roomSender(t *testing.T, e *testEnv, run *domain.Run, opts ...func(*collab.Config)) (*collab.Service, func(body string, steer bool) (collab.Result, error)) {
 	t.Helper()
 	ctl := control.New(control.Config{})
-	room, err := collab.New(collab.Config{Store: e.db, Runs: storetest.Unscoped{DB: e.db}, Workspaces: e.db, Bus: e.bus, Control: ctl, Inject: e.sched.Inject})
+	cfg := collab.Config{Store: e.db, Runs: storetest.Unscoped{DB: e.db}, Workspaces: e.db, Bus: e.bus, Control: ctl, Inject: e.sched.Inject, SteerQueued: e.sched.SteerQueued}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	room, err := collab.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +100,20 @@ func roomPoster(t *testing.T, e *testEnv, run *domain.Run) func(string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return room, func(body string, steer bool) (collab.Result, error) {
+		return room.Post(t.Context(), collab.MessageInput{
+			WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
+			Body: body, IdempotencyKey: body, ControllerSessionID: lease.SessionID, ControllerGeneration: lease.Generation, Steer: steer,
+		})
+	}
+}
+
+func roomPoster(t *testing.T, e *testEnv, run *domain.Run) func(string) string {
+	t.Helper()
+	_, send := roomSender(t, e, run)
 	post := func(body string) string {
 		t.Helper()
-		result, err := room.Post(t.Context(), collab.MessageInput{
-			WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
-			Body: body, IdempotencyKey: body, ControllerSessionID: lease.SessionID, ControllerGeneration: lease.Generation,
-		})
+		result, err := send(body, false)
 		if err != nil {
 			t.Fatalf("post %q: %v", body, err)
 		}

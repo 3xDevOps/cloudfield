@@ -20,16 +20,17 @@ import { useRepoRuns, type ScopedRecord } from '@/routes/diff/repos'
 import { repoReviewKey } from '@/routes/diff/review'
 import { ReviewBar } from '@/routes/diff/review-bar'
 import { Unplaced } from '@/routes/diff/unplaced'
+import { useRunParams } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
-import { isRunRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 export const allRepos = 'all'
 
-export function useSelectedRepo(runID: string): string | undefined {
-  return useStore((s) => (isRunRoute(s.route, runID) && s.route.params.view === 'changes' ? s.route.params.repo : undefined))
+export function useSelectedRepo(): string | undefined {
+  const params = useRunParams()
+  return params.view === 'changes' ? params.repo : undefined
 }
 
 function select(runID: string, repo: RunRepo | typeof allRepos) {
@@ -42,7 +43,10 @@ function plural(count: number): string {
 
 export function RepoTabs({ run, selected }: { run: RunRecord; selected: string }) {
   const repos = useRepoRuns(run)
-  const primaryCount = useStore((s) => s.diffs[run.id]?.snapshots[0]?.files.length)
+  const primaryCount = useStore((s) => {
+    const latest = s.diffs[run.id]?.snapshots[0]
+    return latest?.notCurrent ? undefined : latest?.files.length
+  })
   return (
     <div className="flex h-9 shrink-0 items-center border-b border-seam px-2 coarse:h-12">
       <Tabs value={selected} onValueChange={(value) => select(run.id, value === allRepos ? allRepos : repos.find((entry) => entry.repo.workspace_id === value)!.repo)}>
@@ -59,7 +63,7 @@ export function RepoTabs({ run, selected }: { run: RunRecord; selected: string }
 
 function RepoTab({ repo, run, knownCount }: { repo: RunRepo; run: ScopedRecord; knownCount: number | undefined }) {
   const patch = useRepoPatch(run.id, repo.primary ? '' : repo.workspace_id, knownCount === undefined)
-  const count = knownCount ?? (patch.loading ? undefined : patch.files.length)
+  const count = knownCount ?? (patch.loading || patch.error ? undefined : patch.files.length)
   return (
     <TabsTrigger value={repo.workspace_id}>
       {repo.name}
@@ -93,7 +97,7 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 bg-chrome px-3 py-1 text-ui-sm">
         <h3 className="font-medium text-text">{repo.name}</h3>
         <span className="min-w-0 truncate font-code text-muted">{repo.branch}</span>
-        {!patch.loading && (
+        {!patch.loading && !patch.error && (
           <span className="flex items-center gap-2 tabular-nums text-muted">
             {plural(patch.files.length)}
             <Counts additions={additions} deletions={deletions} />
@@ -114,7 +118,7 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
 
 export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord; repo: RunRepo; agent: AgentTerminal; agentName: string }) {
   const caps = useCapability()
-  const route = useStore((s) => s.route)
+  const asked = useRunParams().file
   const data = useRepoPatch(run.id, repo.workspace_id)
   const { files } = data
   const ids = useId()
@@ -146,7 +150,6 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
       else scrollWithin(scroller.current, document.getElementById(`${ids}-${index}`), toolbarHeight.current)
     })
   }
-  const asked = isRunRoute(route, run.id) ? route.params.file : undefined
   useEffect(() => {
     if (!asked || handled.current === asked || !files.some((file) => file.path === asked)) return
     handled.current = asked

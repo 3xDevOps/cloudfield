@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -14,19 +15,25 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeagent "github.com/3xDevOps/Aether/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/server"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"golang.org/x/crypto/ssh"
 )
 
 const edgeUsage = "usage: cloudfield-server edge <status|claim-code [--admin <member id>]|trust|move <address>|leave> [--config <file>]"
 
-const serviceLogNext = "next\tsudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"
+func serviceLogNext() string {
+	return "next\tsudo systemctl status " + serverunit.RestartName() + "; sudo journalctl -u aether-server -n 50 --no-pager"
+}
 
 // edgeURLValue is the edge-url option: an edge URL, or empty for no edge.
 // Validating it as a flag makes `config set` and the config file refuse a
@@ -69,7 +76,7 @@ func (v *accessPolicyValue) Set(s string) error {
 // uses. extra, when set, declares the command's own flags.
 func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveOptions, string, []string, error) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	configPath := fs.String("config", serversetup.DefaultConfigPath, "options file to read")
+	configPath := fs.String("config", serversetup.ConfigFile(), "options file to read")
 	o := serveFlags(fs)
 	if extra != nil {
 		extra(fs)
@@ -77,21 +84,26 @@ func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveO
 	if err := fs.Parse(args); err != nil {
 		return nil, "", nil, err
 	}
-	if _, err := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath); err != nil {
+	config, _, err := applyConfigFile(fs, *configPath, optionalConfig(*configPath))
+	if err != nil {
 		return nil, "", nil, err
 	}
+	if err := server.CheckDataDir(hostRoot, *o.dataDir, *configPath); err != nil {
+		return nil, "", nil, err
+	}
+	o.config = config
 	return o, *configPath, fs.Args(), nil
 }
 
 func edgeCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(edgeUsage)
+		return errors.New(named(edgeUsage))
 	}
 	sub, args := args[0], args[1:]
 	var target string
 	if sub == "move" {
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return errors.New(edgeUsage)
+			return errors.New(named(edgeUsage))
 		}
 		target, args = args[0], args[1:]
 	}
@@ -107,24 +119,30 @@ func edgeCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(edgeUsage)
+		return errors.New(named(edgeUsage))
 	}
 	edgeURL := string(*o.edgeURL)
+	if edgeURL == "" && sub == "move" {
+		// A flag that empties edge-url is an override, not an edge turned off.
+		if err := configGives(configPath, o.config, edgeURL, *o.dataDir); err != nil {
+			return err
+		}
+	}
 	if edgeURL == "" {
-		return fmt.Errorf("the edge is off: edge-url is empty in %s; turn it on with:\n  %saether-server config set edge-url %s%s",
-			configPath, sudoPrefix(), edgeagent.DefaultURL, configFlag(configPath))
+		return fmt.Errorf("the edge is off: edge-url is empty in %s; turn it on with:\n  %s%s config set edge-url %s%s",
+			configPath, sudoPrefix(), selfupdate.ServerCommand(), edgeagent.DefaultURL, configFlag(configPath))
 	}
 	switch sub {
 	case "status":
-		return edgeStatus(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), time.Now())
+		return edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, edgeproto.AccessPolicy(*o.edgeAccess), time.Now())
 	case "claim-code":
 		return edgeClaimCode(os.Stdout, *o.dataDir, edgeURL, domain.MemberID(*admin))
 	case "trust":
 		return edgeTrust(os.Stdout, os.Stdin, *o.dataDir, edgeURL)
 	case "move":
-		return edgeMove(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), target, configPath)
+		return edgeMove(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), target, configPath, o.config)
 	case "leave":
-		return edgeLeave(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), configPath)
+		return edgeLeave(os.Stdout, *o.dataDir, edgeURL, edgeproto.AccessPolicy(*o.edgeAccess), configPath, leaveWait)
 	default:
 		return fmt.Errorf("unknown edge command %q (want status, claim-code, trust, move, or leave)", sub)
 	}
@@ -151,11 +169,12 @@ func describeAccount(a edgeproto.Account) string {
 // still tell it from an error.
 var errNotConnected = errors.New("the server is not connected to the edge")
 
-func edgeStatus(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, now time.Time) error {
-	id, err := serverID(dataDir)
+func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgeproto.AccessPolicy, now time.Time) error {
+	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
 	}
+	id := edgeproto.ServerID(hostKey.PublicKey())
 	origin, err := edgeproto.Origin(edgeURL)
 	if err != nil {
 		return err
@@ -177,22 +196,85 @@ func edgeStatus(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPol
 	if err != nil {
 		return err
 	}
+	notices, noticesErr := state.Notices(id)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "edge\t%s\n", edgeURL)
 	_, _ = fmt.Fprintf(tw, "edge access\t%s\n", policy)
 	_, _ = fmt.Fprintf(tw, "server id\t%s\n", id)
-	stale := status.Stale(now)
-	if status.Connected && stale == nil && status.Edge != "" && status.Edge != origin {
-		_, _ = fmt.Fprintf(tw, "running\tthe running server is at %s; restart to apply edge-url: %s%s\n", status.Edge, sudoPrefix(), serversetup.RestartCommand)
+	if edgeagent.IsDSA(hostKey.PublicKey()) {
+		_, _ = fmt.Fprintf(tw, "signing\tthis server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change %s\n",
+			server.HostKeyPath(dataDir))
 	}
-	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to ChatGPT or Claude; get a code: aether mcp)\n", origin+edgeproto.MCPPath(id))
+	stale := status.Stale(now)
+	notice, noticed := notices.For(origin)
+	_, noticedThere := notices.For(status.Edge)
+	elsewhere := status.Edge != "" && !sameOrigin(status.Edge, origin)
+	cmds := serverCommands(configPath)
+	switch {
+	case elsewhere && noticed:
+		// Restarting would take the server to an address that is leaving
+		// too, whatever the notices say of the address it is at.
+		at := "the running server is at"
+		if !status.Connected || stale != nil {
+			at = "the server last dialed"
+		}
+		line := edgeagent.NoticeLine(notice, cmds.Server("edge move "+shellquote.Quote(notice.Replacement))+", then "+cmds.Restart)
+		if notices.FirstUse {
+			line += firstUse
+		}
+		_, _ = fmt.Fprintf(tw, "running\t%s %s; edge-url names %s, but %s\n", at, status.Edge, origin, line)
+	case status.Connected && stale == nil && elsewhere:
+		_, _ = fmt.Fprintf(tw, "running\tthe running server is at %s; restart to apply edge-url: %s\n", status.Edge, cmds.Restart)
+	case elsewhere && (noticed || noticedThere):
+		_, _ = fmt.Fprintf(tw, "running\tthe server last dialed %s; restart to apply edge-url: %s\n", status.Edge, cmds.Restart)
+	case noticesErr != nil:
+		_, _ = fmt.Fprintf(tw, "notices\tunreadable, so none is shown: %s\n", noticesErr)
+	case noticed:
+		line := edgeagent.NoticeLine(notice, cmds.Server("edge move "+shellquote.Quote(notice.Replacement)))
+		if notices.FirstUse {
+			line += firstUse
+		}
+		_, _ = fmt.Fprintf(tw, "retiring\t%s\n", line)
+	}
+	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n", origin+edgeproto.MCPPath(id))
 	if status.Connected && stale == nil && status.Protocol >= edgeproto.VersionUniversalMCP {
-		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; aether mcp prints each member's)\n",
+		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)\n",
 			origin+edgeproto.PathUniversalMCP)
+	}
+	if r := status.Regional; status.Connected && stale == nil && r != nil {
+		chosen := "none: the edge answered fastest"
+		if r.Relay != "" {
+			chosen = r.Relay + " answered fastest"
+		}
+		times := make([]string, 0, len(r.Times))
+		for _, t := range r.Times {
+			name := t.Origin
+			if name == status.Edge {
+				name = "edge"
+			}
+			if t.Error != "" {
+				times = append(times, name+": "+t.Error)
+			} else {
+				times = append(times, name+" "+t.Took.Round(100*time.Microsecond).String())
+			}
+		}
+		_, _ = fmt.Fprintf(tw, "regional\t%s (%s), measured %s ago\n", chosen, strings.Join(times, ", "), now.Sub(r.At).Round(time.Second))
 	}
 	if pinned != nil {
 		_, _ = fmt.Fprintf(tw, "edge key\t%s\n", edgeproto.EdgeKeyFingerprint(pinned))
+		since, frames, serr := state.Signs(pinned)
+		switch {
+		case serr != nil:
+			_, _ = fmt.Fprintf(tw, "key proof\tunreadable: %s; the server refuses every connection until edge trust removes it\n", serr)
+		case since.IsZero():
+			_, _ = fmt.Fprintln(tw, "key proof\tnone recorded; a connection without it is accepted")
+		case !frames.IsZero():
+			_, _ = fmt.Fprintf(tw, "key proof\tfirst on %s; control messages signed since %s; a connection with unsigned ones is refused\n",
+				since.Format(time.DateOnly), frames.Format(time.DateOnly))
+		default:
+			_, _ = fmt.Fprintf(tw, "key proof\tfirst on %s; a connection without it is refused\n", since.Format(time.DateOnly))
+		}
 	} else {
 		_, _ = fmt.Fprintln(tw, "edge key\tnot pinned yet; the server pins it when it first connects")
 	}
@@ -202,20 +284,20 @@ func edgeStatus(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPol
 	case hasClaim && claim.Usable(now):
 		_, _ = fmt.Fprintf(tw, "owner\tnone; claim code %s, %d attempts left\n", validFor(claim.ExpiresAt, now), claim.AttemptsLeft)
 	default:
-		_, _ = fmt.Fprintln(tw, "owner\tnone; get a claim code with `aether-server edge claim-code`")
+		_, _ = fmt.Fprintln(tw, "owner\tnone; get a claim code with `"+selfupdate.ServerCommand()+" edge claim-code`")
 	}
 	switch {
 	case !ran:
 		_, _ = fmt.Fprintf(tw, "connection\tnever connected: no server using %s has recorded an attempt to reach the edge\n", dataDir)
 		_, _ = fmt.Fprintln(tw, "why\tthe service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart")
-		_, _ = fmt.Fprintln(tw, serviceLogNext)
+		_, _ = fmt.Fprintln(tw, serviceLogNext())
 	case stale != nil:
 		_, _ = fmt.Fprintf(tw, "connection\tstale: reported connected since %s, but %v\n", status.Since.Local().Format(time.DateTime), stale)
-		_, _ = fmt.Fprintln(tw, serviceLogNext)
+		_, _ = fmt.Fprintln(tw, serviceLogNext())
 	case status.Connected && status.Heartbeat.IsZero():
 		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s, unchecked: the running server records no heartbeat, so it predates this version\n",
 			status.Since.Local().Format(time.DateTime))
-		_, _ = fmt.Fprintln(tw, "next\tsudo systemctl restart aether-server")
+		_, _ = fmt.Fprintln(tw, "next\tsudo systemctl restart "+serverunit.RestartName())
 	case status.Connected:
 		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s; the edge last answered %s ago\n",
 			status.Since.Local().Format(time.DateTime), now.Sub(status.Heartbeat).Round(time.Second))
@@ -317,9 +399,9 @@ func refuseClaimWithMembers(dataDir string) error {
 		return err
 	}
 	return fmt.Errorf("the server has members, so a claim without --admin would be refused; "+
-		"name the admin to connect: aether-server edge claim-code --admin <member id>; the admins are: %s; "+
-		"an admin reaches the same result from the dashboard: Settings › Remote access › Connect my GitHub account, or aether edge connect",
-		adminsOf(members))
+		"name the admin to connect: %s edge claim-code --admin <member id>; the admins are: %s; "+
+		"an admin reaches the same result from the dashboard: Settings › Remote access › Connect my GitHub account, or cloudfield edge connect",
+		selfupdate.ServerCommand(), adminsOf(members))
 }
 
 func adminsOf(members []*domain.Member) string {
@@ -368,8 +450,34 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	}
 	key := info.Key
 	offered := edgeproto.EdgeKeyFingerprint(key)
+	since, frames, serr := state.Signs(key)
+	signedFrames := ""
+	if !frames.IsZero() {
+		signedFrames = fmt.Sprintf(" It has signed its control messages since %s, and since then the server refuses a connection with unsigned ones.", frames.Format(time.DateOnly))
+	}
 	if pinned.Equal(key) {
 		_, _ = fmt.Fprintf(w, "the pinned edge key already is %s\n", offered)
+		switch {
+		case serr != nil:
+			_, _ = fmt.Fprintf(w, "The record of the edge's key proof cannot be read (%v), so the server refuses every connection.\n", serr)
+			_, _ = fmt.Fprint(w, "Type yes to remove it and accept connections without the proof until the next one with it: ")
+		case since.IsZero():
+			return nil
+		default:
+			_, _ = fmt.Fprintf(w, "The edge first proved it holds this key on %s, and since then the server refuses a connection without the proof.%s\n", since.Format(time.DateOnly), signedFrames)
+			_, _ = fmt.Fprint(w, "Type yes to accept connections without it until the next one with it: ")
+		}
+		answer, rerr := bufio.NewReader(in).ReadString('\n')
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return rerr
+		}
+		if strings.TrimSpace(answer) != "yes" {
+			return errors.New("unchanged; the server still refuses connections from this edge without the proof")
+		}
+		if err = state.Trust(key, pinned, since, frames, serr); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(w, "accepted; the server takes connections from this edge without the proof until the next one with it")
 		return nil
 	}
 	old := "none"
@@ -378,6 +486,12 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	}
 	_, _ = fmt.Fprintf(w, "pinned edge key:  %s\n%s presents: %s\n", old, edgeURL, offered)
 	_, _ = fmt.Fprintln(w, "Compare it with the fingerprint the edge's operator publishes. A key you did not expect means another party may be answering for the edge.")
+	switch {
+	case serr != nil:
+		_, _ = fmt.Fprintf(w, "The record of this key's proof cannot be read (%v); pinning the key removes it.\n", serr)
+	case !since.IsZero():
+		_, _ = fmt.Fprintf(w, "The edge holding this key first proved it holds it on %s.%s Pinning the key removes that record, so the server accepts connections without the proof until the next one with it.\n", since.Format(time.DateOnly), signedFrames)
+	}
 	_, _ = fmt.Fprint(w, "Type yes to pin the new key: ")
 	answer, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -386,7 +500,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	if strings.TrimSpace(answer) != "yes" {
 		return errors.New("not pinned; the edge key is unchanged")
 	}
-	if err = state.Pin(key); err != nil {
+	if err = state.Trust(key, pinned, since, frames, serr); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "pinned %s; the server uses it when it next reconnects\n", offered)
@@ -395,7 +509,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 		return err
 	}
 	if owner == nil {
-		_, _ = fmt.Fprintln(w, "The server keeps its owner per edge key and has none for this one. If the edge records an owner, the server reports itself ownerless when it reconnects; `aether-server edge claim-code` gives a code to claim it.")
+		_, _ = fmt.Fprintln(w, "The server keeps its owner per edge key and has none for this one. If the edge records an owner, the server reports itself ownerless when it reconnects; `"+selfupdate.ServerCommand()+" edge claim-code` gives a code to claim it.")
 	} else {
 		_, _ = fmt.Fprintf(w, "owner with this key: %s\n", describeAccount(*owner))
 	}
@@ -404,7 +518,12 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 
 // edgeMove moves the server to target, another relay address of the edge
 // it is enrolled with, once edgeagent.Agent.Move found the move safe.
-func edgeMove(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, target, configPath string) error {
+// config is the config file as read once at the start: what the probes'
+// edge-url and data-dir must come from, and what the write checks against.
+func edgeMove(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, target, configPath string, config map[string]string) error {
+	if err := configGives(configPath, config, edgeURL, dataDir); err != nil {
+		return err
+	}
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
@@ -414,30 +533,108 @@ func edgeMove(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolic
 	if err != nil {
 		return err
 	}
-	to, err := agent.Move(context.Background(), target)
+	held, err := edgeagent.OpenState(dataDir).HoldPin()
 	if err != nil {
 		return err
 	}
-	return applyMove(w, dataDir, edgeURL, to, configPath)
+	defer held.Close()
+	moved, err := agent.Move(context.Background(), target, held, serverCommands(configPath))
+	if err != nil {
+		return err
+	}
+	return applyMove(w, dataDir, edgeURL, configPath, config, held, moved)
 }
 
-// applyMove writes to, the address edgeagent.Agent.Move checked, as
-// edge-url and says how to apply and undo it.
-func applyMove(w io.Writer, dataDir, edgeURL, to, configPath string) error {
-	pinned, err := edgeagent.OpenState(dataDir).PinnedKey()
-	if err != nil {
+// firstUse ends a line whose notice came with the connection that pinned
+// the edge key.
+const firstUse = " (the edge sent this with the connection that pinned its key, so it is trusted on first use and shown only)"
+
+// sameOrigin reports whether a and b name the same edge origin, as
+// https://host and https://host:443 do.
+func sameOrigin(a, b string) bool {
+	ca, aerr := edgeclient.Canonical(a)
+	cb, berr := edgeclient.Canonical(b)
+	return aerr == nil && berr == nil && ca == cb || a == b
+}
+
+// configGives refuses unless values, read from configPath, give the
+// edge-url and data-dir edge move runs with: with a flag overriding them,
+// the move would write one edge-url while the service reads another.
+func configGives(configPath string, values map[string]string, edgeURL, dataDir string) error {
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if _, err := serversetup.Apply(fs, values); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "enrolled at %s, an address of the same edge (edge key %s, still pinned); the edge announces %s too, so links and connectors made there keep working\n",
-		to, edgeproto.EdgeKeyFingerprint(pinned), edgeURL)
-	if err := configSet(w, configPath, "edge-url", to); err != nil {
-		return err
+	if string(*o.edgeURL) != edgeURL || *o.dataDir != dataDir {
+		return fmt.Errorf("%s gives edge-url %q and data-dir %q, but edge move runs with %q and %q from its flags; "+
+			"nothing changed, run it again without --edge-url or --data-dir", configPath, string(*o.edgeURL), *o.dataDir, edgeURL, dataDir)
 	}
-	_, _ = fmt.Fprintf(w, "to move back:\n  %saether-server edge move %s%s\n", sudoPrefix(), edgeURL, configFlag(configPath))
 	return nil
 }
 
-func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, configPath string) error {
+// serverCommands spell the server command and the restart as an admin
+// types them on this host, with the config file in use.
+func serverCommands(configPath string) edgeagent.Commands {
+	return edgeagent.Commands{
+		Server: func(args string) string {
+			return sudoPrefix() + selfupdate.ServerCommand() + " " + args + configFlag(configPath)
+		},
+		Restart: sudoPrefix() + serversetup.RestartCommand(),
+	}
+}
+
+// applyMove writes m.To, the address edgeagent.Agent.Move checked, as
+// edge-url while held is still the pin in place and the config file still
+// holds the edge-url and data-dir of snapshot, the values the move ran
+// with. It then says what it did, how to apply it and, unless edgeURL is
+// retired or retiring, how to undo it.
+func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[string]string, held *edgeagent.HeldPin, m edgeagent.Moved) error {
+	var written bytes.Buffer
+	err := edgeagent.OpenState(dataDir).WhilePinned(held, func() error {
+		now, err := serversetup.Load(configPath)
+		if err != nil {
+			return err
+		}
+		for _, key := range []string{"edge-url", "data-dir"} {
+			if now[key] != snapshot[key] {
+				return fmt.Errorf("%s changed while edge move ran: %s is now %q, was %q; edge-url was not changed, run it again", configPath, key, now[key], snapshot[key])
+			}
+		}
+		now["edge-url"] = m.To
+		if err := serversetup.WriteConfig(configPath, now); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(&written, "%s: edge-url = %s (was %s)\napply it with:\n  %s%s\n", configPath, m.To, snapshot["edge-url"], sudoPrefix(), serversetup.RestartCommand())
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	enrolled := fmt.Sprintf("enrolled at %s, an address of the same edge (edge key %s, still pinned); ", m.To, edgeproto.EdgeKeyFingerprint(held.Key()))
+	switch {
+	case m.Retired:
+		enrolled += "the edge says " + edgeURL + " is retired"
+	case m.Retiring:
+		enrolled += "the edge announces " + edgeURL + " too, so links and connectors made there keep working until it is retired; it is retiring, so there is no moving back"
+	default:
+		enrolled += "the edge announces " + edgeURL + " too, so links and connectors made there keep working"
+	}
+	_, _ = fmt.Fprintln(w, enrolled)
+	_, _ = written.WriteTo(w)
+	if !m.Retired && !m.Retiring {
+		_, _ = fmt.Fprintf(w, "to move back:\n  %s%s edge move %s%s\n", sudoPrefix(), selfupdate.ServerCommand(), shellquote.Quote(edgeURL), configFlag(configPath))
+	}
+	return nil
+}
+
+// leaveWait bounds edge leave's wait for the edge's answer; the edge
+// takes up to 10 seconds to apply a leave.
+const leaveWait = 15 * time.Second
+
+// edgeLeave tells the edge at edgeURL that this server leaves and waits
+// up to wait for its answer.
+func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPolicy, configPath string, wait time.Duration) error {
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
@@ -447,10 +644,24 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 	if err != nil {
 		return err
 	}
-	if err := agent.Leave(context.Background()); err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  aether-server config set edge-url \"\"", err)
+	answer, err := agent.Leave(context.Background(), wait)
+	switch {
+	case errors.Is(err, edgeagent.ErrLeaveUnsigned):
+		err = fmt.Errorf("%w\nedge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). "+
+			"To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove %s`", err, edgeproto.ServerID(hostKey.PublicKey()))
+	case errors.Is(err, edgeagent.ErrLeaveRefused):
+		err = fmt.Errorf("%w\nedge-url is unchanged", err)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  %s config set%s edge-url \"\"", err, selfupdate.ServerCommand(), configFlag(configPath))
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
+	switch answer {
+	case edgeagent.LeaveUnanswered:
+		_, _ = fmt.Fprintf(w, "the edge did not answer within %s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n", wait)
+	case edgeagent.LeaveNotListed:
+		_, _ = fmt.Fprintln(w, "the edge no longer lists this server")
+	}
 	return configSet(w, configPath, "edge-url", "")
 }
 
@@ -465,14 +676,14 @@ const deviceUsage = "usage: cloudfield-server device <approve <code> | review> [
 
 func deviceCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(deviceUsage)
+		return errors.New(named(deviceUsage))
 	}
 	sub, args := args[0], args[1:]
 	var code string
 	switch sub {
 	case "approve":
 		if len(args) == 0 {
-			return errors.New(deviceUsage)
+			return errors.New(named(deviceUsage))
 		}
 		code, args = args[0], args[1:]
 	case "review":
@@ -484,7 +695,7 @@ func deviceCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(deviceUsage)
+		return errors.New(named(deviceUsage))
 	}
 	db, err := store.Open(server.StorePath(*o.dataDir))
 	if err != nil {
@@ -506,7 +717,7 @@ func deviceApprove(ctx context.Context, w io.Writer, in io.Reader, db deviceStor
 	case errors.Is(err, store.ErrNotFound):
 		return fmt.Errorf("no device is waiting for approval with code %q", code)
 	case errors.Is(err, store.ErrConflict):
-		return fmt.Errorf("%w; approve the right one with `sudo aether-server device review`", err)
+		return fmt.Errorf("%w; approve the right one with `sudo %s device review`", err, selfupdate.ServerCommand())
 	case err != nil:
 		return err
 	}
@@ -630,7 +841,7 @@ func deviceReview(ctx context.Context, w io.Writer, in io.Reader, db deviceStore
 		_, _ = fmt.Fprintf(w, "   %sd\n", action)
 	}
 
-	_, _ = fmt.Fprintln(w, "\nThese reach the server whatever edge-access says; an admin removes them with `aether member remove <id>`:")
+	_, _ = fmt.Fprintln(w, "\nThese reach the server whatever edge-access says; an admin removes them with `cloudfield member remove <id>`:")
 	listed := false
 	for _, m := range members {
 		if m.PublicKey != "" {

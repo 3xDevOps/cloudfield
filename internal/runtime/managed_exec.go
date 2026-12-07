@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 )
 
 // ErrExecUnavailable means execution identity or its terminal cannot be proved.
@@ -30,6 +31,16 @@ type ManagedExecRuntime interface {
 	// RecoverExec, and a ManagedExec's Status and Stop, fail with
 	// ErrNotFound only once the command provably no longer runs.
 	RecoverExec(context.Context, ExecIdentity) (ManagedExec, error)
+}
+
+// SocketRuntime is optional: it connects to a Unix socket inside a container
+// without starting a process there. DialSocket fails with
+// errors.ErrUnsupported for a container that cannot, such as a session VM
+// booted by a server from before it; the caller then runs a process that
+// dials the socket. Closing the connection waits, within a bound, for the
+// container to take what was written.
+type SocketRuntime interface {
+	DialSocket(ctx context.Context, id ID, path string) (io.ReadWriteCloser, error)
 }
 
 // ExecSpec inherits the container's configured user and environment. A
@@ -97,6 +108,20 @@ func ExecControlArgv(identity ExecIdentity, action string, grace time.Duration) 
 	return []string{coordtransport.CLIPath, devexec.Command, "control", identity.CreationKey, identity.ExecID, identity.ClaimToken, action, strconv.FormatInt(grace.Milliseconds(), 10)}
 }
 
+// ExecControlReply turns the supervisor's own answer to action into the
+// call's result: a command that could not be executed fails only its start.
+func ExecControlReply(action string, state devexec.State) (devexec.State, error) {
+	switch {
+	case state.Error == "":
+		return state, nil
+	case !state.Exited || state.ExitCode == nil || (*state.ExitCode != 126 && *state.ExitCode != 127):
+		return state, errors.New(state.Error)
+	case action == "start":
+		return state, &ExecExitError{Code: *state.ExitCode}
+	}
+	return state, nil
+}
+
 // ExecControlState reads the staged helper's reply to a control command that
 // exited with code and printed stdout and stderr.
 func ExecControlState(identity ExecIdentity, action string, code int, stdout, stderr string) (devexec.State, error) {
@@ -104,13 +129,7 @@ func ExecControlState(identity ExecIdentity, action string, code int, stdout, st
 	decodeErr := json.Unmarshal([]byte(stdout), &state)
 	if decodeErr == nil && state.ExecID == identity.ExecID && state.CreationKey == identity.CreationKey && state.ClaimToken == identity.ClaimToken {
 		if state.Error != "" {
-			if state.Exited && state.ExitCode != nil && (*state.ExitCode == 126 || *state.ExitCode == 127) {
-				if action == "start" {
-					return state, &ExecExitError{Code: *state.ExitCode}
-				}
-				return state, nil
-			}
-			return state, errors.New(state.Error)
+			return ExecControlReply(action, state)
 		}
 		if code == 0 {
 			return state, nil

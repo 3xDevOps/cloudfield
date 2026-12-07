@@ -10,11 +10,12 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // RunLookup resolves the currently active runs; satisfied by store.Store.
@@ -71,7 +72,7 @@ type Index struct {
 
 	mu        sync.Mutex
 	state     map[domain.RunID]*runState
-	announced map[domain.RunID][]events.OverlapPeer
+	announced map[domain.RunID]events.OverlapPayload
 	sub       events.Subscription
 	closed    bool
 
@@ -87,7 +88,7 @@ func NewIndex(bus events.Bus, runs RunLookup, log SeqSource) *Index {
 		runs:      runs,
 		log:       log,
 		state:     make(map[domain.RunID]*runState),
-		announced: make(map[domain.RunID][]events.OverlapPeer),
+		announced: make(map[domain.RunID]events.OverlapPayload),
 	}
 }
 
@@ -208,7 +209,7 @@ func (i *Index) apply(e events.Event) bool {
 	}
 	switch p := e.Payload.(type) {
 	case events.RunDiffPayload:
-		if p.Repo != "" {
+		if p.Repo != "" || p.NotCurrent != nil {
 			return false
 		}
 		files := make(map[string]struct{}, len(p.Files))
@@ -261,11 +262,10 @@ func (i *Index) Overlaps(ctx context.Context) ([]Entry, error) {
 	view := i.refresh(ctx, true)
 	out := make([]Entry, 0, len(view))
 	for id, peers := range view {
-		with := make([]Peer, 0, len(peers))
-		for _, p := range peers {
-			with = append(with, Peer{RunID: p.RunID, MemberID: member[p.RunID], Files: p.Files})
+		for n := range peers {
+			peers[n].MemberID = member[peers[n].RunID]
 		}
-		out = append(out, Entry{RunID: id, With: with})
+		out = append(out, Entry{RunID: id, With: peers})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].RunID < out[b].RunID })
 	return out, nil
@@ -308,32 +308,34 @@ func (i *Index) Snapshot(ctx context.Context, run domain.RunID) ([]string, bool,
 }
 
 // refresh recomputes the overlap view and returns it. When announce is
-// set it publishes a run.overlap event for every run whose set changed
-// (an empty set means the overlap cleared); otherwise it only records the
-// change, so a later live change still publishes the real delta.
-func (i *Index) refresh(ctx context.Context, announce bool) map[domain.RunID][]events.OverlapPeer {
+// set it publishes a run.overlap event for every run whose summary changed
+// (an empty one means the overlap cleared); otherwise it only records the
+// change, so a later live change still publishes the real delta. The event
+// carries the summary and never the file lists, so its size does not grow
+// with the files two runs share.
+func (i *Index) refresh(ctx context.Context, announce bool) map[domain.RunID][]Peer {
 	type change struct {
 		run       domain.RunID
 		workspace domain.WorkspaceID
-		peers     []events.OverlapPeer
+		payload   events.OverlapPayload
 	}
 	i.mu.Lock()
 	view := i.view()
 	var changed []change
 	for id, st := range i.state {
-		peers := view[id]
-		if reflect.DeepEqual(peers, i.announced[id]) {
+		payload := summarize(view[id])
+		if reflect.DeepEqual(payload, i.announced[id]) {
 			continue
 		}
-		if len(peers) == 0 {
+		if len(payload.With) == 0 {
 			delete(i.announced, id)
 		} else {
-			i.announced[id] = peers
+			i.announced[id] = payload
 		}
-		changed = append(changed, change{run: id, workspace: st.workspace, peers: peers})
+		changed = append(changed, change{run: id, workspace: st.workspace, payload: payload})
 	}
 	for id, st := range i.state {
-		if !st.live && len(i.announced[id]) == 0 {
+		if !st.live && len(i.announced[id].With) == 0 {
 			delete(i.state, id)
 		}
 	}
@@ -349,7 +351,7 @@ func (i *Index) refresh(ctx context.Context, announce bool) map[domain.RunID][]e
 		if _, err := i.bus.Publish(ctx, events.Event{
 			WorkspaceID: c.workspace,
 			RunID:       c.run,
-			Payload:     events.OverlapPayload{With: c.peers},
+			Payload:     c.payload,
 		}); err != nil {
 			slog.Warn("overlap: publish overlap change failed", "run", c.run, "error", err)
 		}
@@ -365,8 +367,29 @@ type workspaceFile struct {
 	path      string
 }
 
-// view derives run -> peers from the live file sets. Callers hold i.mu.
-func (i *Index) view() map[domain.RunID][]events.OverlapPeer {
+// summarize is what a run.overlap event says about one run's peers: per
+// peer the first shared paths and how many there are, and how many
+// distinct files the run shares in all.
+func summarize(peers []Peer) events.OverlapPayload {
+	var out events.OverlapPayload
+	shared := make(map[string]struct{})
+	for _, p := range peers {
+		for _, f := range p.Files {
+			shared[f] = struct{}{}
+		}
+		out.With = append(out.With, events.OverlapPeer{
+			RunID:     p.RunID,
+			Files:     slices.Clone(p.Files[:min(len(p.Files), events.OverlapSampleFiles)]),
+			FileCount: len(p.Files),
+		})
+	}
+	out.FileCount = len(shared)
+	return out
+}
+
+// view derives run -> peers from the live file sets, each peer with every
+// shared path in path order. Callers hold i.mu.
+func (i *Index) view() map[domain.RunID][]Peer {
 	byFile := make(map[workspaceFile][]domain.RunID)
 	for id, st := range i.state {
 		if !st.live || st.workspace == "" {
@@ -394,12 +417,12 @@ func (i *Index) view() map[domain.RunID][]events.OverlapPeer {
 			}
 		}
 	}
-	out := make(map[domain.RunID][]events.OverlapPeer, len(shared))
+	out := make(map[domain.RunID][]Peer, len(shared))
 	for a, peers := range shared {
-		list := make([]events.OverlapPeer, 0, len(peers))
+		list := make([]Peer, 0, len(peers))
 		for b, files := range peers {
 			sort.Strings(files)
-			list = append(list, events.OverlapPeer{RunID: b, Files: files})
+			list = append(list, Peer{RunID: b, Files: files})
 		}
 		sort.Slice(list, func(x, y int) bool { return list[x].RunID < list[y].RunID })
 		out[a] = list

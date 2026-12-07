@@ -64,6 +64,7 @@ beforeEach(() => {
   localStorage.clear()
   useStore.setState({
     ...useStore.getInitialState(),
+    assistantStatus: status(),
     info: serverInfo,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },
@@ -287,6 +288,7 @@ describe('inspecting what is shared', () => {
   it('lists and shows as raw JSON exactly what the next message sends', async () => {
     const aside = await openPanel(<CheckPills feedback={feedback} target={{ runId: login.id, workspaceId: workspace.id }} />)
     await userEvent.click(screen.getByRole('button', { name: 'Fix lint with the assistant' }))
+    await waitFor(() => expect(useStore.getState().assistantFocus).toBe(false))
     await userEvent.click(within(aside).getByRole('button', { name: 'Inspect what is shared' }))
     const shared = await screen.findByRole('dialog', { name: 'What is shared' })
     const list = within(shared).getByRole('region', { name: 'Sent with the next message' })
@@ -466,6 +468,7 @@ describe('one chip per target', () => {
   it('never shows a check name the server would drop', async () => {
     const aside = await openPanel()
     act(() => useStore.getState().askAssistant({ draft: 'Fix this', attachments: [{ kind: 'check', run_id: login.id, check: 'li\u200bnt', label: 'lint' }] }))
+    await waitFor(() => expect(useStore.getState().assistantFocus).toBe(false))
     await userEvent.click(within(aside).getByRole('button', { name: 'Inspect what is shared' }))
     const shared = await screen.findByRole('dialog', { name: 'What is shared' })
     await userEvent.click(within(shared).getByRole('button', { name: 'Raw JSON' }))

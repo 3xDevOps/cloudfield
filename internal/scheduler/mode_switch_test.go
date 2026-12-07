@@ -14,15 +14,17 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeSupervisor answers the swap exec as the run supervisor would: it runs
@@ -47,7 +49,7 @@ type fakeSupervisor struct {
 }
 
 func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) {
-	if len(argv) == 5 && argv[3] == "aether-switch" {
+	if len(argv) == 5 && argv[3] == "aether-state" || len(argv) == 6 && argv[3] == "aether-started" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return 0, f.state, nil
@@ -73,6 +75,7 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		return 1, "", err
 	}
 	nonce, body, _ := strings.Cut(string(raw), "\n")
+	body = ranCommand(body, filepath.Join(f.coord.root, string(f.run)))
 	if nonce != "# "+argv[4] {
 		return 2, "", errors.New("the swap does not name the next command's nonce")
 	}
@@ -102,6 +105,7 @@ type switchEnv struct {
 	*testEnv
 	rt    *acpRuntime
 	coord *fakeCoordinator
+	bin   string
 	sup   *fakeSupervisor
 }
 
@@ -109,10 +113,10 @@ func newSwitchEnv(t *testing.T, opts ...func(*Config)) *switchEnv {
 	t.Helper()
 	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
 	installInHome(t, e, "omp")
-	coord, _ := withCoordination(t, e)
+	coord, bin := withCoordination(t, e)
 	sup := &fakeSupervisor{coord: coord}
 	rt.execHandler = sup.exec
-	return &switchEnv{testEnv: e, rt: rt, coord: coord, sup: sup}
+	return &switchEnv{testEnv: e, rt: rt, coord: coord, bin: bin, sup: sup}
 }
 
 func (e *switchEnv) launch(t *testing.T, task string, mode domain.LaunchMode) *domain.Run {
@@ -126,8 +130,9 @@ func (e *switchEnv) launch(t *testing.T, task string, mode domain.LaunchMode) *d
 }
 
 // restart closes the scheduler and recovers the run in a new one, which
-// settles any switch the first left unfinished.
-func (e *switchEnv) restart(t *testing.T) *Scheduler {
+// settles any switch the first left unfinished. before runs on the new
+// scheduler before it starts.
+func (e *switchEnv) restart(t *testing.T, before ...func(*Scheduler)) *Scheduler {
 	t.Helper()
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
@@ -140,6 +145,9 @@ func (e *switchEnv) restart(t *testing.T) *Scheduler {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
+	for _, f := range before {
+		f(s2)
+	}
 	startScheduler(t, s2)
 	waitFor(t, "the recovered run", func() bool {
 		s2.mu.Lock()
@@ -167,6 +175,13 @@ func modeEvents(t *testing.T, sub events.Subscription, run domain.RunID, n int) 
 		}
 	}
 	return got
+}
+
+// ranCommand is script as it runs from session directory dir: with the
+// instruction argument's value the directory holds then.
+func ranCommand(script, dir string) string {
+	value, _ := os.ReadFile(filepath.Join(dir, coordtransport.InstructionArgName))
+	return strings.ReplaceAll(script, `"$instructions"`, shellquote.QuoteAlways(string(value)))
 }
 
 func (f *fakeCoordinator) fileBody(run domain.RunID, name string) string {
@@ -262,7 +277,8 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	bodies := e.sup.ran()
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "unset "+coordtransport.EnhancedEnv+" CLOUDFIELD_ENHANCED\n") ||
 		!strings.Contains(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") ||
-		!strings.Contains(bodies[0], "exec 'omp' '--auto-approve' '--resume="+session+"' '-e' '/run/aether/status.ts'") {
+		!strings.Contains(bodies[0], "export CLOUDFIELD_IDLE_WAKE='1'\n") ||
+		!strings.Contains(bodies[0], "exec 'omp' '--auto-approve' '--resume="+session+"' '-e' '/run/cloudfield/status.ts'") {
 		t.Fatalf("supervisor ran %q", bodies)
 	}
 	if got := e.coord.fileBody(run.ID, "status.ts"); got == "" {
@@ -289,6 +305,9 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	if row, _ := e.db.GetRun(t.Context(), run.ID); row.HarnessSessionID != "tui-session" {
 		t.Fatalf("harness_session_id %q, want the terminal's", row.HarnessSessionID)
 	}
+	if got := e.sched.AgentConversation(run.ID); got != "" {
+		t.Fatalf("a Standard session has the agent conversation %q, want none", got)
+	}
 
 	var idleOffered atomic.Bool
 	e.coord.mu.Lock()
@@ -314,7 +333,7 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	if len(execs) != 2 || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionResume) {
 		t.Fatalf("the new adapter did not resume the session: %+v", execs)
 	}
-	if spec := e.rt.specs[1]; !slices.Contains(spec.Env, coordtransport.EnhancedEnv+"=1") {
+	if spec := e.rt.specs[1]; !slices.Contains(spec.Env, coordtransport.EnhancedEnv+"=1") || !slices.Contains(spec.Env, "CLOUDFIELD_ENHANCED=1") {
 		t.Fatalf("adapter env %v", spec.Env)
 	}
 	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchACP || !row.ACP {
@@ -324,6 +343,56 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitItems(t, e.sched, run.ID, "a turn after switching back", turnEnded("end_turn", 2))
+}
+
+// A switch cuts a subsession's turn off, so the parent gets no turn end for
+// it, whichever way the switch goes.
+func TestSwitchingASubsessionMidTurnForwardsNoTurnEnd(t *testing.T) {
+	shortProvisionalGrace(t)
+	e := newSwitchEnv(t)
+	parent := e.launch(t, "parent", domain.LaunchACP)
+	child := launchChildRun(t, e.testEnv, parent, "omp", domain.LaunchACP)
+	e.sup.run = child.ID
+	waitFor(t, "the task's turn at the parent", func() bool { return len(e.coord.provisionalReports()) == 1 })
+	switchTo := func(mode domain.LaunchMode) {
+		t.Helper()
+		if err := e.sched.SwitchMode(t.Context(), child.ID, e.member.ID, mode, admitNow); err != nil {
+			t.Fatalf("switch to %s: %v", modeName(mode), err)
+		}
+	}
+	cutOffBy := func(mode domain.LaunchMode) {
+		t.Helper()
+		e.waitAgentWorking(t, child.ID)
+		switchTo(mode)
+		time.Sleep(provisionalGrace * 3 / 2)
+		if calls := e.coord.provisionalReports(); len(calls) != 1 {
+			t.Fatalf("provisional reports %+v after the switch to %s cut a turn off, want only the task's turn", calls, modeName(mode))
+		}
+	}
+
+	switchTo(domain.LaunchTUI)
+	if err := e.sched.ReportAgentState(t.Context(), child.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	// The restored session's idle report races the switch's end, so the
+	// switch waits here until it has arrived.
+	e.coord.mu.Lock()
+	e.coord.onWake = func(r domain.RunID) {
+		if r == child.ID {
+			waitFor(t, "the restored session's idle report", func() bool {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				return e.sched.runs[r].agentReport.State == agentstatus.Idle
+			})
+		}
+	}
+	e.coord.mu.Unlock()
+	cutOffBy(domain.LaunchACP)
+
+	if _, err := e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	cutOffBy(domain.LaunchTUI)
 }
 
 func TestSwitchToStandardRestoresEnhancedWhenTheTerminalExits(t *testing.T) {
@@ -509,10 +578,16 @@ func TestRestartRecordsAModeTheRunRowMissed(t *testing.T) {
 	if sc, err := e.sched.readSidecar(run.ID); err != nil || sc.Mode != domain.LaunchTUI || sc.Switch == nil {
 		t.Fatalf("sidecar %+v (%v), want Standard with the switch kept", sc, err)
 	}
+	if bodies := e.sup.ran(); len(bodies) != 1 || !strings.Contains(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") {
+		t.Fatalf("supervisor ran %q, want the taskless terminal's idle wake", bodies)
+	}
 
 	s2 := e.restart(t)
 	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchTUI || row.ACP {
 		t.Fatalf("row mode %q acp %v, want the switch recorded on restart", row.Mode, row.ACP)
+	}
+	if sc, err := s2.readSidecar(run.ID); err != nil || !sc.IdleWake {
+		t.Fatalf("sidecar %+v (%v), want the terminal's idle wake recorded on restart", sc, err)
 	}
 	if s2.acp.session(run.ID) != nil {
 		t.Fatal("recovery started an ACP server beside the resumed terminal")
@@ -708,6 +783,45 @@ func TestReportedSessionsReachTheRowInReportOrder(t *testing.T) {
 	}
 }
 
+// The Standard command a switch writes starts Codex's app-server from the
+// path the session's container has: the new one in a container this server
+// created, the old one in a container an older server created.
+func TestStandardCodexCommandRunsTheContainersServerPath(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
+	profile, ok := harness.Lookup("codex")
+	if !ok {
+		t.Fatal("no codex profile")
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	command := func() string {
+		t.Helper()
+		sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, cid: cid, session: "thread-1"}
+		if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return e.coord.fileBody(run.ID, coordtransport.NextCommandName)
+	}
+	launches := func(body, server string) bool { return strings.Contains(body, "exec '"+server+"' 'codex-app-server'") }
+	if body := command(); !launches(body, coordtransport.CloudfieldBinaryPath) {
+		t.Fatalf("next command in a container with both paths:\n%s\nwant %s codex-app-server", body, coordtransport.CloudfieldBinaryPath)
+	}
+	c := e.rt.byName(string(run.ID))
+	c.mu.Lock()
+	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
+		return m.ContainerPath == coordtransport.CloudfieldBinaryPath
+	})
+	c.mu.Unlock()
+	if body := command(); !launches(body, coordtransport.BinaryPath) || strings.Contains(body, coordtransport.CloudfieldBinaryPath) {
+		t.Fatalf("next command in a container with only the old path:\n%s\nwant %s codex-app-server", body, coordtransport.BinaryPath)
+	}
+}
+
 // OpenCode is not Switchable yet, so this drives the Standard command a
 // switch would write.
 func TestStandardCommandKeepsTheOpenCodeConfig(t *testing.T) {
@@ -732,7 +846,7 @@ func TestStandardCommandKeepsTheOpenCodeConfig(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
 	sw := modeSwitch{s: e.sched, c: e.sched.coordinationSeam(), entry: entry, run: run, profile: profile, session: "ses_1"}
-	if _, _, err := sw.writeTerminal(t.Context()); err != nil {
+	if _, _, _, _, err := sw.writeTerminal(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var config string

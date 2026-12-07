@@ -8,21 +8,25 @@
 #   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
 #
 # Flags (or the matching environment variables):
-#   --version <tag>   AETHER_VERSION      release tag; default: the newest
-#                                         complete release
-#   --bin-dir <dir>   AETHER_BIN_DIR      install directory; default: /usr/local/bin,
-#                                         or ~/.local/bin for the client role
-#   --client          AETHER_COMPONENTS=client   CLI only
-#   --server          AETHER_COMPONENTS=server   server only
-#   --role <role>     AETHER_ROLE         server | client | none
+#   --version <tag>   CLOUDFIELD_VERSION      release tag; default: the newest
+#                                             complete release
+#   --bin-dir <dir>   CLOUDFIELD_BIN_DIR      install directory; default: /usr/local/bin,
+#                                             or ~/.local/bin for the client role
+#   --client          CLOUDFIELD_COMPONENTS=client   CLI only
+#   --server          CLOUDFIELD_COMPONENTS=server   server only
+#   --role <role>     CLOUDFIELD_ROLE         server | client | none
+#
+# The AETHER_ form of each variable is still read when the CLOUDFIELD_ one is
+# empty.
 #
 # The server binary is Linux-only by design. On macOS this installs the CLI.
 #
 # The script asks whether this machine is the server or a client. The answer
 # picks what is installed and where: a client gets the CLI alone in
 # ~/.local/bin, which the desktop app can replace on update without sudo. It
-# then finishes that role's setup: `aether-server setup` on a server,
-# `aether gui build` on a client. Pass --role none to skip both.
+# then finishes that role's setup: `cloudfield-server setup` on a server,
+# `cloudfield gui build` on a client, which then opens the app when run from a
+# terminal on the desktop. Pass --role none to skip both.
 
 set -eu
 
@@ -53,12 +57,12 @@ SYSTEM_BIN_DIR="${AETHER_SYSTEM_BIN_DIR:-/usr/local/bin}"
 USER_BIN_DIR="${HOME:-}/.local/bin"
 
 die() {
-	echo "aether install: $*" >&2
+	printf 'cloudfield install: %s\n' "$*" >&2
 	exit 1
 }
 
 say() {
-	echo "aether install: $*"
+	printf 'cloudfield install: %s\n' "$*"
 }
 
 while [ $# -gt 0 ]; do
@@ -97,20 +101,22 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
               newest release with every asset this install needs published)
   --bin-dir   where to put the binaries (default: /usr/local/bin, or
               ~/.local/bin when the role is client)
-  --client    install the aether CLI only
-  --server    install the aether-server binary only (Linux)
+  --client    install the cloudfield CLI only
+  --server    install the server (cloudfield-server) only (Linux)
   --role      what this machine is, skipping the question:
                 server  both binaries into /usr/local/bin, then
-                        `aether-server setup`, which needs a terminal
+                        `cloudfield-server setup`, which needs a terminal
                 client  the CLI alone into ~/.local/bin, then
-                        `aether gui build`
+                        `cloudfield gui build`
                 none    install into /usr/local/bin and stop
 
 Without --role the script asks, and answers the question itself when there is
 no terminal to ask on (any non-interactive run behaves like --role none).
 
-Environment equivalents: AETHER_VERSION, AETHER_BIN_DIR, AETHER_COMPONENTS
-(client|server|both), AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL.
+Environment equivalents: CLOUDFIELD_VERSION, CLOUDFIELD_BIN_DIR,
+CLOUDFIELD_COMPONENTS (client|server|both), CLOUDFIELD_ROLE, CLOUDFIELD_REPO,
+CLOUDFIELD_BASE_URL. The AETHER_ form of each is still read when the
+CLOUDFIELD_ one is empty.
 EOF
 		exit 0
 		;;
@@ -155,7 +161,7 @@ if [ -z "$COMPONENTS" ]; then
 	if [ "$os" = "linux" ]; then COMPONENTS="both"; else COMPONENTS="client"; fi
 fi
 if [ "$COMPONENTS" != "client" ] && [ "$os" != "linux" ]; then
-	die "aether-server runs on Linux only; re-run with --client"
+	die "the server runs on Linux only; re-run with --client"
 fi
 
 # --- which role does this machine play? --------------------------------
@@ -291,10 +297,10 @@ fi
 if ! $sudo mkdir -p "$BIN_DIR"; then
 	[ -n "$sudo" ] || die "cannot create ${BIN_DIR}"
 	if [ "$COMPONENTS" = client ]; then
-		die "cannot create ${BIN_DIR} with sudo. To install only the aether CLI, without sudo, run:
+		die "cannot create ${BIN_DIR} with sudo. To install only the cloudfield CLI, without sudo, run:
   curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sh -s -- --client --role none --bin-dir \"\$HOME/.local/bin\""
 	fi
-	die "cannot create ${BIN_DIR} with sudo. Installing aether-server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
+	die "cannot create ${BIN_DIR} with sudo. Installing the server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
 fi
 
 # --- download and verify -----------------------------------------------
@@ -303,6 +309,11 @@ fi
 # identical to releaseKeys in internal/selfupdate/keys.go; install-test.sh
 # fails when they differ.
 RELEASE_KEYS="J+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8="
+# The keys nightly manifests are signed with. A nightly key verifies only a
+# manifest that signs channel nightly for the -nightly.N tag the person
+# named with --version or CLOUDFIELD_VERSION, never on the default path.
+# Keep this list identical to nightlyKeys in internal/selfupdate/keys.go.
+NIGHTLY_KEYS="Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc="
 
 # Every release from this tag on is signed. Two missing manifest files say
 # nothing about a release's age: a release being published, or one whose
@@ -321,7 +332,7 @@ cleanup() {
 		for name in $names; do $sudo rm -f "${BIN_DIR}/.${name}.install.$$"; done
 	fi
 	if [ "$replacing" = yes ]; then
-		echo "aether install: stopped while replacing binaries; now ${VERSION}: ${replaced:-none}; still the previous version: ${pending}" >&2
+		echo "cloudfield install: stopped while replacing binaries; now ${VERSION}: ${replaced:-none}; still the previous version: ${pending}" >&2
 	fi
 }
 trap cleanup EXIT
@@ -395,8 +406,120 @@ openssl_major() {
 	openssl version 2>/dev/null | awk '$1 == "OpenSSL" { split($2, v, "."); print v[1] + 0; exit }'
 }
 
+# nightly_refusal FILE TAG prints why the manifest FILE, signed by a nightly
+# key, is not a nightly release of TAG, and fails; it succeeds silently when
+# it is. It applies VerifyManifest's rule for a nightly-key signature to the
+# signed bytes: a repeated top-level key, a top-level key that is not plain
+# lowercase ASCII (so no escape or case variant can alias channel or
+# version), malformed JSON and control bytes outside strings are refused.
+nightly_refusal() {
+	if [ "$(tr -d '\000-\010\013\014\016-\037' <"$1" | wc -c)" -ne "$(wc -c <"$1")" ]; then
+		echo "it contains control characters"
+		return 1
+	fi
+	LC_ALL=C awk -v tag="$2" '
+		BEGIN { RS = "\001" }
+		{ doc = doc $0 }
+		function fail(why) { print why; exit 1 }
+		function str(    j, c, e) {
+			j = i + 1
+			for (;;) {
+				c = substr(doc, j, 1)
+				if (c == "") fail("it is not valid JSON: a string does not end")
+				if (c == "\"") break
+				if (c != "\\") { j++; continue }
+				e = substr(doc, j + 1, 1)
+				if (e != "" && index("\"\\/bfnrt", e)) j += 2
+				else if (e == "u" && substr(doc, j + 2, 4) ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) j += 6
+				else fail("it is not valid JSON: a string has a bad escape")
+			}
+			s = substr(doc, i + 1, j - i - 1)
+			i = j + 1
+		}
+		function close_() {
+			depth--
+			i++
+			state = depth == 0 ? "end" : "next"
+		}
+		function show(v) {
+			if (v == "") return "missing"
+			if (v ~ /^string /) return "\"" substr(v, 8) "\""
+			if (v ~ /^literal /) return substr(v, 9)
+			return "an object or array"
+		}
+		function whole(v, min) {
+			return v ~ /^literal (0|[1-9][0-9]*)$/ && length(v) <= 26 && substr(v, 9) + 0 >= min
+		}
+		END {
+			n = length(doc)
+			i = 1
+			depth = 0
+			state = "value"
+			bad = "it is not valid JSON"
+			while (i <= n) {
+				c = substr(doc, i, 1)
+				if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+				if (state == "end") fail("it is not valid JSON: text follows the object")
+				if (state == "colon") {
+					if (c != ":") fail(bad)
+					i++
+					state = "value"
+					continue
+				}
+				if (state == "key" || state == "key or end") {
+					if (c == "}" && state == "key or end") { close_(); continue }
+					if (c != "\"") fail(bad)
+					str()
+					if (depth == 1) {
+						if (s !~ /^[a-z0-9_]+$/) fail("its top-level key \"" s "\" is not lowercase ASCII")
+						if (s in val) fail("its top-level key \"" s "\" repeats")
+						key = s
+					}
+					state = "colon"
+					continue
+				}
+				if (state == "next") {
+					if (c == ",") { i++; state = type[depth] == "o" ? "key" : "value"; continue }
+					if ((c == "}" && type[depth] == "o") || (c == "]" && type[depth] == "a")) { close_(); continue }
+					fail(bad)
+				}
+				if (c == "]" && state == "value or end") { close_(); continue }
+				if (depth == 0 && c != "{") fail("it is not a JSON object")
+				if (c == "{" || c == "[") {
+					if (depth == 1) val[key] = "composite"
+					depth++
+					type[depth] = c == "{" ? "o" : "a"
+					state = c == "{" ? "key or end" : "value or end"
+					i++
+					continue
+				}
+				if (c == "\"") {
+					str()
+					v = "string " s
+				} else if (match(substr(doc, i, 64), /^(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|true|false|null)/)) {
+					v = "literal " substr(doc, i, RLENGTH)
+					i += RLENGTH
+				} else fail(bad)
+				if (depth == 1) val[key] = v
+				state = "next"
+			}
+			if (state != "end") fail(depth == 0 ? "it is not a JSON object" : "it is not valid JSON: the object does not end")
+			if (val["schema"] != "literal 1") fail("its schema is " show(val["schema"]) "; this installer reads schema 1")
+			if (val["version"] != "string " tag) fail("it describes " show(val["version"]) ", not " tag)
+			if (val["channel"] != "string nightly") fail("its channel is " show(val["channel"]) ", not nightly")
+			split(tag, part, /[.-]/)
+			if (tag !~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-nightly\.[1-9][0-9]*$/ ||
+				length(part[1]) > 19 || length(part[2]) > 18 || length(part[3]) > 18)
+				fail(tag " is not a nightly tag (vX.Y.Z-nightly.N)")
+			if (!whole(val["build"], 1)) fail("its build is " show(val["build"]) ", not a positive whole number")
+			if (("hotfix" in val) && !whole(val["hotfix"], 0)) fail("its hotfix is " show(val["hotfix"]) ", not a whole number")
+		}
+	' "$1"
+}
+
 # verify_signature DIR TAG checks DIR/aether-release.json.sig against
-# RELEASE_KEYS. It returns 1, having said why, when this machine has no
+# RELEASE_KEYS, then, only when TAG is the tag the person named, against
+# NIGHTLY_KEYS. It returns 1, having said why, when this machine has no
 # OpenSSL 3 to check it with; a signature that does not verify is fatal.
 verify_signature() {
 	major="$(openssl_major)" || major=""
@@ -411,18 +534,35 @@ verify_signature() {
 		die "aether-release.json.sig for $2 is not a base64 ed25519 signature; not installing it"
 	fi
 	for key in $RELEASE_KEYS; do
-		printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$key" >"$1/key.pem"
-		if err="$(openssl pkeyutl -verify -pubin -inkey "$1/key.pem" -rawin \
-			-in "$1/aether-release.json" -sigfile "$1/sig.bin" 2>&1)"; then
+		if signed_with "$key" "$1" "$2"; then
 			say "verified aether-release.json.sig for $2 against release key ${key}"
 			return 0
 		fi
-		case "$err" in
-		*"Signature Verification Failure"*) ;;
-		*) die "cannot check aether-release.json.sig for $2 with $(openssl version): ${err}" ;;
-		esac
+	done
+	nightly=""
+	[ "$2" != "$named" ] || nightly="$NIGHTLY_KEYS"
+	for key in $nightly; do
+		signed_with "$key" "$1" "$2" || continue
+		why="$(nightly_refusal "$1/aether-release.json" "$2")" ||
+			die "aether-release.json for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
+		say "verified aether-release.json.sig for $2 against nightly key ${key}"
+		return 0
 	done
 	die "aether-release.json for $2 is not signed by a trusted release key; not installing it"
+}
+
+# signed_with KEY DIR TAG is true when KEY signed DIR/aether-release.json.
+# Any failure other than a signature that does not verify is fatal.
+signed_with() {
+	printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$1" >"$2/key.pem"
+	if err="$(openssl pkeyutl -verify -pubin -inkey "$2/key.pem" -rawin \
+		-in "$2/aether-release.json" -sigfile "$2/sig.bin" 2>&1)"; then
+		return 0
+	fi
+	case "$err" in
+	*"Signature Verification Failure"*) return 1 ;;
+	esac
+	die "cannot check aether-release.json.sig for $3 with $(openssl version): ${err}"
 }
 
 # prepare TAG downloads and verifies every asset this install needs from TAG
@@ -643,6 +783,7 @@ list_releases() {
 	die "GET ${API_URL}: HTTP ${api_status}${message:+: $message}"
 }
 
+named="$VERSION"
 if [ -n "$VERSION" ]; then
 	valid_tag "$VERSION" || die "invalid release tag ${VERSION}"
 	say "installing ${VERSION} for ${os}/${arch}"
@@ -706,19 +847,42 @@ for name in aether-server aether; do
 done
 pending="$order"
 replacing=yes
+# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
+# file: writing it moves every name to the new release, while writing at
+# aether would leave cloudfield, and the paths saved as .../cloudfield, on
+# the old one.
+cli_file=aether
+if [ -L "${BIN_DIR}/aether" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] &&
+	[ "${BIN_DIR}/aether" -ef "${BIN_DIR}/cloudfield" ]; then
+	cli_file=cloudfield
+fi
 for name in $order; do
-	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${name}" || die "cannot install ${BIN_DIR}/${name}"
-	replaced="${replaced:+$replaced }${BIN_DIR}/${name}"
+	dest="$name"
+	[ "$name" != aether ] || dest="$cli_file"
+	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${dest}" || die "cannot install ${BIN_DIR}/${dest}"
+	replaced="${replaced:+$replaced }${BIN_DIR}/${dest}"
 	pending="${pending#"$name"}"
 	pending="${pending# }"
-	say "installed ${BIN_DIR}/${name} ${VERSION}"
+	say "installed ${BIN_DIR}/${dest} ${VERSION}"
 done
 replacing=no staged=no
 
-# The same relative links internal/selfupdate's Link makes on update.
-for pair in aether:cloudfield aether-server:cloudfield-server; do
+# The same relative links internal/selfupdate's Link makes on update. On
+# macOS a release before cfd, started through it, saves the path .../cfd
+# into a launchd unit and git's core.sshCommand, so there only a release
+# that knows cfd makes it, when it starts or updates.
+pairs="aether:cloudfield aether-server:cloudfield-server"
+[ "$os" = darwin ] || pairs="${pairs} aether:cfd aether-server:cfd-server"
+taken=""
+for pair in $pairs; do
 	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
-	if [ ! -e "${BIN_DIR}/${target}" ] || [ -e "$link" ] || [ -L "$link" ]; then
+	if [ ! -e "${BIN_DIR}/${target}" ]; then
+		continue
+	fi
+	if [ -e "$link" ] || [ -L "$link" ]; then
+		case "${pair#*:}" in
+		cfd*) [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ] || taken="${taken} ${pair#*:}" ;;
+		esac
 		continue
 	fi
 	if ! ln_err="$($sudo ln -sn "$target" "$link" 2>&1)"; then
@@ -727,17 +891,26 @@ for pair in aether:cloudfield aether-server:cloudfield-server; do
 done
 
 # The name of TARGET to print in a command run on this machine: its new
-# name when that is our link in BIN_DIR and the one the shell finds.
+# name when that is our link in BIN_DIR, or the CLI's file aether links
+# to, and the one the shell finds.
 command_name() {
 	link="${BIN_DIR}/$2"
-	if [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/$1" ] && [ "$(command -v "$2" 2>/dev/null)" = "$link" ]; then
+	if { [ -L "$link" ] || [ "$2" = "$cli_file" ]; } && [ "$link" -ef "${BIN_DIR}/$1" ] && [ "$(command -v "$2" 2>/dev/null)" = "$link" ]; then
 		echo "$2"
 		return
 	fi
 	echo "$1"
 }
-cli_name="$(command_name aether cloudfield)"
-server_name="$(command_name aether-server cloudfield-server)"
+cli_name=aether
+[ "$os" = darwin ] || cli_name="$(command_name aether cfd)"
+[ "$cli_name" = cfd ] || cli_name="$(command_name aether cloudfield)"
+server_name="$(command_name aether-server cfd-server)"
+[ "$server_name" = cfd-server ] || server_name="$(command_name aether-server cloudfield-server)"
+for name in $taken; do
+	typed="$cli_name"
+	[ "$name" = cfd ] || typed="$server_name"
+	say "${BIN_DIR}/${name} is not Cloudfield's, so it was left as it is; type ${typed}"
+done
 
 # --- finish that role's setup ------------------------------------------
 
@@ -746,12 +919,12 @@ setup_wrote=no
 gui_built=no
 gui_failure=""
 
-# Once `aether-server setup` writes the unit it ends on the commands that
+# Once `cloudfield-server setup` writes the unit it ends on the commands that
 # start the service, so this script must print nothing after them that
 # could bury them.
 run_server_setup() {
 	if [ ! -x "${BIN_DIR}/aether-server" ]; then
-		say "aether-server was not installed here, so there is nothing to set up"
+		say "the server was not installed here, so there is nothing to set up"
 		return 1
 	fi
 	setup_sudo=""
@@ -764,11 +937,11 @@ run_server_setup() {
 		fi
 	fi
 	if [ "$have_tty" = no ]; then
-		die "installed ${replaced}, but did not set up the server: aether-server setup asks questions and there is no terminal. Set it up with flags instead:
+		die "installed ${replaced}, but did not set up the server: ${server_name} setup asks questions and there is no terminal. Set it up with flags instead:
   ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai --edge-access <account|approved-devices>"
 	fi
 	echo
-	say "running aether-server setup"
+	say "running ${server_name} setup"
 	: >"$tmp/setup-started"
 	run_interactive $setup_sudo "${BIN_DIR}/aether-server" setup || return 1
 	# Declining setup's summary is a clean exit that writes nothing, so the
@@ -788,15 +961,91 @@ run_server_setup() {
 # there is nothing to check for here.
 run_gui_build() {
 	if [ ! -x "${BIN_DIR}/aether" ]; then
-		say "the aether CLI was not installed here, so there is no app to build"
+		say "the cloudfield CLI was not installed here, so there is no app to build"
 		return 1
 	fi
 	echo
 	say "building the desktop app - this downloads Electron and takes a few minutes"
-	run_interactive "${BIN_DIR}/aether" gui build || {
-		gui_failure="\`aether gui build\` exited ${interactive_status}; its error is above"
+	# A copy of its stdout keeps the launcher it prints for open_app. Where
+	# no FIFO can be made the build runs without one and the app is not
+	# opened.
+	build_status=0
+	if fifo_err="$(mkfifo "$tmp/gui-build.fifo" 2>&1)"; then
+		tee "$tmp/gui-build.out" <"$tmp/gui-build.fifo" &
+		tee_pid=$!
+		run_interactive "${BIN_DIR}/aether" gui build >"$tmp/gui-build.fifo" || build_status=$?
+		wait "$tee_pid" || true
+	else
+		run_interactive "${BIN_DIR}/aether" gui build || build_status=$?
+	fi
+	if [ "$build_status" -ne 0 ]; then
+		gui_failure="\`${cli_name} gui build\` exited ${build_status}; its error is above"
 		return 1
-	}
+	fi
+}
+
+# Opens the app through the launcher `gui build` printed, only when a person
+# at this machine's screen is running the installer as themselves. CI with a
+# terminal and a virtual display is still CI.
+app_opened=no
+open_failure=""
+open_app() {
+	[ "$have_tty" = yes ] && [ -z "${CI:-}" ] &&
+		[ -z "${SUDO_USER:-}${DOAS_USER:-}${PKEXEC_UID:-}" ] && [ "$(id -u)" -ne 0 ] || return 1
+	case "$os" in
+	linux)
+		[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 1
+		line=launcher
+		;;
+	darwin)
+		# Aqua is a GUI login; an SSH login is Background.
+		[ "$(launchctl managername 2>/dev/null)" = Aqua ] || return 1
+		# The bundle is the launcher Finder and Spotlight list.
+		line=installed
+		;;
+	esac
+	if [ ! -f "$tmp/gui-build.out" ]; then
+		open_failure="\`${cli_name} gui build\` ran without its output being read: ${fifo_err:-tee did not write $tmp/gui-build.out}"
+		return 1
+	fi
+	launcher="$(sed -n "s/^${line} //p" "$tmp/gui-build.out" | tail -n 1)"
+	case "$os:$launcher" in
+	linux:/*.desktop) ;;
+	darwin:/*.app) set -- open "$launcher" ;;
+	*)
+		open_failure="\`${cli_name} gui build\` printed no launcher"
+		return 1
+		;;
+	esac
+	if [ "$os" = linux ]; then
+		if command -v gio >/dev/null 2>&1; then
+			set -- gio launch "$launcher"
+		elif command -v gtk-launch >/dev/null 2>&1; then
+			# gtk-launch takes an ID, not a file; pin the data directory
+			# `gui build` wrote the entry under so no other one answers.
+			id="${launcher##*/}"
+			set -- env XDG_DATA_HOME="${launcher%/applications/*}" gtk-launch "${id%.desktop}"
+		else
+			open_failure="neither gio nor gtk-launch is installed"
+			return 1
+		fi
+	fi
+	launch="$*"
+	# The app is the launcher's child. In a session of its own, with none of
+	# these descriptors on the terminal, it outlives the terminal; an
+	# installer that leads its session, as under `ssh -t`, would otherwise
+	# take it down on exit. setsid runs in place, as its caller is not a
+	# process group leader, so the launcher's exit status is the one seen.
+	if [ "$os" = linux ] && command -v setsid >/dev/null 2>&1; then
+		set -- setsid "$@"
+	fi
+	open_status=0
+	"$@" </dev/null >/dev/null 2>"$tmp/open.err" 3<&- 4>&- || open_status=$?
+	if [ "$open_status" -ne 0 ]; then
+		open_failure="\`${launch}\` exited ${open_status}: $(cat "$tmp/open.err")"
+		return 1
+	fi
+	app_opened=yes
 }
 
 # --- PATH, and an older CLI that would shadow this one -----------------
@@ -840,13 +1089,15 @@ check_path() {
 
 	# An older CLI in /usr/local/bin comes first on most PATHs, so it would run
 	# instead of the one just installed.
-	if [ "$BIN_DIR" != "$SYSTEM_BIN_DIR" ] && [ "$COMPONENTS" != server ] &&
+	if ! [ "$BIN_DIR" -ef "$SYSTEM_BIN_DIR" ] && [ "$COMPONENTS" != server ] &&
 		[ -e "${SYSTEM_BIN_DIR}/aether" ]; then
 		[ "$warned" = yes ] || echo
 		stale="${SYSTEM_BIN_DIR}/aether"
-		if [ -L "${SYSTEM_BIN_DIR}/cloudfield" ] && [ "${SYSTEM_BIN_DIR}/cloudfield" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
-			stale="${stale} ${SYSTEM_BIN_DIR}/cloudfield"
-		fi
+		for name in cloudfield cfd; do
+			if [ "${SYSTEM_BIN_DIR}/${name}" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
+				stale="${stale} ${SYSTEM_BIN_DIR}/${name}"
+			fi
+		done
 		say "warning: an older ${SYSTEM_BIN_DIR}/aether would shadow ${BIN_DIR}/aether. Remove it:"
 		echo "  sudo rm -f ${stale}"
 	fi
@@ -862,6 +1113,7 @@ server)
 client)
 	run_gui_build && gui_built=yes || true
 	check_path
+	[ "$gui_built" = no ] || open_app || true
 	;;
 *) check_path ;;
 esac
@@ -901,7 +1153,7 @@ link_steps() {
 
 echo
 case "$ROLE" in
-server) echo "This machine is your Aether server: agents run here." ;;
+server) echo "This machine is your Cloudfield server: agents run here." ;;
 client) echo "This machine is a client: you work here and connect to a server." ;;
 *) echo "The binaries are installed. Nothing else was set up on this machine." ;;
 esac
@@ -925,10 +1177,12 @@ server)
 	else
 		next_step "sudo ${server_name} setup" "config, systemd unit, and how to start it"
 	fi
-	link_steps "then, on your computer:" "<this-host>" aether
+	link_steps "then, on your computer:" "<this-host>" cloudfield
 	;;
 client)
-	if [ "$gui_built" = yes ]; then
+	if [ "$app_opened" = yes ]; then
+		link_steps "Cloudfield is starting: link your server in its window, or in a terminal:" "<server-host>" "$cli_name"
+	elif [ "$gui_built" = yes ]; then
 		link_steps "open Cloudfield from your applications to link your server, or in a terminal:" "<server-host>" "$cli_name"
 	else
 		link_steps "link your server:" "<server-host>" "$cli_name"
@@ -938,7 +1192,11 @@ client)
 	fi
 	if [ -n "$gui_failure" ]; then
 		echo
-		say "the aether CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
+		say "the cloudfield CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
+	fi
+	if [ -n "$open_failure" ]; then
+		echo
+		say "the desktop app is installed but did not open: ${open_failure}"
 	fi
 	;;
 *)
@@ -947,6 +1205,6 @@ client)
 	elif [ "$COMPONENTS" != "client" ]; then
 		next_step "sudo ${server_name} setup" "on the server box: config, systemd unit, activation line"
 	fi
-	link_steps "then, on a client:" "<server>" aether
+	link_steps "then, on a client:" "<server>" cloudfield
 	;;
 esac

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/mirror"
 )
 
 type baseCaptureFunc func(context.Context, domain.WorkspaceID, string) (mirror.CaptureResult, error)
@@ -30,7 +30,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func realGitEnv(t *testing.T) (*testEnv, func(domain.WorkspaceID) string) {
+func realGitEnv(t *testing.T, more ...func(*Config)) (*testEnv, func(domain.WorkspaceID) string) {
 	t.Helper()
 	root := t.TempDir()
 	engine, err := gitengine.New(gitengine.Config{ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts")})
@@ -46,6 +46,9 @@ func realGitEnv(t *testing.T) (*testEnv, func(domain.WorkspaceID) string) {
 		cfg.Bases = baseCaptureFunc(func(_ context.Context, ws domain.WorkspaceID, _ string) (mirror.CaptureResult, error) {
 			return mirror.CaptureResult{WorkspaceID: ws, Commit: commits[ws], Branch: "main", CheckedAt: time.Now()}, nil
 		})
+		for _, mutate := range more {
+			mutate(cfg)
+		}
 	})
 	withCoordination(t, e)
 	seed := func(ws domain.WorkspaceID) string {

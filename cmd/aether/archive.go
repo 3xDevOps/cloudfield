@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -29,7 +29,7 @@ func setArchived(args []string, archive bool) error {
 		verb = "unarchive"
 	}
 	if len(args) != 1 {
-		return fmt.Errorf("usage: cloudfield %s <session-id>", verb)
+		return fmt.Errorf(named("usage: cloudfield %s <session-id>"), verb)
 	}
 	runID := args[0]
 	return withControl(func(c *protocol.Client) error {
@@ -41,10 +41,10 @@ func setArchived(args []string, archive bool) error {
 			return fmt.Errorf("%s session %q: %w", verb, runID, err)
 		}
 		if archive {
-			fmt.Printf("archived %s: off the board; restore with: aether unarchive %s\n",
+			fmt.Printf(named("archived %s: off the board; restore with: cloudfield unarchive %s\n"),
 				res.Run.ID, res.Run.ID)
 		} else {
-			fmt.Printf("%s is not archived: it shows on the board and in aether sessions\n", res.Run.ID)
+			fmt.Printf(named("%s is not archived: it shows on the board and in cloudfield sessions\n"), res.Run.ID)
 		}
 		return nil
 	})

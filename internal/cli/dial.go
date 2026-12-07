@@ -8,14 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // ClientBanner is the SSH banner of every Aether client. The server reads
@@ -39,6 +40,11 @@ type Conn struct {
 	// hostKey is the key the handshake checked against known_hosts. A link
 	// with a server id records none: it accepts only the key deriving the id.
 	hostKey ssh.PublicKey
+
+	endOnce sync.Once
+	end     chan struct{}
+	// endErr is why the connection ended, set before end closes.
+	endErr error
 }
 
 // Dial connects to cfg.Addr as cfg.User (default aether) with the key
@@ -184,8 +190,17 @@ func (c *Conn) Ping(ctx context.Context) error {
 // Close tears down the SSH connection.
 func (c *Conn) Close() error { return c.client.Close() }
 
-// SSH is the underlying SSH client (port-forwards, extra sessions).
-func (c *Conn) SSH() *ssh.Client { return c.client }
+// ended closes once the SSH connection has ended.
+func (c *Conn) ended() <-chan struct{} {
+	c.endOnce.Do(func() {
+		c.end = make(chan struct{})
+		go func() {
+			c.endErr = c.client.Wait()
+			close(c.end)
+		}()
+	})
+	return c.end
+}
 
 func hostKeyCallback(path string) (ssh.HostKeyCallback, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -239,7 +254,7 @@ func appendKnownHost(path, hostname string, remote net.Addr, key ssh.PublicKey) 
 	if _, err := fmt.Fprintln(f, line); err != nil {
 		return fmt.Errorf("cli: update known_hosts: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "aether: trusting new host %s (%s) - added to %s\n",
+	fmt.Fprintf(os.Stderr, "cloudfield: trusting new host %s (%s) - added to %s\n",
 		hostname, ssh.FingerprintSHA256(key), path)
 	return nil
 }

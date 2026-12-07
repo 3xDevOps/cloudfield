@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useAssistantAvailable } from '@/components/assistant/button'
 import { Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -7,17 +8,38 @@ import { api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { canLaunch } from '@/lib/commands'
 import { message } from '@/lib/format'
+import { memberName } from '@/lib/member-name'
 import type { AgentInfo } from '@/lib/types'
 import { useStore } from '@/store'
 import type { OnboardingStep } from '@/store/ui'
-import { useCapability, useSelfRole } from '@/store/hooks'
+import { useCapability, useOwnerFilter, useSelfRole } from '@/store/hooks'
 
 // files.tree answers protocol.CodeUnavailable only when the workspace has no repository yet.
 const codeUnavailable = -32004
 
 type BaseCheck = { workspace: string; missing: boolean; error: string | null }
 
-export function EmptyBoard({ agents, hiddenByMine }: { agents: AgentInfo[] | null | 'unknown'; hiddenByMine: boolean }) {
+/** A view the owner filter emptied. */
+export function OwnerHidden({ ask }: { ask?: ReactNode }) {
+  const owner = useOwnerFilter()
+  const you = useStore((s) => owner === s.info?.member.id)
+  const name = useStore((s) => memberName(s, owner))
+  return (
+    <EmptyState
+      title={you ? 'No sessions of yours' : `No sessions of ${name}`}
+      action={
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button onClick={() => useStore.getState().setOwnerFilter('')}>Show everyone&apos;s sessions</Button>
+          {ask}
+        </div>
+      }
+    >
+      The owner filter is set to {you ? 'you' : name}, so other people&apos;s sessions are hidden.
+    </EmptyState>
+  )
+}
+
+export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | null | 'unknown'; hiddenByOwner: boolean }) {
   const caps = useCapability()
   const role = useSelfRole()
   const hasWorkspace = useStore((s) => Object.keys(s.workspaces).length > 0)
@@ -25,7 +47,8 @@ export function EmptyBoard({ agents, hiddenByMine }: { agents: AgentInfo[] | nul
   const openDialog = useStore((s) => s.openPaletteDialog)
   const mobile = useIsMobile()
   const base = useBaseCheck(workspace?.id)
-  const ask = caps.hasMethod('assistant.status') && canLaunch({ cap: caps, role }) && (
+  const assistant = useAssistantAvailable()
+  const ask = assistant && (
     <Button variant="secondary" onClick={() => useStore.getState().setAssistantOpen(true)}>
       <Sparkles />
       Ask Cloudfield
@@ -87,16 +110,7 @@ export function EmptyBoard({ agents, hiddenByMine }: { agents: AgentInfo[] | nul
       </EmptyState>
     )
   }
-  if (hiddenByMine) {
-    return (
-      <EmptyState
-        title="No sessions of yours"
-        action={withAsk(<Button onClick={() => useStore.getState().setMineOnly(false)}>Show everyone's sessions</Button>)}
-      >
-        Mine is on, so sessions started by teammates are hidden.
-      </EmptyState>
-    )
-  }
+  if (hiddenByOwner) return <OwnerHidden ask={ask} />
   return (
     <EmptyState
       title="No sessions yet"

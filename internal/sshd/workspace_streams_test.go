@@ -14,11 +14,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // scopedWorld is a scoped server with the seeded super admin's workspace
@@ -219,7 +219,7 @@ func TestGitTransportNeedsTheWorkspace(t *testing.T) {
 		missing, _ := runGit(t, w.testEnv, viewer, op, "ws-doesnotexist")
 		foreign, err := runGit(t, w.testEnv, viewer, op, w.foreign.ID)
 		if err == nil || strings.ReplaceAll(foreign, string(w.foreign.ID), "ws-doesnotexist") != missing ||
-			missing != fmt.Sprintf("aether: workspace %q: %v\n", "ws-doesnotexist", store.ErrNotFound) {
+			missing != fmt.Sprintf("cloudfield: workspace %q: %v\n", "ws-doesnotexist", store.ErrNotFound) {
 			t.Fatalf("%s of a foreign workspace = %q (%v), of a missing one = %q; want the same not found", op, foreign, err, missing)
 		}
 	}

@@ -5,13 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/sysstats"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 const (
@@ -24,10 +26,19 @@ const (
 	// memorySaveRetry is how long a save that failed keeps its VM out of
 	// the guard's reach, the VMs' default sleep delay.
 	memorySaveRetry = 5 * time.Minute
+	// saveRefusedRetry is how long the sleep sweep leaves a VM whose save
+	// bookSave refused, or its sleep delay when that is shorter. Nothing
+	// was detached or written, and the room can be back when a write under
+	// way ends.
+	saveRefusedRetry = time.Minute
 	// memorySaveHold is the longest one VM's save holds up the guard's
 	// saves of the others. A frozen VM's save took about a second on a
 	// 29 GiB host.
 	memorySaveHold = 30 * time.Second
+	// frozenLockLimit is how long the brake keeps a VM frozen while its
+	// monitor holds a home file lock before the guard saves it ahead of the
+	// others: the locks' lease, which a running VM silent that long loses.
+	frozenLockLimit = home.LockLease
 )
 
 const (
@@ -82,6 +93,13 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 		slog.Warn("scheduler: memory guard: measure host memory", "error", err)
 		return 0, false
 	}
+	// Spares go before any member's session is saved, and before one the
+	// guard saved waits longer; the next check measures what that freed.
+	// As after a save, only a stall that lasts again calls for more.
+	if (available < 2*floor || lasting || s.savedWaits()) && s.dropSpares(ctx, false, nil) {
+		s.vmMemoryStallSince = time.Time{}
+		return 0, false
+	}
 	calm := available >= 2*floor && stall < memoryStallLimit
 	switch {
 	case (available < floor || lasting) && !s.vmMemoryLow:
@@ -110,15 +128,21 @@ func (s *Scheduler) checkVMMemory(ctx context.Context) (uint64, bool) {
 // hostMemory is the host's available memory, read from /proc/meminfo with
 // no daemon in the way, and admission's floor.
 func (s *Scheduler) hostMemory() (available, floor uint64, err error) {
+	total, available, err := s.hostMemoryTotal()
+	return available, memoryFloor(total), err
+}
+
+// hostMemoryTotal is the host's whole and available memory.
+func (s *Scheduler) hostMemoryTotal() (total, available uint64, err error) {
 	read := s.cfg.hostMemory
 	if read == nil {
 		read = func() (uint64, uint64, error) { return sysstats.HostMemory(procRoot) }
 	}
-	total, available, err := read()
+	total, available, err = read()
 	if err == nil && (total == 0 || available > total) {
 		err = errors.New("the host memory measurement is invalid")
 	}
-	return available, memoryFloor(total), err
+	return total, available, err
 }
 
 // memoryStall is the host's memory stall now, as systemd-oomd reads it, and
@@ -142,21 +166,34 @@ func (s *Scheduler) memoryStall(now time.Time) (float64, bool) {
 	return *stall, now.Sub(s.vmMemoryStallSince) >= memoryStallFor
 }
 
-// saveIdleVMs is admission's one pass when memory refused it, with need
-// the bytes the admission must find above the floor. It saves session VMs
-// nobody is using, the longest idle first, until twice the floor and need
-// are free or none is left, and none when all of them together hold too
-// little to admit it. It reports whether it saved any, or left a save
-// going, which ends the pass as it ends a guard check. It holds
-// vmMemoryMu, so concurrent admissions and the guard each measure what the
-// others' saves freed.
-func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
+// reserveWithSaves is admission's one pass for claim when memory refused
+// it: it saves session VMs nobody is using and tries once more. It holds
+// vmMemoryMu from its own measure to the admission, so each of a burst of
+// starts counts the room the saves before it freed and what the starts
+// admitted before it have yet to take. refused is what it returns when no
+// VM can be saved.
+func (s *Scheduler) reserveWithSaves(ctx context.Context, claim *memoryClaim, refused error) (func(), error) {
 	if _, ok := s.cfg.Runtime.(runtime.SaveRuntime); !ok {
-		return false
+		return nil, refused
 	}
 	s.vmMemoryMu.Lock()
 	defer s.vmMemoryMu.Unlock()
-	candidates, writing := s.memoryCandidates(ctx)
+	release, err := s.tryReserveCapacity(ctx, claim)
+	var short *memoryShortage
+	if !errors.As(err, &short) || !s.saveIdleVMs(ctx, short.need+short.claimed) {
+		return release, err
+	}
+	return s.tryReserveCapacity(ctx, claim)
+}
+
+// saveIdleVMs saves session VMs nobody is using, the longest idle first,
+// until twice the floor and need, the bytes an admission must find above
+// the floor, are free or none is left, and none when all of them together
+// hold too little to admit it. It reports whether it saved any, or left a
+// save going, which ends the pass as it ends a guard check. Caller holds
+// vmMemoryMu.
+func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
+	candidates := s.memoryCandidates(ctx)
 	var idle uint64
 	for _, c := range candidates {
 		if c.idle {
@@ -171,7 +208,7 @@ func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
 		if available, floor, err := s.hostMemory(); err != nil || available >= 2*floor+need || !c.idle || ctx.Err() != nil {
 			break
 		}
-		if !s.saveFits(c, writing) {
+		if !s.saveFits(c) {
 			continue
 		}
 		done, held := s.heldSave(c, false)
@@ -191,7 +228,11 @@ func (s *Scheduler) heldSave(c memoryCandidate, working bool) (saved, held bool)
 	done := make(chan bool, 1)
 	saving := s.markSaving(c.e)
 	s.goMove(func() {
+		available, floor, _ := s.hostMemory()
 		saved := s.saveCandidate(s.superCtx, c, working)
+		if saved {
+			s.countSave(c, available, floor)
+		}
 		saving()
 		done <- saved
 	})
@@ -204,8 +245,8 @@ func (s *Scheduler) heldSave(c memoryCandidate, working bool) (saved, held bool)
 	return false, true
 }
 
-// markSaving counts a save of entry's VM in memoryCandidates' writing until
-// the returned func runs.
+// markSaving keeps entry's VM, which is being saved, out of
+// memoryCandidates until the returned func runs.
 func (s *Scheduler) markSaving(entry *supervised) func() {
 	s.mu.Lock()
 	entry.memorySaving++
@@ -242,13 +283,13 @@ func (c memoryCandidate) rank() int {
 }
 
 // memoryCandidates lists the running session VMs in the order a save takes
-// them: closed ones and those of runs recorded asleep, then open ones whose
-// agent is idle, the longest idle first, then the rest, the one holding the
-// most memory first. A run that must stay awake whatever the host is short
-// of, a Background one, and one whose save failed within memorySaveRetry
-// are left out, as is one being saved: writing is the memory of those, which
-// their saves have yet to write to disk.
-func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate, writing uint64) {
+// them: closed ones and those of runs recorded asleep, the longest asleep
+// first, then open ones whose agent is idle, the longest idle first, then
+// the rest, the one holding the most memory first. A run that must stay
+// awake whatever the host is short of, a Background one, one being saved,
+// one whose capture job runs and one whose save failed within
+// memorySaveRetry are left out.
+func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate) {
 	type open struct {
 		e        *supervised
 		cid      runtime.ID
@@ -262,16 +303,13 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 	for _, e := range s.runs {
 		enhanced := e.acp && e.launchMode == domain.LaunchACP
 		_, saving := s.saver(e.containerID)
-		if saving && !e.retained && (e.sleeping || e.memorySaving > 0) {
-			writing += memory[e.containerID]
-		}
-		if !saving || e.sleeping || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry {
+		if !saving || e.sleeping || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry || s.captureJobRunningLocked(e.runID) {
 			continue
 		}
 		switch {
 		case !e.asleepSince.IsZero():
 			if !e.asleepSaved && memory[e.containerID] > 0 {
-				out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: e.retained, asleep: true, idle: true, memory: memory[e.containerID]})
+				out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: e.retained, asleep: true, idle: true, since: e.asleepSince, memory: memory[e.containerID]})
 			}
 		case e.retained && e.paused && !e.destroyPending && !e.evidencePending && e.retainedUntil != nil:
 			out = append(out, memoryCandidate{e: e, cid: e.containerID, closed: true, idle: true, memory: memory[e.containerID]})
@@ -296,22 +334,21 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 		}
 		return cmp.Or(cmp.Compare(a.rank(), b.rank()), a.since.Compare(b.since))
 	})
-	return out, writing
+	return out
 }
 
 // saveForMemory saves one awake session VM, the first memoryCandidates
-// gives whose memory fits on the data filesystem above its reserve; with
+// gives whose memory saveFits admits; with
 // working, one whose agent works too. A guest still busy on its CPU, or a
 // working agent, is marked to wake again once memory is back. It reports
 // whether it saved one or left its save going on alone, which ends the
 // check: memory is measured again before another save.
 func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
-	candidates, writing := s.memoryCandidates(ctx)
-	for _, c := range candidates {
+	for _, c := range s.lockHoldersFirst(s.memoryCandidates(ctx), working) {
 		if !working && !c.idle {
 			break
 		}
-		if !s.saveFits(c, writing) {
+		if !s.saveFits(c) {
 			continue
 		}
 		if saved, held := s.heldSave(c, working); saved || held {
@@ -321,32 +358,94 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 	return false
 }
 
-// saveFits reports whether c's saved memory fits on the data filesystem,
-// which holds the VMs' disks, above the level below which disk reclaim
-// deletes the saved memory of other sleeping sessions, once the saves still
-// writing have written theirs. A VM whose memory is unknown does not: its
-// save could write anything. A closed one always does, as it is stopped and
-// writes nothing.
-func (s *Scheduler) saveFits(c memoryCandidate, writing uint64) bool {
+// lockHoldersFirst moves ahead of the other candidates those whose VM the
+// brake has kept frozen for frozenLockLimit or longer while it holds a
+// home file lock, the longest frozen first; without working, only idle
+// ones, as only those are saved. A frozen guest cannot be asked, so the
+// runtime reads the marker its file service keeps, for such VMs only. A
+// read that fails counts as no lock, and is logged once for each VM until
+// a read of it succeeds or it has no run. Caller holds vmMemoryMu.
+func (s *Scheduler) lockHoldersFirst(candidates []memoryCandidate, working bool) []memoryCandidate {
+	locks, ok := s.cfg.Runtime.(runtime.HomeLockRuntime)
+	if !ok {
+		return candidates
+	}
+	now := time.Now()
+	since := map[runtime.ID]time.Time{}
+	s.vmFreezes.mu.Lock()
+	for _, c := range candidates {
+		if at, braked := s.vmFreezes.since[c.cid]; braked && now.Sub(at) >= frozenLockLimit && (working || c.idle) {
+			since[c.cid] = at
+		}
+	}
+	s.vmFreezes.mu.Unlock()
+	if len(s.vmLockReadFailing) > 0 {
+		known := map[runtime.ID]bool{}
+		s.mu.Lock()
+		for _, e := range s.runs {
+			known[e.containerID] = true
+		}
+		s.mu.Unlock()
+		maps.DeleteFunc(s.vmLockReadFailing, func(cid runtime.ID, _ bool) bool { return !known[cid] })
+	}
+	for cid := range since {
+		holds, err := locks.HoldsHomeLock(cid)
+		switch {
+		case err == nil:
+			delete(s.vmLockReadFailing, cid)
+		case !s.vmLockReadFailing[cid]:
+			slog.Warn("scheduler: memory guard: read whether a frozen VM holds a home file lock; saving it in the usual order", "container", cid, "error", err)
+			if s.vmLockReadFailing == nil {
+				s.vmLockReadFailing = map[runtime.ID]bool{}
+			}
+			s.vmLockReadFailing[cid] = true
+		}
+		if !holds {
+			delete(since, cid)
+		}
+	}
+	if len(since) == 0 {
+		return candidates
+	}
+	holds := func(c memoryCandidate) bool { _, ok := since[c.cid]; return ok }
+	first := slices.DeleteFunc(slices.Clone(candidates), func(c memoryCandidate) bool { return !holds(c) })
+	slices.SortStableFunc(first, func(a, b memoryCandidate) int { return since[a.cid].Compare(since[b.cid]) })
+	return append(first, slices.DeleteFunc(candidates, holds)...)
+}
+
+// saveFits reports whether the ledger admits c's saved memory on the data
+// filesystem, which holds the VMs' disks: above its reserve, in the room
+// kept for memory saves, less what the writes under way have booked. The
+// save books it again as it starts. A VM whose memory is unknown does not
+// fit: its save could write anything. A closed one always does, as it is
+// stopped and writes nothing.
+func (s *Scheduler) saveFits(c memoryCandidate) bool {
 	if c.closed {
 		return true
 	}
 	if c.memory == 0 {
 		return false
 	}
-	if s.cfg.MinFreeBytes < 0 {
-		return true
-	}
-	data, err := s.dataFilesystem()
+	release, err := s.bookSave(c.memory)
 	if err != nil {
-		slog.Warn("scheduler: memory guard: measure the data filesystem", "error", err)
+		slog.Warn("scheduler: memory guard: skip a session VM", "run", c.e.runID, "memory", c.memory, "error", err)
 		return false
 	}
-	if data.FreeBytes < diskReserve(data.TotalBytes, s.cfg.MinFreeBytes)+reclaimHeadroom+writing+c.memory {
-		slog.Warn("scheduler: memory guard: no room on disk to save a session VM", "run", c.e.runID, "memory", c.memory, "writing", writing, "free", data.FreeBytes)
-		return false
-	}
+	release()
 	return true
+}
+
+// recoveredSaveFits is saveFits for the VM of entry, a run recorded asleep
+// that still runs. The returned func ends the mark markSaving set.
+func (s *Scheduler) recoveredSaveFits(ctx context.Context, entry *supervised) (func(), bool) {
+	s.vmMemoryMu.Lock()
+	defer s.vmMemoryMu.Unlock()
+	candidates := s.memoryCandidates(ctx)
+	i := slices.IndexFunc(candidates, func(c memoryCandidate) bool { return c.e == entry })
+	if i < 0 || !s.saveFits(candidates[i]) {
+		return nil, false
+	}
+	return s.markSaving(entry), true
 }
 
 // saveCandidate saves c unless its run is busy with another lifecycle change,
@@ -359,6 +458,14 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 		return false
 	}
 	defer c.e.lifecycleMu.Unlock()
+	// A capture job takes no lifecycle lock, and may have started since
+	// memoryCandidates listed c.
+	s.mu.Lock()
+	capturing := s.captureJobRunningLocked(c.e.runID)
+	s.mu.Unlock()
+	if capturing {
+		return false
+	}
 	if c.asleep {
 		s.mu.Lock()
 		closed := s.runs[c.e.runID] == c.e && c.e.retained && !c.e.asleepSince.IsZero()
@@ -396,6 +503,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	}
 	c.e.sleeping = true
 	c.e.sleepDone = make(chan struct{})
+	since := time.Now().UTC()
 	s.mu.Unlock()
 	defer s.endFrozenSave(c.e, cid)
 	frozen := s.vmFrozen(cid) && s.freezeToSave(c.e, cid)
@@ -414,17 +522,23 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	if frozen {
 		wake, working = true, true
 	}
-	if err := s.markAsleep(c.e); err != nil {
+	if err := s.markAsleep(c.e, since); err != nil {
 		s.endSleep(c.e, false)
 		slog.Warn("scheduler: memory guard: save a session VM", "run", c.e.runID, "error", err)
 		return false
 	}
+	// Read once a working VM is frozen: the agent's state can be slow to
+	// read, and the freeze must not wait for it.
+	var tasks bool
+	defer func() { s.countBackgroundSave(c.e, causeMemory, tasks) }()
 	if !working {
+		tasks = s.agentTasksAlive(c.e.runID)
 		return s.savedForMemory(ctx, c.e, s.saveLive(ctx, c.e, saver), memorySavedIdleNote)
 	}
 	if !frozen {
 		frozen = s.freezeToSave(c.e, cid)
 	}
+	tasks = s.agentTasksAlive(c.e.runID)
 	// A turn the agent started since the candidates were listed carries on
 	// after the wake.
 	note := memorySavedIdleNote
@@ -451,7 +565,14 @@ func (s *Scheduler) savedForMemory(ctx context.Context, e *supervised, err error
 	s.mu.Lock()
 	saved := !e.asleepSince.IsZero() && (e.asleepSaved || e.retained && err == nil)
 	wakeAt := e.memorySaved
+	if saved && note != "" {
+		e.memorySavedAt = time.Now()
+	}
+	cid := e.containerID
 	s.mu.Unlock()
+	if saved {
+		s.thawedVM(cid)
+	}
 	if err != nil && !errors.Is(err, errStayAwake) {
 		slog.Warn("scheduler: memory guard: save a session VM", "run", e.runID, "error", err)
 	}
@@ -508,7 +629,7 @@ func (s *Scheduler) wakeSavedForMemory(ctx context.Context, room uint64) {
 			s.mu.Unlock()
 			s.wg.Done()
 		}()
-		err := s.WakeRun(ctx, next.runID, "")
+		err := s.WakeRun(context.WithValue(ctx, autoWake{}, true), next.runID, "")
 		switch {
 		case err == nil:
 			slog.Info("scheduler: memory guard: woke a session VM it saved", "run", next.runID)

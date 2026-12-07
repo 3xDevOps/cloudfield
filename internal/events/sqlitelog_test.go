@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 var _ EventLog = (*SQLiteLog)(nil)
@@ -313,6 +313,11 @@ func TestSQLiteLogReadsOneRunThroughIndexes(t *testing.T) {
 func queryPlan(t *testing.T, log *SQLiteLog, f Filter, order string) string {
 	t.Helper()
 	query, args := readQuery(f, 0, 7, 10, order)
+	return explain(t, log, query, args...)
+}
+
+func explain(t *testing.T, log *SQLiteLog, query string, args ...any) string {
+	t.Helper()
 	rows, err := log.db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
 		t.Fatal(err)

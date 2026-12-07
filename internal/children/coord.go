@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Related reports whether a and b are parent and child, either way. Such
@@ -82,7 +82,7 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"coord.report: %d subsessions are unfinished (aether-internal subsession list); wait for their reports and report waiting --for agents, or stop them with subsession cancel", unfinished)}
+		"coord.report: %d subsessions are unfinished (%s subsession list); wait for their reports and report waiting --for agents, or stop them with subsession cancel", unfinished, s.cfg.Runs.RunCLI(ctx, run))}
 }
 
 // NeedsInput tells an attached child's parent what the child asked its
@@ -93,7 +93,7 @@ func (s *Service) NeedsInput(ctx context.Context, run domain.RunID, question str
 		return
 	}
 	_ = s.notify(ctx, run, parent, "Subsession "+string(run)+" asks its owner: "+question+
-		"\nIf you can answer within its task, reply with aether-internal send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
+		"\nIf you can answer within its task, reply with "+s.cfg.Runs.RunCLI(ctx, parent)+" send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
 }
 
 func digest(s string) string {

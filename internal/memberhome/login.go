@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
 // LoginPathIsDir reports whether the home-relative login path rel in
@@ -175,6 +175,17 @@ func (m *Manager) StateWithout(member domain.MemberID, rel string, drop []string
 }
 
 func readState(home *os.Root, rel string) ([]byte, error) {
+	return readStateUpTo(home, rel, maxStateBytes)
+}
+
+type stateTooLarge struct{ size, limit int64 }
+
+func (e stateTooLarge) Error() string {
+	return fmt.Sprintf("it is %d bytes, over the %d MiB Cloudfield copies; remove old entries from it (Claude Code's grows with its \"projects\" history)", e.size, e.limit>>20)
+}
+
+// readStateUpTo is readState with its own size limit.
+func readStateUpTo(home *os.Root, rel string, limit int64) ([]byte, error) {
 	parent, leaf, err := openLoginParent(home, rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -197,10 +208,10 @@ func readState(home *os.Root, rel string) ([]byte, error) {
 		return nil, err
 	case hasMultipleLinks(info):
 		return nil, errors.New("it has another hard link")
-	case info.Size() > maxStateBytes:
-		return nil, fmt.Errorf("it is %d bytes, over the %d MiB Cloudfield copies; remove old entries from it (Claude Code's grows with its \"projects\" history)", info.Size(), maxStateBytes>>20)
+	case info.Size() > limit:
+		return nil, stateTooLarge{size: info.Size(), limit: limit}
 	}
-	return io.ReadAll(io.LimitReader(f, maxStateBytes))
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 // LoginFound reports whether any of the home-relative login paths rels
@@ -250,27 +261,36 @@ func (m *Manager) LoginStamp(member domain.MemberID, rels []string) (string, err
 		return "", err
 	}
 	defer func() { _ = home.Close() }()
+	stamp, err := stampIn(home, rels)
+	if err != nil {
+		return "", fmt.Errorf("memberhome: %q: %w", member, err)
+	}
+	return stamp, nil
+}
+
+// stampIn is LoginStamp for the paths rels below root.
+func stampIn(root *os.Root, rels []string) (string, error) {
 	var stamp strings.Builder
 	for _, rel := range rels {
-		info, err := home.Stat(rel)
+		info, err := root.Stat(rel)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("memberhome: login path %s in %q: %w", rel, member, err)
+			return "", fmt.Errorf("login path %s: %w", rel, err)
 		}
 		fmt.Fprintf(&stamp, "%s %d %d\n", rel, info.Size(), info.ModTime().UnixNano())
 		if !info.IsDir() {
 			continue
 		}
-		dir, err := home.Open(rel)
+		dir, err := root.Open(rel)
 		if err != nil {
-			return "", fmt.Errorf("memberhome: open login directory %s: %w", rel, err)
+			return "", fmt.Errorf("open login directory %s: %w", rel, err)
 		}
 		entries, err := dir.ReadDir(-1)
 		_ = dir.Close()
 		if err != nil {
-			return "", fmt.Errorf("memberhome: read login directory %s: %w", rel, err)
+			return "", fmt.Errorf("read login directory %s: %w", rel, err)
 		}
 		for _, entry := range entries {
 			// An entry removed since the listing is one the next stamp omits.
@@ -280,6 +300,51 @@ func (m *Manager) LoginStamp(member domain.MemberID, rels []string) (string, err
 		}
 	}
 	return stamp.String(), nil
+}
+
+// LoginPresent reports whether any of the home-relative login paths rels
+// is a non-empty regular file or a directory in member's home, looking at
+// each step of the path with Lstat alone: nothing is opened, and a
+// symlink, FIFO, socket or device on the way is no login, nor is the
+// empty file a borrowed login is mounted on.
+func (m *Manager) LoginPresent(member domain.MemberID, rels []string) (bool, error) {
+	home, err := m.openExistingHome(member)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = home.Close() }()
+	for _, rel := range rels {
+		found, err := plainPath(home, rel)
+		if err != nil {
+			return false, fmt.Errorf("memberhome: login path %s in %q: %w", rel, member, err)
+		}
+		if found {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// plainPath reports whether rel in home is a non-empty regular file or a
+// directory reached through directories only.
+func plainPath(home *os.Root, rel string) (bool, error) {
+	parts := strings.Split(path.Clean(rel), "/")
+	for i := range parts {
+		info, err := home.Lstat(strings.Join(parts[:i+1], "/"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.IsDir() && (i < len(parts)-1 || !info.Mode().IsRegular() || info.Size() == 0) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func dirHasEntry(home *os.Root, rel string) (bool, error) {

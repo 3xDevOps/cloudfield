@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/Aether/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 )
 
 // MonitorCommand is the aether-server subcommand a VM's unit runs.
@@ -19,6 +19,12 @@ type launch struct {
 	// Reveal is each host path the unit's processes need, by whether they
 	// write it, bound back through the tmpfs that hides the data directory.
 	Reveal map[string]bool `json:"reveal,omitempty"`
+	// MinFreeDisk is the server's --min-free-disk as this monitor started,
+	// the reserve its file service leaves on the data filesystem.
+	MinFreeDisk int64 `json:"min_free_disk,omitempty"`
+	// UnitID is the record's: the uid and gid the monitor takes once the
+	// share is made, before Cloud Hypervisor and the file service start.
+	UnitID int `json:"unit_id,omitempty"`
 }
 
 func readLaunch(dir string) (launch, error) {

@@ -15,11 +15,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // InstallCommand installs dictation; error messages name it.
-const InstallCommand = "sudo aether-server dictation install"
+func InstallCommand() string { return "sudo " + selfupdate.ServerCommand() + " dictation install" }
 
 const (
 	manifestName = "install.json"
@@ -44,6 +44,8 @@ type artifact struct {
 
 func (a artifact) url() string {
 	if a.dest == "model" {
+		// Upstream replaces files under this tag in place, which fails
+		// the pin until it is updated here.
 		return releaseBase + "asr-models/" + a.name + ".tar.bz2"
 	}
 	return releaseBase + "v2.0.1/" + a.name + ".tar.bz2"
@@ -70,7 +72,7 @@ var (
 	}
 	modelInt8 = artifact{
 		name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", dest: "model",
-		sha256: "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad", size: 482468385,
+		sha256: "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714", size: 482440461,
 		files: []string{"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"},
 	}
 	modelFP16 = artifact{
@@ -116,14 +118,14 @@ func ReadManifest(dir string) (Manifest, error) {
 	path := filepath.Join(dir, manifestName)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Manifest{}, fmt.Errorf("dictation is not installed: %s is missing; run: %s", path, InstallCommand)
+		return Manifest{}, fmt.Errorf("dictation is not installed: %s is missing; run: %s", path, InstallCommand())
 	}
 	if err != nil {
 		return Manifest{}, err
 	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
-		return Manifest{}, fmt.Errorf("read %s: %w; reinstall with: %s", path, err, InstallCommand)
+		return Manifest{}, fmt.Errorf("read %s: %w; reinstall with: %s", path, err, InstallCommand())
 	}
 	return m, nil
 }

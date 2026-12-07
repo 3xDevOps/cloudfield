@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/envname"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // OptOutEnv disables the release check when set to a non-empty value.
@@ -429,15 +429,6 @@ func (c *Checker) fresh() (Check, error, bool) {
 		return c.cached, c.err, true
 	}
 	return Check{}, nil, false
-}
-
-// Last returns the cached answer and its error without dialing, expired or
-// not: its CheckedAt is when it was produced. ok is false before the first
-// check finishes.
-func (c *Checker) Last() (out Check, err error, ok bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.cached, c.err, !c.expires.IsZero()
 }
 
 func (c *Checker) liveLocked() bool {

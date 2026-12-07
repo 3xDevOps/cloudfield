@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // TestKVMBootForCaptureCommitsAStoppedVMsWork ends a session VM before its
@@ -30,7 +30,7 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 	run := domain.RunID(key)
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), run) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, run, base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, run, base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,11 +62,12 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		t.Fatalf("commit of a VM that stopped = %v, want ErrVMNotRunning", err)
 	}
 	start := time.Now()
-	if err = (&Runtime{vms: h.e}).BootForCapture(ctx, runtime.ID(idPrefix+key)); err != nil {
+	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	if err = rt.BootForCapture(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("boot for capture took %s", time.Since(start))
-	commit, err := h.git.CommitAll(ctx, run, "wip: a task", member, nil)
+	commit, err := h.git.CommitAll(runtime.ForCapture(ctx), run, "wip: a task", member, nil)
 	if err != nil || commit == "" {
 		t.Fatalf("commit of a VM booted for capture = %q, %v", commit, err)
 	}
@@ -77,6 +78,7 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 	if got := hostGit(t, store, "show", commit+":ran"); got != "setup\nmain" {
 		t.Errorf("the boot for capture ran the command or setup script: ran is %q", got)
 	}
+	rt.EndCapture(id)
 	if err = h.e.stop(ctx, key, time.Second); err != nil {
 		t.Fatal(err)
 	}

@@ -17,11 +17,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // The restart acceptance harness: an Enhanced run must keep working through
@@ -99,8 +100,10 @@ type soakEnv struct {
 
 	mu  sync.Mutex
 	cmd *exec.Cmd
-	// exited closes when the current child has been reaped.
-	exited chan struct{}
+	// exited closes when the current child has been reaped, after exitErr
+	// holds how it exited.
+	exited  chan struct{}
+	exitErr error
 }
 
 func buildSoakBinary(t *testing.T, pkg, out string, ldflags string) {
@@ -147,7 +150,7 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 	}
 	buildSoakBinary(t, "./cmd/aether-server", e.binA, "")
 	buildSoakBinary(t, "./cmd/aether-server", e.binB,
-		"-X github.com/3xDevOps/Aether/internal/version.Version="+soakVersionB)
+		"-X github.com/3xDevOps/cloudfield/internal/version.Version="+soakVersionB)
 	copyExecutable(t, e.binA, e.installed)
 	e.keyPath, e.signer = writeClientKey(t)
 	if err := os.MkdirAll(e.dataDir, 0o700); err != nil {
@@ -175,14 +178,28 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 
 func (e *soakEnv) start(t *testing.T) {
 	t.Helper()
-	cmd := exec.Command(e.installed, "serve", "--data-dir", e.dataDir, "--addr", e.addr,
+	// An empty options file keeps a host's /etc/aether/server.conf out.
+	conf := filepath.Join(filepath.Dir(e.dataDir), "server.conf")
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(e.installed, "serve", "--config", conf, "--data-dir", e.dataDir, "--addr", e.addr,
 		"--standard-image", soakImage)
+	// Without the opt-out a build with a release version installs its
+	// channel's newest build by itself at an idle moment.
+	cmd.Env = append(os.Environ(), selfupdate.OptOutEnv+"=1")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start aether-server: %v", err)
 	}
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
+	go func() {
+		err := cmd.Wait()
+		e.mu.Lock()
+		e.exitErr = err
+		e.mu.Unlock()
+		close(exited)
+	}()
 	e.mu.Lock()
 	e.cmd, e.exited = cmd, exited
 	e.mu.Unlock()
@@ -246,6 +263,9 @@ func (e *soakEnv) call(method string, params, out any) error {
 		return err
 	}
 	defer client.Close() //nolint:errcheck // a one-shot connection
+	// protocol.Client.Call has no deadline; closing the connection fails a
+	// call the server never answers.
+	defer time.AfterFunc(2*time.Minute, func() { _ = client.Close() }).Stop()
 	sess, err := client.NewSession()
 	if err != nil {
 		return err

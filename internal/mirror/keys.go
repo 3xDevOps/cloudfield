@@ -74,7 +74,7 @@ func generateKeyMaterial(root, workspace string, generation int64, knownHosts st
 		return keyMaterial{}, fmt.Errorf("mirror: encode deploy key: %w", err)
 	}
 	publicText := string(ssh.MarshalAuthorizedKey(sshPub))
-	privateBytes, err := ssh.MarshalPrivateKey(priv, "aether mirror deploy key")
+	privateBytes, err := ssh.MarshalPrivateKey(priv, "cloudfield mirror deploy key")
 	if err != nil {
 		return keyMaterial{}, fmt.Errorf("mirror: encode deploy key: %w", err)
 	}

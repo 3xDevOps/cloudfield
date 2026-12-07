@@ -12,11 +12,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/envname"
-	"github.com/3xDevOps/Aether/internal/localgw"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/localgw"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 func init() {
@@ -75,7 +75,7 @@ func runGUI(args []string) error {
 				names[i] = l.Name
 			}
 			if len(names) == 0 {
-				return fmt.Errorf("no server named %q; no named links saved (aether link --name)", *server)
+				return fmt.Errorf("no server named %q; no named links saved (%s link --name)", *server, cli.SelfCommand())
 			}
 			return fmt.Errorf("no server named %q; available: %s", *server, strings.Join(names, ", "))
 		}
@@ -132,7 +132,7 @@ func runGUI(args []string) error {
 		_ = os.Stdout.Sync()
 		// stdout is the shell's protocol; the next start retries.
 		if err := retireLegacyDesktop(runtime.GOOS, shellExe); err != nil {
-			fmt.Fprintf(os.Stderr, "aether gui: %v\n", err)
+			fmt.Fprintf(os.Stderr, named("cloudfield gui: %v\n"), err)
 		}
 	} else {
 		fmt.Println(url)
@@ -151,10 +151,8 @@ func runGUI(args []string) error {
 		// the shell has to relaunch itself instead of respawning this
 		// sidecar into the window running the old app.
 		// localgw.ExitUpdaterRestarts: a detached helper installs the app
-		// and restarts it, so the shell only quits. The deferred Close
-		// does not run past os.Exit, so drain the gateway first.
-		_ = gw.Close()
-		os.Exit(code)
+		// and restarts it, so the shell only quits.
+		return exitCode(code)
 	}
 	return nil
 }

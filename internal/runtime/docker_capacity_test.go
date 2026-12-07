@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	introspection "github.com/containerd/containerd/api/services/introspection/v1"
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
@@ -203,7 +203,7 @@ func TestDockerCapacityRejectsUnavailableResourceControls(t *testing.T) {
 }
 
 func TestDockerCapacityContainerdRejectsUnknownRoots(t *testing.T) {
-	for _, scenario := range []string{"missing export", "relative export", "absent directory", "wrong plugin", "plugin failed", "permission denied", "deadline", "unsupported snapshotter", "missing address", "non socket"} {
+	for _, scenario := range []string{"missing export", "relative export", "absent snapshot root", "wrong plugin", "plugin failed", "permission denied", "deadline", "unsupported snapshotter", "missing address", "non socket"} {
 		t.Run(scenario, func(t *testing.T) {
 			info := localCapacityInfo(t)
 			info.Driver = "overlayfs"
@@ -215,8 +215,10 @@ func TestDockerCapacityContainerdRejectsUnknownRoots(t *testing.T) {
 					p.Exports = nil
 				case "relative export":
 					p.Exports["root"] = "relative"
-				case "absent directory":
-					p.Exports["root"] = filepath.Join(info.DockerRootDir, "absent")
+				case "absent snapshot root":
+					if req.Type == "io.containerd.snapshotter.v1" {
+						p.Exports["root"] = filepath.Join(info.DockerRootDir, "io.containerd.snapshotter.v1.overlayfs")
+					}
 				case "wrong plugin":
 					p.ID = "unrelated"
 				case "plugin failed":
@@ -242,6 +244,73 @@ func TestDockerCapacityContainerdRejectsUnknownRoots(t *testing.T) {
 			got, err := dockerFilesystemRoots(ctx, "unix:///docker.sock", info)
 			if err == nil || got != nil {
 				t.Fatalf("unknown capacity accepted: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDockerCapacityContainerdContentRootBeforeFirstPull(t *testing.T) {
+	for _, scenario := range []string{"absent", "ready", "absent parent", "broken symlink", "file", "other name", "unreadable parent"} {
+		t.Run(scenario, func(t *testing.T) {
+			info := localCapacityInfo(t)
+			info.Driver = "overlayfs"
+			info.DriverStatus = [][2]string{{"driver-type", "io.containerd.snapshotter.v1"}}
+			parent := filepath.Join(info.DockerRootDir, "containerd")
+			if err := os.Mkdir(parent, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			content := filepath.Join(parent, "io.containerd.content.v1.content")
+			switch scenario {
+			case "ready":
+				if err := os.Mkdir(content, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "absent parent":
+				content = filepath.Join(info.DockerRootDir, "absent", "io.containerd.content.v1.content")
+			case "broken symlink":
+				if err := os.Symlink(filepath.Join(info.DockerRootDir, "absent"), content); err != nil {
+					t.Fatal(err)
+				}
+			case "file":
+				if err := os.WriteFile(content, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "other name":
+				content = filepath.Join(parent, "content")
+			case "unreadable parent":
+				if os.Geteuid() == 0 {
+					t.Skip("root reads a mode 000 directory")
+				}
+				if err := os.Chmod(parent, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+			}
+			info.Containerd = &system.ContainerdInfo{Address: introspectionSocket(t, func(_ context.Context, req *introspection.PluginInfoRequest) (*introspection.PluginInfoResponse, error) {
+				root := info.DockerRootDir
+				if req.Type == "io.containerd.content.v1" {
+					root = content
+				}
+				return &introspection.PluginInfoResponse{Plugin: &introspection.Plugin{Type: req.Type, ID: req.ID, Exports: map[string]string{"root": root}}}, nil
+			})}
+			roots, err := dockerFilesystemRoots(t.Context(), "unix:///docker.sock", info)
+			if scenario != "absent" && scenario != "ready" {
+				if err == nil || roots != nil {
+					t.Fatalf("unverified content root accepted: %+v, %v", roots, err)
+				}
+				return
+			}
+			want := content
+			if scenario == "absent" {
+				want = parent
+			}
+			if err != nil || len(roots) != 3 || roots[1].path != want {
+				t.Fatalf("containerd content filesystem = %+v, %v; want %s", roots, err, want)
+			}
+			if scenario == "absent" {
+				if _, err := os.Lstat(content); !os.IsNotExist(err) {
+					t.Fatalf("capacity discovery mutated the lazy content directory: %v", err)
+				}
 			}
 		})
 	}

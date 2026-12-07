@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type Change = protocol.RunGitChange
@@ -277,13 +277,13 @@ func (s *Service) Commit(ctx context.Context, run Execution, req CommitRequest) 
 	if err = validatePaths(paths, true); err != nil {
 		return result, err
 	}
-	out, err := s.command(ctx, run, true, "mktemp", "-d", "/tmp/aether-runrepo-XXXXXXXXXX")
+	out, err := s.command(ctx, run, true, "mktemp", "-d", "/tmp/cloudfield-runrepo-XXXXXXXXXX")
 	dir, err := complete(out, err)
 	if err != nil {
 		return result, err
 	}
 	dir = strings.TrimSpace(dir)
-	if !strings.HasPrefix(dir, "/tmp/aether-runrepo-") || strings.ContainsAny(strings.TrimPrefix(dir, "/tmp/"), "/\x00\n\r") {
+	if !strings.HasPrefix(dir, "/tmp/cloudfield-runrepo-") || strings.ContainsAny(strings.TrimPrefix(dir, "/tmp/"), "/\x00\n\r") {
 		return result, errors.New("runrepo: invalid temporary index directory")
 	}
 	defer func() {
@@ -472,14 +472,14 @@ exit "$status"
 
 func (s *Service) refTransaction(ctx context.Context, run Execution, dir string, expected Expected, newHead, message string) (CommandOutput, error) {
 	input := "start\nupdate HEAD " + newHead + " " + expected.Head + "\nprepare\n"
-	argv := []string{"sh", "-c", preparedRefInput, "aether-runrepo", dir, "refs/heads/" + expected.Branch, input, "update-ref", "--stdin", "-m", message}
+	argv := []string{"sh", "-c", preparedRefInput, "cloudfield-runrepo", dir, "refs/heads/" + expected.Branch, input, "update-ref", "--stdin", "-m", message}
 	return s.command(ctx, run, true, argv...)
 }
 
 // runtime.Exec has no stdin parameter. The fixed shell feeds only a positional
 // data argument to one native Git process; no request text is shell code.
 func (s *Service) gitInput(ctx context.Context, run Execution, mutate bool, input string, args ...string) (CommandOutput, error) {
-	argv := []string{"sh", "-c", `text=$1; shift; printf '%s' "$text" | "$@"`, "aether-runrepo", input, "git", "--no-pager", "-c", "color.ui=false"}
+	argv := []string{"sh", "-c", `text=$1; shift; printf '%s' "$text" | "$@"`, "cloudfield-runrepo", input, "git", "--no-pager", "-c", "color.ui=false"}
 	return s.command(ctx, run, mutate, append(argv, args...)...)
 }
 

@@ -28,12 +28,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/overlap"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // DefaultGrace is how long a peer stays messageable after its overlap
@@ -89,6 +89,12 @@ type Runs interface {
 	ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*store.RunSummary, error)
 }
 
+// ContextPacks reads the context pack a session was last given, "" for
+// none it may be given again: see protocol.CoordStatusResult.ContextPack.
+type ContextPacks interface {
+	CurrentContextPack(ctx context.Context, run domain.RunID) (string, error)
+}
+
 // DevelopmentService supplies only implemented run-scoped development methods.
 // The transport binds identity, applies its explicit allowlist, and owns request
 // cancellation. Capabilities must describe current availability for this run.
@@ -111,6 +117,11 @@ type RunWaits interface {
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
 }
 
+// RunHeld is what held a run's VM back for CPU or memory.
+type RunHeld interface {
+	Held(domain.RunID) domain.RunHeld
+}
+
 // Peers is the conflict radar's read side.
 type Peers interface {
 	Overlaps(ctx context.Context) ([]overlap.Entry, error)
@@ -124,9 +135,18 @@ type Config struct {
 	Dir string
 	// Store resolves runs and members.
 	Store Runs
+	// ContextPacks, when set, gives a command hook that asks for it the
+	// session's context pack.
+	ContextPacks ContextPacks
+	// Self reads the row of the run that calls, which may be a spare
+	// session no member can see; Store.GetRun when unset.
+	Self func(context.Context, domain.RunID) (*domain.Run, error)
 	// RetainsContainer reports whether a terminal run's retained container
 	// is still valid and owns its coordination assets.
 	RetainsContainer func(context.Context, domain.RunID) bool
+	// Relaunchable reports whether a finished run's owner can still reopen
+	// it. Nil says of every run that it cannot be.
+	Relaunchable func(*domain.Run) bool
 	// Mail persists the mailbox.
 	Mail store.MessageStore
 	// Bus carries the radar's overlap changes in and
@@ -150,12 +170,23 @@ type Config struct {
 	WakeAdmission WakeAdmission
 	// Nil leaves the runs it wakes to read mail on their own.
 	Waker SessionWaker
-	// ReminderAdmission is WakeAdmission for a report reminder, which also
+	// ReminderAdmission is WakeAdmission for a report reminder and for a
+	// wake typed into a terminal (SessionWaker.TypedWake), which also
 	// refuses a run a member controls: the next prompt is theirs. Nil sends
 	// no reminders.
 	ReminderAdmission WakeAdmission
+	// HoldWake holds a typed wake for the member connected in control of
+	// run and shows it to them as notice, one notice per key. held reports
+	// a notice that stands, which TypeHeldWake or the member's dismissal
+	// ends, and settled that key's notice ended either way. With neither
+	// the wake is typed under ReminderAdmission, at once when nobody is
+	// connected in control. Nil leaves every such wake to that admission.
+	HoldWake func(ctx context.Context, run domain.RunID, key, notice string) (held, settled bool, err error)
 	// Waits judges a peer's reported wait (the scheduler); nil shows none.
 	Waits RunWaits
+	// Held tells a run's own agent what held its VM back (the scheduler);
+	// nil tells nothing.
+	Held RunHeld
 	// Reports is where run.report lands: the scheduler. Leaving it unset
 	// makes run.report an internal error rather than a silent success -
 	// the agent's hook would otherwise be told its state was recorded.
@@ -180,14 +211,29 @@ type Config struct {
 	// Disabled blocks conflict coordination, peer/mailbox operations,
 	// actions and lifecycle reporting, but not identity or development transport.
 	Disabled bool
+	// Questions keeps the questions sessions ask their owners; nil refuses
+	// coord.ask to owner and files no report questions.
+	Questions store.QuestionStore
+	// MailWakes reports whether mail starts a turn in run's idle agent (the
+	// scheduler); coord.ask to owner is refused where it does not. Nil
+	// says every run's does.
+	MailWakes func(domain.RunID) bool
+	// CLI is the coordination command's name in run's container, for an
+	// error that tells run's agent to run it (the scheduler); nil says
+	// coordhooks.OldCLI, which every container has.
+	CLI func(ctx context.Context, run domain.RunID) string
+	// Events records each question as its owner's event; nil records none.
+	Events Events
+	// QuestionSweep overrides questionSweepInterval, for tests.
+	QuestionSweep time.Duration
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
+	// WakeSweep overrides wakeSweepInterval, for tests.
+	WakeSweep time.Duration
 	// now overrides the clock in tests.
 	now func() time.Time
 	// idle overrides idleTimeout in tests.
 	idle time.Duration
-	// wakeSweep overrides wakeSweepInterval in tests.
-	wakeSweep time.Duration
 }
 
 // Service is the coordination mailbox plus the per-run socket listeners.
@@ -217,6 +263,7 @@ type Service struct {
 	enhancedWoken     map[domain.RunID]map[string]struct{}
 	enhancedOpens     map[domain.RunID]uint64
 	enhancedRefusals  map[domain.RunID]wakeRefusal
+	enhancedReads     map[domain.RunID]*turnRead
 	enhancedOverlaps  map[domain.RunID]string
 	enhancedWakeLocks map[domain.RunID]*sync.Mutex
 	enhancedSweeps    map[domain.RunID]struct{}
@@ -259,6 +306,9 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Dir == "" || cfg.Store == nil || cfg.Mail == nil || cfg.Bus == nil || cfg.Peers == nil {
 		return nil, errors.New("coord: config: Dir, Store, Mail, Bus, and Peers are required")
 	}
+	if cfg.Self == nil {
+		cfg.Self = cfg.Store.GetRun
+	}
 	if cfg.Grace <= 0 {
 		cfg.Grace = DefaultGrace
 	}
@@ -268,8 +318,11 @@ func New(cfg Config) (*Service, error) {
 	if cfg.idle <= 0 {
 		cfg.idle = idleTimeout
 	}
-	if cfg.wakeSweep <= 0 {
-		cfg.wakeSweep = wakeSweepInterval
+	if cfg.WakeSweep <= 0 {
+		cfg.WakeSweep = wakeSweepInterval
+	}
+	if cfg.QuestionSweep <= 0 {
+		cfg.QuestionSweep = questionSweepInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
@@ -293,6 +346,7 @@ func New(cfg Config) (*Service, error) {
 		enhancedWoken:     make(map[domain.RunID]map[string]struct{}),
 		enhancedOpens:     make(map[domain.RunID]uint64),
 		enhancedRefusals:  make(map[domain.RunID]wakeRefusal),
+		enhancedReads:     make(map[domain.RunID]*turnRead),
 		enhancedOverlaps:  make(map[domain.RunID]string),
 		enhancedWakeLocks: make(map[domain.RunID]*sync.Mutex),
 		enhancedSweeps:    make(map[domain.RunID]struct{}),
@@ -327,6 +381,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	s.sub = sub
 	s.wg.Add(3)
+	if s.cfg.Questions != nil {
+		s.wg.Add(1)
+	}
 	s.mu.Unlock()
 
 	go func() {
@@ -341,6 +398,12 @@ func (s *Service) Start(ctx context.Context) error {
 		defer s.wg.Done()
 		s.sweepEnhancedWakes()
 	}()
+	if s.cfg.Questions != nil {
+		go func() {
+			defer s.wg.Done()
+			s.sweepQuestions()
+		}()
+	}
 	return nil
 }
 

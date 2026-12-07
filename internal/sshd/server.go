@@ -15,18 +15,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/secretstore"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/signing"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // memberIDExtension is the ssh.Permissions extension carrying the
@@ -67,11 +69,14 @@ type Config struct {
 	Store       store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits       domain.RunLimits
-	Bus             events.Bus
-	Git             GitTransport
-	PTY             PTYAttacher
-	Runs            RunController
+	RunLimits domain.RunLimits
+	Bus       events.Bus
+	Git       GitTransport
+	PTY       PTYAttacher
+	Runs      RunController
+	// Recovered closes once the scheduler recovered the sessions a restart
+	// left, so no waiting launch starts before that.
+	Recovered       <-chan struct{}
 	DeleteWorkspace func(context.Context, domain.WorkspaceID, domain.MemberID) error
 	// Control owns the per-run controller lease shared by SSH and local
 	// gateway attaches. Nil preserves deployments without controller
@@ -81,6 +86,10 @@ type Config struct {
 	// Homes owns the persistent per-member home directories. It is optional
 	// in narrow unit-test configurations.
 	Homes *memberhome.Manager
+	// Logins keeps members' added logins and LoginSignIns runs their
+	// sign-ins; with either nil the server keeps none.
+	Logins       *memberhome.Logins
+	LoginSignIns LoginSignIns
 
 	// Signing holds members' commit signing keys. Nil leaves the commits
 	// the server makes unsigned.
@@ -104,6 +113,8 @@ type Config struct {
 	// startup by the reachability package; empty when the server is not
 	// on a tailnet. Reported verbatim by server.info.
 	TailnetHostname string
+	// StagingGitUnconfined is reported by server.info: git-view is off.
+	StagingGitUnconfined bool
 
 	// InvitesDir holds one-time invite files (<data>/invites). Empty
 	// disables member.invite and invite-code joins.
@@ -118,6 +129,9 @@ type Config struct {
 	// and admitted; under PolicyApprovedDevices, which empty selects, it
 	// waits until a person approves it.
 	EdgeAccess edgeproto.AccessPolicy
+	// ConfigPath is the server's options file, read again by server.edge
+	// for an edge-url set since the start; empty reads none.
+	ConfigPath string
 	// EdgeReviewer lets an admin bind the edge's reviewer account to a
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
@@ -134,10 +148,13 @@ type Config struct {
 	Config ConfigBackend
 	// AuthorizationMu is shared with child run admission so account and role
 	// revocation cannot race a run launch. New allocates one when omitted.
-	AuthorizationMu *sync.Mutex
+	AuthorizationMu *ctxlock.Mutex
 	// Services carries the team-feature service seams; see services.go.
 	// Each nil field disables its methods with CodeUnavailable.
 	Services Services
+	// HostStreams takes each tunnel stream a host opens from a VM: it
+	// accepts or rejects nc. Nil refuses them.
+	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.
@@ -156,6 +173,9 @@ type Config struct {
 	// re-checks its authorization; zero means defaultRevalidateInterval.
 	// Unexported test knob.
 	revalidateInterval time.Duration
+	// prSearchEvery is how often a session's pull requests are searched
+	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
+	prSearchEvery time.Duration
 	// release, build and hotfix are the release this server reports and
 	// gates clients on; an empty release means this binary's.
 	// Unexported test knobs.
@@ -164,9 +184,22 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	sshCfg  *ssh.ServerConfig
-	hostKey ssh.Signer
+	cfg Config
+	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
+	homeLockLookups sync.Map
+	// landedRefreshed holds, under landedMu, when a close check last
+	// started a fetch of each workspace's base branch.
+	landedMu        sync.Mutex
+	landedRefreshed map[domain.WorkspaceID]time.Time
+	sshCfg          *ssh.ServerConfig
+	hostKey         ssh.Signer
+	// prSearched holds, under prMu, the sessions whose pull requests were
+	// searched for in the last prSearchEvery, true for one to search again
+	// when that ends. prSearches holds each member's *rate.Limiter of
+	// those searches.
+	prMu       sync.Mutex
+	prSearched map[domain.RunID]bool
+	prSearches sync.Map
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a
 	// flood relayed by an edge cannot shed direct and tailnet clients.
 	handshakes     chan struct{}
@@ -176,6 +209,15 @@ type Server struct {
 	// edgeOwner records ownership at the edge; nil while no edge agent
 	// runs. Guarded by mu.
 	edgeOwner EdgeOwner
+	// noticesErr is the last error reading the edge's stored notices,
+	// empty after a read that succeeded, so server.edge logs each once.
+	noticesErr atomic.Pointer[string]
+	// configErr is the same for reading the options file's edge-url.
+	configErr atomic.Pointer[string]
+	// connectorNoticesErr is the last error reading the edge's stored
+	// notices for connectors, empty after a read that succeeded, so each
+	// is logged once.
+	connectorNoticesErr atomic.Pointer[string]
 	// tailnetDashboardURL and tailnetDashboardErr are what server.info
 	// reports as dashboard_url and tailnet_dashboard_error. Guarded by mu.
 	tailnetDashboardURL string
@@ -191,6 +233,11 @@ type Server struct {
 	// concurrent demotions must not both observe two admins and leave the
 	// deployment with none.
 	registerMu sync.Mutex
+	// sealing holds a token while a sign-ins file is encrypted or opened,
+	// which takes about 256 MiB, so the server does one at a time.
+	sealing chan struct{}
+	// sealWaiting counts the exports and imports waiting for sealing.
+	sealWaiting atomic.Int32
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
 	// account checks through the durable scheduler admission boundary, while
@@ -199,7 +246,7 @@ type Server struct {
 	// makes either admission or revocation the linearization point. Handlers
 	// that also need registerMu acquire registerMu first; authorizationMu
 	// paths never acquire registerMu or mu, so the lock order cannot cycle.
-	authorizationMu *sync.Mutex
+	authorizationMu *ctxlock.Mutex
 	handoffSeq      atomic.Uint64
 	// accessGen counts workspace access changes; see accessChanged.
 	accessGen atomic.Uint64
@@ -212,8 +259,17 @@ type Server struct {
 	// cannot acquire a replacement lock and recreate removed resources.
 	workspaceLocksMu sync.Mutex
 	workspaceLocks   map[domain.WorkspaceID]*sync.RWMutex
-	launchKeysMu     sync.Mutex
-	launchKeys       map[launchKey]*launchKeyLock
+	// launchReclaimed is when a try of a waiting launch last went to free
+	// disk, in Unix nanoseconds.
+	launchReclaimed atomic.Int64
+	// launchPruned is when ended waiting launches were last deleted.
+	launchPruned atomic.Int64
+	// launchPass keeps passes over the waiting launches from overlapping.
+	launchPass sync.Mutex
+	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
+	launchRoom   chan struct{}
+	launchKeysMu sync.Mutex
+	launchKeys   map[launchKey]*launchKeyLock
 
 	// environmentMu makes workspace.environment.set's read, merge and write
 	// of the workspace row and its secret file one step, also for
@@ -255,6 +311,12 @@ type Server struct {
 	// caps claimRunSSH applies.
 	runSSHMu    sync.Mutex
 	runSSHConns map[domain.RunID]map[domain.MemberID]int
+
+	// hosts is what the server knows of its hosts' links.
+	hosts *hostRegistry
+	// tailscaledSocket is where a host check looks for a tailscaled that
+	// started after this server.
+	tailscaledSocket string
 }
 
 // New builds a server, loading (or generating) the host key.
@@ -269,7 +331,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, errors.New("sshd: config requires Store, Bus, Git, PTY, and Runs")
 	}
 	if cfg.AuthorizationMu == nil {
-		cfg.AuthorizationMu = &sync.Mutex{}
+		cfg.AuthorizationMu = &ctxlock.Mutex{}
 	}
 	policy, err := edgeproto.ParseAccessPolicy(string(cfg.EdgeAccess))
 	if err != nil {
@@ -294,6 +356,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.revalidateInterval <= 0 {
 		cfg.revalidateInterval = defaultRevalidateInterval
 	}
+	if cfg.prSearchEvery <= 0 {
+		cfg.prSearchEvery = defaultPRSearchEvery
+	}
 	if cfg.release == "" {
 		running := selfupdate.Running()
 		cfg.release, cfg.build, cfg.hotfix = running.Version, running.Build, running.Hotfix
@@ -308,6 +373,7 @@ func New(cfg Config) (*Server, error) {
 		hostKey:          signer,
 		handshakes:       make(chan struct{}, cfg.maxHandshakes),
 		edgeHandshakes:   make(chan struct{}, cfg.maxHandshakes),
+		sealing:          make(chan struct{}, 1),
 		directoryChanged: make(chan struct{}, 1),
 		conns:            make(map[net.Conn]struct{}),
 		connIdentities:   make(map[net.Conn]connIdentity),
@@ -315,9 +381,13 @@ func New(cfg Config) (*Server, error) {
 		controlFrames:    make(map[domain.MemberID]struct{}),
 		controlAttaches:  make(map[string]map[string]controlAttach),
 		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
+		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
+		launchRoom:       make(chan struct{}, 1),
+		hosts:            newHostRegistry(),
+		tailscaledSocket: DefaultTailscaledSocket,
 	}
-	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate}
+	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate, VerifiedPublicKeyCallback: s.verifiedKey}
 	if cfg.WhoIs != nil {
 		sc.NoClientAuth = true
 		sc.NoClientAuthCallback = s.authenticateTailnet
@@ -330,11 +400,19 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
+	if cm != nil {
+		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
+			return s.authenticateHost(ctx, cm, key, kind)
+		}
+	}
 	keyLine := string(ssh.MarshalAuthorizedKey(key))
 	m, err := s.cfg.Store.GetMemberByPublicKey(ctx, keyLine)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("sshd: resolve public key: %w", err)
+		}
+		if err := s.refuseHostKey(ctx, keyLine); err != nil {
+			return nil, err
 		}
 		if perms, ok, derr := s.directDevice(ctx, key); derr != nil || ok {
 			return perms, derr
@@ -395,17 +473,22 @@ func fromLoopback(cm ssh.ConnMetadata) bool {
 
 // The CLI folds a banner onto one line, so every command is quoted. A
 // claim code names no edge, so a server on another edge needs --edge on
-// both client commands.
+// both client commands. The banner comes before the client gate, so a
+// client older than the cloudfield command is told aether.
 func firstAdminBanner(origin string, cm ssh.ConnMetadata) string {
 	edge := ""
 	if !edgeclient.Hosted(origin) {
 		edge = " --edge " + origin
 	}
 	_, port, _ := net.SplitHostPort(cm.LocalAddr().String())
+	cli := "cloudfield"
+	if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
+		cli = "aether"
+	}
 	return fmt.Sprintf("%[3]s, so it takes its first admin by SSH key only from itself or through an SSH tunnel.\n"+
-		"Claim it with a code instead: on the server run `sudo aether-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
-		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `aether link 127.0.0.1:%[2]s`.\n",
-		edge, port, protocol.FirstAdminRefusal)
+		"Claim it with a code instead: on the server run `sudo %[4]s edge claim-code`; on this machine run `%[5]s login%[1]s`, then `%[5]s link --claim <code>%[1]s`.\n"+
+		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `%[5]s link 127.0.0.1:%[2]s`.\n",
+		edge, port, protocol.FirstAdminRefusal, selfupdate.ServerCommand(), cli)
 }
 
 // storeIsFresh reports whether no member exists yet (bootstrap window).
@@ -485,6 +568,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer s.wg.Done()
 		s.replayHandoffOutbox(serveCtx, outbox, rooms, evidenceCapture)
 	}()
+	s.followReports(serveCtx)
 	s.mu.Unlock()
 
 	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
@@ -536,6 +620,10 @@ func (s *Server) spawn(fn func()) {
 	}()
 }
 
+// HostKey is the host key the server presents, the one signer of it in
+// the process.
+func (s *Server) HostKey() ssh.Signer { return s.hostKey }
+
 // Addr returns the listening address, or nil before Serve has bound it.
 func (s *Server) Addr() net.Addr {
 	s.mu.Lock()
@@ -577,7 +665,8 @@ func (s *Server) isClosed() bool {
 }
 
 // authCtx is the context the publickey callback derives its store lookup
-// from: the Serve context once serving, Background before.
+// from, and a pull request search its GitHub calls: the Serve context once
+// serving, Background before.
 func (s *Server) authCtx() context.Context {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -652,6 +741,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		cancelConn()
 	})
 
+	if perms := sconn.Permissions; perms != nil && perms.Extensions[hostIDExtension] != "" {
+		s.serveHost(connCtx, domain.HostID(perms.Extensions[hostIDExtension]), sconn, chans, reqs, abortConn)
+		return
+	}
 	id, err := resolve(connCtx, sconn)
 	if err != nil {
 		return
@@ -664,7 +757,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		slog.Info("sshd: identity revoked during handshake; dropping connection", "member", id.member, "error", err)
 		return
 	}
-	connCtx = context.WithValue(connCtx, connIdentityKey{}, id)
+	connCtx = context.WithValue(context.WithValue(connCtx, connIdentityKey{}, id), ownConnKey{}, c)
 	if id.device != "" {
 		s.spawn(func() { s.watchDevice(connCtx, id, abortConn) })
 	}
@@ -708,7 +801,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 func (s *Server) directIdentity(ctx context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
 	ext := sconn.Permissions.Extensions
 	if member := domain.MemberID(ext[memberIDExtension]); member != "" {
-		return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension]), deviceKey: ext[deviceKeyExtension]}, nil
+		return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}, nil
 	}
 	if code, ok := sconn.Permissions.Extensions[inviteCodeExtension]; ok {
 		keyLine := sconn.Permissions.Extensions[inviteKeyExtension]

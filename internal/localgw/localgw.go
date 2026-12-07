@@ -20,10 +20,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 const closeTimeout = 5 * time.Second
@@ -169,7 +169,7 @@ func (g *Gateway) authorize(r *http.Request, handshake bool) (webgate.Backend, *
 			Status: http.StatusUnauthorized,
 			Error: &protocol.Error{
 				Code:    protocol.CodeDenied,
-				Message: "a valid gateway token is required; restart `aether gui` for a fresh URL",
+				Message: "a valid gateway token is required; restart `cloudfield gui` for a fresh URL",
 			},
 		}
 	}
@@ -227,6 +227,7 @@ func (g *Gateway) requestExit(code int) {
 func (g *Gateway) Close() error {
 	g.cancel()
 	g.local.forward.Close()
+	g.local.notices.CloseIdleConnections()
 	backendErr := g.cfg.Backend.Close()
 	serveErr := g.core.Close()
 	// Wait even if never served: a rebuild's outcome must be recorded by

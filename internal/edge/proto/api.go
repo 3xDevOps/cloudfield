@@ -2,12 +2,16 @@ package edgeproto
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Edge HTTP paths. An edge answers on two origins, which one process may
@@ -55,8 +59,21 @@ const (
 	PathAccountPage = "/account"
 )
 
+// Paths served on a regional relay's origin. PathRegionalConn takes either
+// side of a connection, each with "Authorization: Bearer <pass>", its
+// RegionalPass; the side comes from the pass. PathRegionalInfo needs no
+// token.
+const (
+	PathRegionalInfo = "/v1/relay"
+	PathRegionalConn = "/v1/relay/conn/{conn_id}"
+)
+
 // DataPath is the path a server dials to attach the data socket of connID.
 func DataPath(connID string) string { return "/v1/server/data/" + connID }
+
+// RegionalConnPath is the path either side of connID dials at a regional
+// relay.
+func RegionalConnPath(connID string) string { return "/v1/relay/conn/" + connID }
 
 // ConnectPath is the path a client dials to reach serverID.
 func ConnectPath(serverID string) string { return "/v1/connect/" + serverID }
@@ -83,6 +100,17 @@ const HeaderClientAddr = "Aether-Edge-Client-Addr"
 // passes it through, so a server ignores it below that version.
 const HeaderRelayOrigin = "Aether-Edge-Relay-Origin"
 
+// HeaderRegionalRelay is RegionalRelayAccept on a client's request to
+// ConnectPath: the client can follow the edge to a regional relay. The
+// edge may then answer 200 instead of the upgrade, with the relay's
+// origin in HeaderRegionalRelay and the client side's RegionalPass in
+// HeaderRegionalPass.
+const (
+	HeaderRegionalRelay = "Aether-Edge-Regional-Relay"
+	HeaderRegionalPass  = "Aether-Edge-Regional-Pass"
+	RegionalRelayAccept = "accept"
+)
+
 // MaxRequestBodySize bounds the JSON body of any edge API request.
 const MaxRequestBodySize = 64 << 10
 
@@ -90,9 +118,16 @@ const MaxRequestBodySize = 64 << 10
 // KindHTTP connection; a larger one is refused with 413.
 const MaxHTTPBodySize = 1 << 20
 
-// ErrorBody is the JSON body of every refused edge API request.
+// ErrorBody is the JSON body of every refused edge API request. Retired
+// is set on the 410 Gone of a retired address of the edge.
 type ErrorBody struct {
-	Error string `json:"error"`
+	Error   string   `json:"error"`
+	Retired *Retired `json:"retired,omitempty"`
+}
+
+// Retired names the relay origin that replaces a retired one.
+type Retired struct {
+	Replacement string `json:"replacement"`
 }
 
 // Refusal is a refusal message the edge sends as ErrorBody.Error, with the
@@ -101,12 +136,27 @@ type ErrorBody struct {
 type Refusal string
 
 const (
-	RefusalTokenRequired  Refusal = "device token required"
-	RefusalTokenRevoked   Refusal = "device token revoked"
-	RefusalNotMember      Refusal = "not a member of this server"
-	RefusalUnknownServer  Refusal = "unknown server"
-	RefusalNotConnected   Refusal = "server is not connected to the edge"
-	RefusalNotClaimed     Refusal = "server is connected to the edge but not claimed"
+	RefusalTokenRequired Refusal = "device token required"
+	RefusalTokenRevoked  Refusal = "device token revoked"
+	RefusalNotMember     Refusal = "not a member of this server"
+	RefusalUnknownServer Refusal = "unknown server"
+	RefusalNotConnected  Refusal = "server is not connected to the edge"
+	RefusalNotClaimed    Refusal = "server is connected to the edge but not claimed"
+	RefusalLeaving       Refusal = "server is leaving the edge and accepts no new claims"
+	// RefusalClaimUnsigned refuses a claim of a server whose control
+	// messages on its connection are not signed, and an ownership report
+	// sent on such a connection. RefusalClaimDSA is its text for a server
+	// with a DSA host key, which signs none. RefusalNoFirstMessage refuses
+	// a claim of a server whose connection sent no message by the end of
+	// its enrollment, so the edge cannot tell whether it signs.
+	RefusalClaimUnsigned Refusal = "this server does not sign its control messages to the edge (sign_frames), which a claim through the edge needs; " +
+		"update the server to a release that has it, then claim again"
+	RefusalClaimDSA Refusal = "this server's host key is DSA, which never signs control messages to the edge (sign_frames), which a claim through the edge needs; " +
+		"the server needs a host key of another type"
+	RefusalNoFirstMessage Refusal = "the server sent no control message within 10 seconds of connecting to the edge; claim again"
+	// RefusalBusy refuses an enrollment whose write to the edge's database
+	// could not start within the store's writer wait.
+	RefusalBusy           Refusal = "the edge is busy and could not record this in time; try again shortly"
 	RefusalNotAttached    Refusal = "server did not attach"
 	RefusalTooMany        Refusal = "too many attempts"
 	RefusalConnLimit      Refusal = "connection limit reached"
@@ -137,7 +187,7 @@ func (r Refusal) Status() int {
 		return http.StatusConflict
 	case RefusalTooMany, RefusalConnLimit:
 		return http.StatusTooManyRequests
-	case RefusalNotConnected:
+	case RefusalNotConnected, RefusalLeaving, RefusalNoFirstMessage, RefusalBusy:
 		return http.StatusServiceUnavailable
 	case RefusalNotAttached:
 		return http.StatusGatewayTimeout
@@ -158,10 +208,12 @@ const (
 )
 
 // DeviceStartRequest registers a client install: its label and its device
-// key as an authorized_keys line.
+// key as an authorized_keys line. RelayOrigin is the relay origin the
+// client signs in for; an edge that does not know the field ignores it.
 type DeviceStartRequest struct {
-	Label string `json:"label"`
-	Key   string `json:"key"`
+	Label       string `json:"label"`
+	Key         string `json:"key"`
+	RelayOrigin string `json:"relay_origin,omitempty"`
 }
 
 // Validate checks the label and parses the key.
@@ -251,13 +303,63 @@ type AccountSummary struct {
 
 // EdgeInfo answers GET PathEdgeInfo on the relay origin: the sign-in
 // origin, the key grants are signed with and its EdgeKeyFingerprint, and
-// the protocol versions the edge speaks.
+// the protocol versions the edge speaks. Retiring, set only while the
+// operator marks this origin's pair retiring, is the replacement relay
+// origin, with RetiringDate as in HeaderRetiring; Validate does not read
+// them, and a reader checks them with ParseRetiring.
 type EdgeInfo struct {
 	SigninOrigin string            `json:"signin_origin"`
 	Key          ed25519.PublicKey `json:"key"`
 	Fingerprint  string            `json:"fingerprint"`
 	Version      int               `json:"version"`
 	MinVersion   int               `json:"min_version"`
+	Retiring     string            `json:"retiring,omitempty"`
+	RetiringDate string            `json:"retiring_date,omitempty"`
+}
+
+// RegionalInfo answers GET PathRegionalInfo on a regional relay: its
+// release, its own origin, the EdgeKeyFingerprint of each key it checks
+// passes against, its clock, whether it is draining, and the bytes it
+// copied, both directions together, since it started. Fingerprints lists
+// one or two keys in the relay's configured order; Fingerprint is the
+// first, the only one relays before Fingerprints report and older readers
+// read.
+type RegionalInfo struct {
+	Release      string    `json:"release"`
+	Origin       string    `json:"origin"`
+	Fingerprint  string    `json:"fingerprint"`
+	Fingerprints []string  `json:"fingerprints,omitempty"`
+	Time         time.Time `json:"time"`
+	Draining     bool      `json:"draining"`
+	RelayedBytes uint64    `json:"relayed_bytes"`
+}
+
+// ErrOtherEdgeKey is the error, wrapped, RegionalInfo.Check returns for a
+// regional relay that holds none of an edge's key.
+var ErrOtherEdgeKey = errors.New("other edge key")
+
+// Check returns nil when i is the answer of a regional relay that serves
+// origin, written as CanonicalOrigin writes it, checks passes against key,
+// among others or alone, and is not draining, and otherwise says which of
+// these is not so.
+func (i RegionalInfo) Check(origin string, key ed25519.PublicKey) error {
+	held := i.Fingerprints
+	if len(held) == 0 {
+		held = []string{i.Fingerprint}
+	}
+	switch want := EdgeKeyFingerprint(key); {
+	case i.Draining:
+		return errors.New("draining")
+	case !slices.Contains(held, want):
+		quoted := make([]string, len(held))
+		for n, fp := range held {
+			quoted[n] = strconv.Quote(fp)
+		}
+		return fmt.Errorf("%w: the relay holds %s, this edge's is %s", ErrOtherEdgeKey, strings.Join(quoted, " and "), want)
+	case CanonicalOrigin(i.Origin) != origin:
+		return fmt.Errorf("other origin: the relay serves %q", i.Origin)
+	}
+	return nil
 }
 
 // Validate checks that SigninOrigin is a canonical Origin, that Key is an
@@ -278,6 +380,33 @@ func (i EdgeInfo) Validate() error {
 		return fmt.Errorf("edgeproto: edge speaks versions %d to %d", i.MinVersion, i.Version)
 	}
 	return nil
+}
+
+// UnmarshalJSON decodes an EdgeInfo, leaving Retiring and RetiringDate
+// empty when either is present and not a string, null included: a notice
+// an edge sends in a form this build does not read never fails the rest.
+func (i *EdgeInfo) UnmarshalJSON(data []byte) error {
+	type plain EdgeInfo
+	var v struct {
+		plain
+		Retiring     json.RawMessage `json:"retiring"`
+		RetiringDate json.RawMessage `json:"retiring_date"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*i = EdgeInfo(v.plain)
+	var retiring, date string
+	if optionalString(v.Retiring, &retiring) && optionalString(v.RetiringDate, &date) {
+		i.Retiring, i.RetiringDate = retiring, date
+	}
+	return nil
+}
+
+// optionalString decodes raw into s, true when raw is absent or a
+// string; null is neither.
+func optionalString(raw json.RawMessage, s *string) bool {
+	return raw == nil || (raw[0] == '"' && json.Unmarshal(raw, s) == nil)
 }
 
 // RequestHost is the host name r names, lowercase, without a port or a

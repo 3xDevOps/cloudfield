@@ -9,7 +9,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/Aether/internal/mcpbridge"
+	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
+	"github.com/3xDevOps/cloudfield/internal/ops"
 )
 
 // bridgeTools lists the tools the assistant's MCP bridge serves.
@@ -53,6 +54,14 @@ func TestInstructionsNameOnlyToolsThatExistOrAreMarkedOptional(t *testing.T) {
 	}
 	if len(optional) == 0 {
 		t.Fatal("the optional tool list is empty")
+	}
+	for _, o := range optional {
+		if strings.HasSuffix(o, "*") {
+			continue
+		}
+		if !slices.ContainsFunc(ops.Ops, func(op ops.Op) bool { return op.Name == o }) {
+			t.Errorf("the optional list names %s, which no op registers", o)
+		}
 	}
 	known := func(name string) bool {
 		return slices.ContainsFunc(optional, func(o string) bool {

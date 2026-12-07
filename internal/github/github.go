@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"gopkg.in/yaml.v3"
 )
 
@@ -203,9 +203,71 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	return account, pr, nil
 }
 
+// SessionPullRequest is a pull request of Repository, an owner/name in
+// lower case, opened at CreatedAt.
+type SessionPullRequest struct {
+	Repository string
+	Number     int
+	CreatedAt  time.Time
+	PullRequest
+}
+
+// SessionPullRequests lists, oldest first, the pull requests member's
+// GitHub login opened whose description has the line agents of run end it
+// with. It is one search; search matches words, so each result is kept
+// only when that login opened it and the line is whole.
+func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberID, run domain.RunID) ([]SessionPullRequest, error) {
+	token, account, err := s.Credentials(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	marker := "Opened from Cloudfield session " + string(run)
+	query := url.Values{
+		"q":        {"is:pr author:" + account.Login + ` in:body "` + marker + `"`},
+		"sort":     {"created"},
+		"order":    {"asc"},
+		"per_page": {strconv.Itoa(pageSize)},
+	}
+	var found struct {
+		Items []struct {
+			Number        int       `json:"number"`
+			URL           string    `json:"html_url"`
+			State         string    `json:"state"`
+			RepositoryURL string    `json:"repository_url"`
+			Body          string    `json:"body"`
+			CreatedAt     time.Time `json:"created_at"`
+			User          struct {
+				Login string `json:"login"`
+			} `json:"user"`
+			PullRequest *struct {
+				MergedAt *time.Time `json:"merged_at"`
+			} `json:"pull_request"`
+		} `json:"items"`
+	}
+	if _, err = s.get(ctx, token, "/search/issues?"+query.Encode(), &found); err != nil {
+		return nil, err
+	}
+	var out []SessionPullRequest
+	for _, item := range found.Items {
+		repository := strings.ToLower(strings.TrimPrefix(item.RepositoryURL, "https://api.github.com/repos/"))
+		marked := slices.ContainsFunc(strings.Split(item.Body, "\n"), func(line string) bool { return strings.TrimSpace(line) == marker })
+		if item.PullRequest == nil || item.Number <= 0 || item.State != "open" && item.State != "closed" || !validFullName(repository) ||
+			!strings.EqualFold(item.User.Login, account.Login) || !marked {
+			continue
+		}
+		pr := SessionPullRequest{Repository: repository, Number: item.Number, CreatedAt: item.CreatedAt,
+			PullRequest: PullRequest{URL: item.URL, State: item.State, MergedAt: item.PullRequest.MergedAt}}
+		if pr.MergedAt != nil {
+			pr.State = "merged"
+		}
+		out = append(out, pr)
+	}
+	return out, nil
+}
+
 func parseCredential(data []byte) (string, string, error) {
 	if len(data) == 0 {
-		return "", "", errors.New("github: no native gh login found; run aether github connect")
+		return "", "", fmt.Errorf("%w; run cloudfield github connect", ErrNoLogin)
 	}
 	type user struct {
 		Token string `yaml:"oauth_token"`

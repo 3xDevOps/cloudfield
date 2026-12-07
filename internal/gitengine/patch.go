@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
@@ -62,8 +62,8 @@ type PatchRequest struct {
 //
 // It is read-only from the agent's point of view: the worktree is staged
 // into a scratch index, and the blobs staging hashes go to a scratch object
-// directory beside it, with the checkout's own objects readable as an
-// alternate (and the snapshot store's, for a render that starts at a tree).
+// directory beside it, with the checkout reader (checkoutReader) readable as
+// an alternate (and the snapshot store's, for a render that starts at a tree).
 // Nothing under the checkout's .git is written.
 func (e *Engine) RunPatch(ctx context.Context, run domain.RunID, req PatchRequest) (Patch, error) {
 	checkout, err := e.checkoutPath(run)
@@ -140,15 +140,16 @@ func (e *Engine) renderPatch(ctx context.Context, run domain.RunID, checkout str
 // snapshotObjects is a snapshot store's object directory to read base from
 // when it is a recorded tree, empty for a commit the checkout holds.
 func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base, snapshotObjects string, maxBytes int) (Patch, error) {
-	if err := e.checkCaptureBounds(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
+	held, err := e.heldRepo(run)
+	if err != nil {
 		return Patch{}, err
 	}
-	dir, err := os.MkdirTemp("", "aether-patch-")
+	dir, err := os.MkdirTemp("", "cloudfield-patch-")
 	if err != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch index for session %s: %w", run, err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	index, err := e.scratchIndex(dir, checkout, run)
+	index, err := e.scratchIndex(ctx, dir, checkout, run)
 	if err != nil {
 		return Patch{}, err
 	}
@@ -157,10 +158,13 @@ func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base
 			return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, err)
 		}
 	}
+	if err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false); err != nil {
+		return Patch{}, err
+	}
 	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
 		return Patch{}, addErr
 	}
-	if err = e.checkStagedBounds(ctx, checkout, index); err != nil {
+	if err = e.checkStagedBounds(ctx, run, checkout, index); err != nil {
 		return Patch{}, err
 	}
 	text, truncated, err := e.gitStaged(ctx, checkout, index, maxBytes,
@@ -214,7 +218,7 @@ func (e *Engine) recordedStoreLocked(ctx context.Context, run domain.RunID, chec
 			return "", fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	store, err := e.snapshotStorePath(run)
+	store, err := e.checkedStore(ctx, run)
 	if err != nil {
 		return "", err
 	}

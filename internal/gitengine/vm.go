@@ -10,9 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // VM is where checkouts that live on their session VM's disks come from.
@@ -26,7 +27,10 @@ type VM struct {
 
 // VMDisks is the part of the VM image store checkout disks come from.
 type VMDisks interface {
-	NewCheckoutDisk(ctx context.Context, key string, size int64, fill func(ctx context.Context, dir string) error, path string) error
+	NewCheckoutDisk(ctx context.Context, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error, path string) error
+	KeepCheckoutDisk(ctx context.Context, group, slot, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error) error
+	KeptCheckoutDisks(group string) ([]string, error)
+	ForgetCheckoutDisks(group string) error
 }
 
 const (
@@ -44,14 +48,14 @@ const (
 
 // createVMCheckout claims the run branch and records the checkout; its
 // disk is made when the VM is created, which knows the user who owns it.
-func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, task, origin string) (string, string, error) {
-	branch, err := e.uniqueRunBranch(ctx, repo, baseCommit, run, task)
+func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, task, origin string, spare bool) (string, string, error) {
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, run, task, spare)
 	if err != nil {
 		return "", "", err
 	}
 	release := func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", "refs/heads/"+branch, baseCommit); delErr != nil {
+		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch", "run", run, "branch", branch, "error", delErr)
 		}
 	}
@@ -59,7 +63,7 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 		release()
 		return "", "", fmt.Errorf("gitengine: create checkout for session %s: %w", run, err)
 	}
-	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin}
+	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Spare: spare, RecordsWatch: true}
 	if err := e.writeRunMeta(run, meta); err != nil {
 		release()
 		return "", "", err
@@ -71,6 +75,18 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 func (e *Engine) IsVMCheckout(run domain.RunID) bool {
 	meta, err := e.readRunMeta(run)
 	return err == nil && meta.VM
+}
+
+// HostCheckout reports that run's checkout is a directory on the server,
+// which outlives the session's sandbox. It is false when that cannot be
+// read, so a caller never takes a VM's only copy for one the server holds.
+func (e *Engine) HostCheckout(run domain.RunID) bool {
+	meta, err := e.readRunMeta(run)
+	if err != nil || meta.VM {
+		return false
+	}
+	_, err = e.existingCheckoutPath(run)
+	return err == nil
 }
 
 // VMCheckoutDisk returns the qcow2 disk of the checkout at path, a checkout
@@ -96,10 +112,7 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if e.cfg.VM == nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", key)
 	}
-	id := guest.Checkout{
-		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
-		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid,
-	}
+	id := vmCheckout(key, meta, uid, gid)
 	lock := e.snapshotLock(key)
 	lock.Lock()
 	defer lock.Unlock()
@@ -119,22 +132,144 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if err != nil {
 		return "", guest.Checkout{}, false, err
 	}
-	prepared := "checkout-" + string(meta.Workspace) + "-" + meta.Base + "-" + strconv.Itoa(uid) + "-" + strconv.Itoa(gid)
-	err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, func(buildCtx context.Context, dir string) error {
-		return e.fillPreparedCheckout(buildCtx, repo, meta.Base, filepath.Join(dir, PreparedDir), uid, gid)
-	}, disk)
-	if err != nil {
+	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, meta.Base, uid, gid)
+	if err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
+	// Only the base branch's own commit is kept: a session from an older
+	// commit or from its parent session's branch must not take the place of
+	// the disk the next launch needs.
+	if meta.BaseBranch != "" && !isRunBranch(meta.BaseBranch) && readRefBestEffort(ctx, e, repo, "refs/heads/"+meta.BaseBranch) == meta.Base {
+		if err = e.cfg.VM.Disks.KeepCheckoutDisk(ctx, string(meta.Workspace), preparedSlot(uid, gid), prepared, vmCheckoutDiskBytes, need, fill); err != nil {
+			return "", guest.Checkout{}, false, fmt.Errorf("gitengine: keep the prepared checkout disk of session %s: %w", key, err)
+		}
+	}
 	return disk, id, true, nil
+}
+
+// VMCheckout is who the checkout of key on a disk of its VM is now, its
+// files owned by uid:gid, for the VM to record at a boot: a claim moves a
+// spare session's base and branch. ok is false for a checkout that is gone
+// or on the server's disk.
+func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, bool, error) {
+	meta, err := e.readRunMeta(key)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		return guest.Checkout{}, false, nil
+	}
+	if err != nil || !meta.VM {
+		return guest.Checkout{}, false, err
+	}
+	return vmCheckout(key, meta, uid, gid), true, nil
+}
+
+func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
+	return guest.Checkout{
+		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
+		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare,
+	}
+}
+
+func preparedSlot(uid, gid int) string { return strconv.Itoa(uid) + "-" + strconv.Itoa(gid) }
+
+// preparedCheckout is the key of the prepared disk of base for uid:gid,
+// about how many bytes its checkout takes, and what writes that checkout.
+func (e *Engine) preparedCheckout(ws domain.WorkspaceID, repo, base string, uid, gid int) (key string, need func(context.Context) (uint64, error), fill func(context.Context, string) error) {
+	key = "checkout-" + string(ws) + "-" + base + "-" + preparedSlot(uid, gid)
+	need = func(ctx context.Context) (uint64, error) { return e.preparedCheckoutBytes(ctx, repo, base) }
+	fill = func(ctx context.Context, dir string) error {
+		return e.fillPreparedCheckout(ctx, ws, repo, base, filepath.Join(dir, PreparedDir), uid, gid)
+	}
+	return key, need, fill
+}
+
+var errCheckoutTooLarge = errors.New("gitengine: the files of the base commit do not fit a checkout disk")
+
+// preparedCheckoutBytes is about what fillPreparedCheckout writes: a copy of
+// repo's objects, and the files of base.
+func (e *Engine) preparedCheckoutBytes(ctx context.Context, repo, base string) (uint64, error) {
+	out, _, err := e.gitBareBounded(ctx, repo, -1, "count-objects", "-v")
+	if err != nil {
+		return 0, err
+	}
+	var objects uint64
+	for line := range strings.SplitSeq(out, "\n") {
+		for _, field := range []string{"size: ", "size-pack: "} {
+			if kib, ok := strings.CutPrefix(line, field); ok {
+				n, parseErr := strconv.ParseUint(kib, 10, 64)
+				if parseErr != nil {
+					return 0, fmt.Errorf("gitengine: size of the objects of %s: %w", repo, parseErr)
+				}
+				objects += n << 10
+			}
+		}
+	}
+	files, err := e.treeBytes(ctx, repo, base, vmCheckoutDiskBytes, errCheckoutTooLarge)
+	return objects + files, err
+}
+
+// prepareCheckouts builds, in the background, the prepared checkout disk of
+// the base branch's new commit for every owner a session of ws started as,
+// so the next launch does not build it. A workspace builds for one commit at
+// a time and skips a commit the base has left by the time its turn comes.
+func (e *Engine) prepareCheckouts(ws domain.WorkspaceID, repo, base string) {
+	if e.cfg.VM == nil {
+		return
+	}
+	e.mu.Lock()
+	_, building := e.prepareNext[ws]
+	e.prepareNext[ws] = base
+	e.mu.Unlock()
+	if building {
+		return
+	}
+	e.preparing.Go(func() {
+		for {
+			e.prepareSlots(ws, repo, base)
+			e.mu.Lock()
+			next := e.prepareNext[ws]
+			if next == base {
+				delete(e.prepareNext, ws)
+			}
+			e.mu.Unlock()
+			if next == base {
+				return
+			}
+			base = next
+		}
+	})
+}
+
+func (e *Engine) prepareSlots(ws domain.WorkspaceID, repo, base string) {
+	slots, err := e.cfg.VM.Disks.KeptCheckoutDisks(string(ws))
+	if err != nil {
+		slog.Warn("gitengine: list kept checkout disks", "workspace", ws, "error", err)
+		return
+	}
+	for _, slot := range slots {
+		e.mu.Lock()
+		superseded := e.prepareNext[ws] != base
+		e.mu.Unlock()
+		if superseded || e.pruneCtx.Err() != nil {
+			return
+		}
+		var uid, gid int
+		if _, scanErr := fmt.Sscanf(slot, "%d-%d", &uid, &gid); scanErr != nil {
+			slog.Warn("gitengine: kept checkout disk has no owner", "workspace", ws, "slot", slot, "error", scanErr)
+			continue
+		}
+		key, need, fill := e.preparedCheckout(ws, repo, base, uid, gid)
+		if keepErr := e.cfg.VM.Disks.KeepCheckoutDisk(e.pruneCtx, string(ws), slot, key, vmCheckoutDiskBytes, need, fill); keepErr != nil {
+			slog.Warn("gitengine: prepare checkout disk", "workspace", ws, "base", base, "error", keepErr)
+		}
+	}
 }
 
 // fillPreparedCheckout makes the checkout a prepared disk holds: a
 // self-contained clone at base on PreparedBranch, owned by uid:gid. The
 // clone copies the objects, so the ownership change never reaches the
 // workspace repository.
-func (e *Engine) fillPreparedCheckout(ctx context.Context, repo, base, dir string, uid, gid int) error {
-	if _, err := e.git(ctx, "", "clone", "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
+func (e *Engine) fillPreparedCheckout(ctx context.Context, ws domain.WorkspaceID, repo, base, dir string, uid, gid int) error {
+	if err := e.cloneRepo(ctx, ws, dir, "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
 		return err
 	}
 	if _, err := e.git(ctx, dir, "checkout", "--quiet", "-b", PreparedBranch, base); err != nil {
@@ -158,6 +293,15 @@ func ChownCheckout(dir string, uid, gid int) error {
 // publishVM publishes the run branch at the HEAD of the checkout in the VM.
 func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) (string, error) {
 	g, err := e.vmGit(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) {
+		head, stagedErr := e.publishStaged(ctx, run, meta)
+		if stagedErr != nil {
+			return "", stagedErr
+		}
+		if head != "" {
+			return head, nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -165,27 +309,25 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return head, e.publishVMHead(ctx, run, meta, head)
+	return e.publishVMHead(ctx, run, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot
 // store keeps the history, detached first: it keeps borrowing the fork
 // point from the workspace repository, pinned there, and holds the rest.
 func (e *Engine) removeVMCheckout(ctx context.Context, run domain.RunID, checkout, metaPath string) error {
-	e.repoMaintenanceMu.Lock()
-	defer e.repoMaintenanceMu.Unlock()
-	lock := e.snapshotLock(run)
-	lock.Lock()
-	defer lock.Unlock()
-	if err := e.detachVMStore(ctx, run); err != nil {
+	release, err := e.detachVMStore(ctx, run)
+	defer release()
+	if err != nil {
 		return err
 	}
-	if err := e.cfg.RemoveCheckout(ctx, checkout); err != nil {
+	if err = e.cfg.RemoveCheckout(ctx, checkout); err != nil {
 		return fmt.Errorf("gitengine: remove checkout disk of session %s: %w", run, err)
 	}
-	if err := os.Remove(metaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err = os.Remove(metaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, err)
 	}
+	e.forgetHeldPin(run)
 	return nil
 }
 
@@ -232,34 +374,57 @@ func (e *Engine) ServeVMSync(ctx context.Context, run domain.RunID, stream io.Re
 	return err
 }
 
-func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) error {
-	store, err := e.snapshotStorePath(run)
+// detachVMStore is detachSnapshotStore for a session in a VM, whose store
+// borrows the workspace repository's objects from the start.
+func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) (release func(), err error) {
+	defer func() {
+		if err != nil {
+			slog.Warn("gitengine: a session's history could not be shared and stays as it was", "run", string(run), "error", err)
+		}
+	}()
+	if release, err = e.lockHistory(ctx, run); err != nil {
+		return release, err
+	}
+	store, repo, err := e.prepareVMDetach(ctx, run)
+	if err != nil || store == "" {
+		return release, err
+	}
+	release()
+	// Evidence that read the final tree before this removal may still read it.
+	keep := func() ([]string, error) {
+		meta, metaErr := e.readRunMeta(run)
+		if metaErr != nil || meta.FinalTree == "" || !e.hasObject(ctx, store, meta.FinalTree) {
+			return nil, metaErr
+		}
+		return []string{meta.FinalTree}, nil
+	}
+	release, err = e.shareHistory(ctx, run, store, repo, "", keep, e.lockHistory)
 	if err != nil {
-		return err
+		return release, fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
+	}
+	return release, nil
+}
+
+func (e *Engine) prepareVMDetach(ctx context.Context, run domain.RunID) (store, repo string, err error) {
+	store, err = e.snapshotStorePath(run)
+	if err != nil {
+		return "", "", err
 	}
 	if _, statErr := os.Stat(filepath.Join(store, "HEAD")); errors.Is(statErr, fs.ErrNotExist) {
-		return nil
+		return "", "", nil
 	} else if statErr != nil {
-		return statErr
+		return "", "", statErr
 	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if err = e.retainRecordedSnapshotTrees(ctx, meta.Workspace, run, store); err != nil {
-		return err
+		return "", "", err
 	}
-	repo, err := e.repoPath(meta.Workspace)
+	repo, err = e.repoPath(meta.Workspace)
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	// Evidence that read the final tree before this removal may still read it.
-	var keep []string
-	if meta.FinalTree != "" && e.hasObject(ctx, store, meta.FinalTree) {
-		keep = append(keep, meta.FinalTree)
-	}
-	if err = e.shareHistory(ctx, run, store, repo, keep...); err != nil {
-		return fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
-	}
-	return nil
+	return store, repo, nil
 }

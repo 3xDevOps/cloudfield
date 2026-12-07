@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 func init() {
@@ -27,7 +28,7 @@ func runServers(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: cloudfield servers [--edge <url>]")
+		return errors.New(named("usage: cloudfield servers [--edge <url>]"))
 	}
 	client, err := edgeClient(*edgeURL)
 	if err != nil {
@@ -38,7 +39,7 @@ func runServers(args []string) error {
 		return err
 	}
 	if len(servers) == 0 {
-		fmt.Printf("no servers yet on %s; claim one with: aether link --claim <code>\n", client.Host())
+		fmt.Printf(named("no servers yet on %s; claim one with: cloudfield link --claim <code>\n"), client.Host())
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -53,8 +54,8 @@ func runServers(args []string) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	fmt.Println("link by the id the server's admin gave you, or that aether-server edge status printed: aether link <id>")
-	fmt.Println("link from this list, which the edge supplies: aether link --from-edge <id>")
+	fmt.Println(named("link by the id the server's admin gave you, or that aether-server edge status printed: cloudfield link <id>"))
+	fmt.Println(named("link from this list, which the edge supplies: cloudfield link --from-edge <id>"))
 	return nil
 }
 

@@ -1,18 +1,34 @@
 name: Free runner disk
 description: >
-  Delete preinstalled toolchains no Aether job uses, so the Docker image
-  builds and Go caches of a job fit the runner's disk. The Android build
-  uses its own pinned SDK container, not the runner's SDK. Later steps get
-  TMPDIR=/t on the root disk: Blacksmith's tmpfs /tmp fails the server's
-  disk-headroom check, and /t keeps test socket paths under the unix
-  limit. sudo steps must pass it through.
+  Delete preinstalled toolchains no Cloudfield job uses, so the Docker image
+  builds and Go caches of a job fit a hosted runner's disk. The Android
+  build uses its own pinned SDK container, not the runner's SDK. The
+  deletion takes one to three minutes, so start hands it to systemd and
+  returns; finish, placed before the job's first test step, waits for it
+  and fails if it failed. Only steps that read none of the deleted paths
+  may run between the two.
+inputs:
+  mode:
+    description: "start or finish"
+    required: true
 runs:
   using: composite
   steps:
-    - shell: bash
+    - if: inputs.mode == 'start'
+      shell: bash
       run: |
-        df -h / /tmp
-        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-        sudo install -d -m 1777 /t
-        echo "TMPDIR=/t" >> "$GITHUB_ENV"
         df -h /
+        sudo systemd-run --quiet --unit=free-disk --property=RemainAfterExit=yes \
+          rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+    # RemainAfterExit keeps the unit after rm exits: exited when rm
+    # succeeded, failed when it did not, dead when start never ran.
+    - if: inputs.mode == 'finish'
+      shell: bash
+      run: |
+        while state=$(systemctl show free-disk --property=SubState --value) && [ "$state" = running ]; do sleep 1; done
+        sudo journalctl --unit=free-disk --no-pager --output=cat
+        df -h /
+        if [ "$state" != exited ]; then
+          echo "::error::deleting the preinstalled toolchains ended $state ($(systemctl show free-disk --property=Result --value))"
+          exit 1
+        fi

@@ -1,10 +1,10 @@
 package server
 
 import (
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 // Compile-time assertions that the Wave 1 providers satisfy the
@@ -13,6 +13,7 @@ var (
 	_ scheduler.GitEngine = (*gitengine.Engine)(nil)
 	_ scheduler.PTYHost   = (*ptyhost.Host)(nil)
 	_ sshd.GitTransport   = (*gitengine.Engine)(nil)
+	_ sshd.WorkLander     = (*gitengine.Engine)(nil)
 	_ sshd.PTYAttacher    = (*ptyhost.Host)(nil)
 	_ sshd.RunController  = (*scheduler.Scheduler)(nil)
 

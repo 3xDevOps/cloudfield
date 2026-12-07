@@ -6,7 +6,7 @@
 > privacy policy URL of the Claude listing
 > ([claude-connector.md](../claude-connector.md)). The facts below describe
 > origin/main at cabcf962; recheck each against the code at the commit that
-> is deployed to `edge.onaether.dev` before publishing. Bracketed items are
+> is deployed to `edge.cloudfield.ai` before publishing. Bracketed items are
 > decisions for the owner.
 
 Effective: [date of publication]
@@ -15,20 +15,24 @@ Effective: [date of publication]
 
 The Cloudfield connector lets ChatGPT, from OpenAI, and Claude, from Anthropic,
 read and act on the coding agents running on a Cloudfield server you are a
-member of. It is reached at `https://edge.onaether.dev/mcp`. This policy
+member of. It is reached at `https://edge.cloudfield.ai/mcp`. This policy
 covers what the connector collects, returns, stores and logs. The Cloudfield
 Android app, the dashboard and the edge's other functions are covered by
 the [Cloudfield privacy policy](../privacy.md).
+
+As of 2026-11-26 the project edge also answers at `edge.onaether.dev` and
+`auth.onaether.dev`, and at `https://edge.onaether.dev/mcp` for connectors
+set up there; this policy covers those addresses too.
 
 Cloudfield is self-hosted. Three parties handle connector data:
 
 | Party | Role |
 | --- | --- |
-| 3xDevOps, publisher of Cloudfield, operating `edge.onaether.dev` and `auth.onaether.dev` (the project edge) | Signs you in with GitHub and relays each connector request to your server |
+| 3xDevOps, publisher of Cloudfield, operating `edge.cloudfield.ai` and `auth.cloudfield.ai` (the project edge) | Signs you in with GitHub and relays each connector request to your server |
 | The administrator of the Cloudfield server you connect | Runs the server that executes every tool call and holds your runs. 3xDevOps does not operate it unless it is your administrator |
 | OpenAI (ChatGPT) or Anthropic (Claude), whichever app you connect | Sends tool calls and receives tool results inside your conversation, under its own privacy policy |
 
-Contact for this policy: [team@onaether.dev]. Issues:
+Contact for this policy: [team@cloudfield.ai]. Issues:
 <https://github.com/3xDevOps/cloudfield/issues>.
 
 ## What the connector receives from ChatGPT or Claude
@@ -54,8 +58,8 @@ files, location, or any OpenAI or Anthropic user id.
   GitHub usernames that wrote them, questions and messages, and
   team memory notes with their author's name.
 
-No tool returns member email addresses or logins. Every member of a Cloudfield
-server can read every run on it, so results can include your teammates'
+No tool returns member email addresses or logins. A member can read every
+run whose workspaces they all reach, so results can include your teammates'
 work. Once a result reaches OpenAI or Anthropic, its handling is governed
 by their policies, not this one.
 
@@ -70,7 +74,7 @@ by their policies, not this one.
 | Your Cloudfield server, connectors table | Your member id, device, app client id and name, redirect host, granted scopes, created and last-used times, and SHA-256 hashes of the tokens | Until revoked, or your member or device is removed |
 | Your Cloudfield server, tokens | Access tokens valid 1 hour; refresh tokens valid 30 days and replaced on every use | Hashes only |
 | Your Cloudfield server, log | One line per write call: connector id, member id, method, target id and result. A line when a connector is authorized, created or revoked. Read calls are not logged | The server administrator's log retention |
-| Your Cloudfield server, audit history | Each call that changes something made through a connector or the built-in assistant, including refused calls; connectors created, revoked, or removed with your member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device and sign-in removals, member merges, and Slack link codes and unlinks. Each entry: time, member, how the call arrived (connector with its client and id, assistant, dashboard or CLI), method, workspace, target id and outcome. Never tokens, parameters or message bodies. Read calls are not recorded | For each member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect. Entries outlive the member and connector they name |
+| Your Cloudfield server, audit history | Each call that changes something made through a connector or the built-in assistant, including refused calls; connectors created, revoked, or removed with your member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device approvals and removals, sign-in removals, member merges, and Slack link codes and unlinks. Each entry: time, member, how the call arrived (connector with its client and id, assistant, dashboard or CLI), method, workspace, target id and outcome. Never tokens, parameters or message bodies. Read calls are not recorded | For each member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect. Entries outlive the member and connector they name |
 | Your Cloudfield server, runs and messages | Runs launched and messages sent through the connector, marked `via ChatGPT` or `via Claude` | With the run, under the server's retention |
 
 ## Why
@@ -89,11 +93,11 @@ to train models. The code does none of these.]
   scopes, is deployed; until then scopes choose which tools are listed but
   the server does not check each call against them.]
 - Revoke a connector in the Cloudfield app under **Settings → ChatGPT and
-  Claude**, or with `cloudfield mcp revoke <id>`. Removing it in ChatGPT or
+  Claude**, or with `cfd mcp revoke <id>`. Removing it in ChatGPT or
   Claude alone does not revoke it on the server.
-- Delete your edge account at `https://auth.onaether.dev/account`.
+- Delete your edge account at `https://auth.cloudfield.ai/account`.
 - Ask your server administrator for data held on your server, and
-  [team@onaether.dev] for data held by the project edge.
+  [team@cloudfield.ai] for data held by the project edge.
 
 ## Children
 

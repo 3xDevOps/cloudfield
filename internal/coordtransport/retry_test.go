@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func socketPath(t *testing.T) string {
@@ -35,19 +36,37 @@ func serveEach(t *testing.T, path string, handle func(net.Conn, string)) (stop f
 	if err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now()
+	var mu sync.Mutex
+	var events []string
+	note := func(who, what string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, fmt.Sprintf("%9.4fs %s %s err=%v", time.Since(started).Seconds(), who, what, err))
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			mu.Lock()
+			defer mu.Unlock()
+			t.Logf("test server on %s, timed from its listen:\n%s", path, strings.Join(events, "\n"))
+		}
+	})
 	go func() {
-		for {
+		for id := 1; ; id++ {
 			conn, err := ln.Accept()
 			if err != nil {
+				note("listener", "accept", err)
 				return
 			}
+			who := fmt.Sprintf("conn %d", id)
+			note(who, "accept", nil)
 			go func() {
-				defer func() { _ = conn.Close() }()
 				line, err := protocol.ReadLine(bufio.NewReader(conn))
-				if err != nil {
-					return
+				note(who, "read request", err)
+				if err == nil {
+					handle(conn, string(line))
 				}
-				handle(conn, string(line))
+				note(who, "close", conn.Close())
 			}()
 		}
 	}()

@@ -1,17 +1,20 @@
 package coord
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type fakeWaker struct {
@@ -24,6 +27,14 @@ type fakeWaker struct {
 	// refuse makes the agent fail every prompt it is handed, leaving the
 	// session idle.
 	refuse bool
+	// The agent session every run shares: when it was opened, its
+	// conversation, its latest turn, whether that turn is in flight and
+	// how each ended.
+	opened       time.Time
+	conversation string
+	turn         int64
+	inFlight     bool
+	stops        map[int64]string
 }
 
 func newFakeWaker() *fakeWaker {
@@ -42,6 +53,59 @@ func (w *fakeWaker) InTurn(run domain.RunID) bool {
 	defer w.mu.Unlock()
 	return w.inTurn[run]
 }
+
+func (w *fakeWaker) AgentTurn(domain.RunID) (time.Time, string, int64, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.opened, w.conversation, w.turn, w.inFlight
+}
+
+func (w *fakeWaker) AgentTurnStop(_ domain.RunID, opened time.Time, turn int64) (string, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	reason, ok := w.stops[turn]
+	if ok && reason == "" {
+		// As the host logs an autonomous turn's guessed end.
+		return "end_turn", false
+	}
+	return reason, ok && opened.Equal(w.opened)
+}
+
+func (w *fakeWaker) AgentConversation(domain.RunID) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.conversation
+}
+
+// startTurn puts a new turn of the agent in flight.
+func (w *fakeWaker) startTurn() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.turn++
+	w.inFlight = true
+}
+
+// stopTurn ends the turn in flight with reason; with none, as an
+// autonomous turn's, its end is not told.
+func (w *fakeWaker) stopTurn(reason string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stops == nil {
+		w.stops = map[int64]string{}
+	}
+	w.inFlight = false
+	w.stops[w.turn] = reason
+}
+
+// reopen opens the agent session again, in conversation.
+func (w *fakeWaker) reopen(conversation string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.opened, w.conversation = w.opened.Add(time.Minute), conversation
+}
+
+func (*fakeWaker) TypedWake(domain.RunID) bool { return false }
+func (*fakeWaker) Printing(domain.RunID) bool  { return false }
 
 func (w *fakeWaker) endTurn(run domain.RunID) {
 	w.mu.Lock()
@@ -124,6 +188,231 @@ func TestEnhancedWakeOncePerUnreadSet(t *testing.T) {
 	}
 	if got, want := waker.next(t), protocol.CoordInboxContext(2)+protocol.CoordReportReminder; got != want {
 		t.Fatalf("a new message must re-arm the wake: prompt %q, want %q", got, want)
+	}
+}
+
+// Mail an agent read inside a turn that ended with end_turn does not wake it
+// again. The wake survives whenever the read may not have reached the agent.
+func TestMailReadInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
+	type step func(h *coordHarness, w *fakeWaker, b domain.RunID)
+	var lookingUp func()
+	read := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
+		got, rpcErr := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{})
+		if rpcErr != nil || len(got.Messages) != 1 {
+			h.t.Fatalf("the read = %+v, %v, want the one message", got, rpcErr)
+		}
+	}
+	readFull := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
+		for range protocol.CoordMaxUnread - 1 {
+			if err := h.db.AppendRunMessage(context.Background(), &store.RunMessage{
+				WorkspaceID: h.workspace, FromRun: h.run(0), ToRun: b, Body: "x",
+			}, protocol.CoordMaxUnread); err != nil {
+				h.t.Fatal(err)
+			}
+		}
+		got, rpcErr := h.svc.Inbox(context.Background(), b, protocol.CoordInboxParams{})
+		if rpcErr != nil || len(got.Messages) != protocol.CoordMaxUnread {
+			h.t.Fatalf("the read returned %d messages, %v, want the full inbox", len(got.Messages), rpcErr)
+		}
+	}
+	readAcrossTurns := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+		lookingUp = func() { w.stopTurn("cancelled"); w.startTurn() }
+		read(h, w, b)
+	}
+	written := func(h *coordHarness, _ *fakeWaker, b domain.RunID) {
+		h.svc.mu.Lock()
+		noted := h.svc.enhancedReads[b]
+		h.svc.mu.Unlock()
+		h.svc.readWritten(b, noted)
+	}
+	readTwice := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+		read(h, w, b)
+		h.svc.mu.Lock()
+		first := h.svc.enhancedReads[b]
+		h.svc.mu.Unlock()
+		read(h, w, b)
+		h.svc.readWritten(b, first)
+	}
+	cleared := func(h *coordHarness, _ *fakeWaker, b domain.RunID) { h.svc.ConversationCleared(b) }
+	start := func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.startTurn() }
+	stop := func(reason string) step {
+		return func(_ *coordHarness, w *fakeWaker, _ domain.RunID) { w.stopTurn(reason) }
+	}
+	offer := func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+		w.endTurn(b)
+		h.svc.wakeEnhanced(b)
+	}
+	reopen := func(conversation string) step {
+		return func(h *coordHarness, w *fakeWaker, b domain.RunID) {
+			w.reopen(conversation)
+			h.svc.EnhancedSessionOpened(b)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		steps []step
+		wakes int
+	}{
+		{name: "turn ended normally", steps: []step{start, read, written, stop("end_turn")}},
+		{name: "resumed after the turn ended normally", steps: []step{start, read, written, stop("end_turn"), offer, reopen("conversation")}},
+		{name: "turn cancelled", wakes: 1, steps: []step{start, read, written, stop("cancelled")}},
+		{name: "turn stopped on a limit", wakes: 1, steps: []step{start, read, written, stop("max_tokens")}},
+		{name: "cancelled turn followed at once by a queued one", wakes: 1, steps: []step{start, read, written, stop("cancelled"), start, stop("end_turn")}},
+		{name: "queued turn started while the read looked up its run", wakes: 1, steps: []step{start, readAcrossTurns, written, stop("end_turn")}},
+		{name: "response never written", wakes: 1, steps: []step{start, read, stop("end_turn")}},
+		{name: "only an earlier read's response written", wakes: 1, steps: []step{start, readTwice, stop("end_turn")}},
+		{name: "read after a turn ended", wakes: 1, steps: []step{start, stop("end_turn"), read, written}},
+		{name: "turn whose end is not known", wakes: 1, steps: []step{start, read, written, stop("")}},
+		{name: "conversation cleared after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, cleared}},
+		{name: "read answered after its turn ended", wakes: 1, steps: []step{start, read, stop("end_turn"), start, written, stop("end_turn")}},
+		{name: "agent session reopened during the turn", wakes: 1, steps: []step{start, read, written, reopen("conversation"), stop("end_turn")}},
+		{name: "inbox left full by the read", wakes: 1, steps: []step{start, readFull, written, stop("end_turn")}},
+		{name: "conversation started anew after the turn", wakes: 1, steps: []step{start, read, written, stop("end_turn"), offer, reopen("another")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			waker := newFakeWaker()
+			waker.opened, waker.conversation = time.Now(), "conversation"
+			h := newHarness(t, 2, func(c *Config) {
+				c.WakeAdmission = allowHookWake
+				c.Waker = waker
+				get := c.Store.GetRun
+				c.Self = func(ctx context.Context, run domain.RunID) (*domain.Run, error) {
+					if f := lookingUp; f != nil {
+						lookingUp = nil
+						f()
+					}
+					return get(ctx, run)
+				}
+			})
+			a, b := h.run(0), h.run(1)
+			h.peers.pair(a, b, "shared.go")
+			ctx := context.Background()
+			if _, err := h.svc.Send(ctx, a, sendParams(b, "first")); err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range tc.steps {
+				s(h, waker, b)
+			}
+			offer(h, waker, b)
+			if n := waker.count(); n != tc.wakes {
+				t.Fatalf("%d wakes for mail read once and not acknowledged, want %d", n, tc.wakes)
+			}
+			if tc.wakes > 0 {
+				return
+			}
+			if _, err := h.svc.Send(ctx, a, sendParams(b, "second")); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := waker.next(t), protocol.CoordInboxContext(2)+protocol.CoordReportReminder; got != want {
+				t.Fatalf("new mail must wake: prompt %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A read over the session's own socket counts once its response is written.
+func TestAReadOverTheSocketInATurnThatEndedNormallyDoesNotWake(t *testing.T) {
+	waker := newFakeWaker()
+	waker.opened, waker.conversation = time.Now(), "conversation"
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	if _, err := h.svc.Send(context.Background(), a, sendParams(b, "first")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Provision(context.Background(), b, nil); err != nil {
+		t.Fatal(err)
+	}
+	waker.startTurn()
+	var got protocol.CoordInboxResult
+	if err := h.dial(t, b).Call(protocol.MethodCoordInbox, nil, &got); err != nil || len(got.Messages) != 1 {
+		t.Fatalf("the read = %+v, %v, want the one message", got, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for written := false; !written; {
+		h.svc.mu.Lock()
+		read := h.svc.enhancedReads[b]
+		written = read != nil && read.written
+		h.svc.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("the read was not recorded as written to the agent")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waker.stopTurn("end_turn")
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 0 {
+		t.Fatalf("%d wakes for mail the agent read over its socket in a turn that ended normally, want none", n)
+	}
+}
+
+// The response to an earlier read, written after a later read replaced it,
+// does not mark the later read as having reached the agent.
+func TestAnEarlierReadsResponseMarksOnlyItsOwnRead(t *testing.T) {
+	waker := newFakeWaker()
+	waker.opened, waker.conversation = time.Now(), "conversation"
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	if _, err := h.svc.Send(context.Background(), a, sendParams(b, "first")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Provision(context.Background(), b, nil); err != nil {
+		t.Fatal(err)
+	}
+	waker.startTurn()
+	recorded := func(other *turnRead) *turnRead {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			h.svc.mu.Lock()
+			read := h.svc.enhancedReads[b]
+			h.svc.mu.Unlock()
+			if read != nil && read != other {
+				return read
+			}
+		}
+		t.Fatal("the read was not recorded")
+		return nil
+	}
+	inbox := []byte(`{"jsonrpc":"2.0","id":1,"method":"` + protocol.MethodCoordInbox + `"}` + "\n")
+	// A pipe has no buffer, so each response's write waits for its reader.
+	server1, client1 := net.Pipe()
+	t.Cleanup(func() { _ = client1.Close() })
+	go h.svc.serve(server1, b, time.Now())
+	if _, err := client1.Write(inbox); err != nil {
+		t.Fatal(err)
+	}
+	first := recorded(nil)
+	server2, client2 := net.Pipe()
+	go h.svc.serve(server2, b, time.Now())
+	if _, err := client2.Write(inbox); err != nil {
+		t.Fatal(err)
+	}
+	recorded(first)
+	_ = client2.Close()
+	responses := bufio.NewReader(client1)
+	if _, err := responses.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	// Answered only after the first response's write was handled.
+	if _, err := client1.Write([]byte(`{"jsonrpc":"2.0","id":2,"method":"none"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := responses.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	waker.stopTurn("end_turn")
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 1 {
+		t.Fatalf("%d wakes for mail whose latest read never reached the agent, want 1", n)
 	}
 }
 
@@ -249,6 +538,42 @@ func TestEnhancedWakeSkipsBusySessionUntilIdle(t *testing.T) {
 	}
 }
 
+// A wake for a wait says what resolved and when it was read, and once the
+// wake is older than five minutes that the reading is old.
+func TestEnhancedWakeForAWaitSaysWhenItWasReadAndHowOldItIs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		late  time.Duration
+		stale string
+	}{
+		{name: "delivered at once"},
+		{name: "delivered late", late: 62 * time.Minute, stale: " Its wake was written 62 min ago; read the target again before acting."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			waker := newFakeWaker()
+			var late atomic.Int64
+			h := newHarness(t, 1, func(c *Config) {
+				c.WakeAdmission = allowHookWake
+				c.Waker = waker
+				c.now = func() time.Time { return time.Now().UTC().Add(time.Duration(late.Load())) }
+			})
+			b := h.run(0)
+			lead := domain.WaitNoticeLead + "pr:acme/app#7:checks resolved: passed."
+			read := domain.WaitNoticeRead + "17:43Z on 2026-11-29."
+			if _, err := h.svc.NotifyRun(context.Background(), b, b, lead+"\n"+read+"\nNext: the checks passed; continue", "wait_1", "wait:wait_1:passed"); err != nil {
+				t.Fatal(err)
+			}
+			late.Store(int64(tc.late))
+			waker.endTurn(b)
+			h.svc.wakeEnhanced(b)
+			want := protocol.CoordInboxContext(1) + "Your wait pr:acme/app#7:checks resolved. " + read + tc.stale + "\n" + protocol.CoordReportReminder
+			if got := waker.next(t); got != want {
+				t.Fatalf("wake prompt %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestEnhancedWakeRetriesARefusedAdmission(t *testing.T) {
 	waker := newFakeWaker()
 	var mu sync.Mutex
@@ -315,7 +640,7 @@ func TestEnhancedWakeSweepLandsAWakeItsRetriesGaveUpOn(t *testing.T) {
 	attempts := 0
 	h := newHarness(t, 2, func(c *Config) {
 		c.Waker = waker
-		c.wakeSweep = 100 * time.Millisecond
+		c.WakeSweep = 100 * time.Millisecond
 		c.WakeAdmission = func(_ context.Context, _ domain.RunID, dispatch func() error) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -353,7 +678,7 @@ func TestEnhancedWakeSweepPassesARunWhoseAdmissionWaits(t *testing.T) {
 	var blocked, open domain.RunID
 	h := newHarness(t, 3, func(c *Config) {
 		c.Waker = waker
-		c.wakeSweep = 50 * time.Millisecond
+		c.WakeSweep = 50 * time.Millisecond
 		c.WakeAdmission = func(ctx context.Context, run domain.RunID, dispatch func() error) error {
 			if run == blocked {
 				<-ctx.Done()
@@ -402,7 +727,7 @@ func TestEnhancedWakeRetriesWhenProtectionIsLifted(t *testing.T) {
 	refused := make(chan struct{}, 16)
 	h := newHarness(t, 2, func(c *Config) {
 		c.Waker = waker
-		c.wakeSweep = time.Hour
+		c.WakeSweep = time.Hour
 		c.WakeAdmission = func(_ context.Context, _ domain.RunID, dispatch func() error) error {
 			if protected.Load() {
 				refused <- struct{}{}

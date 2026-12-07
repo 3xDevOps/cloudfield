@@ -128,10 +128,10 @@ func TestFinishDesktopUpdateLeavesATaskThatWasNotRunning(t *testing.T) {
 	}
 }
 
-func TestRenameWhileBusyDoesNotRetryOtherErrors(t *testing.T) {
+func TestRetryWhileBusyDoesNotRetryOtherErrors(t *testing.T) {
 	calls := 0
 	missing := &fs.PathError{Op: "rename", Path: "app", Err: fs.ErrNotExist}
-	err := renameWhileBusy(func(string, string) error { calls++; return missing }, "app", "aside", 10*time.Second)
+	err := retryWhileBusy(func() error { calls++; return missing }, 10*time.Second)
 	if !errors.Is(err, fs.ErrNotExist) || calls != 1 {
 		t.Fatalf("err = %v after %d calls, want the error at once", err, calls)
 	}

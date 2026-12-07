@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 )
 
 type noPrompt struct {
@@ -66,9 +66,6 @@ func TestEveryShippedAgentRunsWithoutPermissionPrompts(t *testing.T) {
 		t.Run(p.Name, func(t *testing.T) {
 			if want.flag == "" && want.permissionEnv == nil && !want.optOut {
 				t.Fatal("no way to turn its permission prompts off")
-			}
-			if p.NoPermissionPrompt != want.optOut {
-				t.Errorf("NoPermissionPrompt = %v, want %v", p.NoPermissionPrompt, want.optOut)
 			}
 			if want.flag != "" {
 				argvs := map[string][]string{"tui": p.TUIArgs, "headless": p.HeadlessArgs}

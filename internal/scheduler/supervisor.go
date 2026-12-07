@@ -8,26 +8,26 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // The run directory is read-only inside the container.
 const supervisorStateFile = "/tmp/aether-supervisor"
 
 // Harness arguments stay positional parameters so argv can never become
-// shell source.
-func wrapTUICommand(argv []string) []string {
-	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, 0, argv)
+// shell source. dir is the container path of the session directory.
+func wrapTUICommand(dir string, argv []string) []string {
+	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, 0, argv)
 }
 
 // wrapResumeCommand is wrapTUICommand for argv that reopens the agent's
 // conversation, with the next-command file holding a new one: an argv that
 // fails within tuiSettle, as it does when the conversation is gone, makes
 // the supervisor run that instead.
-func wrapResumeCommand(argv []string) []string {
-	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, tuiSettle, argv)
+func wrapResumeCommand(dir string, argv []string) []string {
+	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, tuiSettle, argv)
 }
 
 func supervisorCommand(nextFile, stateFile string, resumeSettle time.Duration, argv []string) []string {
@@ -44,10 +44,12 @@ func supervisorCommand(nextFile, stateFile string, resumeSettle time.Duration, a
 // empty; a second SIGALRM while the first is pending kills the child, and one
 // after the file's nonce was consumed is ignored. The file's first line is
 // "# <nonce>"; the state file reads "<nonce> started" once the old child is
-// gone and "<nonce> exited <status>" when the new one exits. With
+// gone and "<nonce> exited <status>" when the new one exits. It starts
+// absent, and reads "exited <status>" once the argv exits on its own. With
 // resume_settle set, an argv that fails within that many seconds runs the
 // file's body as SIGALRM would.
 const supervisorScript = `exec 3<&0
+rm -f "$state_file"
 nl='
 '
 child=
@@ -133,10 +135,12 @@ if [ "$#" -gt 0 ]; then
 	run_child TERM "$@"
 	status=$?
 	if [ -z "$swap" ]; then
-		printf '\n[aether] harness exited with code %s\n' "$status"
+		printf '\n[cloudfield] harness exited with code %s\n' "$status"
 		if [ -n "$resume_settle" ] && [ "$status" -ne 0 ] && [ $(($(date +%s) - started)) -lt "$resume_settle" ]; then
-			printf '[aether] the agent could not reopen its conversation, so it starts a new one\n'
+			printf '[cloudfield] the agent could not reopen its conversation, so it starts a new one\n'
 			swap=1
+		else
+			printf 'exited %s\n' "$status" > "$state_file"
 		fi
 	fi
 fi
@@ -162,7 +166,7 @@ do
 		status=$?
 		if [ -z "$swap" ]; then
 			printf '%s exited %s\n' "$nonce" "$status" > "$state_file"
-			printf '\n[aether] harness exited with code %s\n' "$status"
+			printf '\n[cloudfield] harness exited with code %s\n' "$status"
 		fi
 	elif [ -x /bin/bash ]; then
 		run_child HUP /bin/bash -l
@@ -171,8 +175,11 @@ do
 	fi
 done`
 
-// PID 1 is Docker's init, which forwards the signal to the supervisor.
+// PID 1 is Docker's init, which forwards the signal to the supervisor. The
+// state file is written before the signal, by cat, whose error names the
+// cause: a supervisor that cannot write it swaps its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3
+echo waiting | cat > "$state" || exit 4
 kill -ALRM 1 || exit 1
 i=0
 while :
@@ -202,6 +209,30 @@ esac`
 // swapBound must exceed swapScript's own 15 seconds plus the settle time.
 const swapBound = 30 * time.Second
 
+// supervisorState reads the supervisor's state file, empty while it has
+// none.
+func (s *Scheduler) supervisorState(ctx context.Context, cid runtime.ID) (string, error) {
+	_, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", `cat "$1" 2>/dev/null || :`, "aether-state", supervisorStateFile}, "")
+	return stdout, err
+}
+
+// harnessStarted tells, settle after the supervisor of container cid
+// started, whether its agent is still running: an agent that exited within
+// it, which leaves a login shell in its place, fails as swapChild's does.
+func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, settle+swapBound)
+	defer cancel()
+	_, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", `sleep "$1"; cat "$2" 2>/dev/null || :`, "aether-started",
+		strconv.Itoa(int(settle / time.Second)), supervisorStateFile}, "")
+	if err != nil {
+		return fmt.Errorf("read whether the agent started: %w", err)
+	}
+	if _, code, exited := strings.Cut(strings.TrimSpace(stdout), "exited "); exited {
+		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", code)
+	}
+	return nil
+}
+
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()
@@ -212,6 +243,8 @@ func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string,
 		return fmt.Errorf("signal the session supervisor: %w", err)
 	case code == 3:
 		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", strings.TrimSpace(stdout))
+	case code == 4:
+		return fmt.Errorf("the session supervisor cannot record the switch in %s: %s", supervisorStateFile, strings.TrimSpace(stderr))
 	case code != 0:
 		return fmt.Errorf("signal the session supervisor: exit %d: %s", code, strings.TrimSpace(stderr))
 	}

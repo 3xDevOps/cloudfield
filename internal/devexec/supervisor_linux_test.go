@@ -39,6 +39,9 @@ func TestSupervisorSubprocess(t *testing.T) {
 	if len(args) == 0 {
 		os.Exit(125)
 	}
+	if os.Getenv("AETHER_DEVEXEC_LATE_KILL_TICK") == "1" {
+		reapTimeout = 0
+	}
 	switch args[0] {
 	case "run", "run-pipe":
 		code, err := Run(args[1], args[2], args[0] == "run", args[3:])
@@ -211,14 +214,19 @@ func (p *supervisorProcess) line(t *testing.T, want string) {
 
 func (p *supervisorProcess) exited(t *testing.T, want int) {
 	t.Helper()
+	p.exitedWithin(t, want, 8*time.Second)
+}
+
+func (p *supervisorProcess) exitedWithin(t *testing.T, want int, watchdog time.Duration) {
+	t.Helper()
 	select {
 	case err := <-p.exit:
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != want {
 			t.Fatalf("supervisor exit = %v, want %d", err, want)
 		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("supervisor did not exit within cleanup bound")
+	case <-time.After(watchdog):
+		t.Fatalf("supervisor did not exit within %s", watchdog)
 	}
 }
 
@@ -476,6 +484,59 @@ func TestSupervisorReapsEscapedDescendants(t *testing.T) {
 	}
 }
 
+func TestSupervisorLateKillTickReapsTheExitedRoot(t *testing.T) {
+	t.Setenv("AETHER_DEVEXEC_LATE_KILL_TICK", "1")
+	p := startSupervisor(t, "/bin/sh", "-c", "exit 7")
+	if _, err := Control(t.Context(), p.key, p.request); err != nil {
+		t.Fatal(err)
+	}
+	p.exited(t, 7)
+}
+
+func TestSupervisorReapsOrphanStorm(t *testing.T) {
+	p := startSupervisor(t, "/bin/sh", "-c", `storm() {
+	i=0
+	while [ "$i" -lt 300 ]; do (sleep "$1" &); i=$((i + 1)); done
+}
+storm 0.1
+echo storm-started
+read -r _
+storm 0.05
+exit 42`)
+	if _, err := Control(t.Context(), p.key, p.request); err != nil {
+		t.Fatal(err)
+	}
+	p.line(t, "storm-started")
+	var children []int
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var err error
+		if children, err = childrenOf(p.process.Pid); err != nil {
+			t.Fatal(err)
+		}
+		if len(children) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(children) != 1 {
+		t.Fatalf("supervisor still has %d children (root plus orphans or their zombies) after the storm", len(children))
+	}
+	status := p.request
+	status.Action = "status"
+	if state, err := Control(t.Context(), p.key, status); err != nil || !state.Running || state.Exited {
+		t.Fatalf("reaping orphans stopped the root command: %+v, %v", state, err)
+	}
+	if _, err := io.WriteString(p.pty, "exit now\n"); err != nil {
+		t.Fatal(err)
+	}
+	p.exited(t, 42)
+	state, err := Control(t.Context(), p.key, status)
+	if err != nil || !state.Exited || state.ExitCode == nil || *state.ExitCode != 42 {
+		t.Fatalf("root exit status after the storm = %+v, %v", state, err)
+	}
+}
+
 func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
 	for _, shell := range []string{"/bin/sh", "/bin/bash"} {
 		t.Run(filepath.Base(shell), func(t *testing.T) {
@@ -491,16 +552,47 @@ func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
 			}
 			p.line(t, "interactive")
 			request := p.request
-			request.Action, request.GraceMillis = "stop", 10000
-			started := time.Now()
+			request.Action, request.GraceMillis = "stop", 60000
 			if _, err := Control(t.Context(), p.key, request); err != nil {
 				t.Fatal(err)
 			}
-			p.exited(t, 129)
-			if elapsed := time.Since(started); elapsed > 2*time.Second {
-				t.Fatalf("stop took %s of its 10s grace", elapsed)
-			}
+			p.exitedWithin(t, 129, 90*time.Second)
 		})
+	}
+}
+
+// shellCleanupWindow is how long a shell's exit work runs before a repeated
+// hang-up may cut it short.
+const shellCleanupWindow = 2 * time.Second
+
+func TestSupervisorStopRepeatsTheHangUpUntilTheShellExits(t *testing.T) {
+	times := filepath.Join(t.TempDir(), "times")
+	p := startSupervisor(t, "/bin/bash", "-c", `n=0; trap 'echo $EPOCHREALTIME >>"$0"; n=$((n+1)); if [ $n -ge 3 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`, times)
+	if _, err := Control(t.Context(), p.key, p.request); err != nil {
+		t.Fatal(err)
+	}
+	p.line(t, "armed")
+	request := p.request
+	request.Action, request.GraceMillis = "stop", 60000
+	started := time.Now()
+	if _, err := Control(t.Context(), p.key, request); err != nil {
+		t.Fatal(err)
+	}
+	p.exitedWithin(t, 129, 90*time.Second)
+	raw, err := os.ReadFile(times)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(raw))
+	if len(lines) < 3 {
+		t.Fatalf("hang-ups recorded: %q, want at least 3", lines)
+	}
+	second, err := strconv.ParseFloat(lines[1], 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < shellCleanupWindow {
+		t.Fatalf("second hang-up %s after the stop, want no earlier than %s", got, shellCleanupWindow)
 	}
 }
 

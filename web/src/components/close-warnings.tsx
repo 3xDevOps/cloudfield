@@ -18,6 +18,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { cn, focusRingShown } from '@/lib/utils'
 import { closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { useCommandRunner } from '@/lib/commands'
+import { useReturnFocus } from '@/lib/hooks'
 import { runLabel } from '@/lib/status'
 import type { CloseOutcome, CloseWarning, CloseWarningKind, Run, RunCloseCheck } from '@/lib/types'
 import { useStore } from '@/store'
@@ -55,12 +56,12 @@ const icons: Record<CloseWarningKind, typeof Lock> = {
 /** The height a confirmation without its own scrolling body gives the warnings, so its buttons stay in view. */
 export const warningScroll = 'max-h-[min(50dvh,24rem)] overflow-y-auto'
 
-const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
+export const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
 
-/** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. */
-export function CloseWarnings({ check, run, onLeave, className }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string }) {
+/** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. acknowledges: the close sends the boot error it shows (closeAcknowledges). */
+export function CloseWarnings({ check, run, onLeave, className, acknowledges = false }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string; acknowledges?: boolean }) {
   const listed = check.warnings
-    .filter((warning) => !warning.subsession && (warning.kind !== 'cleanup_pending' || !retentionShows(run, warning)))
+    .filter((warning) => !warning.subsession && (warning.kind !== 'cleanup_pending' || warning.boot_error || !retentionShows(run, warning)))
     .sort(byRisk)
   const working = run.state === 'working'
   if (!working && !check.error && listed.length === 0 && !run.container_retained_until && !run.cleanup_pending && !run.cleanup_error) return null
@@ -70,7 +71,7 @@ export function CloseWarnings({ check, run, onLeave, className }: { check: RunCl
       {check.error && <p role="alert" className="break-words text-state-failed">Could not check what closing affects: {check.error.message}</p>}
       {listed.length > 0 && (
         <ul aria-label="What closing affects" className="flex flex-col gap-1.5">
-          <Lines warnings={listed} run={run} onLeave={onLeave} all={check.warnings} />
+          <Lines warnings={listed} run={run} onLeave={onLeave} all={check.warnings} acknowledges={acknowledges} />
         </ul>
       )}
       <RunRetention run={run} />
@@ -79,22 +80,23 @@ export function CloseWarnings({ check, run, onLeave, className }: { check: RunCl
 }
 
 /** Warning lines alone, for a list that shows each session's own warnings, such as the archive confirmation's kept sessions. */
-export function CloseWarningLines({ check, run, onLeave }: { check: RunCloseCheck; run: Run; onLeave: () => void }) {
+export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:', acknowledges = false }: { check: RunCloseCheck; run: Run; onLeave: () => void; subsessionsLead?: string; acknowledges?: boolean }) {
   if (check.error) return <p className="break-words text-state-failed">Could not check: {check.error.message}</p>
   return (
     <ul className="flex flex-col gap-1.5 text-ui-sm text-muted">
-      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead="Has running subsessions:" />
+      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead={subsessionsLead} acknowledges={acknowledges} />
     </ul>
   )
 }
 
 /** Several pull requests of one session read as one line of numbers. */
-function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:' }: {
+function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:', acknowledges = false }: {
   warnings: CloseWarning[]
   run: Run | undefined
   onLeave: () => void
   all: CloseWarning[]
   subsessionsLead?: string
+  acknowledges?: boolean
 }) {
   const prs = warnings.filter((warning) => warning.kind === 'pull_request' && warning.number && warning.url)
   return warnings.map((warning) => {
@@ -105,7 +107,7 @@ function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:
       <Line key={warning.kind + (warning.url ?? '')} warning={warning}>
         {warning.kind === 'subsessions'
           ? <Subsessions lead={subsessionsLead} ids={warning.run_ids ?? []} warnings={all} onLeave={onLeave} />
-          : <Explain warning={warning} run={run} onLeave={onLeave} />}
+          : <Explain warning={warning} run={run} onLeave={onLeave} acknowledges={acknowledges} />}
       </Line>
     )
   })
@@ -177,7 +179,7 @@ function WithTimes({ text }: { text: string }) {
   return text.split(instant).map((part, i) => (i % 2 ? <RelativeTime key={i} at={part} /> : part))
 }
 
-function Explain({ warning, run, onLeave }: { warning: CloseWarning; run: Run | undefined; onLeave: () => void }) {
+function Explain({ warning, run, onLeave, acknowledges }: { warning: CloseWarning; run: Run | undefined; onLeave: () => void; acknowledges: boolean }) {
   const self = useSelf(run?.workspace_id)
   switch (warning.kind) {
     case 'pull_request':
@@ -200,7 +202,15 @@ function Explain({ warning, run, onLeave }: { warning: CloseWarning; run: Run | 
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'
       return `${warning.detail}.`
     case 'cleanup_pending':
-      return `${warning.detail}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`
+      // A sleeping session's saved memory that a wake could not use: its detail is the boot error itself.
+      if (warning.boot_error && warning.detail === warning.boot_error) {
+        return acknowledges
+          ? `${warning.detail}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`
+          : `${warning.detail}.`
+      }
+      return acknowledges && warning.boot_error
+        ? `${warning.detail}. Closing anyway does not capture the work in its VM; the VM and its disk stay until a later try captures it or the session is deleted.`
+        : `${warning.detail}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`
     default:
       return `${warning.detail}.`
   }
@@ -231,6 +241,7 @@ export function CloseConfirmation() {
   const run = useStore((s) => (pending ? s.runs[pending.check.run_id] : undefined))
   const dismiss = useStore((s) => s.dismissCloseConfirmation)
   const perform = useCommandRunner()
+  const returnFocus = useReturnFocus()
   const gone = Boolean(pending && !run)
   useEffect(() => {
     if (gone) dismiss()
@@ -238,16 +249,16 @@ export function CloseConfirmation() {
   if (!pending || !run) return null
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) dismiss() }}>
-      <AlertDialogContent className="max-w-[min(480px,calc(100%-2rem))]">
+      <AlertDialogContent {...returnFocus} className="max-w-[min(480px,calc(100%-2rem))]">
         <AlertDialogHeader className="min-w-0">
           <AlertDialogTitle>Close this session anyway?</AlertDialogTitle>
           <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>
           <AlertDialogDescription>
-            {pending.command.label}: records it as {pending.outcome} and closes the session.
+            {pending.description ?? <>{pending.command.label}: records it as {pending.outcome} and closes the session.</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">
-          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
+          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} acknowledges={pending.outcome === 'merged'} />
         </div>
         <AlertDialogFooter className="flex-col sm:flex-row">
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}

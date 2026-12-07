@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // SignIn records a completed sign-in: it creates the account keyed by
@@ -19,11 +19,11 @@ import (
 // that login. It returns the account's row id, or ErrAccountBlocked,
 // recording nothing, for a blocked account.
 func (s *Store) SignIn(ctx context.Context, a edgeproto.Account, now time.Time) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, end, err := s.begin(ctx, wSignIn)
 	if err != nil {
 		return 0, fmt.Errorf("edgestore: record sign-in: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	defer end()
 	var blocked bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_accounts WHERE provider = ? AND subject = ?)`,
 		a.Provider, a.Subject).Scan(&blocked); err != nil {
@@ -90,27 +90,34 @@ type Session struct {
 	SignedInAt time.Time
 }
 
-// CreateSession stores a session under the hash of its cookie token and
-// drops expired sessions.
-func (s *Store) CreateSession(ctx context.Context, id, tokenHash string, accountID int64, now, expires time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at <= ?`, unix(now)); err != nil {
+// CreateSession stores a session signed in at the sign-in origin signin,
+// "" for none, under the hash of its cookie token, and drops expired
+// sessions.
+func (s *Store) CreateSession(ctx context.Context, id, tokenHash string, accountID int64, signin string, now, expires time.Time) error {
+	if _, err := s.exec(ctx, wCreateSession, `DELETE FROM web_sessions WHERE expires_at <= ?`, unix(now)); err != nil {
 		return fmt.Errorf("edgestore: drop expired sessions: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO web_sessions (id, token_hash, account_id, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?)`, id, tokenHash, accountID, unix(now), unix(expires)); err != nil {
+	if _, err := s.exec(ctx, wCreateSession, `INSERT INTO web_sessions (id, token_hash, account_id, created_at, expires_at, signin_origin)
+		VALUES (?, ?, ?, ?, ?, NULLIF(?, ''))`, id, tokenHash, accountID, unix(now), unix(expires), signin); err != nil {
 		return fmt.Errorf("edgestore: create session: %w", err)
 	}
 	return nil
 }
 
 // UseSession returns the unexpired session of an account that is not
-// blocked stored under tokenHash, and moves its expiry to expires.
-func (s *Store) UseSession(ctx context.Context, tokenHash string, now, expires time.Time) (Session, error) {
+// blocked stored under tokenHash, and moves its expiry to expires. A
+// session with no sign-in origin is recorded as seen at signin, unless
+// signin is "".
+func (s *Store) UseSession(ctx context.Context, tokenHash, signin string, now, expires time.Time) (Session, error) {
 	var sess Session
 	var created int64
-	err := s.db.QueryRowContext(ctx, `UPDATE web_sessions SET expires_at = ?
-		WHERE token_hash = ? AND expires_at > ? AND `+notBlocked("web_sessions.account_id")+` RETURNING id, account_id, created_at`,
-		unix(expires), tokenHash, unix(now)).Scan(&sess.ID, &sess.AccountID, &created)
+	c, done, err := s.writer(ctx, wUseSession)
+	if err != nil {
+		return Session{}, fmt.Errorf("edgestore: use session: %w", err)
+	}
+	err = c.QueryRowContext(ctx, useSessionQuery,
+		unix(expires), signin, signin, tokenHash, unix(now)).Scan(&sess.ID, &sess.AccountID, &created)
+	done()
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -119,16 +126,20 @@ func (s *Store) UseSession(ctx context.Context, tokenHash string, now, expires t
 	}
 	sess.SignedInAt = fromUnix(created)
 	var id int64
-	if err := s.db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`,
+	if err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`,
 		sess.AccountID).Scan(accountDest(&id, &sess.Account)...); err != nil {
 		return Session{}, fmt.Errorf("edgestore: use session: %w", err)
 	}
 	return sess, nil
 }
 
+// useSessionQuery runs on every signed-in page.
+var useSessionQuery = `UPDATE web_sessions SET expires_at = ?, ` + seenAt + `
+	WHERE token_hash = ? AND expires_at > ? AND ` + notBlocked("web_sessions.account_id") + ` RETURNING id, account_id, created_at`
+
 // DeleteSession signs a session out.
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE id = ?`, id); err != nil {
+	if _, err := s.exec(ctx, wDeleteSession, `DELETE FROM web_sessions WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("edgestore: delete session: %w", err)
 	}
 	return nil

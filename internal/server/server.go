@@ -14,42 +14,47 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/adapter"
-	"github.com/3xDevOps/Aether/internal/assistant"
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/collab"
-	"github.com/3xDevOps/Aether/internal/connector"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeagent "github.com/3xDevOps/Aether/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/egress"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/ompbroker"
-	"github.com/3xDevOps/Aether/internal/preference"
-	"github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/quota"
-	"github.com/3xDevOps/Aether/internal/reachability"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/runtime/vm"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/secretstore"
-	"github.com/3xDevOps/Aether/internal/servergw"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
-	"github.com/3xDevOps/Aether/internal/signing"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/connector"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/egress"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/quota"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/servergw"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // Defaults for the server configuration.
@@ -58,7 +63,8 @@ const (
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo = "ghcr.io/3xdevops/aether-standard"
+	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
+	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
 const (
@@ -107,6 +113,14 @@ type Config struct {
 	// WaitConditions replaces the watch service as the reader of the
 	// conditions agents' waiting reports name, for tests.
 	WaitConditions scheduler.WaitConditions
+	// WakeSweep is how often the wake an idle Enhanced session is owed is
+	// retried, for tests. Zero keeps 30 seconds.
+	WakeSweep time.Duration
+	// WaitPoll is how often a pull request an agent waits on is read, for
+	// tests. It also sets the watch service's tick, which runs all its
+	// periodic work, to a quarter of itself. Zero keeps reads one to five
+	// minutes apart and a 15 second tick.
+	WaitPoll time.Duration
 	// StandardImage is the server-owned image used for all runs until member
 	// image selection is available. Empty uses DefaultStandardImage.
 	StandardImage string
@@ -128,6 +142,9 @@ type Config struct {
 	// EdgeReviewer lets a connector authorized by the edge's reviewer
 	// account act as the member an admin bound it to.
 	EdgeReviewer bool
+	// ConfigPath is the options file the server read at start; server.edge
+	// reads its edge-url again to tell a move waiting for a restart.
+	ConfigPath string
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
@@ -135,6 +152,10 @@ type Config struct {
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
+	// GitView runs the git that stages or reads a session checkout in a
+	// view of that checkout alone; serve sets it from git-view, on by
+	// default.
+	GitView bool
 	// WhoIs overrides tailnet identity resolution; nil keeps the default
 	// (the local tailscaled socket when present). The E2E suite stubs it
 	// so join and fallback scenarios need no real tailnet.
@@ -168,8 +189,9 @@ type Config struct {
 	// checkout is kept before the GC reclaims it (negative disables GC).
 	// RunContainerTTL retains exact containers after TUI Close, or an agent-finished
 	// TUI run (negative disables retention). RunSleepAfter stops an idle
-	// Enhanced session's container after that long, and VMSleepAfter saves
-	// an idle session VM (zero never does).
+	// Enhanced session's container after that long, and VMSleepAfter puts
+	// an idle session VM to sleep (zero never does), paused in memory for
+	// VMUnloadAfter before it is saved to disk (zero saves it at once).
 	// MinFreeDiskBytes overrides the automatic data/runtime filesystem
 	// reserve. Negative disables disk admission, not host memory checks.
 	StallThreshold   time.Duration
@@ -180,6 +202,7 @@ type Config struct {
 	RunContainerTTL  time.Duration
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
+	VMUnloadAfter    time.Duration
 	MinFreeDiskBytes int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
@@ -222,6 +245,7 @@ type Server struct {
 	docker    *runtime.Docker // set only when the server constructed it
 	egress    []*egress.Proxy // set with docker: Docker's, then the VM runtime's
 	git       *gitengine.Engine
+	gitView   *gitengine.View
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
 	signing   *signing.Service
@@ -300,6 +324,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.BrowserImage == "" {
 		cfg.BrowserImage = DefaultBrowserImage
 	}
+	aliases := imageAliases(cfg)
 
 	s := &Server{}
 	defer func() {
@@ -311,7 +336,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
 	}
-	if s.db, err = store.Open(StorePath(cfg.DataDir)); err != nil {
+	if cfg.GitView {
+		if s.gitView, err = gitengine.NewView("git", filepath.Join(cfg.DataDir, "checkouts")); err != nil {
+			if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
+				err = fmt.Errorf("%w; to run git without a view, set git-view false: %s config set git-view false", err, selfupdate.ServerCommand())
+			}
+			return nil, err
+		}
+	}
+	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
@@ -325,11 +358,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 
+	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, cfg.SessionRuntime)
+	if err != nil {
+		return nil, err
+	}
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
+	var captureBootLimit time.Duration
 	if s.rt == nil {
-		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime)); err != nil {
+		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
 			return nil, err
 		}
 		s.rt = s.docker
@@ -344,14 +382,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
-				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
-			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
 			if vmErr != nil {
 				return nil, vmErr
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			captureBootLimit = vm.BootTimeout
 			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUser)
 			if userErr != nil {
 				slog.Warn("server: no user for omp's auth broker; omp in session VMs cannot sign in", "error", userErr)
@@ -376,6 +412,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		EventLog:       s.log,
 		RemoveCheckout: removeAgentFiles,
 		VM:             vmCheckouts,
+		View:           s.gitView,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return
@@ -383,6 +420,21 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if recordErr := s.sched.RecordCommit(context.Background(), run, commit, at); recordErr != nil {
 				slog.Warn("server: record run commit failed", "run", run, "error", recordErr)
 			}
+		},
+		TellRun: func(ctx context.Context, run domain.RunID, body, key string) error {
+			if s.sched == nil {
+				return errors.New("server: the scheduler is not running")
+			}
+			c, coordErr := s.sched.RequireCoordination()
+			if coordErr != nil {
+				return coordErr
+			}
+			inbox, ok := c.(watch.RunNotifier)
+			if !ok {
+				return errors.New("server: this server has no session inboxes")
+			}
+			_, notifyErr := inbox.NotifyRun(ctx, run, run, body, "", key)
+			return notifyErr
 		},
 	}); err != nil {
 		return nil, err
@@ -407,6 +459,18 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	homes, herr := memberhome.New(homesRoot, filepath.Join(cfg.DataDir, "home-caches"), removeAgentFiles)
 	if herr != nil {
 		return nil, fmt.Errorf("server: create member homes: %w", herr)
+	}
+	for name, spec := range cfg.Harnesses {
+		// A definition whose login is the home itself starts but never
+		// mounts it (the scheduler refuses to share it), so it has nothing
+		// to guard.
+		if paths, pathErr := (harness.Profile{Name: name, CredentialPaths: spec.CredentialPaths}).LoginPaths(); pathErr == nil {
+			homes.GuardLoginPaths(paths)
+		}
+	}
+	logins, lerr := memberhome.NewLogins(filepath.Join(cfg.DataDir, "logins"))
+	if lerr != nil {
+		return nil, fmt.Errorf("server: create member logins: %w", lerr)
 	}
 	names := make([]string, 0, len(harness.Profiles()))
 	for _, p := range harness.Profiles() {
@@ -439,17 +503,19 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.sched.PersistDevelopmentLease(run, surface, lease)
 		}})
 	secrets := secretstore.New(filepath.Join(cfg.DataDir, "workspace-secrets"))
-	mem, err := newMemory(Deps{Store: s.db, Bus: s.bus, Events: s.log})
+	mem, err := newMemory(Deps{Store: s.db, Spares: s.db.WithSpares(), Bus: s.bus, Events: s.log}, func(ctx context.Context, workspace domain.WorkspaceID) {
+		s.sched.ClearWithdrawnPacks(ctx, workspace)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("server: build team memory: %w", err)
 	}
 	var egressProxy scheduler.EgressProxy
 	if s.docker != nil {
-		s.egress = []*egress.Proxy{egress.New(s.docker, s.db, s.bus)}
+		s.egress = []*egress.Proxy{egress.NewShared(s.docker, s.db.WithSpares(), s.bus)}
 		// Docker's proxy keeps serving the sessions started on Docker before
 		// session-runtime was vm.
 		if vms, ok := s.rt.(*vm.Runtime); ok {
-			s.egress = append(s.egress, egress.New(vms, s.db, s.bus))
+			s.egress = append(s.egress, egress.New(vms, s.db.WithSpares(), s.bus))
 		}
 		egressProxy = s.egress[len(s.egress)-1]
 	}
@@ -458,7 +524,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		waitConditions = cfg.WaitConditions
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{
-		Store:          s.db,
+		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
@@ -469,6 +535,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StateDir:       filepath.Join(cfg.DataDir, "scheduler"),
 		DataDir:        cfg.DataDir,
 		Homes:          homes,
+		Logins:         logins,
 		OMPBrokers:     ompBrokers,
 		Signing:        s.signing,
 		Memory:         mem,
@@ -483,6 +550,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		// whether a server update would move their environment image.
 		DefaultStandardImage: DefaultStandardImage,
 		DefaultBrowserImage:  DefaultBrowserImage,
+		ImageAliases:         aliases,
 		Harnesses:            cfg.Harnesses,
 		StallThreshold:       cfg.StallThreshold,
 		FirstEventGrace:      cfg.FirstEventGrace,
@@ -492,7 +560,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunContainerTTL:      cfg.RunContainerTTL,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
+		VMUnloadAfter:        cfg.VMUnloadAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
+		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
 		RunMemoryBytes:       cfg.RunMemoryBytes,
 		RunPidsLimit:         cfg.RunPidsLimit,
@@ -501,10 +571,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AssistantIssuer:      cfg.AssistantIssuer,
 
 		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
+		CaptureBootLimit:      captureBootLimit,
 	}); err != nil {
 		return nil, err
 	}
-	authMu := &sync.Mutex{}
+	authMu := &ctxlock.Mutex{}
 	if s.evidence, err = evidence.New(evidence.Config{
 		Store:           s.db,
 		Git:             s.git,
@@ -541,8 +612,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Git:               lazyGit{s.git},
 		PTY:               s.pty,
 		Runs:              s.sched,
+		Recovered:         s.sched.RecoveryReady(),
 		Control:           s.control,
 		Homes:             homes,
+		Logins:            logins,
+		LoginSignIns:      s.sched,
 		Signing:           s.signing,
 		Secrets:           secrets,
 		WhoIs:             whois,
@@ -555,6 +629,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Config:            sshd.NewConfigBackend(homes, s.db),
 		AuthorizationMu:   authMu,
 		DeleteWorkspace:   workspaces.Delete,
+
+		StagingGitUnconfined: !cfg.GitView,
 	}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),
@@ -565,6 +641,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:             s.bus,
 		Preferences:     preferences,
 		ConnectorScopes: sshd.ConnectorScopes,
+		QuestionScopes:  sshd.QuestionAnswerScopes,
+		Events:          memberevent.New(s.db),
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
@@ -573,9 +651,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeAccess = cfg.EdgeAccess
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
+	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
-		sshCfg.Services.Usage = quota.New(homes)
+		sshCfg.Services.Usage = quota.New(homes, logins)
 	}
 	// The name the edge agent announces; an unreadable one leaves refusals
 	// unnamed.
@@ -584,9 +663,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Config:     cfg,
 		DataDir:    cfg.DataDir,
 		Store:      s.db,
+		Spares:     s.db.WithSpares(),
 		Bus:        s.bus,
 		Events:     s.log,
 		Runs:       s.sched,
+		Ledger:     ledger,
 		Runtime:    s.rt,
 		Git:        s.git,
 		PTY:        s.pty,
@@ -620,6 +701,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	if err = s.ssh.RecoverMergeArchives(ctx); err != nil {
 		return nil, err
+	}
+	// A right to steer lost while the server was down ends the choices it
+	// covered. A session this fails on keeps the server up.
+	if sweepErr := scheduler.EndLostAutoAllow(ctx, s.db, s.bus); sweepErr != nil {
+		slog.Warn("server: at start, ending Always allow choices whose member may no longer steer the session failed; a running session ends at its next request or read, a closed one only at a later sweep while the right is still lost", "error", sweepErr)
+	}
+	// A login left behind is retried at the next start; it never keeps the
+	// server down.
+	if reconcileErr := s.sched.ReconcileLogins(ctx, ""); reconcileErr != nil {
+		slog.Warn("server: reconcile member logins", "error", reconcileErr)
 	}
 	if err = s.signing.Migrate(ctx, members); err != nil {
 		return nil, fmt.Errorf("server: move signing keys out of member homes: %w", err)
@@ -703,8 +794,52 @@ func (s *Server) serveWeb(ctx context.Context) {
 	}
 }
 
-// StorePath is the server's database under dataDir.
-func StorePath(dataDir string) string { return filepath.Join(dataDir, "aether.db") }
+// Database file names under a data directory: Cloudfield's, and the one
+// every release before it creates.
+const (
+	databaseName    = "cloudfield.db"
+	oldDatabaseName = "aether.db"
+)
+
+// StorePath is the server's database under dataDir: the file one of its two
+// names holds, through a link or not, or aether.db where neither does.
+// A link is resolved so the write-ahead log and an update's swap record
+// name the real file.
+func StorePath(dataDir string) string {
+	for _, name := range []string{databaseName, oldDatabaseName} {
+		if path, ok := databaseFile(filepath.Join(dataDir, name)); ok {
+			return path
+		}
+	}
+	return filepath.Join(dataDir, oldDatabaseName)
+}
+
+// databaseFile reports the regular file path names, resolved when path is
+// a link. A link that points at itself, which a move leaves between making
+// a link and exchanging it, or at nothing names nothing. A link that cannot
+// be followed for another reason names itself, so opening it fails with
+// that reason instead of creating an empty aether.db beside it.
+func databaseFile(path string) (string, bool) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if info, err = os.Stat(path); err != nil {
+			return path, !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ELOOP)
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return path, true
+		}
+		path = resolved
+	}
+	return path, info.Mode().IsRegular()
+}
+
+// openStore is a variable so the package's tests start a server on a copy of
+// a migrated database (docs/testing.md).
+var openStore = store.Open
 
 // HostKeyPath is where the server keeps its SSH host key under dataDir.
 // The key derives the server's id at an edge.
@@ -713,10 +848,7 @@ func HostKeyPath(dataDir string) string {
 }
 
 func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Agent, error) {
-	hostKey, err := sshd.LoadOrCreateHostKey(HostKeyPath(cfg.DataDir))
-	if err != nil {
-		return nil, err
-	}
+	hostKey := sshSrv.HostKey()
 	origin, err := edgeproto.Origin(cfg.EdgeURL)
 	if err != nil {
 		return nil, fmt.Errorf("server: edge-url: %w", err)
@@ -730,8 +862,10 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	if err != nil {
 		return nil, err
 	}
+	// NewHostNames turns true when an update's trial start commits, and is
+	// true at once for a start known not to be one.
 	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, AccessPolicy: cfg.EdgeAccess})
+		HTTP: mcp, AccessPolicy: cfg.EdgeAccess, Committed: cfg.SelfUpdate.NewHostNames})
 }
 
 // Store is the server's persistence layer.
@@ -757,15 +891,25 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, s.Close())
 	}
-	for _, ws := range workspaces {
+	ids := make([]domain.WorkspaceID, len(workspaces))
+	for i, ws := range workspaces {
 		if _, err := s.git.InitWorkspaceRepo(ctx, ws.ID); err != nil {
 			return errors.Join(fmt.Errorf("server: init repo for workspace %s: %w", ws.ID, err), s.Close())
 		}
+		ids[i] = ws.ID
 	}
+	// Before the services, the scheduler, SSH and the dashboard start,
+	// which clone and write the repositories.
+	s.git.CompactWorkspaceRepos(ctx, ids)
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}
 	if err := s.startServices(ctx); err != nil {
+		return errors.Join(err, s.Close())
+	}
+	// Before the Assistant resumes: a call it then makes is not one a
+	// restart cut off.
+	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
 		return errors.Join(err, s.Close())
 	}
 	if err := s.assistant.Resume(ctx); err != nil {
@@ -793,6 +937,15 @@ func (s *Server) Run(ctx context.Context) error {
 			s.edge.Run(runCtx)
 		}()
 	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.offerRoom(runCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		s.ssh.DispatchWaitingLaunches(runCtx)
+	}()
 	if s.web != nil {
 		// Nor does the dashboard, and SSH does not wait on its
 		// certificate fetch.
@@ -824,9 +977,43 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			return "", nil
 		}
+		if err := s.git.PinRecordedTrees(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("server: pin recorded snapshot trees in workspace repositories; an evidence prune pins its own first", "error", err)
+		}
 		if err := s.git.ShareDetachedHistory(runCtx, workspaceOf); err != nil && runCtx.Err() == nil {
 			slog.Warn("server: share diff history with workspace repositories", "error", err)
 		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		// A start is not kept waiting, nor slowed, by old events.
+		select {
+		case <-runCtx.Done():
+			return
+		case <-s.sched.RecoveryReady():
+		}
+		if err := s.log.CompactOverlaps(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case <-runCtx.Done():
+			return
+		case <-s.sched.RecoveryReady():
+		}
+		recorded, err := resolveKnowledgeCites(runCtx, s.db, s.git.CitedBlobs)
+		if err != nil && runCtx.Err() == nil {
+			slog.Warn("server: look up the files knowledge cites; the next start resumes", "recorded", recorded, "error", err)
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireKnowledge(runCtx, s.db)
 	}()
 	go func() {
 		defer wg.Done()
@@ -843,7 +1030,10 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}()
 	<-runCtx.Done()
-	wg.Wait()
+	_ = stoplog.Step("serve loops", "the SSH listener, the scheduler's loop and VM watchers, the edge link and the dashboard to return", func() error {
+		wg.Wait()
+		return nil
+	})
 
 	closeErr := s.Close()
 	select {
@@ -862,54 +1052,90 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		var errs []error
-		closeAll := []func() error{}
-		if s.pty != nil {
-			closeAll = append(closeAll, s.pty.Close)
-		}
-		if s.web != nil {
-			closeAll = append(closeAll, s.web.Close)
-		}
-		if s.ssh != nil {
-			closeAll = append(closeAll, s.ssh.Close)
-		}
-		if s.assistant != nil {
-			closeAll = append(closeAll, s.assistant.Close)
-		}
-		if s.sched != nil {
-			closeAll = append(closeAll, s.sched.Close)
-		}
-		if s.signing != nil {
-			closeAll = append(closeAll, s.signing.Close)
-		}
-		if s.adapters != nil {
-			closeAll = append(closeAll, s.adapters.Close)
-		}
-		// Registered services publish events, so they stop before the bus.
-		closeAll = append(closeAll, s.closeServices()...)
-		for _, proxy := range s.egress {
-			closeAll = append(closeAll, proxy.Close)
-		}
-		if s.git != nil {
-			closeAll = append(closeAll, s.git.Close)
-		}
-		if s.bus != nil {
-			closeAll = append(closeAll, s.bus.Close)
-		}
-		if s.log != nil {
-			closeAll = append(closeAll, s.log.Close)
-		}
-		if s.docker != nil {
-			closeAll = append(closeAll, s.docker.Close)
-		}
-		if s.db != nil {
-			closeAll = append(closeAll, s.db.Close)
-		}
-		for _, fn := range closeAll {
-			if err := fn(); err != nil {
+		step := func(name, waitsOn string, fn func() error) {
+			if err := stoplog.Step(name, waitsOn, fn); err != nil {
 				errs = append(errs, err)
 			}
+		}
+		if s.pty != nil {
+			step("terminals", "every kept terminal's attachment to close and its transcript to be written", s.pty.Close)
+		}
+		if s.web != nil {
+			step("dashboard listener", "open dashboard requests, for 5 seconds at most", s.web.Close)
+		}
+		if s.ssh != nil {
+			step("ssh", "the handler of every client connection to return", s.ssh.Close)
+		}
+		if s.assistant != nil {
+			step("assistant", "each member's assistant to stop, for 10 seconds at most, and its turns to return", s.assistant.Close)
+		}
+		if s.sched != nil {
+			step("scheduler", "its own steps, each logged before this one", s.sched.Close)
+		}
+		if s.signing != nil {
+			step("signing", "the handlers of open signing-agent connections to return", s.signing.Close)
+		}
+		if s.adapters != nil {
+			step("adapters", "the pumps that copy session output to adapters to return", s.adapters.Close)
+		}
+		// Registered services publish events, so they stop before the bus.
+		for _, n := range s.services {
+			step("service "+n.name, "the service's background work to return", n.svc.Close)
+		}
+		for _, proxy := range s.egress {
+			step("egress proxy", "the proxy's listener to close", proxy.Close)
+		}
+		if s.git != nil {
+			step("git engine", "diff watchers, evidence prunes and checkout preparations to finish", s.git.Close)
+		}
+		if s.gitView != nil {
+			step("git view", "its root folder to be removed", s.gitView.Close)
+		}
+		if s.bus != nil {
+			step("event bus", "every subscription to shut down", s.bus.Close)
+		}
+		if s.log != nil {
+			step("event log", "SQLite to close the event log's connections", s.log.Close)
+		}
+		if s.docker != nil {
+			step("container runtime client", "the client's connections to close", s.docker.Close)
+		}
+		if s.db != nil {
+			step("store", "SQLite to write the write-ahead log into the database and close", s.db.Close)
 		}
 		s.closeErr = errors.Join(errs...)
 	})
 	return s.closeErr
+}
+
+// offerRoom tells the SSH server, which starts the launches that wait for
+// room, whenever a session ends, goes to sleep or is deleted: each can free
+// memory or disk. A start gives back what it had claimed only after its
+// status says running, so the clock finds that room.
+func (s *Server) offerRoom(ctx context.Context) {
+	sub, err := s.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunStatus, events.TypeRunSleep, events.TypeRunDeleted}}})
+	if err != nil {
+		slog.Warn("server: subscribe to session status; waiting launches are tried on the clock only", "error", err)
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e, ok := <-sub.Events():
+			if !ok {
+				slog.Warn("server: the session status subscription ended; waiting launches are tried on the clock only")
+				return
+			}
+			if status, isStatus := e.Payload.(events.RunStatusPayload); isStatus && !status.To.Terminal() {
+				continue
+			}
+			// A wake that begins or ends publishes the same event and frees
+			// nothing; one that failed gives back what it had claimed.
+			if sleep, isSleep := e.Payload.(events.RunSleepPayload); isSleep && (sleep.AsleepSince == nil || sleep.Waking) {
+				continue
+			}
+			s.ssh.RoomAppeared()
+		}
+	}
 }

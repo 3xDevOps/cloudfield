@@ -3,11 +3,14 @@ name: CI
 on:
   push:
     branches: [main, 'release/[0-9]*.[0-9]*']
-  # A pull request runs changes, audit, lint, build-and-test, store-tests
-  # and dashboard only. The merge queue and the nightly run on main run
-  # every job, except that the merge queue boots VMs only for a change that
-  # can affect them. A push to main runs only changes and CI gate when its
-  # commit passed the merge queue and changed nothing a cache key hashes. A
+  # A pull request runs changes, audit, lint, script-tests, build-and-test,
+  # unit-tests, store-tests and dashboard only. The merge queue runs those
+  # and the integration and dashboard end-to-end jobs, which ci-ready.yml
+  # runs on a branch by hand, and boots VMs only for a change
+  # that can affect them; it leaves arm64, the edge image, Windows and the
+  # release build to the push to main, which runs only audit and those when
+  # its commit passed the merge queue and changed nothing a cache key hashes,
+  # and every job otherwise. The nightly run on main runs every job. A
   # push to a release/X.Y hotfix branch runs every job and boots the VMs:
   # release.yml reads its verdict.
   pull_request:
@@ -23,6 +26,13 @@ permissions:
   # lists pull request files, which needs this in addition to contents.
   pull-requests: read
 
+# The packages build-and-test leaves to the unit-tests jobs are listed in
+# .github/unit-test-packages.env.
+# Many of the first two lists' tests do not call t.Parallel, so one process
+# runs them one at a time: each list's tests run in four processes, two on
+# each of two runners. A hosted runner's four CPUs are two cores, and four
+# such processes on one starved tests that wait on short timers.
+
 # A newer push to a pull request cancels that pull request's run in flight.
 # Pushes to main and merge queue entries group by commit, so none cancels or
 # replaces another and every main commit keeps its own CI verdict and cache
@@ -33,30 +43,27 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# GitHub-hosted and Blacksmith runners are ephemeral, so untrusted pull
-# request code does not need an admin gate before checkout. A fork pull
-# request's runs default to ubuntu-latest. A fork can edit this file, so
-# before approving a fork's run, check its .github/ changes for a Blacksmith
-# label. Caches save only on runs on main: a merge-queue run's caches are
-# scoped to its own queue branch. Go module archives are separate from
-# compiler archives, whose keys also include their native or cross-build
-# lane. Each lane has one writer; build-and-test owns Blacksmith Linux amd64
-# native Go and bun, release-build owns GitHub-hosted Linux amd64 Go modules
-# and bun, windows owns Windows amd64 native Go, arm64 owns Linux arm64
-# native Go, and the windows-install arm64 update leg owns Windows arm64 Go.
-# These Go owners also save modules for their host. kvm restores
-# release-build's modules; fork pull request runs restore its modules and
-# bun. Neither has a compiler-cache writer. Each windows-install update leg
-# owns its architecture's Windows npm caches. On Blacksmith, actions/cache
-# uses Blacksmith's store, which GitHub-hosted jobs cannot read; buildx
-# type=gha caches stay in GitHub's. runner.environment stays in every go and
-# bun key so a self-hosted archive is never restored onto a hosted VM.
+# GitHub-hosted runners are ephemeral, so untrusted pull request code does
+# not need an admin gate before checkout. Caches save only on runs on main:
+# a merge-queue run's caches are scoped to its own queue branch, so its
+# build-and-test uploads the Linux amd64 native compiler cache as an artifact
+# and the push to main that reuses the run's verdict saves it. Go module
+# archives are separate from compiler archives, whose keys also include
+# their native or cross-build lane. Each lane has one writer; build-and-test
+# owns Linux amd64 native Go and bun, windows owns Windows amd64 native Go,
+# arm64 owns Linux arm64 native Go, and the windows-install arm64 update leg
+# owns Windows arm64 Go. These four Go owners also save modules for their
+# host. lint owns the Linux amd64 lane of what only it builds. Each
+# windows-install update leg owns its architecture's Windows npm
+# caches. runner.environment stays in every go and bun key so a self-hosted
+# archive is never restored onto a hosted VM.
 
 jobs:
   # Lists changed files and decides whether the code jobs run. A merge-queue
   # entry and the nightly run always run them. A push to main runs them unless
   # scripts/ci-queue-verdict.sh finds the merge-queue run that passed on this
-  # commit and the push changed no cache key input. On a pull request
+  # commit and the push changed no cache key input: then it runs only the
+  # suite's jobs that the queue leaves to it (core false, full true). On a pull request
   # scripts/ci-classify-areas.sh sets go and web: a change confined to docs/
   # and root-level markdown files skips both, and one confined to web/ skips
   # the Go jobs; the Go files in those trees and the files there that Go code
@@ -81,6 +88,8 @@ jobs:
       go: ${{ steps.classify.outputs.go }}
       web: ${{ steps.classify.outputs.web }}
       suite: ${{ steps.classify.outputs.suite }}
+      core: ${{ steps.classify.outputs.core }}
+      full: ${{ steps.classify.outputs.full }}
       vm: ${{ steps.classify.outputs.vm }}
     steps:
       - uses: actions/checkout@v4
@@ -108,16 +117,22 @@ jobs:
           BEFORE: ${{ github.event.before }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
         run: |
+          # What the suite runs: core is the integration, VM and dashboard
+          # end-to-end jobs, full is every job the merge queue leaves to the
+          # push that follows it.
+          verdict=
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             verdict=$(sh scripts/ci-queue-verdict.sh "$GITHUB_REPOSITORY" "$BEFORE" "$GITHUB_SHA") || verdict=
-            if [ -n "$verdict" ]; then
-              echo "The merge queue passed this commit in $verdict; this push runs no other job." >> "$GITHUB_STEP_SUMMARY"
-              printf '%s\n' go=false web=false suite=false >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
           fi
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf '%s\n' go=true web=true suite=true >> "$GITHUB_OUTPUT"
+            if [ -n "$verdict" ]; then
+              echo "The merge queue passed this commit in $verdict; this push runs only the jobs the queue leaves to it." >> "$GITHUB_STEP_SUMMARY"
+              printf '%s\n' go=false web=false suite=true core=false full=true "queue-run=${verdict##*/}" >> "$GITHUB_OUTPUT"
+            elif [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+              printf '%s\n' go=true web=true suite=true core=true full=false >> "$GITHUB_OUTPUT"
+            else
+              printf '%s\n' go=true web=true suite=true core=true full=true >> "$GITHUB_OUTPUT"
+            fi
             # A group's parent is the group ahead of it, whose entries this
             # group also carries to main, so a queue run compares with main.
             case $GITHUB_EVENT_NAME in
@@ -150,6 +165,51 @@ jobs:
             fi
             echo "$mode=$out" >> "$GITHUB_OUTPUT"
           done
+      # The compiler cache that queue run's build-and-test built on this
+      # commit, saved here because only a run on main can write a cache that
+      # pull requests and the merge queue read. A failure leaves the older
+      # cache in use and does not change the push's verdict; the step limits
+      # keep a stalled transfer inside the job's own, which
+      # continue-on-error does not cover.
+      - name: Fetch the Go compiler cache the merge queue built
+        id: go-build
+        if: ${{ steps.classify.outputs.queue-run }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ steps.classify.outputs.queue-run }}
+        run: |
+          gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --pattern "go-build-v2-*-native-$GITHUB_SHA" --dir "$RUNNER_TEMP/go-build"
+          key=$(basename "$RUNNER_TEMP"/go-build/*)
+          path=$(cat "$RUNNER_TEMP/go-build/$key/path")
+          mkdir -p "$path"
+          tar -C "$path" --use-compress-program unzstd -xf "$RUNNER_TEMP/go-build/$key/cache.tar.zst"
+          printf '%s\n' "key=$key" "path=$path" >> "$GITHUB_OUTPUT"
+      - name: Save the Go compiler cache for main
+        if: ${{ steps.go-build.outputs.key }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-build.outputs.path }}
+          key: ${{ steps.go-build.outputs.key }}
+      # Each merge saves one, and a repository's caches share 10 GB. Nothing
+      # is deleted unless the new cache is listed, and only caches older than
+      # it: the push after this one may have saved its own already.
+      - name: Delete the Go compiler caches this one replaces
+        if: ${{ steps.go-build.outputs.key }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.go-build.outputs.key }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100&key=${KEY%"$GITHUB_SHA"}" \
+            --jq '.actions_caches | sort_by(.created_at) | .[:(map(.key) | index(env.KEY)) // 0] | .[].id' |
+            while read -r id; do
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" --silent
+            done
 
   # Runs on every pull request, including a docs-only one. This is the
   # docs-only gate.
@@ -168,7 +228,7 @@ jobs:
   lint:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'blacksmith-4vcpu-ubuntu-2604' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -178,9 +238,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # A lane of its own. The native lane holds what `go test -race`
+      # compiles; lint compiles the linters, which `go run` builds, every
+      # package without the race detector, and the client for Windows and
+      # macOS, and no other job does.
       - uses: ./.github/actions/go-cache
         with:
           mode: restore
+          variant: lint
       - name: Check formatting
         run: make fmt-check
       - name: Lint workflows
@@ -210,18 +275,31 @@ jobs:
         with:
           path: ~/.cache/golangci-lint
           key: golangci-lint-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-${{ github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/go-cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         with:
-          node-version: 22
-      - name: Shell script tests
-        run: make test-scripts
-      - name: Native hook lifecycle tests
-        run: make test-native-hooks
+          mode: save
+          variant: lint
+
+  # Out of lint, whose linters fill the runner's CPUs while these tests
+  # mostly wait: one of them holds a connection idle for 75 seconds.
+  script-tests:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      timeout: 15
+      # The lint lane: edge-nginx-test.sh builds without the race detector.
+      go-cache: lint
+      node: true
+      run: |
+        make test-scripts
+        make test-native-hooks
 
   build-and-test:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'blacksmith-4vcpu-ubuntu-2604' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -245,13 +323,20 @@ jobs:
       - uses: ./.github/actions/bun-cache
         with:
           mode: restore
-      # internal/vmimage's store tests make qcow2 disks.
+      # internal/vmimage's store tests make qcow2 disks. apt-get update exits
+      # 100 when any source answers with an error, such as a 403 from
+      # packages.microsoft.com, so only the install decides.
       - name: Install qemu-img
-        run: command -v qemu-img || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends qemu-utils; }
+        run: |
+          command -v qemu-img && exit 0
+          sudo apt-get update -q || echo "::warning::apt-get update failed; installing with the package lists it has"
+          sudo apt-get install -y -q --no-install-recommends qemu-utils
+      # With the race detector on a pull request too: a race that first
+      # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests
-        env:
-          TEST_RACE: ${{ github.event_name != 'pull_request' && '-race' || '' }}
-        run: make test TEST_SKIP=./internal/store
+        run: |
+          . .github/unit-test-packages.env
+          make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -260,14 +345,21 @@ jobs:
           sudo env "PATH=$PATH" "$RUNNER_TEMP/vmimage.test" -test.run '^Test(Extract|Store)' -test.count=1 -test.v
       - name: Build binaries
         run: make build
-      # Own the Blacksmith Linux amd64 module and native compiler archives,
-      # plus bun. Other such jobs restore only; cross-build jobs save
+      # unit-tests and store-tests restore the archive saved below, and no
+      # step above compiles their packages' tests.
+      - name: Compile the tests other jobs run
+        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
+        run: |
+          . .github/unit-test-packages.env
+          GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+      # Own the Linux amd64 module and native compiler archives, plus bun.
+      # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
       # Saved on a red run too: a failed test does not invalidate compiled
       # objects or downloaded modules, and a flaky suite would otherwise leave
       # every following run cold.
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
         with:
           mode: save
           save-modules: 'true'
@@ -276,54 +368,82 @@ jobs:
         with:
           mode: save
 
-  # internal/store under -race, on every event, pull requests included.
-  store-tests:
+  unit-tests:
+    name: unit-tests (${{ matrix.name }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'blacksmith-4vcpu-ubuntu-2604' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - name: Store tests
-        run: make test-store
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: scheduler 1/2
+            packages: SCHEDULER_PKGS
+            target: test-shards-1of2
+            size: 8
+          - name: scheduler 2/2
+            packages: SCHEDULER_PKGS
+            target: test-shards-2of2
+            size: 8
+          - name: sshd 1/2
+            packages: SSHD_PKGS
+            target: test-shards-1of2
+            size: 8
+          - name: sshd 2/2
+            packages: SSHD_PKGS
+            target: test-shards-2of2
+            size: 8
+          - name: cli
+            packages: CLI_PKGS
+            target: test
+            size: 4
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: ${{ matrix.size }}
+      # No faster on Azure than on a hosted runner: AZURE_HOSTED_GROUPS
+      # keeps them hosted while hosted runners start them at once.
+      group: unit
+      # As in build-and-test: internal/scheduler's native status tests skip
+      # the harnesses whose runner, node or bun, is not installed.
+      node: true
+      run: |
+        . .github/unit-test-packages.env
+        packages=${{ matrix.packages }}
+        make -j2 -O ${{ matrix.target }} TEST_PKGS="${!packages}"
 
+  # internal/store under -race, on every event, pull requests included:
+  # half of its tests on each of two runners, in two processes at once.
+  store-tests:
+    name: store-tests (${{ matrix.half }}/2)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      run: make -j2 -O test-shards-${{ matrix.half }}of2 TEST_PKGS=./internal/store
+
+  # The SPA tests fill every core of a runner, so three runners each take a
+  # third of the test files (vitest's --shard, which gives every file to
+  # exactly one of them). The first also type-checks.
   dashboard:
+    name: dashboard (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'blacksmith-4vcpu-ubuntu-2604' }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/.bun-version
-          no-cache: true
-      - uses: ./.github/actions/bun-cache
-        with:
-          mode: restore
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        working-directory: web
-      - name: Typecheck
-        run: bun run typecheck
-        working-directory: web
-      - name: SPA tests
-        run: bun run test
-        working-directory: web
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      timeout: 15
+      node: true
+      run: |
+        cd web
+        bun install --frozen-lockfile
+        if [ "${{ matrix.shard }}" = 1 ]; then bun run typecheck; fi
+        bun run test --shard=${{ matrix.shard }}/3
 
   # Everything else, in a workflow of its own so a run that skips it shows
   # one skipped check.
@@ -332,6 +452,8 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.suite == 'true') }}
     uses: ./.github/workflows/ci-suite.yml
     with:
+      core: ${{ needs.changes.outputs.core != 'false' }}
+      full: ${{ needs.changes.outputs.full != 'false' }}
       vm: ${{ needs.changes.outputs.vm != 'false' }}
 
   # The one required check on main, for pull requests and merge queue
@@ -345,7 +467,9 @@ jobs:
       - changes
       - audit
       - lint
+      - script-tests
       - build-and-test
+      - unit-tests
       - store-tests
       - dashboard
       - suite

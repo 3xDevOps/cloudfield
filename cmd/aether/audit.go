@@ -8,7 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -31,7 +31,7 @@ func runAudit(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: cloudfield audit [--connector <connector-id>] [--limit <n>] [--before <seq>]")
+		return errors.New(named("usage: cloudfield audit [--connector <connector-id>] [--limit <n>] [--before <seq>]"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.AuditListResult
@@ -67,7 +67,7 @@ func runAudit(args []string) error {
 			if *connector != "" {
 				filter = " --connector " + *connector
 			}
-			fmt.Printf("Older: aether audit%s --before %d\n", filter, res.NextBefore)
+			fmt.Printf(named("Older: cloudfield audit%s --before %d\n"), filter, res.NextBefore)
 		}
 		return nil
 	})

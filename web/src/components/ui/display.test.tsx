@@ -3,7 +3,7 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar, initials } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
+import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Kbd } from '@/components/ui/kbd'
@@ -85,6 +85,29 @@ test('callouts and badges share one tone palette', () => {
   expect(screen.getByText('3 sessions').className).toContain(toneClasses('neutral').soft)
 })
 
+test('a callout row shows its text folded, opens its panel from the arrow, titles a colourless tone in the text colour, sizes nothing on its container by its own width, and has no arrow without a panel', () => {
+  const view = render(
+    <CalloutRow tone="failed" title="Wake failed" inline="disk full" actions={<Button>Wake</Button>}>
+      <p>disk full: 0 B left on /var/lib/cloudfield</p>
+    </CalloutRow>,
+  )
+  const row = screen.getByRole('button', { name: 'Wake failed · disk full' })
+  const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+  // A container query never matches the element that declares the container.
+  expect(row.closest('[data-slot="callout"]')!.className.split(' ').filter((name) => name.includes('@'))).toEqual(['@container'])
+  expect(screen.getByText('Wake failed').className).toContain(toneClasses('failed').text)
+  expect(panel.hidden).toBe(true)
+  fireEvent.click(row)
+  expect(row.getAttribute('aria-expanded')).toBe('true')
+  expect(panel.hidden).toBe(false)
+  expect(row.textContent).toBe('Wake failed')
+  view.unmount()
+
+  render(<CalloutRow tone="waiting" title="Possibly stalled" actions={<Button>Stop turn</Button>} />)
+  expect(screen.getByText('Possibly stalled').className).toContain('text-text')
+  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Stop turn'])
+})
+
 test('a pane header holds the view heading, its toolbar and the sidebar button', () => {
   const onOpenSidebar = vi.fn()
   render(
@@ -101,13 +124,6 @@ test('a pane header holds the view heading, its toolbar and the sidebar button',
   fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }))
   expect(onOpenSidebar).toHaveBeenCalled()
   expect(heading.closest('header')?.className).toContain('h-11')
-})
-
-test('a run header is the taller two-line size', () => {
-  render(<PaneHeader title="Fix login" size="run" stateLine={<StateLine tone="working">Running tests</StateLine>} />)
-  expect(screen.getByRole('heading', { name: 'Fix login' }).closest('header')?.className).toContain('h-14')
-  expect(screen.getByText('Running tests')).toBeDefined()
-  expect(screen.queryByRole('toolbar')).toBeNull()
 })
 
 test('a list row is a button whose hover action stays focusable, shows on focus and always on a coarse pointer', () => {

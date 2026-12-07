@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -49,19 +49,19 @@ func init() {
 
 func runMember(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: cloudfield member <list|approve|color|git|assistant|role|link|identities|unlink|merge|merges|transfer|remove>")
+		return errors.New(named("usage: cloudfield member <list|approve|color|git|assistant|role|link|identities|unlink|merge|merges|transfer|remove>"))
 	}
 	switch args[0] {
 	case "list":
 		return memberList()
 	case "approve":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: cloudfield member approve <member-id>")
+			return errors.New(named("usage: cloudfield member approve <member-id>"))
 		}
 		return memberApprove(args[1])
 	case "remove":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: cloudfield member remove <member-id>")
+			return errors.New(named("usage: cloudfield member remove <member-id>"))
 		}
 		return memberRemove(args[1])
 	case "color":
@@ -76,7 +76,7 @@ func runMember(args []string) error {
 		return memberLink(args[1:])
 	case "identities":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: cloudfield member identities <member-id>")
+			return errors.New(named("usage: cloudfield member identities <member-id>"))
 		}
 		return memberIdentities(args[1])
 	case "unlink":
@@ -155,14 +155,14 @@ func memberLink(args []string) error {
 			if err := c.Call(protocol.MethodMemberReviewerLink, protocol.MemberReviewerLinkParams{MemberID: member, Login: *reviewer}, &res); err != nil {
 				return err
 			}
-			fmt.Printf("bound %s:%s to member %s; unbind it with aether member unlink %s %s:%s\n",
+			fmt.Printf(named("bound %s:%s to member %s; unbind it with cloudfield member unlink %s %s:%s\n"),
 				res.Provider, res.Subject, member, member, res.Provider, res.Subject)
 			return nil
 		})
 	}
 	if (*github == "") == (*email == "") || fs.NArg() != 0 || *reviewer != "" {
-		return fmt.Errorf("usage: cloudfield member link --github <login> | --email <address>\nlinks a GitHub account to your own member; to join two members you already are, use cloudfield member merge start\n" +
-			"usage: cloudfield member link --reviewer <login> <member-id>\nbinds the edge's reviewer account to a member who is no admin")
+		return errors.New(named("usage: cloudfield member link --github <login> | --email <address>\nlinks a GitHub account to your own member; to join two members you already are, use cloudfield member merge start\n" +
+			"usage: cloudfield member link --reviewer <login> <member-id>\nbinds the edge's reviewer account to a member who is no admin"))
 	}
 	params := protocol.MemberIdentityLinkParams{Login: *github, Email: *email}
 	return withControl(func(c *protocol.Client) error {
@@ -204,13 +204,13 @@ func memberIdentities(id string) error {
 // accounts, SSH key and tailnet identity stay.
 func memberUnlink(args []string) error {
 	const usage = "usage: cloudfield member unlink <member-id> <provider>:<subject>\n" +
-		"the identity as aether member identities prints it; the member or an admin"
+		"the identity as cloudfield member identities prints it; the member or an admin"
 	if len(args) != 2 {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	provider, subject, ok := strings.Cut(args[1], ":")
 	if !ok || provider == "" || subject == "" {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.MemberIdentityRemoveResult
@@ -222,6 +222,9 @@ func memberUnlink(args []string) error {
 		for _, d := range res.Revoked {
 			fmt.Printf("  %s %q %s\n", d.ID, d.Label, d.Fingerprint)
 		}
+		if res.SlackMessageError != "" {
+			fmt.Println("slack last message failed: " + visible(res.SlackMessageError))
+		}
 		return nil
 	})
 }
@@ -231,7 +234,7 @@ func memberUnlink(args []string) error {
 // edge records it only from that report.
 func memberTransfer(args []string) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: cloudfield member transfer <member-id>\nadmins only; the new owner must already be an admin with a linked GitHub account")
+		return errors.New(named("usage: cloudfield member transfer <member-id>\nadmins only; the new owner must already be an admin with a linked GitHub account"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.ServerOwnerTransferResult

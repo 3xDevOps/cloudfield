@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Key signs every release this package serves. Serve makes selfupdate trust
@@ -46,6 +46,7 @@ type Release struct {
 	served      map[string][]byte
 	unsigned    bool
 	storeSchema int
+	images      map[string]string
 	builds      map[string]selfupdate.Release
 	pointers    map[string][2][]byte
 	requests    map[string]int
@@ -115,6 +116,13 @@ func (r *Release) SetStoreSchema(n int) {
 	r.storeSchema = n
 }
 
+// SetImages sets the image digests every manifest records.
+func (r *Release) SetImages(images map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.images = images
+}
+
 // SetBuild publishes tag on channel with the given build and hotfix; a tag
 // without one is a release from before channels.
 func (r *Release) SetBuild(tag, channel string, build, hotfix int) {
@@ -173,6 +181,7 @@ func (r *Release) manifest(tag string) selfupdate.Manifest {
 		PublishedAt: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC),
 		NotesURL:    r.baseURL + "/releases/tag/" + tag,
 		StoreSchema: r.storeSchema,
+		Images:      r.images,
 		Assets:      map[string]selfupdate.Asset{},
 	}
 	for name, body := range r.assets {

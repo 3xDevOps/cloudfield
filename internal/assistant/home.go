@@ -3,7 +3,7 @@ package assistant
 import (
 	"context"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // SignIn stops the member's session and runs start, which begins a sign-in
@@ -15,6 +15,9 @@ func (s *Service) SignIn(ctx context.Context, id domain.MemberID, start func(con
 	defer m.op.Unlock()
 	if m.removing {
 		return ErrRemoving
+	}
+	if err := s.refuseOff(ctx, id); err != nil {
+		return err
 	}
 	if err := s.stop(ctx, m); err != nil {
 		return err

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // RoomMessageKind classifies a durable message in a run room.
@@ -106,7 +106,9 @@ type RoomMessage struct {
 	ActorID          domain.MemberID
 	ActorDisplayName string
 	// Via is the connector client, such as ChatGPT, the actor posted
-	// through; empty for every other caller.
+	// through, domain.ViaAssistant for the member's assistant, or
+	// domain.ViaAgentMail on a mail wake notice; empty for every other
+	// caller.
 	Via            string
 	Kind           RoomMessageKind
 	Body           string
@@ -295,6 +297,11 @@ type RunProtectionStore interface {
 // RoomMessageStore is the durable run-room message persistence surface.
 type RoomMessageStore interface {
 	CreateRoomMessage(context.Context, *RoomMessage) error
+	// CreateClaimedRoomMessage inserts a steer request already in the state
+	// ClaimRoomMessage leaves, so no other claimant ever sees it queued. The
+	// boolean is false when the idempotency key already names a row, which m
+	// then holds.
+	CreateClaimedRoomMessage(context.Context, *RoomMessage) (bool, error)
 	GetRoomMessage(context.Context, string) (*RoomMessage, error)
 	ListRoomMessages(context.Context, domain.WorkspaceID, domain.RunID, string, int) (*RoomMessagePage, error)
 	ListDueSteerRequests(context.Context, domain.WorkspaceID, time.Time, string, int) (*RoomMessagePage, error)
@@ -323,6 +330,9 @@ type RoomMessageStore interface {
 	// SettleRoomMessageAgentDelivery records a queued steer as delivered, or
 	// with a failure as not_sent. It returns false when it was settled before.
 	SettleRoomMessageAgentDelivery(context.Context, string, *RoomMessageFailure) (bool, error)
+	// MarkRoomMessageAgentUncertain records a queued steer as uncertain with
+	// failure. It returns false when the steer was no longer queued.
+	MarkRoomMessageAgentUncertain(context.Context, string, *RoomMessageFailure) (bool, error)
 	DropAgentQueuedRoomMessages(context.Context, *RoomMessageFailure) ([]string, error)
 	ListAgentQueuedRoomMessages(context.Context, time.Time) ([]*RoomMessage, error)
 }
@@ -403,37 +413,46 @@ func marshalCollaborationJSON(v any, empty string) (string, error) {
 }
 
 func (d *DB) CreateRoomMessage(ctx context.Context, m *RoomMessage) error {
+	_, err := d.createRoomMessage(ctx, m, RoomMessageQueued)
+	return err
+}
+
+func (d *DB) CreateClaimedRoomMessage(ctx context.Context, m *RoomMessage) (bool, error) {
+	return d.createRoomMessage(ctx, m, RoomMessageUncertain)
+}
+
+func (d *DB) createRoomMessage(ctx context.Context, m *RoomMessage, steerState RoomMessageState) (bool, error) {
 	if m == nil || m.WorkspaceID == "" || m.RunID == "" || m.ActorID == "" || m.Kind == "" || m.IdempotencyKey == "" {
-		return errors.New("store: create room message: workspace_id, run_id, actor_id, kind, and idempotency_key are required")
+		return false, errors.New("store: create room message: workspace_id, run_id, actor_id, kind, and idempotency_key are required")
 	}
 	if !m.Kind.Valid() {
-		return fmt.Errorf("store: create room message: invalid kind %q", m.Kind)
+		return false, fmt.Errorf("store: create room message: invalid kind %q", m.Kind)
 	}
 	var actorDisplayName string
 	if err := d.db.QueryRowContext(ctx, `SELECT display_name FROM members WHERE id = ?`, m.ActorID).Scan(&actorDisplayName); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+			return false, ErrNotFound
 		}
-		return fmt.Errorf("store: create room message actor: %w", err)
+		return false, fmt.Errorf("store: create room message actor: %w", err)
 	}
 	m.ActorDisplayName = actorDisplayName
 	attachments, err := marshalCollaborationJSON(m.Attachments, "[]")
 	if err != nil {
-		return fmt.Errorf("store: create room message attachments: %w", err)
+		return false, fmt.Errorf("store: create room message attachments: %w", err)
 	}
 	anchor, err := marshalCollaborationJSON(m.Anchor, "")
 	if err != nil {
-		return fmt.Errorf("store: create room message anchor: %w", err)
+		return false, fmt.Errorf("store: create room message anchor: %w", err)
 	}
 	id, created, err := prepareCreate("room", m.CreatedAt)
 	if err != nil {
-		return err
+		return false, err
 	}
 	deliverAfter, err := encodeTimePtr(m.DeliverAfter)
 	if err != nil {
-		return fmt.Errorf("store: create room message deliver after: %w", err)
+		return false, fmt.Errorf("store: create room message deliver after: %w", err)
 	}
-	state := RoomMessageQueued
+	state := steerState
 	var deliveredAt *int64
 	if m.Kind != RoomMessageSteerRequest {
 		// Room-only records are immutable facts, never moderation candidates.
@@ -445,7 +464,7 @@ func (d *DB) CreateRoomMessage(ctx context.Context, m *RoomMessage) error {
 		}
 		encodedDeliveredAt, encodeErr := encodeTime(*m.DeliveredAt)
 		if encodeErr != nil {
-			return fmt.Errorf("store: create room message delivered at: %w", encodeErr)
+			return false, fmt.Errorf("store: create room message delivered at: %w", encodeErr)
 		}
 		deliveredAt = &encodedDeliveredAt
 		deliverAfter = nil
@@ -456,11 +475,11 @@ func (d *DB) CreateRoomMessage(ctx context.Context, m *RoomMessage) error {
 	}
 	createdAt, err := encodeTime(created)
 	if err != nil {
-		return fmt.Errorf("store: create room message: %w", err)
+		return false, fmt.Errorf("store: create room message: %w", err)
 	}
 	updatedAt, err := encodeTime(updated)
 	if err != nil {
-		return fmt.Errorf("store: create room message: %w", err)
+		return false, fmt.Errorf("store: create room message: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx, `INSERT INTO room_messages (`+roomMessageCols+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, NULL, ?, ?, '', ?, NULL, '', '')
@@ -468,19 +487,19 @@ func (d *DB) CreateRoomMessage(ctx context.Context, m *RoomMessage) error {
 		id, m.WorkspaceID, m.RunID, m.ActorID, m.ActorDisplayName, m.Kind, m.Body, attachments, nullableJSON(anchor),
 		m.CorrelationID, m.IdempotencyKey, state, deliverAfter, deliveredAt, createdAt, updatedAt, m.Via)
 	if err != nil {
-		return fmt.Errorf("store: create room message: %w", mapConstraint(err, ErrNotFound))
+		return false, fmt.Errorf("store: create room message: %w", mapConstraint(err, ErrNotFound))
 	}
 	inserted, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("store: create room message: %w", err)
+		return false, fmt.Errorf("store: create room message: %w", err)
 	}
 	if inserted == 0 {
 		stored, gerr := d.GetRoomMessageByIdempotency(ctx, m.ActorID, m.RunID, m.IdempotencyKey)
 		if gerr != nil {
-			return fmt.Errorf("store: create room message idempotency lookup: %w", gerr)
+			return false, fmt.Errorf("store: create room message idempotency lookup: %w", gerr)
 		}
 		*m = *stored
-		return nil
+		return false, nil
 	}
 	m.ID, m.State, m.CreatedAt, m.UpdatedAt = id, state, created, updated
 	m.DeliverAfter = decodeTimePtr(deliverAfter)
@@ -488,7 +507,7 @@ func (d *DB) CreateRoomMessage(ctx context.Context, m *RoomMessage) error {
 	if deliveredAt == nil {
 		m.DeliveredAt = nil
 	}
-	return nil
+	return true, nil
 }
 
 func nullableJSON(s string) any {
@@ -499,7 +518,14 @@ func nullableJSON(s string) any {
 }
 
 func (d *DB) GetRoomMessageByIdempotency(ctx context.Context, actor domain.MemberID, run domain.RunID, key string) (*RoomMessage, error) {
-	return scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE actor_id = ? AND run_id = ? AND idempotency_key = ?`, actor, run, key))
+	m, err := scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE actor_id = ? AND run_id = ? AND idempotency_key = ?`, actor, run, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get room message by idempotency key: %w", err)
+	}
+	return m, nil
 }
 
 func (d *DB) GetRoomMessage(ctx context.Context, id string) (*RoomMessage, error) {
@@ -559,7 +585,7 @@ func (d *DB) ListOpenRoomRequests(ctx context.Context, run domain.RunID) ([]*Roo
 			question.kind = 'steer_request' AND question.state = 'queued'
 			OR question.kind = 'question'
 			AND question.state NOT IN ('denied', 'cancelled')
-			AND question.actor_id <> (SELECT member_id FROM runs WHERE id = question.run_id)
+			AND question.actor_id <> (SELECT member_id FROM visible_runs WHERE id = question.run_id)
 			AND NOT EXISTS (
 				SELECT 1 FROM room_messages reply
 				WHERE reply.run_id = question.run_id

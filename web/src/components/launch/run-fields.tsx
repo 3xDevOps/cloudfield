@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
-import { AgentPicker, customAgent, launchable } from '@/components/launch/agent-picker'
+import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
 import { ModeControl } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
@@ -136,9 +136,11 @@ export function RunFields({
   onChoice,
   disabled = false,
   autoFocus = false,
-  shared = false,
+  shared,
+  linked,
   account,
   owner,
+  picked,
 }: {
   choice: ReturnType<typeof useAgentChoice>
   task: string
@@ -147,15 +149,17 @@ export function RunFields({
   onChoice?: () => void
   disabled?: boolean
   autoFocus?: boolean
-  shared?: boolean
+  shared?: string
+  linked?: React.ReactNode
   account?: React.ReactNode
   owner?: string
+  picked?: PickedLogin
 }) {
   const { agents, lastAgents, harness, mode, noAgents } = choice
   const shown = agents ?? lastAgents
   return (
     <>
-      <TaskField mode={mode} task={task} onTask={onTask} autoFocus={autoFocus} shared={shared} />
+      <TaskField mode={mode} task={task} onTask={onTask} autoFocus={autoFocus} shared={shared} linked={linked} />
       {shown === null ? (
         <div className="flex flex-col gap-1">
           <Label asChild>
@@ -172,6 +176,7 @@ export function RunFields({
             onChange={(name) => { onChoice?.(); choice.choose(name) }}
             onSetUp={noAgents ? undefined : onSetUp}
             owner={owner}
+            picked={picked}
             disabled={disabled || agents === null}
           />
         </div>
@@ -182,13 +187,14 @@ export function RunFields({
   )
 }
 
-/** `shared` marks text another app handed over, which shows whole until edited. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared = false, brief = false, disabled = false }: {
+/** `shared` titles a notice over text handed over from elsewhere, which shows whole until edited. */
+export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, brief = false, disabled = false }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
   autoFocus?: boolean
-  shared?: boolean
+  shared?: string
+  linked?: React.ReactNode
   /** One-word help, for a phone. */
   brief?: boolean
   disabled?: boolean
@@ -202,13 +208,16 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared = fals
   return (
     <>
       {shared && (
-        <Callout tone="needs-you" role="status" title="Shared from another app: review it before launching">
+        <Callout tone="needs-you" role="status" title={shared}>
           {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
         </Callout>
       )}
-      <FormField label="Task" help={help}>
-        <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} />
-      </FormField>
+      <div className="flex min-w-0 flex-col gap-2">
+        {linked}
+        <FormField label="Task" help={help}>
+          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} />
+        </FormField>
+      </div>
     </>
   )
 }
@@ -262,7 +271,7 @@ function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { valu
     }
   }, [props.value, textSize])
   return (
-    <div className="flex flex-col gap-1">
+    <div className="relative flex flex-col gap-1">
       <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} {...props} ref={textarea} />
       <DictationNotice textarea={textarea} />
       <div className="flex justify-end empty:hidden">

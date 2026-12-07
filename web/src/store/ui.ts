@@ -11,6 +11,7 @@ import type {
   SysboxStatus,
 } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
+import { routeTiles, tilesAfter } from '@/store/tiles'
 import type { RootState } from '@/store'
 
 export type Theme = 'light' | 'dark' | 'system'
@@ -110,6 +111,12 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 export const minSidebarWidth = 220
 export const maxSidebarWidth = 400
 const defaultSidebarWidth = 260
+export const minLaunchWidth = 360
+export const maxLaunchWidth = 720
+const defaultLaunchWidth = 416
+export const minRunDetailsWidth = 320
+export const maxRunDetailsWidth = 560
+const defaultRunDetailsWidth = 320
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -136,6 +143,8 @@ export interface UiSlice {
   theme: Theme
   textSize: TextSize
   sidebarWidth: number
+  launchWidth: number
+  runDetailsWidth: number
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   /** Mounted pages showing their own filled action in their header. */
@@ -165,7 +174,8 @@ export interface UiSlice {
   onboardingAgentSkipped: boolean
   /** Empty until hydration names one; every consumer treats empty as "all". */
   activeWorkspace: string
-  mineOnly: boolean
+  /** The member whose sessions the lists show; empty for everyone. Read it through ownerFilterOf. */
+  ownerFilter: string
   boardViews: Record<string, BoardView>
   boardMapAllWorkspaces: boolean
   boardMapViewports: Record<string, BoardMapViewport>
@@ -183,10 +193,6 @@ export interface UiSlice {
   detailsOpen: boolean
   /** Whether a run's Session tree rail is open on a wide window. */
   workflowOpen: boolean
-  /** Whether a run's Browser sits beside its other views on a wide window. */
-  browserBeside: boolean
-  /** Null until the divider is moved: half the run's frame. */
-  browserBesideWidth: number | null
   /** The viewport preset each run's Browser was given; without one it follows
    * its pane. Never persisted. */
   browserPresets: Record<string, string>
@@ -209,6 +215,8 @@ export interface UiSlice {
   setTheme: (theme: Theme) => void
   setTextSize: (size: TextSize) => void
   setSidebarWidth: (width: number) => void
+  setLaunchWidth: (width: number) => void
+  setRunDetailsWidth: (width: number) => void
   setSidebarDrawerOpen: (open: boolean) => void
   holdHeaderPrimary: () => () => void
   setTerminalDockHeight: (height: number) => void
@@ -225,7 +233,7 @@ export interface UiSlice {
   setOnboardingFirstRun: (draft: OnboardingFirstRun) => void
   setOnboardingAgentSkipped: (skipped: boolean) => void
   setActiveWorkspace: (workspaceID: string) => void
-  setMineOnly: (mineOnly: boolean) => void
+  setOwnerFilter: (memberID: string) => void
   setBoardView: (scope: string, view: BoardView) => void
   setBoardMapAllWorkspaces: (all: boolean) => void
   setBoardMapViewport: (scope: string, viewport: BoardMapViewport) => void
@@ -244,8 +252,6 @@ export interface UiSlice {
   setProfileOpen: (open: boolean) => void
   setDetailsOpen: (open: boolean) => void
   setWorkflowOpen: (open: boolean) => void
-  setBrowserBeside: (beside: boolean) => void
-  setBrowserBesideWidth: (width: number) => void
   setBrowserPreset: (runID: string, preset: string | null) => void
   requestBrowser: (runID: string, address: string | null) => void
 }
@@ -261,6 +267,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
+  launchWidth: defaultLaunchWidth,
+  runDetailsWidth: defaultRunDetailsWidth,
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   headerPrimaries: 0,
@@ -278,7 +286,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   onboardingFirstRun: emptyFirstRun,
   onboardingAgentSkipped: false,
   activeWorkspace: '',
-  mineOnly: false,
+  ownerFilter: '',
   boardViews: {},
   boardMapAllWorkspaces: false,
   boardMapViewports: {},
@@ -290,8 +298,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   savedRunViews: {},
   detailsOpen: true,
   workflowOpen: false,
-  browserBeside: false,
-  browserBesideWidth: null,
   browserPresets: {},
   browserRequests: {},
   dismissedUpdates: { cli: '', server: '', shell: '' },
@@ -307,6 +313,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     set({
       sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width)),
     }),
+  setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
+  setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),
@@ -345,7 +353,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
           ? { name: 'workspace', params: { workspaceId: workspaceID } }
           : s.route,
     })),
-  setMineOnly: (mineOnly) => set({ mineOnly }),
+  setOwnerFilter: (ownerFilter) => set({ ownerFilter }),
   setBoardView: (scope, view) => set((s) => ({ boardViews: { ...s.boardViews, [scope]: view } })),
   setBoardMapAllWorkspaces: (boardMapAllWorkspaces) => set({ boardMapAllWorkspaces }),
   setBoardMapViewport: (scope, value) => {
@@ -372,6 +380,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   navigate: (name, params = {}, options) => {
     set((s) => ({
       route: { name, params },
+      ...(name === 'run' && params.runId ? tilesAfter(s, (layout, ctx) => routeTiles(layout, params, ctx)) : {}),
       ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false
         ? rememberedView(s, params.runId, params.view)
         : {}),
@@ -395,8 +404,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   setProfileOpen: (profileOpen) => set({ profileOpen }),
   setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
   setWorkflowOpen: (workflowOpen) => set({ workflowOpen }),
-  setBrowserBeside: (browserBeside) => set({ browserBeside }),
-  setBrowserBesideWidth: (browserBesideWidth) => set({ browserBesideWidth }),
   setBrowserPreset: (runID, preset) => set((s) => ({ browserPresets: withEntry(s.browserPresets, runID, preset) })),
   requestBrowser: (runID, address) => set((s) => ({ browserRequests: withEntry(s.browserRequests, runID, address) })),
 })

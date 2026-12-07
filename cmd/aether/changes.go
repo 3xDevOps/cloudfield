@@ -12,8 +12,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 const (
@@ -44,7 +45,7 @@ func runChanges(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New("usage: cloudfield changes [flags]; name the session with --run")
+		return errors.New(named("usage: cloudfield changes [flags]; name the session with --run"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		params := protocol.ChangesListParams{Cursor: *since, RunID: *run, Kinds: splitTypes(*kinds), Limit: *limit}
@@ -113,7 +114,7 @@ func runChanges(args []string) error {
 // changesResume is the command that continues params' feed, naming the
 // workspace by ID so it still resolves after the workspace is deleted.
 func changesResume(p protocol.ChangesListParams) string {
-	resume := []string{"aether", "changes", "--since=" + p.Cursor}
+	resume := []string{cli.SelfCommand(), "changes", "--since=" + p.Cursor}
 	for _, f := range [][2]string{{"run", p.RunID}, {"workspace", p.WorkspaceID}, {"kinds", strings.Join(p.Kinds, ",")}} {
 		if f[1] != "" {
 			resume = append(resume, "--"+f[0]+"="+shellquote.Quote(f[1]))
@@ -166,6 +167,9 @@ func changeDetail(ch protocol.Change) string {
 		if u.Reason != "" {
 			detail += " (" + firstLine(u.Reason) + ")"
 		}
+	}
+	if ch.Status != nil && ch.Status.Warning != "" {
+		detail += " · warning: " + firstLine(ch.Status.Warning)
 	}
 	return detail
 }

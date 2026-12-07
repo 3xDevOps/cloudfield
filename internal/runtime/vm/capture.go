@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 var _ runtime.CaptureRuntime = (*Runtime)(nil)
@@ -23,6 +23,9 @@ var captureMain = []string{"/bin/sh", "-c", "exec sleep infinity"}
 // failed save leaves it, only has them started. Either way its session's
 // processes stay frozen if they were.
 func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("capture")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", id)
@@ -34,8 +37,11 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	if !rec.session() {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", key)
 	}
+	r.vms.setFlag(r.vms.captured, key, true)
+	r.vms.setFlag(r.vms.capture, key, true)
+	defer r.vms.setFlag(r.vms.capture, key, false)
 	if rec.Saved {
-		err := r.vms.restore(ctx, key)
+		err = r.vms.restore(ctx, key)
 		// A sleep saves a session running; it must not work on past its end.
 		if err == nil && !rec.Frozen && len(rec.CheckoutDisks) > 0 {
 			err = r.vms.pause(ctx, key)
@@ -49,15 +55,23 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		}
 		slog.Warn("vm runtime: restore a saved VM for capture; starting it from its disks", "vm", key, "error", err)
 	}
-	unlock := r.vms.lock(key)
+	unlock, err := r.vms.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if r.vms.halted(ctx, key) {
-		if err := newCHAPI(r.vms.path(key, apiSocket)).resume(ctx); err != nil {
+		if err := r.vms.resumeGuest(ctx, rec); err != nil {
 			return fmt.Errorf("vm runtime: start the vCPUs of VM %s for capture: %w", key, err)
 		}
 		return nil
 	}
-	r.vms.setFlag(r.vms.capture, key, true)
-	defer r.vms.setFlag(r.vms.capture, key, false)
 	return r.vms.startLocked(ctx, key)
+}
+
+// EndCapture lets id's VM serve git to every caller again, and be frozen.
+func (r *Runtime) EndCapture(id runtime.ID) {
+	if key, ok := vmKey(id); ok {
+		r.vms.setFlag(r.vms.captured, key, false)
+	}
 }

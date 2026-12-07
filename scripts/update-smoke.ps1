@@ -39,10 +39,11 @@ $scanningFlags = @('DisableRealtimeMonitoring', 'DisableIOAVProtection', 'Disabl
 foreach ($flag in $scanningFlags) {
     if ($initialPreferences.$flag) { throw "Defender $flag is enabled; scanning would be incomplete." }
 }
-# The one exclusion scripts/windows-defender.ps1 -Mode Prepare leaves: GitHub's hosted runner agent.
-$agentExclusion = "$env:SystemDrive\Users\*\AppData\Local\Temp\provjobd.exe*"
-if (($initialPreferences.ExclusionPath -join "`0") -ne $agentExclusion -or $initialPreferences.ExclusionProcess -or $initialPreferences.ExclusionExtension) {
-    throw "Run this scenario in a disposable runner whose only Defender exclusion is $agentExclusion."
+# The two exclusions scripts/windows-defender.ps1 -Mode Prepare -FakeRelease leaves: GitHub's
+# hosted runner agent and the fake release server, a test fixture that nothing ships.
+$exclusions = @("$env:SystemDrive\Users\*\AppData\Local\Temp\provjobd.exe*", [IO.Path]::GetFullPath($FakeRelease)) | Sort-Object
+if ((($initialPreferences.ExclusionPath | Sort-Object) -join "`0") -ne ($exclusions -join "`0") -or $initialPreferences.ExclusionProcess -or $initialPreferences.ExclusionExtension) {
+    throw "Run this scenario in a disposable runner whose only Defender exclusions are $($exclusions -join ' and ')."
 }
 $knownDetections = @(Get-MpThreatDetection | ForEach-Object { $_.DetectionID })
 $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
@@ -65,23 +66,32 @@ $legacyShortcut = Join-Path $programs 'Aether.lnk'
 $proxy = $null
 
 function Invoke-Native([string]$Exe, [string[]]$Arguments, [int]$TimeoutSec = 300) {
-    $stem = Join-Path $root ([guid]::NewGuid().ToString('N'))
-    $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru -NoNewWindow `
-        -RedirectStandardOutput "$stem.out" -RedirectStandardError "$stem.err"
-    $null = $p.Handle
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $Exe
+    $start.Arguments = $Arguments -join ' '
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($start)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
         & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F | Out-Null
-        $null = $p.WaitForExit(10000)
-        Write-Host "> $Exe $Arguments (killed after ${TimeoutSec}s)"
-        Write-Host (Get-Content -Raw -LiteralPath "$stem.out")
-        Write-Host (Get-Content -Raw -LiteralPath "$stem.err")
+        $exited = $p.WaitForExit(10000)
+        Write-Host "> $Exe $Arguments (killed after ${TimeoutSec}s; exited: $exited)"
+        # A child that survived the kill still holds the pipes, whose reads
+        # end only when it does, so they get a short wait.
+        foreach ($task in $outTask, $errTask) {
+            if ($task.Wait(1000)) { Write-Host $task.Result }
+        }
         throw "$Exe $Arguments did not finish in ${TimeoutSec}s"
     }
     $p.WaitForExit()
     $result = [pscustomobject]@{
         Code = $p.ExitCode
-        Out  = (Get-Content -Raw -LiteralPath "$stem.out")
-        Err  = (Get-Content -Raw -LiteralPath "$stem.err")
+        Out  = $outTask.Result
+        Err  = $errTask.Result
     }
     Write-Host "> $Exe $Arguments (exit $($result.Code))"
     Write-Host $result.Out
@@ -100,6 +110,10 @@ function Get-Hash([string]$Path) {
     $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
     try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-' }
     finally { $stream.Dispose() }
+}
+
+function Get-HashOrNone([string]$Path) {
+    try { Get-Hash $Path } catch [IO.FileNotFoundException] { $null }
 }
 
 Add-Type -TypeDefinition @'
@@ -417,6 +431,9 @@ function Assert-ReleaseResources([string]$Path, [string]$What) {
 
 # GitHub's release downloads answer 5xx now and then.
 function Get-ReleaseAsset([string]$Tag, [string]$Name, [string]$OutFile) {
+    # Windows PowerShell's progress bar slows Invoke-WebRequest by an order
+    # of magnitude; this local preference ends with the function.
+    $ProgressPreference = 'SilentlyContinue'
     for ($try = 1; ; $try++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$Name" -OutFile $OutFile
@@ -436,7 +453,12 @@ function Wait-Retired([string]$App, [int]$TimeoutSec) {
     $retired = Join-Path (Split-Path -Parent $App) ('.aether-retired-' + (Split-Path -Leaf $App))
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     while ($true) {
-        $left = @($App, $retired, $legacyShortcut | Where-Object { Test-Path -LiteralPath $_ })
+        # Test-Path throws access denied on a file whose delete is still
+        # pending; that file is still there.
+        $left = @(foreach ($path in $App, $retired, $legacyShortcut) {
+            try { if (Test-Path -LiteralPath $path) { $path } }
+            catch { "$path ($($_.Exception.Message))" }
+        })
         if ($left.Count -eq 0) { return $true }
         if ([DateTime]::UtcNow -gt $deadline) { break }
         Start-Sleep -Milliseconds 500
@@ -761,7 +783,7 @@ exit 1
     $terminal = Invoke-Native $installed @('update') 600
     Assert ((Get-Hash $installed) -eq $newHash) 'the terminal update replaced aether.exe while the app ran from it'
     Assert (Test-Path -LiteralPath "$installed.old") 'the running sidecar image was renamed to aether.exe.old'
-    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match 'aether is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
+    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match '(aether|cloudfield) is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
     Write-Host "The terminal update's message about the running app: $(($terminal.Err + $terminal.Out).Trim())"
     $app.Refresh()
     Assert (-not $app.HasExited -and (Get-Process -Id $sidecarId -ErrorAction SilentlyContinue)) 'the app and its old sidecar kept running'
@@ -812,13 +834,15 @@ exit 1
     $clicked = Invoke-App 'click' $port 300
     Assert ($clicked.Out -match 'clicked Update now') "Update now was clicked in the $OldShellTag shell"
     $deadline = [DateTime]::UtcNow.AddSeconds(240)
-    while ((Get-Hash $installed) -ne $newHash -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    # The update renames aether.exe aside before the new build takes its name,
+    # so the poll can find no file for a moment (selfupdate.swapOnce).
+    while ((Get-HashOrNone $installed) -ne $newHash -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
     Assert ((Get-Hash $installed) -eq $newHash) "the CLI was updated from the $OldShellTag shell"
     $deadline = [DateTime]::UtcNow.AddSeconds(120)
     while (-not (Get-LastError) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
     $recorded = Get-LastError
     Write-Host "Recorded build error: $recorded"
-    Assert ($recorded -match 'too old to update itself on Windows' -and $recorded -match 'aether gui build') 'the documented error names the old shell and the command to run'
+    Assert ($recorded -match 'too old to update itself on Windows' -and $recorded -match '(cfd|cloudfield|aether) gui build') 'the documented error names the old shell and the command to run'
     $app.Refresh()
     Assert (-not $app.HasExited) "the $OldShellTag app is still running"
     Assert (-not (Test-Path -LiteralPath (Join-Path $appDir 'new-release-marker.txt'))) 'the old app directory was left alone'
@@ -940,7 +964,7 @@ exit 1
             throw "The scenario changed Defender $property."
         }
     }
-    Write-Host "Defender real-time protection stayed on, with no exclusion but $agentExclusion, through every update."
+    Write-Host "Defender real-time protection stayed on, with no exclusion but $($exclusions -join ' and '), through every update."
 } catch {
     Write-Host $_.ScriptStackTrace
     & "$PSScriptRoot/defender-diagnostics.ps1"

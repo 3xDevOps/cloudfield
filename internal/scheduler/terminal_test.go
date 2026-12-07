@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestBuildTerminalPlanWithoutWorkspace(t *testing.T) {
@@ -47,6 +48,10 @@ func TestEnsureTerminalCreatesPersistentContainer(t *testing.T) {
 	}
 	if terminal.ContainerID == "" || terminal.Image != "standard:latest" {
 		t.Fatalf("terminal = %+v", terminal)
+	}
+	c, err := e.rt.get(runtime.ID(terminal.ContainerID))
+	if err != nil || c.spec.Name != "terminal-"+string(e.member.ID) {
+		t.Fatalf("terminal container name = %+v, %v; want terminal-%s, which the runtime prefixes with cloudfield-run-", c, err, e.member.ID)
 	}
 	status, err := e.sched.TerminalStatus(context.Background(), e.member.ID)
 	if err != nil {
@@ -145,7 +150,8 @@ func TestRecoveredTerminalUsesCapturedUserAndHomeForImages(t *testing.T) {
 	if closeErr := e.sched.Close(); closeErr != nil {
 		t.Fatalf("Close before recovery: %v", closeErr)
 	}
-	recovered := e.newScheduler(t, e.rt, newFakePTY())
+	recoveredPTY := newFakePTY()
+	recovered := e.newScheduler(t, e.rt, recoveredPTY)
 	startScheduler(t, recovered)
 	waitFor(t, "terminal recovery", func() bool {
 		return recovered.lookupTerminal(e.member.ID) != nil
@@ -154,6 +160,10 @@ func TestRecoveredTerminalUsesCapturedUserAndHomeForImages(t *testing.T) {
 	adoptedTerminal, err := recovered.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
 		t.Fatalf("EnsureTerminal adoption: %v", err)
+	}
+	mainTab := ptyhost.TerminalSession(e.member.ID, terminalTabMain)
+	if !e.pty.startedFresh(mainTab) || recoveredPTY.startedFresh(mainTab) {
+		t.Fatalf("main shell fresh: started %v, adopted %v; want only the started one fresh", e.pty.startedFresh(mainTab), recoveredPTY.startedFresh(mainTab))
 	}
 	adopted := recovered.lookupTerminal(e.member.ID)
 	if adoptedTerminal.ContainerID != first.ContainerID || adopted == nil || adopted.runUser != wantUser || adopted.home != "/home/actual" {
@@ -508,8 +518,7 @@ func TestRecoverTerminalWithoutRowFindFailureFailsClosed(t *testing.T) {
 	}
 
 	findErr := errors.New("test: daemon creation-key lookup unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &failingTerminalFindRuntime{Runtime: e.rt, findErr: findErr}
+	s2 := e.newScheduler(t, &failingTerminalFindRuntime{Runtime: e.rt, findErr: findErr}, newFakePTY())
 	if err := s2.recoverTerminals(t.Context()); err == nil || !errors.Is(err, findErr) {
 		t.Fatalf("recoverTerminals error = %v, want creation-key lookup failure", err)
 	}
@@ -570,6 +579,9 @@ func TestEnsureTerminalTabRetriesShellFallback(t *testing.T) {
 	}
 	if execCalls[1].cols != 120 || execCalls[1].rows != 40 || execCalls[1].workDir != "/root" {
 		t.Fatalf("fallback call = %+v", execCalls[1])
+	}
+	if !e.pty.startedFresh(ptyhost.TerminalSession(e.member.ID, "logs")) {
+		t.Fatal("a new tab's shell did not start fresh")
 	}
 }
 
@@ -650,6 +662,65 @@ func TestEnsureTerminalRecreatesWhenSettingsChange(t *testing.T) {
 	}
 }
 
+// A server that names its release's image cloudfield-* on a start that read
+// the signed manifest and aether-* on one that could not keeps the member's
+// container and its unsaved changes.
+func TestEnsureTerminalKeepsContainerAcrossTheImagesTwoNames(t *testing.T) {
+	t.Parallel()
+	const cloudfield, legacy = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", "ghcr.io/3xdevops/aether-standard:v1.4.0"
+	aliases := []runtime.ImageAlias{{Name: cloudfield, Legacy: legacy, Digest: "sha256:" + strings.Repeat("1", 64)}}
+	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage, cfg.ImageAliases = legacy, nil })
+	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	for _, image := range []string{cloudfield, legacy, cloudfield} {
+		if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+			t.Fatalf("StopTerminal: %v", err)
+		}
+		e.sched.cfg.StandardImage, e.sched.cfg.ImageAliases = image, nil
+		if image == cloudfield {
+			e.sched.cfg.ImageAliases = aliases
+		}
+		next, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+		if err != nil {
+			t.Fatalf("EnsureTerminal on %s: %v", image, err)
+		}
+		if next.ContainerID != first.ContainerID {
+			t.Fatalf("a server on %s replaced the kept container created from the other name of the same release", image)
+		}
+		if next.Image != first.Image {
+			t.Fatalf("a server on %s recorded the kept terminal's image as %q, want %q", image, next.Image, first.Image)
+		}
+	}
+}
+
+// A pinned image is fingerprinted by its literal name, as before the
+// cloudfield-* names: a pinned cloudfield-standard is not the aether-standard
+// beside it, and a kept terminal of one is not reused for the other.
+func TestEnsureTerminalFingerprintsAPinnedImageLiterally(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.StandardImage = "registry.example/x/cloudfield-standard:prod"
+		cfg.ImageAliases = []runtime.ImageAlias{{Name: "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", Legacy: "ghcr.io/3xdevops/aether-standard:v1.4.0", Digest: "sha256:" + strings.Repeat("1", 64)}}
+	})
+	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatalf("StopTerminal: %v", err)
+	}
+	e.sched.cfg.StandardImage = "registry.example/x/aether-standard:prod"
+	next, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	if next.ContainerID == first.ContainerID {
+		t.Fatal("a terminal kept from a pinned cloudfield-standard was reused for a pinned aether-standard")
+	}
+}
+
 func TestEnsureTerminalAfterSaveKeepsContainer(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage = "standard:latest" })
@@ -685,11 +756,13 @@ func (r heldSupervisorRuntime) Wait(ctx context.Context, id runtime.ID) (runtime
 	return runtime.ExitStatus{}, ctx.Err()
 }
 
+func holdTerminalSupervisor(cfg *Config) {
+	cfg.Runtime = heldSupervisorRuntime{cfg.Runtime.(*fakeRuntime)}
+}
+
 func TestDestroyStoppedTerminalSkipsRunningTerminal(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.Runtime = heldSupervisorRuntime{cfg.Runtime.(*fakeRuntime)}
-	})
+	e := newTestEnv(t, holdTerminalSupervisor)
 	terminal, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
 		t.Fatalf("EnsureTerminal: %v", err)
@@ -764,9 +837,11 @@ func TestEnsureTerminalTabLimit(t *testing.T) {
 
 func TestSuperviseTerminalRetriesTransportErrorUntilExit(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	terminal, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
 		t.Fatalf("EnsureTerminal: %v", err)
@@ -825,9 +900,12 @@ func TestExitedTerminalCleanupRetainsStateForRetry(t *testing.T) {
 	// The retry's adoption probe goes through a scripted Wait that a helper
 	// goroutine answers. A probe deadline it can miss under load reads the
 	// stopped container as running.
-	e := newTestEnv(t, func(cfg *Config) { cfg.ExitProbeTimeout = waitTimeout })
-	waitRuntime := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = waitRuntime
+	var waitRuntime *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.ExitProbeTimeout = waitTimeout
+		waitRuntime = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = waitRuntime
+	})
 	failingStore := &failingPutTerminalStore{
 		Store:     e.db,
 		deleteErr: errors.New("test: terminal row delete unavailable"),

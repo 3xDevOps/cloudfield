@@ -1,8 +1,9 @@
 #!/bin/sh
 # Updates a Compose-deployed Aether edge to the newest signed release on a
 # channel, with a database backup first and an automatic rollback when the
-# new edge fails its checks. docs/edge.md, "Automatic updates", has the
-# install steps, configuration, state files and recovery.
+# new edge fails its checks, or a regional relay the same way without the
+# steps for a database, an edge key and servers. docs/edge.md, "Automatic
+# updates", has the install steps, configuration, state files and recovery.
 #
 #   aether-edge-update                       # update once (the timer runs this)
 #   aether-edge-update --check               # verify the running and the new release only
@@ -64,11 +65,11 @@ while [ $# -gt 0 ]; do
 done
 [ "$restore_backup$drop_pairs" = 00 ] || [ "$mode" = rollback ] || usage
 
-# Prints the name in effect of setting EDGE_$1: CLOUDFIELD_EDGE_$1 when it
-# is not empty, else AETHER_EDGE_$1. Messages name it, so an operator
-# changes the variable that counts.
+# Prints the name in effect of setting EDGE_$1: AETHER_EDGE_$1 when only
+# it is set and not empty, else CLOUDFIELD_EDGE_$1. Messages name it, so an
+# operator changes the variable that counts.
 setting() {
-	eval "[ -n \"\${CLOUDFIELD_EDGE_$1:-}\" ]" && echo "CLOUDFIELD_EDGE_$1" || echo "AETHER_EDGE_$1"
+	eval "[ -z \"\${CLOUDFIELD_EDGE_$1:-}\" ] && [ -n \"\${AETHER_EDGE_$1:-}\" ]" && echo "AETHER_EDGE_$1" || echo "CLOUDFIELD_EDGE_$1"
 }
 
 # CLOUDFIELD_X wins over AETHER_X when it is not empty.
@@ -94,7 +95,6 @@ for n in "$server_wait" "$public_wait" "${tolerance%\%}"; do
 	'' | *[!0-9]*) die "$(setting UPDATE_SERVER_WAIT) and $(setting UPDATE_PUBLIC_WAIT) take whole seconds and $(setting UPDATE_SERVER_TOLERANCE) a count or a percentage such as 10%; got '$server_wait', '$public_wait' and '$tolerance'" ;;
 	esac
 done
-[ -n "$relay_url" ] || die "$(setting UPDATE_RELAY_URL) is not set; set it in $config to the edge's relay origin, such as https://edge.example.com"
 
 command -v jq >/dev/null || die "jq not found; install it (docs/edge.md, \"Installing the updater\")"
 
@@ -166,6 +166,16 @@ compose() {
 	docker compose --env-file "$digest_file" "$@"
 }
 
+# Exits 0 when the Compose service runs aether-edge relay, a regional
+# relay, as packaging/edge/compose.relay.yaml does: it has no database,
+# edge key or servers to back up or check.
+regional() {
+	[ -n "$edge_command" ] ||
+		edge_command="$(compose config --format json | jq -er --arg s "$service" '.services[$s].command[0] // "serve"')" ||
+		die "docker compose config failed in $compose_dir"
+	[ "$edge_command" = relay ]
+}
+
 is_digest() {
 	[ "${#1}" -eq 71 ] || return 1
 	case "$1" in
@@ -206,7 +216,7 @@ run_on_data() {
 # candidate instead would trust what is being verified.
 bootstrap() {
 	to="${new:-sha256:<digest>}"
-	say "$image@$1 predates aether-edge version --json, release-check, backup and schema, which this updater runs from the running image. Upgrade once by hand (docs/edge.md, \"First upgrade\"), in $compose_dir:"
+	say "$image@$1 predates the edge's version --json, release-check, backup and schema, which this updater runs from the running image. Upgrade once by hand (docs/edge.md, \"First upgrade\"), in $compose_dir:"
 	say "  1. verify $to: cosign verify-attestation --new-bundle-format --type $promotion_type --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp '$promoter' $image@$to"
 	say "  2. back up: docker compose stop $service && cp -a data data.pre-update"
 	say "  3. pin it: set AETHER_EDGE_DIGEST=$to in $digest_file"
@@ -322,13 +332,22 @@ claimed_servers() {
 }
 
 # Checks that the running edge reports version $1, serves the recorded
-# fingerprint and has at least $2 claimed servers. Sets why on failure,
-# and retry=1 when only the server count failed.
+# fingerprint and has at least $2 claimed servers, or that a regional
+# relay reports $1 and is ready. Sets why on failure, and retry=1 when only
+# the server count failed.
 post_checks() {
 	got="$(timeout 30 docker exec "$service" aether-edge version --json | jq -r .version)" || got=""
 	if [ "$got" != "$1" ]; then
 		why="the container reports version '${got}', expected $1"
 		return 1
+	fi
+	if regional; then
+		if ! timeout 30 docker exec "$service" aether-edge healthcheck --ready; then
+			why="the edge's healthcheck --ready fails in $service"
+			return 1
+		fi
+		say "checks passed: $1 ready as a regional relay"
+		return 0
 	fi
 	if ! fp="$(public_fingerprint)"; then
 		why="GET $relay_url/v1/edge failed for ${public_wait}s"
@@ -341,7 +360,7 @@ post_checks() {
 	deadline=$(($(date +%s) + server_wait))
 	while :; do
 		if ! n="$(claimed_servers)"; then
-			why="aether-edge healthcheck --ready fails in $service"
+			why="the edge's healthcheck --ready fails in $service"
 			retry=0
 		elif [ "$n" -ge "$2" ]; then
 			say "checks passed: $1 ready, fingerprint $fp, $n claimed servers (before: $servers)"
@@ -363,7 +382,7 @@ db_needs_restore() {
 	if [ "$schema_rc" = 0 ]; then
 		if ! floor="$(printf '%s\n' "$out" | jq -er '.compat_floor | numbers')" ||
 			! supported="$(printf '%s\n' "$out" | jq -er '.supported | numbers')"; then
-			why="aether-edge schema --json printed $out"
+			why="the edge's schema --json printed $out"
 			return 2
 		fi
 		if [ "$floor" -le "$supported" ]; then
@@ -377,7 +396,7 @@ db_needs_restore() {
 		why="docker run $image@$1 schema --json exited $schema_rc"
 		return 2
 	fi
-	say "aether-edge schema cannot read the database"
+	say "the edge's schema command cannot read the database"
 	return 0
 }
 
@@ -406,7 +425,7 @@ prepare_db() {
 		return 1
 	fi
 	if ! run_on_data "$1" restore "$2"; then
-		why="aether-edge restore $2 failed"
+		why="the edge's restore $2 failed"
 		return 1
 	fi
 }
@@ -519,10 +538,16 @@ finish() {
 }
 
 # Records the fingerprint and claimed servers of the running digest $2 and
-# backs up its database as $1. A rollback works on an edge that is down:
-# it falls back to the fingerprint of the last update and to a backup from
-# a stopped container.
+# backs up its database as $1. A regional relay clears them instead: the
+# state file of a host that ran the edge before names the edge's backup,
+# which a rollback would restore. A rollback works on an edge that is
+# down: it falls back to the fingerprint of the last update and to a
+# backup from a stopped container.
 record_pre_state() {
+	if regional; then
+		fingerprint="" servers=0 backup=""
+		return 0
+	fi
 	if [ "$mode" != rollback ] && fp="$(public_fingerprint)"; then
 		fingerprint="$fp"
 	elif [ "$mode" = rollback ] && fp="$(edge_fingerprint)"; then
@@ -537,13 +562,13 @@ record_pre_state() {
 	elif [ "$mode" = rollback ]; then
 		servers=0
 	else
-		die "aether-edge healthcheck --ready --json failed in $service; the running edge must be ready before an update"
+		die "the edge's healthcheck --ready --json failed in $service; the running edge must be ready before an update"
 	fi
 	backup="$backups/$1-$(date -u +%Y%m%dT%H%M%SZ).db"
 	if ! timeout 300 docker exec "$service" aether-edge backup "$backup"; then
-		[ "$mode" = rollback ] || die "aether-edge backup $backup failed; nothing changed"
+		[ "$mode" = rollback ] || die "the edge's backup $backup failed; nothing changed"
 		resolve_data || die "$why; nothing changed"
-		run_on_data "$2" backup "$backup" || die "aether-edge backup $backup failed; nothing changed"
+		run_on_data "$2" backup "$backup" || die "the edge's backup $backup failed; nothing changed"
 	fi
 	say "backed up the database to $backup; fingerprint $fingerprint, $servers claimed servers"
 }
@@ -619,7 +644,7 @@ update() {
 		exit 0
 	fi
 
-	to_json="$(docker run --rm --network none "$image@$new" version --json)" || die "aether-edge version --json failed in $image@$new"
+	to_json="$(docker run --rm --network none "$image@$new" version --json)" || die "the edge's version --json failed in $image@$new"
 	got="$(printf '%s\n' "$to_json" | jq -r .version)"
 	[ "$got" = "$new_version" ] || die "$image@$new reports version $got but is labelled $new_version"
 	if ! predates_channels "$from_json" &&
@@ -674,13 +699,21 @@ rollback() {
 	cur="$(current_digest)"
 	cur_json="$(version_json "$cur")" || exit 1
 	cur_version="$(printf '%s\n' "$cur_json" | jq -r .version)"
-	rc=0
-	db_needs_restore "$prev_digest" || rc=$?
-	case "$rc" in
-	0) [ "$restore_backup" = 1 ] || refuse_restore ;;
-	1) prev_backup="" ;;
-	2) die "$why; nothing changed" ;;
-	esac
+	if regional; then
+		prev_backup=""
+	else
+		rc=0
+		db_needs_restore "$prev_digest" || rc=$?
+		case "$rc" in
+		0)
+			[ -n "$prev_backup" ] ||
+				die "$prev_version cannot run the database, and $state_dir/previous names no pre-update backup (a regional relay recorded it); nothing changed"
+			[ "$restore_backup" = 1 ] || refuse_restore
+			;;
+		1) prev_backup="" ;;
+		2) die "$why; nothing changed" ;;
+		esac
+	fi
 	record_pre_state "pre-rollback-$cur_version" "$cur"
 	kind=rollback from_digest="$cur" from_version="$cur_version" to_digest="$prev_digest" to_version="$prev_version"
 	restore="$prev_backup" restored=0 restore_at="" retry=0 reason=""
@@ -719,7 +752,9 @@ cd "$compose_dir"
 
 state=idle kind=update from_digest="" from_version="" to_digest="" to_version=""
 fingerprint="" servers=0 backup="" restore="" restored=0 restore_at="" retry=0 reason="" since=""
-data_dir="" new="" from_json=""
+data_dir="" new="" from_json="" edge_command=""
+[ -n "$relay_url" ] || regional ||
+	die "$(setting UPDATE_RELAY_URL) is not set; set it in $config to the edge's relay origin, such as https://edge.example.com"
 if [ -e "$state_dir/state" ]; then
 	state=""
 	[ -r "$state_dir/state" ] || die "cannot read $state_dir/state"

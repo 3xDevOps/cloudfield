@@ -17,6 +17,7 @@ const readline = require('node:readline')
 
 const { boundCli } = require('./cli-binding')
 const { SCHEMES, deepLinkSuffix, findDeepLink } = require('./deep-link')
+const { EDITOR_LINK } = require('./editor-link')
 const notify = require('./notify')
 const { relaunchOptions, relaunchTarget, sidecarExitAction } = require('./sidecar-exit')
 const { chooseUserData } = require('./user-data')
@@ -147,20 +148,20 @@ function main() {
   function startSidecar() {
     if (bindingError) {
       fatal(
-        'aether CLI binding unreadable',
-        `${bindingError.message}\n\nRun aether gui build again to reinstall the app.`,
+        'cloudfield CLI binding unreadable',
+        `${bindingError.message}\n\nRun cloudfield gui build again to reinstall the app.`,
       )
       return
     }
     const bin = locateAether()
     if (!bin) {
       fatal(
-        'aether CLI not found',
+        'cloudfield CLI not found',
         installedBy && !explicitBin
           ? `The CLI that installed this app is no longer executable at ${installedBy}.\n\n` +
-            'Restore it or set AETHER_BIN to the intended binary.'
-          : 'The desktop app needs the aether CLI installed.\n\n' +
-            'Install it (see docs/install.md), or set AETHER_BIN to the binary.',
+            'Restore it or set CLOUDFIELD_BIN to the intended binary.'
+          : 'The desktop app needs the cloudfield CLI installed.\n\n' +
+            'Install it (see docs/install.md), or set CLOUDFIELD_BIN to the binary.',
       )
       return
     }
@@ -185,7 +186,7 @@ function main() {
     let handshakeTimer = setTimeout(() => {
       handshakeTimer = null
       if (parsed || spawned !== child) return
-      console.error('aether gui produced no handshake within 15s; killing it')
+      console.error('cloudfield gui produced no handshake within 15s; killing it')
       spawned.kill('SIGKILL')
     }, 15000)
     let relaunchPath = ''
@@ -203,7 +204,7 @@ function main() {
         msg = JSON.parse(line)
       } catch (err) {
         // Not the handshake line (a stray warning, say): keep waiting for it.
-        console.error('aether gui printed an unparseable line:', line, err)
+        console.error('cloudfield gui printed an unparseable line:', line, err)
         return
       }
       if (handshakeTimer) {
@@ -261,10 +262,10 @@ function main() {
       respawns += 1
       if (respawns > 3) {
         fatal(
-          'aether gui keeps exiting',
+          'cloudfield gui keeps exiting',
           `The gateway sidecar exited (code ${code}, signal ${signal}) ` +
             'and did not survive three restarts.\n\n' +
-            'Run `aether gui` in a terminal to see why.',
+            'Run `cloudfield gui` in a terminal to see why.',
         )
         return
       }
@@ -480,7 +481,7 @@ function main() {
         : { frame: false }),
       // The dashboard's default dark --canvas, so a frameless window does not
       // flash another colour before the SPA paints.
-      backgroundColor: '#070b11',
+      backgroundColor: '#181825',
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -517,11 +518,10 @@ function main() {
     // exactly the shape the dashboard writes it: a link in agent output
     // reaches this function too, and an editor scheme can carry far more
     // than "open this run's checkout".
-    const editorLink = /^(?:(?:vscode|cursor):\/\/vscode-remote\/ssh-remote\+|zed:\/\/ssh\/)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.aether\/workspace$/
     const openExternalURL = (target) => {
       try {
         const protocol = new URL(target).protocol
-        if (protocol === 'http:' || protocol === 'https:' || editorLink.test(target)) shell.openExternal(target)
+        if (protocol === 'http:' || protocol === 'https:' || EDITOR_LINK.test(target)) shell.openExternal(target)
       } catch {
         // Invalid navigation targets are denied without launching anything.
       }

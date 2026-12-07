@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 func checkOwner(path string, info fs.FileInfo) error {
@@ -21,8 +23,13 @@ func checkOwner(path string, info fs.FileInfo) error {
 		return nil
 	}
 	if uid := os.Geteuid(); uint32(uid) != st.Uid {
-		return fmt.Errorf("%s belongs to uid %d and this command runs as uid %d; run it as the edge's user, as in sudo -u aether-edge aether-edge servers list",
-			path, st.Uid, uid)
+		// sudo -u takes #<uid> for a uid with no user name.
+		owner := fmt.Sprintf("'#%d'", st.Uid)
+		if u, err := user.LookupId(strconv.FormatUint(uint64(st.Uid), 10)); err == nil {
+			owner = u.Username
+		}
+		return fmt.Errorf("%s belongs to uid %d and this command runs as uid %d; run it as the edge's user, as in sudo -u %s %s servers list",
+			path, st.Uid, uid, owner, commandName)
 	}
 	return nil
 }
@@ -36,8 +43,8 @@ func checkOwner(path string, info fs.FileInfo) error {
 func checkDataDir(dir string) error {
 	uid := os.Geteuid()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("data directory: %w; create it for uid %d, the user aether-edge runs as, or name another with --data or AETHER_EDGE_DATA",
-			err, uid)
+		return fmt.Errorf("data directory: %w; create it for uid %d, the user %s runs as, or name another with --data or CLOUDFIELD_EDGE_DATA",
+			err, uid, commandName)
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -45,8 +52,8 @@ func checkDataDir(dir string) error {
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
-		return fmt.Errorf("data directory %s (uid %d, gid %d, mode %04o) is not writable by uid %d, the user aether-edge runs as: %w; give that user write access as the directory's owner or through its group, or name another with --data or AETHER_EDGE_DATA",
-			dir, st.Uid, st.Gid, info.Mode().Perm(), uid, err)
+		return fmt.Errorf("data directory %s (uid %d, gid %d, mode %04o) is not writable by uid %d, the user %s runs as: %w; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA",
+			dir, st.Uid, st.Gid, info.Mode().Perm(), uid, commandName, err)
 	}
 	if perm := info.Mode().Perm(); perm&0o007 != 0 {
 		return fmt.Errorf("data directory %s has mode %04o, which lets every user on this machine into the directory of the edge's signing key; run chmod o-rwx %s",
@@ -62,8 +69,8 @@ func checkDataDir(dir string) error {
 			return fmt.Errorf("data directory: %w", err)
 		}
 		if owner := info.Sys().(*syscall.Stat_t).Uid; owner != uint32(uid) {
-			return fmt.Errorf("%s belongs to uid %d and aether-edge runs as uid %d; the edge opens only files it created, so run chown -R %d %s",
-				path, owner, uid, uid, dir)
+			return fmt.Errorf("%s belongs to uid %d and %s runs as uid %d; the edge opens only files it created, so run chown -R %d %s",
+				path, owner, commandName, uid, uid, dir)
 		}
 	}
 	return nil

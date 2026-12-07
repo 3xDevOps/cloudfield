@@ -15,14 +15,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/localgw"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/testhome"
-	"github.com/3xDevOps/Aether/internal/version"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localgw"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 func TestParseClientBanner(t *testing.T) {
@@ -118,8 +118,8 @@ func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 	if client == "" {
 		client = "older than " + gateFloor
 	}
-	wantMessage := "this aether is " + client + " and the server runs " + gateRelease +
-		"; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry"
+	wantMessage := "this client is " + client + " and the server runs " + gateRelease +
+		"; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
 	if perr.Message != wantMessage {
 		t.Errorf("message = %q\nwant      %q", perr.Message, wantMessage)
 	}
@@ -449,5 +449,44 @@ func TestClientVersionGateGateway(t *testing.T) {
 
 	if rec = post("/local/v1/update.status"); rec.Code != http.StatusOK {
 		t.Fatalf("update.status status = %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// The cloudfield command exists from v0.8.7-beta.15, but such a client
+// can still lack it, so its refusal names aether update too, and
+// data.command, which scripts run, is aether update for every client.
+func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
+	t.Parallel()
+	const release = "v0.11.0"
+	e := newTestEnv(t, func(c *Config) { c.release = release })
+	const both = "run `cloudfield update` (if `cloudfield` is not found, run `aether update`; desktop"
+	const aetherOnly = "run `aether update` (desktop"
+	for _, c := range []struct{ name, banner, version, fix string }{
+		{"unversioned has only aether", "SSH-2.0-Go", "", aetherOnly},
+		{"before v0.8.7-beta.15 has only aether", "SSH-2.0-Aether v0.8.7-beta.14", "v0.8.7-beta.14", aetherOnly},
+		{"v0.8.7-beta.15 installed with cloudfield", "SSH-2.0-Aether v0.8.7-beta.15", "v0.8.7-beta.15", both},
+		{"crossed to v0.10.0 by an older updater may lack cloudfield", "SSH-2.0-Aether v0.10.0", "v0.10.0", both},
+		{"installed by install.sh before v0.9.0-beta.3 may lack cloudfield", "SSH-2.0-Aether v0.9.0-beta.2", "v0.9.0-beta.2", both},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := controlCall(t, dialBanner(t, e, c.banner), protocol.MethodWorkspaceList, nil)
+			var perr *protocol.Error
+			if !errors.As(err, &perr) || perr.Code != protocol.CodeUpgradeRequired {
+				t.Fatalf("error = %v, want code %d", err, protocol.CodeUpgradeRequired)
+			}
+			var data protocol.UpgradeRequiredData
+			if err := json.Unmarshal(perr.Data, &data); err != nil {
+				t.Fatalf("data %s: %v", perr.Data, err)
+			}
+			client := c.version
+			if client == "" {
+				client = "older than " + release
+			}
+			want := "this client is " + client + " and the server runs " + release + "; update this client first: " + c.fix +
+				" or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry"
+			if data.Command != protocol.UpdateCommand || perr.Message != want {
+				t.Errorf("command = %q, message = %q\nwant %q, %q", data.Command, perr.Message, protocol.UpdateCommand, want)
+			}
+		})
 	}
 }

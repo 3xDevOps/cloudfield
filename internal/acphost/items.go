@@ -7,7 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // Kind names what an Item records. Clients switch on it; unknown kinds must
@@ -212,6 +213,44 @@ type Request struct {
 	// RPCID is the agent's JSON-RPC id for the request, which the keeper
 	// sends again unchanged.
 	RPCID string `json:"rpc_id,omitempty"`
+	// ToolKind is the ACP kind of the tool call a permission request is
+	// about, such as execute, edit or switch_mode.
+	ToolKind string `json:"tool_kind,omitempty"`
+	// Auto is set on a permission request answered without a person.
+	Auto *AutoAnswer `json:"auto,omitempty"`
+}
+
+// AutoAnswerable reports whether r is a request auto-allow may answer: an
+// agent's permission request to use a tool of one of ACP's tool kinds.
+// Approving a plan or another change of mode (switch_mode) is a person's
+// decision each time, and so is a request of no kind or one ACP does not
+// name.
+func (r Request) AutoAnswerable() bool {
+	return r.Kind == RequestPermission && domain.AutoAllowToolKind(r.ToolKind)
+}
+
+// OneOption reports whether exactly one of r's options has id, which is not
+// empty: an answer by an id two options share could be taken for the other
+// one.
+func (r Request) OneOption(id string) bool {
+	if id == "" {
+		return false
+	}
+	n := 0
+	for _, o := range r.Options {
+		if o.ID == id {
+			n++
+		}
+	}
+	return n == 1
+}
+
+// AutoAnswer is whose choice answered a permission request: the member who
+// turned auto-allow on, and From as domain.AutoAllowSession, AutoAllowParent
+// or AutoAllowMember.
+type AutoAnswer struct {
+	By   string `json:"by"`
+	From string `json:"from"`
 }
 
 // Option is one answer a person can pick. Kind is the ACP permission option

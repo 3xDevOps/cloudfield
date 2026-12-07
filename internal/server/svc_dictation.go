@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/dictation"
+	"github.com/3xDevOps/cloudfield/internal/dictation"
 )
 
 func init() {
@@ -19,7 +19,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		svc := dictation.New(dir, engine)
+		svc := dictation.New(dictation.NewLocal(dir, engine))
 		d.SSH.Services.Dictation = svc
 		return dictationService{Service: svc, containers: containers, owner: dictation.Owner(dir)}, nil
 	})

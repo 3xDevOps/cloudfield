@@ -234,3 +234,158 @@ func TestEdgeKeyFingerprint(t *testing.T) {
 		t.Fatal("two keys share a fingerprint")
 	}
 }
+
+// TestSignedObjectsAreDomainSeparated signs a grant, a regional pass, a
+// connector assertion, a notice list, a root certificate, a root
+// introduction, a root-ready signature and a signed frame with one edge
+// key, and an enrollment and a server frame with the same private key as a
+// host key, and presents each
+// signature to every verifier: only its own accepts it. A verifier of the
+// signed-token form refuses another object's bytes, its own context
+// stripped, at the signature. Each message starts with its own context,
+// and no context is a prefix of another.
+func TestSignedObjectsAreDomainSeparated(t *testing.T) {
+	key, host, now, nonce := edgeKey(1), seedSigner(t, 1), time.Now(), testNonce(2)
+	pub, server := key.Public().(ed25519.PublicKey), ServerID(seedSigner(t, 1).PublicKey())
+	contexts := []string{grantContext, regionalPassContext, assertionContext, noticesContext, enrollContext,
+		rootCertContext, rootIntroContext, rootReadyContext, frameContext, serverFrameContext}
+	for i, a := range contexts {
+		for j, b := range contexts {
+			if i != j && strings.HasPrefix(a, b) || !strings.HasSuffix(a, "\x00") {
+				t.Fatalf("context %q is not prefix-free beside %q, or does not end in NUL", a, b)
+			}
+		}
+	}
+
+	g, p := testGrant(t, now), testPass(now)
+	a := ConnectorAssertion{Issuer: testOrigin, ServerID: server, Nonce: strings.Repeat("cd", 16), Account: g.Account,
+		ClientID: "https://client.example/client.json", Challenge: "challenge", IssuedAt: now, ExpiresAt: now.Add(ConnectorAssertionTTL)}
+	type signed struct {
+		name      string
+		ctx       string
+		msg, sig  []byte
+		verify    func(msgAfterContext, sig []byte) error
+		tokenForm bool
+	}
+	token := func(msg, sig []byte) string {
+		return base64.RawURLEncoding.EncodeToString(msg) + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+	must := func(tok string, err error) string {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	fromToken := func(ctx, tok string) (msg, sig []byte) {
+		payload, sig, err := splitSigned(tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append([]byte(ctx), payload...), sig
+	}
+	objects := []signed{
+		{name: "grant", ctx: grantContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyGrant(pub, token(m, s), scopeOf(g), now)
+			return err
+		}},
+		{name: "regional pass", ctx: regionalPassContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyRegionalPass(pub, token(m, s), passScope(p), now)
+			return err
+		}},
+		{name: "connector assertion", ctx: assertionContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyConnectorAssertion(pub, token(m, s), testOrigin, server, a.ClientID, a.Challenge, "", now)
+			return err
+		}},
+		{name: "notices", ctx: noticesContext, verify: func(_, s []byte) error {
+			return VerifyNotices(pub, server, testOrigin, nonce, testNotices(), s)
+		}},
+		{name: "enrollment", ctx: enrollContext, verify: func(_, s []byte) error {
+			_, err := VerifyEnrollment(host.PublicKey(), testOrigin, nonce, ssh.Marshal(ssh.Signature{Format: ssh.KeyAlgoED25519, Blob: s}))
+			return err
+		}},
+		{name: "root certificate", ctx: rootCertContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyRootCert(pub, testEdgeName, token(m, s))
+			return err
+		}},
+		{name: "root introduction", ctx: rootIntroContext, tokenForm: true, verify: func(m, s []byte) error {
+			_, err := VerifyRootIntro(pub, token(m, s))
+			return err
+		}},
+		{name: "root ready", ctx: rootReadyContext, verify: func(_, s []byte) error {
+			return VerifyRootReady(pub, server, testOrigin, nonce, "cert", "intro", s)
+		}},
+		{name: "frame", ctx: frameContext, verify: func(_, s []byte) error {
+			_, err := VerifyFrame(pub, server, testOrigin, nonce, frameProtocol, frameSeq, envelopeOf(frameSeq,
+				base64.StdEncoding.EncodeToString(testFrame), base64.StdEncoding.EncodeToString(s)))
+			return err
+		}},
+		{name: "server frame", ctx: serverFrameContext, verify: func(_, s []byte) error {
+			_, err := VerifyServerFrame(host.PublicKey(), testOrigin, nonce, testTranscript(), frameProtocol, frameSeq, serverEnvelopeOf(frameSeq,
+				base64.StdEncoding.EncodeToString(testFrame), base64.StdEncoding.EncodeToString(ssh.Marshal(ssh.Signature{Format: ssh.KeyAlgoED25519, Blob: s}))))
+			return err
+		}},
+	}
+	objects[0].msg, objects[0].sig = fromToken(grantContext, must(SignGrant(key, g)))
+	objects[1].msg, objects[1].sig = fromToken(regionalPassContext, must(SignRegionalPass(key, p)))
+	objects[2].msg, objects[2].sig = fromToken(assertionContext, must(SignConnectorAssertion(key, a)))
+	objects[3].msg, objects[3].sig = noticesMessage(server, testOrigin, nonce, testNotices()), SignNotices(key, server, testOrigin, nonce, testNotices())
+	enrollment, err := SignEnrollment(host, testOrigin, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sshSig ssh.Signature
+	if err = ssh.Unmarshal(enrollment, &sshSig); err != nil {
+		t.Fatal(err)
+	}
+	if objects[4].msg, err = EnrollmentMessage(testOrigin, server, nonce); err != nil {
+		t.Fatal(err)
+	}
+	objects[4].sig = sshSig.Blob
+	cert := RootCert{Edge: testEdgeName, Root: pub, Seq: 1, Key: pubOf(edgeKey(2)), IssuedAt: now}
+	objects[5].msg, objects[5].sig = fromToken(rootCertContext, must(SignRootCert(key, cert)))
+	intro := RootIntro{Edge: testEdgeName, Key: pub, Root: pubOf(edgeKey(2)), IssuedAt: now}
+	objects[6].msg, objects[6].sig = fromToken(rootIntroContext, must(SignRootIntro(key, intro)))
+	objects[7].msg = rootReadyMessage(server, testOrigin, nonce, "cert", "intro")
+	if objects[7].sig, err = SignRootReady(key, server, testOrigin, nonce, "cert", "intro"); err != nil {
+		t.Fatal(err)
+	}
+	objects[8].msg = frameMessage(server, testOrigin, nonce, frameProtocol, frameSeq, testFrame)
+	env, err := SignFrame(key, server, testOrigin, nonce, frameProtocol, frameSeq, testFrame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame signedFrame
+	if err = json.Unmarshal(env, &frame); err != nil {
+		t.Fatal(err)
+	}
+	objects[8].sig = frame.Sig
+	objects[9].msg = serverFrameMessage(hostKeyKind, server, testOrigin, nonce, testTranscript(), frameProtocol, frameSeq, testFrame)
+	if env, err = SignServerFrame(host, testOrigin, nonce, testTranscript(), frameProtocol, frameSeq, testFrame); err != nil {
+		t.Fatal(err)
+	}
+	if frame, err = decodeSignedFrame(env); err != nil {
+		t.Fatal(err)
+	}
+	serverSig, err := parseHostKeySignature("frame", frame.Sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects[9].sig = serverSig.Blob
+
+	for _, o := range objects {
+		if !strings.HasPrefix(string(o.msg), o.ctx) || !ed25519.Verify(pub, o.msg, o.sig) {
+			t.Fatalf("%s: the message does not start with its context or is not signed by the key", o.name)
+		}
+		for _, v := range objects {
+			err := v.verify(o.msg[len(o.ctx):], o.sig)
+			switch {
+			case o.name == v.name && err != nil:
+				t.Errorf("the %s verifier refuses its own object: %v", v.name, err)
+			case o.name != v.name && err == nil:
+				t.Errorf("the %s verifier accepts a %s", v.name, o.name)
+			case o.name != v.name && v.tokenForm && !errors.Is(err, ErrGrantSignature):
+				t.Errorf("the %s verifier refuses a %s with %v, not at the signature", v.name, o.name, err)
+			}
+		}
+	}
+}

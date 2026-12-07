@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { inspectPoint } from './inspect.mjs';
 
-export const limits = Object.freeze({ request: 2 * 1024 * 1024, image: 8 * 1024 * 1024, frame: 2 * 1024 * 1024, pages: 16, nodes: 128, snapshotChars: 8192, chars: 32000, logs: 100, timeout: 10000, operationTimeout: 30000 });
+export const limits = Object.freeze({ request: 2 * 1024 * 1024, image: 8 * 1024 * 1024, frame: 2 * 1024 * 1024, viewerBytesPerSecond: 3 * 1024 * 1024, pages: 16, nodes: 128, snapshotChars: 8192, chars: 32000, logs: 100, timeout: 10000, operationTimeout: 30000 });
 export const screencast = Object.freeze({ format: 'jpeg', quality: 75, maxWidth: 2560, maxHeight: 1600, everyNthFrame: 1 });
 export class BrowserError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -39,7 +39,8 @@ export class BrowserSession {
   static async launch() {
     // Playwright's transport is --remote-debugging-pipe. Sandbox failure is fatal;
     // there is deliberately no retry with --no-sandbox or a debugging listener.
-    const browser = await chromium.launch({ channel: 'chromium', headless: true, chromiumSandbox: true, ignoreDefaultArgs: ['--disable-dev-shm-usage'], timeout: 15000 });
+    // Screencast frames are sharp only with both this flag and the context's deviceScaleFactor.
+    const browser = await chromium.launch({ channel: 'chromium', headless: true, chromiumSandbox: true, args: ['--force-device-scale-factor=2'], ignoreDefaultArgs: ['--disable-dev-shm-usage'], timeout: 15000 });
     return new BrowserSession(browser);
   }
   constructor(browser) {
@@ -54,7 +55,7 @@ export class BrowserSession {
   }
   async initialize() {
     if (this.context) return;
-    const context = await this.browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true, acceptDownloads: false });
+    const context = await this.browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, hasTouch: true, acceptDownloads: false });
     context.setDefaultTimeout(limits.timeout);
     context.on('page', (page) => this.register(page));
     this.context = context;
@@ -140,7 +141,7 @@ export class BrowserSession {
     requireValue(request && typeof request === 'object' && request.session_id === this.sessionID, 'Browser session changed; list pages again', 'stale_target');
     const state = this.pages.get(request.page_id);
     requireValue(state && !state.page.isClosed(), 'Page closed or unknown; list pages again', 'stale_target');
-    requireValue(request.page_revision === state.revision, 'Page navigated; take another snapshot', 'stale_target');
+    requireValue(request.page_revision === state.revision, 'Page navigated; list pages again for the current revision', 'stale_target');
     return state;
   }
   async node(state, request) {
@@ -413,11 +414,7 @@ export class BrowserSession {
         this.invalidateFrames(state);
         await page.setViewportSize({ width, height });
         // Chromium can drop the only screencast frame of a resized static page.
-        if (state.streams.size) {
-          const cdp = await this.cdp(state);
-          await cdp.send('Page.stopScreencast');
-          if (state.streams.size) await cdp.send('Page.startScreencast', screencast);
-        }
+        if (state.streams.size) await this.restartScreencast(state);
         break;
       }
       case 'wait': {
@@ -459,6 +456,16 @@ export class BrowserSession {
     return url.href;
   }
   async cdp(state) { state.cdp ||= await this.context.newCDPSession(state.page); return state.cdp; }
+  // Overlapping restarts would fail with "Screencast is already active".
+  restartScreencast(state) {
+    state.screencastRestart = (state.screencastRestart ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const cdp = await this.cdp(state);
+      await cdp.send('Page.stopScreencast');
+      const { width, height } = state.page.viewportSize();
+      if (state.streams.size) await cdp.send('Page.startScreencast', state.shrunk ? { ...screencast, maxWidth: width, maxHeight: height } : screencast);
+    });
+    return state.screencastRestart;
+  }
   async capture(request) {
     const state = this.target(request);
     state.pointerX = state.pointerY = null;
@@ -476,7 +483,7 @@ export class BrowserSession {
     requireValue(size.width > 0 && size.height > 0 && size.width <= 8192 && size.height <= 8192 && size.width * size.height <= 32 * 1024 * 1024, 'Full page exceeds screenshot dimension limit', 'resource_limit');
     // Clip to the measured full page so a racing layout cannot allocate an
     // unbounded bitmap. Reject changed geometry instead of returning a crop.
-    const bytes = await state.page.screenshot({ type: 'png', timeout: limits.timeout, animations: 'allow', fullPage: !!request.full_page, clip: request.full_page ? { x: 0, y: 0, ...size } : undefined });
+    const bytes = await state.page.screenshot({ type: 'png', scale: 'css', timeout: limits.timeout, animations: 'allow', fullPage: !!request.full_page, clip: request.full_page ? { x: 0, y: 0, ...size } : undefined });
     requireValue(bytes.length <= limits.image, 'Screenshot exceeds image limit', 'resource_limit');
     const width = bytes.readUInt32BE(16);
     const height = bytes.readUInt32BE(20);

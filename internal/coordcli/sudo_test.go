@@ -1,6 +1,7 @@
 package coordcli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestParseSudo(t *testing.T) {
@@ -58,7 +59,7 @@ type fakeSudo struct {
 	respond func(ctx context.Context, stdout, stderr io.Writer) (int, error)
 }
 
-func (f *fakeSudo) Sudo(ctx context.Context, _ domain.RunID, p protocol.RunSudoParams, stdin []byte, stdout, stderr io.Writer) (int, error) {
+func (f *fakeSudo) Sudo(ctx context.Context, _ domain.RunID, _ time.Time, p protocol.RunSudoParams, stdin []byte, stdout, stderr io.Writer) (int, error) {
 	f.params <- p
 	f.stdin <- stdin
 	code, err := f.respond(ctx, stdout, stderr)
@@ -96,6 +97,40 @@ func sudoSocket(t *testing.T, runner coord.SudoRunner) string {
 		t.Fatal(err)
 	}
 	return filepath.Join(mount, coordtransport.SocketName)
+}
+
+// acceptedSudo sends when the command's connection was accepted.
+type acceptedSudo chan time.Time
+
+func (a acceptedSudo) Sudo(_ context.Context, _ domain.RunID, from time.Time, _ protocol.RunSudoParams, _ []byte, _, _ io.Writer) (int, error) {
+	a <- from
+	return 0, nil
+}
+
+// A sudo command on a connection opened earlier carries when the connection
+// was accepted, not when the command arrived.
+func TestSudoCarriesWhenItsConnectionWasAccepted(t *testing.T) {
+	runner := make(acceptedSudo, 1)
+	conn, err := net.Dial("unix", sudoSocket(t, runner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	r := bufio.NewReader(conn)
+	// An answer proves the server accepted the connection.
+	if _, err = io.WriteString(conn, `{"jsonrpc":"2.0","id":1,"method":"no.such.method"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	asked := time.Now()
+	if _, err = io.WriteString(conn, `{"jsonrpc":"2.0","id":2,"method":"run.sudo","params":{"argv":["id"],"dir":"/"}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if from := <-runner; !from.Before(asked) {
+		t.Fatalf("from = %v, after the command asked at %v; want when the connection was accepted", from, asked)
+	}
 }
 
 func newFakeSudo(respond func(ctx context.Context, stdout, stderr io.Writer) (int, error)) *fakeSudo {

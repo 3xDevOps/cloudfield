@@ -16,12 +16,14 @@ func TestPathPatterns(t *testing.T) {
 	mux.HandleFunc("GET "+PathConnect, func(_ http.ResponseWriter, r *http.Request) { got = "connect " + r.PathValue("server_id") })
 	mux.HandleFunc("GET "+PathClaimConnect, func(_ http.ResponseWriter, r *http.Request) { got = "claim " + r.PathValue("server_id") })
 	mux.HandleFunc("GET "+PathServerData, func(_ http.ResponseWriter, r *http.Request) { got = "data " + r.PathValue("conn_id") })
+	mux.HandleFunc("GET "+PathRegionalConn, func(_ http.ResponseWriter, r *http.Request) { got = "regional " + r.PathValue("conn_id") })
 
 	id, conn := "wqc4lsjvzdzrwq3k5dabdtajwj", NewConnID()
 	for path, want := range map[string]string{
-		ConnectPath(id):      "connect " + id,
-		ClaimConnectPath(id): "claim " + id,
-		DataPath(conn):       "data " + conn,
+		ConnectPath(id):        "connect " + id,
+		ClaimConnectPath(id):   "claim " + id,
+		DataPath(conn):         "data " + conn,
+		RegionalConnPath(conn): "regional " + conn,
 	} {
 		got = ""
 		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
@@ -41,6 +43,7 @@ func TestRefusalStatus(t *testing.T) {
 		{RefusalNotMember, "not a member of this server", http.StatusForbidden},
 		{RefusalUnknownServer, "unknown server", http.StatusNotFound},
 		{RefusalNotConnected, "server is not connected to the edge", http.StatusServiceUnavailable},
+		{RefusalLeaving, "server is leaving the edge and accepts no new claims", http.StatusServiceUnavailable},
 		{RefusalNotAttached, "server did not attach", http.StatusGatewayTimeout},
 		{RefusalTokenRequired, "device token required", http.StatusUnauthorized},
 		{RefusalTooMany, "too many attempts", http.StatusTooManyRequests},
@@ -189,5 +192,26 @@ func TestRateLimitKey(t *testing.T) {
 	}
 	if RateLimitKey(netip.Addr{}).IsValid() {
 		t.Fatal("RateLimitKey(zero) is valid")
+	}
+}
+
+// Released clients and agents match these texts byte for byte: the CLI
+// reads RefusalClaimed, RefusalNotAttached and RefusalNotConnected
+// (cmd/aether/link.go, internal/cli/edgepath.go, internal/cli/edge.go),
+// and nightly agents read the close reasons (internal/edge/agent/session.go).
+// None names a program; none changes with a rename.
+func TestTextsReleasedPeersMatchStay(t *testing.T) {
+	for got, want := range map[string]string{
+		string(RefusalClaimed):      "server is already claimed",
+		string(RefusalNotAttached):  "server did not attach",
+		string(RefusalNotConnected): "server is not connected to the edge",
+		CloseUnenrolled:             "server is no longer enrolled at this edge",
+		CloseReplaced:               "replaced by a newer connection of this server",
+		CloseForgetFailed:           "relay: forget server ",
+		CloseLeaveRefused:           "leave refused: ",
+	} {
+		if got != want {
+			t.Errorf("text %q, want %q: a released peer matches it", got, want)
+		}
 	}
 }

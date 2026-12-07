@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,8 +15,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // fakeServer answers connector calls from canned results or errors per
@@ -73,6 +74,10 @@ func (f *fakeServer) acted() fakeCall {
 		f.t.Fatalf("calls under a write or control scope = %+v, want one", got)
 	}
 	return got[0]
+}
+
+func failsWith(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
 }
 
 func returns(v any) func(json.RawMessage) (any, error) {
@@ -235,6 +240,30 @@ func jsonOf(t *testing.T, v any) string {
 	return string(b)
 }
 
+// An assistant parked a session with a plain stop and lost it: the tools that
+// take a session out of work say what each choice does to it.
+func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
+	res, err := connectorSession(t, newFake(t), ScopeWrite, ScopeControl).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := map[string][]string{
+		"aether_stop_session":  {"Without outcome it is killed, never a way to park one", "ends abandoned", "loses its sandbox", "cannot be relaunched", "can then keep its sandbox for a relaunch, for a time"},
+		"aether_pause_session": {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
+	}
+	for _, tool := range res.Tools {
+		for _, want := range says[tool.Name] {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("%s does not say %q: %s", tool.Name, want, tool.Description)
+			}
+		}
+		delete(says, tool.Name)
+	}
+	if len(says) != 0 {
+		t.Fatalf("tools not listed: %v", says)
+	}
+}
+
 // Every scope lists its own tools and the ones below it; every tool has a
 // title, hints and a "Use this when" description; fixed values are
 // enumerated; and the list stays inside the budget for the model's context
@@ -293,11 +322,11 @@ func TestConnectorToolList(t *testing.T) {
 		}
 	}
 	// An optional value may be sent empty for its default.
-	if want := map[string]string{"aether_launch_session.mode": ",tui,headless,acp", "aether_launch_session.children": ",on,off", "aether_launch_session.permission": ",root,default,isolated", "aether_launch_session.saved_defaults": ",apply,ignore", "aether_activity_summary.period": ",today,yesterday,week",
+	if want := map[string]string{"aether_launch_session.mode": ",tui,headless,acp", "aether_launch_session.children": ",on,off", "aether_launch_session.permission": ",root,default,isolated", "aether_launch_session.saved_defaults": ",apply,ignore", "aether_launch_session.permission_prompts": ",ask,allow", "aether_activity_summary.period": ",today,yesterday,week",
 		"aether_decide_approval.decision": "allow,deny", "aether_stop_session.outcome": ",merged,abandoned",
 		"aether_mark_reviewed.action": "complete,later,not-yet", "aether_memory_search.kind": ",decision,convention,gotcha,preference,outcome",
 		"aether_memory_add.kind": "decision,convention,gotcha,preference", "aether_pr_merge.method": ",squash,merge,rebase",
-		"aether_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore",
+		"aether_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore", "aether_session_history.view": ",reports,messages",
 		"aether_switch_session_mode.mode": "standard,enhanced", "aether_decide_assistant_card.decision": "approve,decline"}; !maps.Equal(enums, want) {
 		t.Errorf("enums = %v, want %v", enums, want)
 	}
@@ -363,7 +392,7 @@ func TestConnectorReadTools(t *testing.T) {
 	f := newFake(t)
 	other := testRun
 	other.ID, other.Title, other.Task, other.CreatedAt, other.ACP, other.Branch = "run-2", "", "upgrade the parser", "2026-10-22T11:00:00Z", false, "aether/edge-parser"
-	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{testRun, other}})
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{testRun}})
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindQuestion, RunID: "run-1", WorkspaceID: "ws-1", Reason: "bo asked you: " + injection,
 			Request: &protocol.AttentionRequest{ID: "req-1", Kind: "question", Title: "Which database?",
@@ -382,16 +411,17 @@ func TestConnectorReadTools(t *testing.T) {
 		strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("aether_list_sessions query = %q %v", text, out)
 	}
-	if got := called(f, protocol.MethodRunList); got[0].params != `{"mine":true}` {
-		t.Fatalf("run.list = %+v, want mine by default", got)
+	if got := called(f, protocol.MethodRunList); got[0].params != `{"query":"LOGIN","mine":true}` {
+		t.Fatalf("run.list = %+v, want the server to match the query, and mine by default", got)
 	}
-	for query, want := range map[string]string{"api parser": "run-2", "edge-parser": "run-2"} {
-		if _, out = run(t, cs, "aether_list_sessions", map[string]any{"query": query}); len(out["runs"].([]any)) != 1 || out["runs"].([]any)[0].(map[string]any)["id"] != want {
-			t.Errorf("aether_list_sessions query %q = %v, want %s by workspace name or branch", query, out, want)
-		}
-	}
+	// The answer holds the open sessions and one page of finished ones; the
+	// history counts the finished ones it left out.
+	done := other
+	done.ID, done.Status = "run-3", "merged"
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{testRun, other, done},
+		History: []protocol.RunHistory{{WorkspaceID: "ws-1", Finished: 40, NextBefore: "1.run-3"}}})
 	text, out = run(t, cs, "aether_list_sessions", map[string]any{"mine": false, "limit": 1})
-	if runs := out["runs"].([]any); text != "1 of 2 sessions." || out["total"] != float64(2) || out["truncated"] != true || len(runs) != 1 ||
+	if runs := out["runs"].([]any); text != "1 of 42 sessions." || out["total"] != float64(42) || out["truncated"] != true || len(runs) != 1 ||
 		runs[0].(map[string]any)["id"] != "run-2" || runs[0].(map[string]any)["untrusted"].(map[string]any)["title"] != "upgrade the parser" {
 		t.Fatalf("newest session first, cut to the limit = %q %v", text, out)
 	}
@@ -501,6 +531,7 @@ func TestConnectorReadTools(t *testing.T) {
 		many[i].Kind = kind
 	}
 	many[44].Request = sudo
+	many[20].Message = &protocol.AttentionMessage{ID: "room-1", Body: "2 unread messages from other agents.", Via: domain.ViaAgentMail}
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many})
 	text, out = run(t, cs, "aether_needs_attention", nil)
 	items := out["items"].([]any)
@@ -523,6 +554,40 @@ func TestConnectorReadTools(t *testing.T) {
 	}
 	if sudoRow := items[3].(map[string]any); sudoRow["answer_id"] != "sudo-1" || sudoRow["answer_with"] != "aether_decide_approval" {
 		t.Fatalf("the sudo request = %v, want it answered with aether_decide_approval", sudoRow)
+	}
+	if wake := items[2].(map[string]any); wake["answer_id"] != "room-1" || wake["reason"] != domain.AgentMailReason {
+		t.Fatalf("the held mail wake = %v, want it named as agent mail, not a member's message", wake)
+	}
+
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
+		Kind: protocol.AttentionKindNeedsInput, RunID: "run-late", Since: "2026-11-29T03:22:00Z", Stalled: string(domain.StallOwedWake),
+		Reason: "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"}}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if late := out["items"].([]any)[0].(map[string]any); late["stalled"] != "owed-wake" || late["since"] != "2026-11-29T03:22:00Z" ||
+		late["answer_with"] != "aether_message_session" || late["reason"] != "Stalled: unread mail started no turn" ||
+		!strings.Contains(late["untrusted"].(map[string]any)["reason"].(string), "mail from another session") {
+		t.Fatalf("a stalled session's row = %v, want its rule, since when, and the tool that prompts it", late)
+	}
+	// A rule this build does not know is not given another rule's words.
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
+		Kind: protocol.AttentionKindNeedsInput, RunID: "run-later", Stalled: "some-later-rule", Reason: "Stalled: something this build has no words for"}}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if later := out["items"].([]any)[0].(map[string]any); later["stalled"] != "some-later-rule" || later["reason"] != "Stalled: some-later-rule" ||
+		!strings.Contains(later["untrusted"].(map[string]any)["reason"].(string), "no words for") {
+		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
+	}
+
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
+	}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a pull request it waits on can merge and nobody queued or merged it" ||
+		rows[0].(map[string]any)["stalled"] != "ready-not-queued" || rows[1].(map[string]any)["reason"] != "Stalled: a-rule-this-build-does-not-know" ||
+		rows[2].(map[string]any)["reason"] != "Stalled: a message waits behind a turn that shows no progress" ||
+		!strings.Contains(rows[2].(map[string]any)["answer_with"].(string), "interrupt its turn") {
+		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
 	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
@@ -640,6 +705,9 @@ func TestConnectorSearchFetch(t *testing.T) {
 	results := out["results"].([]any)
 	if len(results) != 1 || results[0].(map[string]any)["id"] != "run:run-1" {
 		t.Fatalf("search results = %v", results)
+	}
+	if got := called(f, protocol.MethodRunList); len(got) != 1 || got[0].params != `{"query":"login fix","any":true}` {
+		t.Fatalf("search read run.list as %+v, want one ranked read for every word", got)
 	}
 	text, out = run(t, cs, "fetch", map[string]any{"id": "run:run-1"})
 	if !sameJSON(t, text, out) || out["id"] != "run:run-1" || out["url"] != "https://aether.example/?run=run-1" || !strings.Contains(out["text"].(string), "fix the login test") {
@@ -901,8 +969,8 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-2", State: protocol.RoomMessageNotSent,
 		Failure: &protocol.RoomMessageFailure{Code: "unsupported_image", Message: "acphost: agent does not support image prompts"}}})
 	text, _, failed = try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "see the screenshot"})
-	if !failed || !strings.Contains(text, "(unsupported_image; the error is under untrusted.failure); drop the images; send it again") || strings.Contains(text, "idempotency_key") {
-		t.Fatalf("a keyless message the session refused = %q, want the hint without a key the caller never passed", text)
+	if !failed || !strings.Contains(text, "(unsupported_image; the error is under untrusted.failure); drop the images; send it again; this refusal is stored under idempotency_key ") || strings.Contains(text, "new idempotency_key") {
+		t.Fatalf("a keyless message the session refused = %q, want the hint with the key it is stored under and no word of a new one", text)
 	}
 	refusedKey := f.acted().params
 	f.calls = nil
@@ -914,12 +982,22 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 }
 
 func TestConnectorAnswerAndDecide(t *testing.T) {
+	// A heredoc the item shows cut: three parts for aether_read_request.
+	long := "cd /tmp/wt9 && python3 -I - <<'EOF'\n" + strings.Repeat("print('é')\n", 800) + "EOF"
 	items := []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindRoomQuestion, RunID: "run-2", WorkspaceID: "ws-1", Message: &protocol.AttentionMessage{ID: "rm-1", Body: "Ready?"}},
 		{Kind: protocol.AttentionKindQuestion, RunID: "run-3", Request: &protocol.AttentionRequest{ID: "req-3", Options: []protocol.AttentionOption{{ID: "accept"}}}},
-		{Kind: protocol.AttentionKindPermission, RunID: "run-4", Request: &protocol.AttentionRequest{ID: "req-4", Title: "Run rm -rf build",
+		{Kind: protocol.AttentionKindPermission, RunID: "run-4", Request: &protocol.AttentionRequest{ID: "req-4", Title: "Run rm -rf build", ToolKind: "execute",
 			Options: []protocol.AttentionOption{{ID: "always", Kind: "allow_always"}, {ID: "once", Kind: "allow_once"}, {ID: "no", Kind: "reject_once"}}}},
 		{Kind: protocol.AttentionKindPermission, RunID: "run-7", Request: &protocol.AttentionRequest{ID: "req-7", Title: strings.Repeat("x", 600) + injection,
+			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-8", Request: &protocol.AttentionRequest{ID: "req-8", Title: long, ToolKind: "execute",
+			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-10", Request: &protocol.AttentionRequest{ID: "req-10", Title: "Run make", ToolKind: "execute",
+			Options: []protocol.AttentionOption{{ID: "same", Kind: "allow_once"}, {ID: "same", Kind: "reject_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-11", Request: &protocol.AttentionRequest{ID: "req-11", Title: "Run make", ToolKind: "execute",
+			Options: []protocol.AttentionOption{{ID: "once-here", Kind: "allow_once"}, {ID: "once-everywhere", Kind: "allow_once"}}}},
+		{Kind: protocol.AttentionKindPermission, RunID: "run-9", Request: &protocol.AttentionRequest{ID: "req-9", Title: long,
 			Options: []protocol.AttentionOption{{ID: "once", Kind: "allow_once"}}}},
 	}
 	f := newFake(t)
@@ -955,7 +1033,18 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 		{"aether_answer", map[string]any{"run_id": "run-2", "answer_id": "gone", "answer": "x"}, "session run-2 has nothing pending for you with that answer_id; it may be answered already; call aether_needs_attention"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Session rm"}, "action is not the pending request's untrusted.text word for word; call aether_needs_attention"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-7", "answer_id": "req-7", "decision": "allow", "action": strings.Repeat("x", 600) + "…"},
-			"session run-7's request is longer than the connector shows; decide it in the Cloudfield dashboard at https://aether.example/?run=run-7"},
+			"session run-7's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard at https://aether.example/?run=run-7"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-7", "answer_id": "req-7", "decision": "allow", "digest": "634-0123456789abcdef0123456789abcdef"},
+			"digest is not the one aether_read_request gave with the last part of this request"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "digest": "16-0123456789abcdef0123456789abcdef"},
+			"digest goes with a request aether_read_request gave in parts"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-9", "answer_id": "req-9", "decision": "allow", "action": "x",
+			"digest": requestDigest("run-9", "req-9", []rune(long), len([]rune(long)))}, "a request read in parts is decided by digest alone"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "deny", "action": "Run rm -rf build", "always": true}, "always goes with allow"},
+		{"aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8", "after": "4000-0123456789abcdef0123456789abcdef"}, "after is not the digest of an earlier part of this request"},
+		{"aether_read_request", map[string]any{"run_id": "run-3", "answer_id": "req-3"}, "this item is a question; aether_read_request reads a permission request"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-10", "answer_id": "req-10", "decision": "deny", "action": "Run make"}, "has 2 options with the id of its reject_once option, so no answer can tell them apart; the user interrupts the turn and has the agent ask again"},
+		{"aether_decide_approval", map[string]any{"run_id": "run-11", "answer_id": "req-11", "decision": "allow", "action": "Run make"}, "session run-11's request offers 2 allow_once options; decide it in the Cloudfield dashboard"},
 		{"aether_decide_approval", map[string]any{"run_id": "run-3", "answer_id": "req-3", "decision": "allow", "action": ""}, "this item is a question, which is answered with aether_answer"},
 	} {
 		f.calls = nil
@@ -967,6 +1056,87 @@ func TestConnectorAnswerAndDecide(t *testing.T) {
 				t.Errorf("%s %v made %+v", c.name, c.args, call)
 			}
 		}
+	}
+
+	// A server from before Always allow: always is refused for that reason, before any call.
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); !failed ||
+		!strings.Contains(text, "has no Always allow and asks every time") {
+		t.Fatalf("always on a server without it = %q", text)
+	}
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Features: []string{protocol.FeatureAutoAllow}})
+	// A request longer than the item shows is read to its end, a part at a
+	// time, and the digest of the last part decides it: that one request,
+	// whole, and no other.
+	var read, digest string
+	for part := 0; ; part++ {
+		args := map[string]any{"run_id": "run-8", "answer_id": "req-8"}
+		if digest != "" {
+			args["after"] = digest
+		}
+		_, out := run(t, cs, "aether_read_request", args)
+		read += out["untrusted"].(map[string]any)["text"].(string)
+		digest = out["digest"].(string)
+		if out["last"] == true {
+			if part != 2 {
+				t.Fatalf("the request ended after %d parts, want 3", part+1)
+			}
+			break
+		}
+		if part > 5 {
+			t.Fatal("aether_read_request never reached the end")
+		}
+	}
+	if read != long {
+		t.Fatalf("aether_read_request returned %d bytes of a %d byte request", len(read), len(long))
+	}
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-9", "answer_id": "req-9", "decision": "allow", "digest": digest}); !failed ||
+		!strings.Contains(text, "digest is not the one") {
+		t.Fatalf("another request with the same text took the digest: %q", text)
+	}
+	_, first := run(t, cs, "aether_read_request", map[string]any{"run_id": "run-8", "answer_id": "req-8"})
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": first["digest"]}); !failed ||
+		!strings.Contains(text, "digest is not the one") {
+		t.Fatalf("the first part's digest decided a request nobody read to its end: %q", text)
+	}
+	// A request cut to its first part since is another text, which that part's digest does not decide.
+	cut := slices.Clone(items)
+	shorter := *cut[4].Request
+	shorter.Title = string([]rune(long)[:requestPart])
+	cut[4].Request = &shorter
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: cut})
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": first["digest"]}); first["last"] != false || !failed ||
+		!strings.Contains(text, "digest is not the one") {
+		t.Fatalf("the first part's digest decided the request cut to that part: %q", text)
+	}
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: items})
+	acted("aether_decide_approval", map[string]any{"run_id": "run-8", "answer_id": "req-8", "decision": "allow", "digest": digest, "always": true},
+		protocol.MethodRunInputRespond, `{"run_id":"run-8","request_id":"req-8","option_id":"once","always":"session"}`)
+	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); out["always"] != true ||
+		!strings.Contains(text, " Cloudfield now allows later requests to use a tool without asking in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask.") ||
+		!strings.Contains(text, "or with cloudfield session set run-4 --permission-prompts ask.") {
+		t.Fatalf("a decision with always = %q %v", text, out)
+	}
+
+	// A request with no tool kind, as a plan approval's is not one: always is refused before the call.
+	f.calls = nil
+	if text, _, failed := try(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-9", "answer_id": "req-9", "decision": "allow", "digest": requestDigest("run-9", "req-9", []rune(long), len([]rune(long))), "always": true}); !failed ||
+		!strings.Contains(text, "always goes with a request to use a tool") {
+		t.Fatalf("always on a request that is not a tool's = %q", text)
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a refused always made %+v", call)
+		}
+	}
+	// Someone else's answer won: the connector does not say what it was.
+	f.answers[protocol.MethodRunInputRespond] = returns(protocol.RunInputRespondResult{Status: protocol.RunInputRespondAlreadyAnswered})
+	if text, out := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build"}); text !=
+		"Session run-4's request was already answered; this decision changed nothing." || out["option"] != nil {
+		t.Fatalf("a decision that lost to another answer = %q %v", text, out)
+	}
+	if text, _ := run(t, cs, "aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run rm -rf build", "always": true}); text !=
+		"Session run-4's request was already answered; this decision changed nothing. Whether Always allow is on is in the session's Details in the dashboard: this call did not turn it on, an earlier one may have." {
+		t.Fatalf("a decision with always that lost to another answer = %q", text)
 	}
 
 	f.errs[protocol.MethodRunInputRespond] = &protocol.Error{Code: protocol.CodeConflict, Message: "Bo controls this session", Data: json.RawMessage(`{"reason":"control_held"}`)}
@@ -994,7 +1164,7 @@ func TestConnectorRunActions(t *testing.T) {
 		{"aether_pause_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunPause, ScopeWrite},
 		{"aether_resume_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunResume, ScopeWrite},
 		{"aether_mark_reviewed", map[string]any{"run_id": "run-1", "action": "complete"}, protocol.MethodRunReview, ScopeWrite},
-		{"aether_stop_session", map[string]any{"run_id": "run-1"}, protocol.MethodRunKill, ScopeControl},
+		{"aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true}, protocol.MethodRunKill, ScopeControl},
 		{"aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged"}, protocol.MethodRunClose, ScopeControl},
 	} {
 		f.calls = nil
@@ -1043,7 +1213,11 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 	} {
 		f.calls = nil
 		text, _, failed := try(t, cs, c.name, c.args)
-		want := "closing session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to close anyway\n" +
+		doing, do := "closing", "close"
+		if c.method == protocol.MethodRunKill {
+			doing, do = fmt.Sprintf(killLoses, "run-1")+"; killing", "kill it"
+		}
+		want := doing + " session run-1 has warnings (pull_request), listed under untrusted.warnings; show them to the user, then retry with acknowledge true to " + do + " anyway\n" +
 			`{"untrusted":{"warnings":[{"kind":"pull_request","detail":"Pull request acme/api#7 is open, not merged","url":"https://github.com/acme/api/pull/7"}]}}`
 		if !failed || text != want {
 			t.Fatalf("%s without acknowledge = %q, want %q", c.name, text, want)
@@ -1058,6 +1232,211 @@ func TestConnectorCloseNeedsAcknowledgment(t *testing.T) {
 		if got := f.acted(); got.method != c.method {
 			t.Errorf("%s with acknowledge called %+v, want %s", c.name, got, c.method)
 		}
+	}
+}
+
+// bootErrorFake serves a close check whose session, stored as status,
+// holds bootError on its own cleanup_pending warning, and a subsession's
+// boot error that is not this close's to give up, and the warnings' JSON as
+// a refusal shows them.
+func bootErrorFake(t *testing.T, status, bootError string) (*fakeServer, string) {
+	f := newFake(t)
+	stored := testRun
+	stored.Status = status
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: stored})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	f.answers[protocol.MethodRunCloseCheck] = returns(protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+		{Kind: protocol.CloseWarningCleanupPending, Detail: "Its work was not captured", BootError: bootError},
+		{Kind: protocol.CloseWarningCleanupPending, Subsession: "run-2", Detail: "Its work was not captured", BootError: "work in the VM was not captured: another"}}}}})
+	return f, `{"untrusted":{"warnings":[{"kind":"cleanup_pending","detail":"Its work was not captured","boot_error":"` + bootError + `"},` +
+		`{"kind":"cleanup_pending","detail":"Its work was not captured","subsession":"run-2","boot_error":"work in the VM was not captured: another"}]}}`
+}
+
+// Closing over a boot error gives up what it names, which an assistant may
+// not choose for the person: a close of a live session, or one to its
+// stored outcome, which captures again, is refused also when acknowledged,
+// with the error and both ways a person closes it.
+func TestConnectorCloseRefusesABootError(t *testing.T) {
+	bootError := domain.WorkNotCapturedPrefix + "the VM did not boot"
+	for _, status := range []string{"merged", "running"} {
+		f, warnings := bootErrorFake(t, status, bootError)
+		cs := connectorSession(t, f, ScopeControl)
+		want := "closing session run-1 over its boot error gives up what that error says is lost, which only a person can choose, so nothing was closed, and acknowledge true is refused the same way. " +
+			"Show the user the boot error in full, the boot_error of its cleanup_pending warning under untrusted.warnings; a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome merged --force\n" + warnings
+		for _, acknowledge := range []bool{false, true} {
+			text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": acknowledge})
+			if !failed || text != want {
+				t.Fatalf("a close with acknowledge %v of a %s session = %q, want %q", acknowledge, status, text, want)
+			}
+		}
+		for _, call := range f.calls {
+			if call.scope != ScopeRead {
+				t.Fatalf("a close over a boot error made %+v", call)
+			}
+		}
+	}
+}
+
+// A close of a closed session to another outcome only relabels it, so its
+// boot error is not given up: acknowledged, it is a plain close.
+func TestConnectorCloseRelabelsOverABootError(t *testing.T) {
+	for _, c := range []struct{ status, outcome string }{{"completed", "merged"}, {"failed", "abandoned"}, {"merged", "abandoned"}} {
+		f, _ := bootErrorFake(t, c.status, domain.WorkNotCapturedPrefix+"the VM did not boot")
+		cs := connectorSession(t, f, ScopeControl)
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome}); !failed || !strings.Contains(text, "retry with acknowledge true") {
+			t.Fatalf("an unacknowledged close of a %s session as %s = %q, want its warnings", c.status, c.outcome, text)
+		}
+		run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true})
+		if got, want := f.acted(), `{"run_id":"run-1","outcome":"`+c.outcome+`"}`; got.method != protocol.MethodRunClose || got.params != want {
+			t.Fatalf("an acknowledged close of a %s session as %s called %+v, want run.close with %s", c.status, c.outcome, got, want)
+		}
+	}
+}
+
+// A close whose boot error is only a subsession's, or whose warnings cannot
+// be read, closes plainly once acknowledged, as before: a plain close never
+// gives a capture up.
+func TestConnectorClosePlainlyWithoutItsBootError(t *testing.T) {
+	f, _ := bootErrorFake(t, "running", "")
+	cs := connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned"}`; got.method != protocol.MethodRunClose || got.params != want {
+		t.Fatalf("an acknowledged close over a subsession's boot error called %+v, want run.close with %s", got, want)
+	}
+	f, _ = bootErrorFake(t, "running", domain.WorkNotCapturedPrefix+"the VM did not boot")
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(errors.New("read a subsession: disk I/O error"))
+	cs = connectorSession(t, f, ScopeControl)
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true})
+	if got, want := f.acted(), `{"run_id":"run-1","outcome":"abandoned"}`; got.method != protocol.MethodRunClose || got.params != want {
+		t.Fatalf("an acknowledged close with unread warnings called %+v, want run.close with %s", got, want)
+	}
+}
+
+// run.close writes the outcome before its capture boots the stopped VM, so
+// a close whose boot failed has closed the session: once the session holds
+// that boot error, the answer says so, with the error and how a person
+// closes over it, and carries no close warnings, as a refused close does.
+// Before the error is stored, as while Cloudfield still stops the VM, or
+// when it cannot be acknowledged, as for a session whose removal is
+// pending, for a session not closed, and for a relabel, which gives nothing
+// up, run.close's error passes on as it is, as it does when the session
+// cannot be read back.
+func TestConnectorCloseHitsABootError(t *testing.T) {
+	bootError := domain.WorkNotCapturedPrefix + "scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
+	boot := "scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded"
+	held := "scheduler: session run-1: guest: the VM is not running; the boot failed: scheduler: boot the stopped VM to commit its work: vm runtime: helper of VM vm-1 did not answer: context deadline exceeded; Cloudfield is stopping the VM"
+	for _, c := range []struct {
+		name, status, outcome, err, after string
+		refused                           bool
+	}{
+		{"own boot failed", "abandoned", "abandoned", boot, "boot", true},
+		{"own boot failed as merged", "merged", "merged", boot, "boot", true},
+		{"not closed", "running", "abandoned", boot, "boot", false},
+		{"VM still stopping", "abandoned", "abandoned", held, "none", false},
+		{"removal pending", "abandoned", "abandoned", boot, "unacknowledgeable", false},
+		{"relabel", "completed", "merged", held, "boot", false},
+		{"relabel of failed", "failed", "abandoned", held, "boot", false},
+		{"relabel of merged", "merged", "abandoned", held, "boot", false},
+		{"warnings unread", "running", "abandoned", boot, "unread", false},
+		{"session unread", "running", "abandoned", boot, "boot", false},
+	} {
+		f, _ := bootErrorFake(t, c.status, bootError)
+		stored := f.answers[protocol.MethodRunCloseCheck]
+		checks := 0
+		f.answers[protocol.MethodRunCloseCheck] = func(params json.RawMessage) (any, error) {
+			if checks++; checks == 1 {
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}, nil
+			}
+			switch c.after {
+			case "none":
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}, nil
+			case "unacknowledgeable":
+				return protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+					{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + bootError}}}}}, nil
+			case "unread":
+				return nil, errors.New("read a subsession: disk I/O error")
+			}
+			return stored(params)
+		}
+		if c.name == "session unread" {
+			f.answers[protocol.MethodRunGet] = failsWith(errors.New("read the session: disk I/O error"))
+		}
+		f.answers[protocol.MethodRunClose] = failsWith(&protocol.Error{Code: protocol.CodeInternal, Message: c.err})
+		want := c.err
+		if c.refused {
+			want = "session run-1 was closed as " + c.outcome + ", but booting its stopped VM to commit its work failed. " +
+				"Show the user the boot error in full; closing over it gives that work up, which only a person can choose: a person who may close it, such as its owner or an admin, closes it over that error with Close session… on the session in the Cloudfield dashboard, or with cloudfield close run-1 --outcome " + c.outcome + " --force. The boot error: " + bootError
+		}
+		cs := connectorSession(t, f, ScopeControl)
+		if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": c.outcome, "acknowledge": true}); !failed || text != want {
+			t.Errorf("%s: a close of a %s session as %s = %q, want %q", c.name, c.status, c.outcome, text, want)
+		}
+	}
+}
+
+// run.close answers a close of a sleeping session within its own bound
+// with how long Cloudfield has been waking it; the connector passes that
+// on word for word.
+func TestConnectorCloseSaysItIsStillWaking(t *testing.T) {
+	f := newFake(t)
+	waking := &protocol.Error{Code: protocol.CodeInternal, Message: "scheduler: session run-1 is asleep: Cloudfield has been waking the VM since 2026-12-05T10:00:00Z to end it, and gives up by 2026-12-05T10:01:30Z"}
+	f.answers[protocol.MethodRunClose] = failsWith(waking)
+	cs := connectorSession(t, f, ScopeControl)
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned", "acknowledge": true}); !failed || text != waking.Message {
+		t.Fatalf("a close of a waking session = %q, want %q", text, waking.Message)
+	}
+}
+
+// An assistant meant to park a session and called a plain stop, which kills
+// it. A plain stop is refused first, also for a session with no close
+// warning, with what it loses; nothing is called until it is acknowledged.
+func TestPlainStopSaysWhatItLosesFirst(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunKill] = returns(struct{}{})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	cs := connectorSession(t, f, ScopeControl)
+	text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"})
+	if want := fmt.Sprintf(killLoses, "run-1") + "; tell the user, and retry with acknowledge true only if they want it killed, not parked"; !failed || text != want {
+		t.Fatalf("a plain stop of a session with no warnings = %q, want the refusal %q", text, want)
+	}
+	for _, fact := range []string{"ends abandoned", "loses its sandbox", "neither can be relaunched", "a finished one loses the sandbox it kept", "A close of a live Standard or Enhanced session, with outcome merged or abandoned, can keep its sandbox", "aether_pause_session freezes an awake live session and frees no memory"} {
+		if !strings.Contains(text, fact) {
+			t.Fatalf("the refusal %q does not say %q", text, fact)
+		}
+	}
+	for _, call := range f.calls {
+		if call.scope != ScopeRead {
+			t.Fatalf("a plain stop without acknowledge made %+v", call)
+		}
+	}
+	// A failed read of the warnings is no reason to leave the loss unsaid.
+	check := f.answers[protocol.MethodRunCloseCheck]
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(&protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) || !strings.Contains(text, "nothing was ended: store busy") {
+		t.Fatalf("a plain stop whose warnings cannot be read = %q, want what it loses and the real error", text)
+	}
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"}); !failed || strings.Contains(text, "ends it for good") {
+		t.Fatalf("a close whose warnings cannot be read = %q, want the error alone", text)
+	}
+	// A server that answers for no session leaves the loss unsaid no more than a busy one; a session that is not there fails as it is.
+	f.answers[protocol.MethodRunCloseCheck] = returns(protocol.RunCloseCheckResult{})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || !strings.HasPrefix(text, fmt.Sprintf(killLoses, "run-1")) {
+		t.Fatalf("a plain stop whose warnings read answered for no session = %q, want what it loses first", text)
+	}
+	f.answers[protocol.MethodRunCloseCheck] = failsWith(&protocol.Error{Code: protocol.CodeNotFound, Message: "no such session"})
+	if text, _, failed := try(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1"}); !failed || strings.Contains(text, "ends it for good") {
+		t.Fatalf("a plain stop of a session that is not there = %q, want the error alone", text)
+	}
+	f.answers[protocol.MethodRunCloseCheck] = check
+	f.calls = nil
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "acknowledge": true})
+	if got := f.acted(); got.method != protocol.MethodRunKill {
+		t.Fatalf("a plain stop with acknowledge called %+v, want run.kill", got)
+	}
+	f.calls = nil
+	run(t, cs, "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "abandoned"})
+	if got := f.acted(); got.method != protocol.MethodRunClose {
+		t.Fatalf("a close of a session with no warnings called %+v, want run.close with no question", got)
 	}
 }
 
@@ -1078,5 +1457,144 @@ func TestConnectorMarkReviewedNeedsReadyRun(t *testing.T) {
 	run(t, cs, "aether_mark_reviewed", map[string]any{"run_id": "run-1", "action": "later"})
 	if got := f.acted(); got.method != protocol.MethodRunReview || got.params != `{"run_id":"run-1","action":"later"}` {
 		t.Fatalf("review later = %+v", got)
+	}
+}
+
+// On a server that keeps a launch it has no room for, the launch tool asks
+// it to, says the launch waits with the server's refusal, and repeats to
+// the same waiting launch under its key.
+func TestConnectorLaunchWaitsForRoom(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{})
+	waiting := &protocol.LaunchWaiting{ID: "run-w", State: "waiting", Refusal: "scheduler: insufficient host memory headroom: 1 available bytes", ExpiresAt: "2026-11-29T00:00:00Z"}
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Waiting: waiting})
+	cs := connectorSession(t, f, ScopeWrite)
+	args := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "wait for room", "idempotency_key": "k-w"}
+	run(t, cs, "aether_launch_session", args)
+	if got := f.acted(); strings.Contains(got.params, `"wait"`) {
+		t.Fatalf("run.launch to a server without the feature = %s, want no wait", got.params)
+	}
+
+	f.calls = nil
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Features: []string{protocol.FeatureLaunchWait}})
+	text, out := run(t, cs, "aether_launch_session", args)
+	if got := f.acted(); !strings.Contains(got.params, `"wait":true`) || !strings.Contains(got.params, `"idempotency_key":"k-w"`) {
+		t.Fatalf("run.launch = %s, want it to ask to wait under the key", got.params)
+	}
+	if out["state"] != "waiting" || out["idempotency_key"] != "k-w" || out["run_id"] != nil ||
+		!strings.Contains(text, waiting.Refusal) || !strings.Contains(text, "idempotency_key k-w") || !strings.Contains(text, "nothing started") {
+		t.Fatalf("a launch with no room = %q %v; want it waiting, with the refusal and the key to repeat", text, out)
+	}
+
+	// Without a key, a repeat is the same waiting launch, then its session,
+	// and not a second launch.
+	delete(args, "idempotency_key")
+	waiting.ExpiresAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	f.calls = nil
+	_, out = run(t, cs, "aether_launch_session", args)
+	key, _ := out["idempotency_key"].(string)
+	if out["state"] != "waiting" || key == "" {
+		t.Fatalf("a keyless launch with no room = %v, want it waiting under a derived key", out)
+	}
+	f.calls = nil
+	_, out = run(t, cs, "aether_launch_session", args)
+	if got := f.acted(); out["state"] != "waiting" || !strings.Contains(got.params, key) {
+		t.Fatalf("a keyless repeat of a waiting launch sent %s and got %v, want the first launch's key %s", got.params, out, key)
+	}
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: testRun, Replayed: true})
+	f.calls = nil
+	_, out = run(t, cs, "aether_launch_session", args)
+	if got := f.acted(); out["run_id"] != testRun.ID || out["duplicate"] != true || !strings.Contains(got.params, key) {
+		t.Fatalf("a keyless repeat once it started sent %s and got %v, want the session under the key %s", got.params, out, key)
+	}
+
+	// A key whose launch ended is not offered as a retry.
+	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeUnavailable, Message: `run.launch: the launch under idempotency_key "k-w" waited for room and ended expired: no room; use a new key to launch again`}
+	args["idempotency_key"] = "k-w"
+	text, _, failed := try(t, cs, "aether_launch_session", args)
+	if !failed || !strings.Contains(text, "use a new key") || strings.Contains(text, "retry with idempotency_key") {
+		t.Fatalf("a key whose launch ended = %q, want the server's refusal and no retry with the key", text)
+	}
+
+	// A keyless launch that waited and ended says so once; the call after
+	// that launches again.
+	delete(f.errs, protocol.MethodRunLaunch)
+	delete(args, "idempotency_key")
+	args["task"] = "another task"
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Waiting: waiting})
+	_, out = run(t, cs, "aether_launch_session", args)
+	key, _ = out["idempotency_key"].(string)
+	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeConflict, Message: `run.launch: the launch under idempotency_key "` + key + `" waited for room and ended cancelled: cancelled by its owner; use a new key to launch again`}
+	if text, _, failed = try(t, cs, "aether_launch_session", args); !failed || !strings.Contains(text, "ended cancelled") || !strings.Contains(text, "launches anew") {
+		t.Fatalf("a keyless repeat of a cancelled launch = %q, want how it ended and that the next call launches", text)
+	}
+	delete(f.errs, protocol.MethodRunLaunch)
+	f.calls = nil
+	run(t, cs, "aether_launch_session", args)
+	if got := f.acted(); strings.Contains(got.params, key) {
+		t.Fatalf("the call after an ended launch sent %s, want a new key, not %s", got.params, key)
+	}
+}
+
+func unreadable(err error) func(json.RawMessage) (any, error) {
+	return func(json.RawMessage) (any, error) { return nil, err }
+}
+
+// The server cuts the reason a blocked report puts on its session at 256
+// characters, label included, and marks nothing. An item whose reason shows
+// the start of its session's newest report and not its end says where the
+// whole report is. Not marked: a long reason that is no report's start,
+// such as a broken wait the server describes; a report shown whole; a
+// teammate's question that quotes a report; a short reason, for which the
+// reports are not read at all. The session's own reports are read, so that
+// a busy workspace cannot push the report out of sight.
+func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
+	f := newFake(t)
+	summary := strings.Repeat("the migration fails on the \x1b[31morders\x1b[0m table ", 12)
+	whole := strings.Repeat("which of the two regions should the replica go to? ", 6)
+	fault := "Wait broken: " + strings.Repeat("pr:acme/api#7:merged was not checked for an hour ", 6)
+	shown := strings.NewReplacer("\x1b", " ").Replace(summary)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindBlocked, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Blocked: " + string([]rune(shown)[:247])},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-2", WorkspaceID: "ws-1", Reason: whole},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-3", WorkspaceID: "ws-1", Reason: fault},
+		{Kind: protocol.AttentionKindFailed, RunID: "run-4", WorkspaceID: "ws-1", Reason: "tests fail"},
+		{Kind: protocol.AttentionKindDisconnected, RunID: "run-5", WorkspaceID: "ws-1", Reason: fault},
+		{Kind: protocol.AttentionKindRoomQuestion, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Ada asked you: " + string([]rune(shown)[:200]),
+			Message: &protocol.AttentionMessage{ID: "rm-1", Body: "is this still true?"}},
+	}})
+	newest := map[string]protocol.Event{
+		"run-1": reportEvent("run-1", "blocked", summary), "run-2": reportEvent("run-2", "needs-input", whole),
+		"run-3": reportEvent("run-3", "waiting", strings.Repeat("waiting for the pull request to merge ", 12)),
+	}
+	var asked []string
+	f.answers[protocol.MethodWorkspaceTimeline] = func(raw json.RawMessage) (any, error) {
+		var p protocol.WorkspaceTimelineParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		asked = append(asked, p.RunID)
+		return protocol.WorkspaceTimelineResult{Events: []protocol.Event{reportEvent(p.RunID, "waiting", "an older report"), newest[p.RunID]}}, nil
+	}
+	cs := connectorSession(t, f)
+	_, out := run(t, cs, "aether_needs_attention", nil)
+	cuts := map[string]any{}
+	for _, it := range out["items"].([]any) {
+		row := it.(map[string]any)
+		cuts[row["run_id"].(string)+"/"+row["kind"].(string)] = row["cut"]
+	}
+	slices.Sort(asked)
+	if cuts["run-1/blocked"] != wholeIn || cuts["run-2/needs-input"] != nil || cuts["run-3/needs-input"] != nil || cuts["run-4/failed"] != nil || cuts["run-1/room-question"] != nil ||
+		cuts["run-5/disconnected"] != nil || !slices.Equal(asked, []string{"run-1", "run-2", "run-3", "run-5"}) {
+		t.Fatalf("cut marks = %v after reading the reports of %v, want only run-1's blocked item marked, after one read for each long reason of a session's own", cuts, asked)
+	}
+
+	// Not knowing is not a cut: with the reports unreadable nothing is marked.
+	f.answers[protocol.MethodWorkspaceTimeline] = unreadable(&protocol.Error{Code: protocol.CodeUnavailable, Message: "store busy"})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	for _, it := range out["items"].([]any) {
+		if row := it.(map[string]any); row["cut"] != nil {
+			t.Fatalf("%v is marked %v when the reports cannot be read", row["kind"], row["cut"])
+		}
 	}
 }

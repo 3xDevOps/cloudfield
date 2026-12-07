@@ -38,7 +38,9 @@ const (
 	Guest_Thaw_FullMethodName          = "/aether.guest.v1.Guest/Thaw"
 	Guest_FreezeSession_FullMethodName = "/aether.guest.v1.Guest/FreezeSession"
 	Guest_Sync_FullMethodName          = "/aether.guest.v1.Guest/Sync"
+	Guest_CacheUse_FullMethodName      = "/aether.guest.v1.Guest/CacheUse"
 	Guest_Browser_FullMethodName       = "/aether.guest.v1.Guest/Browser"
+	Guest_Connect_FullMethodName       = "/aether.guest.v1.Guest/Connect"
 )
 
 // GuestClient is the client API for Guest service.
@@ -70,12 +72,24 @@ type GuestClient interface {
 	// the state. The helper and its git service run outside the session.
 	FreezeSession(ctx context.Context, in *FreezeSessionRequest, opts ...grpc.CallOption) (*FreezeSessionReply, error)
 	// Sync writes every filesystem's dirty data to its disk, then drops the
-	// page cache, before a save.
+	// page cache, before a save. Asked to, it then lists the page frames the
+	// kernel holds free; a list it cannot make is not a failed Sync.
 	Sync(ctx context.Context, in *SyncRequest, opts ...grpc.CallOption) (*SyncReply, error)
+	// CacheUse counts what the cache volume has free. A session that leaves
+	// both counts as it found them added nothing to its caches.
+	CacheUse(ctx context.Context, in *CacheUseRequest, opts ...grpc.CallOption) (*CacheUseReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
 	Browser(ctx context.Context, in *BrowserRequest, opts ...grpc.CallOption) (*BrowserReply, error)
+	// Connect connects the helper to a Unix socket in the VM and keeps the
+	// connection under the caller's ID as it keeps a process with pipes, in
+	// place of a process started to dial the socket: Read returns what the
+	// socket sends as stdout, Write sends to it, closing the input closes the
+	// connection's write side, and Status reports exit code 0 once the
+	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
+	// listens on.
+	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
 }
 
 type guestClient struct {
@@ -236,10 +250,30 @@ func (c *guestClient) Sync(ctx context.Context, in *SyncRequest, opts ...grpc.Ca
 	return out, nil
 }
 
+func (c *guestClient) CacheUse(ctx context.Context, in *CacheUseRequest, opts ...grpc.CallOption) (*CacheUseReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CacheUseReply)
+	err := c.cc.Invoke(ctx, Guest_CacheUse_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestClient) Browser(ctx context.Context, in *BrowserRequest, opts ...grpc.CallOption) (*BrowserReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BrowserReply)
 	err := c.cc.Invoke(ctx, Guest_Browser_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectReply)
+	err := c.cc.Invoke(ctx, Guest_Connect_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -275,12 +309,24 @@ type GuestServer interface {
 	// the state. The helper and its git service run outside the session.
 	FreezeSession(context.Context, *FreezeSessionRequest) (*FreezeSessionReply, error)
 	// Sync writes every filesystem's dirty data to its disk, then drops the
-	// page cache, before a save.
+	// page cache, before a save. Asked to, it then lists the page frames the
+	// kernel holds free; a list it cannot make is not a failed Sync.
 	Sync(context.Context, *SyncRequest) (*SyncReply, error)
+	// CacheUse counts what the cache volume has free. A session that leaves
+	// both counts as it found them added nothing to its caches.
+	CacheUse(context.Context, *CacheUseRequest) (*CacheUseReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
 	Browser(context.Context, *BrowserRequest) (*BrowserReply, error)
+	// Connect connects the helper to a Unix socket in the VM and keeps the
+	// connection under the caller's ID as it keeps a process with pipes, in
+	// place of a process started to dial the socket: Read returns what the
+	// socket sends as stdout, Write sends to it, closing the input closes the
+	// connection's write side, and Status reports exit code 0 once the
+	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
+	// listens on.
+	Connect(context.Context, *ConnectRequest) (*ConnectReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
 
@@ -336,8 +382,14 @@ func (UnimplementedGuestServer) FreezeSession(context.Context, *FreezeSessionReq
 func (UnimplementedGuestServer) Sync(context.Context, *SyncRequest) (*SyncReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Sync not implemented")
 }
+func (UnimplementedGuestServer) CacheUse(context.Context, *CacheUseRequest) (*CacheUseReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method CacheUse not implemented")
+}
 func (UnimplementedGuestServer) Browser(context.Context, *BrowserRequest) (*BrowserReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Browser not implemented")
+}
+func (UnimplementedGuestServer) Connect(context.Context, *ConnectRequest) (*ConnectReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Connect not implemented")
 }
 func (UnimplementedGuestServer) mustEmbedUnimplementedGuestServer() {}
 func (UnimplementedGuestServer) testEmbeddedByValue()               {}
@@ -630,6 +682,24 @@ func _Guest_Sync_Handler(srv interface{}, ctx context.Context, dec func(interfac
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_CacheUse_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CacheUseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).CacheUse(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_CacheUse_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).CacheUse(ctx, req.(*CacheUseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Guest_Browser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BrowserRequest)
 	if err := dec(in); err != nil {
@@ -644,6 +714,24 @@ func _Guest_Browser_Handler(srv interface{}, ctx context.Context, dec func(inter
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GuestServer).Browser(ctx, req.(*BrowserRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_Connect_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConnectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).Connect(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_Connect_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).Connect(ctx, req.(*ConnectRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -716,8 +804,16 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Guest_Sync_Handler,
 		},
 		{
+			MethodName: "CacheUse",
+			Handler:    _Guest_CacheUse_Handler,
+		},
+		{
 			MethodName: "Browser",
 			Handler:    _Guest_Browser_Handler,
+		},
+		{
+			MethodName: "Connect",
+			Handler:    _Guest_Connect_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

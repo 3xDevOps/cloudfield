@@ -1,7 +1,9 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 const testSHA = "0123456789abcdef0123456789abcdef01234567"
@@ -66,6 +68,13 @@ func TestConfigureKeyModesAndStatus(t *testing.T) {
 	}
 	if mode := mustMode(t, paths.Public); mode != 0o644 {
 		t.Fatalf("public mode %o, want 644", mode)
+	}
+	private, err := os.ReadFile(paths.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block, _ := pem.Decode(private); block == nil || !bytes.Contains(block.Bytes, []byte("cloudfield mirror deploy key")) {
+		t.Fatal("the deploy key's comment is not cloudfield mirror deploy key")
 	}
 	status, err := svc.Status(ctx, "deploy")
 	if err != nil || status.PublicKey != deploy.PublicKey {
@@ -868,6 +877,8 @@ type mirrorTestGit struct {
 	refreshBlock         chan struct{}
 	refreshEntered       chan struct{}
 	refreshCalls         int
+	refreshCtxErr        error
+	refreshFetchTimeout  time.Duration
 	adoptCalls           int
 	branchCommit         string
 	disableErr           error
@@ -905,6 +916,8 @@ func (g *mirrorTestGit) RefreshWorkspaceMirror(ctx context.Context, ws domain.Wo
 	g.mu.Lock()
 	g.calls = append(g.calls, "refresh")
 	g.refreshCalls++
+	g.refreshCtxErr = ctx.Err()
+	g.refreshFetchTimeout = req.FetchTimeout
 	entered, block, ferr, refreshResult := g.refreshEntered, g.refreshBlock, g.refreshErr, g.refreshResult
 	g.mu.Unlock()
 	if entered != nil {

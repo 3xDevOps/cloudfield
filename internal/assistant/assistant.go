@@ -22,16 +22,19 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/preference"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -60,7 +63,7 @@ type Config struct {
 	// assistant container's <member>/home, <member>/instructions and
 	// <member>/sock.
 	Dir   string
-	Store store.AssistantStore
+	Store Store
 	Runs  *scheduler.Scheduler
 	// Host runs the assistant's container and adapter.
 	Host   Host
@@ -76,6 +79,23 @@ type Config struct {
 	// now, or why it no longer acts for them, such as a revocation. Nil keeps
 	// the scopes a connector turn's prompt was sent with.
 	ConnectorGrant func(ctx context.Context, member domain.MemberID, connectorID string) ([]string, error)
+	// QuestionScopes names the connector scopes, any one of which lets a
+	// connector answer a question.
+	QuestionScopes func(q *store.Question) []string
+	// Events records each failed card as its member's event; nil records
+	// none.
+	Events Events
+}
+
+// Events records a member's events. Satisfied by *memberevent.Recorder.
+type Events interface {
+	Record(ctx context.Context, e memberevent.Event) error
+}
+
+// Store keeps the assistant's state and is where grants are read.
+type Store interface {
+	store.AssistantStore
+	grant.Store
 }
 
 // Host is the scheduler's side of the assistant: its container and the
@@ -86,6 +106,10 @@ type Host interface {
 	StopAssistantExec(ctx context.Context, identity runtime.ExecIdentity) error
 	DiscardAssistantState(ctx context.Context, member domain.MemberID) error
 	RemoveAssistant(ctx context.Context, member domain.MemberID) error
+	PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error
+	ReleaseReadyAssistantContainers(ctx context.Context) error
+	StopAssistantContainers(ctx context.Context, member domain.MemberID) error
+	AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error)
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
@@ -107,11 +131,13 @@ type Service struct {
 	closing bool
 
 	watches Watches
+	grants  *grant.Decider
 }
 
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member)}
+	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
 }
 
 type member struct {
@@ -161,7 +187,7 @@ type member struct {
 	view       *protocol.AssistantViewContext
 	viewAt     time.Time
 	viewSource string
-	// origin is the origin of the prompt of the turn running or last run.
+	// origin is the origin of the prompt of the turn running.
 	origin Origin
 	// running is the queue entry whose turn runs; once sent, sentOn is the
 	// session it went to and sentAfter the turn before it.
@@ -170,6 +196,11 @@ type member struct {
 	sentAfter int64
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
+	// modelChoice is the stored model choice applyModel last read, and
+	// modelNoted keys the last model failure noted in this conversation;
+	// both under op.
+	modelChoice string
+	modelNoted  string
 
 	wmu      sync.Mutex
 	watchers map[chan struct{}]struct{}
@@ -181,8 +212,13 @@ type session struct {
 	identity   string
 	acp        *acphost.Session
 	exec       runtime.ManagedExec
-	cancel     context.CancelFunc
-	ended      chan struct{}
+	// defaultModel is the agent's default for the harness session, empty
+	// when unknown, and model the member's choice last applied to this
+	// adapter, modelUnchecked before the first; model is under m.op.
+	defaultModel string
+	model        string
+	cancel       context.CancelFunc
+	ended        chan struct{}
 
 	stopOnce sync.Once
 	stopErr  error
@@ -340,7 +376,7 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 		Agents: agents, Error: failure, Confirmations: cards, Queue: queue,
 		AutoApprove: settings.AutoApprove, SuggestAutoApprove: settings.SuggestAutoApprove, ShareView: settings.ShareView,
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
-		SignInRecorded: recorded,
+		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,
 	}
 	switch {
 	case live != nil:
@@ -408,6 +444,9 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 	}
 	if m.removing {
 		return nil, ErrRemoving
+	}
+	if err := s.refuseOff(ctx, id); err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	cur := m.sess
@@ -501,7 +540,16 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	live.cancel = cancel
+	s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
+	// The next turn's end starts its adapter in this container.
+	s.spawn(func() {
+		ctx, cancel := context.WithTimeout(s.ctx, startTimeout)
+		defer cancel()
+		if err := s.prepare(ctx, m.id); err != nil && s.ctx.Err() == nil {
+			slog.Warn("assistant: prepare a container for the next start; it creates its own", "member", m.id, "error", err)
+		}
+	})
 	return live, nil
 }
 
@@ -509,7 +557,8 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
 	srv := &tools.Server{Caller: grantGate{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
-		View: func() protocol.AssistantViewContextResult { return s.turnView(m) }}
+		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
+		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) }}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -528,13 +577,13 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	if err := s.stopStale(ctx, m, row); err != nil {
 		return nil, err
 	}
-	resume := ""
+	resume, defaultModel := "", ""
 	if row.Agent == agent {
-		resume = row.HarnessSessionID
+		resume, defaultModel = row.HarnessSessionID, row.DefaultModel
 	}
 	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, runtime.ExecSpec{
 		Argv: argv, CreationKey: "assistant-" + rand.Text(),
-		Env: append([]string{"AETHER_ASSISTANT=1", "NO_BROWSER=1"}, launch.Env...),
+		Env: append([]string{"CLOUDFIELD_ASSISTANT=1", "NO_BROWSER=1"}, launch.Env...),
 	}, func() {
 		m.mu.Lock()
 		m.installing = true
@@ -548,7 +597,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: encode the adapter's identity: %w", err), stopExec(exec))
 	}
-	record := &store.AssistantSession{MemberID: m.id, Agent: agent, HarnessSessionID: resume, ExecIdentity: string(identity)}
+	record := &store.AssistantSession{MemberID: m.id, Agent: agent, HarnessSessionID: resume, ExecIdentity: string(identity), DefaultModel: defaultModel}
 	if err = s.cfg.Store.PutAssistantSession(ctx, record); err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: record the adapter: %w", err), stopExec(exec))
 	}
@@ -557,16 +606,22 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
-	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), acphost.Config{
+	profile, _ := harness.Lookup(agent)
+	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
 			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
 		}}},
-		SessionID: resume,
-		Logger:    slog.Default().With("assistant", m.id),
-		OnState:   s.onState(m, own.Load),
-	})
+		SessionID:       resume,
+		Logger:          slog.Default().With("assistant", m.id),
+		OnState:         s.onState(m, own.Load),
+		HiddenSubagents: profile.Capabilities.HiddenSubagents,
+	}
+	if agent == "claude" {
+		cfg.DenyTools, cfg.DenyReason = scheduler.AssistantDeniedTools, "the Assistant has no timers of its own"
+	}
+	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), cfg)
 	own.Store(acpSess)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: open the %s session%s: %w", agent, stderr.suffix(), err), stopExec(exec))
@@ -577,12 +632,19 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 			return nil, errors.Join(fmt.Errorf("assistant: set the %q mode: %w", mode, err), stopExec(exec))
 		}
 	}
-	record.HarnessSessionID = acpSess.SessionID()
+	// A loaded session may report the model the assistant last set as its
+	// current one, so the default is what a new session reported. A
+	// conversation from before the server kept defaults has none; the
+	// assistant set no model in it, so its first load reports the default.
+	if record.HarnessSessionID != acpSess.SessionID() || record.DefaultModel == "" {
+		record.HarnessSessionID, record.DefaultModel = acpSess.SessionID(), acpSess.Model()
+	}
 	if err = s.cfg.Store.PutAssistantSession(ctx, record); err != nil {
 		_ = acpSess.Close()
 		return nil, errors.Join(fmt.Errorf("assistant: record the session: %w", err), stopExec(exec))
 	}
-	return &session{agent: agent, generation: row.Generation, identity: record.ExecIdentity, acp: acpSess, exec: exec, ended: make(chan struct{})}, nil
+	return &session{agent: agent, generation: row.Generation, identity: record.ExecIdentity, acp: acpSess, exec: exec, ended: make(chan struct{}),
+		defaultModel: record.DefaultModel, model: modelUnchecked}, nil
 }
 
 // stopStale stops the adapter row records, which an earlier session or server
@@ -622,7 +684,13 @@ func stopExec(exec runtime.ManagedExec) error {
 	defer cancel()
 	defer func() { _ = exec.Detach() }()
 	if _, err := exec.Stop(ctx, stopGrace); err != nil {
-		if state, statusErr := exec.Status(ctx); statusErr == nil && !state.Running {
+		// ErrNotFound means its container is gone or stopped, so the
+		// adapter in it has ended.
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		state, statusErr := exec.Status(ctx)
+		if errors.Is(statusErr, runtime.ErrNotFound) || statusErr == nil && !state.Running {
 			return nil
 		}
 		return fmt.Errorf("assistant: stop the adapter: %w", err)
@@ -755,6 +823,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	m.notesSettled = nil
 	m.signalLocked()
 	m.mu.Unlock()
+	m.modelNoted = ""
 	return nil
 }
 
@@ -852,6 +921,7 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if err != nil {
 		return false, err
 	}
+	s.applyModel(ctx, m, live)
 	m.mu.Lock()
 	wait := m.notesSettled
 	m.mu.Unlock()
@@ -989,13 +1059,14 @@ func (m *member) finish(key string, a *attempt, entry Entry, err error) {
 	}
 }
 
-// turn is the origin of the turn running or last run, and its queue entry
-// while it runs.
+// turn is the origin and queue entry of the turn running. A call made while
+// no turn's origin is set is unattended: the origin is empty and grants
+// nothing.
 func (m *member) turn() (Origin, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.origin.Door == "" {
-		return Door(protocol.AssistantDoorDashboard), m.running
+	if m.running == "" || m.origin.Door == "" {
+		return Origin{}, ""
 	}
 	return m.origin, m.running
 }

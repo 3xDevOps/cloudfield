@@ -20,8 +20,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
-	"github.com/3xDevOps/Aether/internal/coordtransport"
 )
 
 // socketPath is where a run's app-server listens. Codex links it to its own
@@ -47,14 +45,17 @@ const (
 )
 
 // LaunchCommand runs tui, a Codex terminal command, attached to an app-server
-// started with serverArgs.
-func LaunchCommand(serverArgs, tui []string) []string {
-	argv := append([]string{coordtransport.BinaryPath, "codex-app-server"}, serverArgs...)
+// that server, the staged server binary's path in the container, starts
+// with serverArgs.
+func LaunchCommand(server string, serverArgs, tui []string) []string {
+	argv := append([]string{server, "codex-app-server"}, serverArgs...)
 	return append(append(argv, "--"), tui...)
 }
 
 // BridgeCommand connects its stdin and stdout to the run's app-server.
-var BridgeCommand = []string{coordtransport.BinaryPath, "codex-bridge"}
+func BridgeCommand(server string) []string {
+	return []string{server, "codex-bridge"}
+}
 
 // Launch is the codex-app-server command: args are app-server arguments, a
 // "--", then the terminal's argv. It starts the app-server, waits for it to

@@ -8,8 +8,9 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sysbox"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/sysbox"
 )
 
 // Seams for setup_test.go and install_test.go: nothing else installs a
@@ -19,9 +20,11 @@ var (
 	sysboxInstall = sysbox.Install
 )
 
-const sysboxManual = "sudo aether-server sysbox install"
+func sysboxManual() string { return "sudo " + selfupdate.ServerCommand() + " sysbox install" }
 
-const sysboxNeedsDocker = "Skipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: " + sysboxManual
+func sysboxNeedsDocker() string {
+	return "Skipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: " + sysboxManual()
+}
 
 // sysboxOn reports whether Docker already has Sysbox. A Docker that cannot
 // be asked counts as off so the installer reports the real problem.
@@ -44,17 +47,17 @@ func installSysbox(w io.Writer) {
 	switch {
 	case err == nil:
 	case errors.As(err, &detached):
-		_, _ = fmt.Fprintf(w, "Stopped waiting for Sysbox: %v\nOnce it has, check Docker inside sessions with: aether-server sysbox status\n", err)
+		_, _ = fmt.Fprintf(w, "Stopped waiting for Sysbox: %v\nOnce it has, check Docker inside sessions with: %s sysbox status\n", err, selfupdate.ServerCommand())
 	case errors.As(err, &unsupported):
 		_, _ = fmt.Fprintf(w, "Docker inside sessions is unavailable on this host: %s\n", unsupported.Reason)
 	default:
-		_, _ = fmt.Fprintf(w, "Docker inside sessions is not installed: %v\nInstall it later with: %s\n", err, sysboxManual)
+		_, _ = fmt.Fprintf(w, "Docker inside sessions is not installed: %v\nInstall it later with: %s\n", err, sysboxManual())
 	}
 }
 
 func sysboxCmd(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: cloudfield-server sysbox status | install")
+		return errors.New(named("usage: cloudfield-server sysbox status | install"))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

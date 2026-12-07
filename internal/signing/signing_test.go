@@ -17,9 +17,9 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
 const member domain.MemberID = "member-1"
@@ -103,7 +103,7 @@ func TestAgentSignsButRefusesEveryMutation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(keys) != 1 || keys[0].Comment != "aether "+string(member) {
+	if len(keys) != 1 || keys[0].Comment != "cloudfield "+string(member) {
 		t.Fatalf("keys = %v, want only the member's", keys)
 	}
 	if client.Remove(keys[0]) == nil {
@@ -270,8 +270,8 @@ func TestEnsureKeepsThePrivateKeyOutOfTheHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	if !strings.HasPrefix(line, "ssh-ed25519 ") || !strings.HasSuffix(line, " aether "+string(member)) {
-		t.Fatalf("public key line = %q, want an ssh-ed25519 line commented aether %s", line, member)
+	if !strings.HasPrefix(line, "ssh-ed25519 ") || !strings.HasSuffix(line, " cloudfield "+string(member)) {
+		t.Fatalf("public key line = %q, want an ssh-ed25519 line commented cloudfield %s", line, member)
 	}
 	info, err := os.Stat(filepath.Join(s.keys, string(member)))
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -280,8 +280,13 @@ func TestEnsureKeepsThePrivateKeyOutOfTheHome(t *testing.T) {
 	assertNoPrivateKey(t, home)
 	assertGitSigningKey(t, home, line)
 
-	pubPath := filepath.Join(home, ".ssh", "aether_signing.pub")
+	pubPath := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
 	if err = os.WriteFile(pubPath, []byte("ssh-ed25519 AAAAsomeoneelse agent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// What an earlier release's connect left beside it.
+	legacyPub := filepath.Join(home, ".ssh", "aether_signing.pub")
+	if err = os.WriteFile(legacyPub, []byte(line+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.Ensure(t.Context(), member, identity)
@@ -290,6 +295,9 @@ func TestEnsureKeepsThePrivateKeyOutOfTheHome(t *testing.T) {
 	}
 	if pub, err := os.ReadFile(pubPath); err != nil || strings.TrimSpace(string(pub)) != line {
 		t.Errorf("public key file = %q (%v), want it rewritten to %q", pub, err, line)
+	}
+	if _, err := os.Lstat(legacyPub); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("aether_signing.pub after a connect that wrote a key:: literal: stat = %v, want it gone", err)
 	}
 
 	if err := s.Remove(member); err != nil {
@@ -324,6 +332,12 @@ func TestMigrateMovesTheHomeKeyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertGitSigningKey(t, home, line)
+	if pub, readErr := os.ReadFile(filepath.Join(home, ".ssh", "cloudfield_signing.pub")); readErr != nil || strings.TrimSpace(string(pub)) != line {
+		t.Errorf("cloudfield_signing.pub = %q (%v), want %q", pub, readErr, line)
+	}
+	if _, statErr := os.Lstat(filepath.Join(home, ".ssh", "aether_signing.pub")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("aether_signing.pub once .gitconfig holds a key:: literal: stat = %v, want none", statErr)
+	}
 
 	// A key a run plants afterwards is never adopted.
 	planted, err := generate(member)

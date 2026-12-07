@@ -6,13 +6,15 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ErrBadChannel is returned for a release channel that is not one of the
@@ -181,7 +183,7 @@ func (s *Service) SetChannel(ctx context.Context, actor domain.MemberID, p proto
 		}
 	}
 	if !s.checks() {
-		out.TargetError = "this server does not check for releases (" + selfupdate.OptOutEnv + " is set, or it is a build from source)"
+		out.TargetError = "this server does not check for releases (" + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set, or it is a build from source)"
 		return out, nil
 	}
 	var (
@@ -256,6 +258,10 @@ func (s *Service) checkNow(ctx context.Context) (selfupdate.Release, error) {
 	}
 	st := s.checkLocked(ctx)
 	<-s.run
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
 	s.schedule(ctx)
 	s.showPointers(ctx, st, false)
 	if st.Error != "" {

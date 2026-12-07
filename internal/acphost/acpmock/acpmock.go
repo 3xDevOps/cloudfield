@@ -22,7 +22,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 )
 
 //go:embed fixtures/*.json
@@ -33,6 +33,9 @@ const (
 	// and reply with the outcome: "permission: <option id>" or
 	// "permission: cancelled".
 	PromptAskPermission = "ask permission"
+	// PromptAskPermissionTwice is PromptAskPermission twice in one turn:
+	// the second request opens once the first is answered.
+	PromptAskPermissionTwice = "ask permission twice"
 	// PromptWait makes the turn run until session/cancel arrives.
 	PromptWait = "wait"
 	// PromptChatter runs the turn until session/cancel arrives, sending
@@ -56,6 +59,10 @@ const (
 	// PromptAskForm makes the agent ask a form question and reply with the
 	// answer: "form: <action> <content as JSON>".
 	PromptAskForm = "ask form"
+	// PromptAskAsync asks two questions the way codex-acp 2.13.0 sends
+	// Codex's async questions, a form marked _meta.codex.delivery "async",
+	// and replies with the answer: "async: <action>".
+	PromptAskAsync = "ask an async question"
 	// PromptRefuse makes the agent refuse the prompt with authRequired.
 	PromptRefuse = "refuse"
 	// PromptUsageLimit makes the agent fail the prompt as Claude's adapter
@@ -89,6 +96,12 @@ const (
 	// PromptDemoEdit plays PromptDemo and also writes its edit to
 	// src/billing.js under the session's cwd.
 	PromptDemoEdit = "demo edit"
+	// PromptDemoAsk reads src/billing.js and its test, writes the edit to
+	// src/billing.js, then asks permission to run npm test; a rejected or
+	// cancelled request leaves the edit in place. A prompt
+	// that starts with it matches, so it works as a session's launch task,
+	// which reaches the agent wrapped in session instructions.
+	PromptDemoAsk = "Round invoice totals to cents and keep the tests passing."
 	// PromptSubagents plays a turn in which the main agent launches
 	// subagents the way Claude's adapter reports them: nested, concurrent,
 	// and with later updates that omit the parent link.
@@ -115,8 +128,18 @@ const (
 	// PromptRun followed by a shell command on the same line runs it in
 	// the agent's container, as an agent's tool call would, replies with
 	// its output and ends the turn. Lines after it, such as the run's
-	// instructions, are ignored.
+	// instructions, are ignored. With CLAUDE_CODE_SHELL_PREFIX set the
+	// command runs through that program, as Claude Code's Bash tool does.
 	PromptRun = "run: "
+	// PromptStraySubagent ends the turn after output of a subagent no live
+	// task was reported for.
+	PromptStraySubagent = "stray subagent"
+	// PromptSetTimers calls Claude Code's ScheduleWakeup and then CronCreate
+	// as Claude's adapter 0.86.0 reports a call that asks first: the tool
+	// call stamped with its tool name, then a permission request without
+	// it. Each call then completes whatever the answer, and the agent
+	// replies "<tool>: <option id>" or "<tool>: cancelled" for each.
+	PromptSetTimers = "set timers"
 )
 
 // BackgroundDelay is how long after PromptBackground's turn ends its
@@ -162,6 +185,28 @@ type Fixture struct {
 	// RefuseNext, shared by every agent given the fixture, makes them
 	// refuse that many prompts with authRequired, then accept.
 	RefuseNext *atomic.Int32 `json:"-"`
+	// RefuseSessionsNext, shared as RefuseNext is, makes them refuse that
+	// many session/new, then accept.
+	RefuseSessionsNext *atomic.Int32 `json:"-"`
+	// SessionNewDelay is how long the agent takes to answer session/new.
+	SessionNewDelay time.Duration `json:"-"`
+	// FailPromptsAfter, when set, makes the agent fail every prompt with
+	// an internal error that long after it arrives.
+	FailPromptsAfter time.Duration `json:"-"`
+	// Timing, when set, gets a timing line at every session/new, as
+	// Claude Code's adapter writes them to its stderr.
+	Timing io.Writer `json:"-"`
+	// LastModel, shared as RefuseNext is, holds the model option's value
+	// last set on any agent given the fixture, and session/load and
+	// session/resume report it as current, as an adapter that keeps the
+	// model with the conversation does.
+	LastModel *atomic.Pointer[string] `json:"-"`
+	// HoldSetOption, when set, keeps every session/set_config_option
+	// unanswered until it is closed.
+	HoldSetOption chan struct{} `json:"-"`
+	// OnInitialize, when set, runs as the agent answers initialize, as
+	// late as a booting adapter would.
+	OnInitialize func() `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -326,14 +371,21 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	frames := len(p.Meta.ClaudeCode.EmitRawSDKMessages) > 0 && string(p.Meta.ClaudeCode.EmitRawSDKMessages) != "false"
 	switch method {
 	case acp.AgentMethodInitialize:
+		if a.fix.OnInitialize != nil {
+			a.fix.OnInitialize()
+		}
 		return a.fix.Initialize, nil
 	case acp.AgentMethodSessionNew:
-		if a.fix.RefuseSessions {
+		if a.fix.RefuseSessions || a.fix.RefuseSessionsNext != nil && a.fix.RefuseSessionsNext.Add(-1) >= 0 {
 			return nil, acp.NewAuthRequired(nil)
 		}
+		time.Sleep(a.fix.SessionNewDelay)
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = a.fix.SessionID(), p.Cwd, frames
 		a.mu.Unlock()
+		if a.fix.Timing != nil {
+			_, _ = fmt.Fprintf(a.fix.Timing, "[session/create] sessionId=%s phase=register durationMs=0 totalMs=0\n", a.fix.SessionID())
+		}
 		return a.fix.SessionNew, nil
 	case acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
 		a.mu.Lock()
@@ -342,6 +394,11 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		if method == acp.AgentMethodSessionLoad {
 			for _, u := range a.fix.Load.Updates {
 				a.update(ctx, u)
+			}
+		}
+		if a.fix.LastModel != nil {
+			if model := a.fix.LastModel.Load(); model != nil {
+				return withModel(a.fix.Load.Result, *model), nil
 			}
 		}
 		return a.fix.Load.Result, nil
@@ -406,6 +463,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		return nil, acp.NewInvalidParams(map[string]any{"modelId": p.ModelID})
 	case acp.AgentMethodSessionSetConfigOption:
+		if a.fix.HoldSetOption != nil {
+			select {
+			case <-a.fix.HoldSetOption:
+			case <-ctx.Done():
+				return nil, acp.NewInternalError(map[string]any{"details": ctx.Err().Error()})
+			}
+		}
 		var o struct {
 			ConfigID string `json:"configId"`
 			Value    any    `json:"value"`
@@ -429,13 +493,113 @@ func (a *Agent) setOption(id string, value any) []map[string]any {
 		a.options = r.ConfigOptions
 	}
 	for _, option := range a.options {
-		if option["id"] == id {
-			option["currentValue"] = value
-			return a.options
+		if option["id"] != id {
+			continue
 		}
+		// Claude Code's adapter takes a model under another name and every
+		// other option by its exact value: this one takes a model it offers
+		// in any letter case.
+		var choices []any
+		if option["category"] == "model" {
+			choices, _ = option["options"].([]any)
+		}
+		for _, choice := range choices {
+			fields, _ := choice.(map[string]any)
+			offered, _ := fields["value"].(string)
+			if sent, isString := value.(string); isString && strings.EqualFold(offered, sent) {
+				value = offered
+			}
+		}
+		option["currentValue"] = value
+		if sent, isString := value.(string); isString && option["category"] == "model" && a.fix.LastModel != nil {
+			a.fix.LastModel.Store(&sent)
+		}
+		return a.options
 	}
 	a.options = append(a.options, map[string]any{"id": id, "currentValue": value})
 	return a.options
+}
+
+// withModel is result with its model option's current value set to model.
+func withModel(result json.RawMessage, model string) json.RawMessage {
+	var r map[string]any
+	if json.Unmarshal(result, &r) != nil {
+		return result
+	}
+	options, _ := r["configOptions"].([]any)
+	for _, raw := range options {
+		if option, ok := raw.(map[string]any); ok && option["category"] == "model" {
+			option["currentValue"] = model
+		}
+	}
+	out, err := json.Marshal(r)
+	if err != nil {
+		return result
+	}
+	return out
+}
+
+// requestPermission asks permission to run the command title as tool call
+// toolID and returns the answer: an option id, or "cancelled".
+func (a *Agent) requestPermission(ctx context.Context, toolID, title, kind string) (string, *acp.RequestError) {
+	a.mu.Lock()
+	session := a.session
+	a.mu.Unlock()
+	res, err := acp.SendRequest[struct {
+		Outcome struct {
+			Outcome  string `json:"outcome"`
+			OptionID string `json:"optionId"`
+		} `json:"outcome"`
+	}](a.conn, ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
+		"sessionId": session,
+		"toolCall":  map[string]any{"toolCallId": toolID, "title": title, "kind": kind, "status": "pending"},
+		"options": []any{
+			map[string]any{"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
+			map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+		},
+	})
+	if err != nil {
+		return "", acp.NewInternalError(map[string]any{"error": err.Error()})
+	}
+	if res.Outcome.Outcome == "cancelled" {
+		return "cancelled", nil
+	}
+	return res.Outcome.OptionID, nil
+}
+
+// askPermission asks permission to run rm -rf build and replies with the outcome.
+func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
+	answer, rerr := a.requestPermission(ctx, "mock-tool", "rm -rf build", "execute")
+	if rerr != nil {
+		return rerr
+	}
+	a.text(ctx, "permission: "+answer)
+	return nil
+}
+
+// setTimers plays PromptSetTimers.
+func (a *Agent) setTimers(ctx context.Context) *acp.RequestError {
+	var replies []string
+	for _, call := range []struct {
+		id, tool string
+		input    map[string]any
+	}{
+		{"timer-wakeup", "ScheduleWakeup", map[string]any{"delaySeconds": 1200, "prompt": "check the build"}},
+		{"timer-cron", "CronCreate", map[string]any{"cron": "*/5 * * * *", "prompt": "check the build", "recurring": true}},
+	} {
+		a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": call.id, "kind": "other", "title": call.tool,
+			"status": "pending", "rawInput": call.input}, "", call.tool))
+		answer, rerr := a.requestPermission(ctx, call.id, call.tool, "other")
+		if rerr != nil {
+			return rerr
+		}
+		a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": call.id, "status": "completed",
+			"rawOutput": "Scheduled job " + call.id}, "", call.tool))
+		replies = append(replies, call.tool+": "+answer)
+	}
+	a.text(ctx, strings.Join(replies, "\n"))
+	return nil
 }
 
 func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError) {
@@ -447,33 +611,33 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	if a.fix.RefusePrompts || (a.fix.RefuseNext != nil && a.fix.RefuseNext.Add(-1) >= 0) {
 		return nil, acp.NewAuthRequired(nil)
 	}
+	if a.fix.FailPromptsAfter > 0 {
+		select {
+		case <-time.After(a.fix.FailPromptsAfter):
+			return nil, acp.NewInternalError(map[string]any{"details": "the model is overloaded"})
+		case <-cancelled:
+			return map[string]any{"stopReason": "cancelled"}, nil
+		}
+	}
+	if strings.HasPrefix(text, PromptDemoAsk) {
+		return a.demo(ctx, cancelled, true, true), nil
+	}
 	switch text {
-	case PromptAskPermission:
-		a.mu.Lock()
-		session := a.session
-		a.mu.Unlock()
-		res, err := acp.SendRequest[struct {
-			Outcome struct {
-				Outcome  string `json:"outcome"`
-				OptionID string `json:"optionId"`
-			} `json:"outcome"`
-		}](a.conn, ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
-			"sessionId": session,
-			"toolCall":  map[string]any{"toolCallId": "mock-tool", "title": "rm -rf build", "kind": "execute", "status": "pending"},
-			"options": []any{
-				map[string]any{"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
-				map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-				map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
-			},
-		})
-		if err != nil {
-			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+	case PromptAskPermission, PromptAskPermissionTwice:
+		asks := 1
+		if text == PromptAskPermissionTwice {
+			asks = 2
 		}
-		answer := res.Outcome.OptionID
-		if res.Outcome.Outcome == "cancelled" {
-			answer = "cancelled"
+		for range asks {
+			if rerr := a.askPermission(ctx); rerr != nil {
+				return nil, rerr
+			}
 		}
-		a.text(ctx, "permission: "+answer)
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptSetTimers:
+		if rerr := a.setTimers(ctx); rerr != nil {
+			return nil, rerr
+		}
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptRefuse:
 		return nil, acp.NewAuthRequired(nil)
@@ -496,8 +660,28 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		content, _ := json.Marshal(res.Content)
 		a.text(ctx, "form: "+res.Action+" "+string(content))
 		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptAskAsync:
+		a.mu.Lock()
+		session := a.session
+		a.mu.Unlock()
+		question := func(title string) map[string]any { return map[string]any{"type": "string", "title": title} }
+		res, err := acp.SendRequest[struct {
+			Action string `json:"action"`
+		}](a.conn, ctx, acp.ClientMethodElicitationCreate, map[string]any{
+			"sessionId": session, "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"question_0": question("Which environment should I deploy this release to: staging, which mirrors production data from last night, or the preview environment that the design team reviews?"),
+				"question_1": question("Should I run the pending database migrations before deploying, given that two of them rewrite large tables and may lock writes for several minutes?"),
+			}},
+			"_meta": map[string]any{"codex": map[string]any{"delivery": "async"}},
+		})
+		if err != nil {
+			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+		}
+		a.text(ctx, "async: "+res.Action)
+		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptDemo, PromptDemoEdit:
-		return a.demo(ctx, cancelled, text == PromptDemoEdit), nil
+		return a.demo(ctx, cancelled, text == PromptDemoEdit, false), nil
 	case PromptSubagents:
 		a.subagents(ctx)
 		return map[string]any{"stopReason": "end_turn"}, nil
@@ -523,6 +707,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 			a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Report from " + id + "."}}, id+"-call", ""))
 			a.finish(id)
 		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptStraySubagent:
+		a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "still at it"}}, "stray-call", ""))
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptHold:
 		a.launch(ctx, HeldTaskID, "local_workflow")
@@ -584,7 +771,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if command, ok := strings.CutPrefix(text, PromptRun); ok {
 		command, _, _ = strings.Cut(command, "\n")
-		out, err := exec.CommandContext(ctx, "sh", "-c", command).CombinedOutput()
+		argv := []string{"sh", "-c", command}
+		if prefix := os.Getenv("CLAUDE_CODE_SHELL_PREFIX"); prefix != "" {
+			argv = []string{prefix, command}
+		}
+		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
 		if err != nil {
 			out = append(out, []byte("\n"+err.Error())...)
 		}
@@ -642,10 +833,16 @@ const demoAnswer = "The totals now round to cents before they are returned.\n\n"
 	"```js\nexport function total(a, b) {\n  return Math.round((a + b) * 100) / 100\n}\n```\n\n" +
 	"Run `npm test` again after you change the rounding rule."
 
+// demoAskAnswer replaces demoAnswer in the turn that edits first and asks
+// before running the tests, so the tests it reports ran on the edited code.
+const demoAskAnswer = "The totals now round to cents before they are returned.\n\n" +
+	"- `total` rounds with `Math.round` on the cent value\n" +
+	"- `npm test` passes\n\n" +
+	"```js\nexport function total(a, b) {\n  return Math.round((a + b) * 100) / 100\n}\n```"
+
 const demoNewBilling = "export function total(a, b) {\n  return Math.round((a + b) * 100) / 100\n}\n"
 
-func demoPlan(done int) json.RawMessage {
-	steps := []string{"Read the billing module", "Run the tests", "Round totals to cents"}
+func demoPlan(done int, steps []string) json.RawMessage {
 	entries := make([]map[string]any, len(steps))
 	for i, step := range steps {
 		status := "pending"
@@ -672,47 +869,102 @@ func demoTool(id, kind, title, status string, extra map[string]any) json.RawMess
 	return b
 }
 
-func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write bool) any {
-	thought, _ := json.Marshal(map[string]any{
-		"sessionUpdate": "agent_thought_chunk",
-		"messageId":     "msg_demo",
-		"content":       map[string]any{"type": "text", "text": "The billing total should round to cents; read the module and its tests first."},
-	})
+func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write, ask bool) any {
+	thoughtChunk := func(id, text string) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{
+			"sessionUpdate": "agent_thought_chunk",
+			"messageId":     id,
+			"content":       map[string]any{"type": "text", "text": text},
+		})
+		return b
+	}
+	thought := thoughtChunk("msg_demo", "The billing total should round to cents; read the module and its tests first.")
 	read := func(id, path string) []json.RawMessage {
 		loc := map[string]any{"locations": []any{map[string]any{"path": path}}}
 		return []json.RawMessage{demoTool(id, "read", "Read "+path, "in_progress", loc), demoTool(id, "read", "Read "+path, "completed", loc)}
 	}
-	steps := [][]json.RawMessage{
-		{thought},
-		{demoPlan(0)},
-		read("demo-read-1", "src/billing.js"),
-		read("demo-read-2", "src/logging.js"),
-		{demoPlan(1), demoTool("demo-test", "execute", "npm test", "in_progress", nil)},
-		{demoTool("demo-test", "execute", "npm test", "completed", map[string]any{"_meta": map[string]any{
-			"terminal_output": map[string]any{"data": "> project@1.0.0 test\n> node --test\n\nok 1 - total adds two amounts\nok 2 - total keeps cents\n# pass 2\n"},
-			"terminal_exit":   map[string]any{"exit_code": 0},
-		}})},
-		{demoPlan(2), demoTool("demo-edit", "edit", "Edit src/billing.js", "in_progress", map[string]any{"locations": []any{map[string]any{"path": "src/billing.js"}}})},
-		{demoTool("demo-edit", "edit", "Edit src/billing.js", "completed", map[string]any{"content": []any{map[string]any{
-			"type": "diff", "path": "src/billing.js",
-			"oldText": "export function total(a, b) {\n  return a + b\n}\n",
-			"newText": demoNewBilling,
-		}}})},
-		{demoPlan(3)},
+	planOrder, secondRead, answer := []string{"Read the billing module", "Run the tests", "Round totals to cents"}, "src/logging.js", demoAnswer
+	if ask {
+		planOrder, secondRead, answer = []string{"Read the billing module", "Round totals to cents", "Run the tests"}, "test/billing.test.js", demoAskAnswer
 	}
-	editStep := len(steps) - 2
-	for i, step := range steps {
+	plan := func(done int) json.RawMessage { return demoPlan(done, planOrder) }
+	testStart := demoTool("demo-test", "execute", "npm test", "in_progress", nil)
+	testDone := demoTool("demo-test", "execute", "npm test", "completed", map[string]any{"_meta": map[string]any{
+		"terminal_output": map[string]any{"data": "> project@1.0.0 test\n> node --test\n\nok 1 - total adds two amounts\nok 2 - total keeps cents\n# pass 2\n"},
+		"terminal_exit":   map[string]any{"exit_code": 0},
+	}})
+	editStart := demoTool("demo-edit", "edit", "Edit src/billing.js", "in_progress", map[string]any{"locations": []any{map[string]any{"path": "src/billing.js"}}})
+	editDone := demoTool("demo-edit", "edit", "Edit src/billing.js", "completed", map[string]any{"content": []any{map[string]any{
+		"type": "diff", "path": "src/billing.js",
+		"oldText": "export function total(a, b) {\n  return a + b\n}\n",
+		"newText": demoNewBilling,
+	}}})
+	// pause is the wait before the step; ask sends the permission request for
+	// npm test before the step's updates; write puts src/billing.js on disk.
+	type step struct {
+		updates    []json.RawMessage
+		pause      time.Duration
+		ask, write bool
+	}
+	steps := []step{
+		{updates: []json.RawMessage{thought}},
+		{updates: []json.RawMessage{plan(0)}},
+		{updates: read("demo-read-1", "src/billing.js")},
+		{updates: read("demo-read-2", secondRead)},
+	}
+	if ask {
+		// The dashboard header names the latest tool call until something newer
+		// arrives, so a closing thought moves it off "Running npm test" before the
+		// answer. The pauses keep each state on screen long enough to see.
+		steps = append(steps,
+			step{updates: []json.RawMessage{plan(1), editStart}, pause: 1500 * time.Millisecond},
+			step{updates: []json.RawMessage{editDone}, pause: time.Second, write: true},
+			step{updates: []json.RawMessage{plan(2)}},
+			step{updates: []json.RawMessage{testStart}, ask: true},
+			step{updates: []json.RawMessage{testDone, plan(3)}, pause: 1500 * time.Millisecond},
+			step{updates: []json.RawMessage{thoughtChunk("msg_demo_done", "The tests pass; summarising the change.")}},
+		)
+	} else {
+		steps = append(steps,
+			step{updates: []json.RawMessage{plan(1), testStart}},
+			step{updates: []json.RawMessage{testDone}},
+			step{updates: []json.RawMessage{plan(2), editStart}},
+			step{updates: []json.RawMessage{editDone}, write: write},
+			step{updates: []json.RawMessage{plan(3)}},
+		)
+	}
+	wait := func(d time.Duration) bool {
 		select {
 		case <-cancelled:
-			return map[string]any{"stopReason": "cancelled"}
+			return false
 		case <-ctx.Done():
-			return map[string]any{"stopReason": "cancelled"}
-		case <-time.After(400 * time.Millisecond):
+			return false
+		case <-time.After(d):
+			return true
 		}
-		for _, u := range step {
+	}
+	for _, st := range steps {
+		if st.pause == 0 {
+			st.pause = 400 * time.Millisecond
+		}
+		if !wait(st.pause) {
+			return map[string]any{"stopReason": "cancelled"}
+		}
+		if st.ask {
+			reply, rerr := a.requestPermission(ctx, "demo-test", "npm test", "execute")
+			if rerr != nil || reply == "cancelled" {
+				return map[string]any{"stopReason": "cancelled"}
+			}
+			if !strings.HasPrefix(reply, "allow") {
+				a.update(ctx, demoTool("demo-test", "execute", "npm test", "failed", nil))
+				a.text(ctx, "The edit is in, but the tests were not run.")
+				return map[string]any{"stopReason": "end_turn"}
+			}
+		}
+		for _, u := range st.updates {
 			a.update(ctx, u)
 		}
-		if write && i == editStep {
+		if st.write {
 			a.mu.Lock()
 			cwd := a.cwd
 			a.mu.Unlock()
@@ -728,7 +980,10 @@ func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write bool)
 			}
 		}
 	}
-	for _, word := range strings.SplitAfter(demoAnswer, " ") {
+	if ask && !wait(time.Second) {
+		return map[string]any{"stopReason": "cancelled"}
+	}
+	for _, word := range strings.SplitAfter(answer, " ") {
 		a.text(ctx, word)
 		time.Sleep(15 * time.Millisecond)
 	}

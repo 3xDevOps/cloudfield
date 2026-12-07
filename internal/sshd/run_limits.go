@@ -4,14 +4,86 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 func init() {
 	registerMethod(protocol.MethodServerRunLimits, (*Server).serverRunLimits)
+	registerMethod(protocol.MethodServerLiveSessionLimit, (*Server).serverLiveSessionLimit)
+}
+
+// grantedLimits is what a launch that asked for limits of its own gets: at
+// most what a session with none gets, field by field, unless a super admin
+// launches it. An unset field stays unset. A waiting launch keeps what it
+// was given when it was accepted; one stored before that was recorded is
+// held to the server's limits now.
+func (s *Server) grantedLimits(ctx context.Context, member domain.MemberID, attempt *launchAttempt, asked *protocol.RunLimits) (domain.RunLimits, error) {
+	if attempt != nil && attempt.intent.Limits != nil {
+		return *attempt.intent.Limits, nil
+	}
+	if asked == nil {
+		return domain.RunLimits{}, nil
+	}
+	if s.superAdmin(ctx, member) {
+		return domain.RunLimits{CPUs: asked.CPUs, MemoryBytes: asked.MemoryBytes, Pids: asked.Pids}, nil
+	}
+	saved, err := s.cfg.Store.ServerRunLimits(ctx)
+	if err != nil {
+		return domain.RunLimits{}, fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunLaunch, err)
+	}
+	auto := s.cfg.RunLimits
+	return domain.RunLimits{
+		CPUs:        min(asked.CPUs, cmp.Or(saved.CPUs, auto.CPUs)),
+		MemoryBytes: min(asked.MemoryBytes, cmp.Or(saved.MemoryBytes, auto.MemoryBytes)),
+		Pids:        min(asked.Pids, cmp.Or(saved.Pids, auto.Pids)),
+	}, nil
+}
+
+// limitsReceipt is a launch result's limits: what the launch's own limits
+// were held to, and what it asked for when that is more.
+func limitsReceipt(given domain.RunLimits, asked *protocol.RunLimits) (limits, limitsAsked *protocol.RunLimits) {
+	wire := protocol.RunLimits{CPUs: given.CPUs, MemoryBytes: given.MemoryBytes, Pids: given.Pids}
+	if wire != (protocol.RunLimits{}) {
+		limits = &wire
+	}
+	if asked != nil && *asked != wire {
+		limitsAsked = asked
+	}
+	return limits, limitsAsked
+}
+
+// limitsTexts names the fields a and b set. Memory is in GiB to two
+// decimals, or as many more as it takes for unequal memory to read unequal.
+func limitsTexts(a, b domain.RunLimits) (string, string) {
+	decimals := 2
+	gib := func(bytes int64) string {
+		return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(float64(bytes)/(1<<30), 'f', decimals, 64), "0"), ".")
+	}
+	for float64(a.MemoryBytes) != float64(b.MemoryBytes) && gib(a.MemoryBytes) == gib(b.MemoryBytes) {
+		decimals++
+	}
+	text := func(l domain.RunLimits) string {
+		var parts []string
+		if l.CPUs == 1 {
+			parts = append(parts, "1 CPU")
+		} else if l.CPUs > 0 {
+			parts = append(parts, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
+		}
+		if l.MemoryBytes > 0 {
+			parts = append(parts, gib(l.MemoryBytes)+" GiB memory")
+		}
+		if l.Pids > 0 {
+			parts = append(parts, strconv.FormatInt(l.Pids, 10)+" processes")
+		}
+		return strings.Join(parts, ", ")
+	}
+	return text(a), text(b)
 }
 
 func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -58,4 +130,31 @@ func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, ra
 			Pids:        cmp.Or(limits.Pids, auto.Pids),
 		},
 	}, nil
+}
+
+func (s *Server) serverLiveSessionLimit(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.ServerLiveSessionLimitParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.requireSuperAdmin(ctx, member, protocol.MethodServerLiveSessionLimit); perr != nil {
+		return nil, perr
+	}
+	if p.MaxLiveSessionsPerMember != nil {
+		if *p.MaxLiveSessionsPerMember < 0 {
+			return nil, invalidParams(fmt.Sprintf("max_live_sessions_per_member must be 0 (no limit) or more, not %d", *p.MaxLiveSessionsPerMember))
+		}
+		if err := s.cfg.Store.SetMaxLiveSessionsPerMember(ctx, member, *p.MaxLiveSessionsPerMember); err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	limit, err := s.cfg.Store.MaxLiveSessionsPerMember(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	most, err := s.cfg.Store.MostLiveSessionsOfAMember(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return protocol.ServerLiveSessionLimit{MaxLiveSessionsPerMember: limit, MostLive: most}, nil
 }

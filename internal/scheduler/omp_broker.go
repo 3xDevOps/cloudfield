@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/ompbroker"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -180,8 +180,7 @@ func (s *Scheduler) sessionOwner(ctx context.Context, member domain.MemberID) (i
 	if err != nil {
 		return 0, 0, err
 	}
-	omp, _ := harness.Lookup("omp")
-	imageUser, err := s.resolveContainerUser(ctx, cmp.Or(m.Image, s.cfg.StandardImage), omp)
+	imageUser, err := s.resolveContainerUser(ctx, cmp.Or(m.Image, s.cfg.StandardImage))
 	if err != nil {
 		return 0, 0, err
 	}

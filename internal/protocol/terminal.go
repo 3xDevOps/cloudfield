@@ -24,10 +24,13 @@ const (
 // means the same as it does in AttachRequest: render at the session's size
 // and impose none. AssistantLogin names an agent to sign in for the
 // assistant instead: the stream is that agent's sign-in, run in the member's
-// assistant container, and Tab is ignored.
+// assistant container, and Tab is ignored. AgentLogin is the login id
+// agent.login.add returned: the stream is that login's sign-in, run in a
+// container of its own, and Tab is ignored.
 type TerminalRequest struct {
 	Tab            string `json:"tab,omitempty"`
 	AssistantLogin string `json:"assistant_login,omitempty"`
+	AgentLogin     string `json:"agent_login,omitempty"`
 	Cols           uint   `json:"cols,omitempty"`
 	Rows           uint   `json:"rows,omitempty"`
 	Follow         bool   `json:"follow,omitempty"`
@@ -117,6 +120,21 @@ type TerminalExecResult struct {
 // EnvSaveResult is the result of saving a member's environment terminal.
 type EnvSaveResult struct {
 	Image string `json:"image"`
+}
+
+// EnvRecipePath is the member's environment recipe, relative to their home.
+const EnvRecipePath = ".aether/environment.sh"
+
+// EnvDraftParams replaces an existing recipe only with Overwrite.
+type EnvDraftParams struct {
+	Overwrite bool `json:"overwrite"`
+}
+
+// EnvDraftResult is the drafted recipe and whether it was written to
+// EnvRecipePath.
+type EnvDraftResult struct {
+	Draft   string `json:"draft"`
+	Written bool   `json:"written"`
 }
 
 // TerminalReader decodes the ordered records requested by Framed. Output is

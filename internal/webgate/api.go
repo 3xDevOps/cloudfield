@@ -10,10 +10,13 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // MaxRequestBody bounds ordinary API request bodies.
@@ -30,7 +33,24 @@ const (
 	maxEditorWriteRequestBody = 6*(64<<20) + MaxRequestBody
 	// 120 s of 16 kHz PCM16 WAV is 5 MiB in base64, plus hints.
 	maxDictationRequestBody = 6 << 20
+	// A member.import request carries an export file of up to 4 MiB
+	// (portable.MaxBytes) in base64, plus its options.
+	maxMemberImportRequestBody = 4*(4<<20)/3 + MaxRequestBody
+	// A member.signins.import request carries a sign-ins file of up to
+	// signinfile.MaxFile in base64, plus its passphrase and plan.
+	maxSignInsImportRequestBody = 4*(signinfile.MaxFile+2)/3 + MaxRequestBody
+	// One TLS record, so a reader taking a record per idle limit keeps an
+	// import's reply going on every protocol.
+	importReplyPiece = 16 << 10
 )
+
+// importMethods are the imports that share the gateway's two admission
+// slots and its transfer deadlines, each with the noun its busy refusal uses.
+var importMethods = map[string]string{
+	protocol.MethodConfigImport:        "configuration",
+	protocol.MethodMemberImport:        "member",
+	protocol.MethodMemberSignInsImport: "sign-ins",
+}
 
 func requestBodyLimit(method string) int64 {
 	switch method {
@@ -42,6 +62,10 @@ func requestBodyLimit(method string) int64 {
 		return maxEditorWriteRequestBody
 	case protocol.MethodDictationTranscribe:
 		return maxDictationRequestBody
+	case protocol.MethodMemberImport:
+		return maxMemberImportRequestBody
+	case protocol.MethodMemberSignInsImport:
+		return maxSignInsImportRequestBody
 	default:
 		return MaxRequestBody
 	}
@@ -49,8 +73,9 @@ func requestBodyLimit(method string) int64 {
 
 // handleAPI serves POST /api/v1/{method}: the path segment is the
 // control-channel method name and the body is its params. There is no
-// method allowlist: the backend carries the caller's own authority, and
-// every call still passes the server's capability checks.
+// method allowlist but the knowledge one: the backend carries the caller's
+// own authority, and every call still passes the server's capability
+// checks.
 //
 // The body must be declared application/json. A cross-site page can post
 // a text/plain body without a CORS preflight, and on the server gateway
@@ -75,32 +100,59 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var err error
-	if r.PathValue("method") == protocol.MethodConfigImport {
+	writeError := WriteError
+	method := r.PathValue("method")
+	what, admitted := importMethods[method]
+	if admitted {
+		conn, ok := r.Context().Value(connKey{}).(*importConn)
+		if !ok {
+			WriteError(w, http.StatusInternalServerError, &protocol.Error{
+				Code: protocol.CodeInternal, Message: "this connection cannot bound an import's writes", Data: refusalData,
+			})
+			return
+		}
 		select {
 		case g.configImports <- struct{}{}:
-			defer func() { <-g.configImports }()
+			if err = conn.begin(); err != nil {
+				<-g.configImports
+				WriteError(w, http.StatusInternalServerError, &protocol.Error{
+					Code: protocol.CodeInternal, Message: "bound an import's writes: " + err.Error(), Data: refusalData,
+				})
+				return
+			}
+			defer func() {
+				conn.end()
+				<-g.configImports
+			}()
 		default:
 			// Do not let net/http drain an unread rejected HTTP/1 body.
 			w.Header().Set("Connection", "close")
 			WriteError(w, http.StatusServiceUnavailable, &protocol.Error{
-				Code: protocol.CodeUnavailable, Message: "configuration import capacity is busy; retry later",
+				Code: protocol.CodeUnavailable, Message: what + " import capacity is busy; retry later",
 				Data: refusalData,
 			})
 			return
 		}
+		// A read error can quote a whole trailer line, escaped to several
+		// times net/http's buffers, so every reply under the slot is bounded.
+		writeError = func(w http.ResponseWriter, status int, e *protocol.Error) {
+			var envelope bytes.Buffer
+			_ = json.NewEncoder(&envelope).Encode(ErrorBody{Error: e})
+			g.writeImportReply(w, r, status, envelope.Bytes())
+		}
 		var status int
-		body, status, err = g.readConfigImportBody(w, r)
+		body, status, err = g.readImportBody(w, r, requestBodyLimit(method))
 		if err != nil {
 			w.Header().Set("Connection", "close")
 			code := protocol.CodeParse
 			if status == http.StatusInternalServerError {
 				code = protocol.CodeInternal
 			}
-			WriteError(w, status, &protocol.Error{Code: code, Message: "read body: " + err.Error(), Data: refusalData})
+			writeError(w, status, &protocol.Error{Code: code, Message: "read body: " + err.Error(), Data: refusalData})
 			return
 		}
 	} else {
-		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, requestBodyLimit(r.PathValue("method"))))
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, requestBodyLimit(method)))
 		if err != nil {
 			WriteError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "read body: " + err.Error()})
 			return
@@ -110,23 +162,80 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	if len(params) == 0 {
 		params = nil
 	} else if !json.Valid(params) {
-		WriteError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
+		writeError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
 		return
 	}
-	result, perr := backend.Call(r.Context(), r.PathValue("method"), params)
+	// knowledge.delivery names a session, not a workspace, and answers
+	// nothing but the switch where it is off.
+	if strings.HasPrefix(method, "knowledge.") && method != protocol.MethodKnowledgeDelivery {
+		if perr := refuseKnowledge(r.Context(), backend, method, params); perr != nil {
+			writeError(w, StatusFor(perr.Code), perr)
+			return
+		}
+	}
+	result, perr := backend.Call(r.Context(), method, params)
 	if perr != nil {
-		WriteError(w, StatusFor(perr.Code), perr)
+		writeError(w, StatusFor(perr.Code), perr)
+		return
+	}
+	if admitted {
+		g.writeImportReply(w, r, http.StatusOK, result)
 		return
 	}
 	writeResult(w, result)
 }
 
-// readConfigImportBody uses socket/stream deadlines, not a detached body
+// rulesTabKnowledge is the knowledge methods the dashboard's Rules tab
+// calls; the gateway serves no other.
+var rulesTabKnowledge = map[string]bool{
+	protocol.MethodKnowledgeList:       true,
+	protocol.MethodKnowledgeShow:       true,
+	protocol.MethodKnowledgeWrite:      true,
+	protocol.MethodKnowledgePropose:    true,
+	protocol.MethodKnowledgeActivate:   true,
+	protocol.MethodKnowledgeSupersede:  true,
+	protocol.MethodKnowledgeInvalidate: true,
+}
+
+// refuseKnowledge refuses a knowledge method the Rules tab does not call,
+// and any call on a workspace whose knowledge switch the server, asked
+// now, reports off. A member's SSH calls are not gated by the switch; the
+// dashboard's are, so nothing unfinished is reachable from it.
+func refuseKnowledge(ctx context.Context, backend Backend, method string, params json.RawMessage) *protocol.Error {
+	if !rulesTabKnowledge[method] {
+		return &protocol.Error{Code: protocol.CodeMethodNotFound,
+			Message: "method not found: " + method + "; the dashboard serves only the knowledge methods of its Rules tab (docs/knowledge.md)"}
+	}
+	var p protocol.WorkspaceGetParams
+	if params != nil {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": " + err.Error()}
+		}
+	}
+	if p.WorkspaceID == "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": workspace_id is required"}
+	}
+	query, _ := json.Marshal(p)
+	raw, perr := backend.Call(ctx, protocol.MethodWorkspaceGet, query)
+	if perr != nil {
+		return perr
+	}
+	var got protocol.WorkspaceGetResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read workspace " + p.WorkspaceID + ": " + err.Error()}
+	}
+	if !got.Workspace.Knowledge {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": knowledge is not switched on in this workspace"}
+	}
+	return nil
+}
+
+// readImportBody uses socket/stream deadlines, not a detached body
 // reader: a timeout must unblock the read and release its buffer and slot.
-func (g *Gateway) readConfigImportBody(w http.ResponseWriter, r *http.Request) ([]byte, int, error) {
+func (g *Gateway) readImportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, int, error) {
 	controller := http.NewResponseController(w)
-	reader := &configImportReader{
-		reader:     http.MaxBytesReader(w, r.Body, maxConfigImportRequestBody),
+	reader := &importTransfer{
+		reader:     http.MaxBytesReader(w, r.Body, limit),
 		controller: controller,
 		ctx:        r.Context(),
 		idle:       g.configImportIdle,
@@ -161,7 +270,47 @@ func (g *Gateway) readConfigImportBody(w http.ResponseWriter, r *http.Request) (
 	return body, http.StatusOK, nil
 }
 
-type configImportReader struct {
+type connKey struct{}
+
+// writeImportReply holds an import's slot only while its reply is being
+// written, and not past the import's total limit. importConn bounds each
+// socket write; over HTTP/2 a piece can also wait for the client's
+// flow-control credit with no socket write pending, which only the
+// stream's write deadline bounds, refreshed for each piece.
+func (g *Gateway) writeImportReply(w http.ResponseWriter, r *http.Request, status int, result []byte) {
+	t := importTransfer{controller: http.NewResponseController(w), idle: g.configImportIdle, end: time.Now().Add(g.configImportDuration)}
+	arm := func() error {
+		if !time.Now().Before(t.end) {
+			return os.ErrDeadlineExceeded
+		}
+		if r.ProtoMajor != 2 {
+			return nil
+		}
+		return t.controller.SetWriteDeadline(t.deadline())
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if len(result) == 0 {
+		result = []byte("{}")
+	}
+	// A reply cut short at the total limit must not end cleanly.
+	w.Header().Set("Content-Length", strconv.Itoa(len(result)))
+	w.WriteHeader(status)
+	for len(result) > 0 {
+		n := min(len(result), importReplyPiece)
+		if arm() != nil {
+			return
+		}
+		if _, err := w.Write(result[:n]); err != nil {
+			return
+		}
+		result = result[n:]
+	}
+	if arm() == nil && t.controller.Flush() == nil && r.ProtoMajor == 2 {
+		_ = t.controller.SetWriteDeadline(time.Time{})
+	}
+}
+
+type importTransfer struct {
 	reader     io.Reader
 	controller *http.ResponseController
 	ctx        context.Context
@@ -169,7 +318,7 @@ type configImportReader struct {
 	end        time.Time
 }
 
-func (r *configImportReader) deadline() time.Time {
+func (r *importTransfer) deadline() time.Time {
 	deadline := time.Now().Add(r.idle)
 	if r.end.Before(deadline) {
 		return r.end
@@ -177,7 +326,7 @@ func (r *configImportReader) deadline() time.Time {
 	return deadline
 }
 
-func (r *configImportReader) Read(p []byte) (int, error) {
+func (r *importTransfer) Read(p []byte) (int, error) {
 	if !time.Now().Before(r.end) {
 		return 0, os.ErrDeadlineExceeded
 	}

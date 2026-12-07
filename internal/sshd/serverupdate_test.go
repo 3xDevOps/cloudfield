@@ -1,18 +1,21 @@
 package sshd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"golang.org/x/crypto/ssh"
 )
 
 // stubUpdates stands in for *serverupdate.Service: the handler's job is
@@ -23,6 +26,7 @@ type stubUpdates struct {
 	result  protocol.ServerUpdateResult
 	err     error
 	restart func()
+	during  func()
 	calls   chan protocol.ServerUpdateParams
 	refresh chan bool
 }
@@ -40,6 +44,9 @@ func (s *stubUpdates) Update(_ context.Context, _ domain.MemberID, p protocol.Se
 	case s.calls <- p:
 	default:
 	}
+	if s.during != nil {
+		s.during()
+	}
 	if s.err != nil {
 		return protocol.ServerUpdateResult{}, nil, s.err
 	}
@@ -48,6 +55,10 @@ func (s *stubUpdates) Update(_ context.Context, _ domain.MemberID, p protocol.Se
 
 func (s *stubUpdates) SetChannel(_ context.Context, _ domain.MemberID, p protocol.ServerReleaseChannelSetParams) (protocol.ServerReleaseChannelSetResult, error) {
 	return protocol.ServerReleaseChannelSetResult{Channel: p.Channel, Saved: !p.DryRun}, nil
+}
+
+func (s *stubUpdates) SetAutoUpdate(_ context.Context, _ domain.MemberID, p protocol.ServerAutoUpdateSetParams) (protocol.ServerAutoUpdateSetResult, error) {
+	return protocol.ServerAutoUpdateSetResult{AutoUpdate: p.AutoUpdate}, nil
 }
 
 func updateEnv(t *testing.T, svc *stubUpdates) *testEnv {
@@ -270,6 +281,146 @@ func TestRespondWritesBeforeTheDeferredWork(t *testing.T) {
 	}
 	if len(order) != 2 || order[0] != "deferred" {
 		t.Fatalf("order = %v, want the deferred work to have already run", order)
+	}
+}
+
+// A caller that disconnects after the update committed still gets the
+// restart, because the binaries are replaced and launches are refused;
+// a server that is itself stopping does not restart.
+func TestServerUpdateRestartsForACallerWhoLeft(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		serverStops bool
+		wantRestart bool
+	}{
+		{"caller gone", false, true},
+		{"server stopping", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var e *testEnv
+			restarted := false
+			svc := &stubUpdates{
+				result:  protocol.ServerUpdateResult{Status: protocol.ServerUpdateApplying},
+				restart: func() { restarted = true },
+				during: func() {
+					cancel()
+					if tc.serverStops {
+						e.serveCancel()
+					}
+				},
+			}
+			e = updateEnv(t, svc)
+			asSuperAdmin(t, e)
+
+			line := `{"jsonrpc":"2.0","id":1,"method":"server.update","params":{"when":"now"}}` + "\n"
+			input := &controlFrameReader{
+				server: e.srv, member: e.member.ID, ctx: ctx, abort: func() {},
+				capped: capReader{r: strings.NewReader(line)},
+			}
+			if e.srv.serveControlFrame(ctx, e.member.ID, nil, bufio.NewReader(input), input) {
+				t.Fatal("serveControlFrame kept serving a cancelled channel")
+			}
+			if restarted != tc.wantRestart {
+				t.Fatalf("restart ran = %v, want %v", restarted, tc.wantRestart)
+			}
+		})
+	}
+}
+
+// writeGate is a control channel whose peer reads nothing until released.
+type writeGate struct {
+	ssh.Channel
+	release chan struct{}
+}
+
+func (g writeGate) Write(p []byte) (int, error) {
+	<-g.release
+	return len(p), nil
+}
+
+// A committed update restarts after updateResponseWait even when its
+// response is never read, and exactly once when the response is written too.
+// It sets a package variable, so it does not run in parallel.
+func TestServerUpdateRestartsWhenTheResponseIsNeverRead(t *testing.T) {
+	wait := 50 * time.Millisecond
+	old := updateResponseWait
+	updateResponseWait = wait
+	t.Cleanup(func() { updateResponseWait = old })
+
+	for _, tc := range []struct {
+		name  string
+		write bool
+	}{
+		{"never read", false},
+		{"read late", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var restarts atomic.Int32
+			ran := make(chan struct{}, 2)
+			e := updateEnv(t, &stubUpdates{
+				result:  protocol.ServerUpdateResult{Status: protocol.ServerUpdateApplying},
+				restart: func() { restarts.Add(1); ran <- struct{}{} },
+			})
+			asSuperAdmin(t, e)
+
+			release := make(chan struct{})
+			if !tc.write {
+				t.Cleanup(func() { close(release) })
+			}
+			line := `{"jsonrpc":"2.0","id":1,"method":"server.update","params":{"when":"now"}}` + "\n"
+			input := &controlFrameReader{
+				server: e.srv, member: e.member.ID, ctx: context.Background(), abort: func() {},
+				capped: capReader{r: strings.NewReader(line)},
+			}
+			go e.srv.serveControlFrame(context.Background(), e.member.ID, writeGate{release: release}, bufio.NewReader(input), input)
+
+			select {
+			case <-ran:
+			case <-time.After(10 * time.Second):
+				t.Fatal("a response nobody reads held the committed update back")
+			}
+			if tc.write {
+				close(release)
+			}
+			time.Sleep(4 * wait)
+			if got := restarts.Load(); got != 1 {
+				t.Fatalf("restart ran %d times, want once", got)
+			}
+		})
+	}
+}
+
+func TestServerUpdateDoesNotRestartAStoppingServerWhenTheResponseIsNeverRead(t *testing.T) {
+	wait := 50 * time.Millisecond
+	old := updateResponseWait
+	updateResponseWait = wait
+	t.Cleanup(func() { updateResponseWait = old })
+
+	var restarts atomic.Int32
+	var e *testEnv
+	e = updateEnv(t, &stubUpdates{
+		result:  protocol.ServerUpdateResult{Status: protocol.ServerUpdateApplying},
+		restart: func() { restarts.Add(1) },
+		during:  func() { e.serveCancel() },
+	})
+	asSuperAdmin(t, e)
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	line := `{"jsonrpc":"2.0","id":1,"method":"server.update","params":{"when":"now"}}` + "\n"
+	input := &controlFrameReader{
+		server: e.srv, member: e.member.ID, ctx: context.Background(), abort: func() {},
+		capped: capReader{r: strings.NewReader(line)},
+	}
+	go e.srv.serveControlFrame(context.Background(), e.member.ID, writeGate{release: release}, bufio.NewReader(input), input)
+
+	time.Sleep(10 * wait)
+	if got := restarts.Load(); got != 0 {
+		t.Fatalf("restart ran %d times on a stopping server, want none", got)
 	}
 }
 

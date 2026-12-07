@@ -572,6 +572,68 @@ func (p *projector) emitTool(st *toolState) {
 	p.emit(Item{Kind: KindToolCall, ToolCall: &snap, Truncated: st.truncated || cut})
 }
 
+// final reports whether the call completed or failed. A call announced
+// with no status is pending.
+func (st *toolState) final() bool {
+	return st.call.Status == string(acp.ToolCallStatusCompleted) || st.call.Status == string(acp.ToolCallStatusFailed)
+}
+
+// awaited reports whether tool call id of the current turn is pending or
+// running for the main agent: its own call, or a call of a subagent whose
+// launching call is awaited. A background subagent's launching call has
+// completed, so nothing it runs is awaited.
+func (p *projector) awaited(id string) bool {
+	for range len(p.tools) + 1 {
+		st := p.tools[id]
+		if st == nil || st.ended || st.final() {
+			return false
+		}
+		if id = st.call.ParentID; id == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// toolsAwaited reports whether the main agent waits on a tool call.
+func (p *projector) toolsAwaited() bool {
+	for id := range p.tools {
+		if p.awaited(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// toolName is the tool of tool call id, empty for one not known.
+func (p *projector) toolName(id string) string {
+	if st := p.tools[id]; st != nil {
+		return st.call.ToolName
+	}
+	return ""
+}
+
+// parentOf is the tool call that launched the subagent tool call id belongs
+// to, empty for the main agent's own call or one not known.
+func (p *projector) parentOf(id string) string {
+	if st := p.tools[id]; st != nil {
+		return st.call.ParentID
+	}
+	return ""
+}
+
+// subagentToolOpen reports whether a tool call of a subagent is pending or
+// running, in whichever turn it started. A call whose end was lost counts
+// until the projector forgets it.
+func (p *projector) subagentToolOpen() bool {
+	for _, st := range p.tools {
+		if st.call.ParentID != "" && !st.final() {
+			return true
+		}
+	}
+	return false
+}
+
 // toolsOpen reports whether a tool call of the current turn is pending or
 // running.
 func (p *projector) toolsOpen() bool {

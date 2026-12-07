@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,12 +16,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // saveRuntime runs every container as a session VM: a save ends it as a
@@ -41,17 +42,53 @@ type saveRuntime struct {
 	// restoreLate fails a restore only after it deleted the saved state
 	// and started the guest, as a failed clock set does.
 	restoreLate bool
+	// restoreLoses fails a restore that drops the saved state, wrapping
+	// runtime.ErrNotSaved, as the VM runtime does once the guest wrote its
+	// disks. restoreGone fails one whose saved state is gone with
+	// restoreErr alone, as the VM runtime does when the saved state's
+	// directory is missing.
+	restoreLoses, restoreGone bool
 	// restoreHang holds a restore until its ctx ends, keeping the saved
 	// state, as a restore that never gets an answer from its VM does.
 	restoreHang bool
 	restores    int
+	// onRestore, when set, sees each restore as it begins.
+	onRestore func(runtime.ID)
 	// restoreTime is what was left of the last restore's ctx as it began.
 	restoreTime time.Duration
 	// commands holds the command each container starts from its disk with.
 	commands map[runtime.ID][]string
+	// cachePaths records each cache host path a resume set, in order.
+	cachePaths []cachePathCall
 }
 
 func (r *saveRuntime) Saves(runtime.ID) bool { return true }
+
+// cacheSaveRuntime is a saveRuntime that is a runtime.CacheRuntime, which
+// a resume needs to set a cache mount. The scheduler makes spare sessions
+// on one, so only the test of that mount uses it.
+type cacheSaveRuntime struct{ *saveRuntime }
+
+func (cacheSaveRuntime) PublishCache(context.Context, runtime.ID) error { return nil }
+
+func (r *saveRuntime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	r.cachePaths = append(r.cachePaths, cachePathCall{id, m})
+	return nil
+}
+
+// cacheSetFor is the cache mount a resume last set on id, if any.
+func (r *saveRuntime) cacheSetFor(id runtime.ID) (runtime.Mount, bool) {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	for i := len(r.cachePaths) - 1; i >= 0; i-- {
+		if r.cachePaths[i].id == id {
+			return r.cachePaths[i].mount, true
+		}
+	}
+	return runtime.Mount{}, false
+}
 
 func (r *saveRuntime) SetCommand(_ context.Context, id runtime.ID, command []string) error {
 	r.saveMu.Lock()
@@ -69,15 +106,39 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 	return r.commands[id]
 }
 
-func (r *saveRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
+func (r *saveRuntime) SavedMemory(_ context.Context, id runtime.ID) (uint64, error) {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	if r.saved[id] == "" {
+		return 0, nil
+	}
+	return 1 << 20, nil
+}
 
-func (r *saveRuntime) Save(_ context.Context, id runtime.ID) error {
+func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	use := map[runtime.ID]uint64{}
+	for id := range r.containers {
+		use[id] = 1 << 20
+	}
+	return use, nil
+}
+
+func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.saveMu.Lock()
 	saving, release, saveErr := r.saving, r.release, r.saveErr
 	r.saveMu.Unlock()
 	if saving != nil {
 		saving <- struct{}{}
-		<-release
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	if saveErr != nil {
 		return saveErr
@@ -98,6 +159,9 @@ func (r *saveRuntime) Save(_ context.Context, id runtime.ID) error {
 }
 
 func (r *saveRuntime) Restore(ctx context.Context, id runtime.ID) error {
+	if r.onRestore != nil {
+		r.onRestore(id)
+	}
 	r.saveMu.Lock()
 	r.restores++
 	if deadline, ok := ctx.Deadline(); ok {
@@ -109,13 +173,16 @@ func (r *saveRuntime) Restore(ctx context.Context, id runtime.ID) error {
 		return ctx.Err()
 	}
 	err, late, saved := r.restoreErr, r.restoreLate, r.saved[id]
-	if err == nil || late {
+	if err == nil || late || r.restoreLoses || r.restoreGone {
 		delete(r.saved, id)
 	}
+	loses := r.restoreLoses
 	r.saveMu.Unlock()
 	switch {
 	case err != nil && late:
 		return errors.Join(err, r.restart(ctx, id, saved))
+	case err != nil && loses:
+		return fmt.Errorf("%w; its guest wrote its disks, so its saved state is dropped: %w", err, runtime.ErrNotSaved)
 	case err != nil:
 		return err
 	case saved == "":
@@ -150,7 +217,7 @@ func (r *saveRuntime) savedFrom(id runtime.ID) string {
 
 // newSaveEnv's agents restore their conversation in a new process when
 // resumable.
-func newSaveEnv(t *testing.T, resumable bool) (*testEnv, *acpRuntime, *saveRuntime) {
+func newSaveEnv(t *testing.T, resumable bool, mutate ...func(*Config)) (*testEnv, *acpRuntime, *saveRuntime) {
 	t.Helper()
 	var sr *saveRuntime
 	e, rt := newACPEnv(t, func(cfg *Config) {
@@ -158,18 +225,21 @@ func newSaveEnv(t *testing.T, resumable bool) (*testEnv, *acpRuntime, *saveRunti
 		cfg.sleepAnyAgent = resumable
 		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
 		cfg.Runtime = sr
+		for _, m := range mutate {
+			m(cfg)
+		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	return e, rt, sr
 }
 
-// onGuestCPU answers the sleep's CPU probe with percent.
-func (e *testEnv) onGuestCPU(percent string) {
+// idleGuestCPU answers the sleep's CPU probe with an idle guest.
+func (e *testEnv) idleGuestCPU() {
 	e.rt.mu.Lock()
 	defer e.rt.mu.Unlock()
 	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, guestCPUScript) {
-			return 0, percent + "\n", nil
+			return 0, "0\n", nil
 		}
 		return 0, "", nil
 	}
@@ -230,6 +300,34 @@ func TestAVMSleepsBySavingAndWakesWithItsAgentRunning(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the wake's notice", noticed("Woke from sleep", "carry on where they were"))
 }
 
+// A resume sets the VM's cache mount to the pool derived from the session's
+// member before it restores, so a cache operation uses the member's pool and
+// not the host path the record stored at creation.
+func TestAResumeSetsTheCachePoolFromTheMember(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false, func(cfg *Config) {
+		cfg.Runtime = cacheSaveRuntime{cfg.Runtime.(*saveRuntime)}
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+
+	e.sleepRun(t, run.ID)
+	cid := e.cid(t, run.ID)
+	if !sr.isSaved(cid) {
+		t.Fatal("the session was not saved asleep")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after sleep"}, false, nil); err != nil {
+		t.Fatalf("a prompt to wake the session: %v", err)
+	}
+	if sr.restores != 1 {
+		t.Fatalf("the prompt did not restore the session: %d restores", sr.restores)
+	}
+	want := filepath.Join(e.cfg.Homes.CacheRoot(), string(run.HomeMember()), "runs", "data")
+	if got, ok := sr.cacheSetFor(cid); !ok || got.HostPath != want || got.Overlay != "" {
+		t.Fatalf("the resume set cache mount %+v (set %v), want the member pool %q with no overlay", got, ok, want)
+	}
+}
+
 // A save keeps every process, so a dev server keeps a VM awake only while
 // it uses the CPU, whether the agent runs it as a background shell or a
 // terminal has it in the foreground.
@@ -269,6 +367,27 @@ func TestWorkTheAgentWaitsForKeepsAVMAwake(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	waitFor(t, "the workflow held", func() bool { return e.sched.acp.session(run.ID).State().Background })
 	e.stayAwake(t, run.ID, "the agent waited for its workflow")
+}
+
+// A subagent that still streams after its turn ended keeps a VM awake, and
+// the memory guard does not take its session for idle, also when Claude Code
+// reported no live task for it.
+func TestAStreamingSubagentKeepsAVMAwake(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false)
+	run := e.launchClaudeACP(t, acpmock.PromptStraySubagent)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, run.ID)
+	if st := e.sched.acp.session(run.ID).State(); st.TurnInFlight || st.Background {
+		t.Fatalf("the session state = %+v, want no turn and nothing held", st)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if !e.sched.agentWorking(entry) {
+		t.Fatal("a save takes the session for idle while its subagent streams")
+	}
+	e.stayAwake(t, run.ID, "its subagent streamed")
 }
 
 // waitIdle waits until nothing in run's own state keeps it awake, so a sweep
@@ -313,6 +432,159 @@ func TestAFailedSaveLeavesTheSessionAwake(t *testing.T) {
 		t.Fatal("the agent was restarted after the failed save")
 	}
 	waitItems(t, e.sched, run.ID, "a turn after the failed save", turnEnded("end_turn", 2))
+}
+
+// A prompt that arrives while an idle VM falls asleep does not wait for the
+// sleep: it ends it before the guest is paused, and the agent it had
+// answers.
+func TestAPromptEndsASleepThatHasNotPausedTheGuest(t *testing.T) {
+	t.Parallel()
+	e, rt, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	sr.saveMu.Lock()
+	sr.saving, sr.release = make(chan struct{}), make(chan struct{})
+	sr.saveMu.Unlock()
+	waitFor(t, "a sleep under way", func() bool {
+		e.sched.sleepIdle(t.Context())
+		select {
+		case <-sr.saving:
+			return true
+		case <-time.After(20 * time.Millisecond):
+			return false
+		}
+	})
+	sr.saveMu.Lock()
+	sr.saving = nil
+	sr.saveMu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "not yet"}, false, nil); err != nil {
+		t.Fatalf("a prompt to a session falling asleep: %v", err)
+	}
+	if state := containerState(e.container(t, run.ID)); state != "running" || !adopted(rt) {
+		t.Fatalf("the prompt left the VM %s with %d agents, want it running with the one it had", state, len(rt.all()))
+	}
+	waitItems(t, e.sched, run.ID, "a turn after the ended sleep", turnEnded("end_turn", 2))
+}
+
+// A prompt that arrives while the sleep still asks the guest whether it is
+// busy, before there is a save to end, ends the sleep once it gets there.
+func TestAPromptBeforeTheSaveStartsEndsTheSleep(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	probing, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, guestCPUScript) {
+			once.Do(func() {
+				close(probing)
+				<-release
+			})
+			return 0, "0\n", nil
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	waitFor(t, "a sleep asking the guest", func() bool {
+		e.sched.sleepIdle(t.Context())
+		select {
+		case <-probing:
+			return true
+		case <-time.After(20 * time.Millisecond):
+			return false
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	sent := make(chan error, 1)
+	go func() {
+		_, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "not yet"}, false, nil)
+		sent <- err
+	}()
+	waitFor(t, "the prompt waiting for the sleep", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[run.ID].wakeWaits
+	})
+	sub := e.subscribe(t)
+	close(release)
+	if err := <-sent; err != nil {
+		t.Fatalf("a prompt to a session about to fall asleep: %v", err)
+	}
+	if state := containerState(e.container(t, run.ID)); state != "running" || !adopted(rt) {
+		t.Fatalf("the prompt left the VM %s with %d agents, want it running with the one it had", state, len(rt.all()))
+	}
+	waitItems(t, e.sched, run.ID, "a turn after the ended sleep", turnEnded("end_turn", 2))
+	for {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunSleepPayload); ok && p.AsleepSince != nil {
+				t.Fatalf("the session slept before the prompt reached it: %+v", ev.Payload)
+			}
+			continue
+		default:
+		}
+		break
+	}
+}
+
+// A save the memory guard makes is for memory the host lacks: a prompt that
+// arrives during it waits for the save and restores the session.
+func TestAPromptWaitsForASaveTheMemoryGuardMakes(t *testing.T) {
+	t.Parallel()
+	e, rt, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	sr.saveMu.Lock()
+	sr.saving, sr.release = make(chan struct{}), make(chan struct{})
+	sr.saveMu.Unlock()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	cid := e.cid(t, run.ID)
+	saved := make(chan bool)
+	waitFor(t, "the memory guard's save under way", func() bool {
+		go func() {
+			done, _ := e.sched.heldSave(memoryCandidate{e: entry, cid: cid, idle: true}, false)
+			saved <- done
+		}()
+		select {
+		case <-sr.saving:
+			return true
+		case <-saved:
+			return false
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	sent := make(chan error, 1)
+	go func() {
+		_, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "after the save"}, false, nil)
+		sent <- err
+	}()
+	waitFor(t, "the prompt waiting for the save", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return entry.wakeWaits
+	})
+	close(sr.release)
+	if !<-saved {
+		t.Fatal("the prompt ended the memory guard's save")
+	}
+	if err := <-sent; err != nil {
+		t.Fatalf("a prompt to a session the memory guard saves: %v", err)
+	}
+	sr.saveMu.Lock()
+	restores := sr.restores
+	sr.saveMu.Unlock()
+	if restores != 1 || !adopted(rt) {
+		t.Fatalf("the prompt restored the session %d times with %d agents, want once with the one it had", restores, len(rt.all()))
+	}
+	waitItems(t, e.sched, run.ID, "a turn after the wake", turnEnded("end_turn", 2))
 }
 
 // A server that shuts down while a VM is being saved lets the save finish
@@ -398,7 +670,9 @@ func TestKillingOrClosingASleepingVMWakesItFirst(t *testing.T) {
 	}
 }
 
-// A kill whose wake fails still ends the run.
+// A kill whose restore dropped the saved state, as the VM runtime does once
+// the guest wrote its disks, starts the session again from its disk, with
+// no boot error to acknowledge, and ends it.
 func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
 	t.Parallel()
 	e, _, sr := newSaveEnv(t, false)
@@ -406,10 +680,13 @@ func TestKillingASleepingVMThatCannotWakeEndsIt(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	sr.saveMu.Lock()
-	sr.restoreErr = errors.New("restore: monitor exited")
+	sr.restoreErr, sr.restoreLoses = errors.New("restore: monitor exited"), true
 	sr.saveMu.Unlock()
 	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Kill of a VM that cannot wake: %v", err)
+	}
+	if sr.command(e.cid(t, run.ID)) == nil {
+		t.Fatal("the kill did not start the session again from its disk")
 	}
 	waitFor(t, "the session ended", func() bool {
 		got, _ := e.db.GetRun(t.Context(), run.ID)
@@ -599,7 +876,7 @@ func TestAClosedVMKeepsOnlyItsDisksAndRelaunchStartsItFromThem(t *testing.T) {
 	if _, err := s2.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Relaunch: %v", err)
 	}
-	if containerState(e.container(t, run.ID)) != "running" || !slices.Equal(sr.command(cid), wrapTUICommand(nil)) {
+	if containerState(e.container(t, run.ID)) != "running" || !slices.Equal(sr.command(cid), wrapTUICommand(coordtransport.MountDir, nil)) {
 		t.Fatalf("Relaunch left the VM %s with the command %q, want it running a bare shell", containerState(e.container(t, run.ID)), sr.command(cid))
 	}
 	if methods := rt.all()[before].agent.Methods(); !slices.Contains(methods, acp.AgentMethodSessionResume) {
@@ -674,7 +951,8 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 			run := e.launch(t, "fix the flaky test", domain.LaunchTUI)
 			waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
 			e.sched.mu.Lock()
-			e.sched.runs[run.ID].agentSessionID = session
+			// No idle wake, as a session launched by a server that recorded none.
+			e.sched.runs[run.ID].agentSessionID, e.sched.runs[run.ID].idleWake = session, false
 			e.sched.mu.Unlock()
 			if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 				t.Fatal(err)
@@ -682,9 +960,12 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 			if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 				t.Fatalf("Relaunch: %v", err)
 			}
-			supervisor := wrapTUICommand(nil)
+			if sc, err := e.sched.readSidecar(run.ID); err != nil || !sc.IdleWake {
+				t.Fatalf("sidecar %+v (%v), want the idle wake the new terminal loads", sc, err)
+			}
+			supervisor := wrapTUICommand(coordtransport.CloudfieldMountDir, nil)
 			if session != "" {
-				supervisor = wrapResumeCommand(nil)
+				supervisor = wrapResumeCommand(coordtransport.CloudfieldMountDir, nil)
 			}
 			command := sr.command(e.cid(t, run.ID))
 			if len(command) < 3 || !slices.Equal(command[:len(command)-3], supervisor) {
@@ -711,6 +992,9 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 	}
 }
 
+// A failed Relaunch of a closed VM rolls back and can be retried. Its
+// agent starts again from the disks, so a request the closed agent had open
+// is gone, even from the sidecar the rollback saves.
 func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	t.Parallel()
 	e, _, sr := newSaveEnv(t, false)
@@ -719,6 +1003,9 @@ func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].pendingInputs = []domain.RunInputRequest{{ID: "permission-1", SessionID: "session-1", Kind: "permission"}}
+	e.sched.mu.Unlock()
 	e.rt.mu.Lock()
 	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
 		return nil, errors.New("attach refused")
@@ -729,6 +1016,12 @@ func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	}
 	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || sr.isSaved(e.cid(t, run.ID)) || containerState(e.container(t, run.ID)) != "stopped" {
 		t.Fatalf("the failed Relaunch left the closed VM %s, %+v; want it stopped on its disks again", containerState(e.container(t, run.ID)), state)
+	}
+	e.sched.mu.Lock()
+	kept := e.sched.runs[run.ID].pendingInputs
+	e.sched.mu.Unlock()
+	if sc, err := e.sched.readSidecar(run.ID); err != nil || len(sc.PendingInputs) != 0 || len(kept) != 0 {
+		t.Fatalf("after the failed Relaunch: requests %v in memory, sidecar %+v (%v); want none", kept, sc.PendingInputs, err)
 	}
 	e.rt.mu.Lock()
 	e.rt.attachHook = nil
@@ -754,7 +1047,7 @@ func TestARestartStopsAClosedVMWithoutSavingIt(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -779,6 +1072,9 @@ func TestASavedRunWakesWithItsAgentAfterARestart(t *testing.T) {
 	}
 	if sr.restores != 1 || !adopted(rt) {
 		t.Fatalf("the wake after a restart did not reattach to the saved agent: %d restores, %d agents", sr.restores, len(rt.all()))
+	}
+	if state := containerState(e.container(t, run.ID)); state != "running" {
+		t.Fatalf("the wake left the VM, saved paused, %s", state)
 	}
 	waitItems(t, s2, run.ID, "a turn after the restart", turnEnded("end_turn", 2))
 }
@@ -839,14 +1135,11 @@ func TestDiskReclaimRemovesAClosedVMBeforeAnOpenSessionsSavedMemory(t *testing.T
 	e.sched.mu.Lock()
 	e.sched.runs[closed[0].ID].relaunching++
 	e.sched.mu.Unlock()
-	var steps []string
-	e.sched.reclaimSessions(t.Context(), "", func(step string) bool {
-		steps = append(steps, step)
-		return true
-	})
-	if !slices.Equal(steps, []string{"closed session container"}) || e.rt.byName(string(closed[1].ID)) != nil ||
-		e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
-		t.Fatalf("reclaim freed %q; want only the VM of the closed session nobody is relaunching, with the open session's saved memory kept", steps)
+	sandboxDisk(e, 100<<30, 1<<30, 79<<30, closed[1])
+	e.sched.reclaimDisk(t.Context(), "")
+	if e.rt.byName(string(closed[1].ID)) != nil || e.rt.byName(string(closed[0].ID)) == nil || !sr.isSaved(e.cid(t, open.ID)) {
+		t.Fatalf("reclaim left the closed VM %t, the one being relaunched %t and the open session's saved memory %t; want only the VM of the closed session nobody is relaunching freed",
+			e.rt.byName(string(closed[1].ID)) != nil, e.rt.byName(string(closed[0].ID)) != nil, sr.isSaved(e.cid(t, open.ID)))
 	}
 }
 

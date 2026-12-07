@@ -8,7 +8,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // defaultCols/defaultRows are the geometry of a terminal whose header
@@ -60,7 +61,7 @@ func (g *Gateway) handleAttach(w http.ResponseWriter, r *http.Request) {
 	attachReq.SetResumePosition(req.ResumePosition())
 	term, ack, err := s.Backend.Attach(s.Ctx, attachReq)
 	if err == nil && ack.OK && !ack.Framed {
-		err = errors.New("server does not support ordered terminal snapshots; update aether-server")
+		err = errors.New("server does not support ordered terminal snapshots; " + cli.ServerUpdateHint)
 		ack = protocol.AttachResponse{Code: protocol.CodeInternal, Error: err.Error()}
 	}
 	if err != nil || !ack.OK {

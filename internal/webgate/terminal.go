@@ -7,7 +7,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 var terminalTabName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -28,7 +29,8 @@ func (g *Gateway) handleTerminal(w http.ResponseWriter, r *http.Request) {
 		tab = "main"
 	}
 	login := r.URL.Query().Get("assistant_login")
-	if !terminalTabName.MatchString(tab) || login != "" && !terminalTabName.MatchString(login) {
+	agentLogin := r.URL.Query().Get("agent_login")
+	if !terminalTabName.MatchString(tab) || login != "" && !terminalTabName.MatchString(login) || agentLogin != "" && !terminalTabName.MatchString(agentLogin) || login != "" && agentLogin != "" {
 		_ = s.WriteJSON(protocol.TerminalResponse{Code: protocol.CodeInvalidParams, Error: "invalid terminal tab"})
 		_ = s.Conn.Close(websocket.StatusPolicyViolation, "terminal refused")
 		return
@@ -47,6 +49,7 @@ func (g *Gateway) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	term, ack, err := s.Backend.Terminal(s.Ctx, protocol.TerminalRequest{
 		Tab:            tab,
 		AssistantLogin: login,
+		AgentLogin:     agentLogin,
 		Cols:           cols,
 		Rows:           rows,
 		Follow:         req.Follow,
@@ -54,7 +57,7 @@ func (g *Gateway) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	})
 	s.starting.Store(false)
 	if err == nil && ack.OK && !ack.Framed {
-		err = errors.New("server does not support ordered terminal snapshots; update aether-server")
+		err = errors.New("server does not support ordered terminal snapshots; " + cli.ServerUpdateHint)
 		ack = protocol.TerminalResponse{Code: protocol.CodeInternal, Error: err.Error()}
 	}
 	if err != nil || !ack.OK {

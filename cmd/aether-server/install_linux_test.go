@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"golang.org/x/sys/unix"
 )
 
@@ -64,7 +64,7 @@ func TestNextStepsAreBoldOrangeOnATerminal(t *testing.T) {
 				t.Fatalf("read the terminal: %v; got %q", err, got.String())
 			}
 		}
-		if strings.Contains(got.String(), orange+"aether link <this-host>:2222\x1b[0m") != want ||
+		if strings.Contains(got.String(), orange+"cloudfield link <this-host>:2222\x1b[0m") != want ||
 			strings.Contains(got.String(), "\x1b") != want {
 			t.Errorf("NO_COLOR=%q: want bold orange commands %v, got %q", noColor, want, got.String())
 		}

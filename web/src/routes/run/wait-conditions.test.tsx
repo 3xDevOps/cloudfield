@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Api } from '@/lib/api'
 import type { Run, WaitCondition } from '@/lib/types'
@@ -92,6 +92,43 @@ describe('waiting until', () => {
     answer({ wait: wait({ state: 'cancelled', ended_cause: 'cancelled' }) })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancelling…' })).toBeNull())
     expect(useStore.getState().runs.run_1?.wait_conditions).toEqual(newer)
+  })
+
+  it('says a resolved condition was only written to the inbox while the session is still asleep', () => {
+    const delivered = wait({ state: 'resolved', outcome: 'passed', resolved_at: ago(10 * minute), delivered_at: ago(10 * minute), delivery_attempts: 1, next_check_at: undefined })
+    const refused = run({ wait_conditions: [delivered], asleep_since: ago(60 * minute), wake_error: 'wake the session: scheduler: insufficient host memory headroom', wake_error_since: ago(9 * minute) })
+    setUp(refused)
+    const { rerender } = render(<WaitConditions run={toRecord(refused)} inset={false} client={fakeApi()} />)
+    const row = screen.getByRole('listitem', { name: delivered.spec })
+    expect(row.textContent).toContain('the session has not started yet: wake the session: scheduler: insufficient host memory headroom')
+    expect(row.textContent).toContain('Written to the inbox')
+    const failure = within(row).getByText('wake the session: scheduler: insufficient host memory headroom')
+    expect(failure.classList.contains('text-state-failed')).toBe(true)
+    expect(failure.classList.contains('block')).toBe(true)
+    const since = within(row).getByText(/^failing since/)
+    expect(since.textContent).toBe('failing since 9 minutes ago')
+    expect(since.classList.contains('block')).toBe(true)
+    expect(row.textContent).not.toContain('Delivered')
+    const asleep = run({ wait_conditions: [delivered], asleep_since: ago(60 * minute) })
+    act(() => useStore.getState().upsertRun(asleep))
+    rerender(<WaitConditions run={toRecord(asleep)} inset={false} client={fakeApi()} />)
+    expect(row.textContent).toContain('the session has not started yet')
+    expect(row.textContent).not.toContain('not started yet:')
+    expect(row.textContent).not.toContain('failing since')
+    expect(row.textContent).not.toContain('Delivered')
+    const told = run({ wait_conditions: [delivered], asleep_since: ago(5 * minute) })
+    act(() => useStore.getState().upsertRun(told))
+    rerender(<WaitConditions run={toRecord(told)} inset={false} client={fakeApi()} />)
+    expect(row.textContent).toContain('Delivered to the agent')
+    const returned = { ...delivered, delivery_attempts: 0 }
+    const inReport = run({ wait_conditions: [returned], asleep_since: ago(60 * minute) })
+    act(() => useStore.getState().upsertRun(inReport))
+    rerender(<WaitConditions run={toRecord(inReport)} inset={false} client={fakeApi()} />)
+    expect(row.textContent).toContain('Delivered to the agent')
+    const awake = run({ wait_conditions: [delivered] })
+    act(() => useStore.getState().upsertRun(awake))
+    rerender(<WaitConditions run={toRecord(awake)} inset={false} client={fakeApi()} />)
+    expect(row.textContent).toContain('Delivered to the agent')
   })
 
   it('shows a target only ever read with failures as not yet verified', () => {

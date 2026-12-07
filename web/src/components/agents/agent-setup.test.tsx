@@ -209,24 +209,24 @@ describe('agent setup', () => {
   it('names the login command for the agent once it is installed', () => {
     setUp({ ...claude, installed: true })
     expect(screen.getByText(/Start Claude Code, then type \/login/)).toBeDefined()
-    expect(screen.getByText(/aether terminal/).textContent).toBe('aether terminal\nclaude')
+    expect(screen.getByText(/cloudfield terminal/).textContent).toBe('cloudfield terminal\nclaude')
   })
 
   it('types the Antigravity login command with its agy executable', () => {
     setUp(agentInfo({ name: 'antigravity', display_name: 'Antigravity CLI', executable: 'agy', enhanced: 'none' }))
-    expect(screen.getByText(/aether terminal/).textContent).toBe('aether terminal\nagy')
+    expect(screen.getByText(/cloudfield terminal/).textContent).toBe('cloudfield terminal\nagy')
   })
 
   it('types the Cursor login command with its agent executable', () => {
     setUp(agentInfo({ name: 'cursor', display_name: 'Cursor CLI', executable: 'agent', enhanced: 'native' }))
-    expect(screen.getByText(/aether terminal/).textContent).toBe('aether terminal\nNO_OPEN_BROWSER=1 agent login')
+    expect(screen.getByText(/cloudfield terminal/).textContent).toBe('cloudfield terminal\nNO_OPEN_BROWSER=1 agent login')
   })
 
   it('types the install command on a gateway without agent.install', () => {
     useStore.setState({ capabilities: { gateway: 'local', methods: ['agent.list', 'agent.register'], ws: ['events', 'attach'] } })
     setUp(claude)
     expect(screen.queryByRole('button', { name: 'Install Claude Code' })).toBeNull()
-    expect(screen.getByText(/aether terminal/).textContent).toContain('curl -fsSL https://claude.ai/install.sh | bash')
+    expect(screen.getByText(/cloudfield terminal/).textContent).toContain('curl -fsSL https://claude.ai/install.sh | bash')
   })
 })
 

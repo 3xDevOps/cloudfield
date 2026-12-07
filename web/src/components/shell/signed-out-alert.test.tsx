@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { SignedOutAlert } from '@/components/shell/signed-out-alert'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
+import { useSignInDialog } from '@/store/sign-in-dialog'
 import { agentInfo, alice, run, runRecords, serverInfo } from '@/test/fixtures'
 
 const fileProblem = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
@@ -9,7 +10,8 @@ const refusal = 'the agent refused: Authentication required'
 const claude = (over: Parameters<typeof agentInfo>[0] = {}) => agentInfo({ display_name: 'Claude Code', login_found: true, ...over })
 
 beforeEach(() => {
-  useStore.setState({ info: serverInfo, identityKey: 'alice', agentList: null, runs: {}, route: { name: 'board', params: {} } })
+  useStore.setState({ info: serverInfo, identityKey: 'alice', agentList: null, runs: {}, route: { name: 'board', params: {} }, capabilities: { gateway: 'local', methods: ['*'], ws: ['terminal'] } })
+  useSignInDialog.setState({ target: null })
 })
 
 afterEach(() => {
@@ -18,26 +20,39 @@ afterEach(() => {
 })
 
 describe('SignedOutAlert', () => {
-  it('names the signed-out agent, shows the server error verbatim, and sends the member to Agents', async () => {
+  it('names the signed-out agent, shows the server error verbatim, and opens its sign-in in place', async () => {
     vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true }), agentInfo({ name: 'codex', display_name: 'Codex' })])
     render(<SignedOutAlert />)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Claude Code is signed out')
     expect(alert.textContent).toContain(fileProblem)
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in on Agents' }))
-    expect(useStore.getState().route.name).toBe('agents')
+    const again = within(alert).getByRole('button', { name: 'Sign in to Claude Code again' })
+    expect(again.textContent).toBe('Sign in again')
+    fireEvent.click(again)
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
+    expect(useStore.getState().route.name).toBe('board')
   })
 
-  it('lists each signed-out agent in one alert', async () => {
+  it('lists each signed-out agent in one alert, with a Sign in again on each line', async () => {
     vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true }), agentInfo({ name: 'codex', display_name: 'Codex', login_problem: refusal })])
     render(<SignedOutAlert />)
     const alert = await screen.findByRole('alert')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(within(alert).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      `Claude Code is signed out${fileProblem}`,
-      `Codex's sign-in was refused${refusal}`,
+      `Claude Code is signed out${fileProblem}Sign in again`,
+      `Codex's sign-in was refused${refusal}Sign in again`,
     ])
-    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent)).toEqual(['Sign in on Agents', 'Dismiss notification'])
+    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Sign in to Claude Code again', 'Sign in to Codex again', 'Dismiss notification'])
+    fireEvent.click(within(alert).getByRole('button', { name: 'Sign in to Codex again' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again' })
+  })
+
+  it('offers no sign-in where the gateway serves no terminal', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem })])
+    render(<SignedOutAlert />)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Dismiss notification'])
   })
 
   it('hides the alert until the shell is mounted again', async () => {
@@ -77,6 +92,32 @@ describe('SignedOutAlert', () => {
     // A finished run's Chat shows no sign-in callout.
     act(() => { useStore.setState({ route: { name: 'run', params: { runId: 'run_2' } }, shownRunView: { runId: 'run_2', view: 'session' } }) })
     expect(alert.textContent).toContain("Claude Code's sign-in was refused")
+  })
+
+  it("keeps the line while the Chat shows an answered summary that reads like a refusal", async () => {
+    const reason = 'enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}'
+    vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: refusal })])
+    useStore.setState({
+      agentList: null,
+      route: { name: 'run', params: { runId: 'run_1' } },
+      shownRunView: { runId: 'run_1', view: 'session' },
+      runs: runRecords(run({ id: 'run_1', harness: 'claude', status: 'needs-attention', state: 'answered', member_id: alice.id, reason })),
+    })
+    render(<SignedOutAlert />)
+    expect((await screen.findByRole('alert')).textContent).toContain("Claude Code's sign-in was refused")
+  })
+
+  it("keeps the default login's line while the Chat shows a refusal of a session on an added login", async () => {
+    const reason = 'enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}; Alice\'s Claude Code login work is signed out'
+    vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true })])
+    useStore.setState({
+      agentList: null,
+      route: { name: 'run', params: { runId: 'run_1' } },
+      shownRunView: { runId: 'run_1', view: 'session' },
+      runs: runRecords(run({ id: 'run_1', harness: 'claude', status: 'needs-attention', member_id: alice.id, reason, account_login: 'lgn-work0000001', account_login_name: 'work' })),
+    })
+    render(<SignedOutAlert />)
+    expect((await screen.findByRole('alert')).textContent).toContain('Claude Code is signed out')
   })
 
   it('shows nothing for a working login or an agent that is not installed', async () => {

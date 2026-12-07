@@ -17,32 +17,40 @@ import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/re
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
-import { api } from '@/lib/api'
+import { type Always, api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
-import { targetRoute } from '@/routes/board/card-action'
+import { noLongerAnswers, targetRoute } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
-import { asking, finished, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported } from '@/routes/needs-you/attention'
+import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
+import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
+import { History } from '@/routes/needs-you/history'
 import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
+import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
+import { alwaysOffer, pageAnswerableKinds, toolRequest } from '@/routes/run/auto-allow'
+import { AlwaysAllowChoices, type AlwaysRead, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { useStore } from '@/store'
+import { loadEdge } from '@/store/edge'
+import { useCapability, useIsSuperAdmin, useStale } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
-const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', disconnected: 'disconnected', ready: 'review' }
+const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', disconnected: 'disconnected', ready: 'review', ended: 'interrupted' }
 
 function useOpen(item: AttentionItem, run: RunRecord | undefined) {
   const navigate = useStore((s) => s.navigate)
@@ -74,14 +82,132 @@ function settleMessage(result: RoomPostResult): { outcome: 'taken' | 'refused' |
 /** Approve and Deny answer this request by id, so a tap that lands after it changed decides nothing else. */
 const decisionOptions = (item: AttentionItem) => {
   const options = item.request?.options ?? []
-  const allow = options.find((o) => o.kind === 'allow_once')
-  const deny = options.find((o) => o.kind === 'reject_once')
+  // An id another option shares would answer with that option too: such a request is answered in the session.
+  const only = (kind: string) => {
+    const option = options.find((o) => o.kind === kind)
+    return option && options.filter((o) => o.id === option.id).length === 1 ? option : undefined
+  }
+  const allow = only('allow_once')
+  const deny = only('reject_once')
   return allow && deny ? { allow, deny } : undefined
 }
+
+/** The request's own text the card shows under its reason; none when the reason already says it. */
+function shownDetail(item: AttentionItem, reason = item.reason): string | undefined {
+  const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
+  return raw?.trim() && !reason.includes(raw) ? raw : undefined
+}
+
+/** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
+const untitled = 'Permission requested'
 
 /** Shown once the server took an answer, until the list drops the request; a second tap could only be refused. */
 function Answered() {
   return <p role="status" className="text-ui-sm text-muted">Answered</p>
+}
+
+/**
+ * What the toast says after an always answer: only what the reads after it verified. `sessionOn` is undefined when the
+ * session's record could not be read, and `verified.setting` when the launch defaults could not.
+ */
+function alwaysReceipt(always: Always, verified: AlwaysRead, sessionOn: boolean | undefined): { on: boolean; text: string } {
+  const session = sessionOn === undefined
+    ? " Check the session's Details to see whether Always allow is on in it."
+    : sessionOn ? (always === 'session' ? ' Always allow is on in this session.' : '') : ' This session still asks; its Details say why.'
+  if (always === 'session') return { on: sessionOn === true, text: `Answered.${session}` }
+  const setting = verified.setting === 'allow'
+    ? ' Your Always allow setting is on for the sessions you launch.'
+    : ' Check Settings > Launch to see whether your Always allow setting is on.'
+  return { on: verified.setting === 'allow' && sessionOn === true, text: `Answered.${setting}${sessionOn === true ? '' : session}` }
+}
+
+/**
+ * An agent's request to use a tool: No and Yes, then Cloudfield's Always allow choices when the session can take them,
+ * worded as on the session's own card. Review opens that card, with the tool call's whole preview.
+ */
+function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
+  item: AttentionItem
+  allow: string
+  deny: string
+  onReview: () => void
+  onError: (error?: string) => void
+  onAnswered: () => void
+}) {
+  const request = item.request!
+  const run = useStore((s) => s.runs[item.run_id])
+  const viewer = useStore((s) => s.info?.member.id)
+  const supported = useAutoAllowSupported()
+  const offer = run && alwaysOffer(request, run, viewer, supported)
+  const [busy, setBusy] = useState<string | null>(null)
+  // After a failed always answer the request may be answered already: nothing is sent until a list read that started after it succeeds.
+  const [locked, setLocked] = useState(false)
+  const late = usePastDeadline(busy !== null)
+  // A painted snapshot may be minutes old: the request could be answered already.
+  const stale = useStale()
+  const unlock = async () => {
+    setBusy('read')
+    setLocked(!(await freshAttention()))
+    setBusy(null)
+  }
+  const answer = async (optionID: string, always?: Always) => {
+    if (busy !== null || locked || stale) return
+    setBusy(always ? `always:${always}` : optionID)
+    onError(undefined)
+    try {
+      const result = await api.runInputRespond(item.run_id, request.id, optionID, undefined, always)
+      if (!always) {
+        settle(result)
+        onAnswered()
+        return
+      }
+      onAnswered()
+      void refreshAttention()
+      // When another answer won, `always` changed nothing.
+      if (result.status === 'already_answered') {
+        toast.info('Already answered: an earlier answer won, so Always allow was not turned on')
+        return
+      }
+      const verified = await readAfterAlways(item.run_id, always)
+      const said = alwaysReceipt(always, verified, verified.run ? !!useStore.getState().runs[item.run_id]?.auto_allow : undefined)
+      if (said.on) toast.success(said.text)
+      else toast.info(said.text)
+    } catch (err) {
+      onError(message(err))
+      if (always) {
+        setLocked(true)
+        const [, fresh] = await Promise.all([readAfterAlways(item.run_id, always, err), freshAttention()])
+        setLocked(!fresh)
+      }
+    } finally {
+      setBusy(null)
+    }
+  }
+  const label = (key: string, text: string) => (busy === key && !stale ? (late ? stillWaiting : 'Sending…') : text)
+  const held = busy !== null || locked
+  return (
+    <>
+      <RequestActions extras={<Button size="sm" variant="link" onClick={onReview}>Review in session</Button>}>
+        <RequestAction label={label(deny, 'No')} disabled={held} onClick={() => void answer(deny)} />
+        <RequestAction label={label(allow, 'Yes')} variant="primary" disabled={held} onClick={() => void answer(allow)} />
+      </RequestActions>
+      {locked && busy === null && (
+        <p className="text-ui-sm text-muted">
+          The answer may have gone through, and the list could not be read again.{' '}
+          <Button size="sm" variant="link" className="h-auto p-0" onClick={() => void unlock()}>Read again</Button>
+        </p>
+      )}
+      {offer && (
+        <AlwaysAllowChoices
+          offer={offer}
+          stacked
+          className="-mx-4 border-t border-seam px-4 pt-3"
+          label={(scope, text) => label(`always:${scope}`, text)}
+          disabled={held || stale}
+          onAnswer={(scope) => void answer(offer.optionID, scope)}
+        />
+      )}
+    </>
+  )
 }
 
 function Decision({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
@@ -92,7 +218,7 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
-    navigate(route.name, route.params, { remember: false })
+    navigate(route.name, { ...route.params, request: request.id }, { remember: false })
   }
   const decide = async (approve: boolean) => {
     onError(undefined)
@@ -104,7 +230,9 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     }
   }
   if (answered) return <Answered />
-  // The card carries only a sudo command in full; an agent's edit or plan is reviewed where its preview is.
+  // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
+  if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
+  // The card carries only a sudo command in full; a plan or other change of mode is reviewed where its preview is.
   if (!request.id.startsWith('sudo-')) {
     return (
       <div className="grid grid-cols-2 gap-2">
@@ -167,7 +295,8 @@ function keepInView(element: HTMLElement | null) {
   requestAnimationFrame(() => element?.scrollIntoView({ block: 'nearest' }))
 }
 
-function Reply({ item, onError }: { item: AttentionItem; onError: (error?: string) => void }) {
+/** `refused`: the row's need turned to one a message does not answer; a typed draft stays in sight, unsendable. */
+function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
   const [sent, setSent] = useState<{ text: string; key: string } | null>(null)
@@ -185,7 +314,7 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
   }, [open])
   const send = async () => {
     const text = body.trim()
-    if (!text || sending) return
+    if (!text || sending || refused) return
     // A retry of the same text reuses its key, so the server sends it once.
     const key = sent?.text === text ? sent.key : crypto.randomUUID()
     setSent({ text, key })
@@ -208,7 +337,7 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
   if (!open) {
     return (
       <RequestActions>
-        <RequestAction label="Reply…" onClick={() => setOpen(true)} />
+        {refused ? <RequestAction label="Open" onClick={onOpen} /> : <RequestAction label="Reply…" onClick={() => setOpen(true)} />}
       </RequestActions>
     )
   }
@@ -236,9 +365,10 @@ function Reply({ item, onError }: { item: AttentionItem; onError: (error?: strin
           }
         }}
       />
+      {refused && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
       <div className="grid grid-cols-2 gap-2">
         <RequestAction type="button" label="Cancel" disabled={sending} onClick={() => setOpen(false)} />
-        <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="primary" disabled={sending || !body.trim()} />
+        <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="primary" disabled={refused || sending || !body.trim()} />
       </div>
     </form>
   )
@@ -252,13 +382,40 @@ function inline(item: AttentionItem, replies: boolean) {
   return undefined
 }
 
+/** One request's answer and its refusal, keyed by the request: a late failure of one never shows on, or clears, the next. */
+function InlineAnswer({ children }: { children: (onError: (error?: string) => void) => React.ReactNode }) {
+  const [error, setError] = useState<string>()
+  return (
+    <>
+      {children(setError)}
+      {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
+    </>
+  )
+}
+
+/**
+ * A stalled row's action follows its item, as its words do: its `stalled`, else the rule its reason names
+ * by what to do. An item read before the session was known to be held where a message does not help
+ * offers no reply either. The mode comes from the session; the server never holds a Background session
+ * for owed-wake (failure-handling.md#stalled).
+ */
+function stalledAction(rule: string, run: RunRecord | undefined): PrimaryAction {
+  if (run?.mode === 'headless' || !replyAnswers(rule) || (run && replyRefused(run))) return openAction
+  return run || rule === 'owed-wake' ? { kind: 'reply', label: 'Reply' } : openAction
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
-  const [error, setError] = useState<string>()
+  const ask = item.request?.id ?? item.message?.id ?? item.kind
   const condition = needsYouConditions.find((c) => c.id === item.kind)
-  const action = run && condition?.action(run)
+  const rule = item.kind === 'needs-input' ? item.stalled ?? stallInReason(item.reason) : undefined
+  // An item that names no stall is newer than the session's last status for its own words: they choose, as before stalls.
+  const action = rule ? stalledAction(rule, run) : item.kind === 'needs-input' ? run && plainNeedsInputAction(run) : run && condition?.action(run)
+  // A stalled row that offers Open neither says to reply nor sends one.
+  const refused = rule !== undefined && action?.kind === 'open'
+  const reason = refused ? item.reason.replace(/ · reply to continue$/, '') : item.reason
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
   // A sudo request is answered by the owner or an admin whoever holds control.
@@ -266,9 +423,8 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
-  const Inline = holder && answers ? undefined : inline(item, action?.kind === 'reply')
-  const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
-  const detail = raw && !item.reason.includes(raw) ? raw : undefined
+  const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
+  const detail = shownDetail(item, reason)
   return (
     <li>
       <RequestCard
@@ -283,7 +439,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
-            <span className="text-text">{item.reason}</span>
+            <span className="text-text">{reason}</span>
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}
@@ -292,12 +448,12 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {Inline ? <Inline key={item.request?.id ?? item.message?.id ?? item.kind} item={item} onError={setError} /> : (
+            {refused ? <InlineAnswer key={item.kind}>{(onError) => <Reply item={item} onError={onError} refused onOpen={openAction} />}</InlineAnswer>
+              : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
               <RequestActions>
                 <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />
               </RequestActions>
             )}
-            {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
           </RequestFooter>
         )}
       />
@@ -366,63 +522,122 @@ function NeedsYou() {
       return
     }
     void refreshAttention()
+    void loadEdge(useStore, api).catch(() => undefined)
   }, [supported, hydrated])
   const items = useAttention((s) => s.items)
   const error = useAttention((s) => s.error)
   const asks = items ? asking(items) : []
   const done = items ? finished(items) : []
+  const member = useStore((s) => s.info?.member.id)
+  const looked = useLastLooked(member)
+  const defaulted = useAttention((s) => s.defaulted)
+  const went = wentAhead(defaulted, looked)
+  useMarkLooked(member, looked)
+  const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
   const { devices, merges } = useAccountNeeds()
+  const edge = useEdgeNeed()
+  const edgeError = useStore((s) => s.edgeError)
+  const superAdmin = useIsSuperAdmin()
   const mergeError = useStore((s) => s.mergeProposalsError)
   const stale = useStore((s) => s.staleSince !== null)
   // While saved data shows, the banner's own error already says the server is unreachable.
   const bannerError = useStore((s) => s.staleSince !== null && s.hydrationError !== null)
   const loading = useDelayed(items === null && !error && !stale)
+  const history = useCapability().hasMethod('question.history')
+  // A link to a question opens it where it waits.
+  const tab = useStore((s) => (s.route.name === 'needs-you' && s.route.params.tab === 'history' && !s.route.params.question ? 'history' : 'waiting'))
+  const identity = useStore((s) => s.identityKey)
+  const navigate = useStore((s) => s.navigate)
+  const list = (
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
+      <div className="mb-3 empty:hidden"><SysboxNudge /></div>
+      {stale && items === null && <SavedNeeds />}
+      {error && !bannerError && (
+        <Callout
+          tone="failed"
+          role="alert"
+          title="Could not read what needs you"
+          className="mb-3"
+          actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
+        >
+          {error}
+        </Callout>
+      )}
+      {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
+      {superAdmin && edgeError && !stale && (
+        <Callout
+          tone="failed"
+          role="alert"
+          title={edge ? "Showing the last answer: reading the server's edge again failed" : "Could not read the server's edge"}
+          className="mb-3"
+          actions={<Button size="sm" variant="secondary" onClick={() => void loadEdge(useStore, api).catch(() => undefined)}>Retry</Button>}
+        >
+          {edgeError}
+        </Callout>
+      )}
+      {edge && <div className="mb-3"><EdgeNoticeCard need={edge} /></div>}
+      {(merges.length > 0 || devices.length > 0) && (
+        <ul aria-label="Approvals" className="mb-3 flex flex-col gap-3">
+          {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
+          {devices.map((need) => <li key={need.device.id}><DeviceCard need={need} /></li>)}
+        </ul>
+      )}
+      {loading && (
+        <div aria-label="Loading" className="flex flex-col gap-3">
+          <Skeleton className="h-32 rounded-panel" />
+          <Skeleton className="h-32 rounded-panel" />
+        </div>
+      )}
+      {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && devices.length === 0 && !edge && !(superAdmin && edgeError) && (
+        <EmptyState
+          title="Nothing needs you"
+          className="py-10"
+          action={history && <Button variant="link" onClick={() => navigate('needs-you', { tab: 'history' })}>See past questions</Button>}
+        >
+          Requests from your sessions, devices and sign-in merges show up here.
+        </EmptyState>
+      )}
+      <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
+      {asks.length > 0 && (
+        <ul aria-label="Needs you" className="flex flex-col gap-3">
+          {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
+        </ul>
+      )}
+      {went.length > 0 && (
+        <section aria-labelledby="needs-you-went-ahead" className="mt-6">
+          <SectionLabel as="h2" id="needs-you-went-ahead" className="px-1 pb-1">
+            Went ahead on their default · {went.length}
+          </SectionLabel>
+          <ul className="flex flex-col gap-3">{went.map((item) => <AskCard key={item.question!.id} item={item} wentAhead focused={item.question!.id === focus} />)}</ul>
+        </section>
+      )}
+      {done.length > 0 && (
+        <section aria-labelledby="needs-you-finished" className="mt-6">
+          <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
+            Finished: review the result · {done.length}
+          </SectionLabel>
+          <ul>{done.map((item) => <FinishedRow key={item.run_id} item={item} />)}</ul>
+        </section>
+      )}
+    </div>
+  )
   return (
     <div className="flex h-full min-w-0 flex-col">
       {!mobile && <Feed />}
       <ViewHeader title="Needs you" />
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
-        <div className="mb-3 empty:hidden"><SysboxNudge /></div>
-        {stale && items === null && <SavedNeeds />}
-        {error && !bannerError && (
-          <Callout
-            tone="failed"
-            role="alert"
-            title="Could not read what needs you"
-            className="mb-3"
-            actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
-          >
-            {error}
-          </Callout>
-        )}
-        {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
-        {(merges.length > 0 || devices.length > 0) && (
-          <ul aria-label="Approvals" className="mb-3 flex flex-col gap-3">
-            {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
-            {devices.map((need) => <li key={need.device.id}><DeviceCard need={need} /></li>)}
-          </ul>
-        )}
-        {loading && (
-          <div aria-label="Loading" className="flex flex-col gap-3">
-            <Skeleton className="h-32 rounded-panel" />
-            <Skeleton className="h-32 rounded-panel" />
+      {history ? (
+        <Tabs value={tab} onValueChange={(value) => navigate('needs-you', value === 'history' ? { tab: 'history' } : {})} className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 border-b border-seam px-3">
+            <TabsList aria-label="Needs you view">
+              <TabsTrigger value="waiting">Waiting</TabsTrigger>
+              <TabsTrigger value="history">Past questions</TabsTrigger>
+            </TabsList>
           </div>
-        )}
-        {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && devices.length === 0 && <EmptyState title="Nothing needs you" className="py-10">Requests from your sessions, devices and sign-in merges show up here.</EmptyState>}
-        {asks.length > 0 && (
-          <ul aria-label="Needs you" className="flex flex-col gap-3">
-            {asks.map((item) => <AttentionCard key={item.run_id} item={item} />)}
-          </ul>
-        )}
-        {done.length > 0 && (
-          <section aria-labelledby="needs-you-finished" className="mt-6">
-            <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
-              Finished: review the result · {done.length}
-            </SectionLabel>
-            <ul>{done.map((item) => <FinishedRow key={item.run_id} item={item} />)}</ul>
-          </section>
-        )}
-      </div>
+          {/* Mounted under Past questions too, so an answer typed on a card survives a look at them. */}
+          <TabsContent value="waiting" forceMount className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">{list}</TabsContent>
+          <TabsContent value="history" className="flex min-h-0 flex-1 flex-col"><History key={identity} /></TabsContent>
+        </Tabs>
+      ) : list}
     </div>
   )
 }

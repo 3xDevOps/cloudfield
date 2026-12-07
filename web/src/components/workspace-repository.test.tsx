@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { WorkspaceRepository } from '@/components/workspace-repository'
 import type { GatewayCapabilities, WorkspaceMirrorResult } from '@/lib/types'
 import { useStore, type RootState } from '@/store'
-import { capability } from '@/store/hooks'
+import { capability } from '@/lib/capability'
 import { alice, bob, fakeApi, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
 
 const localCaps: GatewayCapabilities = {
@@ -235,7 +235,7 @@ describe('workspace repository ownership', () => {
     const instructions = screen.getByRole('region', { name: 'Local repository' })
     await waitFor(() => {
       const commands = instructions.querySelector('pre')!.textContent!
-      expect(commands).toMatch(/^aether link '[^']+' --repo \/absolute\/path\/to\/clone --workspace 'workspace with spaces'/)
+      expect(commands).toMatch(/^cloudfield link '[^']+' --repo \/absolute\/path\/to\/clone --workspace 'workspace with spaces'/)
       if (ownership === 'local' && role !== 'viewer') {
         expect(commands.split(' &&\n')).toHaveLength(2)
         expect(commands.split(' &&\n')[1]).toBe('git -C /absolute/path/to/clone push -u aether release/trunk')

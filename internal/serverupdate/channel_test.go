@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // A new server chooses its first channel from the pointers: stable only
@@ -154,18 +155,37 @@ func TestAcceptedLabelIsNotRelabelled(t *testing.T) {
 	}
 }
 
+type endsOnceSaved struct {
+	store.Store
+	end context.CancelFunc
+}
+
+func (s endsOnceSaved) SetReleaseChannel(ctx context.Context, channel string) error {
+	defer s.end()
+	return s.Store.SetReleaseChannel(ctx, channel)
+}
+
 // A channel change whose request ends while a check holds the slot saves
-// the channel, reports the wait, and records no failed check.
+// the channel, reports the wait, and records no failed check, whether the
+// request was cancelled or ran out of time.
 func TestChannelChangeDoesNotRecordACancelledCheck(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
 	e.svc.run <- struct{}{}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	// The deadline only keeps a change that never saves from waiting for
+	// the slot until the package times out.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	e.svc.cfg.Store = endsOnceSaved{e.db, cancel}
 	set, err := e.svc.SetChannel(ctx, "mem_a", protocol.ServerReleaseChannelSetParams{Channel: selfupdate.ChannelBeta})
-	<-e.svc.run
-	if err != nil || !set.Saved || !strings.Contains(set.TargetError, context.DeadlineExceeded.Error()) {
-		t.Fatalf("switch = %+v, %v; want saved with the deadline", set, err)
+	if err != nil || !set.Saved || !strings.Contains(set.TargetError, context.Canceled.Error()) {
+		t.Fatalf("switch = %+v, %v; want saved with the request's end", set, err)
 	}
+	late, cancelLate := context.WithDeadline(t.Context(), time.Time{})
+	defer cancelLate()
+	if _, err := e.svc.checkNow(late); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a check out of time for the slot = %v, want the deadline", err)
+	}
+	<-e.svc.run
 	if e.svc.check.Failures != 0 || e.svc.check.Error != "" {
 		t.Fatalf("check = %+v, want no failure recorded", e.svc.check)
 	}
