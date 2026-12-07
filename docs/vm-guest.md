@@ -415,8 +415,17 @@ mounted. It is package `internal/guest/home`, API
 
   A rewrite sent in several writes lets a reader outside the VM see a
   prefix of the new content, never an empty file. Not covered: readers
-  inside the writing VM, Docker servers, and a VM created before its
-  server had this change.
+  inside the writing VM, which see the file empty while the truncate is
+  held, and Docker servers. Sessions on another machine mount no home
+  files.
+- A VM created before its server marked pinned logins gets the mark at its
+  next cold start, when no handle of the file is alive in it: the start
+  marks, in the VM's stored record, each mount a plan made now would mark
+  (a file of a member's home, or an added login's credentials), and adds
+  or drops none. A wake, a restore and a reattach after a server restart
+  leave the VM as it booted; a VM saved before the update and restored
+  after it stays unmarked. A kept terminal's fingerprint ignores the mark,
+  so the terminal is not replaced for it.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only

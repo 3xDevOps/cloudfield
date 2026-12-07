@@ -1964,9 +1964,31 @@ in place: Claude Code's `~/.claude/.credentials.json`, an added Claude Code
 login's file mounted there, and, outside Isolated sessions,
 `~/.claude/.claude.json` and an existing `~/.claude/.config.json`; Gemini
 CLI's `~/.gemini/oauth_creds.json`. Claude Code's rewrite empties the file,
-then writes it, so for about a millisecond the file is empty to everything
-that reads it: your other sessions and Environment terminal, sessions on your
-shared account, and the server.
+then writes it.
+
+On a server whose sessions run in VMs, the VM's file helper holds the
+truncate and sends it with the first write, so the file on the server goes
+from the old content to the new and is never empty
+([vm-guest.md](vm-guest.md#the-file-service)). That covers a rewrite that
+arrives as a truncate then one write, including a writer stopped between
+the two, which leaves the old file. It does not cover:
+
+- a rewrite sent in several writes: others can read a prefix of the new
+  content, never an empty file;
+- a reader inside the writing VM, which reads the file empty until the write;
+- a VM created before the update, until its next cold start. Close the
+  session and **Relaunch** it (`cfd close <session-id>`, then
+  `cfd reopen <session-id>`), or launch a new session. For the Environment
+  terminal, `cfd terminal stop`, then `cfd terminal`. A session asleep since
+  before the update wakes without the mark;
+- Docker servers.
+
+Where it is not covered, the file is empty for about a millisecond to
+everything that reads it: your other sessions and Environment terminal,
+sessions on your shared account, and the server.
+
+When the new content is shorter, a reader outside the VM can read the new
+bytes followed by the end of the old content for a moment.
 
 - An agent that reads it then can act as signed out until it reads the file
   again, while other sessions on the same login keep working.
