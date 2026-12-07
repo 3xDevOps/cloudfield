@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { CloseConfirmation } from '@/components/close-warnings'
 import { api, ApiError } from '@/lib/api'
 import type { CloseWarning, Run } from '@/lib/types'
+import { trackPullRequest } from '@/routes/diff/publish-pr'
 import { FinishBox } from '@/routes/run/finish-box'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -166,6 +167,45 @@ describe('FinishBox', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }))
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
     expect(useStore.getState().closeConfirmation).toBeNull()
+  })
+
+  it('names the branch the session’s pull request merged into, not the session’s base', async () => {
+    checks({ merged: true })
+    // Another id than run_1, whose tracked pull request the other tests would otherwise read.
+    seed({ id: 'run_9', base_branch: 'develop' })
+    vi.mocked(api.runPRFeedback).mockResolvedValueOnce({
+      identity: 'alice', account_member_id: alice.id, checks: [], comments: [], reviews: [], review_comments: [], truncated: false, output: { exit_code: 0, truncated: false },
+      pull_request: { number: 7, url: 'https://github.com/acme/shop/pull/7', state: 'merged', title: 'Retry uploads', draft: false, repository: 'acme/shop', base_branch: 'main', head_repository: 'acme/shop', head_branch: 'cloudfield/run_1', head_oid: 'a'.repeat(40) },
+    })
+    await trackPullRequest(useStore.getState().runs.run_9, { repository: 'acme/shop', base_branch: 'main', head_repository: 'acme/shop', head_branch: 'cloudfield/run_1' })
+    render(<FinishBox run={useStore.getState().runs.run_9} />)
+    await screen.findByRole('button', { name: 'Close as merged' })
+    expect(button(/^Finished · /).textContent).toBe('Finished · merged into main')
+  })
+
+  it('says other sessions wait on it without counting them, since the server leaves out those the viewer cannot reach', async () => {
+    checks({ warnings: [{ kind: 'awaited', run_ids: [], detail: 'Waiting for it to finish: 1 other session' }] })
+    seed()
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Close anyway…' })
+    expect(button(/^Finished · /).textContent).toBe('Finished · other sessions wait on it')
+  })
+
+  it('gives focus back to Close anyway… when its confirmation is cancelled or escaped', async () => {
+    checks({ warnings: [{ kind: 'protected', detail: 'Protected' }] })
+    seed()
+    render(<><Box /><CloseConfirmation /></>)
+    const close = await screen.findByRole('button', { name: 'Close anyway…' })
+    close.focus()
+    fireEvent.click(close)
+    // Chrome takes focus off a button once it is disabled, as this one is while the check is read again.
+    close.blur()
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(close))
+    fireEvent.click(close)
+    fireEvent.keyDown(await screen.findByRole('alertdialog'), { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(close))
+    expect(api.runReview).not.toHaveBeenCalled()
   })
 
   it('falls back to ‘commits not merged’ and ‘work merged’ without a base branch', async () => {

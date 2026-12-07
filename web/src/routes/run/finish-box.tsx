@@ -8,6 +8,7 @@ import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { closeAcknowledges, closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { canReopenRun, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
+import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { finishedReason, notFinishedYet, runLabel } from '@/lib/status'
@@ -168,7 +169,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   ].filter(Boolean).join(' ')
   const asleep = live && run.asleep_since && run.asleep_saved ? 'Asleep: closing tries to wake it to commit its files; its processes end either way.' : undefined
 
-  const press = useCallback(async () => {
+  const press = useCallback(async (button: HTMLElement) => {
     if (!check || !shown) return
     const same = sameIdentity()
     setBusy(true)
@@ -190,14 +191,19 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
       setChanged(false)
       if (!confirms) await perform({ ...command, closes: undefined })
       else if (now.closeConfirmation) toast.info(closeBusyText)
-      else openCloseConfirmation({ check: shown, asked, outcome: asMerged ? 'merged' : 'completed', command: { ...command, closes: undefined }, description })
+      else {
+        // Disabled while busy, the button has lost focus by now, so the confirmation is told where to return it.
+        handOverFocus(button)
+        openCloseConfirmation({ check: shown, asked, outcome: asMerged ? 'merged' : 'completed', command: { ...command, closes: undefined }, description })
+      }
     } finally {
       setBusy(false)
     }
   }, [check, shown, confirms, asMerged, run.id, asked, set, command, perform, openCloseConfirmation, description])
 
   const pr = tracked.feedback?.pull_request
-  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> · {fact(shown, settled, run.base_branch, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
+  const into = pr?.state === 'merged' ? pr.base_branch : run.base_branch
+  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> · {fact(shown, settled, run.base_branch, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
   if (run.review === 'later' && !reviewing) {
     return (
       <div className={className}>
@@ -218,7 +224,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
           </div>
           <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={() => void press()}>
+            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
               {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
             {notYet && <Button size="sm" variant="secondary" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
@@ -248,12 +254,12 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
 const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pb-1 pl-5.5 text-ui-sm text-muted'
 
 /** What the check says of the session's own work, as the row states it. */
-function fact(check: RunCloseCheck | undefined, settled: boolean, base: string | undefined, pr?: { number: number; text: string }) {
+function fact(check: RunCloseCheck | undefined, settled: boolean, base: string | undefined, into: string | undefined, pr?: { number: number; text: string }) {
   if (!check) return <span className="text-muted">checking what closing affects…</span>
   if (check.error) return <span className="text-muted">could not check what closing affects</span>
   const rest = phrases(check.warnings.filter((w) => !w.subsession), base, pr)
   if (!settled) return <span className="text-text">{rest.length > 0 ? rest : 'no unmerged commits'}</span>
-  return <><span className="text-state-done">{base ? `merged into ${base}` : 'work merged'}</span>{rest.length > 0 && <span className="text-text"> · {rest}</span>}</>
+  return <><span className="text-state-done">{into ? `merged into ${into}` : 'work merged'}</span>{rest.length > 0 && <span className="text-text"> · {rest}</span>}</>
 }
 
 /** One short phrase per kind of warning, most pressing first, joined with " · ", so a row names every one. */
@@ -270,7 +276,7 @@ function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { numb
       case 'messages':
         return w.count ? count(w.count, 'unread or recent message from another session', 'unread or recent messages from other sessions') : 'unread or recent messages from other sessions'
       case 'awaited':
-        return count(w.run_ids?.length ?? 0, 'session waits on it', 'sessions wait on it')
+        return 'other sessions wait on it'
       case 'subsessions':
         return count(w.count ?? w.run_ids?.length ?? 0, 'unfinished subsession', 'unfinished subsessions')
       case 'cleanup_pending':

@@ -18,6 +18,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { cn, focusRingShown } from '@/lib/utils'
 import { closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { useCommandRunner } from '@/lib/commands'
+import { useReturnFocus } from '@/lib/hooks'
 import { runLabel } from '@/lib/status'
 import type { CloseOutcome, CloseWarning, CloseWarningKind, Run, RunCloseCheck } from '@/lib/types'
 import { useStore } from '@/store'
@@ -240,6 +241,7 @@ export function CloseConfirmation() {
   const run = useStore((s) => (pending ? s.runs[pending.check.run_id] : undefined))
   const dismiss = useStore((s) => s.dismissCloseConfirmation)
   const perform = useCommandRunner()
+  const returnFocus = useReturnFocus()
   const gone = Boolean(pending && !run)
   useEffect(() => {
     if (gone) dismiss()
@@ -247,7 +249,7 @@ export function CloseConfirmation() {
   if (!pending || !run) return null
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) dismiss() }}>
-      <AlertDialogContent className="max-w-[min(480px,calc(100%-2rem))]">
+      <AlertDialogContent {...returnFocus} className="max-w-[min(480px,calc(100%-2rem))]">
         <AlertDialogHeader className="min-w-0">
           <AlertDialogTitle>Close this session anyway?</AlertDialogTitle>
           <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>

@@ -2818,9 +2818,11 @@ subsessions ends or its cleanup state changes, and when the tab returns to the f
 It is one row: "Finished · *fact*" behind a disclosure arrow, then its
 buttons, which wrap to a second line on a narrow screen, lined up with
 "Finished". The fact is what
-the check says of the session's own work: "merged into *base branch*" (in
+the check says of the session's own work: "merged into *branch*" (in
 the done colour) when it reports `merged_pull_request` and no pull request
-of the session is still open, then one short phrase per warning, most
+of the session is still open, naming the base branch of the session's pull
+request when the header found it merged and the session's base branch
+otherwise, then one short phrase per warning, most
 pressing first, joined with " · "; unmerged commits take the warning
 colour (`text-state-needs-you`):
 
@@ -2830,7 +2832,7 @@ colour (`text-state-needs-you`):
 | several | 3 PRs open |
 | `unmerged_work` | commits not merged into main |
 | `messages` | 3 unread or recent messages from other sessions |
-| `awaited` | 2 sessions wait on it |
+| `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
 | `subsessions` | 2 unfinished subsessions |
 | `cleanup_pending` | the server's detail |
 | `protected` | protected |
@@ -2864,9 +2866,9 @@ unmerged commits, so a click over those alone closes at once. Over any
 other warning of the session's own the button reads **Close anyway…** and
 the click opens `CloseConfirmation`, which describes the close with the
 panel's line and lists them, a boot error worded as a merged close
-acknowledges it. A lead button with nothing to warn of carries a 1px
-accent border at 60% over `bg-accent-soft`, in accent text. On a
-`completed` session the button is always **Mark complete**, never opens
+acknowledges it. Cancel or Escape returns focus to the lead button. A
+lead button with nothing to warn of carries a 1px accent border at 60%
+over `bg-accent-soft`, in accent text. On a `completed` session the button is always **Mark complete**, never opens
 the dialog, and the line reads "The session has already ended; Mark
 complete records that its result is accepted."
 Every button is `secondary`: the header's **Review** stays the one filled
@@ -3179,7 +3181,7 @@ after a check that failed, sends `run.close` with that text as `acknowledged`
 and says closing does not capture the VM's work, which stays until a later
 try captures it or the session is deleted; that lets a session whose VM cannot boot close
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
+On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`), and closing the dialog returns focus to what had it when the dialog opened (`useReturnFocus`); the finish box hands over its lead button (`handOverFocus`), which loses focus while it is disabled for the second read. Closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box names the
 warnings on its row, runs the command without `closes`, and opens
