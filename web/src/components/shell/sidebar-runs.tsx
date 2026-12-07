@@ -528,7 +528,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         )}
       >
         {workspaceName && <span className="text-muted">{workspaceName} · </span>}
-        <span className={cn(!recedes && 'font-medium', (lifted || (recedes && !selected)) && 'text-recede')}>{title}</span>
+        <span className={cn(!recedes && 'font-medium', lifted ? 'text-muted' : recedes && !selected && 'text-recede')}>{title}</span>
         <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
       </ListRow>
     </RunDetails>
