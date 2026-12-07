@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Two launches by one member provision at once: the launcher's admission
@@ -365,6 +366,214 @@ func TestFailedLaunchHandedOffAfterStopForParentIsNotTheParentsStop(t *testing.T
 	}
 	if got := e.git.commitsFor(id); len(got) != 0 {
 		t.Fatalf("commits = %v, want none", got)
+	}
+}
+
+// Who stops a subsession, how far it is, and when a handoff detaches it from
+// its parent. A member's stop always stands. A parent's stands once its
+// effect has begun: the launch ending, or the container stopping. One that
+// has not begun on a detached subsession is refused and leaves no trace.
+// Stages: admitted; creating (in Runtime.Create); created (the container
+// exists, before running); in flight (Runtime.Stop entered); stopped
+// (Runtime.Stop returned); running. A handoff lands before the stop is
+// recorded, between its record and its effect, or after its effect began.
+func TestStopOutcomes(t *testing.T) {
+	t.Parallel()
+	const (
+		parentStands = "parent's stop stands"
+		memberStands = "member's stop stands"
+		refused      = "refused, no trace"
+	)
+	type cell struct{ who, stage, handoff, want string }
+	var cells []cell
+	for _, stage := range []string{"admitted", "creating", "created", "running"} {
+		cells = append(cells, cell{"member", stage, "any", memberStands})
+		for _, handoff := range []string{"before", "between", "after"} {
+			cells = append(cells, cell{"member then parent", stage, handoff, memberStands})
+			// With a container, the parent's stop has stopped it before
+			// the member's is made.
+			want := memberStands
+			if (stage == "created" || stage == "running") && handoff != "before" {
+				want = parentStands
+			}
+			cells = append(cells, cell{"parent then member", stage, handoff, want})
+		}
+	}
+	cells = append(cells,
+		cell{"parent", "admitted", "before", refused},
+		cell{"parent", "admitted", "between", refused},
+		cell{"parent", "admitted", "after", parentStands},
+		cell{"parent", "creating", "before", refused},
+		cell{"parent", "creating", "between", refused},
+		cell{"parent", "creating", "after", parentStands},
+		cell{"parent", "created", "before", refused},
+		cell{"parent", "created", "between", parentStands},
+		cell{"parent", "in flight", "after", parentStands},
+		cell{"parent", "stopped", "after", parentStands},
+		cell{"parent", "running", "before", refused},
+		cell{"parent", "running", "between", parentStands},
+		cell{"parent", "running", "after", parentStands},
+	)
+	for _, c := range cells {
+		t.Run(c.who+"/"+c.stage+"/"+c.handoff, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx := t.Context()
+			var detached, armed atomic.Bool
+			// A pending launch's stop is asked once as it is recorded, a
+			// supervised one's twice; "between" detaches right after.
+			recordAsks := int32(2)
+			if c.stage == "admitted" {
+				recordAsks = 1
+			}
+			var asks atomic.Int32
+			check := func() error {
+				if n := asks.Add(1); c.handoff == "between" && n > recordAsks {
+					detached.Store(true)
+				}
+				if detached.Load() {
+					return detachedMeanwhile
+				}
+				return nil
+			}
+			destroyed, entered := make(chan struct{}), make(chan struct{})
+			var destroyOnce, enterOnce sync.Once
+			e.rt.destroyHook = func(runtime.ID) {
+				if armed.Load() && c.handoff == "after" {
+					detached.Store(true)
+					destroyOnce.Do(func() { close(destroyed) })
+				}
+			}
+			e.rt.stopHook = func() {
+				if !armed.Load() || c.handoff != "after" || c.stage == "admitted" || c.stage == "creating" || c.stage == "stopped" {
+					return
+				}
+				detached.Store(true)
+				if c.stage == "in flight" {
+					enterOnce.Do(func() { close(entered) })
+					select {
+					case <-destroyed:
+					case <-time.After(10 * time.Second):
+						t.Error("the launch did not end while the parent's stop was in flight")
+					}
+				}
+			}
+			var answer error
+			answered := false
+			parentStop := func(run domain.RunID) {
+				armed.Store(true)
+				answer, answered = e.sched.StopForParent(context.Background(), run, "run-parent", check), true
+			}
+			memberStop := func(run domain.RunID) {
+				if err := e.sched.Kill(ctx, run, e.member.ID); err != nil {
+					t.Errorf("member's stop: %v", err)
+				}
+			}
+			var id domain.RunID
+			stop := func(run domain.RunID) {
+				id = run
+				if c.handoff == "before" {
+					detached.Store(true)
+				}
+				switch c.who {
+				case "member":
+					memberStop(run)
+				case "parent":
+					parentStop(run)
+				case "member then parent":
+					memberStop(run)
+					parentStop(run)
+				case "parent then member":
+					parentStop(run)
+					memberStop(run)
+				}
+				if c.stage == "stopped" {
+					detached.Store(true)
+				}
+			}
+			activeRun := func() domain.RunID {
+				active, err := e.db.ListActiveRuns(ctx)
+				if err != nil || len(active) != 1 {
+					t.Errorf("active sessions = %v, %v; want the launching run", active, err)
+					return ""
+				}
+				return active[0].ID
+			}
+			var opts domain.LaunchOptions
+			inFlight := make(chan struct{})
+			switch c.stage {
+			case "admitted":
+				opts.Admitted = func() { stop(activeRun()) }
+			case "creating":
+				var once sync.Once
+				e.rt.createHook = func() { once.Do(func() { stop(activeRun()) }) }
+			case "created", "stopped":
+				e.git.watchHook = stop
+			case "in flight":
+				e.git.watchHook = func(run domain.RunID) {
+					go func() {
+						defer close(inFlight)
+						stop(run)
+					}()
+					select {
+					case <-entered:
+					case <-time.After(10 * time.Second):
+						t.Error("the parent's stop did not reach the container")
+					}
+				}
+			}
+			run, launchErr := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, opts)
+			if c.stage == "running" {
+				if launchErr != nil {
+					t.Fatalf("launch: %v", launchErr)
+				}
+				e.waitStoreStatus(t, run.ID, domain.RunRunning)
+				stop(run.ID)
+			}
+			if c.stage == "in flight" {
+				<-inFlight
+			}
+			if c.who != "member" {
+				if !answered {
+					t.Fatal("the parent's stop was never made")
+				}
+				switch {
+				case c.handoff == "before" && !errors.Is(answer, detachedMeanwhile):
+					t.Fatalf("parent's stop = %v, want the refusal %v", answer, detachedMeanwhile)
+				case c.handoff != "before" && answer != nil:
+					t.Fatalf("parent's stop = %v, want it recorded", answer)
+				}
+			}
+			if c.want == refused {
+				if launchErr != nil {
+					t.Fatalf("launch after a refused stop: %v", launchErr)
+				}
+				e.waitStoreStatus(t, run.ID, domain.RunRunning)
+				if got := e.git.commitsFor(run.ID); len(got) != 0 {
+					t.Fatalf("commits = %v, want none", got)
+				}
+				return
+			}
+			if c.stage != "running" && launchErr == nil {
+				t.Fatal("a launch whose stop stands succeeded")
+			}
+			var r *domain.Run
+			waitFor(t, "the session ends", func() bool {
+				var err error
+				r, err = e.db.GetRun(ctx, id)
+				return err == nil && r.Status.Terminal()
+			})
+			wantStatus, wantReason := domain.RunAbandoned, "killed"
+			if c.want == parentStands {
+				wantReason = stoppedByParentReason + "run-parent"
+				if c.stage == "running" {
+					wantStatus = domain.RunCompleted
+				}
+			}
+			if r.Status != wantStatus || r.Reason != wantReason {
+				t.Fatalf("session = %s (%q), want %s (%q)", r.Status, r.Reason, wantStatus, wantReason)
+			}
+		})
 	}
 }
 
