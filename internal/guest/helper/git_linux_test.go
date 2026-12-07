@@ -586,7 +586,10 @@ func TestServerRefusesWhatAHostileVMSends(t *testing.T) {
 			}
 			select {
 			case ev := <-p.diffs:
-				t.Fatalf("server published %+v from a hostile VM", ev.Payload)
+				// A refused snapshot marks the diff not current, and nothing else.
+				if d, ok := ev.Payload.(events.RunDiffPayload); !ok || d.NotCurrent == nil || d.Tree != "" || len(d.Files) != 0 {
+					t.Fatalf("server published %+v from a hostile VM", ev.Payload)
+				}
 			default:
 			}
 			store := filepath.Join(filepath.Dir(p.repo), "..", "checkouts", string(testRun)+".diffsnap")
@@ -784,7 +787,9 @@ func TestServerBoundsAHostilePackReceive(t *testing.T) {
 		expectRefused(t, liar)
 		select {
 		case ev := <-p.diffs:
-			t.Fatalf("server published %+v from an oversized pack", ev.Payload)
+			if d, ok := ev.Payload.(events.RunDiffPayload); !ok || d.NotCurrent == nil || d.Tree != "" || len(d.Files) != 0 {
+				t.Fatalf("server published %+v from an oversized pack", ev.Payload)
+			}
 		default:
 		}
 	})
