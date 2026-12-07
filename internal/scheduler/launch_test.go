@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -341,47 +340,6 @@ func TestStopForParentHandedOffBeforeItEndsTheLaunch(t *testing.T) {
 	}
 }
 
-// A parent's stop recorded while its child's container is created shows on
-// the timeline where it ends the launch, and not at all when a handoff
-// took it back first.
-func TestStopForParentDuringCreateShowsWhereItEndsTheLaunch(t *testing.T) {
-	t.Parallel()
-	for _, later := range []error{nil, detachedMeanwhile} {
-		t.Run(fmt.Sprint("later check ", later), func(t *testing.T) {
-			t.Parallel()
-			e := newTestEnv(t, nil)
-			sub := e.subscribe(t)
-			var id domain.RunID
-			stop := stopThenAnswer(t, e, later)
-			e.rt.createHook = func() {
-				if active, err := e.db.ListActiveRuns(t.Context()); err == nil && len(active) == 1 {
-					id = active[0].ID
-				}
-				stop()
-			}
-			_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
-			if later == nil {
-				if err == nil {
-					t.Fatal("a launch its parent stopped succeeded")
-				}
-				waitTimelineEvent(t, sub, id, events.TimelineKill)
-				return
-			}
-			if err != nil {
-				t.Fatalf("launch of a child handed off after its parent's stop: %v", err)
-			}
-			for ev := range sub.Events() {
-				if p, ok := ev.Payload.(events.TimelinePayload); ok && p.Kind == events.TimelineKill {
-					t.Fatal("a stop a handoff took back shows on the timeline")
-				}
-				if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == id && p.To == domain.RunRunning {
-					break
-				}
-			}
-		})
-	}
-}
-
 // A launch that fails after a parent's stop was recorded and the child was
 // handed off fails on its own: it is not recorded as stopped by the parent
 // and nothing is committed for that stop.
@@ -461,6 +419,7 @@ func TestStopOutcomes(t *testing.T) {
 		t.Run(c.who+"/"+c.stage+"/"+c.handoff, func(t *testing.T) {
 			t.Parallel()
 			e := newTestEnv(t, nil)
+			sub := e.subscribe(t)
 			ctx := t.Context()
 			var detached, armed atomic.Bool
 			// A pending launch's stop is asked once as it is recorded, a
@@ -595,8 +554,17 @@ func TestStopOutcomes(t *testing.T) {
 				if got := e.git.commitsFor(run.ID); len(got) != 0 {
 					t.Fatalf("commits = %v, want none", got)
 				}
+				for ev := range sub.Events() {
+					if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineKill {
+						t.Fatal("a refused stop shows on the timeline")
+					}
+					if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == run.ID && p.To == domain.RunRunning {
+						break
+					}
+				}
 				return
 			}
+			waitTimelineEvent(t, sub, id, events.TimelineKill)
 			if c.stage != "running" && launchErr == nil {
 				t.Fatal("a launch whose stop stands succeeded")
 			}
