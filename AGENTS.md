@@ -164,10 +164,13 @@ ignores it, so copy it and fill in the copy:
 `cp .github/pull_request_template.md /tmp/pr-body.md`.
 
 - The first line states the goal in one sentence. The change does not grow
-  past that goal. One task ships as one pull request; more than one needs
-  the go-ahead of the person who gave the task, and a plan they approved is
+  past that goal. Keep pull requests small, and split a task where a part
+  ships and is reviewed on its own, such as a refactor or a migration the
+  change builds on. Never split one per file, per commit type or per review
+  finding. Most tasks are one to three pull requests; more needs the
+  go-ahead of the person who gave the task, and a plan they approved is
   that go-ahead for the cut it names. A brief that names two unrelated
-  changes is two tasks. Size alone is no reason to split.
+  changes is two tasks.
 - A change to what a person sees has `## What it looks like` as its first
   heading: dark-mode screenshots at desktop and phone width, before and
   after where there was a before, shown inline; then two lines of plain
