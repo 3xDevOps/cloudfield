@@ -97,7 +97,7 @@ describe('frozen terminal presentation', () => {
 
   it('records soft wraps and leaves the cell a pushed wide character skipped empty but in place', async () => {
     const terminal = openTerminal(7)
-    await writeTerminal(terminal, 'ab漢字漢字漢字')
+    await writeTerminal(terminal, '\x1b[41mab漢字漢字漢字\x1b[0m')
     const frozen = captureTerminalPresentation(terminal)
     const surface = renderFrozen(frozen)
 
@@ -105,6 +105,8 @@ describe('frozen terminal presentation', () => {
     expect(surface.children[0].textContent).toBe('ab漢字')
     const boxes = Array.from(surface.children[0].querySelectorAll('span'))
     expect(boxes.reduce((cells, span) => cells + Number.parseFloat(span.style.width) * frozen.fontSize / frozen.cellWidth, 0)).toBe(frozen.cols)
+    expect(boxes[0].style.backgroundColor).not.toMatch(/^(transparent)?$/)
+    expect(boxes.at(-1)!.style.backgroundColor).toBe(boxes[0].style.backgroundColor)
   })
 
   it('escapes terminal text instead of restoring markup or interactive links', async () => {

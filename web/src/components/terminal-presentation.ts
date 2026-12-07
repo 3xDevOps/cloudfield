@@ -252,11 +252,6 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
         line.getCell(column, cell)
         const width = cell.getWidth()
         if (!width) continue
-        if (column === pushedOn && !cell.getChars()) {
-          flush()
-          html += `<span style="${boxStyle}width:${frozen.cellWidth / frozen.fontSize}em;"></span>`
-          continue
-        }
         const chars = cell.getChars() || ' '
         while (decorationIndex < decorations.length && decorations[decorationIndex].end <= column) decorationIndex++
         const renderedDecoration = decorations[decorationIndex]
@@ -286,6 +281,11 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
           const decoration = [cell.isUnderline() ? 'underline' : '', cell.isOverline() ? 'overline' : '',
             cell.isStrikethrough() ? 'line-through' : ''].filter(Boolean).join(' ') || 'none'
           style = escapeHTML(`color:${color};background-color:${bg};font-weight:${bold ? boldWeight : weight};font-style:${italic ? 'italic' : 'normal'};text-decoration:${decoration};${extendedDecoration}visibility:visible;`)
+        }
+        if (column === pushedOn && !cell.getChars()) {
+          flush()
+          html += `<span style="${boxStyle}width:${frozen.cellWidth / frozen.fontSize}em;${style}"></span>`
+          continue
         }
         // Combined glyphs get one explicit cell box: letter-spacing is per
         // character, not per buffer cell. Single-codepoint runs can be grouped.
