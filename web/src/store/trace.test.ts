@@ -285,10 +285,17 @@ describe('trace axis', () => {
     expect(performance.now() - started).toBeLessThan(20)
   })
 
-  it('keeps two labelled ticks on a narrow track', () => {
-    const axis = buildAxis(t0, t0 + 12 * 60 * minute, [], false)
-    const scale = 109 / axis.length
-    expect(axisMarks(axis, 0, axis.length - 40 / scale, scale).map((mark) => mark.label)).toEqual(['0s', '6h'])
+  it('labels at least two ticks on a narrow track, idle breaks or not', () => {
+    for (const track of [104, 168]) {
+      for (let length = 5000; length < 48 * 60 * minute; length *= 1.2) {
+        for (const [gaps, live] of [[[], false], [[], true], [[{ from: t0 + length * 0.15, to: t0 + length * 0.15 + 120 * minute }], false]] as const) {
+          const axis = buildAxis(t0, t0 + length + (gaps.length ? 120 * minute : 0), [...gaps], live)
+          const scale = track / axis.length
+          const labels = axisMarks(axis, 0, axis.length - 40 / scale, scale)
+          expect(labels.filter((mark) => mark.kind === 'tick').length, `${Math.round(length)}ms in ${track}px`).toBeGreaterThanOrEqual(2)
+        }
+      }
+    }
   })
 
   it('marks history before the first held item as not loaded', () => {

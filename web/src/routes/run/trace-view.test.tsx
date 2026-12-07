@@ -124,6 +124,14 @@ describe('TraceView', () => {
     expect(screen.queryByText('Tokens')).toBeNull()
   })
 
+  it('shows the whole status history error above a narrow trace', async () => {
+    sizedViewport(600, 30, 400)
+    vi.mocked(api.workspaceTimeline).mockRejectedValueOnce(new Error('workspace.timeline: permission denied'))
+    show(twoTurns())
+    expect(await screen.findByText('workspace.timeline: permission denied')).toBeDefined()
+    expect(screen.getByText('Status history not read')).toBeDefined()
+  })
+
   it('marks tokens and cost as floors when the history read stops at its cap', async () => {
     let newest = 10_000
     vi.mocked(api.workspaceTimeline).mockImplementation(async () => {

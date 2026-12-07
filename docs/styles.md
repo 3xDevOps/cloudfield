@@ -536,7 +536,7 @@ Use compact workbench geometry rather than landing-page ornament:
   3×2 grid when stacked), a 29px axis header, a 256px span pane and 30px
   rows (44px coarse). Below 561px of its own width the time column takes
   28% of it (104px to 168px) and the span pane the rest, with each row's
-  duration at the end of its name. Each level indents 14px (10px narrow),
+  duration right-aligned at the pane's end. Each level indents 14px (10px narrow),
   up to the sixth. Span glyphs sit in 20px seam-bordered `bg-chrome` tiles in
   `text-muted`; the details use a 30px tile.
 - The template library: a 256px list pane (224px in the composer and palette

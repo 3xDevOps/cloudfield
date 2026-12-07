@@ -315,6 +315,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
         />
         <HistoryNotice run={run} paged={data.paged} />
         <SubsessionsNotice run={run} className="border-b border-seam px-4" />
+        {!wide && root.laneError && <Callout tone="failed" title="Status history not read" className="m-2">{root.laneError}</Callout>}
         <div className="relative flex min-h-0 flex-1 flex-col">
           <TraceAxisHeader
             marks={marks}

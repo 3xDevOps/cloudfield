@@ -247,7 +247,6 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
   const { wide, axis, pane, track } = geometry
   const duration = span.end === null ? undefined : spanDuration(span, 0)
   const pad = (Math.min(row.level, maxIndentLevel) - 1) * (wide ? 14 : 10) + 8
-  const laneError = span.laneError && `Status history not read: ${span.laneError}`
   return (
     <div
       ref={(element) => register(row.key, element)}
@@ -273,7 +272,6 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
     >
       <div className="flex h-full min-w-0 shrink-0 items-center gap-2 pr-3" style={{ width: pane, paddingLeft: pad }}>
         <RowLabel row={row} wide={wide} />
-        {!wide && laneError && <span className="min-w-0 flex-1 basis-0 truncate text-ui-xs text-state-failed" title={laneError}>{laneError}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <Trailing row={row} />
           {!wide && slowest && <span aria-hidden className="size-1.5 rounded-full bg-icon-faint" />}
@@ -288,9 +286,9 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
         <div className="absolute inset-x-0 top-1/2 h-3.5 -translate-y-1/2">
           <Bar span={span} axis={axis} />
         </div>
-        {wide && laneError && (
+        {wide && span.laneError && (
           <span className="absolute inset-y-0 left-1.5 flex max-w-[60%] items-center text-ui-xs text-state-failed">
-            <span className="truncate">{laneError}</span>
+            <span className="truncate">Status history not read: {span.laneError}</span>
           </span>
         )}
         {wide && span.kind !== 'notice' && (duration === undefined

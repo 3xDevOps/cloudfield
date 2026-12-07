@@ -129,16 +129,26 @@ export interface AxisMark {
 const tickSpacing = 72
 const labelRoom = 52
 
+/** At most the room a tick's label takes: its inset and 8px a character. */
+function labelWidth(mark: AxisMark): number {
+  return 6 + mark.label.length * 8
+}
+
 /** The label of a break, after it: an open one reads its length as of the last axis change. */
 export function gapLabel(gap: Gap): string {
   return gap.unknown ? 'Not loaded' : `${roughDuration(gap.to - gap.from)} idle`
 }
 
-/** Tick labels in elapsed run time inside each active stretch in view, and a label after each break, kept apart. */
+/**
+ * Tick labels in elapsed run time inside each active stretch in view, and a label after each break, kept apart.
+ * A track too narrow for two ticks at the usual spacing labels only ticks, at the widest step that fits twice,
+ * kept apart by their labels' width, so it always shows a scale; its breaks show as bands alone.
+ */
 export function axisMarks(axis: Axis, from: number, to: number, pxPerMs: number): AxisMark[] {
-  // A narrow track spaces ticks closer, so it still shows two.
-  const spacing = Math.max(labelRoom, Math.min(tickSpacing, ((to - from) * pxPerMs) / 2))
-  const step = ladder.find((candidate) => candidate * pxPerMs >= spacing) ?? ladder.at(-1)!
+  const narrow = (to - from) * pxPerMs < 2 * tickSpacing
+  const step = narrow
+    ? (ladder.filter((candidate) => candidate <= (to - from) / 2).at(-1) ?? ladder[0]!)
+    : (ladder.find((candidate) => candidate * pxPerMs >= tickSpacing) ?? ladder.at(-1)!)
   const low = from - labelRoom / pxPerMs
   const marks: AxisMark[] = []
   const pieces: Interval[] = []
@@ -164,9 +174,9 @@ export function axisMarks(axis: Axis, from: number, to: number, pxPerMs: number)
   if (lastGap?.open) marks.push({ a: axisAt(axis, lastGap.from) + axis.breakMs, label: gapLabel(lastGap), kind: 'break' })
   const kept: AxisMark[] = []
   for (const mark of marks) {
-    if (mark.a < low || mark.a > to) continue
+    if (mark.a < low || mark.a > to || (narrow && mark.kind !== 'tick')) continue
     const previous = kept.at(-1)
-    if (previous && (mark.a - previous.a) * pxPerMs < labelRoom) {
+    if (previous && (mark.a - previous.a) * pxPerMs < (narrow ? labelWidth(previous) : labelRoom)) {
       if (mark.kind === 'tick') continue
       kept.pop()
     }
