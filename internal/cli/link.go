@@ -183,12 +183,20 @@ func linkConfig(cfg, prev Config, name string) Config {
 		cfg.Repo = prev.Repo
 	}
 	cfg.Links, cfg.Repos = prev.Links, prev.Repos
-	// Git remotes of an edge link name only its server id, and edge-ssh
-	// finds the link by that id: a replaced edge default stays, named by
-	// its server id.
-	if prev.ServerID != "" && prev.ServerID != cfg.ServerID &&
-		!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.ServerID == prev.ServerID }) {
-		cfg = UpsertLink(cfg, namedLink(prev.ServerID, prev))
+	// A replaced default stays saved, named by its server id or address, so
+	// linking another server never forgets one. Git remotes of an edge link
+	// name only its server id, and edge-ssh finds the link by that id.
+	replaced := false
+	switch {
+	case prev.ServerID != "":
+		replaced = prev.ServerID != cfg.ServerID &&
+			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.ServerID == prev.ServerID })
+	case prev.Addr != "":
+		replaced = (cfg.ServerID != "" || cfg.Addr != prev.Addr) &&
+			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.ServerID == "" && l.Addr == prev.Addr })
+	}
+	if replaced {
+		cfg = UpsertLink(cfg, namedLink(cmp.Or(prev.ServerID, prev.Addr), prev))
 	}
 	if name == "" {
 		return cfg

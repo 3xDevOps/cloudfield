@@ -91,6 +91,30 @@ func TestLinkConfigKeepsLinkedClones(t *testing.T) {
 
 // A repo's edge remote names only its server id, so a link that replaces
 // an edge default must keep that server reachable by id.
+func TestLinkConfigKeepsReplacedAddressDefault(t *testing.T) {
+	a := Config{Addr: "a:2222", User: "aether", Repo: "/src/a"}
+	for _, next := range []Config{
+		{Addr: "b:2222", User: "aether"},
+		{User: "aether", EdgeURL: "https://edge.example", ServerID: "bbbb"},
+	} {
+		got := linkConfig(next, a, "")
+		if len(got.Links) != 1 || got.Links[0].Name != "a:2222" || got.Links[0].Addr != "a:2222" || got.Links[0].Repo != "/src/a" {
+			t.Fatalf("linking %+v kept %+v, want the replaced a:2222", next, got.Links)
+		}
+		back, ok := got.Named("a:2222")
+		if !ok || back.Addr != "a:2222" || back.ServerID != "" {
+			t.Fatalf("the kept link resolves to %+v", back)
+		}
+	}
+	if got := linkConfig(Config{Addr: "a:2222", User: "aether"}, a, ""); len(got.Links) != 0 {
+		t.Fatalf("re-linking the same address kept %+v", got.Links)
+	}
+	named := Config{Addr: "a:2222", Links: []NamedLink{{Name: "home", Addr: "a:2222"}}}
+	if got := linkConfig(Config{Addr: "b:2222"}, named, ""); len(got.Links) != 1 {
+		t.Fatalf("a default already saved under a name was kept twice: %+v", got.Links)
+	}
+}
+
 func TestLinkConfigKeepsReplacedEdgeDefault(t *testing.T) {
 	a := Config{Addr: "a:2222", User: "aether", Repo: "/src/a", EdgeURL: "https://edge.example", ServerID: "aaaa"}
 	for _, next := range []struct {

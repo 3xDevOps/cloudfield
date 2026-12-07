@@ -484,8 +484,9 @@ top to bottom:
    refuses the switch before the gateway moves, since the leave warning
    would stop the reload. **Link another server** opens onboarding's
    Connect step where the gateway serves `edge.link`; that step's callout
-   reads **Linked, but not answering** in place of **Connected** while the
-   linked server is unreachable. A button with more than one saved server
+   is titled **Link another server** and reads **Linked, but not
+   connected** in place of **Connected** while the linked server is
+   unreachable. A button with more than one saved server
    carries the workspace picker's up-down mark. While the server is
    unreachable the group stays in reach wherever the shell does (a saved
    page is painted), because the gateway answers it, not the server.
@@ -1644,12 +1645,17 @@ Removal also repairs the selection and open route before any refresh awaits.
 - **A total failure replaces the shell with one error page.** When nothing has
   hydrated and an error is recorded, `ConnectionError` takes the window
   instead of an empty sidebar and an empty board behind a toast. On the
-  local gateway it is not a dead end for a person with another saved
-  server: the header names the server that failed, and **Use another
-  server** lists the others with **Switch** (`link.switch`, which dials
-  the server it moves to, so the stopped one is not asked). It is not
-  offered for an expired dashboard token or a stopped gateway, which
-  cannot answer it. Which hop
+  local gateway it is never a dead end: the header names the server that
+  failed, and **Use another server** lists the other saved servers with
+  **Switch** (`link.switch`, which dials the server it moves to, so the
+  stopped one is not asked) and, where the gateway serves `edge.link`,
+  **Link another server**. That opens onboarding's Connect step, which
+  `App` shows without a hydrated server; while nothing new is linked the
+  step offers **Back** to the error page in place of **Continue**. A
+  server the new link replaces stays saved (`linkConfig` in
+  `internal/cli/link.go`), so it is in the list once it answers again.
+  Neither is offered for an expired dashboard token or a stopped gateway,
+  which cannot answer them. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
   the selected transport, `gateway` says the local `cfd gui` process

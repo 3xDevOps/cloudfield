@@ -169,9 +169,13 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
   return (
     <Step
       label="Connect"
-      title="Connect to your server"
-      lead="Cloudfield runs agents on a server: yours, or one you were invited to. Link this computer to it once."
-      actions={(connected || !local) && (
+      title={another ? 'Link another server' : 'Connect to your server'}
+      lead={another
+        ? 'The servers this computer already links to stay saved. Switch between them from the profile menu.'
+        : 'Cloudfield runs agents on a server: yours, or one you were invited to. Link this computer to it once.'}
+      actions={down ? (
+        <Button variant="secondary" onClick={() => useStore.getState().navigate('board')}>Back</Button>
+      ) : (connected || !local) && (
         <Button
           onClick={() => {
             if (pending) useStore.getState().reconnect()
@@ -189,7 +193,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
         </Callout>
       )}
       {connected && (
-        <Callout tone={pending || down ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : down ? 'Linked, but not answering' : 'Connected'}>
+        <Callout tone={pending || down ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : down ? 'Linked, but not connected' : 'Connected'}>
           {summary}
           {pending && member && (
             <> An admin approves you from <strong>Needs you</strong>, or runs <Code>cloudfield member approve {member.id}</Code>; then click Continue.</>

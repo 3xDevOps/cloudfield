@@ -318,8 +318,13 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{ link: 'another' }} client={client} />)
 
     const callout = (await screen.findByText(/^Linked to/)).closest('[data-slot="callout"]')
-    expect(callout?.textContent).toContain('Linked, but not answering')
+    expect(callout?.textContent).toContain('Linked, but not connected')
     expect(screen.queryByText('Connected')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Link another server' })).toBeDefined()
+    // Continue would open the Repository step on the server that is not answering.
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(useStore.getState().route.name).toBe('board')
   })
 
   it('shows a configured server without a repository and opens the repository choice', async () => {
