@@ -313,10 +313,6 @@ func (s *server) WriteCut(_ context.Context, req *guestpb.HomeWriteRequest) (*gu
 		if n, err = unix.Pwrite(fd, data, 0); err != nil {
 			return errnoOf(err)
 		}
-		st, statErr := statFD(fd)
-		if statErr != 0 || int64(st.Size) <= int64(n) {
-			return statErr
-		}
 		return errnoOf(unix.Ftruncate(fd, int64(n)))
 	})
 	if errno != 0 {
