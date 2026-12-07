@@ -2816,18 +2816,20 @@ or a `completed` one whose `review` is `ready` or `later`). The box reads
 changes, when a `run.pr` event arrives for it, when one of its direct
 subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
 It is one row: "Finished · *fact*" behind a disclosure arrow, then its
-buttons, which wrap to a second line on a narrow screen. The fact is what
+buttons, which wrap to a second line on a narrow screen, lined up with
+"Finished". The fact is what
 the check says of the session's own work: "merged into *base branch*" (in
 the done colour) when it reports `merged_pull_request` and no pull request
 of the session is still open, then one short phrase per warning, most
-pressing first, joined with " · ":
+pressing first, joined with " · "; unmerged commits take the warning
+colour (`text-state-needs-you`):
 
 | Warning | Phrase |
 | --- | --- |
 | one open pull request | PR #412 open, with the checks summary the header already holds |
 | several | 3 PRs open |
-| `unmerged_work` | not merged into main |
-| `messages` | 3 recent messages |
+| `unmerged_work` | commits not merged into main |
+| `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | 2 sessions wait on it |
 | `subsessions` | 2 unfinished subsessions |
 | `cleanup_pending` | the server's detail |
@@ -2843,11 +2845,11 @@ The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch* and closes the session. The branch stays; Relaunch can reopen it
-while its sandbox is kept.", plus "Asleep: closing tries to wake it to
-commit its files; its processes end either way." for a session saved to
-disk), and the summary of the session's latest success report. That line
-is the lead button's `aria-describedby` and its tooltip. The panel starts
-closed and is not remembered.
+while its sandbox is kept."), for a session saved to disk "Asleep: closing
+tries to wake it to commit its files; its processes end either way." on
+its own line, and the summary of the session's latest success report. The
+two lines about the close are the lead button's `aria-describedby` and its
+tooltip. The panel starts closed and is not remembered.
 
 The lead button is **Mark complete**, or **Close as merged** when the work
 is merged; with a warning or a failed check it is **Close anyway**, the
@@ -2860,13 +2862,13 @@ own `cleanup_pending` warning shows its `boot_error` sends that text as
 `acknowledged`. The row states the git facts, an open pull request and
 unmerged commits, so a click over those alone closes at once. Over any
 other warning of the session's own the button reads **Close anyway…** and
-the click opens `CloseConfirmation`, which lists them, a boot error worded
-as a merged close acknowledges it. A lead button with
-nothing to warn of carries the suggested-button accent
-([styles.md](styles.md#primitives)). On a `completed` session the button is
-always **Mark complete**, never opens the dialog, and the line reads "The
-session has already ended; Mark complete records that its result is
-accepted."
+the click opens `CloseConfirmation`, which describes the close with the
+panel's line and lists them, a boot error worded as a merged close
+acknowledges it. A lead button with nothing to warn of carries a 1px
+accent border at 60% over `bg-accent-soft`, in accent text. On a
+`completed` session the button is always **Mark complete**, never opens
+the dialog, and the line reads "The session has already ended; Mark
+complete records that its result is accepted."
 Every button is `secondary`: the header's **Review** stays the one filled
 action. No button takes focus on its own.
 
@@ -2916,8 +2918,8 @@ request linked. A check that failed shows its error
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
 outcome and names the session's open pull requests and unmerged commits on
-the strip ("Interrupted 5 minutes ago · … · PR #412 open · not merged into
-main"), its arrow opening their lines, as information, to any viewer, one
+the strip ("Interrupted 5 minutes ago · … · PR #412 open · commits not
+merged into main"), its arrow opening their lines, as information, to any viewer, one
 who may not archive it included: the server refuses only a completed
 session's archive, so **Archive** stays. With nothing to name the strip has
 no arrow. A check that failed shows its error with **Check

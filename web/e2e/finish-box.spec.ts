@@ -89,7 +89,7 @@ test('work merged into its base closes as merged, then Archive opens the next se
 
 test('unmerged work is named on the row and Close anyway closes without a second dialog', async ({ page, aether }) => {
   const { sent } = await open(page, aether, { check: { warnings: [unmerged] } })
-  const row = box(page).getByRole('button', { name: 'Finished · not merged into main' })
+  const row = box(page).getByRole('button', { name: 'Finished · commits not merged into main' })
   await expect(row).toBeVisible()
   expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(36)
   await row.click()
@@ -122,10 +122,11 @@ test('an admin closes a teammate’s session from its page, told whose it is', a
 test('a close over unread mail asks in a dialog that lists it', async ({ page, aether }) => {
   const mail = { kind: 'messages', count: 1, run_ids: ['run-finish-2'], detail: '1 message from run-finish-2 (Rename the billing webhooks)' }
   const { sent } = await open(page, aether, { check: { warnings: [unmerged, mail] } })
-  await expect(box(page).getByRole('button', { name: 'Finished · not merged into main · 1 recent message' })).toBeVisible()
+  await expect(box(page).getByRole('button', { name: 'Finished · commits not merged into main · 1 unread or recent message from another session' })).toBeVisible()
   await box(page).getByRole('button', { name: 'Close anyway…' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Close this session anyway?' })
   await expect(dialog).toContainText('1 message from')
+  await expect(dialog).toContainText('Close anyway commits any uncommitted files to cloudfield/run-finish-1 and closes the session.')
   expect(sent).toEqual([])
   await dialog.getByRole('button', { name: 'Close anyway' }).click()
   await expect(box(page)).toContainText('Marked complete')

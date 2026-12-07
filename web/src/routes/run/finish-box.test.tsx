@@ -148,10 +148,12 @@ describe('FinishBox', () => {
     seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'running', state: 'working' })])
     render(<><Box /><CloseConfirmation /></>)
     const close = await screen.findByRole('button', { name: 'Close anyway…' })
-    expect(button(/^Finished · /).textContent).toBe('Finished · not merged into main · 1 unfinished subsession')
+    expect(button(/^Finished · /).textContent).toBe('Finished · commits not merged into main · 1 unfinished subsession')
     expect(box()?.textContent).toContain('Unfinished subsessions close with it:Write the backoff test')
     fireEvent.click(close)
     const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
+    expect(dialog.textContent).toContain('Close anyway commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays;')
+    expect(dialog.textContent).not.toContain('records it as')
     expect(api.runReview).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close anyway' }))
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
@@ -241,7 +243,10 @@ describe('FinishBox', () => {
     seed({ asleep_since: '2026-08-14T10:00:00Z', asleep_saved: true })
     render(<Box />)
     const complete = await screen.findByRole('button', { name: 'Mark complete' })
-    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Asleep: closing tries to wake it to commit its files; its processes end either way.')
+    expect(complete.getAttribute('aria-describedby')?.split(' ').map((id) => document.getElementById(id)?.textContent)).toEqual([
+      expect.stringMatching(/^Mark complete commits any uncommitted files/),
+      'Asleep: closing tries to wake it to commit its files; its processes end either way.',
+    ])
   })
 
   it('offers a teammate’s session to a member who may close it, under the owner’s name', async () => {
@@ -399,7 +404,7 @@ describe('FinishBox', () => {
       checks({ warnings: [openPR, unmerged, { kind: 'messages', count: 2, detail: '2 messages are queued' }] })
       seed({ status, state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
       render(<Box />)
-      fireEvent.click(await screen.findByRole('button', { name: / · PR #412 open · not merged into main$/ }))
+      fireEvent.click(await screen.findByRole('button', { name: / · PR #412 open · commits not merged into main$/ }))
       expect(screen.getByRole('link', { name: 'acme/shop#412' })).toBeDefined()
       expect(box()?.textContent).toContain('are not merged')
       expect(box()?.textContent).not.toContain('messages are queued')

@@ -317,8 +317,8 @@ woken, which is inexact for unread mail from another session.
 
 A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
-affects, such as **Finished · merged into main** or **Finished · not merged
-into main**; its arrow opens the list. It offers the close that fits:
+affects, such as **Finished · merged into main** or **Finished · commits not
+merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
   the branch and keeps the container like **Close**. The row offers it when

@@ -252,7 +252,7 @@ export function CloseConfirmation() {
           <AlertDialogTitle>Close this session anyway?</AlertDialogTitle>
           <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>
           <AlertDialogDescription>
-            {pending.command.label}: records it as {pending.outcome} and closes the session.
+            {pending.description ?? <>{pending.command.label}: records it as {pending.outcome} and closes the session.</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">

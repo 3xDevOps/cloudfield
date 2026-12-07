@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { byRisk, CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight } from '@/components/icons'
@@ -146,6 +146,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   const [changed, setChanged] = useState(false)
   const [open, setOpen] = useState(false)
   const does = useId()
+  const sleeps = useId()
   const panel = useId()
 
   const live = !isTerminal(run.status)
@@ -159,6 +160,13 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   // The row states the git facts, so the click acknowledges them; anything else is listed in CloseConfirmation first.
   const confirms = live && Boolean(shown && !shown.error && shown.warnings.some((w) => !w.subsession && w.kind !== 'pull_request' && w.kind !== 'unmerged_work'))
   const command = mergedClose ? { ...closeCommand(run.id, 'merged', closeAcknowledges(shown)), disabled: mergedClose.disabled } : complete
+  const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
+  const description = [
+    live ? `${label} commits any uncommitted files to ${run.branch} and closes the session${asMerged ? ' as merged' : ''}.` : 'The session has already ended; Mark complete records that its result is accepted.',
+    live && (relaunches ? 'The branch stays; Relaunch can reopen it while its sandbox is kept.' : 'The branch stays.'),
+    owner && 'The close is recorded in your name.',
+  ].filter(Boolean).join(' ')
+  const asleep = live && run.asleep_since && run.asleep_saved ? 'Asleep: closing tries to wake it to commit its files; its processes end either way.' : undefined
 
   const press = useCallback(async () => {
     if (!check || !shown) return
@@ -182,21 +190,14 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
       setChanged(false)
       if (!confirms) await perform({ ...command, closes: undefined })
       else if (now.closeConfirmation) toast.info(closeBusyText)
-      else openCloseConfirmation({ check: shown, asked, outcome: asMerged ? 'merged' : 'completed', command: { ...command, closes: undefined } })
+      else openCloseConfirmation({ check: shown, asked, outcome: asMerged ? 'merged' : 'completed', command: { ...command, closes: undefined }, description })
     } finally {
       setBusy(false)
     }
-  }, [check, shown, confirms, asMerged, run.id, asked, set, command, perform, openCloseConfirmation])
+  }, [check, shown, confirms, asMerged, run.id, asked, set, command, perform, openCloseConfirmation, description])
 
   const pr = tracked.feedback?.pull_request
   const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> · {fact(shown, settled, run.base_branch, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
-  const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
-  const description = [
-    live ? `${label} commits any uncommitted files to ${run.branch} and closes the session${asMerged ? ' as merged' : ''}.` : 'The session has already ended; Mark complete records that its result is accepted.',
-    live && (relaunches ? 'The branch stays; Relaunch can reopen it while its sandbox is kept.' : 'The branch stays.'),
-    live && run.asleep_since && run.asleep_saved && 'Asleep: closing tries to wake it to commit its files; its processes end either way.',
-    owner && 'The close is recorded in your name.',
-  ].filter(Boolean).join(' ')
   if (run.review === 'later' && !reviewing) {
     return (
       <div className={className}>
@@ -209,14 +210,15 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   }
   return (
     <div className={className}>
-      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 coarse:pt-2.5 coarse:pb-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 coarse:gap-y-1.5">
           <div className="min-w-48 flex-1">
-            <WorkGroup wrap summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} onToggle={() => setOpen(!open)} />
+            {/* On touch the row hugs its text and keeps a 44px target in ::after; the relative button group stays above that target. */}
+            <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} onToggle={() => setOpen(!open)} />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-l-2 border-l-accent bg-accent-soft')} aria-describedby={does} hint={shown ? description : undefined} disabled={!shown || busy || command.disabled} onClick={() => void press()}>
+            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={() => void press()}>
               {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
             {notYet && <Button size="sm" variant="secondary" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
@@ -229,12 +231,13 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
             <Button size="sm" variant="quiet" onClick={again}>Check again</Button>
           </p>
         )}
-        <div id={panel} hidden={!open} className={panelLines}>
+        <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mt-2')}>
           {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
           {shown && !shown.error && shown.warnings.length > 0 && (
             <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
           )}
           <p id={does} hidden={!shown}>{description}</p>
+          {asleep && <p id={sleeps}>{asleep}</p>}
           {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
         </div>
       </section>
@@ -248,24 +251,24 @@ const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-au
 function fact(check: RunCloseCheck | undefined, settled: boolean, base: string | undefined, pr?: { number: number; text: string }) {
   if (!check) return <span className="text-muted">checking what closing affects…</span>
   if (check.error) return <span className="text-muted">could not check what closing affects</span>
-  const rest = phrases(check.warnings.filter((w) => !w.subsession), base, pr).join(' · ')
-  if (!settled) return <span className="text-text">{rest || 'no unmerged commits'}</span>
-  return <><span className="text-state-done">{base ? `merged into ${base}` : 'work merged'}</span>{rest && <span className="text-text"> · {rest}</span>}</>
+  const rest = phrases(check.warnings.filter((w) => !w.subsession), base, pr)
+  if (!settled) return <span className="text-text">{rest.length > 0 ? rest : 'no unmerged commits'}</span>
+  return <><span className="text-state-done">{base ? `merged into ${base}` : 'work merged'}</span>{rest.length > 0 && <span className="text-text"> · {rest}</span>}</>
 }
 
-/** One short phrase per kind of warning, most pressing first, so a row names every one. */
-function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { number: number; text: string }): string[] {
+/** One short phrase per kind of warning, most pressing first, joined with " · ", so a row names every one. */
+function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { number: number; text: string }): ReactNode[] {
   const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`)
-  return [...warnings].sort(byRisk).filter((w, i, all) => all.findIndex((o) => o.kind === w.kind) === i).map((w) => {
+  return [...warnings].sort(byRisk).filter((w, i, all) => all.findIndex((o) => o.kind === w.kind) === i).map((w): ReactNode => {
     switch (w.kind) {
       case 'pull_request': {
         const open = warnings.filter((o) => o.kind === 'pull_request').length
         return open > 1 ? `${open} PRs open` : `PR #${w.number} open${pr && pr.number === w.number ? ` · ${pr.text}` : ''}`
       }
       case 'unmerged_work':
-        return base ? `not merged into ${base}` : 'commits not merged'
+        return <span key="unmerged" className="text-state-needs-you">{base ? `commits not merged into ${base}` : 'commits not merged'}</span>
       case 'messages':
-        return w.count ? count(w.count, 'recent message', 'recent messages') : 'recent messages'
+        return w.count ? count(w.count, 'unread or recent message from another session', 'unread or recent messages from other sessions') : 'unread or recent messages from other sessions'
       case 'awaited':
         return count(w.run_ids?.length ?? 0, 'session waits on it', 'sessions wait on it')
       case 'subsessions':
@@ -275,7 +278,7 @@ function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { numb
       case 'protected':
         return 'protected'
     }
-  })
+  }).flatMap((phrase, i) => (i > 0 ? [' · ', phrase] : [phrase]))
 }
 
 const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
@@ -324,7 +327,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
             <div className="min-w-48 flex-1">
               <WorkGroup
                 wrap
-                summary={<span className="line-clamp-2">{line} · {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run.base_branch).join(' · ')}</span>}
+                summary={<span className="line-clamp-2">{line} · {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run.base_branch)}</span>}
                 expanded={expanded}
                 controls={panel}
                 onToggle={() => setExpanded(!expanded)}
@@ -342,7 +345,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
                 Archive
               </Button>
             )}
-            {blocked && <Button size="sm" variant="quiet" onClick={again}>Check again</Button>}
+            {blocked && <Button size="sm" variant="link" onClick={again}>Check again</Button>}
           </div>
         </div>
         {archive && holds?.error && (
@@ -364,7 +367,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
           </div>
         )}
         {next && (
-          <Button size="sm" variant="link" className="max-w-full self-start" onClick={() => open(next.id)}>
+          <Button size="sm" variant="link" className={cn('max-w-full self-start', listed && 'pl-5.5 coarse:pl-5.5')} onClick={() => open(next.id)}>
             <span className="truncate">Next to review: {runLabel(next)}</span>
             <ChevronRight aria-hidden />
           </Button>
