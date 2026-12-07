@@ -104,6 +104,43 @@ describe('adding files', () => {
   })
 })
 
+describe('pasting a copied selection', () => {
+  const paste = (html: string, plain: string) => {
+    const event = {
+      clipboardData: { files: [], items: [], getData: (type: string) => (type === 'text/html' ? html : type === 'text/plain' ? plain : '') },
+      preventDefault: vi.fn(),
+    }
+    return event as unknown as React.ClipboardEvent<HTMLTextAreaElement> & { preventDefault: ReturnType<typeof vi.fn> }
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('attaches the page images a copied message carries as markup and leaves its text to the browser', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, blob: async () => new Blob([new Uint8Array(4)], { type: 'image/png' }) }))
+    vi.stubGlobal('fetch', fetch)
+    const { result } = renderHook(() => useComposerImages(runID, true))
+    const event = paste('<p>too similar</p><img alt="" src="blob:http://localhost/1"><img src="https://example.com/x.png">', 'too similar\n\n')
+
+    act(() => result.current.onPaste(event))
+
+    await waitFor(() => expect(api.uploadTerminalImage).toHaveBeenCalledTimes(1))
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('blob:http://localhost/1')
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    expect(result.current.previews.map((p) => p.file.type)).toEqual(['image/png'])
+  })
+
+  it('names why a copied image could not be read back', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    const { result } = renderHook(() => useComposerImages(runID, true))
+    const event = paste('<img alt="" src="blob:http://localhost/gone">', '\n')
+
+    act(() => result.current.onPaste(event))
+
+    await waitFor(() => expect(result.current.uploadError).toBe('Could not paste the copied image: Failed to fetch'))
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(result.current.previews).toEqual([])
+  })
+})
+
 describe('the attach control', () => {
   it('opens the drop zone from the plus button and lists the files as they upload', async () => {
     let release = (_: { path: string }) => {}

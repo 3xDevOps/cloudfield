@@ -315,9 +315,10 @@ function MessageImage({ runID, messageID, index, name, onURL, onOpen }: MessageI
           {!loaded && <span role="status" className="absolute p-3 text-ui-sm text-muted">Loading {name.toLowerCase()}…</span>}
           {url && (
             <Button type="button" variant="quiet" aria-label={`Open ${name.toLowerCase()} full size`} className={cn('size-full coarse:h-full', focusRingInset)} onClick={onOpen}>
+              {/* The button names the picture; alt text here would be copied in place of the image. */}
               <img
                 src={url}
-                alt={name}
+                alt=""
                 className="size-full object-contain"
                 onLoad={(event) => {
                   setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })

@@ -74,6 +74,25 @@ export function usePreviewURL(image: ComposerImage): string | undefined {
   return url
 }
 
+/**
+ * A selection copied from a page, such as a sent message in the transcript,
+ * carries its images only as markup. Their blob: and data: sources belong to
+ * this page, so they can be read back; any other source would need CORS.
+ */
+function copiedImageSources(data: DataTransfer): string[] {
+  const html = data.getData('text/html')
+  if (!html.includes('<img')) return []
+  return Array.from(new DOMParser().parseFromString(html, 'text/html').images, (image) => image.getAttribute('src') ?? '')
+    .filter((src) => src.startsWith('blob:') || src.startsWith('data:image/'))
+}
+
+async function copiedImage(src: string): Promise<File> {
+  const response = await fetch(src)
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
+  const blob = await response.blob()
+  return new File([blob], '', { type: blob.type })
+}
+
 export interface ComposerImageState {
   attachments: string[]
   previews: ComposerImage[]
@@ -146,9 +165,16 @@ export function useComposerImages(runID: string, enabled: boolean): ComposerImag
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!enabled) return
     const files = clipboardFiles(event.clipboardData)
-    if (!files.length) return
-    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
-    void upload(files)
+    const sources = files.length ? [] : copiedImageSources(event.clipboardData)
+    if (!files.length && !sources.length) return
+    if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
+    if (files.length) {
+      void upload(files)
+      return
+    }
+    void Promise.all(sources.map(copiedImage)).then(upload, (cause: unknown) => {
+      saveComposerDraft(runID, { uploadError: `Could not paste the copied image: ${message(cause)}` })
+    })
   }
 
   return {

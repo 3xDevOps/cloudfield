@@ -73,7 +73,7 @@ test('a lone image is the attached image', async () => {
 test('a thumbnail fits its natural aspect ratio inside the 320 by 192 pixel bounds', async () => {
   render(<MessageAttachments runID="run_1" images={[{ messageID: 'm1', index: 0 }]} />)
   const button = await screen.findByRole('button', { name: 'Open attached image full size' })
-  const image = within(button).getByRole('img')
+  const image = button.querySelector('img')!
   Object.defineProperties(image, { naturalWidth: { value: 1800 }, naturalHeight: { value: 180 } })
   fireEvent.load(image)
   const frame = button.parentElement!
