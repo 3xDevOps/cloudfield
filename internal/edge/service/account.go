@@ -18,10 +18,10 @@ import (
 // device token or session cookie could wait for one.
 const reauthWindow = 5 * time.Minute
 
-// transferCommand is the client command an admin of a server runs to
+// transferCommand is the client subcommand an admin of a server runs to
 // transfer its ownership; the edge records the new owner only when the
 // server reports it.
-const transferCommand = "aether member transfer <member id>"
+const transferCommand = "member transfer <member id>"
 
 // confirmText is what a person types to confirm deleting a: the GitHub
 // login, else the email, else its account id. An account has no login
@@ -91,7 +91,7 @@ func (s *Service) deleteAccount(r *http.Request, v visitor, confirm string) erro
 	if !confirms(a, confirm) {
 		return pageErr(http.StatusBadRequest, "the confirmation does not name this account: type %s", confirmText(a))
 	}
-	d, err := s.store.DeleteAccount(ctx, a.Provider, a.Subject, s.now())
+	d, err := s.store.DeleteAccount(ctx, a.Provider, a.Subject, s.now)
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return pageErr(http.StatusNotFound, "account %s no longer exists at this edge", a.ID)
 	}

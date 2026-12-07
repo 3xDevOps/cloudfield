@@ -23,6 +23,7 @@ import (
 
 const hookUsage = `usage: aether-internal hook <harness> <event>
        aether-internal hook file [<filename>]
+       aether-internal hook opencode-config [--resume]
 
 Run a native lifecycle hook, reading its JSON event from stdin. Supported
 harnesses: claude, codex, copilot, gemini, cursor, pi, omp, opencode, generic.
@@ -46,7 +47,15 @@ turn in the idle session. It exits 0 when a prompt, a newer waiter or the end
 of Claude Code ends the wait, and 1 on errors; it never exits 2 otherwise.
 
 Loaded native integrations can wake a live idle session; other command hooks
-cannot. Neither starts an exited session or types into its terminal.
+cannot. Neither starts an exited session or types into its terminal. The
+server itself wakes an idle Standard copilot, gemini or cursor session by
+typing one line that points at the inbox into its terminal.
+
+"hook opencode-config" is the Standard OpenCode 2 launch wrapper's step: it
+writes OPENCODE_CONFIG_CONTENT with enabled_providers set to the provider of
+the model OpenCode's config layers name, exits 3 when none names one (0 with
+the config unchanged under --resume), and fails on a config it cannot use or
+whose provider settings would let the session use another provider.
 
 "hook file" lists the shipped integrations. With a filename, it writes that
 copyable file to stdout without needing a coordination socket. Merge JSON
@@ -64,6 +73,9 @@ type hookEvent struct {
 }
 
 func hook(ctx context.Context, cfg Config, args []string) (int, error) {
+	if len(args) > 0 && args[0] == "opencode-config" {
+		return hookOpenCodeConfig(cfg.Out, args[1:])
+	}
 	if len(args) > 0 && args[0] == "file" {
 		return hookFile(cfg.Out, args[1:])
 	}
@@ -114,7 +126,11 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var status protocol.CoordStatusResult
-	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordHookStatus, nil, &status); err != nil {
+	var params any
+	if event == "SessionStart" || event == "sessionStart" {
+		params = protocol.CoordHookStatusParams{Context: true}
+	}
+	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordHookStatus, params, &status); err != nil {
 		return ExitFailure, fmt.Errorf("hook: %w", err)
 	}
 	if subagent {
@@ -161,14 +177,25 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		defer writeHookNotices(path, announced)
 	}
 	text := coordhooks.Named(hookContext(notices, stopping), cfg.cli)
-	if starting && envname.Getenv(coordtransport.RoleCardEnv) != "1" {
+	// The server gives the pack only where the knowledge switch is on, in
+	// place of the brief.
+	pack := status.ContextPack
+	if status.ContextPackError != "" {
+		pack = "Context pack unavailable: " + status.ContextPackError
+	}
+	switch {
+	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
 		g := coordhooks.StatusGuide(status)
 		g.CLI = cfg.cli
 		card := coordhooks.RoleCard(g)
-		if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
+		if pack != "" {
+			card += "\n" + pack
+		} else if brief := sessionMemoryBrief(ctx, cfg.Socket, status); brief != "" {
 			card += "\n" + brief
 		}
 		text = strings.TrimSuffix(card+"\n"+text, "\n")
+	case pack != "" && (input.Source == "resume" || input.Source == "compact"):
+		text = strings.TrimSuffix(pack+"\n"+text, "\n")
 	}
 	if text == "" {
 		return ExitOK, nil

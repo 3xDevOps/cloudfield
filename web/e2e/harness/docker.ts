@@ -1,20 +1,28 @@
 // Container and image cleanup. The child server is the real binary, so its
 // containers carry only the production `aether.managed` label - there is no
 // test label to sweep on. They are addressed by the names the runtime derives
-// instead: its `aether-run-` prefix over the scheduler's own container names,
-// which are the run id for a run and `aether-terminal-<member-id>` for a
-// member's environment.
+// instead: its `cloudfield-run-` prefix over the scheduler's own container names,
+// which are the run id for a run and `terminal-<member-id>` for a member's
+// environment. Containers an older server created keep the `aether-run-`
+// prefix and `aether-run-aether-terminal-<member-id>`, so removal covers both.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
-const prefix = 'aether-run-'
+const prefix = 'cloudfield-run-'
+const legacyPrefix = 'aether-run-'
+
+const withLegacy = (name: string): string[] => {
+  if (!name.startsWith(prefix)) return [name]
+  const rest = name.slice(prefix.length)
+  return [name, legacyPrefix + (rest.startsWith('terminal-') ? 'aether-' : '') + rest]
+}
 
 export const runContainer = (runID: string) => prefix + runID
 export const terminalContainer = (memberID: string) =>
-  `${prefix}aether-terminal-${memberID}`
+  `${prefix}terminal-${memberID}`
 
 /**
  * Cleanup is best-effort - a docker that will not answer must not turn a
@@ -34,9 +42,29 @@ function warn(what: string, err: unknown): void {
 export async function removeContainers(names: string[]): Promise<void> {
   if (names.length === 0) return
   try {
-    await run('docker', ['rm', '-f', ...names], { timeout: 60_000 })
+    await run('docker', ['rm', '-f', ...names.flatMap(withLegacy)], { timeout: 60_000 })
   } catch (err) {
     warn(`docker rm -f ${names.join(' ')}`, err)
+  }
+}
+
+/**
+ * Removes the containers the scheduler started to update these members'
+ * agents. One outlives its server by up to 15 minutes, and it runs the
+ * scenario's stand-in agent with no terminal: a stand-in that loops on
+ * `read` then spins on end of file and holds a CPU for all of them.
+ */
+export async function removeUpdaters(memberIDs: string[]): Promise<void> {
+  if (memberIDs.length === 0) return
+  try {
+    const { stdout } = await run(
+      'docker',
+      ['ps', '-aq', ...memberIDs.flatMap((id) => [prefix, legacyPrefix].flatMap((p) => ['--filter', `name=${p}harness-update-${id}-`]))],
+      { timeout: 60_000 },
+    )
+    await removeContainers(stdout.split('\n').filter((line) => line !== ''))
+  } catch (err) {
+    warn('listing updater containers', err)
   }
 }
 

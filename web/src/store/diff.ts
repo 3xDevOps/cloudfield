@@ -1,5 +1,6 @@
 import type { Api } from '@/lib/api'
-import type { FileDiffStat, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
+import { clockTime } from '@/lib/format'
+import type { FileDiffStat, NotCurrent, Overlap, OverlapPeer, Run, RunDiffPayload, RunPatch } from '@/lib/types'
 import type { RootStore } from '@/store'
 import type { SliceCreator } from '@/store/slice'
 
@@ -19,6 +20,8 @@ export interface DiffSnapshot {
   headSubject?: string
   historyGap?: boolean
   snapshotError?: string
+  /** Set when a snapshot failed: this entry has no files, and the one before it is out of date. */
+  notCurrent?: NotCurrent
 }
 
 export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
@@ -31,7 +34,12 @@ export function diffSnapshot(time: string, p: RunDiffPayload): DiffSnapshot {
     headSubject: p.head_subject,
     historyGap: p.history_gap,
     snapshotError: p.snapshot_error,
+    notCurrent: p.not_current,
   }
+}
+
+export function notCurrentLine(state: NotCurrent, now?: number): string {
+  return `Diff not current since ${clockTime(state.since, now)}: ${state.error}`
 }
 
 export function diffTotals(files: { additions: number; deletions: number }[] | undefined) {
@@ -177,6 +185,8 @@ export interface DiffSlice {
   changesOpen: Record<string, true>
   toggleChanges: (runID: string) => void
   overlaps: Record<string, OverlapPeer[]>
+  /** Per run, the distinct files it shares with its peers; absent from a server that does not count them. */
+  overlapFiles: Record<string, number>
   setDiff: (runID: string, patch: Partial<RunDiffState>) => void
   applyPatch: (patch: RunPatch, revision: number, from: string) => void
   applyCheckpoints: (runID: string, checkpoints: Checkpoint[], history: { more: boolean; before?: number }) => void
@@ -184,7 +194,7 @@ export interface DiffSlice {
   noteRepoDiff: (runID: string) => void
   refreshDiff: (runID: string) => void
   setOverlaps: (overlaps: Overlap[]) => void
-  applyOverlap: (runID: string, peers: OverlapPeer[]) => void
+  applyOverlap: (runID: string, peers: OverlapPeer[], fileCount?: number) => void
 }
 
 export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
@@ -198,6 +208,7 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
       return { changesOpen }
     }),
   overlaps: {},
+  overlapFiles: {},
   setDiff: (runID, patch) =>
     set((s) => ({
       diffs: { ...s.diffs, [runID]: { ...(s.diffs[runID] ?? initialDiff), ...patch } },
@@ -251,7 +262,7 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
             ...current,
             revision: current.revision + 1,
             snapshots,
-            checkpoints: mergeCheckpoints(current.checkpoints, [checkpointOf(snapshot)]),
+            checkpoints: snapshot.notCurrent ? current.checkpoints : mergeCheckpoints(current.checkpoints, [checkpointOf(snapshot)]),
           },
         },
       }
@@ -273,15 +284,19 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
   setOverlaps: (overlaps) =>
     set(() => ({
       overlaps: Object.fromEntries(overlaps.map((o) => [o.run_id, o.with])),
+      overlapFiles: Object.fromEntries(overlaps.flatMap((o) => (o.file_count === undefined ? [] : [[o.run_id, o.file_count]]))),
     })),
-  applyOverlap: (runID, peers) =>
+  applyOverlap: (runID, peers, fileCount) =>
     set((s) => {
       const next = { ...s.overlaps }
+      const files = { ...s.overlapFiles }
       // The radar reports a cleared overlap as an empty peer list; keeping
       // the key would leave a chip on the card with nothing in it.
       if (peers.length === 0) delete next[runID]
       else next[runID] = peers
-      return { overlaps: next }
+      if (peers.length === 0 || fileCount === undefined) delete files[runID]
+      else files[runID] = fileCount
+      return { overlaps: next, overlapFiles: files }
     }),
 })
 
@@ -344,8 +359,11 @@ export async function readCheckpoints(store: RootStore, client: Api, run: Pick<R
       limit: checkpointPage,
       ...(older && { before_seq: before }),
     })
-    const read = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo).map((ev) => checkpointOf(diffSnapshot(ev.time, ev.payload as RunDiffPayload)))
+    const primary = page.events.filter((ev) => !(ev.payload as RunDiffPayload).repo).map((ev) => diffSnapshot(ev.time, ev.payload as RunDiffPayload))
+    const read = primary.filter((snapshot) => !snapshot.notCurrent).map(checkpointOf)
     store.getState().applyCheckpoints(run.id, read, { more: page.more, before: page.older_seq })
+    // The newest page answers the same question readPersistedDiff asks.
+    if (!older && primary.length > 0 && store.getState().diffs[run.id]?.persisted === undefined) store.getState().setDiff(run.id, { persisted: primary.at(-1) })
   } catch (err) {
     store.getState().setDiff(run.id, { historyError: err instanceof Error ? err.message : String(err) })
   } finally {

@@ -189,9 +189,18 @@ func TestKVMLoginFilesAreCurrentAcrossVMs(t *testing.T) {
 	if versions < 10 {
 		t.Errorf("the reader saw %d versions: the writer was done before it began", versions)
 	}
-	if stale > 0 || torn > 0 || back > 0 || seen < last {
+	if stale > 0 || back > 0 || seen < last {
 		log, _ := vmRun(t, e, "run-vmlogin-w", "cat /tmp/writer.log")
 		t.Errorf("stale %d of %d after a replace; while replaced: %d torn and %d older reads of %d, last version seen %d of %d; the writer: %s", stale, rounds, torn, back, reads, seen, last, log)
+	}
+	// About 1 run in 250 has one such read; two in one run is a regression.
+	const tornAllowed = 1
+	const limit = `the documented short read after a replace (docs/vm-guest.md, "The file service"; issue #1594)`
+	switch {
+	case torn > tornAllowed:
+		t.Errorf("%d torn reads of %d while replaced, more than the %d per run this test allows for %s", torn, reads, tornAllowed, limit)
+	case torn > 0:
+		t.Logf("%d torn read of %d while replaced: within %s", torn, reads, limit)
 	}
 	if out, _ := vmRun(t, e, "run-vmlogin-r", "grep -c ' "+readerLogins[0]+" ' /proc/mounts"); strings.TrimSpace(out) != "1" {
 		t.Errorf("the reader's pinned login is no longer mounted: %q", out)

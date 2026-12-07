@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { Toaster, toast } from 'sonner'
 import { ApiError } from '@/lib/api'
-import type { Event, GatewayCapabilities, LinkStatus, Run } from '@/lib/types'
+import type { Event, GatewayCapabilities, LinkStatus, Run, RunListResult } from '@/lib/types'
 import { board } from '@/routes/board/selectors'
 import { createRootStore } from '@/store'
 import { loadDevices } from '@/store/devices'
@@ -22,6 +22,8 @@ import {
   pendingDevice,
   roomMessage,
   run,
+  runHistory,
+  runRecords,
   serverInfo as serverInfoFixture,
   vera,
   workspace,
@@ -149,9 +151,9 @@ describe('hydrate', () => {
     await hydrate(
       store,
       fakeApi({
-        runList: vi.fn(async () => [
+        runList: vi.fn(async () => ({ runs: [
           run({ id: 'run_1', status: 'running', unanswered_questions: 2 }),
-        ]),
+        ] })),
       }),
     )
 
@@ -226,12 +228,29 @@ describe('hydrate', () => {
 
     await hydrate(
       store,
-      fakeApi({ runList: vi.fn(async () => [run({ id: 'run_1' })]) }),
+      fakeApi({ runList: vi.fn(async () => ({ runs: [run({ id: 'run_1' })] })) }),
     )
 
     expect(store.getState().terminalWriteIntents).toEqual({ run_1: surviving })
     expect(store.getState().terminalWriteIntents.run_1).toBe(surviving)
     expect(Object.keys(store.getState().terminalControlSessions)).toEqual(['run_1'])
+  })
+
+  it('drops a lane history that a view started for the member before, while the link status was awaited', async () => {
+    const store = createRootStore()
+    store.setState({ identityKey: 'someone-else' })
+    const client = fakeApi()
+    const link = Promise.withResolvers<LinkStatus>()
+    client.capabilities = vi.fn(async () => ({ gateway: 'local', methods: ['*'], ws: ['events'], local: ['link.status'] }))
+    client.localLinkStatus = vi.fn(() => link.promise)
+    const pending = hydrate(store, client)
+    await vi.waitFor(() => expect(client.localLinkStatus).toHaveBeenCalled())
+    // The identity change has cleared lane history; a mounted Lanes view starts its read again before the new identity is published.
+    store.getState().setLaneHistory(workspace.id, { loading: true })
+    link.resolve({ server_configured: true, linked: true, addr: 'a', user: 'u', repo: 'r' })
+    expect(await pending).toBe(true)
+    expect(store.getState().identityKey).not.toBe('someone-else')
+    expect(store.getState().laneHistory).toEqual({})
   })
 
   it('does not publish link status or clear current errors after disposal during a local poll', async () => {
@@ -290,6 +309,25 @@ describe('hydrate', () => {
       await hydrate(store, fakeApi())
 
       expect(store.getState().route).toEqual({ name: 'board', params: {} })
+    })
+
+    it('stays on the link to a launch waiting for room, which is no session yet', async () => {
+      window.history.replaceState({}, '', '/?run=run_waiting')
+      const store = createRootStore()
+      store.getState().setOnboarded(true)
+      const api = fakeApi({
+        serverInfo: vi.fn(async () => ({ ...serverInfoFixture, features: ['launch-wait'] })),
+        // Another member's launch, as a super admin's link opens it: only the read by ID has it.
+        launchWaitingList: vi.fn(async (id?: string) => (id ? [{
+          id: 'run_waiting', workspace_id: 'ws_1', harness: 'claude', state: 'waiting' as const, refusal: 'no room',
+          attempts: 1, passed: 0, created_at: '2026-08-14T10:00:00Z', expires_at: '2026-08-15T10:00:00Z',
+        }] : [])),
+      })
+      await hydrate(store, api)
+
+      expect(api.launchWaitingList).toHaveBeenCalledWith('run_waiting', undefined)
+      expect(store.getState().waitingLaunches.run_waiting?.state).toBe('waiting')
+      expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run_waiting' } })
     })
 
     it('does not reopen the run when a reconnect re-hydrates', async () => {
@@ -469,7 +507,7 @@ describe('hydrate', () => {
     store.getState().navigate('workspace', { workspaceId: otherWorkspace.id })
     await hydrate(store, fakeApi({
       workspaceListFull: vi.fn(async () => []),
-      runList: vi.fn(async () => []),
+      runList: vi.fn(async () => ({ runs: [] })),
     }))
     expect(store.getState().activeWorkspace).toBe('')
     expect(store.getState().route).toEqual({ name: 'workspaces', params: {} })
@@ -534,11 +572,11 @@ describe('hydrate', () => {
     await hydrate(
       store,
       fakeApi({
-        runList: vi.fn(async () => [
+        runList: vi.fn(async () => ({ runs: [
           run({ id: 'run_1', paused: true }),
           run({ id: 'run_2', paused: false }),
           run({ id: 'run_3' }), // a legacy gateway sends no paused field
-        ]),
+        ] })),
       }),
     )
 
@@ -558,7 +596,7 @@ describe('hydrate', () => {
     store.getState().setPaused('run_gone', true)
     await hydrate(
       store,
-      fakeApi({ runList: vi.fn(async () => [run({ id: 'run_1', paused: true })]) }),
+      fakeApi({ runList: vi.fn(async () => ({ runs: [run({ id: 'run_1', paused: true })] })) }),
     )
 
     expect(store.getState().pausedRuns).toEqual({ run_1: true })
@@ -572,9 +610,9 @@ describe('hydrate', () => {
     await hydrate(
       store,
       fakeApi({
-        runList: vi.fn(async () => [
+        runList: vi.fn(async () => ({ runs: [
           run({ status: 'needs-attention', reason: 'plan review' }),
-        ]),
+        ] })),
       }),
     )
 
@@ -999,30 +1037,31 @@ describe('applyEvent', () => {
 
   it('drops a status event or snapshot older than the status_seq it holds', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [run({ state: 'working', status_seq: 3 })]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ state: 'working', status_seq: 3 })] })) }))
     const held = () => {
-      const { status, state, reason, status_seq } = store.getState().runs.run_1
-      return { status, state, reason, status_seq }
+      const { status, state, reason, warning, status_seq } = store.getState().runs.run_1
+      return { status, state, reason, warning, status_seq }
     }
     const status = (seq: number, payload: Event['payload']) =>
       applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, payload }), fakeApi())
+    const warning = 'Codex dismissed questions that could not be recorded for you to see: no space left on device'
 
-    await status(10, { from: 'running', to: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', status_seq: 5 })
-    expect(held()).toEqual({ status: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', status_seq: 5 })
+    await status(10, { from: 'running', to: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', warning, status_seq: 5 })
+    expect(held()).toEqual({ status: 'needs-attention', state: 'waiting-agents', reason: 'waiting on 3 workers', warning, status_seq: 5 })
     // Delivered out of order: the stream's seq is newer, the run's status_seq is not.
     await status(11, { from: 'running', to: 'needs-attention', state: 'idle', reason: 'agent idle', status_seq: 4 })
     await status(12, { from: 'needs-attention', to: 'needs-attention', state: 'idle', reason: 'agent idle', status_seq: 5 })
-    expect(held()).toMatchObject({ state: 'waiting-agents', status_seq: 5 })
+    expect(held()).toMatchObject({ state: 'waiting-agents', warning, status_seq: 5 })
     store.getState().upsertRun(run({ state: 'working', status_seq: 3 }))
-    expect(held()).toMatchObject({ status: 'needs-attention', state: 'waiting-agents', status_seq: 5 })
+    expect(held()).toMatchObject({ status: 'needs-attention', state: 'waiting-agents', warning, status_seq: 5 })
 
     await status(13, { from: 'needs-attention', to: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', status_seq: 6 })
-    expect(held()).toEqual({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', status_seq: 6 })
+    expect(held()).toEqual({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?', warning: undefined, status_seq: 6 })
   })
 
   it('forgets the finish time and runtime grace when a relaunch reopens a finished run', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [run({ status: 'merged', reason: 'closed; retained container', status_seq: 4, finished_at: '2026-08-14T11:00:00Z', container_retained_until: '2026-08-21T11:00:00Z' })]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ status: 'merged', reason: 'closed; retained container', status_seq: 4, finished_at: '2026-08-14T11:00:00Z', container_retained_until: '2026-08-21T11:00:00Z' })] })) }))
 
     await applyEvent(store, statusEvent({ id: 'evt_20', seq: 20, payload: { from: 'merged', to: 'running', state: 'working', status_seq: 5 } }), fakeApi())
 
@@ -1032,7 +1071,7 @@ describe('applyEvent', () => {
 
   it('keeps the relaunch start time when an older snapshot arrives', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [run({ status: 'running', status_seq: 5, started_at: '2026-08-14T12:00:00Z' })]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ status: 'running', status_seq: 5, started_at: '2026-08-14T12:00:00Z' })] })) }))
 
     store.getState().upsertRun(run({ status: 'merged', status_seq: 4, started_at: '2026-08-14T10:00:00Z' }))
 
@@ -1041,7 +1080,7 @@ describe('applyEvent', () => {
 
   it('keeps every field a status event set when an older snapshot arrives', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [run({ state: 'working', status_seq: 3 })]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ state: 'working', status_seq: 3 })] })) }))
     const flags = () => {
       const { status, state, reason, status_seq, outcome_unseen, finish_unopened, finished_at } = store.getState().runs.run_1
       return { status, state, reason, status_seq, outcome_unseen, finish_unopened, finished_at }
@@ -1078,7 +1117,7 @@ describe('applyEvent', () => {
       id: 'run_parked', status: 'needs-attention', reason: 'agent idle', status_changed_at: '2026-08-14T10:17:00Z',
     })
     const legacy = run({ id: 'run_legacy', status: 'needs-attention', reason: 'agent idle' })
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [finished, parked, legacy]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [finished, parked, legacy] })) }))
     const changed = (id: string) => {
       const { stateChangedAt, stateChangedAtEstimated } = store.getState().runs[id]
       return [stateChangedAt, stateChangedAtEstimated]
@@ -1112,7 +1151,7 @@ describe('applyEvent', () => {
   it('keeps the newer change time when an older snapshot of the same status arrives late', async () => {
     const store = createRootStore()
     const parked = run({ status: 'needs-attention', reason: 'agent idle', status_changed_at: '2026-08-14T10:05:00Z' })
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [parked]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [parked] })) }))
     const changedAt = () => store.getState().runs.run_1.stateChangedAt
 
     // The reason changes while a run.get sent before it is still in flight.
@@ -1132,7 +1171,7 @@ describe('applyEvent', () => {
 
   it('applies input for an unseen run and protects the cleared set from a late snapshot', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => []) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [] })) }))
     const question = { id: 'q1', session_id: 'foreground', kind: 'question' as const }
     const permission = { id: 'q1', session_id: 'background', kind: 'permission' as const }
     const stale = run({ pending_inputs: [question, permission] })
@@ -1148,8 +1187,63 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.pending_inputs).toEqual([])
     expect(store.getState().runs.run_1.status).toBe('running')
     expect(store.getState().runs.run_1.stateChangedAt).toBe(changedAt)
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => [run({ pending_inputs: [question] })]) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ pending_inputs: [question] })] })) }))
     expect(store.getState().runs.run_1.pending_inputs).toEqual([question])
+  })
+
+  it('ages requests from the time read with them, never from a read of other requests', async () => {
+    const store = createRootStore()
+    const ask = (id: string) => ({ id, session_id: 'foreground', kind: 'permission' as const })
+    const asking = (id: string, needs_you_since: string) => run({ pending_inputs: [ask(id)], needs_you_since })
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [asking('p1', '2026-08-14T10:00:00Z')] })) }))
+    const since = () => store.getState().runs.run_1.needs_you_since
+    expect(since()).toBe('2026-08-14T10:00:00Z')
+    const input = (seq: number, id: string, read: Run) =>
+      applyEvent(store, statusEvent({ seq, type: 'run.input', payload: { pending_inputs: [ask(id)] } }), fakeApi({ runGet: vi.fn(async () => read) }))
+
+    await input(1, 'p2', asking('p2', '2026-08-14T10:30:00Z'))
+    expect(since()).toBe('2026-08-14T10:30:00Z')
+    // A read sent before the change keeps the held requests, and their time.
+    store.getState().upsertRun(asking('p1', '2026-08-14T10:00:00Z'))
+    expect(since()).toBe('2026-08-14T10:30:00Z')
+    // One that lands after the requests changed again dates none of the held ones, until the event of that change.
+    await input(2, 'p3', asking('p4', '2026-08-14T11:00:00Z'))
+    expect(since()).toBeUndefined()
+    await input(3, 'p4', asking('p4', '2026-08-14T11:00:00Z'))
+    expect(since()).toBe('2026-08-14T11:00:00Z')
+  })
+
+  it('shows new requests only with their time, which a late read of the same ids never moves back', async () => {
+    const store = createRootStore()
+    const dialog = { id: 'ui-prompt:7', session_id: 'pi', kind: 'extension_ui' as const }
+    const old = run({ pending_inputs: [dialog], needs_you_since: '2026-08-14T10:02:00Z' })
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run()] })) }))
+    const record = () => store.getState().runs.run_1
+    await applyEvent(store, statusEvent({ seq: 1, type: 'run.input', payload: { pending_inputs: [] } }), fakeApi())
+    // While the time is read, the store still holds no request: no row ages it from the turn.
+    const runGet = vi.fn(async () => {
+      expect(record().pending_inputs).toEqual([])
+      return run({ pending_inputs: [dialog], needs_you_since: '2026-08-14T11:30:00Z' })
+    })
+    await applyEvent(store, statusEvent({ seq: 2, type: 'run.input', payload: { pending_inputs: [dialog] } }), fakeApi({ runGet }))
+    expect(runGet).toHaveBeenCalledTimes(1)
+    expect(record().needs_you_since).toBe('2026-08-14T11:30:00Z')
+    // A list sent while the same id named the earlier dialog lands late.
+    store.getState().addRuns([old])
+    expect(record().needs_you_since).toBe('2026-08-14T11:30:00Z')
+    // A request of another kind under the same id is not the one held.
+    store.getState().upsertRun(run({ pending_inputs: [{ ...dialog, kind: 'question' }], needs_you_since: '2026-08-14T12:00:00Z' }))
+    expect(record().needs_you_since).toBe('2026-08-14T11:30:00Z')
+  })
+
+  it('reads a resumed session for the time its paused record left out', async () => {
+    const store = createRootStore()
+    const request = { id: 'p1', session_id: 'foreground', kind: 'permission' as const }
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [run({ pending_inputs: [request], paused: true })] })) }))
+    expect(store.getState().runs.run_1.needs_you_since).toBeUndefined()
+    const runGet = vi.fn(async () => run({ pending_inputs: [request], needs_you_since: '2026-08-14T10:00:00Z' }))
+    await applyEvent(store, statusEvent({ seq: 1, type: 'workspace.timeline', payload: { kind: 'resume' } }), fakeApi({ runGet }))
+    expect(store.getState().runs.run_1.needs_you_since).toBe('2026-08-14T10:00:00Z')
   })
 
   it.each(['completed', 'failed'] as const)(
@@ -1158,7 +1252,7 @@ describe('applyEvent', () => {
       const request = { id: 'q1', session_id: 'foreground', kind: 'question' as const }
       const stale = run({ pending_inputs: [request], unanswered_questions: 1 })
       const store = createRootStore()
-      const client = fakeApi({ runList: vi.fn(async () => [stale]) })
+      const client = fakeApi({ runList: vi.fn(async () => ({ runs: [stale] })) })
       await hydrate(store, client)
 
       await applyEvent(store, statusEvent({ seq: 1 }), client)
@@ -1232,6 +1326,16 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1?.wait_conditions).toEqual(waits)
   })
 
+  it('takes the sleep, the wake error and since when wakes fail from run.sleep, and clears them on the wake', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const asleep = { asleep_since: '2026-08-14T10:00:00Z', wake_error: 'wake the session: no space left on device', wake_error_since: '2026-08-14T10:30:00Z' }
+    await applyEvent(store, statusEvent({ seq: 6, type: 'run.sleep', payload: asleep }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject(asleep)
+    await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: {} }), fakeApi())
+    expect(store.getState().runs.run_1).toMatchObject({ asleep_since: undefined, wake_error: undefined, wake_error_since: undefined })
+  })
+
   it('drops a run.wait.changed reread answered after its connection was replaced', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -1290,6 +1394,24 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.outcome_unseen).toBe(false)
   })
 
+  it('clears the unopened mark when a session is archived, so a restore does not bring it back', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.setState({ runs: runRecords(run({ status: 'interrupted', state: '', finish_unopened: true })) })
+    store.getState().applyRunArchived('run_1', '2026-08-14T10:30:00Z')
+    store.getState().applyRunArchived('run_1', null)
+    expect(store.getState().runs.run_1.finish_unopened).toBe(false)
+  })
+
+  it('counts run.finish_opened and run.outcome_seen for a session the store does not hold', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_opened', seq: 6, run_id: 'run_gone', type: 'run.finish_opened', payload: {} }), fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_seen', seq: 7, run_id: 'run_gone', type: 'run.outcome_seen', payload: {} }), fakeApi())
+    expect(store.getState().openedSeq.run_gone).toBe(2)
+    expect(store.getState().runs.run_gone).toBeUndefined()
+  })
+
   it('marks a finish unopened until run.finish_opened, run.outcome_seen or the next transition', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -1342,7 +1464,7 @@ describe('applyEvent', () => {
 
   it('updates a run archive state from run.archived events, fetching an unseen run first', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => []) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [] })) }))
     const client = fakeApi({ runGet: vi.fn(async () => run({ id: 'run_1' })) })
 
     expect(store.getState().runs.run_1).toBeUndefined()
@@ -1364,6 +1486,30 @@ describe('applyEvent', () => {
 
     expect(store.getState().runs.run_1.archived_at).toBeUndefined()
     expect(store.getState().lastSeq).toBe(10)
+  })
+
+  // Archiving moves a session between lists, and the finished subsessions under it with it: only the server knows where
+  // the ones the store has not read now sit. The connection reads the lists again once its queue has drained.
+  it('marks the lists stale when a session it does not hold, or holds without its subsessions, is archived or deleted', async () => {
+    const store = createRootStore()
+    const history = [runHistory({ finished: 4, finished_mine: 4 })]
+    const lead = run({ id: 'run_lead', status: 'merged', subsessions: { finished: 2, failed: 0 } })
+    const listed = { runs: [run(), lead], history }
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => listed) }))
+    const client = fakeApi({ runList: vi.fn(async () => listed) })
+    const stale = async (ev: Event) => {
+      store.getState().setRuns(listed.runs, history)
+      await applyEvent(store, ev, client)
+      return store.getState().runsStale
+    }
+
+    expect(await stale(archivedEvent({ run_id: 'run_lead' }))).toBe(true)
+    expect(await stale(archivedEvent({ id: 'evt_other', seq: 11, run_id: 'run_unread' }))).toBe(true)
+    expect(await stale({ ...archivedEvent({ id: 'evt_gone', seq: 12, run_id: 'run_unread' }), type: 'run.deleted', payload: {} })).toBe(true)
+    // A held session with nothing unread under it is followed from the event alone.
+    expect(await stale(archivedEvent({ id: 'evt_held', seq: 13, run_id: 'run_1' }))).toBe(false)
+    expect(store.getState().runs.run_1.archived_at).toBe('2026-08-14T11:03:00Z')
+    expect(client.runList).not.toHaveBeenCalled()
   })
 
   it('updates a run title from a run.title event', async () => {
@@ -1456,7 +1602,7 @@ describe('applyEvent', () => {
 
   it('fetches a run it has never seen before applying its status', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => []) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [] })) }))
     const client = fakeApi({ runGet: vi.fn(async () => run({ id: 'run_9' })) })
 
     expect(await applyEvent(store, statusEvent({ run_id: 'run_9' }), client)).toBe(
@@ -1470,7 +1616,7 @@ describe('applyEvent', () => {
 
   it('reports the event unresolved when that fetch fails, cursor untouched', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: vi.fn(async () => []) }))
+    await hydrate(store, fakeApi({ runList: vi.fn(async () => ({ runs: [] })) }))
     const client = fakeApi({
       runGet: vi.fn(async () => {
         throw new Error('502 Bad Gateway')
@@ -1505,6 +1651,174 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_1')
     expect(store.getState().runs.run_1.member_id).toBe(bob.id)
     expect(store.getState().lastSeq).toBe(5)
+  })
+  it('re-reads a run when its unpublished branches change, and not on another note', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const deleted = { branch: 'b', outcome: 'branch-deleted' as const, head: 'h', size: 0, whole: true, bound: 1, note: 'Cloudfield did not publish branch b: a member deleted it' }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ publish_refusals: [deleted] })) })
+    const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message } })
+
+    await applyEvent(store, note(5, 'a note about something else'), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+    await applyEvent(store, note(6, 'Cloudfield did not publish branch b: a member deleted it'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([deleted])
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(7, 'Cloudfield published branch b, which it did not publish when the session ended.'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+  })
+  it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ auto_allow: auto })) })
+    const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message } })
+
+    await applyEvent(store, note(5, 'allowed automatically (Always allow, turned on by Alice): ls'), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+    await applyEvent(store, note(6, 'turned Always allow on for this session and the sessions under it (from the dashboard)'), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_1')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+  })
+  it('reads Always allow once when an automatic answer lands on a session shown as asking', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ auto_allow: auto })) })
+    const answered = (seq: number) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message: 'allowed automatically (Always allow, turned on by Alice): ls' } })
+    await applyEvent(store, answered(5), client)
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, answered(6), client)
+    expect(client.runGet).not.toHaveBeenCalled()
+  })
+  it('re-reads the sessions under one whose Always allow changed: they follow it and get no note', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertRun(run({ id: 'run_child', parent_run_id: 'run_1' }))
+    store.getState().upsertRun(run({ id: 'run_grandchild', parent_run_id: 'run_child' }))
+    const auto = { from: 'parent' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...(id === 'run_child' ? { parent_run_id: 'run_1', auto_allow: auto } : {}) })) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'workspace.timeline', payload: { kind: 'note', message: 'turned Always allow on for this session and the sessions under it (from the dashboard)' } }), client)
+    expect(client.runGet).toHaveBeenCalledWith('run_child')
+    expect(client.runGet).toHaveBeenCalledWith('run_grandchild')
+    expect(store.getState().runs.run_child.auto_allow).toEqual(auto)
+  })
+  it("reads Always allow again in a workspace whose steer-others rule or a member's access changed", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    const enhanced = { mode: 'acp', acp: true, member_id: bob.id }
+    store.getState().upsertRun(run({ id: 'run_here', ...enhanced }))
+    store.getState().upsertRun(run({ id: 'run_extra', ...enhanced, workspace_id: 'ws_other', repos: [{ workspace_id: workspace.id, name: 'app', path: '/repos/app', branch: 'main', primary: false }] }))
+    store.getState().upsertRun(run({ id: 'run_done', ...enhanced, status: 'completed' }))
+    store.getState().upsertRun(run({ id: 'run_elsewhere', ...enhanced, workspace_id: 'ws_other' }))
+    const auto = { from: 'session' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async (id: string) => run({ id, ...enhanced, auto_allow: auto })) })
+    // Restoring the rule publishes only a workspace note, naming no session.
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to default' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+    expect(store.getState().runs.run_here.auto_allow).toEqual(auto)
+    // The workspace is read again too: its steer_others decides who may steer.
+    expect(client.workspaceListFull).toHaveBeenCalled()
+    expect(store.getState().runs.run_done.auto_allow).toBeUndefined()
+
+    vi.mocked(client.runGet).mockClear()
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, run_id: '', type: 'workspace.access', payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' } }), client)
+    expect(vi.mocked(client.runGet).mock.calls.map(([id]) => id).sort()).toEqual(['run_extra', 'run_here'])
+  })
+  it('reads the workspace again on a questions note, as a CLI change publishes only that', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, questions: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => [{ ...workspace, questions: false }]) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: questions set to off' } }), client)
+    expect(store.getState().workspaces[workspace.id].questions).toBe(false)
+    expect(client.runGet).not.toHaveBeenCalled()
+  })
+  it('reads the workspace again on a knowledge note, so the Knowledge page follows the switch', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, knowledge: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => [{ ...workspace }]) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), client)
+    expect(store.getState().workspaces[workspace.id].knowledge).toBeUndefined()
+  })
+  it('hides the knowledge switch and asks for a repair when the read after a knowledge note fails', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, knowledge: true })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => { throw new Error('server unreachable') }) })
+    const applied = await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), client)
+    expect(applied).toBe(false)
+    expect(store.getState().workspaces[workspace.id].knowledge).toBeFalsy()
+  })
+  it('counts a knowledge switch note for its workspace, so the Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: knowledge set to off' } }), fakeApi())
+    expect(store.getState().knowledgeChanges[workspace.id]).toBe(1)
+  })
+  it('counts a session\'s context pack note for its workspace, so the Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'workspace.timeline', payload: { kind: 'note', message: 'context pack v2 recorded at open' } }), fakeApi())
+    expect(store.getState().knowledgeChanges[workspace.id]).toBe(1)
+  })
+  it('counts each session deletion and access change, so every Context section reads again', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'run.deleted', payload: {} }), fakeApi())
+    expect(store.getState().reachChanges).toBe(1)
+    for (const [seq, type] of [[8, 'workspace.access'], [9, 'member.access']] as const) {
+      await applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, run_id: '', type, payload: { workspace_id: workspace.id, member_id: alice.id, action: 'revoked' } }), fakeApi())
+    }
+    expect(store.getState().reachChanges).toBe(3)
+  })
+  it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const before = store.getState().workspaces
+    const client = fakeApi({
+      workspaceListFull: vi.fn(async () => {
+        store.setState({ identityKey: 'someone-else' })
+        return [{ ...workspace, steer_others: 'admins_only' }]
+      }),
+    })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: steer_others set to admins_only' } }), client)
+    expect(store.getState().workspaces).toBe(before)
+  })
+  it('keeps the Always allow state read at a status change when an older snapshot lands after it', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    store.getState().upsertRun(run({ status: 'provisioning' }))
+    const auto = { from: 'member' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'settings' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'provisioning', auto_allow: auto })) })
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, payload: { from: 'provisioning', to: 'running', status_seq: 5 } }), client)
+    // A read that started while the session was provisioning.
+    store.getState().upsertRun(run({ status: 'provisioning', status_seq: 4 }))
+    expect(store.getState().runs.run_1.status).toBe('running')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+  })
+  it('reads a session\'s Always allow again when it starts or stops running, which run.status does not carry', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...store.getState().info!, features: ['auto-allow'] })
+    store.getState().upsertRun(run({ status: 'provisioning' }))
+    const auto = { from: 'member' as const, set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'settings' as const, client: 'dashboard' as const }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ status: 'provisioning', auto_allow: auto })) })
+    await applyEvent(store, statusEvent({ id: 'evt_8', seq: 8, payload: { from: 'provisioning', to: 'running' } }), client)
+    expect(store.getState().runs.run_1.status).toBe('running')
+    expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
+    client.runGet = vi.fn(async () => run({ status: 'completed' }))
+    await applyEvent(store, statusEvent({ id: 'evt_9', seq: 9, payload: { from: 'running', to: 'completed' } }), client)
+    expect(store.getState().runs.run_1.auto_allow).toBeUndefined()
+    // A choice the server ended because its member could no longer steer arrives as the session's own off, with who lost it.
+    client.runGet = vi.fn(async () => run({ auto_allow_off: 'session', auto_allow_lost_by: bob.id }))
+    await applyEvent(store, statusEvent({ id: 'evt_10', seq: 10, payload: { from: 'completed', to: 'running' } }), client)
+    expect(store.getState().runs.run_1).toMatchObject({ auto_allow_off: 'session', auto_allow_lost_by: bob.id })
   })
   it('refreshes an unopened run count for question and reply events', async () => {
     const store = createRootStore()
@@ -1977,7 +2291,7 @@ describe('applyEvent', () => {
       const before = store.getState().info
       const controller = new AbortController()
       let release: (v: unknown) => void = () => {}
-      const runList = vi.fn(() => new Promise<never[]>((resolve) => { release = resolve as (v: unknown) => void }))
+      const runList = vi.fn(() => new Promise<{ runs: never[] }>((resolve) => { release = resolve as (v: unknown) => void }))
       const applied = applyEvent(store, statusEvent({
         run_id: '', workspace_id: 'server', type: 'member.access',
         payload: { workspace_id: '', member_id: serverInfoFixture.member.id, action: 'granted' },
@@ -1985,7 +2299,7 @@ describe('applyEvent', () => {
       await vi.waitFor(() => expect(runList).toHaveBeenCalled())
       if (stop === 'identity') store.setState({ identityKey: 'someone-else' })
       else controller.abort()
-      release([])
+      release({ runs: [] })
       expect(await applied).toBe(false)
       expect(store.getState().info).toBe(before)
     }
@@ -2018,9 +2332,9 @@ describe('applyEvent', () => {
 
   it('brings back the sessions of a workspace the viewer regains', async () => {
     const store = createRootStore()
-    await hydrate(store, fakeApi({ workspaceListFull: vi.fn(async () => [otherWorkspace]), runList: vi.fn(async () => []) }))
+    await hydrate(store, fakeApi({ workspaceListFull: vi.fn(async () => [otherWorkspace]), runList: vi.fn(async () => ({ runs: [] })) }))
     const regained = run({ id: 'run_back', workspace_id: workspace.id })
-    const runList = vi.fn(async () => [regained])
+    const runList = vi.fn(async () => ({ runs: [regained] }))
     await applyEvent(store, statusEvent({
       run_id: '', workspace_id: 'server', type: 'member.access',
       payload: { workspace_id: workspace.id, member_id: alice.id, action: 'granted' },
@@ -2151,19 +2465,128 @@ describe('connect', () => {
 
   it('applies queued input closure after an older hydration snapshot', async () => {
     const store = createRootStore()
-    const listed = Promise.withResolvers<Run[]>()
+    const listed = Promise.withResolvers<{ runs: Run[] }>()
     const runList = vi.fn(() => listed.promise)
     const stop = connect(store, fakeApi({ runList }))
     try {
       const socket = await subscribe()
       await vi.waitFor(() => expect(runList).toHaveBeenCalled())
       deliver(socket, statusEvent({ seq: 1, type: 'run.input', payload: { pending_inputs: [] } }))
-      listed.resolve([run({ pending_inputs: [{ id: 'closed', session_id: 'session-1', kind: 'question' }] })])
+      listed.resolve({ runs: [run({ pending_inputs: [{ id: 'closed', session_id: 'session-1', kind: 'question' }] })] })
       await vi.waitFor(() => expect(store.getState().lastSeq).toBe(1))
       expect(store.getState().runs.run_1.pending_inputs).toEqual([])
       expect(store.getState().runs.run_1.status).toBe('running')
     } finally {
-      listed.resolve([])
+      listed.resolve({ runs: [] })
+      stop()
+    }
+  })
+
+  // A load answers the newest finished sessions of every workspace together, so the one on screen may hold none of its own.
+  it('reads the active workspace\'s own finished sessions after a load left them behind', async () => {
+    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 1, finished_mine: 1 })
+    const runList = vi.fn(async (params: { workspace_id?: string; before?: string } = {}) => params.before
+      ? { runs: [run({ id: 'run_old', workspace_id: params.workspace_id, status: 'merged' })], history: [left(params.workspace_id!)] }
+      : { runs: [run()], history: [left(workspace.id, '9.run_x'), left(otherWorkspace.id, '9.run_x')] })
+    const store = createRootStore()
+    const stop = connect(store, fakeApi({ runList, workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
+    try {
+      await subscribe()
+      await vi.waitFor(() => expect(store.getState().runs.run_old?.status).toBe('merged'))
+      const active = store.getState().activeWorkspace
+      expect(runList).toHaveBeenCalledTimes(2)
+      expect(runList).toHaveBeenLastCalledWith({ workspace_id: active, archived: false, top_level: true, ancestors: true, before: '9.run_x' })
+      expect(store.getState().runsLeft[active]).toMatchObject({ read: true, before: undefined })
+
+      const other = active === workspace.id ? otherWorkspace.id : workspace.id
+      store.getState().setActiveWorkspace(other)
+      await vi.waitFor(() => expect(store.getState().runsLeft[other].read).toBe(true))
+      expect(runList).toHaveBeenLastCalledWith({ workspace_id: other, archived: false, top_level: true, ancestors: true, before: '9.run_x' })
+    } finally {
+      stop()
+    }
+  })
+
+  // Mine is kept across reloads, and only a click on Show older reads on past other members' rows.
+  it('reads one page of the active workspace on a load while Mine is on, however far back the viewer\'s own sessions sit', async () => {
+    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 500, finished_mine: 1 })
+    let pages = 0
+    const runList = vi.fn(async (params: { workspace_id?: string; before?: string } = {}) => {
+      if (!params.before) return { runs: [run()], history: [left(workspace.id, '9.run_x'), left(otherWorkspace.id, '9.run_x')] }
+      const id = `run_b${++pages}`
+      return {
+        runs: [run({ id, workspace_id: params.workspace_id, member_id: bob.id, status: 'merged' })],
+        history: [left(params.workspace_id!, pages < 5 ? `${pages}.${id}` : undefined)],
+      }
+    })
+    const store = createRootStore()
+    store.setState({ mineOnly: true })
+    const stop = connect(store, fakeApi({ runList, workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
+    try {
+      await subscribe()
+      await vi.waitFor(() => expect(store.getState().runsLeft[store.getState().activeWorkspace]?.read).toBe(true))
+      expect(runList).toHaveBeenCalledTimes(2)
+      expect(store.getState().runsLeft[store.getState().activeWorkspace].before).toBe('1.run_b1')
+    } finally {
+      stop()
+    }
+  })
+
+  // A list re-read answers what the server held when it started and replaces every session, so the events behind it wait
+  // for it as they do for a load: applied meanwhile, an archive would be undone and a new session dropped.
+  it('holds the events that follow a list re-read until its answer is in the store', async () => {
+    const history = [runHistory({ finished: 3, finished_mine: 3, next_before: '9.run_x' })]
+    const held = run({ id: 'run_held', status: 'merged' })
+    const reread = Promise.withResolvers<RunListResult>()
+    let lists = 0
+    const runList = vi.fn(async (params: { ids?: string[]; before?: string } = {}) => {
+      if (params.ids) return { runs: params.ids.map((id) => run({ id })) }
+      if (params.before) return { runs: [], history: [{ ...history[0], next_before: undefined }] }
+      return ++lists === 1 ? { runs: [run(), held], history } : reread.promise
+    })
+    const store = createRootStore()
+    const stop = connect(store, fakeApi({ runList }))
+    try {
+      const socket = await subscribe()
+      await vi.waitFor(() => expect(store.getState().hydrated).toBe(true))
+      const snapshots = store.getState().runSnapshots
+
+      // A burst of changes to sessions the store does not hold is one re-read.
+      deliver(socket, archivedEvent({ id: 'evt_old', seq: 1, run_id: 'run_old' }))
+      deliver(socket, archivedEvent({ id: 'evt_older', seq: 2, run_id: 'run_older' }))
+      await vi.waitFor(() => expect(lists).toBe(2))
+      deliver(socket, archivedEvent({ id: 'evt_held', seq: 3, run_id: 'run_held' }))
+      deliver(socket, statusEvent({ id: 'evt_new', seq: 4, run_id: 'run_new', payload: { from: 'provisioning', to: 'running', reason: '', status_seq: 1 } }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      reread.resolve({ runs: [run(), held], history })
+
+      await vi.waitFor(() => expect(store.getState().lastSeq).toBe(4))
+      await vi.waitFor(() => expect(store.getState().runSnapshots).toBeGreaterThan(snapshots))
+      expect(store.getState().runs.run_held.archived_at).toBe('2026-08-14T11:03:00Z')
+      expect(store.getState().runs.run_new?.status).toBe('running')
+      expect(lists).toBe(2)
+    } finally {
+      reread.resolve({ runs: [], history })
+      stop()
+    }
+  })
+
+  it('loads again when a list re-read fails, so the lists do not stay stale', async () => {
+    const history = [runHistory({ finished: 3, finished_mine: 3 })]
+    let lists = 0
+    const runList = vi.fn(async () => {
+      if (++lists === 2) throw new ApiError(500, 'run.list: store busy')
+      return { runs: [run()], history }
+    })
+    const store = createRootStore()
+    const stop = connect(store, fakeApi({ runList }))
+    try {
+      const socket = await subscribe()
+      await vi.waitFor(() => expect(store.getState().hydrated).toBe(true))
+      deliver(socket, archivedEvent({ id: 'evt_old', seq: 1, run_id: 'run_old' }))
+      await vi.waitFor(() => expect(lists).toBe(3))
+      await vi.waitFor(() => expect(store.getState().runsStale).toBe(false))
+    } finally {
       stop()
     }
   })
@@ -2221,7 +2644,7 @@ describe('connect', () => {
     { identity: 'the same member with a newer session list', member: alice },
   ])('ignores a disposed snapshot after reconnecting as $identity', async ({ member }) => {
     const store = createRootStore()
-    const oldRuns = Promise.withResolvers<Run[]>()
+    const oldRuns = Promise.withResolvers<{ runs: Run[] }>()
     const oldClient = fakeApi({ runList: vi.fn(() => oldRuns.promise) })
     const stopOld = connect(store, oldClient)
     await subscribe()
@@ -2230,7 +2653,7 @@ describe('connect', () => {
 
     const stopCurrent = connect(store, fakeApi({
       serverInfo: vi.fn(async () => ({ ...serverInfoFixture, member })),
-      runList: vi.fn(async () => [run(), run({ id: 'run_new' })]),
+      runList: vi.fn(async () => ({ runs: [run(), run({ id: 'run_new' })] })),
     }))
     try {
       await vi.waitFor(() => expect(StubSocket.opened).toHaveLength(2))
@@ -2240,7 +2663,7 @@ describe('connect', () => {
       const currentRuns = store.getState().runs
 
       vi.useFakeTimers()
-      oldRuns.resolve([run()])
+      oldRuns.resolve({ runs: [run()] })
       // Drain the settled response's entire promise chain before observing
       // state; an immediate waitFor could pass before the stale write.
       await vi.advanceTimersByTimeAsync(0)
@@ -2257,7 +2680,7 @@ describe('connect', () => {
 
   it('does not publish a disposed hydration failure over a recovered connection', async () => {
     const store = createRootStore()
-    const oldRuns = Promise.withResolvers<Run[]>()
+    const oldRuns = Promise.withResolvers<{ runs: Run[] }>()
     const oldClient = fakeApi({ runList: vi.fn(() => oldRuns.promise) })
     const stopOld = connect(store, oldClient)
     await subscribe()
@@ -2382,11 +2805,11 @@ describe('connect', () => {
   })
 
   it('holds events that land mid-hydration and applies them after the snapshot', async () => {
-    let resolveRuns: (runs: Run[]) => void = () => {}
+    let resolveRuns: (listed: { runs: Run[] }) => void = () => {}
     const client = fakeApi({
       runList: vi.fn(
         () =>
-          new Promise<Run[]>((resolve) => {
+          new Promise<{ runs: Run[] }>((resolve) => {
             resolveRuns = resolve
           }),
       ),
@@ -2398,7 +2821,7 @@ describe('connect', () => {
     await vi.waitFor(() => expect(client.runList).toHaveBeenCalled())
     deliver(socket, statusEvent({ seq: 7, payload: { to: 'failed' } }))
 
-    resolveRuns([run()]) // the older snapshot still says running
+    resolveRuns({ runs: [run()] }) // the older snapshot still says running
 
     await vi.waitFor(() =>
       expect(store.getState().runs.run_1?.status).toBe('failed'),
@@ -2407,10 +2830,51 @@ describe('connect', () => {
     stop()
   })
 
+  it('drops the lane history of a workspace whose event could not be applied, so Lanes reads it again', async () => {
+    const client = fakeApi({
+      runList: vi.fn().mockResolvedValueOnce({ runs: [] }).mockResolvedValue({ runs: [run({ id: 'run_9', status: 'running' })] }),
+      runGet: vi.fn().mockRejectedValueOnce(new ApiError(500, 'run.get: store busy')),
+    })
+    const store = createRootStore()
+    const stop = connect(store, client)
+    try {
+      const socket = await subscribe()
+      await vi.waitFor(() => expect(store.getState().hydrated).toBe(true))
+      // A Lanes view holds two workspaces' histories; live events keep them current.
+      store.getState().holdLanes()
+      store.getState().setLaneHistory(workspace.id, { floor: -Infinity })
+      store.getState().setLaneHistory('wsp_other', { floor: -Infinity })
+
+      // A brand new run's first status: the fetch of the run fails, so the event is not applied.
+      deliver(socket, statusEvent({ seq: 10, run_id: 'run_9', payload: { to: 'running' } }))
+      await vi.waitFor(() => expect(client.runList).toHaveBeenCalledTimes(2))
+      // The snapshot repairs the session list; the history that missed the event must not stay as if complete.
+      expect(store.getState().runs.run_9).toBeDefined()
+      expect(store.getState().laneHistory[workspace.id]).toBeUndefined()
+      expect(store.getState().laneHistory.wsp_other).toBeDefined()
+
+      // Nor does a reread, which Lanes leaves out of its history.
+      store.getState().setLaneHistory(workspace.id, { floor: -Infinity })
+      vi.mocked(client.runGet).mockRejectedValueOnce(new ApiError(500, 'run.get: store busy'))
+      deliver(socket, statusEvent({ seq: 12, run_id: 'run_11', payload: { to: 'running', reread: true } }))
+      await vi.waitFor(() => expect(client.runList).toHaveBeenCalledTimes(3))
+      expect(store.getState().laneHistory[workspace.id]).toBeDefined()
+
+      // An event Lanes does not hold costs its history nothing when it cannot be applied.
+      store.getState().setLaneHistory(workspace.id, { floor: -Infinity })
+      vi.mocked(client.runGet).mockRejectedValueOnce(new ApiError(500, 'run.get: store busy'))
+      deliver(socket, { ...statusEvent({ seq: 13, run_id: 'run_10' }), type: 'run.title', payload: { title: 'x' } })
+      await vi.waitFor(() => expect(client.runList).toHaveBeenCalledTimes(4))
+      expect(store.getState().laneHistory[workspace.id]).toBeDefined()
+    } finally {
+      stop()
+    }
+  })
+
   it('never advances the cursor past an event still waiting on a fetch', async () => {
     const pending: ((r: Run) => void)[] = []
     const client = fakeApi({
-      runList: vi.fn(async () => []),
+      runList: vi.fn(async () => ({ runs: [] })),
       runGet: vi.fn(
         () =>
           new Promise<Run>((resolve) => {
@@ -2446,7 +2910,7 @@ describe('connect', () => {
   })
 
   it('keeps an extra repo’s events out of the run’s own diff and last commit', async () => {
-    const client = fakeApi({ runList: vi.fn(async () => [run({ id: 'run_1', last_commit: 'primary-sha' })]) })
+    const client = fakeApi({ runList: vi.fn(async () => ({ runs: [run({ id: 'run_1', last_commit: 'primary-sha' })] })) })
     const store = createRootStore()
     const stop = connect(store, client)
     const socket = await subscribe()
@@ -2528,7 +2992,7 @@ describe('connect', () => {
   it('reports a rejected credential rather than an unreachable server', async () => {
     // The WebSocket upgrade rejects a bad token with no body, so the probe is
     // the only place that can say what went wrong.
-    const denial = 'a valid gateway token is required; restart `aether gui` for a fresh URL'
+    const denial = 'a valid gateway token is required; restart `cloudfield gui` for a fresh URL'
     const store = createRootStore()
     const stop = connect(
       store,

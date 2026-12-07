@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -14,13 +15,21 @@ import (
 // ErrNotConnected means the member has saved no key.
 var ErrNotConnected = errors.New("linear: no key saved")
 
+// ErrConnected means the member has saved a key already.
+var ErrConnected = errors.New("linear: a key is saved already")
+
 // Dir is where the server keeps members' keys under dataDir. Nothing under
 // it is mounted into a container or passed to an agent.
 func Dir(dataDir string) string { return filepath.Join(dataDir, "linear") }
 
 // Keys keeps one 0600 file per member in a 0700 directory, outside
 // aether.db.
-type Keys struct{ dir string }
+type Keys struct {
+	dir string
+	// mu orders every write, so no write lands between the read and the
+	// write of DeleteIfUnchanged or PutIfNone.
+	mu sync.Mutex
+}
 
 func NewKeys(dir string) *Keys { return &Keys{dir: dir} }
 
@@ -49,6 +58,27 @@ func (k *Keys) Get(member domain.MemberID) (string, error) {
 }
 
 func (k *Keys) Put(member domain.MemberID, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.put(member, key)
+}
+
+// PutIfNone saves key only while member has no key, and returns
+// ErrConnected when member has one.
+func (k *Keys) PutIfNone(member domain.MemberID, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	_, err := k.Get(member)
+	if err == nil {
+		return ErrConnected
+	}
+	if !errors.Is(err, ErrNotConnected) {
+		return err
+	}
+	return k.put(member, key)
+}
+
+func (k *Keys) put(member domain.MemberID, key string) error {
 	path, err := k.path(member)
 	if err != nil {
 		return err
@@ -81,6 +111,24 @@ func (k *Keys) Put(member domain.MemberID, key string) error {
 
 // Delete returns ErrNotConnected for a member with no key.
 func (k *Keys) Delete(member domain.MemberID) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.delete(member)
+}
+
+// DeleteIfUnchanged deletes member's key only while it is still key, and
+// returns ErrNotConnected when member has no key.
+func (k *Keys) DeleteIfUnchanged(member domain.MemberID, key string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	saved, err := k.Get(member)
+	if err != nil || saved != key {
+		return err
+	}
+	return k.delete(member)
+}
+
+func (k *Keys) delete(member domain.MemberID) error {
 	path, err := k.path(member)
 	if err != nil {
 		return err

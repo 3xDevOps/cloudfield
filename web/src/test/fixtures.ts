@@ -16,6 +16,7 @@ import type {
   RoomStatusResult,
   Run,
   RunGitStatusResult,
+  RunHistory,
   Schedule,
   ServerInfo,
   ServerUpdateStatus,
@@ -26,8 +27,9 @@ import type {
   UsageResult,
   Workspace,
 } from '@/lib/types'
+import type { AssistantStatus } from '@/lib/assistant-types'
 import type { StateContext } from '@/lib/needs-you'
-import { toRecord, type RunRecord } from '@/store/runs'
+import { toRecord, type RunRecord, type RunsLeft } from '@/store/runs'
 
 /** A viewer's state context: Alice looking, nothing pending, at 10:20. */
 export function stateContext(over: Partial<StateContext> = {}): StateContext {
@@ -41,6 +43,7 @@ export function stateContext(over: Partial<StateContext> = {}): StateContext {
     roomMessages: {},
     roomStatus: {},
     pausedRuns: {},
+    startingRuns: {},
     now: Date.parse('2026-08-14T10:20:00Z'),
     ...over,
   }
@@ -83,6 +86,16 @@ export const otherWorkspace: Workspace = {
   base_branch: 'main',
   created_at: '2026-08-14T07:00:00Z',
 }
+/** The history of `workspace` with no finished session, but for `over`. */
+export function runHistory(over: Partial<RunHistory> = {}): RunHistory {
+  return { workspace_id: workspace.id, finished: 0, finished_mine: 0, archived: 0, archived_mine: 0, failed: 0, failed_mine: 0, archived_failed: 0, archived_failed_mine: 0, ...over }
+}
+
+/** A workspace with its newest page read and nothing left unread, but for `over`. */
+export function runsLeft(over: Partial<RunsLeft> = {}): RunsLeft {
+  return { finished: 0, finishedMine: 0, archived: 0, archivedMine: 0, failed: 0, failedMine: 0, archivedFailed: 0, archivedFailedMine: 0, read: true, archivedRead: false, ...over }
+}
+
 export function run(over: Partial<Run> = {}): Run {
   return {
     id: 'run_1',
@@ -211,6 +224,7 @@ export function updateStatus(over: Partial<UpdateStatus> = {}): UpdateStatus {
     supervised: true,
     cli_path: '/home/user/.local/bin/aether',
     install_method: 'direct',
+    update_command: 'cloudfield update',
     can_self_update: true,
     ...over,
   }
@@ -224,6 +238,7 @@ export function serverUpdateStatus(
     server_version: 'v1.2.3',
     latest: 'v1.3.0',
     update_available: false,
+    auto_update: 'off',
     capable: true,
     ...over,
   }
@@ -412,6 +427,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     serverEdge: vi.fn(async () => needsOverride('serverEdge')),
     serverEdgeClaimCode: vi.fn(async () => needsOverride('serverEdgeClaimCode')),
     dictationTranscribe: vi.fn<Api['dictationTranscribe']>(async () => needsOverride('dictationTranscribe')),
+    dictationStream: vi.fn<Api['dictationStream']>(async () => needsOverride('dictationStream')),
     memberList: vi.fn(async () => ({ members: [alice, bob] })),
     accountUsage: vi.fn(async (): Promise<UsageResult> => ({
       account_member_id: alice.id,
@@ -427,6 +443,13 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     memoryPin: vi.fn<Api['memoryPin']>(async () => needsOverride('memoryPin')),
     memoryUnpin: vi.fn<Api['memoryUnpin']>(async () => needsOverride('memoryUnpin')),
     memoryRm: vi.fn<Api['memoryRm']>(async () => needsOverride('memoryRm')),
+    knowledgeRules: vi.fn<Api['knowledgeRules']>(async () => ({ items: [] })),
+    knowledgeWrite: vi.fn<Api['knowledgeWrite']>(async () => needsOverride('knowledgeWrite')),
+    knowledgePropose: vi.fn<Api['knowledgePropose']>(async () => needsOverride('knowledgePropose')),
+    knowledgeShow: vi.fn<Api['knowledgeShow']>(async () => needsOverride('knowledgeShow')),
+    knowledgeActivate: vi.fn<Api['knowledgeActivate']>(async () => needsOverride('knowledgeActivate')),
+    knowledgeSupersede: vi.fn<Api['knowledgeSupersede']>(async () => needsOverride('knowledgeSupersede')),
+    knowledgeInvalidate: vi.fn<Api['knowledgeInvalidate']>(async () => needsOverride('knowledgeInvalidate')),
     linearStatus: vi.fn<Api['linearStatus']>(async () => ({ connected: false })),
     linearConnect: vi.fn<Api['linearConnect']>(async () => needsOverride('linearConnect')),
     linearDisconnect: vi.fn<Api['linearDisconnect']>(async () => ({})),
@@ -435,10 +458,13 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     linearIssue: vi.fn<Api['linearIssue']>(async () => needsOverride('linearIssue')),
     accountShare: vi.fn(async () => ({})),
     accountRevoke: vi.fn(async () => ({})),
-    runList: vi.fn(async () => [run()]),
+    runList: vi.fn(async () => ({ runs: [run()] })),
     runGet: vi.fn(async () => run()),
     runWithPullRequests: vi.fn(async () => ({ run: run() })),
     runLaunch: vi.fn(async () => run()),
+    runLaunchOrWait: vi.fn<Api['runLaunchOrWait']>(async () => ({ run: run() })),
+    launchWaitingList: vi.fn<Api['launchWaitingList']>(async () => []),
+    launchWaitingCancel: vi.fn<Api['launchWaitingCancel']>(async () => needsOverride('launchWaitingCancel')),
     runKill: vi.fn(async () => ({})),
     childSettings: vi.fn<Api['childSettings']>(async () => ({ enabled: true })),
     launchDefaultsGet: vi.fn<Api['launchDefaultsGet']>(async () => ({ revision: 0, defaults: {} })),
@@ -451,6 +477,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     })),
     runChildrenAllow: vi.fn<Api['runChildrenAllow']>(async (_, children) => ({ children })),
     runCloseCheck: vi.fn(async (ids: string[]) => ids.map((run_id) => ({ run_id, warnings: [] }))),
+    runHeld: vi.fn(async () => ({ lines: [] })),
+    knowledgeDelivery: vi.fn(async () => ({ switched_on: false })),
     runWaitCancel: vi.fn(async () => needsOverride('runWaitCancel')),
     workspaceChildLimits: vi.fn<Api['workspaceChildLimits']>(async (_, limits) => ({ max_live: 8, ...limits })),
     runRelease: vi.fn(async () => ({})),
@@ -598,8 +626,12 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     assistantHistory: vi.fn(async () => needsOverride('assistantHistory')),
     assistantAccount: vi.fn(async (agent: string) => ({ agent, state: 'unrecorded' as const })),
     runInputAnswer: vi.fn(async () => needsOverride('runInputAnswer')),
+    runAutoAllowSet: vi.fn<Api['runAutoAllowSet']>(async () => needsOverride('runAutoAllowSet')),
+    permissionPromptsSet: vi.fn<Api['permissionPromptsSet']>(async () => needsOverride('permissionPromptsSet')),
     runInputRespond: vi.fn(async () => needsOverride('runInputRespond')),
     attentionList: vi.fn(async () => ({ items: [] })),
+    questionAnswer: vi.fn(async () => needsOverride('questionAnswer')),
+    questionDismiss: vi.fn(async () => needsOverride('questionDismiss')),
     runACPCancel: vi.fn(async () => needsOverride('runACPCancel')),
     runACPSetOption: vi.fn(async () => needsOverride('runACPSetOption')),
     runACPHistory: vi.fn(async () => needsOverride('runACPHistory')),
@@ -643,6 +675,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       more: false,
     })),
     runOverlaps: vi.fn(async () => []),
+    runOverlapFiles: vi.fn(async () => []),
     runPatch: vi.fn(async (runID: string) => ({
       run_id: runID,
       base: 'basesha0',
@@ -674,6 +707,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       ws: ['events', 'attach', 'terminal'],
     })),
     assistantLoginSocket: vi.fn((agent: string) => `ws://localhost/ws/terminal?assistant_login=${agent}`),
+    agentLoginSocket: vi.fn((loginID: string) => `ws://localhost/ws/terminal?agent_login=${loginID}`),
     eventsSocket: vi.fn(() => 'ws://localhost/ws/events'),
     attachSocket: vi.fn((runID: string) => `ws://localhost/ws/attach/${runID}`),
     assistantSocket: vi.fn(() => 'ws://localhost/ws/assistant'),
@@ -751,6 +785,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     workspaceMirrorStatus: vi.fn(async () => ({ enabled: false })),
     workspaceMirrorConfigure: vi.fn(async () => ({ enabled: false })),
     workspaceMirrorRefresh: vi.fn(async () => ({ enabled: false })),
+    workspaceMirrorWarm: vi.fn(async () => ({})),
     workspaceMirrorAdopt: vi.fn(async () => ({ enabled: false })),
     workspaceMirrorDisable: vi.fn(async () => ({ enabled: false })),
     budgetSet: vi.fn(async () => budget(workspace.id)),
@@ -777,6 +812,17 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       agentInfo({ name: 'myagent', source: 'member', install_script: undefined }),
     ]),
     agentModels: vi.fn(async () => ({ models: [], source: 'none' as const })),
+    agentLoginList: vi.fn<Api['agentLoginList']>(async () => [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }]),
+    agentLoginState: vi.fn<Api['agentLoginState']>(async () => ({ agent: 'claude', logins: [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }], share_new: true })),
+    agentLoginAdd: vi.fn<Api['agentLoginAdd']>(async () => needsOverride('agentLoginAdd')),
+    agentLoginResult: vi.fn<Api['agentLoginResult']>(async () => needsOverride('agentLoginResult')),
+    agentLoginCancel: vi.fn<Api['agentLoginCancel']>(async () => needsOverride('agentLoginCancel')),
+    agentLoginCheck: vi.fn<Api['agentLoginCheck']>(async () => ({})),
+    agentLoginRename: vi.fn<Api['agentLoginRename']>(async () => needsOverride('agentLoginRename')),
+    agentLoginRemove: vi.fn<Api['agentLoginRemove']>(async () => needsOverride('agentLoginRemove')),
+    agentLoginOrder: vi.fn<Api['agentLoginOrder']>(async () => needsOverride('agentLoginOrder')),
+    agentLoginAutomatic: vi.fn<Api['agentLoginAutomatic']>(async () => needsOverride('agentLoginAutomatic')),
+    agentLoginShare: vi.fn<Api['agentLoginShare']>(async () => needsOverride('agentLoginShare')),
     agentRegister: vi.fn(async () => ({})),
     agentInstall: vi.fn(async () => ({ log_tail: 'installed\n', installed: true, enhanced_installed: false })),
     agentRemove: vi.fn(async () => ({})),
@@ -805,6 +851,11 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     preferenceAdd: vi.fn<Api['preferenceAdd']>(async () => needsOverride('preferenceAdd')),
     preferenceUpdate: vi.fn<Api['preferenceUpdate']>(async () => needsOverride('preferenceUpdate')),
     preferenceDelete: vi.fn<Api['preferenceDelete']>(async () => needsOverride('preferenceDelete')),
+    memberExport: vi.fn<Api['memberExport']>(async () => needsOverride('memberExport')),
+    memberImport: vi.fn<Api['memberImport']>(async () => needsOverride('memberImport')),
+    memberSignInsExport: vi.fn<Api['memberSignInsExport']>(async () => needsOverride('memberSignInsExport')),
+    memberSignInsImport: vi.fn<Api['memberSignInsImport']>(async () => needsOverride('memberSignInsImport')),
+    auditList: vi.fn<Api['auditList']>(async () => ({ entries: [] })),
     watchList: vi.fn(async () => []),
     watchGet: vi.fn(async () => needsOverride('watchGet')),
     watchUpdate: vi.fn(async () => needsOverride('watchUpdate')),
@@ -908,7 +959,14 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     })),
     localUpdateStatus: vi.fn(async () => ({ phase: 'idle' as const })),
     serverUpdateStatus: vi.fn(async () => serverUpdateStatus()),
+    serverCapacity: vi.fn(async () => needsOverride('serverCapacity')),
+    hostList: vi.fn<Api['hostList']>(async () => ({ hosts: [] })),
+    hostSet: vi.fn<Api['hostSet']>(async () => needsOverride('hostSet')),
+    hostRemove: vi.fn<Api['hostRemove']>(async () => needsOverride('hostRemove')),
+    hostWorkspaceSet: vi.fn<Api['hostWorkspaceSet']>(async () => needsOverride('hostWorkspaceSet')),
+    hostMemberSet: vi.fn<Api['hostMemberSet']>(async () => needsOverride('hostMemberSet')),
     serverRunLimits: vi.fn<Api['serverRunLimits']>(async () => ({ limits: {}, default: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 }, effective: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 } })),
+    serverLiveSessionLimit: vi.fn<Api['serverLiveSessionLimit']>(async () => ({ max_live_sessions_per_member: 0, most_live: 0 })),
     serverReleaseChannelSet: vi.fn<Api['serverReleaseChannelSet']>(async (channel) => ({
       channel,
       previous: 'beta' as const,
@@ -916,6 +974,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       running: { version: 'v1.2.3', build: 0 },
       wait: false,
     })),
+    serverAutoUpdateSet: vi.fn<Api['serverAutoUpdateSet']>(async (autoUpdate) => ({ auto_update: autoUpdate, previous: 'off' as const })),
     sysboxStatus: vi.fn(async () => ({ state: 'on' as const })),
     sysboxInstall: vi.fn(async () => ({ state: 'installing' as const })),
     serverUpdate: vi.fn(async () => ({
@@ -1012,3 +1071,6 @@ export function systemStats(over: Partial<SystemStatsResult> = {}): SystemStatsR
     ...over,
   }
 }
+
+/** An idle assistant whose Use the Assistant switch is on, so its surfaces show. */
+export const assistantOn: AssistantStatus = { state: 'idle', agents: [], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }

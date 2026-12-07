@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -39,10 +40,24 @@ var (
 	_ sshdGitTransport   = (*Engine)(nil)
 )
 
+// newConfiguredEngine is New with a view when AETHER_TEST_GIT_VIEW is 1,
+// as TestKVMGitEngineInAView runs this package. The view starts git, not
+// a GitPath that is a test's script, as a view starts only a program.
+func newConfiguredEngine(cfg Config) (*Engine, error) {
+	if os.Getenv("AETHER_TEST_GIT_VIEW") == "1" {
+		view, err := NewView("git", cfg.CheckoutsDir)
+		if err != nil {
+			return nil, err
+		}
+		cfg.View = view
+	}
+	return New(cfg)
+}
+
 func newUnitEngine(t *testing.T) *Engine {
 	t.Helper()
 	dir := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -352,6 +367,34 @@ func TestConfigureWorkspaceRepoHidesAetherRefsForBothPackServices(t *testing.T) 
 	}
 }
 
+func TestAFetchIntoAWorkspaceRepoStartsNoMaintenance(t *testing.T) {
+	e := newUnitEngine(t)
+	e.cfg.GitConfig = []string{"maintenance.auto=true"}
+	repo, err := e.InitWorkspaceRepo(t.Context(), "maintained")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if _, err = e.git(t.Context(), "", "init", "--initial-branch=main", source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.git(t.Context(), source, "-c", "user.name=Source", "-c", "user.email=source@example.test", "commit", "--allow-empty", "-m", "source"); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace2.json")
+	env := append(e.gitEnv(), "GIT_TRACE2_EVENT="+trace)
+	if _, err = e.gitIn(t.Context(), repo, env, "fetch", "--quiet", source, "+refs/heads/main:refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(events), `"maintenance","run"`) {
+		t.Fatalf("the fetch started git maintenance:\n%s", events)
+	}
+}
+
 func TestMirrorFetchDeployKeySkipsDNSResolver(t *testing.T) {
 	e := newUnitEngine(t)
 	git := filepath.Join(t.TempDir(), "git")
@@ -372,6 +415,29 @@ func TestMirrorFetchDeployKeySkipsDNSResolver(t *testing.T) {
 	}
 	if err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test"); err != nil {
 		t.Fatalf("deploy-key fetch: %v", err)
+	}
+}
+
+func TestMirrorFetchCancelEndsAHelperHoldingItsOutput(t *testing.T) {
+	e := newUnitEngine(t)
+	git := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\nsleep 30 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = git
+	req := MirrorRequest{
+		SourceURL:      "ssh://deploy@github.example/aether.git",
+		Branch:         "main",
+		Auth:           domain.MirrorAuthDeployKey,
+		PrivateKeyPath: "/srv/key",
+		KnownHostsPath: "/srv/known_hosts",
+		FetchTimeout:   200 * time.Millisecond,
+	}
+	started := time.Now()
+	err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test")
+	kind, diagnostic := mirrorFetchProblem(err)
+	if took := time.Since(started); kind != MirrorErrorOffline || !strings.Contains(diagnostic, "deadline exceeded") || took > 5*time.Second {
+		t.Fatalf("fetch past its timeout = %v (%s: %s) after %s, want the deadline reported once it passes", err, kind, diagnostic, took)
 	}
 }
 
@@ -457,5 +523,37 @@ func TestDisableWorkspaceMirrorOrdersPolicyBeforeAtomicDelete(t *testing.T) {
 		Auth:       domain.MirrorAuthPublic,
 	}); err != nil {
 		t.Fatalf("restore mirror policy: %v", err)
+	}
+}
+
+// TestAnOldKernelRefusesTheViewWithItsRelease starts nothing: it gives New's
+// error check a helper's failure and a made-up kernel release.
+func TestAnOldKernelRefusesTheViewWithItsRelease(t *testing.T) {
+	for _, c := range []struct{ release, helper, want string }{
+		{"5.10.0-test", "git view: set attributes /data/checkouts: function not implemented", "*gitengine.OldKernelError"},
+		{"5.13.0-test", "git view: set attributes /data/checkouts: invalid argument", "*gitengine.OldKernelError"},
+		{"5.4.0-test", "git view: open /usr/bin/git: function not implemented", "*gitengine.OldKernelError"},
+		{"4.19.0-test", "git view: open /usr/bin/git: function not implemented", "*gitengine.OldKernelError"},
+		{"5.14.0-test", "git view: set attributes /data/checkouts: invalid argument", "*gitengine.ViewError"},
+		{"6.1.0-test", "git view: bind /data/checkouts: permission denied", "*gitengine.ViewError"},
+	} {
+		osrelease := filepath.Join(t.TempDir(), "osrelease")
+		if err := os.WriteFile(osrelease, []byte(c.release+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := viewError(fmt.Errorf("git view: start /usr/bin/git --version in a view: exit status 125: %s", c.helper), osrelease)
+		if got := fmt.Sprintf("%T", err); got != c.want {
+			t.Fatalf("%s on %s: %s, want %s", c.helper, c.release, got, c.want)
+		}
+		if c.want == "*gitengine.ViewError" {
+			continue
+		}
+		wantText := "gitengine: git view: start /usr/bin/git --version in a view: exit status 125: " + c.helper +
+			": the view staging git runs in needs Linux 5.14 or newer; this host runs Linux " + c.release + ". " +
+			"Update the kernel to Linux 5.14 or newer, or turn the view off with `sudo cloudfield-server config set git-view false`; " +
+			"the server then runs staging git without a view."
+		if err.Error() != wantText {
+			t.Fatalf("the start error is\n%s\nwant\n%s", err, wantText)
+		}
 	}
 }

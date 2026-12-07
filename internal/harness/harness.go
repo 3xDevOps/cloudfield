@@ -256,6 +256,7 @@ func (d Definition) Profile() Profile {
 		p.Env = maps.Clone(registered.Env)
 		p.PermissionEnv = maps.Clone(registered.PermissionEnv)
 		p.VMState = slices.Clone(registered.VMState)
+		p.VMCacheEnv = maps.Clone(registered.VMCacheEnv)
 		p.LoginBroker = registered.LoginBroker
 		if p.ACPMode == "" {
 			p.ACPMode = registered.ACPMode
@@ -292,6 +293,11 @@ type Profile struct {
 	// prompt, sends session_info_update only when that turn ends, and reports
 	// the title in session/list meanwhile.
 	ACPTitleLookup bool
+	// ShellPrefixEnv names the environment variable through which the
+	// agent takes a program to run each command it starts through. With it
+	// the agent can be given a lower OOM score than its commands
+	// (acpkeeper.CommandPrefixEnv).
+	ShellPrefixEnv string
 	// ResumeArgs reopens a stored session, SessionPlaceholder being its id.
 	// Empty when the CLI cannot target one session.
 	ResumeArgs []string
@@ -313,6 +319,8 @@ type Profile struct {
 	// InstallPaths are home-relative directories the ~/.local/bin launcher
 	// links into, mounted read-only when a launch borrows the owner's install.
 	InstallPaths []string
+	// NPMPackage is the npm package InstallScript puts in ~/.local, if any.
+	NPMPackage string
 	// BorrowedState maps a home-relative JSON file to keys a borrowing launch
 	// sets in its copy of AccountConfig, so the CLI starts signed in instead
 	// of running first-time setup.
@@ -328,6 +336,11 @@ type Profile struct {
 	// sessions share. Sessions in separate VMs cannot share one, so in a
 	// session VM each directory is the session's own.
 	VMState []VMState
+	// VMCacheEnv names variables that point the CLI, in a session VM, at a
+	// directory of the member's tool caches for files it makes again when
+	// they are missing, such as a native module it unpacks at its start.
+	// Its own place for them is new in every session there.
+	VMCacheEnv map[string]string
 	// LoginBroker marks omp, whose logins the server's auth broker serves to
 	// session VMs instead of a shared account's login directory.
 	LoginBroker bool
@@ -384,6 +397,9 @@ type Profile struct {
 	// waits for the browser, with nothing typed back.
 	LoginCommand string
 	DeviceLogin  bool
+	// ConsoleLoginCommand signs in with an Anthropic Console account instead
+	// of a subscription; empty when the agent offers no such choice.
+	ConsoleLoginCommand string
 	// UpdateScript updates the CLI in ~/.local/bin, is a cheap no-op when
 	// current, and never touches plugins, channel or configuration.
 	UpdateScript string
@@ -449,6 +465,7 @@ var profiles = map[string]Profile{
 		ACPMode:         "bypassPermissions",
 		ACPTitleLookup:  true,
 		ACPSystemPrompt: true,
+		ShellPrefixEnv:  "CLAUDE_CODE_SHELL_PREFIX",
 		ModelArgs:       []string{"--model", ModelPlaceholder},
 		ResumeArgs:      []string{"claude", "--dangerously-skip-permissions", "--resume", SessionPlaceholder},
 		EffortArgs:      []string{"--effort", EffortPlaceholder},
@@ -460,8 +477,10 @@ var profiles = map[string]Profile{
 		// environment declares a sandbox; the run container is one.
 		// Claude Code reruns a model call that ended without text, as Aether's
 		// end-of-turn report does, unless a tool listed here succeeded since
-		// the last user message.
-		Env:             map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__aether__aether_report"},
+		// the last user message. The server updates Claude Code (UpdateScript),
+		// so no CLI it starts downloads its own update into the shared home.
+		Env: map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__aether__aether_report",
+			"DISABLE_AUTOUPDATER": "1"},
 		CredentialPaths: []string{".claude/.credentials.json"},
 		// The native installer links ~/.local/bin/claude, by absolute
 		// path, to ~/.local/share/claude/versions/<version>.
@@ -494,16 +513,17 @@ var profiles = map[string]Profile{
 		InstructionArgs: []string{"--append-system-prompt", InstructionsPlaceholder},
 		// --settings merges a settings document registering the reporter over
 		// the member's own, for this launch alone.
-		StatusArgs:    []string{"--settings", CoordPlaceholder + "/" + agentstatus.ClaudeSettingsName},
-		StatusFiles:   map[string][]byte{agentstatus.ClaudeSettingsName: agentstatus.ClaudeSettings},
-		InstallScript: "curl -fsSL https://claude.ai/install.sh | bash",
-		LoginCommand:  "claude auth login",
-		UpdateScript:  withAdapterUpdate("claude update", claudeACP),
+		StatusArgs:          []string{"--settings", CoordPlaceholder + "/" + agentstatus.ClaudeSettingsName},
+		StatusFiles:         map[string][]byte{agentstatus.ClaudeSettingsName: agentstatus.ClaudeSettings},
+		InstallScript:       "curl -fsSL https://claude.ai/install.sh | bash",
+		LoginCommand:        "claude auth login",
+		ConsoleLoginCommand: "claude auth login --console",
+		UpdateScript:        withAdapterUpdate("claude update", claudeACP),
 	},
 	"codex": {
 		Name:         "codex",
 		DisplayName:  "Codex",
-		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true},
+		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, HiddenSubagents: true},
 		TUIArgs:      []string{"codex", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		HeadlessArgs: []string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		ACPArgs:      []string{codexACP.Binary},
@@ -526,6 +546,7 @@ var profiles = map[string]Profile{
 		// model_instructions_file would replace its built-in ones.
 		InstructionArgs:    []string{"-c", "developer_instructions=" + QuotedInstructionsPlaceholder},
 		InstructionsConfig: ".codex/config.toml",
+		NPMPackage:         "@openai/codex",
 		// --prefix keeps the install inside the member's persistent home.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @openai/codex; else echo \"npm is not in this environment's PATH, and codex installs through npm\" >&2; false; fi",
 		LoginCommand:  "codex login --device-auth",
@@ -552,6 +573,7 @@ var profiles = map[string]Profile{
 		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true},
 		StatusArgs:      []string{"-e", CoordPlaceholder + "/" + agentstatus.PiExtensionName},
 		StatusFiles:     map[string][]byte{agentstatus.PiExtensionName: agentstatus.PiExtension},
+		NPMPackage:      "@earendil-works/pi-coding-agent",
 		// The vendor's install instruction adds --ignore-scripts.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" --ignore-scripts @earendil-works/pi-coding-agent; else echo \"npm is not in this environment's PATH, and pi installs through npm\" >&2; false; fi",
 		LoginCommand:  "pi",
@@ -582,7 +604,10 @@ var profiles = map[string]Profile{
 		CredentialPaths: []string{".omp/agent"},
 		LoginBroker:     true,
 		VMState:         []VMState{{Dir: ".local/share/omp"}, {Dir: ".local/state/omp"}, {Dir: ".cache/omp"}},
-		LocalRoot:       ".omp",
+		// omp unpacks its native module, about 150 MB, into
+		// <PI_NATIVES_DIR>/<version> unless the file is there at its size.
+		VMCacheEnv: map[string]string{"PI_NATIVES_DIR": "omp/natives"},
+		LocalRoot:  ".omp",
 		// The WAL and shm files hold provider keys too.
 		DenyNames:       []string{"agent.db", "agent.db-wal", "agent.db-shm"},
 		InstructionArgs: []string{"--append-system-prompt", InstructionsPlaceholder},
@@ -598,7 +623,7 @@ var profiles = map[string]Profile{
 		TUIArgs:         []string{"opencode", "--prompt=" + TaskPlaceholder},
 		HeadlessArgs:    []string{"opencode", "run", TaskPlaceholder},
 		ACPArgs:         []string{"opencode", "acp"},
-		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true, EnhancedDefault: true},
+		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true, EnhancedDefault: true, ChildUpdates: true},
 		ResumeArgs:      []string{"opencode", "--session=" + SessionPlaceholder},
 		PermissionEnv:   map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":"allow"}`},
 		EnvPassthrough:  []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
@@ -626,8 +651,13 @@ var profiles = map[string]Profile{
 			"OPENCODE_CONFIG_CONTENT": `{"instructions":["` + CoordPlaceholder + "/" + InstructionsFileName + `"]}`,
 		},
 		InstructionsFile: InstructionsFileName,
-		InstallScript:    "curl -fsSL https://opencode.ai/install | bash",
-		LoginCommand:     "opencode auth login",
+		NPMPackage:       "opencode-ai",
+		// Not https://opencode.ai/install, which installs into ~/.opencode/bin.
+		// opencode-ai carries only OpenCode 1, as that installer does, and its
+		// postinstall puts the binary in place, so scripts run even where the
+		// member's npm configuration sets ignore-scripts.
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --ignore-scripts=false --prefix \"$HOME/.local\" opencode-ai; else echo \"npm is not in this environment's PATH, and opencode installs through npm\" >&2; false; fi",
+		LoginCommand:  "opencode auth login",
 		// No UpdateScript: an upgrade can cross a major version that the
 		// managed OpenCode launch wrapper refuses.
 	},
@@ -639,7 +669,7 @@ var profiles = map[string]Profile{
 		TUIArgs:       []string{"copilot", "--allow-all", "--interactive=" + TaskPlaceholder},
 		HeadlessArgs:  []string{"copilot", "--allow-all", "--prompt=" + TaskPlaceholder},
 		ACPArgs:       []string{"copilot", "--acp", "--allow-all"},
-		Capabilities:  Capabilities{Hooks: HooksManaged, EnhancedDefault: true},
+		Capabilities:  Capabilities{Hooks: HooksManaged, IdleWake: true, TypedWake: true, EnhancedDefault: true},
 		ModelArgs:     []string{"--model", ModelPlaceholder},
 		EffortArgs:    []string{"--reasoning-effort", EffortPlaceholder},
 		EffortLevels:  []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"},
@@ -661,6 +691,7 @@ var profiles = map[string]Profile{
 		// app token, which no use invalidates, so a copy of it is safe.
 		VMState:       []VMState{{Dir: ".copilot", Seed: []string{"config.json", "settings.json", "mcp-config.json"}}},
 		DenyNames:     []string{"config.json"},
+		NPMPackage:    "@github/copilot",
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @github/copilot; else echo \"npm is not in this environment's PATH, and copilot installs through npm\" >&2; false; fi",
 		// Not DeviceLogin: with no keychain, copilot login asks y/N before
 		// it stores the token.
@@ -674,7 +705,7 @@ var profiles = map[string]Profile{
 		HeadlessArgs: []string{"gemini", "--approval-mode=yolo", "--prompt=" + TaskPlaceholder},
 		ACPArgs:      []string{"gemini", "--acp"},
 		ACPMode:      "yolo",
-		Capabilities: Capabilities{Hooks: HooksByHand, EnhancedDefault: true},
+		Capabilities: Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true},
 		ModelArgs:    []string{"--model", ModelPlaceholder},
 		// In a folder it does not trust, Gemini drops yolo to default and
 		// skips ~/.gemini/.env.
@@ -688,6 +719,7 @@ var profiles = map[string]Profile{
 		// over the old one, and rewrites it in place when that rename fails.
 		PinnedLogins:  []string{".gemini/oauth_creds.json"},
 		DenyNames:     []string{"oauth_creds.json"},
+		NPMPackage:    "@google/gemini-cli",
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @google/gemini-cli; else echo \"npm is not in this environment's PATH, and gemini installs through npm\" >&2; false; fi",
 		LoginCommand:  "NO_BROWSER=true gemini",
 		UpdateScript:  npmUpdateScript("@google/gemini-cli", "gemini", `"$latest"`),
@@ -699,7 +731,7 @@ var profiles = map[string]Profile{
 		TUIArgs:         []string{"agent", "--force", "--trust", TaskPlaceholder},
 		HeadlessArgs:    []string{"agent", "-p", "--force", "--trust", TaskPlaceholder},
 		ACPArgs:         []string{"agent", "--force", "acp"},
-		Capabilities:    Capabilities{Hooks: HooksByHand, EnhancedDefault: true},
+		Capabilities:    Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true},
 		ModelArgs:       []string{"--model", ModelPlaceholder},
 		EnvPassthrough:  []string{"CURSOR_API_KEY"},
 		CredentialPaths: []string{".config/cursor/auth.json"},
@@ -846,11 +878,28 @@ func (p Profile) ModelLaunchEnv(model string) map[string]string {
 // InstructionLaunchArgs are InstructionArgs carrying text for a run whose
 // coordination directory is mounted at dir.
 func (p Profile) InstructionLaunchArgs(dir, text string) []string {
+	quoted, _ := json.Marshal(text)
+	return p.InstructionArgsWith(dir, text, string(quoted))
+}
+
+// InstructionArgValue is what InstructionArgs carry for text: text, or
+// text as a quoted string where they take it quoted.
+func (p Profile) InstructionArgValue(text string) string {
+	if slices.ContainsFunc(p.InstructionArgs, func(a string) bool { return strings.Contains(a, QuotedInstructionsPlaceholder) }) {
+		quoted, _ := json.Marshal(text)
+		return string(quoted)
+	}
+	return text
+}
+
+// InstructionArgsWith are InstructionArgs with plain in place of
+// InstructionsPlaceholder and quoted in place of
+// QuotedInstructionsPlaceholder.
+func (p Profile) InstructionArgsWith(dir, plain, quoted string) []string {
 	if len(p.InstructionArgs) == 0 || dir == "" {
 		return nil
 	}
-	quoted, _ := json.Marshal(text)
-	r := strings.NewReplacer(QuotedInstructionsPlaceholder, string(quoted), InstructionsPlaceholder, text, CoordPlaceholder, dir)
+	r := strings.NewReplacer(QuotedInstructionsPlaceholder, quoted, InstructionsPlaceholder, plain, CoordPlaceholder, dir)
 	out := make([]string, 0, len(p.InstructionArgs))
 	for _, a := range p.InstructionArgs {
 		out = append(out, r.Replace(a))

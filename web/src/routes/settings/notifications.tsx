@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -8,7 +9,7 @@ import { desktopBridge } from '@/components/shell/window-bar'
 import { Input } from '@/components/ui/input'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import type { NotifyLevel, NotifyPrefs, NotifyPrefsSetParams, SlackLinkResult, SlackStatusResult } from '@/lib/types'
-import { errorSentence } from '@/lib/format'
+import { browserZone, errorSentence } from '@/lib/format'
 import { androidShell } from '@/lib/android-push'
 import { disablePush, enablePush, readPush, testPush, watchAndroidPushState, type PushState } from '@/lib/push'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
@@ -40,7 +41,7 @@ function help(state: PushState | null, gateway: string | undefined, hinted = fal
     case 'desktop':
       return <>The desktop app notifies you itself while it is open. To be notified on another device, open {hosted} there and turn this on.</>
     case 'gateway':
-      return <><Code>aether gui</Code> serves this dashboard from your computer, where a notification could not open it later. Open {hosted} on the device and turn this on there.</>
+      return <><Code>cloudfield gui</Code> serves this dashboard from your computer, where a notification could not open it later. Open {hosted} on the device and turn this on there.</>
     case 'home-screen':
       if (hinted) return 'On iPhone and iPad, only the home-screen app gets notifications.'
       return <>On iPhone and iPad, notifications reach Cloudfield only when it is opened from the home screen. <Guide to="add-it-to-your-home-screen">Add it to your home screen</Guide>, open it from there and turn this on.</>
@@ -82,12 +83,13 @@ export function SlackSection({ client }: { client: Api }) {
     work.catch((err: unknown) => setError(errorSentence(err))).finally(() => setBusy(false))
   }
   const link = () => act(client.slackLink().then(setCode))
-  const unlink = () => act(client.slackUnlink().then(() => {
+  const unlink = () => act(client.slackUnlink().then((r) => {
     setCode(null)
+    if (r.last_message_error) toast.warning(r.last_message_error)
     return read()
   }))
 
-  const bot = code?.bot || status?.bot || 'the Aether bot'
+  const bot = code?.bot || status?.bot || 'the bot'
   const team = code?.team || status?.team
   let help: ReactNode = error ? null : 'Reading Slack…'
   let control: ReactNode
@@ -249,7 +251,6 @@ export function PushSection({ client, onSubscriptionChange }: { client: Api; onS
   )
 }
 
-const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const quietDefault = () => ({ start: '22:00', end: '07:00', tz: browserZone() })
 
 const later = 'finished, failed, stopped, merged, checks, reviews and closed pull requests'

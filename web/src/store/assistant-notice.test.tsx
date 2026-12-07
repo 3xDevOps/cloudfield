@@ -1,11 +1,11 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Toaster } from 'sonner'
+import { Toaster, toast as sonnerToast } from 'sonner'
 import { AssistantButton } from '@/components/assistant/button'
 import type { AssistantNoticePayload, Event } from '@/lib/types'
 import { useStore } from '@/store'
 import { applyEvent, hydrate } from '@/store/sync'
-import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { alice, assistantOn, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 
 const now = new Date('2026-10-15T12:00:00Z')
 
@@ -23,7 +23,7 @@ function notice(over: Partial<AssistantNoticePayload> = {}, ev: Partial<Event> =
     seq: 7,
     time: now.toISOString(),
     workspace_id: workspace.id,
-    run_id: payload.run_id,
+    run_id: payload.run_id ?? '',
     actor_id: '',
     type: 'assistant.notice',
     payload,
@@ -49,11 +49,13 @@ beforeEach(() => {
     hydrated: true,
     route: { name: 'board', params: {} },
     capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] },
+    assistantStatus: assistantOn,
   }, true)
   render(<><Toaster /><AssistantButton /></>)
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   cleanup()
   vi.useRealTimers()
 })
@@ -65,6 +67,44 @@ describe('assistant.notice', () => {
     expect(screen.getByText('Tests pass.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
+  })
+
+  it('keeps a notice with no session until closed, with Open Agents, and does not badge it', async () => {
+    const warning = vi.spyOn(sonnerToast, 'warning')
+    await deliver(notice({ run_id: undefined, kind: 'needs_attention', title: 'Your sign-ins were exported', body: 'At 2026-10-15 12:00 UTC.' }))
+    const toast = (await screen.findByText('Your sign-ins were exported')).closest<HTMLElement>('[data-sonner-toast]')!
+    expect(within(toast).getByText('At 2026-10-15 12:00 UTC.')).toBeTruthy()
+    expect(within(toast).queryByRole('button', { name: 'Open session' })).toBeNull()
+    expect(toast.querySelector('[data-close-button]')).toBeTruthy()
+    expect(useStore.getState().assistantNotices).toBe(0)
+    expect(warning).toHaveBeenCalledWith('Your sign-ins were exported', expect.objectContaining({ duration: Infinity, closeButton: true }))
+    await userEvent.click(within(toast).getByRole('button', { name: 'Open Agents' }))
+    expect(useStore.getState().route).toEqual({ name: 'agents', params: {} })
+  })
+
+  it('does not badge a replayed notice with no session', async () => {
+    await deliver(notice({ run_id: undefined, title: 'Replayed sign-ins' }, { time: new Date(now.getTime() - 10 * 60_000).toISOString() }))
+    expect(screen.queryByText('Replayed sign-ins')).toBeNull()
+    expect(useStore.getState().assistantNotices).toBe(0)
+  })
+
+  it('badges a watch notice with no session, with no action and the default timer', async () => {
+    const show = vi.spyOn(sonnerToast, 'warning')
+    await deliver(notice({ run_id: undefined, watch_id: 'wat_1', kind: 'needs_attention', title: 'PR checks failed' }))
+    const toast = (await screen.findByText('PR checks failed')).closest<HTMLElement>('[data-sonner-toast]')!
+    expect(within(toast).queryByRole('button')).toBeNull()
+    expect(show).toHaveBeenCalledWith('PR checks failed', expect.not.objectContaining({ duration: Infinity }))
+    expect(useStore.getState().assistantNotices).toBe(1)
+  })
+
+  it('leaves a notice of a session as it was: default timer, no close button, badged', async () => {
+    const warning = vi.spyOn(sonnerToast, 'warning')
+    await deliver(notice({ title: 'Session notice' }))
+    const toast = (await screen.findByText('Session notice')).closest<HTMLElement>('[data-sonner-toast]')!
+    expect(toast.querySelector('[data-close-button]')).toBeNull()
+    expect(within(toast).queryByRole('button', { name: 'Open Agents' })).toBeNull()
+    expect(warning).not.toHaveBeenCalled()
+    expect(useStore.getState().assistantNotices).toBe(1)
   })
 
   it('uses the warning style for needs_* kinds only', async () => {

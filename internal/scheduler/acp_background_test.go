@@ -2,10 +2,14 @@ package scheduler
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,19 +23,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // installed puts the agent and its ACP server in the member's home, where a
 // background launch looks for them.
-func newBackgroundEnv(t *testing.T, agent string, installed bool) (*testEnv, *acpRuntime) {
+func newBackgroundEnv(t *testing.T, agent string, installed bool, opts ...func(*Config)) (*testEnv, *acpRuntime) {
 	t.Helper()
-	e, rt := newACPEnv(t, func(cfg *Config) {
+	e, rt := newACPEnv(t, append([]func(*Config){func(cfg *Config) {
 		cfg.Harnesses[agent] = HarnessSpec{
 			TUIArgs:      []string{"fake-agent", "{task}"},
 			HeadlessArgs: []string{"fake-agent", "-p", "{task}"},
 			ACPArgs:      []string{"acp-mock"},
 		}
-	})
+	}}, opts...)...)
 	if installed {
 		home, err := e.cfg.Homes.Path(e.member.ID)
 		if err != nil {
@@ -47,17 +52,11 @@ func newBackgroundEnv(t *testing.T, agent string, installed bool) (*testEnv, *ac
 			}
 		}
 	}
-	// The supervisor exits 0 on SIGUSR1 and 1 on SIGUSR2.
-	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		c, err := e.rt.get(id)
-		if err != nil {
-			return 1, "", err
-		}
-		switch strings.Join(argv, " ") {
-		case "/bin/sh -c kill -USR1 1":
-			c.exitNow(0)
-		case "/bin/sh -c kill -USR2 1":
-			c.exitNow(1)
+	// A session VM's exec runs as the session user, who may not signal the
+	// guest's PID 1.
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if strings.HasPrefix(strings.Join(argv, " "), "/bin/sh -c kill ") {
+			return 1, "", nil
 		}
 		return 0, "", nil
 	}
@@ -79,11 +78,14 @@ func (e *testEnv) launchBackground(t *testing.T, agent, task string) *domain.Run
 func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	t.Parallel()
 	e, rt := newBackgroundEnv(t, enhancedAgent, true)
+	// The run ends by itself, and its container is destroyed with it.
+	started := make(chan *fakeContainer, 1)
+	e.rt.startHook = func(c *fakeContainer) { started <- c }
 	run := e.launchBackground(t, enhancedAgent, "say pong")
 	if !run.ACP {
 		t.Fatal("a background session of an agent with an installed ACP server is not driven over ACP")
 	}
-	c := e.rt.byName(string(run.ID))
+	c := <-started
 	cmd := strings.Join(c.spec.Command, " ")
 	if !strings.Contains(cmd, "aether-run-supervisor") || strings.Contains(cmd, "fake-agent") {
 		t.Fatalf("container command %q, want the supervisor's login shell only", cmd)
@@ -107,8 +109,8 @@ func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	if !assistantSaid("pong")(items) || !turnEnded("end_turn", 1)(items) {
 		t.Fatalf("the item log does not hold the one turn: %+v", items)
 	}
-	if !slices.ContainsFunc(e.rt.execRuns(), func(call fakeExecCall) bool { return slices.Contains(call.argv, "kill -USR1 1") }) {
-		t.Fatalf("the container was not ended with SIGUSR1: %+v", e.rt.execRuns())
+	if sent := e.rt.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGUSR1}) {
+		t.Fatalf("the container was ended with %v, want SIGUSR1", sent)
 	}
 }
 
@@ -145,6 +147,305 @@ func TestBackgroundRunOverACPFailsOnAnotherStop(t *testing.T) {
 	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
 	if want := exitedFailedReasonPrefix + "1: the agent's turn ended: cancelled"; got.Reason != want {
 		t.Fatalf("reason %q, want %q", got.Reason, want)
+	}
+	if sent := e.rt.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGUSR2}) {
+		t.Fatalf("the container was ended with %v, want SIGUSR2", sent)
+	}
+}
+
+// endTurnUnderLock ends a Background run's turn while the test holds its op
+// lock, so the turn's end waits for what the test does next.
+func (e *testEnv) endTurnUnderLock(t *testing.T) (*domain.Run, *supervised, func()) {
+	t.Helper()
+	run := e.launchBackground(t, enhancedAgent, acpmock.PromptWait)
+	waitFor(t, "the turn", func() bool {
+		return e.sched.acp.session(run.ID) != nil && e.sched.acp.session(run.ID).State().TurnInFlight
+	})
+	unlock := e.sched.acp.lockOp(run.ID)
+	if err := e.sched.ACPCancel(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn's end to wait for the lock", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.ops[run.ID].refs == 2
+	})
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	return run, entry, unlock
+}
+
+// A move stops the agent before it replaces the container, and a session VM's
+// replacement has the same ID: the stopped agent's turn end must not reach
+// it, while the move runs or once it has ended.
+func TestBackgroundRunOverACPTurnEndSkipsAMovedContainer(t *testing.T) {
+	t.Parallel()
+	for name, moved := range map[string]bool{"moving": false, "moved": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := newBackgroundEnv(t, enhancedAgent, true)
+			run, entry, unlock := e.endTurnUnderLock(t)
+			e.sched.mu.Lock()
+			entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+			cid := entry.containerID
+			e.sched.mu.Unlock()
+			if err := e.sched.acp.stopAdapterLocked(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+			replacement := &fakeContainer{id: cid, state: "running", done: make(chan struct{})}
+			e.rt.mu.Lock()
+			e.rt.containers[cid] = replacement
+			e.rt.mu.Unlock()
+			if moved {
+				e.sched.acp.setRun(run.ID, &acpRun{})
+				e.sched.mu.Lock()
+				entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+				e.sched.mu.Unlock()
+			}
+			unlock()
+			waitFor(t, "the turn's end to let go of the lock", func() bool {
+				e.sched.acp.mu.Lock()
+				defer e.sched.acp.mu.Unlock()
+				return e.sched.acp.ops[run.ID] == nil
+			})
+			if sent := e.rt.sent(); len(sent) != 0 || replacement.currentState() != "running" {
+				t.Fatalf("the replacement got %v and is %s, want no signal and running", sent, replacement.currentState())
+			}
+		})
+	}
+}
+
+// A revoke sweep claims a run, then gives it back untouched when its recheck
+// finds the account still shared: a turn that ended meanwhile still ends the
+// run.
+func TestBackgroundRunOverACPTurnEndOutlastsAReleasedMoveClaim(t *testing.T) {
+	t.Parallel()
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run, entry, unlock := e.endTurnUnderLock(t)
+	e.sched.mu.Lock()
+	entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+	e.sched.mu.Unlock()
+	unlock()
+	waitFor(t, "the turn's end to signal the container", func() bool { return len(e.rt.sent()) > 0 })
+	e.sched.releaseMoveClaim(entry)
+	e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if sent := e.rt.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGUSR2}) {
+		t.Fatalf("the container was ended with %v, want SIGUSR2", sent)
+	}
+}
+
+// A turn-state callback, such as one reading a refused sign-in, can outlast
+// the stop grace: once a move has published the replacement, the stopped
+// agent's turn end must not end it.
+func TestBackgroundRunOverACPLateTurnEndSkipsTheReplacement(t *testing.T) {
+	t.Parallel()
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run := e.launchBackground(t, enhancedAgent, acpmock.PromptWait)
+	waitFor(t, "the turn", func() bool {
+		return e.sched.acp.session(run.ID) != nil && e.sched.acp.session(run.ID).State().TurnInFlight
+	})
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	stopped := e.sched.acp.current(run.ID)
+	if err := e.sched.acp.stopAdapter(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	replacement := &fakeContainer{id: cid, state: "running", done: make(chan struct{})}
+	e.rt.mu.Lock()
+	e.rt.containers[cid] = replacement
+	e.rt.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	e.sched.acp.turnState(entry, stopped, true, acphost.TurnState{Reason: "end_turn"})
+	waitFor(t, "the turn's end to let go of the lock", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.ops[run.ID] == nil
+	})
+	e.sched.acp.mu.Lock()
+	ended := next.ended
+	e.sched.acp.mu.Unlock()
+	if sent := e.rt.sent(); ended || len(sent) != 0 || replacement.currentState() != "running" {
+		t.Fatalf("the replacement got %v, ended %v, and is %s, want no signal and running", sent, ended, replacement.currentState())
+	}
+}
+
+// refusalHeld launches a Background run whose task's sign-in is refused and
+// returns while the refusal's callback looks up the sign-in. release lets
+// the callback go on and waits until it has passed the failure reason.
+func refusalHeld(t *testing.T) (e *testEnv, run *domain.Run, entry *supervised, release func()) {
+	t.Helper()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e, _ = newBackgroundEnv(t, enhancedAgent, true, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	inLogin, released := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	block := func(domain.RunID) {
+		if strings.Contains(string(debug.Stack()), ").runLogin(") && !held.Swap(true) {
+			close(inLogin)
+			<-released
+		}
+	}
+	hook.Store(&block)
+	run = e.launchBackground(t, enhancedAgent, acpmock.PromptRefuse)
+	<-inLogin
+	// turnState, which follows the reason in the callback, clears it.
+	e.sched.mu.Lock()
+	entry = e.sched.runs[run.ID]
+	entry.authRefused = errors.New("turn state reached")
+	e.sched.mu.Unlock()
+	return e, run, entry, func() {
+		close(released)
+		waitFor(t, "the refusal's turn state", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return entry.authRefused == nil
+		})
+	}
+}
+
+// A stopped agent's refused sign-in, read once a move has published the
+// replacement, is not the reason the replacement's own failure ends the run
+// with.
+func TestBackgroundLateRefusalSkipsTheReplacementsReason(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	e.sched.acp.mu.Lock()
+	e.sched.acp.runs[run.ID].stopping = true
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	release()
+	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
+		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
+	}
+}
+
+// An agent that ended the run before its refusal's callback had the reason,
+// as a refused continuation does, ends it saying how to sign in.
+func TestBackgroundRefusalAfterTheAgentsOwnEndSaysHowToSignIn(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	r := e.sched.acp.current(run.ID)
+	e.sched.acp.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: refused"})
+	// The end stops the agent first; its session's end waits for the
+	// callback, up to the stop grace.
+	waitFor(t, "the agent stopping", func() bool { return e.sched.acp.stopping(r) })
+	release()
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Sign in") {
+		t.Fatalf("reason %q; want the refused sign-in and how to sign in", got.Reason)
+	}
+}
+
+// An agent that ended the run itself, and that a move then replaced before
+// its refusal's callback had the reason, does not give the replacement's end
+// its refused sign-in.
+func TestBackgroundRefusalAfterItsOwnEndSkipsAReplacement(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	stopped := e.sched.acp.current(run.ID)
+	unlock := e.sched.acp.lockOp(run.ID)
+	e.sched.acp.endOneShot(entry, stopped, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: refused"})
+	// The move claims the run, stops the agent, publishes the replacement
+	// and lets go, before the end the agent asked for runs.
+	e.sched.mu.Lock()
+	entry.moving = true
+	e.sched.mu.Unlock()
+	e.sched.acp.mu.Lock()
+	stopped.stopping = true
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	e.sched.mu.Lock()
+	entry.moving = false
+	e.sched.mu.Unlock()
+	unlock()
+	release()
+	e.sched.acp.endOneShot(entry, next, false, turnEndReport("max_tokens"))
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if strings.Contains(got.Reason, "Authentication required") || !strings.Contains(got.Reason, "max_tokens") {
+		t.Fatalf("reason %q; want the replacement's max_tokens", got.Reason)
+	}
+}
+
+// The run's agent refused while a move holds the run, as the replacement a
+// move sent the task to does before the move lets go, or the agent a revoke
+// recheck claims and then leaves, ends the run saying how to sign in.
+func TestBackgroundRefusalWhileAMoveHoldsTheRunSaysHowToSignIn(t *testing.T) {
+	t.Parallel()
+	e, run, entry, release := refusalHeld(t)
+	unlock := e.sched.acp.lockOp(run.ID)
+	e.sched.mu.Lock()
+	entry.moving = true
+	e.sched.mu.Unlock()
+	release()
+	e.sched.mu.Lock()
+	entry.moving = false
+	e.sched.mu.Unlock()
+	unlock()
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Sign in") {
+		t.Fatalf("reason %q; want the refused sign-in and how to sign in", got.Reason)
+	}
+}
+
+// A continuation whose send fails once a move has published the replacement
+// ends neither the replacement nor its container.
+func TestBackgroundContinuationFailedSendSkipsTheReplacement(t *testing.T) {
+	t.Parallel()
+	e, rt := newBackgroundEnv(t, enhancedAgent, true)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", enhancedAgent, domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	entry.launchMode = domain.LaunchHeadless
+	swap := &accountSwap{From: e.member.ID, To: e.member.ID, Continuation: acpmock.PromptWait}
+	entry.accountSwap = swap
+	e.sched.mu.Unlock()
+	sess := e.sched.acp.session(run.ID)
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		e.sched.acp.sendContinuation(entry, swap)
+	}()
+	waitFor(t, "the continuation's turn", func() bool { return sess.State().TurnInFlight })
+	// The move takes the agent off the run and publishes the replacement
+	// before the old agent's stop fails the send. The stop closes the
+	// agent's output first, so it never answers the prompt, as a closed
+	// session's agent may. The old agent is not marked stopping, so the
+	// failed send is seen ending it: a send that succeeded ends none.
+	e.sched.acp.mu.Lock()
+	stopped := e.sched.acp.runs[run.ID]
+	delete(e.sched.acp.runs, run.ID)
+	e.sched.acp.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	if _, err = rt.all()[0].Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	<-sent
+	waitFor(t, "the run's op lock free", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.ops[run.ID] == nil
+	})
+	e.sched.acp.mu.Lock()
+	ended, failed := next.ended, stopped.ended
+	e.sched.acp.mu.Unlock()
+	if sent := e.rt.sent(); ended || !failed || len(sent) != 0 {
+		t.Fatalf("the replacement was ended %v, the agent the send failed on %v, and the container got %v; want only the failed agent ended", ended, failed, sent)
 	}
 }
 
@@ -249,7 +550,7 @@ func TestBackgroundRunOverACPResendsTaskToANewSession(t *testing.T) {
 				prompts = append(prompts, it.Message.Text)
 			}
 		}
-		return reset && slices.Equal(prompts, []string{withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true})), withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true}))})
+		return reset && slices.Equal(prompts, []string{withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true})), withInstructions(acpmock.PromptWait, s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true}))})
 	})
 	if err := s2.ACPCancel(t.Context(), run.ID); err != nil {
 		t.Fatal(err)

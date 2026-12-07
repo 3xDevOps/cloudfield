@@ -19,17 +19,19 @@ import (
 func init() {
 	registerService("serverupdate", func(d Deps) (Service, error) {
 		svc, err := serverupdate.New(serverupdate.Config{
-			Store:      d.Store,
-			Bus:        d.Bus,
-			StateDir:   UpdateStateDir(d.DataDir),
-			Database:   StorePath(d.DataDir),
-			Busy:       d.Runs.Busy,
-			Releases:   d.Config.SelfUpdate.Releases,
-			Checker:    d.Config.SelfUpdate.Checker,
-			Host:       d.Config.SelfUpdate.Host,
-			Drain:      d.Config.SelfUpdate.Drain,
-			Executable: d.Config.SelfUpdate.Executable,
-			Now:        d.Config.SelfUpdate.Now,
+			Store:       d.Store,
+			Bus:         d.Bus,
+			StateDir:    UpdateStateDir(d.DataDir),
+			Database:    StorePath(d.DataDir),
+			Ledger:      d.Ledger,
+			Busy:        d.Runs.Busy,
+			CloseStarts: d.Runs.CloseStarts,
+			Releases:    d.Config.SelfUpdate.Releases,
+			Checker:     d.Config.SelfUpdate.Checker,
+			Host:        d.Config.SelfUpdate.Host,
+			Drain:       d.Config.SelfUpdate.Drain,
+			Executable:  d.Config.SelfUpdate.Executable,
+			Now:         d.Config.SelfUpdate.Now,
 			Hold: func() string {
 				// The sysbox service is built after this one, so it is read
 				// at call time.

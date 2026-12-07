@@ -33,12 +33,19 @@ const (
 	cacheDisk   = "cache.img"
 	// stateDiskFile is the session's state disk, in the directory its state
 	// mounts name.
-	stateDiskFile   = "disk.img"
-	consoleLog      = "console.log"
-	consolePipe     = "console.pipe"
-	eventsFile      = "events.json"
-	monitorLog      = "monitor.log"
-	snapshotDir     = "snapshot"
+	stateDiskFile = "disk.img"
+	consoleLog    = "console.log"
+	consolePipe   = "console.pipe"
+	eventsFile    = "events.json"
+	monitorLog    = "monitor.log"
+	// homeLocksFile is the file service's "1" while the VM holds a home
+	// file lock, "0" while it holds none.
+	homeLocksFile = "home-locks"
+	snapshotDir   = "snapshot"
+	// nextSnapshotDir is where a save writes, and after its rename what it
+	// replaced; usedSnapshotDir is what a wake of an older release left.
+	// Outside a save both are leftovers.
+	nextSnapshotDir = "snapshot.next"
 	usedSnapshotDir = "snapshot.used"
 )
 
@@ -87,8 +94,12 @@ type record struct {
 	// own.
 	CheckoutDisks []checkoutDisk `json:"checkout_disks,omitempty"`
 	// Net is the VM's network index, or offline.
-	Net       int            `json:"net"`
-	Egress    bool           `json:"egress,omitempty"`
+	Net    int  `json:"net"`
+	Egress bool `json:"egress,omitempty"`
+	// UnitID is the uid and gid the VM's unit runs as, its own among the
+	// VMs in the data directory; zero until its first launch by a server
+	// that gives one.
+	UnitID    int            `json:"unit_id,omitempty"`
 	NoSwap    bool           `json:"no_swap,omitempty"`
 	Lifetime  time.Duration  `json:"lifetime,omitempty"`
 	OwnedDirs []string       `json:"owned_dirs,omitempty"`
@@ -123,6 +134,15 @@ type record struct {
 	// the guest synced.
 	CacheRan    bool `json:"cache_ran,omitempty"`
 	CacheSynced bool `json:"cache_synced,omitempty"`
+	// CacheSeed is what the guest counted free on the cache disk before the
+	// first boot on it, and CacheUse what it counted when CacheSynced was
+	// last set. Equal counts mean the session added nothing to the disk.
+	// Either is zero when the guest gave no count.
+	CacheSeed guest.CacheUse `json:"cache_seed,omitzero"`
+	CacheUse  guest.CacheUse `json:"cache_use,omitzero"`
+	// CacheUnpublished keeps the cache disk out of its pool when the VM
+	// stops for good: it is a spare session's, which no member has used.
+	CacheUnpublished bool `json:"cache_unpublished,omitempty"`
 	// ExitCode is the last boot's until the next boot exits.
 	Exited   bool      `json:"exited,omitempty"`
 	ExitCode int       `json:"exit_code,omitempty"`
@@ -149,18 +169,30 @@ func checkKey(key string) error {
 	return nil
 }
 
+// recordsDir, in e.root beside the VMs' directories, holds the record the
+// server reads for each VM, <key>.json: no VM's unit sees it.
+const recordsDir = ".records"
+
+func (e *engine) recordPath(key string) string {
+	return filepath.Join(e.root, recordsDir, key+".json")
+}
+
 // load returns runtime.ErrNotFound for a key with no VM.
 func (e *engine) load(key string) (*record, error) {
 	if err := checkKey(key); err != nil {
 		return nil, fmt.Errorf("%w: %w", runtime.ErrNotFound, err)
 	}
-	data, err := os.ReadFile(e.path(key, recordFile))
+	data, err := os.ReadFile(e.recordPath(key))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("vm runtime: VM %q: %w", key, runtime.ErrNotFound)
+		return e.migrate(key)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: read VM %q: %w", key, err)
 	}
+	return decodeRecord(key, data)
+}
+
+func decodeRecord(key string, data []byte) (*record, error) {
 	var rec record
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return nil, fmt.Errorf("vm runtime: decode VM %q: %w", key, err)
@@ -168,16 +200,29 @@ func (e *engine) load(key string) (*record, error) {
 	return &rec, nil
 }
 
+// store writes the record and its copy in the VM's directory, which a
+// release from before recordsDir reads after a downgrade and this one never
+// does. The copy goes first: a VM whose directory is gone gets no record.
 func (e *engine) store(rec *record) error {
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode VM %q: %w", rec.Key, err)
 	}
-	return writeFileAtomic(e.path(rec.Key, recordFile), data)
+	if err = writeFileAtomic(e.root, e.path(rec.Key, recordFile), data); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Join(e.root, recordsDir), 0o700); err != nil {
+		return fmt.Errorf("vm runtime: write VM %q: %w", rec.Key, err)
+	}
+	return writeFileAtomic(e.root, e.recordPath(rec.Key), data)
 }
 
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+// writeFileAtomic writes data to path through a temporary file made in
+// tmpDir, which must be on path's filesystem. A file the server trusts in a
+// VM's directory, which the VM's unit writes, gets e.root: no unit sees
+// the temporary file there.
+func writeFileAtomic(tmpDir, path string, data []byte) error {
+	tmp, err := os.CreateTemp(tmpDir, "."+filepath.Base(path)+".*")
 	if err != nil {
 		return fmt.Errorf("vm runtime: write %s: %w", path, err)
 	}
@@ -208,7 +253,11 @@ func (e *engine) keys() ([]string, error) {
 		if !entry.IsDir() || checkKey(entry.Name()) != nil {
 			continue
 		}
-		if _, err := os.Stat(e.path(entry.Name(), recordFile)); err == nil {
+		_, err := os.Stat(e.recordPath(entry.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			_, err = os.Stat(e.path(entry.Name(), recordFile))
+		}
+		if err == nil {
 			keys = append(keys, entry.Name())
 		}
 	}

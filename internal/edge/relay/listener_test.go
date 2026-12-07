@@ -6,11 +6,13 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
 )
 
 func TestListenerLimitsConnectionsPerAddress(t *testing.T) {
 	e := newEnv(t)
-	e.r.maxConnsPerAddress = 2
+	e.r.addrs = addrlimit.New(2)
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

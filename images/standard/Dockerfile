@@ -2,7 +2,7 @@ FROM ubuntu:24.04
 
 # Downloaded toolchain versions are pinned here. Git and other system tools
 # come from Ubuntu's packages.
-ARG GO_VERSION=1.27.0
+ARG GO_VERSION=1.27.4
 ARG NODE_VERSION=24.20.0
 ARG FNM_VERSION=1.39.0
 ARG UV_VERSION=0.12.7
@@ -97,6 +97,14 @@ RUN curl -fsSL https://sh.rustup.rs \
         ln -s "${CARGO_HOME}/bin/${tool}" "/usr/local/bin/${tool}"; \
     done \
     && chmod -R a+w "${RUSTUP_HOME}" "${CARGO_HOME}"
+
+# What this image itself holds, so a member's installs can be told from it
+# in every image saved from this one. Keep this step last.
+RUN mkdir -p /usr/share/aether/baseline \
+    && cd /usr/share/aether/baseline \
+    && apt-mark showmanual | LC_ALL=C sort > apt-manual \
+    && (cd /etc/apt && find sources.list sources.list.d -maxdepth 1 -type f -exec sha256sum {} +) | LC_ALL=C sort -k 2 > apt-sources \
+    && find /usr/local /opt -mindepth 1 -maxdepth 2 | LC_ALL=C sort > paths
 
 WORKDIR /workspace
 

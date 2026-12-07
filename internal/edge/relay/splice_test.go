@@ -2,11 +2,17 @@ package relay
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
+	"math"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 // shortWriter accepts two bytes of a write and fails the rest.
@@ -48,20 +54,126 @@ func (w rolloverWriter) Write(p []byte) (int, error) {
 	return 0, errors.New("peer went away")
 }
 
+// TestFailedWriteGivesNothingBackToTheNextMonth starts from an empty and
+// from the largest count: neither the give-back nor the bytes past the
+// largest count carry into the next month.
 func TestFailedWriteGivesNothingBackToTheNextMonth(t *testing.T) {
-	e := newEnv(t)
+	for _, before := range []int64{0, math.MaxInt64} {
+		e := newEnv(t)
+		e.r.egress.add(uint64(before))
+		relayOnce(t, e.r, rolloverWriter{t: t, r: e.r}, "0123456789")
+		if got := e.r.Metrics().EgressThisMonth; got != 0 {
+			t.Fatalf("from %d: egress of the new month = %d, want 0", before, got)
+		}
+		if got := pending(e.r); got != 0 {
+			t.Fatalf("from %d: pending = %d, want 0", before, got)
+		}
+		relayOnce(t, e.r, shortWriter{}, "0123456789")
+		if got := e.r.Metrics().EgressThisMonth; got != 2 {
+			t.Fatalf("from %d: egress of the new month after 2 delivered = %d, want 2", before, got)
+		}
+	}
+}
+
+// TestFailedWriteAtTheLargestCountGivesBackOnlyCountedBytes relays 10
+// bytes of which 2 are delivered, onto a month count already at or near
+// its largest: the give-back leaves the count where the delivered bytes
+// put it, never below.
+func TestFailedWriteAtTheLargestCountGivesBackOnlyCountedBytes(t *testing.T) {
+	for _, tc := range []struct {
+		before, want int64
+	}{
+		{math.MaxInt64, math.MaxInt64},
+		{math.MaxInt64 - 5, math.MaxInt64 - 3},
+	} {
+		e := newEnv(t)
+		e.r.egress.add(uint64(tc.before))
+		relayOnce(t, e.r, shortWriter{}, "0123456789")
+		if got := e.r.Metrics().EgressThisMonth; got != tc.want {
+			t.Errorf("from %d: egress %d, want %d", tc.before, got, tc.want)
+		}
+		if got := pending(e.r); got != tc.want {
+			t.Errorf("from %d: pending %d, want %d", tc.before, got, tc.want)
+		}
+	}
+}
+
+// relayOnce pipes data from a fresh peer to dst.
+func relayOnce(t *testing.T, r *Relay, dst net.Conn, data string) {
+	t.Helper()
 	src, peer := net.Pipe()
 	t.Cleanup(func() { _ = src.Close() })
 	go func() {
-		_, _ = peer.Write([]byte("0123456789"))
+		_, _ = peer.Write([]byte(data))
 		_ = peer.Close()
 	}()
-	e.r.pipe(nil, rolloverWriter{t: t, r: e.r}, src)
-	if got := e.r.Metrics().EgressThisMonth; got != 0 {
-		t.Fatalf("egress of the new month = %d, want 0", got)
+	r.pipe(nil, dst, src)
+}
+
+// meanwhileWriter runs meanwhile while a write is in flight, then delivers
+// the first delivered bytes and fails the rest.
+type meanwhileWriter struct {
+	net.Conn
+	meanwhile func()
+	delivered int
+}
+
+func (w meanwhileWriter) Write(p []byte) (int, error) {
+	w.meanwhile()
+	if len(p) <= w.delivered {
+		return len(p), nil
 	}
-	if got := pending(e.r); got != 0 {
-		t.Fatalf("pending = %d, want 0", got)
+	return w.delivered, errors.New("peer went away")
+}
+
+// TestFailedWriteKeepsTheLargestCountAnotherCountReached fails a write
+// after something else took the month's count to its largest: the give-back
+// leaves it there, as everything delivered is still past it.
+func TestFailedWriteKeepsTheLargestCountAnotherCountReached(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		before    int64
+		data      string
+		delivered int
+		meanwhile func(t *testing.T, r *Relay)
+	}{
+		{
+			name:      "regional report",
+			before:    math.MaxInt64 - 100,
+			data:      "0123456789",
+			delivered: 2,
+			meanwhile: func(_ *testing.T, r *Relay) { r.egress.add(100) },
+		},
+		{
+			name:      "regional reports past the largest unsigned count",
+			before:    math.MaxInt64,
+			data:      "0123456789",
+			delivered: 2,
+			meanwhile: func(_ *testing.T, r *Relay) {
+				r.egress.add(math.MaxUint64)
+				r.egress.add(math.MaxUint64 - 5)
+			},
+		},
+		{
+			name:   "another connection",
+			before: math.MaxInt64 - 5,
+			data:   "01234",
+			meanwhile: func(t *testing.T, r *Relay) {
+				relayOnce(t, r, meanwhileWriter{meanwhile: func() {}, delivered: 5}, "56789")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.r.egress.add(uint64(tc.before))
+			relayOnce(t, e.r, meanwhileWriter{meanwhile: func() { tc.meanwhile(t, e.r) }, delivered: tc.delivered}, tc.data)
+			if got := e.r.Metrics().EgressThisMonth; got != math.MaxInt64 {
+				t.Errorf("egress %d, want %d", got, int64(math.MaxInt64))
+			}
+			if got := pending(e.r); got != math.MaxInt64 {
+				t.Errorf("pending %d, want %d", got, int64(math.MaxInt64))
+			}
+		})
 	}
 }
 
@@ -138,5 +250,39 @@ func TestEndedMonthIsSavedAfterAFailedWrite(t *testing.T) {
 	}
 	if got := store.months[monthOf(next)]; got != 7 {
 		t.Fatalf("new month saved %d, want 7", got)
+	}
+}
+
+// TestEgressStopsAtTheLargestCount has a regional relay report more bytes
+// than the month's count holds, on an edge that then relays bytes itself:
+// the count stays at its largest, the edge throttled, and what the store
+// saved loads again when the edge next starts.
+func TestEgressStopsAtTheLargestCount(t *testing.T) {
+	store, err := edgestore.Open(filepath.Join(t.TempDir(), "edge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err = store.AddEgress(t.Context(), monthOf(time.Now()), 5); err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Origin: "https://edge.example", EdgeKey: key, Directory: &fakeDir{}, Egress: store, EgressBudget: 1}
+	for range 2 {
+		r, err := New(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.egress.add(math.MaxUint64)
+		r.count(1)
+		if m := r.Metrics(); m.EgressThisMonth != math.MaxInt64 || !m.Throttled {
+			t.Fatalf("egress %d, throttled %v; want the largest count, throttled", m.EgressThisMonth, m.Throttled)
+		}
+		if err := r.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

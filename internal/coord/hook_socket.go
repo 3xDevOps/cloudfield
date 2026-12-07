@@ -21,7 +21,14 @@ const hookWakeAdmissionTimeout = 2 * time.Second
 
 func hookWaitRequest(req protocol.Request) bool {
 	raw := bytes.TrimSpace(req.Params)
-	return req.Method == protocol.MethodCoordHookStatus && len(raw) != 0 && !bytes.Equal(raw, []byte("null"))
+	return req.Method == protocol.MethodCoordHookStatus && len(raw) != 0 && !bytes.Equal(raw, []byte("null")) && !hookContextRequest(raw)
+}
+
+// hookContextRequest is a command hook's status request that asks for the
+// session's context pack.
+func hookContextRequest(raw []byte) bool {
+	var p protocol.CoordHookStatusParams
+	return json.Unmarshal(raw, &p) == nil && p.Context
 }
 
 func (s *Service) hookStatus(ctx context.Context, run domain.RunID, p protocol.CoordHookStatusParams) (protocol.CoordStatusResult, *protocol.Error) {

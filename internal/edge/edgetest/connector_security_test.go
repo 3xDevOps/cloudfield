@@ -69,7 +69,7 @@ func TestConnectorProtocolThroughTheEdge(t *testing.T) {
 
 	resp, out := rpc(t, base, token.AccessToken, "tools/list", map[string]any{})
 	tools, _ := out["result"].(map[string]any)["tools"].([]any)
-	if resp.StatusCode != http.StatusOK || len(tools) != 34 || resp.Header.Get("Mcp-Session-Id") != "" {
+	if resp.StatusCode != http.StatusOK || len(tools) != 35 || resp.Header.Get("Mcp-Session-Id") != "" {
 		t.Fatalf("tools/list without initialize: %s %v", resp.Status, out)
 	}
 	// The budget of docs/chatgpt-plugin.md#tool-list-budget, as a client
@@ -139,7 +139,7 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 	}
 	for name, args := range map[string]map[string]any{
 		"aether_message_session": {"run_id": run, "message": "use mysql", "idempotency_key": "m-2"},
-		"aether_stop_session":    {"run_id": run},
+		"aether_stop_session":    {"run_id": run, "acknowledge": true},
 		"aether_pause_session":   {"run_id": run},
 	} {
 		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "permission denied") {

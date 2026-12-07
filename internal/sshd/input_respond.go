@@ -23,12 +23,7 @@ type controlHeldError struct{ holder domain.MemberID }
 
 func (e *controlHeldError) Error() string { return "session control is held by " + string(e.holder) }
 
-// runInputRespond is run.input.answer for a caller with no ACP stream. It
-// answers under the run's control admission lock, so no lease can be taken
-// between the check and the answer: with nobody in control, or the caller
-// in control from another session, it answers; while another member holds
-// control, even in a reconnect window, the request is theirs to answer and
-// it refuses rather than displacing them.
+// runInputRespond is run.input.answer for a caller with no ACP stream.
 func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunInputRespondParams](raw)
 	if perr != nil {
@@ -36,6 +31,9 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	}
 	if p.RequestID == "" || p.OptionID == "" {
 		return nil, invalidParams("request_id and option_id are required")
+	}
+	if p.Always != "" && strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
+		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
 	}
 	if strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
 		if perr = s.decideSudo(ctx, member, domain.RunID(p.RunID), p.RequestID, p.OptionID); perr != nil {
@@ -47,45 +45,80 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	if perr := s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {
+	if perr = s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {
 		return nil, perr
 	}
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
 	}
-	answer := func() error {
+	always, perr := s.checkAlways(ctx, member, run, protocol.MethodRunInputRespond, p.RequestID, p.OptionID, p.Always, p.Client)
+	if perr != nil {
+		return nil, perr
+	}
+	status := protocol.RunInputRespondAnswered
+	perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunInputRespond, "the request is theirs to answer", func() error {
+		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputRespond, always); err != nil {
+			return err
+		}
+		err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values)
+		if errors.Is(err, acphost.ErrAlreadyAnswered) {
+			// Someone else's answer won, so this caller's always did not
+			// go with an answer they gave.
+			status = protocol.RunInputRespondAlreadyAnswered
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return s.applyAlways(ctx, member, run, always)
+	})
+	if perr != nil {
+		return nil, perr
+	}
+	return protocol.RunInputRespondResult{Status: status}, nil
+}
+
+// admitWithoutLease runs act for a caller with no ACP stream, with Steer
+// rechecked under the run's control admission lock, so no lease can be
+// taken between the check and act: with nobody in control, or the caller in
+// control from another session, it acts; while another member holds
+// control, even in a reconnect window, it refuses rather than displacing
+// them. theirs says what method would have taken from that member.
+func (s *Server) admitWithoutLease(ctx context.Context, member domain.MemberID, run domain.RunID, method, theirs string, act func() error) *protocol.Error {
+	admitted := func() error {
 		if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
 			return err
 		}
-		return s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values)
+		return act()
 	}
 	var err error
 	if s.cfg.Control == nil {
-		err = answer()
+		err = admitted()
 	} else {
 		err = s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
 			if held && holder.MemberID != member {
 				return &controlHeldError{holder: holder.MemberID}
 			}
-			return answer()
+			return admitted()
 		})
 	}
+	return s.controlRefusal(ctx, err, method, run, theirs)
+}
+
+// controlRefusal is err of an act admitted under run's control admission
+// lock, with a controlHeldError naming the member in control.
+func (s *Server) controlRefusal(ctx context.Context, err error, method string, run domain.RunID, theirs string) *protocol.Error {
 	var heldErr *controlHeldError
-	switch {
-	case errors.Is(err, acphost.ErrAlreadyAnswered):
-		return protocol.RunInputRespondResult{Status: protocol.RunInputRespondAlreadyAnswered}, nil
-	case errors.As(err, &heldErr):
-		name := string(heldErr.holder)
-		if holder, getErr := s.cfg.Store.GetMember(ctx, heldErr.holder); getErr == nil {
-			name = holder.DisplayName
-		}
-		data, _ := json.Marshal(map[string]string{"reason": protocol.ErrorReasonControlHeld, "member_id": string(heldErr.holder)})
-		return nil, &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
-			"%s: %s controls session %s, so the request is theirs to answer; ask them, or take control in the dashboard", protocol.MethodRunInputRespond, name, run)}
-	case err != nil:
-		return nil, acpError(err)
+	if !errors.As(err, &heldErr) {
+		return acpError(err)
 	}
-	return protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}, nil
+	name := string(heldErr.holder)
+	if holder, getErr := s.cfg.Store.GetMember(ctx, heldErr.holder); getErr == nil {
+		name = holder.DisplayName
+	}
+	data, _ := json.Marshal(map[string]string{"reason": protocol.ErrorReasonControlHeld, "member_id": string(heldErr.holder)})
+	return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+		"%s: %s controls session %s, so %s; ask them, or take control in the dashboard", method, name, run, theirs)}
 }
 
 // decideSudo answers a Default run's sudo request whoever holds control.

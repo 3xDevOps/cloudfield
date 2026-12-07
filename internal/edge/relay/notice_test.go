@@ -40,25 +40,25 @@ func TestReadyCarriesSignedNotices(t *testing.T) {
 	nonce := bytes.Repeat([]byte{7}, edgeproto.NonceSize)
 
 	r := enrollWith(nonce)
-	if r.Notices != nil || edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, nil, r.NoticesSignature) != nil {
+	if (r.Notices.Sent != nil || r.Notices.Err != nil) || edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, nil, r.NoticesSignature) != nil {
 		t.Fatalf("ready with nothing retiring: notices %+v, signature %x; want a signed empty list", r.Notices, r.NoticesSignature)
 	}
 
 	want := []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: e.origin, Replacement: "https://edge2.example.test", Date: "2027-03-01"}}
 	e.r.notices = want
 	r = enrollWith(nonce)
-	if !slices.Equal(r.Notices, want) {
+	if !slices.Equal(r.Notices.Sent, want) {
 		t.Fatalf("ready carries notices %+v, want %+v", r.Notices, want)
 	}
-	if err := edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, r.Notices, r.NoticesSignature); err != nil {
+	if err := edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, r.Notices.Sent, r.NoticesSignature); err != nil {
 		t.Fatalf("notices do not verify for this server, origin and nonce: %v", err)
 	}
 	other := enrollWith(nonce)
-	if edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, other.Notices, other.NoticesSignature) == nil {
+	if edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, other.Notices.Sent, other.NoticesSignature) == nil {
 		t.Error("the notices signed for another server verify for this one")
 	}
 	for _, n := range [][]byte{nil, nonce[:16]} {
-		if r := enrollWith(n); r.Notices != nil || r.NoticesSignature != nil {
+		if r := enrollWith(n); (r.Notices.Sent != nil || r.Notices.Err != nil) || r.NoticesSignature != nil {
 			t.Errorf("hello with notice nonce %x: ready carries notices %+v, signature %x", n, r.Notices, r.NoticesSignature)
 		}
 	}
@@ -81,6 +81,42 @@ func TestNoticesNameRelayOrigins(t *testing.T) {
 		Notices: []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: "https://edge.example.test:0443", Replacement: "https://edge2.example.test"}}})
 	if err == nil || !strings.Contains(err.Error(), "without a leading zero in the port") {
 		t.Errorf("New with a notice for a zero-padded port = %v", err)
+	}
+}
+
+// TestRetiredNoticesNameNoServedOrigin refuses a retired notice for a
+// served relay origin or with a replacement that is not one, and more
+// notices than a ready carries; it accepts a retired origin the edge no
+// longer serves.
+func TestRetiredNoticesNameNoServedOrigin(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(nil)
+	newWith := func(notices ...edgeproto.Notice) error {
+		r, err := New(t.Context(), Config{Origin: "https://edge.example.test", EdgeKey: key, Directory: &fakeDir{},
+			Egress: &fakeEgress{months: map[string]int64{}}, Notices: notices})
+		if r != nil {
+			_ = r.Shutdown(t.Context())
+		}
+		return err
+	}
+	for _, tt := range []struct {
+		n    edgeproto.Notice
+		want string
+	}{
+		{edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: "https://edge.example.test", Replacement: "https://edge.example.test"},
+			"relay: the retired notice for https://edge.example.test names https://edge.example.test: https://edge.example.test must not be a relay origin of this edge, and https://edge.example.test must be one"},
+		{edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: "https://old.example.test", Replacement: "https://edge9.example.test"},
+			"relay: the retired notice for https://old.example.test names https://edge9.example.test: https://old.example.test must not be a relay origin of this edge, and https://edge9.example.test must be one"},
+	} {
+		if err := newWith(tt.n); err == nil || err.Error() != tt.want {
+			t.Errorf("New with %+v = %v, want %q", tt.n, err, tt.want)
+		}
+	}
+	ok := edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: "https://old.example.test", Replacement: "https://edge.example.test"}
+	if err := newWith(ok); err != nil {
+		t.Errorf("New with %+v = %v", ok, err)
+	}
+	if err := newWith(slices.Repeat([]edgeproto.Notice{ok}, edgeproto.MaxRelayOrigins+1)...); err == nil || err.Error() != "relay: 17 notices, limit 16" {
+		t.Errorf("New with 17 notices = %v", err)
 	}
 }
 

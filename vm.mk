@@ -17,6 +17,40 @@ KVM_PKGS = $(filter-out $(KVM_SKIP),$(shell \
   grep -rl --include='*_test.go' -E '^//go:build .*kvm' . \
   | xargs -n1 dirname | sed -e 's|^\./||' -e 's|^|./|' | sort -u))
 
+# KVM_SHARD runs one part of `test-kvm`; CI runs each on a runner of its own
+# (kvm.yml). The first five take tests of KVM_VM_PKG by name, as alternatives
+# after ^TestKVM. vm-rest runs every other test of that package, which is
+# where a test with a new name lands, scheduler runs KVM_SCHEDULER_PKG, and
+# packages runs every other package.
+# scripts/kvm-shards-test.sh fails unless each test is in exactly one. The
+# table under "VM tests" in docs/testing.md spells the lists out: change
+# both together.
+KVM_SHARDS := sleepwake checkout memory mid state vm-rest scheduler packages
+KVM_VM_PKG := ./internal/runtime/vm
+KVM_SCHEDULER_PKG := ./internal/scheduler
+KVM_TESTS_sleepwake := SleepWakeChain
+KVM_TESTS_checkout  := BootForCaptureCommitsAStoppedVMsWork|CheckoutLivesOnTheVMDisk|GitServiceBesideAFullSession|PreparedCheckoutDiskOutlivesItsLastCheckout|DockerAnswersRightAfterLaunch
+KVM_TESTS_memory    := ColdMemoryReturnsToTheHost|BuildCacheReturnsToTheHost|SaveWritesOnlyWhatTheSessionUses
+KVM_TESTS_mid       := GuestConsoleFloodStaysBounded|BrowserInTheSessionVM|BrowserPagesSurviveASave|Network|SaveOfAFullVMNeverReachesTheUnitsMemoryLimit|ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain|AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack
+KVM_TESTS_state     := LoginFilesAreCurrentAcrossVMs|SavesAVMAnOlderServerLeftPaused|DiskUseFollowsWhatTheGuestKeeps|ClosedSessionStartsAgainFromItsDisks|GuestFullOfMemoryKeepsItsVM|HomeReadsFast|CacheStartsFromTheMembersLastSession|SaveEnvironmentWhileTheTerminalRuns
+ifneq ($(KVM_SHARD),)
+ifeq ($(filter $(KVM_SHARD),$(KVM_SHARDS)),)
+$(error KVM_SHARD is $(KVM_SHARD); it is one of: $(KVM_SHARDS))
+endif
+ifeq ($(KVM_SHARD),packages)
+KVM_SKIP += $(KVM_VM_PKG) $(KVM_SCHEDULER_PKG)
+else ifeq ($(KVM_SHARD),scheduler)
+KVM_PKGS := $(KVM_SCHEDULER_PKG)
+else
+KVM_PKGS := $(KVM_VM_PKG)
+ifeq ($(KVM_SHARD),vm-rest)
+KVM_SKIP_TESTS := ^TestKVM($(subst $(subst ,, ),|,$(strip $(foreach s,$(KVM_SHARDS),$(KVM_TESTS_$(s))))))$$
+else
+KVM_RUN := ^TestKVM($(KVM_TESTS_$(KVM_SHARD)))$$
+endif
+endif
+endif
+
 # What `test-kvm` boots: the guest kernel `make kernel` builds and the image
 # the test VMs run.
 KVM_KERNEL ?= $(CURDIR)/$(DIST)/aether-vmlinux-x86_64
@@ -41,18 +75,30 @@ kernel:
 # on a host with /dev/kvm and `make kernel` first. The test binaries and the
 # server are static because they also run inside the VMs. Only the TestKVM
 # tests run: the helper's unit tests reap every child of the test binary,
-# the VM monitor's too. KVM_RUN replaces the -run pattern. The server and
+# the VM monitor's too. KVM_RUN replaces the -run pattern and KVM_SKIP_TESTS
+# is passed to -skip. The server and
 # the disks go in a new private directory: root starts that server, so no
-# other user may be able to replace it.
+# other user may be able to replace it. That directory is a new XFS with
+# reflink, which session VMs need of the data directory, in a sparse file of
+# KVM_DISK beside it, so the tests run the same on a host whose own
+# filesystem is another. Its loop device reads and writes the file
+# directly: through the page cache every block would be cached twice. With
+# discard, what the tests delete leaves the file, which otherwise only
+# grows towards KVM_DISK on the host's disk.
+KVM_DISK    ?= 48G
+KVM_TIMEOUT ?= 40m
+
 test-kvm:
 	@[ "$$(id -u)" = 0 ] && [ -c /dev/kvm ] || { echo 'make test-kvm: run it as root on a host with /dev/kvm' >&2; exit 1; }
-	@for tool in cloud-hypervisor qemu-img mkfs.ext4 /usr/libexec/virtiofsd; do \
+	@for tool in cloud-hypervisor qemu-img mkfs.ext4 mkfs.xfs filefrag /usr/libexec/virtiofsd; do \
 		command -v $$tool >/dev/null || { echo "make test-kvm: $$tool not found" >&2; exit 1; }; done
 	@[ -s '$(KVM_KERNEL)' ] || { echo 'make test-kvm: no kernel at $(KVM_KERNEL); run make kernel or set KVM_KERNEL' >&2; exit 1; }
-	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/aether-kvm.XXXXXX") && trap 'rm -rf "$$dir"' EXIT && \
+	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/aether-kvm.XXXXXX") && truncate -s $(KVM_DISK) "$$dir.xfs" && mkfs.xfs -q -m reflink=1 "$$dir.xfs" && \
+		loop=$$(losetup --find --show --direct-io=on "$$dir.xfs") && \
+		trap 'umount "$$dir" || umount -l "$$dir"; losetup -d "$$loop"; rm -rf "$$dir" "$$dir.xfs"' EXIT && mount -o discard "$$loop" "$$dir" && \
 		mkdir "$$dir/engine" && CGO_ENABLED=0 go build -o "$$dir/aether-server" ./cmd/aether-server && \
 		CGO_ENABLED=0 TMPDIR="$$dir" \
 		AETHER_TEST_KERNEL='$(KVM_KERNEL)' AETHER_TEST_IMAGE='$(KVM_IMAGE)' \
 		AETHER_VM_TEST_KERNEL='$(KVM_KERNEL)' AETHER_VM_TEST_DIR="$$dir/engine" \
 		AETHER_VM_TEST_SERVER="$$dir/aether-server" \
-		go test -count=1 -p 1 -timeout=30m -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(KVM_PKGS)
+		go test -count=1 -p 1 -timeout=$(KVM_TIMEOUT) -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(if $(KVM_SKIP_TESTS),-skip '$(KVM_SKIP_TESTS)') $(KVM_PKGS)

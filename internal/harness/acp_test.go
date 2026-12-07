@@ -115,6 +115,12 @@ func TestInstallCommand(t *testing.T) {
 	if got := omp.InstallCommand(true); got != omp.InstallScript {
 		t.Fatalf("native agent InstallCommand(true) = %q, want its own install", got)
 	}
+	for _, p := range Profiles() {
+		npm := strings.Contains(p.InstallScript, "npm install -g")
+		if npm != (p.NPMPackage != "") || npm && !strings.Contains(p.InstallScript, " "+p.NPMPackage+";") {
+			t.Errorf("%s: NPMPackage %q does not name the package of %q", p.Name, p.NPMPackage, p.InstallScript)
+		}
+	}
 }
 
 // The adapter half of an update script leaves a member without the adapter
@@ -195,7 +201,10 @@ mkdir -p "$dir" && printf '{"version":"%s"}' "${last##*@}" > "$dir/package.json"
 
 // An Enhanced Claude Code or Codex session runs the CLI on PATH, which Aether
 // updates, rather than the one the pinned adapter installs, unless that CLI is
-// older than the adapter's.
+// older than the adapter's. A version the server read from the home decides
+// without asking the CLI, unless the session's ~/.local/bin holds no such CLI:
+// a session that borrowed the account owner's Claude Code mounts the owner's
+// versions over the ones a launcher's later install links to.
 func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("adapters run in Linux containers")
@@ -209,44 +218,70 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 			install := *profile.ACPInstall
 			install.CLIVersion = "2.1.287"
 			profile.ACPInstall = &install
-			run := func(t *testing.T, version string, env ...string) string {
+			run := func(t *testing.T, version, read string, borrowed bool, env ...string) string {
 				t.Helper()
-				bin := t.TempDir()
-				stubs := map[string]string{install.Binary: "#!/bin/sh\necho \"cli=${" + install.CLIEnv + "-unset} args=$*\"\n"}
-				if version != "-" {
-					stubs["my-cli"] = "#!/bin/sh\n[ \"$1\" = --version ] && [ -n \"" + version + "\" ] && echo \"" + fmt.Sprintf(agent.version, version) + "\"\n"
-				}
-				for name, body := range stubs {
-					if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+				home := t.TempDir()
+				bin := filepath.Join(home, ".local", "bin")
+				account := filepath.Join(home, ".aether", "account", "bin")
+				for _, dir := range []string{bin, account} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
 						t.Fatal(err)
 					}
 				}
-				argv := profile.ACPCommand([]string{install.Binary, "--flag"}, "my-cli")
-				cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
-				cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin"}, env...)
+				cliDir := bin
+				if borrowed {
+					cliDir = account
+					if err := os.Symlink("../share/versions/"+read, filepath.Join(bin, "my-cli")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				stubs := map[string]string{filepath.Join(bin, install.Binary): "#!/bin/sh\necho \"cli=${" + install.CLIEnv + "-unset} args=$*\"\n"}
+				if version != "-" {
+					stubs[filepath.Join(cliDir, "my-cli")] = "#!/bin/sh\n[ \"$1\" = --version ] && [ -n \"" + version + "\" ] && echo \"" + fmt.Sprintf(agent.version, version) + "\"\n"
+				}
+				for file, body := range stubs {
+					if err := os.WriteFile(file, []byte(body), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				argv := profile.ACPCommand([]string{install.Binary, "--flag"}, "my-cli", read)
+				// env finds the adapter on the session's PATH, not the test's.
+				cmd := exec.CommandContext(t.Context(), "/usr/bin/env", argv...)
+				cmd.Env = append([]string{"HOME=" + home, "PATH=" + bin + ":" + account + ":/usr/bin:/bin"}, env...)
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("%v: %v\n%s", argv, err, out)
 				}
-				return strings.ReplaceAll(strings.TrimSpace(string(out)), bin, "$BIN")
+				return strings.NewReplacer(bin, "$BIN", account, "$ACCOUNT").Replace(strings.TrimSpace(string(out)))
 			}
 			const onPath, bundled = "cli=$BIN/my-cli args=--flag", "cli=unset args=--flag"
 			for _, c := range []struct {
-				name, version string
-				env           []string
-				want          string
+				name, version, read string
+				borrowed            bool
+				env                 []string
+				want                string
 			}{
-				{"newer", "2.1.322", nil, onPath},
-				{"same", "2.1.287", nil, onPath},
-				{"newer minor", "2.2.0", nil, onPath},
-				{"older", "2.1.250", nil, bundled},
-				{"older minor", "2.0.999", nil, bundled},
-				{"no version", "", nil, bundled},
-				{"not on path", "-", nil, bundled},
-				{"already named", "2.1.322", []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
+				{"newer", "2.1.322", "", false, nil, onPath},
+				{"same", "2.1.287", "", false, nil, onPath},
+				{"prerelease of the same", "2.1.287-alpha.2", "", false, nil, bundled},
+				{"prerelease of a newer", "2.1.322-alpha.1", "", false, nil, onPath},
+				{"newer minor", "2.2.0", "", false, nil, onPath},
+				{"older", "2.1.250", "", false, nil, bundled},
+				{"older minor", "2.0.999", "", false, nil, bundled},
+				{"no version", "", "", false, nil, bundled},
+				{"not on path", "-", "", false, nil, bundled},
+				{"already named", "2.1.322", "", false, []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
+				{"read newer", "2.1.250", "2.1.322", false, nil, onPath},
+				{"read prerelease of the same", "2.1.322", "2.1.287-beta.1", false, nil, bundled},
+				{"read prerelease of a newer", "2.1.250", "2.1.322-beta.1", false, nil, onPath},
+				{"read older", "2.1.322", "2.1.250", false, nil, bundled},
+				{"read no version", "2.1.322", "latest", false, nil, onPath},
+				{"read and already named", "2.1.322", "2.1.322", false, []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
+				{"read and missing in the session", "2.1.322", "2.1.322", true, nil, "cli=$ACCOUNT/my-cli args=--flag"},
+				{"read, missing in the session and older there", "2.1.250", "2.1.322", true, nil, bundled},
 			} {
 				t.Run(c.name, func(t *testing.T) {
-					if got := run(t, c.version, c.env...); got != c.want {
+					if got := run(t, c.version, c.read, c.borrowed, c.env...); got != c.want {
 						t.Fatalf("adapter saw %q, want %q", got, c.want)
 					}
 				})
@@ -256,11 +291,11 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 
 	claude, _ := Lookup("claude")
 	custom := []string{"my-acp"}
-	if got := claude.ACPCommand(custom, "claude"); !slices.Equal(got, custom) {
+	if got := claude.ACPCommand(custom, "claude", "9.9.9"); !slices.Equal(got, custom) {
 		t.Fatalf("an overridden ACP command = %q, want it unchanged", got)
 	}
 	pi, _ := Lookup("pi")
-	if got := pi.ACPCommand(pi.ACPArgs, "pi"); !slices.Equal(got, pi.ACPArgs) {
+	if got := pi.ACPCommand(pi.ACPArgs, "pi", "9.9.9"); !slices.Equal(got, pi.ACPArgs) {
 		t.Fatalf("pi ACPCommand = %q, want its adapter unchanged", got)
 	}
 }

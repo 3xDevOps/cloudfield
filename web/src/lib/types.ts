@@ -2,6 +2,7 @@
 
 import type { RunChildrenSetting } from '@/lib/child-types'
 import type { DevArtifact } from '@/lib/development-types'
+import type { AutoAllowFrom } from '@/lib/session-types'
 export * from '@/lib/development-types'
 export * from '@/lib/run-repository-types'
 export * from '@/lib/child-types'
@@ -89,6 +90,8 @@ export interface AttentionRequest {
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
+  /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
+  tool_kind?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -102,8 +105,37 @@ export type AttentionKind =
   | 'needs-input'
   | 'ready'
   | 'failed'
+  | 'ended'
+  | 'ask'
 
-/** One session that waits on the caller, under the first Needs you row that holds for it. */
+/**
+ * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
+ * `defaulted`: nobody answered by its deadline and the session went ahead on its default; a different answer still
+ * reaches it, as a late answer. `ended`: the session ended; `to_parent`: an answer then reaches its live parent session.
+ */
+export interface AttentionQuestion {
+  id: string
+  text: string
+  source: 'ask' | 'report' | 'needs-input'
+  options?: { id: string; label: string }[]
+  pick?: string
+  reason?: string
+  default?: string
+  deadline?: string
+  urgency: 'blocking' | 'soon' | 'fyi'
+  in_person?: boolean
+  state: 'open' | 'defaulted'
+  ended?: boolean
+  to_parent?: boolean
+  /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
+  answers?: boolean
+}
+
+export interface QuestionAnswerResult {
+  state: string
+}
+
+/** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
   run_id: string
@@ -112,8 +144,11 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  /** The rule that holds a stalled session, on its `needs-input` item. */
+  stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
+  question?: AttentionQuestion
 }
 
 export interface RunInputRespondResult {
@@ -154,6 +189,8 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
+  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -167,7 +204,78 @@ export interface RunCloseCheck {
   error?: { code: number; message: string }
 }
 
+/** One item version, or with `session` one session, a context pack named (`knowledge.delivery`, docs/knowledge.md). */
+export interface KnowledgeDeliveryLine {
+  id: string
+  version?: number
+  session?: boolean
+  block: string
+  shown: string
+  why: string
+  /** Why it was not given in full; absent when it was. */
+  held_back?: string
+  kind?: string
+  title?: string
+  approved_by?: string
+  author?: string
+  author_session?: string
+  harness?: string
+  model?: string
+  /** The version is no longer stored. */
+  removed?: boolean
+}
+
+/** The newest context pack a session was given. `text` comes only when asked for, to workspace admins and to the owner of a session never handed off. */
+export interface KnowledgeDelivery {
+  seq: number
+  event: string
+  channel: string
+  /** Where its context.md write stands: pending, written, failed or superseded. */
+  file_state: string
+  file_error?: string
+  /** Whether the pack reached the agent: given, failed, not_written, first_message (it waits for the session's first message), not_given (state_reason says why) or not_reached (an open that sent the agent nothing). */
+  state: string
+  state_reason?: string
+  created_at: string
+  text?: string
+  /** Why the text is not given to the caller: made_for_another, handed_off, not_owner or unreadable. */
+  text_withheld?: string
+  purged?: boolean
+  /** Authority items over budget among `lines`, and how many of those the pack did not name even by id. */
+  overflow?: number
+  counted_only?: number
+  lines: KnowledgeDeliveryLine[]
+  /** Lines no longer stored or outside what the caller reaches. */
+  unreadable?: number
+}
+
+/** `knowledge.delivery`: nothing but the switch while the workspace's knowledge switch is off. */
+export interface KnowledgeDeliveryResult {
+  switched_on: boolean
+  delivery?: KnowledgeDelivery
+}
+
 /** One condition a run registered with `report --outcome waiting --until`. */
+/** `run.held`: what held a session's VM back for CPU or memory. `lines` are the server's sentences, empty when there is nothing to say. */
+export interface RunHeld {
+  lines: string[]
+  window_seconds?: number
+  periods?: number
+  throttled_periods?: number
+  limit_cpus?: number
+  cpu_waited_percent?: number
+  frozen_since?: string
+  frozen_before_restart?: boolean
+  last_frozen?: HeldSpan
+  memory_saved_at?: string
+  last_memory_save?: HeldSpan
+}
+
+export interface HeldSpan {
+  from: string
+  to: string
+}
+
 export interface WaitCondition {
   id: string
   revision: number
@@ -202,6 +310,30 @@ export interface WaitCondition {
   ended_by_member_id?: string
 }
 
+/** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
+export interface AutoAllow {
+  from: AutoAllowFrom
+  set_by: string
+  set_at: string
+  source: 'card' | 'launch' | 'settings'
+  client: 'dashboard' | 'cli' | 'connector'
+}
+
+/**
+ * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
+ * `command` raises the bound enough for it, for a refusal only. `note` is the server's words for all of it.
+ */
+export interface PublishRefusal {
+  branch: string
+  outcome: 'refused' | 'branch-moved' | 'branch-deleted'
+  head: string
+  size: number
+  whole: boolean
+  bound: number
+  command?: string
+  note: string
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -213,6 +345,12 @@ export interface Run {
   account_member_id?: string
   /** The account the launcher chose, present only when usage fallback moved the run to `account_member_id`. */
   requested_account_member_id?: string
+  /** The account's login the run is on; empty or `default` is the default login. */
+  account_login?: string
+  /** That login's name; empty for the default login. */
+  account_login_name?: string
+  /** The run is on a login billed per use: a Console login, or a default login kept as an API key or a Console profile or signed in by `~/.claude/settings.json`. */
+  account_login_per_use?: boolean
   /** The run's fallback order; absent means automatic, or a server too old to say. */
   fallback_account_member_ids?: string[]
   no_fallback?: boolean
@@ -226,6 +364,10 @@ export interface Run {
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string
+  /** Set on a `run.list` row whose `task` is only the task's start: its whole length in bytes. `run.get` has the whole task. */
+  task_bytes?: number
+  /** Set on a `run.list` row with finished subsessions; see `RunSubsessions`. */
+  subsessions?: RunSubsessions
   /** Latest terminal title, omitted by older servers and for empty titles. */
   title?: string
   harness: string
@@ -234,6 +376,14 @@ export interface Run {
   effort?: string
   /** Omitted by servers from before permission tiers, whose runs ran as root. */
   permission?: Permission
+  /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
+  auto_allow?: AutoAllow
+  /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
+  auto_allow_off?: 'session' | 'parent'
+  /** The member whose Always allow choice the server ended because they could no longer steer the session; the session's own `off` stands for it. */
+  auto_allow_lost_by?: string
+  /** The member who launched the session; empty on sessions from before launchers were recorded. */
+  launched_by?: string
   /** The connector client, such as ChatGPT, the run was launched through. */
   via?: string
   /** The server drives the agent over ACP, so /ws/acp streams its session: every acp run and an ACP-driven headless run. */
@@ -243,6 +393,10 @@ export interface Run {
   state?: RunActivity | ''
   /** What chose `state`; absent on a run that is not live and from older servers. */
   cause?: RunStatusCause
+  /** The rule that holds a stalled run in Needs you, such as `owed-wake`; absent otherwise and from older servers. */
+  stalled?: string
+  /** What an Enhanced session could not record for a member to see, shown beside `reason`; absent otherwise and after a server restart. */
+  warning?: string
   /** A live Enhanced run's turn, read from its agent session when the run was fetched; not pushed. */
   liveness?: RunLiveness
   /** Set while `state` is a wait the agent reported. */
@@ -265,6 +419,8 @@ export interface Run {
   unanswered_questions?: number
   /** Correlated native requests; independent of execution status. */
   pending_inputs?: RunInputRequest[]
+  /** When the oldest of `pending_inputs` a person can answer opened; absent while paused and on older servers. */
+  needs_you_since?: string
   /** The run's latest coord.report until conditions, live or ended. */
   wait_conditions?: WaitCondition[]
   /** Last run.status reason, sanitized like the event payload. */
@@ -275,16 +431,20 @@ export interface Run {
   asleep_since?: string
   /** The sleeping session's VM keeps every process, which a wake brings back. */
   asleep_saved?: boolean
-  /** That VM is paused in the server's memory, not saved to disk: a wake resumes it. */
+  /** It keeps them paused in memory, not yet saved to disk, and wakes at once. */
   asleep_in_memory?: boolean
   /** A wake is starting the sleeping container. */
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
   wake_error?: string
+  /** When the wakes that failed without a break began. */
+  wake_error_since?: string
   /** Exact runtime grace deadline; files and results have separate lifetimes. */
   container_retained_until?: string
   cleanup_pending?: boolean
   cleanup_error?: string
+  /** The branches of the ended session Cloudfield has not published. */
+  publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
@@ -336,6 +496,10 @@ export interface Workspace {
   owner_member_id?: string
   /** The caller's role in this workspace; absent from a server older than workspace access. */
   role?: Member['role']
+  /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
+  questions?: boolean
+  /** The knowledge switch (docs/knowledge.md); sent only when on. */
+  knowledge?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */
@@ -356,6 +520,8 @@ export interface WorkspaceVariable {
   name: string
   value?: string
   secret?: boolean
+  /** What to show beside the variable, from the server. */
+  note?: string
 }
 
 export interface WorkspaceEnvironment {
@@ -388,6 +554,50 @@ export interface AccountAccess {
   /** Members the caller has allowed to use their account. */
   shared_with: Member[]
 }
+
+/** One of the member's own logins of an agent, from agent.login.list. Only Claude Code has added logins. */
+export interface AgentLogin {
+  /** `default`, the login in the member's home, or an added login's `lgn-…` id. */
+  id: string
+  name: string
+  /** `api_key` is the default login's only; absent when no login is found. */
+  kind?: 'subscription' | 'console' | 'api_key'
+  plan?: string
+  email?: string
+  organization_id?: string
+  organization_name?: string
+  /** Billed per use: a Console login, or a default login kept as an API key. */
+  per_use?: boolean
+  automatic: boolean
+  /** Whether the owner's account shares reach this login. */
+  shared: boolean
+  position: number
+  /** An added login's signed-out reason, the words a launch on it is refused with. */
+  problem?: string
+}
+
+/** The caller's running sign-in of a login, from agent.login.list. */
+export interface AgentLoginSignIn {
+  /** The id its terminal opens with; the login keeps it once added. */
+  login_id: string
+  name: string
+  /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
+  replaces?: string
+  /** It runs the agent's console_login_command. */
+  console?: boolean
+  /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
+  ends_at: string
+}
+
+export interface AgentLoginListResult {
+  agent: string
+  logins: AgentLogin[]
+  sign_in?: AgentLoginSignIn
+  /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
+  share_new?: boolean
+  /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
+  added_refused?: string
+}
 export type UsageProviderName = 'claude' | 'codex'
 
 export type UsageProviderStatus =
@@ -419,6 +629,7 @@ export interface UsageProvider {
 /** account.usage: read-only subscription quota measurements. */
 export interface UsageResult {
   account_member_id: string
+  login?: string
   providers: UsageProvider[]
 }
 
@@ -582,6 +793,7 @@ export interface MemoryItem {
   author_name?: string
   run_id?: string
   harness?: string
+  model?: string
   commit?: string
   pr_number?: number
   pr_state?: string
@@ -606,11 +818,13 @@ export interface MemoryAddParams {
   pin?: boolean
 }
 
-/** `item` is the live note with the same text when `duplicate` is set. */
+/** `item` is the live note with the same text when `duplicate` is set.
+ * `warnings` name what failed after the note was stored. */
 export interface MemoryAddResult {
   item: MemoryItem
   duplicate?: boolean
   similar?: MemoryItem[]
+  warnings?: string[]
 }
 
 /** No words lists the newest notes; `all` includes replaced ones; `pinned`
@@ -642,8 +856,16 @@ export interface MemoryBriefResult {
   text: string
 }
 
+/** `warnings` name what failed after the change was stored, such as its Activity entry. */
+export interface MemoryPinResult {
+  item: MemoryItem
+  warnings?: string[]
+}
+
+/** `warnings` name what failed after the notes were deleted. */
 export interface MemoryRmResult {
   ids: string[]
+  warnings?: string[]
 }
 
 export interface ServerInfo {
@@ -660,6 +882,8 @@ export interface ServerInfo {
   tailnet_identity_auth?: boolean
   /** Why the dashboard web-port asks for is not serving on the tailnet. */
   tailnet_dashboard_error?: string
+  /** git-view is off: the git that stages session checkouts runs outside a view. */
+  staging_git_unconfined?: boolean
   disk?: DiskUsage
   /** Client-side failure from the separate disk request. */
   diskError?: string
@@ -684,7 +908,7 @@ export interface DiskUsage {
   snapshot_bytes?: number
   /** Session VM disks and saved states; absent on a server that runs no VMs. */
   vm_bytes?: number
-  /** Saved memory of sleeping session VMs, included in vm_bytes. */
+  /** Memory files of sleeping and woken session VMs, included in vm_bytes. */
   vm_state_bytes?: number
   warnings?: string[]
   docker?: DockerDiskUsage
@@ -822,7 +1046,7 @@ export interface RoomMessage {
   run_id: string
   actor_id: string
   actor_display_name?: string
-  /** The connector client, such as ChatGPT, the actor posted through. */
+  /** The connector client, such as ChatGPT, the actor posted through, or `agent mail` on the server's notice of a held mail wake. */
   via?: string
   kind: RoomMessageKind
   body: string
@@ -836,6 +1060,10 @@ export interface RoomMessage {
   decided_at?: string
   delivered_at?: string
   agent_delivery?: 'queued' | 'delivered'
+  /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
+  behind_turn_since?: string
+  /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
+  behind_turn_steerable?: boolean
   failure?: RoomMessageFailure
   /** Set only on a comment: who completed or deleted it, and when. */
   resolved_at?: string
@@ -873,6 +1101,8 @@ export interface RoomPostResult {
   receipt?: RoomDeliveryReceipt
   /** What an enhanced run's agent did with a delivered steer. */
   outcome?: 'sent' | 'queued' | 'injected'
+  /** Why a repeat with steer of a queued message sent nothing; the message stays queued. */
+  not_delivered?: string
 }
 
 export interface RoomDecideResult {
@@ -960,8 +1190,10 @@ export interface RunStatusPayload {
   from?: RunStatus
   to: RunStatus
   reason?: string
+  warning?: string
   state?: RunActivity | ''
   cause?: RunStatusCause
+  stalled?: string
   /** Only a newer read of the wait's sources; history leaves it out. */
   reread?: boolean
   wait?: RunWait
@@ -1020,6 +1252,7 @@ export interface RunSleepPayload {
   asleep_in_memory?: boolean
   waking?: boolean
   wake_error?: string
+  wake_error_since?: string
 }
 export interface RunProtectedPayload {
   protected: boolean
@@ -1034,6 +1267,14 @@ export interface RunAccountPayload {
   account_member_id: string
   previous_account_member_id: string
   requested_account_member_id?: string
+  /** Login ids; empty or `default` is the default login. */
+  login?: string
+  previous_login?: string
+  /** Login names; empty for the default login. */
+  login_name?: string
+  previous_login_name?: string
+  /** The login that now pays is billed per use. */
+  per_use?: boolean
 }
 /** Null means the run was restored. */
 export interface RunArchivedPayload {
@@ -1056,6 +1297,10 @@ export interface RunMessage {
   outcome?: string
   summary?: string
   next_action?: string
+  /** Size of the body a report carries beside its summary; unset for none. */
+  report_body_bytes?: number
+  /** That body, when the list was asked for report bodies. */
+  report_body?: string
 }
 
 export interface CoordMessagesListResult {
@@ -1121,6 +1366,8 @@ export interface TimelinePage {
   next_seq: number
   more: boolean
   older_seq?: number
+  /** When the event at `older_seq` happened: the page covers everything after it, shown or filtered out. */
+  older_time?: string
 }
 
 export interface TimelineQuery {
@@ -1132,6 +1379,8 @@ export interface TimelineQuery {
   newest?: boolean
   before_seq?: number
   limit?: number
+  /** Leaves out `run.status` rereads. A server that predates the field returns them. */
+  no_rereads?: boolean
 }
 
 /** One file in a `run.diff` snapshot. */
@@ -1163,25 +1412,96 @@ export interface RunDiffPayload {
   parent_tree?: string
   history_gap?: boolean
   snapshot_error?: string
+  /** A snapshot failed: since when the diff has not been current, and the
+   * latest failure's error. The event carries no files or trees. */
+  not_current?: NotCurrent
 }
 
-/** One other active run touching files a run also touches. */
+export interface NotCurrent {
+  since: string
+  error: string
+}
+
+/**
+ * One other active run touching files a run also touches. `files` are the
+ * first shared paths and `file_count` counts them all; a server from before
+ * the count sends every path and no count.
+ */
 export interface OverlapPeer {
   run_id: string
   member_id: string
   files: string[]
+  file_count?: number
 }
 
-/** One run's whole overlap set, as `run.overlaps` reports it. */
+/** One run's whole overlap set, as `run.overlaps` reports it; `file_count` is the distinct files it shares. */
 export interface Overlap {
   run_id: string
+  file_count?: number
   with: OverlapPeer[]
 }
 
 /** The `run.overlap` event: the envelope run's overlaps at the moment they
  * changed, without the member ids the RPC result carries. */
 export interface OverlapPayload {
-  with?: { run_id: string; files: string[] }[]
+  with?: { run_id: string; files: string[]; file_count?: number }[]
+  file_count?: number
+}
+
+/** The files two runs share: the count when the server sends one, else the paths it sent. */
+export function overlapFileCount(peer: Pick<OverlapPeer, 'files' | 'file_count'>): number {
+  return peer.file_count ?? peer.files.length
+}
+
+/**
+ * The finished subsessions a list shows under a session, at any depth, as
+ * the server counts them; `failed` are those that ended failed or
+ * interrupted. `next_before` continues them past the page a `parents` read
+ * answered.
+ */
+export interface RunSubsessions {
+  finished: number
+  failed: number
+  next_before?: string
+}
+
+/** The params of `run.list`; see `RunListParams` in internal/protocol/wire.go. */
+export interface RunListParams {
+  workspace_id?: string
+  active_only?: boolean
+  archived?: boolean
+  query?: string
+  before?: string
+  ids?: string[]
+  top_level?: boolean
+  parents?: string[]
+  ancestors?: boolean
+}
+
+/**
+ * One workspace's finished sessions as a `run.list` answer left them:
+ * `finished` and `archived` count the rows of each list, and `failed` and
+ * `archived_failed` the sessions of each that ended failed or interrupted,
+ * subsessions included even when `top_level` leaves them out of the rows.
+ */
+export interface RunHistory {
+  workspace_id: string
+  /** Continues past the page answered; absent when nothing older is left. */
+  next_before?: string
+  finished: number
+  finished_mine: number
+  archived: number
+  archived_mine: number
+  failed: number
+  failed_mine: number
+  archived_failed: number
+  archived_failed_mine: number
+}
+
+/** `history` is absent from a server that answers every session. */
+export interface RunListResult {
+  runs: Run[]
+  history?: RunHistory[]
 }
 
 /** GET /api/v1/run/<id>/patch - the run's diff against its fork point. */
@@ -1313,6 +1633,10 @@ export interface AgentInfo {
   install_script?: string
   /** install_script followed by the pinned enhanced-mode adapter's install. */
   enhanced_install_script?: string
+  /** The vendor's sign-in command for the default login; absent for a member's own agent. */
+  login_command?: string
+  /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
+  console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }
@@ -1383,6 +1707,8 @@ export interface LinkStatus {
   /** The edge and server id of a link through an edge; absent otherwise. */
   edge_url?: string
   server_id?: string
+  /** Names the server the link reaches; a sign-ins call sends it back as gateway_link. Absent from an older gateway. */
+  link_key?: string
 }
 
 /** An account signed in at an edge, as the edge reported it: `id` is the
@@ -1409,9 +1735,18 @@ export interface EdgeLogin {
   error?: string
 }
 
+/** edge.status's `retiring`: what an edge address says of itself, that it
+ * is retiring or, as a refusal, retired, and the address to use instead.
+ * Nothing authenticates it. */
+export interface EdgeStatusNotice {
+  state: 'retiring' | 'retired'
+  replacement: string
+  date?: string
+}
+
 /** edge.status: every edge this machine is signed in to. */
 export interface EdgeStatus {
-  edges: { edge: string; signin_origin?: string; account?: EdgeAccount; error?: string }[]
+  edges: { edge: string; signin_origin?: string; account?: EdgeAccount; error?: string; retiring?: EdgeStatusNotice }[]
   login?: EdgeLogin
 }
 
@@ -1458,6 +1793,7 @@ export interface EdgeRefusal {
     | 'claim-failed'
     | 'join-wrong'
     | 'invitation-needs-link'
+    | 'admit-failed'
     | 'not-signed-in'
     | 'token-revoked'
     | 'server-not-connected'
@@ -1511,6 +1847,35 @@ export interface ServerEdge {
   owner: { provider: string; login: string } | null
   connected: boolean
   claimed: boolean
+  /** What the pinned edge key signed about edge_url; absent when it said nothing. */
+  notice?: EdgeNotice
+  /** What it signed about the edge-url a restart applies, when that address is leaving too. */
+  pending?: EdgePending
+}
+
+/** The edge-url the server's options file names for the next restart is itself retiring or retired. */
+export interface EdgePending {
+  state: 'retiring' | 'retired'
+  /** YYYY-MM-DD, text for people. */
+  date?: string
+  /** Super admins only: that edge-url, the address the edge names for it, and whether the notice came on first use. */
+  edge_url?: string
+  replacement?: string
+  first_use?: boolean
+}
+
+/** The server's edge address is retiring or retired; `replacement` is the address of the same edge to move to. */
+export interface EdgeNotice {
+  state: 'retiring' | 'retired'
+  replacement: string
+  /** YYYY-MM-DD, text for people. */
+  date?: string
+  /** Came with the connection that pinned the edge key: trusted on first use only. */
+  first_use?: boolean
+  /** The server's options file names another edge-url than edge_url: moved, not yet restarted. */
+  restart_pending?: boolean
+  /** Super admins only: that edge-url, canonical. */
+  moved_to?: string
 }
 
 /** server.edge.claimcode: a claim code bound to the calling admin. */
@@ -1645,6 +2010,15 @@ export interface MergeMember {
   runs: number
   schedules: number
   settings: MergeSettings
+  /** The member's added logins; absent from a server without them. */
+  logins?: MergeLogin[]
+}
+
+/** An added login a merge moves: the absorbed member's go to the survivor. */
+export interface MergeLogin {
+  agent: string
+  id: string
+  name: string
 }
 
 /** Keeping `keep_settings_of`'s settings absorbs `absorbed_id` and
@@ -1938,8 +2312,12 @@ export interface UpdateStatus {
    * gateway could not probe it; install_method is absent with it. */
   cli_path?: string
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
-   * member runs `sudo aether update`. Absent when the probe failed. */
+   * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
+  /** The command that updates this CLI from a terminal: `cfd update`, else
+   * `cloudfield update`, where that name runs this binary, else
+   * `aether update`. Absent with cli_path. */
+  update_command?: 'cfd update' | 'cloudfield update' | 'aether update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2002,6 +2380,18 @@ export interface PendingServerUpdate {
   requested_at: string
   /** The server scheduled it itself, when its release check found a newer build on its channel. */
   by_server?: boolean
+  /** The automatic-updates setting a server-scheduled update applies under. */
+  rule?: AutoUpdate
+}
+
+/** When the server applies a release by itself: never, once idle, or as soon as its check finds one. */
+export type AutoUpdate = 'off' | 'idle' | 'available'
+
+/** server.auto_update_set. `retired` is the server's own pending update that turning the setting off cleared. */
+export interface ServerAutoUpdateSet {
+  auto_update: AutoUpdate
+  previous: AutoUpdate
+  retired?: string
 }
 
 /** What a pending update is still waiting for. Paused runs are reported
@@ -2010,6 +2400,10 @@ export interface ServerUpdateWaiting {
   runs: number
   paused: number
   shells: number
+  /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
+  starting?: number
+  /** RFC3339 time before which the server does not try again after it took an attempt back. */
+  retry_at?: string
 }
 
 /** The outcome of the last update the server tried. */
@@ -2018,6 +2412,8 @@ export interface ServerUpdateAttempt {
   outcome: 'applied' | 'failed'
   /** The real error behind a failed attempt. */
   detail?: string
+  /** The automatic-updates setting that applied an update the server scheduled itself. */
+  rule?: AutoUpdate
   at: string
 }
 
@@ -2030,6 +2426,12 @@ export interface ServerUpdateStatus {
   server_hotfix?: number
   /** The release channel the server follows; absent on servers from before channels. */
   channel?: ReleaseChannel
+  /** Absent on servers from before the setting, which update themselves when idle. */
+  auto_update?: AutoUpdate
+  /** A server that updated itself before the setting existed, until a super admin chooses: `dropped` when the upgrade cancelled the update it had scheduled. */
+  auto_update_note?: 'off' | 'dropped'
+  /** The release an "off" server asks its super admins to apply. */
+  prompt?: string
   /** The server has not chosen a channel yet and follows beta. */
   channel_pending?: boolean
   /** The running build is above the channel's: the server stays on it until the channel reaches it. */
@@ -2131,6 +2533,136 @@ export interface ServerRunLimits {
   effective: RunLimits
 }
 
+/** server.live_session_limit, from internal/protocol/run_limits.go: the
+ * most live sessions one member may own, 0 for no limit, and how many the
+ * member with the most owns now. */
+export interface ServerLiveSessionLimit {
+  max_live_sessions_per_member: number
+  most_live: number
+}
+
+/** server.capacity, from internal/protocol/capacity.go: the one machine the
+ * server runs on. A failed measurement leaves its figures zero and sets its
+ * error. */
+export interface ServerCapacity {
+  memory_total_bytes: number
+  memory_available_bytes: number
+  /** Under it a launch is refused and session VMs are frozen and saved; a
+   * launch needs at least `start_memory_bytes` above it. */
+  memory_floor_bytes: number
+  start_memory_bytes: number
+  memory_error?: string
+  /** Percent of the last 60 s the server's cgroup stalled on memory. */
+  server_stall?: number
+  server_stall_limit: number
+  /** Percent of the last 10 s every task on the host stalled on memory. */
+  host_stall?: number
+  host_stall_limit: number
+  stall_error?: string
+  disks: ServerCapacityDisk[]
+  start_disk_bytes: number
+  disk_error?: string
+  /** The disk check is off: `disks` is empty and no launch is refused for disk. `disk_error` can still say the runtime could not be asked. */
+  disk_unchecked?: boolean
+  /** Of open sessions: `awake` includes one a member paused; `stopped` is asleep with nothing kept: stopped, or still being saved. `closed` are VMs of closed sessions that can still hold memory. */
+  vms: { awake: number; frozen: number; paused: number; saved: number; stopped: number; closed: number }
+  last_launch_refusal?: ServerCapacityRefusal
+  last_wake_refusal?: ServerCapacityRefusal
+  day: ServerCapacityCount[]
+  fortnight: ServerCapacityCount[]
+  /** Seconds session VMs were awake or frozen over the hours of `day` and `fortnight`, summed over the VMs; absent when zero. */
+  awake_vm_seconds_day?: number
+  awake_vm_seconds_fortnight?: number
+}
+
+export interface ServerCapacityDisk {
+  name: string
+  total_bytes: number
+  free_bytes: number
+  /** What a launch leaves free, `save_band_bytes` of it for saving session VM memory. */
+  reserve_bytes: number
+  /** Absent from a server older than the save band. */
+  save_band_bytes?: number
+  /** What is booked by the server's writes under way, such as a save of VM memory: each at its full size until it ends. Absent from a server older than the ledger. */
+  booked_bytes?: number
+}
+
+export interface ServerCapacityRefusal {
+  at: string
+  op: string
+  cause: string
+  text: string
+  /** Present for a super admin only. */
+  run_id?: string
+}
+
+/** One counter, summed over whole UTC hours; the byte and second fields are sums over its `count` events. */
+export interface ServerCapacityCount {
+  kind: 'refusal' | 'wait' | 'wait-end' | 'freeze' | 'save'
+  op?: string
+  cause?: string
+  count: number
+  available_bytes?: number
+  floor_bytes?: number
+  used_bytes?: number
+  idle_hour_bytes?: number
+  vm_bytes?: number
+  waited_seconds?: number
+  max_waited_seconds?: number
+  last_at: string
+}
+
+/** host.list, from internal/protocol/hosts.go: a machine that joined this
+ * server to run its session VMs. */
+export interface Host {
+  id: string
+  name: string
+  /** SHA256 fingerprint of the host's key, as `cloudfield-server host join` printed it. */
+  fingerprint: string
+  mode: HostMode
+  session_cap: number
+  release?: string
+  protocol?: number
+  link: 'connected' | 'unreachable' | 'never'
+  link_since?: string
+  round_trip_ms?: number
+  needs_update?: boolean
+  second_connection_at?: string
+  /** The last reason this server refused a connection made with the host's key, until it next says hello. */
+  refusal?: string
+  refusal_at?: string
+  /** Absent when the last report is older than the grace period. */
+  report?: HostReport
+  report_at?: string
+  joined_at: string
+  /** Whether the caller lets this host serve their home. */
+  home_allowed: boolean
+  /** Super admin only. */
+  workspaces?: string[]
+}
+
+/** `joined` until a super admin compares the fingerprint and picks one of the others. */
+export type HostMode = 'joined' | 'named' | 'on' | 'off'
+
+export interface HostReport {
+  mem_total_bytes: number
+  mem_available_bytes: number
+  mem_floor_bytes: number
+  stall_avg60: number
+  stall_measured: boolean
+  disk_total_bytes: number
+  disk_free_bytes: number
+  disk_floor_bytes: number
+  cpu_count: number
+  load1: number
+  vms_awake: number
+  vms_paused: number
+  vms_frozen: number
+  vms_saved: number
+  kvm: boolean
+  vm_host_error?: string
+}
+
 /** When an update applies: immediately, at the next idle moment, or never
  * (which clears the pending one). */
 export type ServerUpdateWhen = 'now' | 'idle' | 'cancel'
@@ -2158,6 +2690,8 @@ export type ServerUpdatePhase =
   | 'failed'
   | 'rolled_back'
   | 'cancelled'
+  /** An "off" server's prompt for a release: no update is in progress. */
+  | 'available'
 
 /** The server.update event payload: one moment of a self-update. */
 export interface ServerUpdatePayload {
@@ -2167,12 +2701,15 @@ export interface ServerUpdatePayload {
   /** The real error behind a failed or rolled_back phase. */
   detail?: string
   from_version?: string
+  /** The automatic-updates setting behind a phase the server caused itself. */
+  rule?: AutoUpdate
 }
 
 
 export interface AssistantNoticePayload {
   member_id: string
-  run_id: string
+  /** Absent for a notice about no session, such as one of an export of sign-ins. */
+  run_id?: string
   watch_id?: string
   kind: 'finished' | 'needs_input' | 'needs_approval' | 'needs_attention'
   title: string
@@ -2295,6 +2832,21 @@ export interface Connector {
   scopes: string[]
   created_at: string
   last_used_at?: string
+  /** Set when the server's edge says the address of `resource` is retiring or retired. */
+  notice?: ConnectorNotice
+}
+
+/**
+ * What the server's edge says about the address a connector was added at:
+ * `retiring` still works, `retired` no longer does. `url` is the
+ * connector's path at the address the edge names instead, absent while
+ * the server does not take connectors there or the notice came with the
+ * edge's pin; `date`, YYYY-MM-DD, is text for people.
+ */
+export interface ConnectorNotice {
+  state: 'retiring' | 'retired'
+  url?: string
+  date?: string
 }
 
 /**
@@ -2303,7 +2855,8 @@ export interface Connector {
  * which differs from `url` until the member links a GitHub account;
  * `universal_urls` that URL at every address of the edge, `universal_url`
  * among them; `sign_in` means the consent page takes the edge sign-in,
- * no code.
+ * no code. `url` and `universal_url` avoid an address the edge names as
+ * retiring or retired when it takes connectors at the replacement.
  */
 export interface ConnectorList {
   connectors: Connector[]
@@ -2322,6 +2875,15 @@ export interface SlackLinkResult {
 
 export interface SlackUnlinkResult {
   link: SlackLink
+  /** Why the link's last message, sent before it ended, did not reach Slack. */
+  last_message_error?: string
+}
+
+/** member.device.approve and member.device.revoke. */
+export interface MemberDeviceResult {
+  device: Device
+  /** Why the last message of the Slack link a revoked device ended did not reach Slack. */
+  slack_message_error?: string
 }
 
 /** What a watch follows (docs/watches.md). */
@@ -2387,6 +2949,8 @@ export interface Watch {
   error?: string
   label?: string
   source: 'dashboard' | 'assistant' | 'mcp'
+  /** An assistant watch the member asked for too: it keeps notifying while they have the assistant off. */
+  adopted?: boolean
   created_at: string
   updated_at: string
   expires_at: string
@@ -2470,7 +3034,7 @@ export interface WatchChangedPayload {
 
 // Wire types of preference.* (internal/protocol/preference.go).
 
-export type PreferenceSource = 'assistant' | 'settings'
+export type PreferenceSource = 'assistant' | 'settings' | 'import'
 
 export interface Preference {
   id: string
@@ -2529,6 +3093,188 @@ export interface PreferenceDeleteResult {
   deleted: Preference
 }
 
+// Wire types of member.export and member.import (internal/protocol/export.go).
+
+export type PortableSection = 'preferences' | 'notes' | 'recipe'
+
+/** Every call names its sections, so the dry run shown and the file downloaded hold the same ones. */
+export interface MemberExportParams {
+  only: PortableSection[]
+  /** The client shows the recipe. */
+  recipe?: boolean
+  dry_run?: boolean
+}
+
+export interface MemberExportResult {
+  /** Absent on a dry run. */
+  content_base64?: string
+  size: number
+  sha256?: string
+  sections: PortableSection[]
+  preferences: number
+  notes: number
+  note_workspaces: number
+  /** The environment recipe, absent when the file holds none. */
+  recipe?: { label: string; size: number }
+  scan: { scanner: string; version: string }
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+}
+
+export interface MemberImportParams {
+  content_base64: string
+  /** A workspace name in the file to a workspace name or id here. */
+  workspaces?: Record<string, string>
+  /** Workspace names in the file, as the server reads them, whose items stay out; never also a key of `workspaces`. */
+  leave_out?: string[]
+  dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
+  /** The client shows the file's recipe; without it the server lists the recipe as left alone. */
+  recipe?: boolean
+  /** On a write, the SHA-256 of the recipe the preview showed; without it the server leaves the recipe out. */
+  recipe_sha256?: string
+}
+
+export interface MemberImportItem {
+  /** Its place in the file, such as `note 2`. */
+  item: string
+  /** A preference as it would be saved. When the secret scanner flags the item, only item, outcome and reason are set. */
+  text?: string
+  /** The name here, after any mapping, with its id when it matched one. */
+  workspace?: string
+  workspace_id?: string
+  kind?: string
+  scope?: 'workspace' | 'member'
+  files?: string[]
+  enabled?: boolean
+  pinned_for_me?: boolean
+  /** The environment recipe (item `recipe`): where in the home it is written, its size and SHA-256. */
+  path?: string
+  size?: number
+  sha256?: string
+  outcome: 'add' | 'skip' | 'leave'
+  reason?: string
+  id?: string
+}
+
+export interface MemberImportResult {
+  sha256: string
+  /** The digest of the items as planned. */
+  plan: string
+  exported_at: string
+  version: number
+  items: MemberImportItem[]
+  /** The file's sections this server does not know. */
+  left_alone: string[]
+  /** How many more such sections the secret scanner flags by name; never named. */
+  left_alone_flagged?: number
+}
+
+/** member.signins.export (docs/local-gateway.md). The passphrase is never stored, logged or returned. */
+export interface MemberSignInsExportParams {
+  passphrase?: string
+  dry_run?: boolean
+  /** The dry run's; the server refuses an export whose sign-ins changed with -32003. */
+  inventory?: string
+  /** Under cloudfield gui, the link_key the dialog opened against; the gateway refuses a passphrase without it or bound to another link. */
+  gateway_link?: string
+}
+
+export interface MemberSignIn {
+  agent: string
+  login: string
+  kind: string
+  /** What the server recorded, never proof of whose it is. */
+  account?: string
+  /** The vendor replaces it at each refresh, so it works on one server at a time. */
+  moves?: boolean
+  /** Fields of its file left out. */
+  dropped?: number
+}
+
+export interface MemberSignInsExportResult {
+  inventory: string
+  /** Absent on a dry run. */
+  content_base64?: string
+  size?: number
+  sha256?: string
+  sign_ins: MemberSignIn[]
+  left_out: { item: string; reason: string }[]
+  never_included: string[]
+  /** Why the Slack notice failed; the file was still returned. */
+  slack_error?: string
+  /** Why the assistant panel's notice failed; the file was still returned. */
+  panel_error?: string
+}
+
+export interface MemberSignInsImportParams {
+  content_base64: string
+  passphrase: string
+  dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
+  /** As MemberSignInsExportParams.gateway_link. */
+  gateway_link?: string
+}
+
+export interface MemberSignInImport {
+  agent: string
+  /** For Claude Code, the name it is added under. */
+  login: string
+  kind: string
+  /** What the file says of its account, which nothing proves. */
+  account?: string
+  moves?: boolean
+  outcome: 'add' | 'skip' | 'failed'
+  reason?: string
+}
+
+export interface MemberSignInsImportResult {
+  sha256: string
+  plan: string
+  exported_at: string
+  format: number
+  sign_ins: MemberSignInImport[]
+  /** Agents of the file to sign in again here. */
+  sign_in_again?: string[]
+  slack_error?: string
+  panel_error?: string
+}
+
+export interface AuditListParams {
+  connector_id?: string
+  method?: string
+  /** Only the security entries. */
+  security?: boolean
+  /** Only the caller's own entries, also for an admin. */
+  mine?: boolean
+  limit?: number
+  before?: number
+}
+
+export interface AuditEntry {
+  seq: number
+  at: string
+  member_id: string
+  via: 'dashboard' | 'cli' | 'connector' | 'assistant'
+  connector_id?: string
+  /** A sign-ins export or import from a cloudfield client: the release it gives. */
+  client?: string
+  method: string
+  workspace_id?: string
+  target?: string
+  outcome: 'ok' | 'error'
+  code?: number
+  /** A security entry; absent from a server older than the filter, which cannot tell. */
+  security?: boolean
+}
+
+export interface AuditListResult {
+  entries: AuditEntry[]
+  next_before?: number
+}
+
 /** The Linear issue a launch links its session to. */
 export interface LinearLink {
   identifier: string
@@ -2567,3 +3313,28 @@ export interface LinearIssue {
   assignee?: { name: string }
   updated_at?: string
 }
+
+/** A launch the server keeps because it has no memory or disk for it. It is
+ * not a session until `state` is `started`, when `id` is its session's. */
+export interface LaunchWaiting {
+  id: string
+  workspace_id: string
+  harness: string
+  task?: string
+  state: 'waiting' | 'starting' | 'started' | 'cancelled' | 'expired' | 'refused'
+  /** The server's last refusal, or why a launch that did not start ended. */
+  refusal: string
+  attempts: number
+  /** Launches the server admitted while this one waited. */
+  passed: number
+  idempotency_key?: string
+  created_at: string
+  expires_at: string
+  ended_at?: string
+}
+
+/** The `server.info` feature of a server that keeps launches with `wait`. */
+export const launchWaitFeature = 'launch-wait'
+
+/** The `server.info` feature of a server that holds a launch's limits to its own. */
+export const launchLimitsFeature = 'launch-limits'

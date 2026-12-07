@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +27,21 @@ var ErrClosed = errors.New("acphost: agent connection closed")
 // the agent, so sending it on a new session cannot repeat it.
 var ErrPromptUnsent = fmt.Errorf("%w; the prompt was not sent", ErrClosed)
 
+// ErrPromptUnaccepted is ErrClosed for a prompt whose turn started, so it
+// was written or being written, before the agent accepted it.
+var ErrPromptUnaccepted = fmt.Errorf("%w before the agent accepted the prompt; the agent may have it", ErrClosed)
+
 // ErrUnsupportedImage means the agent does not accept image prompts; no input
 // was sent or queued.
 var ErrUnsupportedImage = errors.New("acphost: agent does not support image prompts")
+
+// ErrNotQueued means no prompt with the tag waits for a turn to end: the
+// agent already took it, or it was settled otherwise. Nothing was sent.
+var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
+
+// ErrNoSteering means the agent cannot add input to a running turn; the
+// prompt stays queued.
+var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
 const subscriberBuffer = 1024
 
@@ -51,6 +65,20 @@ type Config struct {
 	// AutoAllow answers every permission request with allow_once, or else
 	// the first allow_* option.
 	AutoAllow bool
+	// AutoAnswer is asked about each permission request that offers
+	// allow_once: with ok, the request is answered allow_once without a
+	// person and recorded with the answer it returns. It must not say ok
+	// once cancelled is closed: the turn was cancelled.
+	AutoAnswer func(r Request, cancelled <-chan struct{}) (AutoAnswer, bool)
+	// DenyTools names tools the session refuses: a permission request for
+	// one is rejected, before AutoAllow and AutoAnswer, and a completed call
+	// of one sets no wakeup. With it set, a request whose tool call names no
+	// tool within childAnnounceWait is rejected too, so it suits only an
+	// agent that names every tool call, as Claude's adapter does.
+	DenyTools []string
+	// DenyReason completes "<tool> is refused: ", the notice a refusal of
+	// a DenyTools tool writes into the conversation.
+	DenyReason string
 	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
 	// created or restored, for an agent that reads it.
 	SystemPrompt string
@@ -58,6 +86,14 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// ChildUpdates marks opencode acp: the session asks it for its child
+	// sessions' updates, holds the run while a child runs, and takes agent
+	// output that arrives with no prompt open while it waits on one for a
+	// turn the agent runs on its own.
+	ChildUpdates bool
+	// HiddenSubagents keeps the session from declaring subagent sessions,
+	// for an agent whose child sessions Cloudfield does not read.
+	HiddenSubagents bool
 	// AgentCommand is the ACP server's executable. A terminal auth method's
 	// args belong to it.
 	AgentCommand string
@@ -73,6 +109,14 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnCleared reports a prompt that asks the agent to start a new
+	// conversation under the same session ID, once it is sent, and after
+	// one was steered into a running turn, at every later turn's end.
+	OnCleared func()
+	// OnPart, when set, is called as each request that opens the session
+	// returns, answered or not: initialize, then session_resume,
+	// session_load or session_new as Start sends them.
+	OnPart func(name string)
 	// Cost is the running cost of session SessionID that the run was last
 	// charged up to. A restored total below it counts from zero.
 	Cost float64
@@ -84,6 +128,13 @@ type Config struct {
 	// Adopt takes over the session an earlier server process opened through
 	// the agent's keeper instead of initializing the agent and opening one.
 	Adopt *Adoption
+	// Hold makes Start return once the agent is initialized, with no
+	// conversation: Open opens it.
+	Hold bool
+	// Initialized is what the agent answered the initialize of an earlier
+	// server process, as its keeper reported it. The agent is not
+	// initialized again.
+	Initialized json.RawMessage
 }
 
 // TurnState is the session's execution state: working with reason "prompt"
@@ -103,6 +154,10 @@ type TurnState struct {
 	// Failed is the error a turn's prompt failed with while the agent stayed
 	// connected.
 	Failed error
+	// Warning says what the session could not record for the member to see
+	// since the last Prompt or autonomous turn started; a PromptIdle turn,
+	// and the turn of a prompt queued before a state carried it, keeps it.
+	Warning string
 	// TurnStartedAt is when the turn the state belongs to started, before
 	// its prompt reached the agent: the state's callback can run after the
 	// agent already acted on the prompt.
@@ -114,6 +169,9 @@ type TurnState struct {
 // Receipt says what happened to a prompt.
 type Receipt struct {
 	Outcome string `json:"outcome"`
+	// Grace marks a prompt reported sent because the agent neither took
+	// nor refused it within the grace a prompt that starts a turn waits.
+	Grace bool `json:"-"`
 }
 
 const (
@@ -162,6 +220,12 @@ type State struct {
 	Compacting bool `json:"compacting,omitempty"`
 	// Closed is true once the agent connection ended or its input broke.
 	Closed bool `json:"-"`
+	// Turn is the number of the last turn started.
+	Turn int64 `json:"-"`
+	// SubagentWorking is true while a subagent's latest output is younger
+	// than the quiet time that ends an autonomous turn, or than the time a
+	// silent open tool call is given while one of a subagent's is open.
+	SubagentWorking bool `json:"-"`
 	// WakeupPending is true while a wakeup the agent set with ScheduleWakeup
 	// or CronCreate has yet to fire.
 	WakeupPending bool `json:"-"`
@@ -209,12 +273,18 @@ type Session struct {
 	actAt            time.Time
 	actNext          *[2]string
 	actTimer         *time.Timer
-	// prompted is the latest prompt's text with whitespace collapsed;
-	// message is that prompt as the member wrote it.
+	// prompted is the latest prompt's text as the agent got it, with
+	// whitespace collapsed; message is that prompt as the member wrote it.
 	prompted string
 	message  UserMessage
 	spend    Spend
 	spendDue bool
+	// openSeq is the log's last item when the session opened.
+	openSeq int64
+	// steeredReset reports a new conversation at every later turn's end of
+	// this opening: the agent may apply a steered reset once the running
+	// turn's tool calls return, or put it into the turn after.
+	steeredReset bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.
@@ -231,13 +301,19 @@ type Session struct {
 	taskCalls  map[string]ToolCall
 	workflows  map[string]*workflowState
 	wakeups    agentWakeups
+	denied     map[string]bool
+	updated    chan struct{} // closed and replaced at each update while denied is set
 	endedTasks map[string]string
 	endedOrder []string
 	lastUpdate time.Time
 	progressAt time.Time
-	openedAt   time.Time
-	turnAt     time.Time
-	compacting bool
+	subagentAt time.Time
+	// adoptedTurn marks an autonomous turn adopted while open: the tool
+	// calls it waits on are not known, so every update counts as its own.
+	adoptedTurn bool
+	openedAt    time.Time
+	turnAt      time.Time
+	compacting  bool
 	// quietAt is when the armed check of the autonomous turn's quiet fires.
 	quietAt time.Time
 	// owedUntil bounds the wait for the turn reporting back on a task the
@@ -250,6 +326,11 @@ type Session struct {
 	reported TurnState
 	idleStop string
 	holdIdle bool
+	// warning is what each state reports as TurnState.Warning; warnings
+	// counts the warnings set, and shown the count a state last carried,
+	// which a queued prompt is told apart by.
+	warning         string
+	warnings, shown int
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -268,6 +349,10 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		_ = w.Close()
 		return nil, err
 	}
+	denied := make(map[string]bool, len(cfg.DenyTools))
+	for _, name := range cfg.DenyTools {
+		denied[name] = true
+	}
 	s := &Session{
 		cfg:        cfg,
 		log:        log,
@@ -279,7 +364,9 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		taskCalls:  make(map[string]ToolCall),
 		workflows:  make(map[string]*workflowState),
 		endedTasks: make(map[string]string),
-		wakeups:    newAgentWakeups(),
+		wakeups:    newAgentWakeups(denied),
+		denied:     denied,
+		updated:    make(chan struct{}),
 		spend:      Spend{Total: cfg.Cost},
 		openedAt:   time.Now(),
 	}
@@ -291,7 +378,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	go s.notify.run()
 
 	last, _, openTurn := log.state()
-	s.turn = last.Turn
+	s.turn, s.openSeq = last.Turn, last.Seq
 	adopt := cfg.Adopt
 	if openTurn && adopt == nil {
 		s.mu.Lock()
@@ -307,7 +394,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 			s.notify.close(nil)
 			return nil, errors.Join(fmt.Errorf("acphost: scan running tasks: %w", err), log.Close())
 		}
-		wakeups, err := scanAgentWakeups(log)
+		wakeups, err := scanAgentWakeups(log, denied)
 		if err != nil {
 			_ = w.Close()
 			s.stop()
@@ -322,6 +409,10 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 				s.taskEndedLocked(it.ToolCall.Task.ID, "stopped")
 			}
 		}
+		s.mu.Unlock()
+	}
+	if cfg.ClaudeCode || cfg.ChildUpdates {
+		s.mu.Lock()
 		if adopt != nil {
 			s.adoptTasksLocked(LastItem(log, KindBackground))
 		} else {
@@ -339,20 +430,12 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	}
 	s.conn = newConn(r, w, s, cfg.Logger)
 	s.conn.autoAllow = cfg.AutoAllow
+	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
-	s.conn.childSessions = !cfg.ClaudeCode
-	if cfg.SystemPrompt != "" || cfg.ClaudeCode {
-		s.conn.sessionMeta = map[string]any{}
-	}
-	if cfg.SystemPrompt != "" {
-		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": cfg.SystemPrompt}
-	}
-	if cfg.ClaudeCode {
-		// Claude's adapter forwards a subagent's text and thinking only when
-		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
-	}
+	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
+	s.conn.childUpdates = cfg.ChildUpdates
+	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
 		open = func(context.Context) error {
@@ -383,9 +466,56 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 }
 
 func (s *Session) open(ctx context.Context) error {
-	if err := s.conn.initialize(ctx); err != nil {
+	var err error
+	if len(s.cfg.Initialized) > 0 {
+		var init initializeResult
+		if err = json.Unmarshal(s.cfg.Initialized, &init); err == nil {
+			err = s.conn.setInfo(init)
+		}
+		if err != nil {
+			err = fmt.Errorf("acphost: take up the agent's initialize result: %w", err)
+		}
+	} else {
+		err = s.conn.initialize(ctx)
+		s.part("initialize")
+	}
+	if err != nil || s.cfg.Hold {
 		return err
 	}
+	return s.openConversation(ctx)
+}
+
+// setSessionMeta sets the _meta the conversation is created or restored with.
+func (s *Session) setSessionMeta() {
+	s.conn.sessionMeta = nil
+	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode {
+		s.conn.sessionMeta = map[string]any{}
+	}
+	if s.cfg.SystemPrompt != "" {
+		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
+	}
+	if s.cfg.ClaudeCode {
+		// Claude's adapter forwards a subagent's text and thinking only when
+		// asked; they arrive stamped with the subagent's parent link.
+		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
+	}
+}
+
+// Open opens the conversation of a session Start held back with Config.Hold,
+// as Start opens any other, with the system prompt and MCP servers of now.
+// The agent was told of no conversation before it. Nothing else uses the
+// session meanwhile.
+func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpServer, onPart func(name string)) error {
+	s.cfg.SystemPrompt, s.cfg.MCPServers, s.cfg.OnPart = systemPrompt, mcp, onPart
+	s.setSessionMeta()
+	s.mu.Lock()
+	s.openedAt = time.Now()
+	s.mu.Unlock()
+	return s.openConversation(ctx)
+}
+
+func (s *Session) openConversation(ctx context.Context) error {
+	var err error
 	info := s.conn.Info()
 	var res sessionResult
 	var restoreErr error
@@ -393,17 +523,20 @@ func (s *Session) open(ctx context.Context) error {
 		restoreErr = errors.New("acphost: the agent supports neither session/resume nor session/load")
 		if info.Resume {
 			res, restoreErr = s.conn.resumeSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			s.part("session_resume")
 		}
 		if restoreErr != nil && info.LoadSession {
 			res, restoreErr = s.conn.loadSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			s.part("session_load")
 		}
 		if restoreErr != nil && s.cfg.RequireRestore {
 			return fmt.Errorf("restore conversation %s: %w", id, restoreErr)
 		}
 	}
 	if s.cfg.SessionID == "" || restoreErr != nil {
-		var err error
-		if res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers); err != nil {
+		res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers)
+		s.part("session_new")
+		if err != nil {
 			return errors.Join(restoreErr, err)
 		}
 	}
@@ -423,6 +556,12 @@ func (s *Session) open(ctx context.Context) error {
 	}
 	s.sessionOptionsLocked(res)
 	return nil
+}
+
+func (s *Session) part(name string) {
+	if s.cfg.OnPart != nil {
+		s.cfg.OnPart(name)
+	}
 }
 
 // sessionOptionsLocked takes the agent's models, modes and options from its
@@ -456,6 +595,12 @@ func (s *Session) SessionID() string { return s.conn.SessionID() }
 func (s *Session) Info() AgentInfo { return s.conn.Info() }
 
 func (s *Session) Log() *Log { return s.log }
+
+// TurnStop is the stop reason the prompt turn numbered turn of this opening
+// of the session ended with; see turnStop.
+func (s *Session) TurnStop(turn int64) (reason string, ok bool) {
+	return turnStop(s.log, s.openSeq, turn)
+}
 
 // Done is closed once the agent connection ended, everything the agent sent
 // and the interruption (if any) are recorded, and every callback has run.
@@ -499,10 +644,46 @@ func (s *Session) Notice(severity, title, description string) error {
 	return s.Record(Notice{Severity: severity, Title: title, Description: description})
 }
 
+func (s *Session) notice(n Notice) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.recordLocked(n)
+	if err != nil {
+		// Members read the warning; a path names the server's directories.
+		shown := err.Error()
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+			shown = pathErr.Err.Error()
+		}
+		s.warning = "Codex dismissed questions that could not be recorded for you to see: " + shown
+		s.warnings++
+	}
+	return err
+}
+
 // Record writes n as a notice item of the current turn.
 func (s *Session) Record(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.recordLocked(n)
+}
+
+// NoticeQueued records n, once, for the prompt queued under tag, and reports
+// whether it did: not for a prompt no longer queued or already noticed.
+func (s *Session) NoticeQueued(tag string, n Notice) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
+	if tag == "" || i < 0 || s.queue[i].noticed || s.closingLocked() {
+		return false, nil
+	}
+	if err := s.recordLocked(n); err != nil {
+		return false, err
+	}
+	s.queue[i].noticed = true
+	return true, nil
+}
+
+func (s *Session) recordLocked(n Notice) error {
 	if s.closed || s.silent {
 		return ErrClosed
 	}
@@ -539,6 +720,9 @@ func (s *Session) State() State {
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
 	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
 	st.Closed = s.closingLocked()
+	st.Turn = s.turn
+	quiet := time.Since(s.subagentAt)
+	st.SubagentWorking = quiet < autonomousQuiet || quiet < autonomousStale && s.proj.subagentToolOpen()
 	st.WakeupPending = s.wakeups.pending(time.Now())
 	info := s.conn.Info()
 	st.Steering, st.AuthMethods = info.Steering, info.AuthMethods
@@ -712,13 +896,23 @@ func (s *Session) inputsLocked() {
 }
 
 func (s *Session) update(parent string, raw json.RawMessage) {
-	var head updateHead
-	_ = json.Unmarshal(raw, &head)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.updateLocked(parent, raw)
+}
+
+func (s *Session) updateLocked(parent string, raw json.RawMessage) {
+	var head updateHead
+	_ = json.Unmarshal(raw, &head)
 	// A background subagent streams while the main agent has not yet taken
 	// the prompt.
-	main := parent == "" && head.Meta.ClaudeCode.ParentToolUseID == ""
+	launch := head.Meta.ClaudeCode.ParentToolUseID
+	// A later update of a subagent's tool call can omit the link. A new
+	// call that reuses the ID is the main agent's.
+	if launch == "" && head.Kind == "tool_call_update" {
+		launch = s.proj.parentOf(head.ToolCallID)
+	}
+	main := parent == "" && launch == ""
 	if main {
 		s.acceptedLocked()
 	}
@@ -728,13 +922,24 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressAt = time.Now()
+			if !main {
+				s.subagentAt = s.progressAt
+			}
 		}
 		if head.Kind == "compaction_update" {
 			s.compacting = head.Status == "in_progress"
 		}
 	}
 	s.proj.update(parent, raw)
-	s.trackLocked(head)
+	if len(s.denied) > 0 {
+		close(s.updated)
+		s.updated = make(chan struct{})
+	}
+	// A background subagent's output is not the main agent working: it does
+	// not keep an autonomous turn open.
+	if main || s.adoptedTurn || s.proj.awaited(launch) {
+		s.trackLocked(head)
+	}
 	s.settleLocked()
 }
 
@@ -742,6 +947,40 @@ func (s *Session) authStatus(raw json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emitLocked(Item{Kind: KindAuthStatus, Auth: raw})
+}
+
+// deniedTool returns why tool call toolCallID is refused, empty for a tool
+// call of a tool not denied. The SDK runs each request on its own goroutine
+// while notifications queue in order, so the tool call that names the tool
+// may not be handled yet: it waits for the name, and refuses a call still
+// unnamed after childAnnounceWait. It returns errRequestCancelled once
+// cancelled is closed.
+func (s *Session) deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (string, error) {
+	if len(s.denied) == 0 {
+		return "", nil
+	}
+	deadline := time.NewTimer(childAnnounceWait)
+	defer deadline.Stop()
+	for {
+		s.mu.Lock()
+		name, updated := s.proj.toolName(toolCallID), s.updated
+		s.mu.Unlock()
+		if name != "" && !s.denied[name] {
+			return "", nil
+		}
+		if name != "" {
+			return name + " is refused: " + s.cfg.DenyReason, nil
+		}
+		select {
+		case <-updated:
+		case <-deadline.C:
+			return fmt.Sprintf("A permission request is refused: its tool call %s named no tool within %s", toolCallID, childAnnounceWait), nil
+		case <-cancelled:
+			return "", errRequestCancelled
+		case <-ctx.Done():
+			return "", errRequestCancelled
+		}
+	}
 }
 
 func (s *Session) requestOpened(r Request) {
@@ -785,7 +1024,7 @@ func (s *Session) watch() {
 	s.conn.drain()
 	s.mu.Lock()
 	if s.starting != nil {
-		s.resolveLocked(s.starting, ErrClosed)
+		s.resolveLocked(s.starting, ErrPromptUnaccepted)
 		s.starting = nil
 	}
 	for id := range s.taskCalls {
@@ -808,13 +1047,7 @@ func (s *Session) watch() {
 		if queued.delivered != nil {
 			s.callback(func() { queued.delivered(ErrClosed) })
 		}
-		var text strings.Builder
-		for _, b := range queued.blocks {
-			if b.Text != nil {
-				text.WriteString(b.Text.Text)
-			}
-		}
-		body, _ := cutTail(text.String(), maxTextSegment)
+		body, _ := cutTail(blocksText(queued.blocks), maxTextSegment)
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Message not delivered: agent connection closed", Description: body}})
 	}
 	if s.cfg.OnInputs != nil {

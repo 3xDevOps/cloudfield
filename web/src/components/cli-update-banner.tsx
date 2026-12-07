@@ -25,7 +25,7 @@ import type { Api } from '@/lib/api'
 import type { UpdateApplyResult, UpdateBuildStatus, UpdateStatus } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
-import { useIsSuperAdmin } from '@/store/hooks'
+import { useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import { applyClientUpdate, installTarget, type ClientApply } from '@/store/updates'
 
 /**
@@ -112,6 +112,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
   if (method === 'manual') {
     // Windows has no sudo; its release asset is the only one ending in .exe.
     const windows = update.cli.asset?.endsWith('.exe') === true
+    const command = update.update_command ?? 'aether update'
     return (
       <div className="space-y-1.5">
         <p className="text-ui-sm leading-5 text-muted">
@@ -120,7 +121,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
             ? 'Run this from an elevated terminal (Run as administrator), or reinstall:'
             : 'Update it from a terminal:'}
         </p>
-        <CopyableCommand command={windows ? 'aether update' : 'sudo aether update'} />
+        <CopyableCommand command={windows ? command : `sudo ${command}`} />
       </div>
     )
   }
@@ -168,6 +169,7 @@ export function CliBanner({
   serverBehind: boolean
 }) {
   const superAdmin = useIsSuperAdmin()
+  const cli = useCommandName()
   const latest = update.cli.latest ?? ''
   const dismissed = useStore((s) => s.dismissedUpdates.cli)
   const apply = useStore((s) => s.clientApply)
@@ -201,10 +203,10 @@ export function CliBanner({
   const serverFirst = update.server_first === true
   const serverHint = superAdmin
     ? serverFirst || serverBehind
-      ? 'Update the server first, from its row above or with aether server update; this client updates after it.'
+      ? `Update the server first, from its row above or with ${cli} server update; this client updates after it.`
       : ''
     : serverFirst
-      ? 'Update the server first: ask an admin to run aether server update. This client updates after it.'
+      ? 'Update the server first: ask an admin to run cloudfield server update. This client updates after it.'
       : ''
   const offerButton =
     !current &&
@@ -305,7 +307,7 @@ export function CliBanner({
           <div className="space-y-1.5">
             <p className={cn(verbatim, 'text-state-failed')}>{flow.error}</p>
             <p className="text-muted">Rebuild it yourself:</p>
-            <CopyableCommand command="aether gui build" />
+            <CopyableCommand command={`${cli} gui build`} />
           </div>
         )}
       </div>

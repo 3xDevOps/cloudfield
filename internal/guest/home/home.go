@@ -10,7 +10,32 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// The guest sends these with every call, as gRPC metadata. The operation's
+// id is the mount's boot id and the operation's number, "<boot>-<n>"; the
+// attempt counts from 1; every operation numbered below done-below has
+// finished in the guest, so its result is never asked for again.
+const (
+	OpIDKey      = "cloudfield-op-id"
+	AttemptKey   = "cloudfield-attempt"
+	DoneBelowKey = "cloudfield-op-done-below"
+	// ServiceKey names one run of the service: it sends its id in the
+	// header of every reply, and the guest sends with every attempt of an
+	// operation the id it last heard before the first attempt.
+	ServiceKey = "cloudfield-service"
+	// LocksKey is sent by a guest that holds locks: "<service>.<lock_gen>",
+	// the run of the service and the generation it took them under. A call
+	// that changes a file is refused when its stamp is not the current one.
+	LocksKey = "cloudfield-locks"
+)
+
+// LockLease is how long the service keeps the locks of a guest it has not
+// heard a lock call from. It is hostproto.Grace, within which a host and
+// its primary must hear each other for their link to count as up;
+// docs/vm-guest.md states the pair.
+const LockLease = 30 * time.Second
 
 // Port is the vsock port the helper reaches the service on; Cloud
 // Hypervisor relays it to the host socket <vsock socket>_1023.
@@ -32,6 +57,16 @@ type Config struct {
 	Shares []Share `json:"shares"`
 	UID    uint32  `json:"uid"`
 	GID    uint32  `json:"gid"`
+}
+
+// Reserve is the free space the service leaves on the server's data
+// filesystem, the one holding Dir, where the member home lives: while it has
+// less free than disk.Reserve gives for MinFree, the server's
+// --min-free-disk, no file a VM writes takes more space. A negative MinFree
+// turns that off, as it does the server's own disk checks.
+type Reserve struct {
+	Dir     string
+	MinFree int64
 }
 
 // maxPath is Linux's PATH_MAX.

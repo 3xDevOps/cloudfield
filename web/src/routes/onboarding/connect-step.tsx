@@ -145,6 +145,8 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
   const route = picked ?? (handed || (another && status?.edge_url) ? 'relay' : 'tailscale')
   const relay = choosing ? route === 'relay' : handedClaim || joining
 
+  // The saved link says nothing about whether its server answers.
+  const down = useStore((st) => st.unreachable !== null) && success === null && edgeLinked === null
   const member = success?.member ?? edgeLinked?.member
   const pending = member?.pending === true
   const summary = success ? (
@@ -167,9 +169,13 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
   return (
     <Step
       label="Connect"
-      title="Connect to your server"
-      lead="Cloudfield runs agents on a server: yours, or one you were invited to. Link this computer to it once."
-      actions={(connected || !local) && (
+      title={another ? 'Link another server' : 'Connect to your server'}
+      lead={another
+        ? 'Your saved servers stay saved. Switch between them from the profile menu.'
+        : 'Cloudfield runs agents on a server: yours, or one you were invited to. Link this computer to it once.'}
+      actions={another && down ? (
+        <Button variant="secondary" onClick={() => useStore.getState().navigate('board')}>Back</Button>
+      ) : (connected || !local) && (
         <Button
           onClick={() => {
             if (pending) useStore.getState().reconnect()
@@ -187,10 +193,10 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
         </Callout>
       )}
       {connected && (
-        <Callout tone={pending ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : 'Connected'}>
+        <Callout tone={pending || down ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : down ? 'Linked, but not connected' : 'Connected'}>
           {summary}
           {pending && member && (
-            <> An admin approves you from <strong>Needs you</strong>, or runs <Code>aether member approve {member.id}</Code>; then click Continue.</>
+            <> An admin approves you from <strong>Needs you</strong>, or runs <Code>cloudfield member approve {member.id}</Code>; then click Continue.</>
           )}
         </Callout>
       )}
@@ -225,7 +231,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
             <FormField
               label="Server's tailnet name"
               className="max-w-sm"
-              help={<>Your admin sent it, or <Code>aether-server setup</Code> printed it at the end, such as <Code>my-server.tail1234.ts.net</Code>.</>}
+              help={<>Your admin sent it, or <Code>cloudfield-server setup</Code> printed it at the end, such as <Code>my-server.tail1234.ts.net</Code>.</>}
             >
               <Input required placeholder="my-server" value={address} disabled={linking} onChange={(e) => setAddress(e.target.value)} />
             </FormField>
@@ -290,6 +296,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
             onHand={setHanded}
             onLinked={(result) => void linkedThroughEdge(result)}
             onSignedOut={setSignedOut}
+            visible={relay}
           />
         </div>
       )}

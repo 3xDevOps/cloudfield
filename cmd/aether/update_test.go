@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -111,8 +112,20 @@ func TestUpdatePackagedChecksButNeverApplies(t *testing.T) {
 func TestServerFirstRefusesWhenAnAdminCanUpdateTheServer(t *testing.T) {
 	var out bytes.Buffer
 	err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, linkedServer{reachable: true, version: "v0.8.0", admin: true, capable: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "update the server first: aether server update") {
+	if err == nil || !strings.HasPrefix(err.Error(), named("update the server first: cloudfield server update")) {
 		t.Fatalf("err = %v, want the server-first refusal", err)
+	}
+}
+
+// The super admin may be at a machine with no cfd.
+func TestServerFirstHandsTheServerUpdateToASuperAdmin(t *testing.T) {
+	if cli.SelfCommand() == "cloudfield" {
+		t.Fatal("this binary is named cloudfield, so a command handed to a super admin cannot be told from one the caller runs")
+	}
+	var out bytes.Buffer
+	if err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, linkedServer{reachable: true, version: "v0.8.0"}); err != nil ||
+		out.String() != "the server runs v0.8.0; ask a super admin to run: cloudfield server update\n" {
+		t.Fatalf("serverFirst for a member = %q, %v; want the super admin's command naming cloudfield", out.String(), err)
 	}
 }
 
@@ -142,7 +155,7 @@ func TestServerFirstProceeds(t *testing.T) {
 		"ahead":         {reachable: true, version: "v0.9.1", admin: true, capable: true},
 		"dev server":    {reachable: true, version: "dev", admin: true, capable: true},
 		"member":        {reachable: true, version: "v0.8.0"},
-		"manual server": {reachable: true, version: "v0.8.0", admin: true, manual: []string{"sudo aether update"}},
+		"manual server": {reachable: true, version: "v0.8.0", admin: true, manual: []string{"sudo cloudfield update"}},
 	} {
 		var out bytes.Buffer
 		if err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, server); err != nil {
@@ -233,18 +246,78 @@ func TestUpdateRefusesAServerThatCannotOpenTheDatabase(t *testing.T) {
 	}
 }
 
+func TestUpdateCommandNamesOnlyACloudfieldThatIsOurs(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "aether")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := updateCommandFor(self); got != "aether update" {
+		t.Fatalf("no cloudfield link: %q", got)
+	}
+	if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if got := updateCommandFor(self); got != "cloudfield update" {
+		t.Fatalf("with the link: %q", got)
+	}
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
+	if got := updateCommandFor(self); got != "aether update" {
+		t.Fatalf("another cloudfield earlier on PATH: %q", got)
+	}
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := updateCommandFor(self); got != "cfd update" {
+		t.Fatalf("with the cfd link: %q", got)
+	}
+}
+
 func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes anywhere")
 	}
 	dir := t.TempDir()
-	if got := updateCommandIn(dir); got != "aether update" {
-		t.Fatalf("writable dir: %q", got)
+	self := filepath.Join(dir, "aether")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	if got := updateCommandIn(dir); got != "sudo aether update" {
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if got := updateCommandFor(self); got != "sudo cfd update" {
 		t.Fatalf("read-only dir: %q", got)
+	}
+}
+
+func TestPrintCheckNamesTheOptOutVariableThatIsSet(t *testing.T) {
+	for _, tc := range []struct {
+		name, old, new, want string
+	}{
+		{"new name", "", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
+		{"old name keeps working", "1", "", "AETHER_NO_UPDATE_CHECK is set"},
+		{"both names", "1", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AETHER_NO_UPDATE_CHECK", tc.old)
+			t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", tc.new)
+			out, err := captureStdout(t, func() error {
+				printCheck(selfupdate.Check{Disabled: true})
+				return nil
+			})
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("printCheck = %q, %v; want it to contain %q", out, err, tc.want)
+			}
+		})
 	}
 }

@@ -45,7 +45,7 @@ func registerChildTools(ctx context.Context, srv *mcp.Server, socket string) {
 	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "aether_subsessions",
-		Description: "List your subsessions, or one by run_id, with state, latest report, branch and the account it runs on. Message a subsession with aether_send.",
+		Description: "List your subsessions, or one by run_id, with state, latest report, branch and the account it runs on. Message a subsession with aether_send, unless it has an ended_at: its session is over and reads no mail.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.ChildListParams) (*mcp.CallToolResult, protocol.ChildListResult, error) {
 		out := protocol.ChildListResult{Children: []protocol.Child{}}
 		if err := coordtransport.Call(ctx, socket, protocol.MethodChildList, in, &out); err != nil {

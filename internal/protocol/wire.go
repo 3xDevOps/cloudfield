@@ -19,11 +19,25 @@ type Run struct {
 	// AccountMemberID's vendor login backs the run; MemberID remains the
 	// owner and actor.
 	AccountMemberID string `json:"account_member_id"`
-	Task            string `json:"task"`
-	Title           string `json:"title,omitempty"`
-	Harness         string `json:"harness"`
-	Mode            string `json:"mode"`
-	Model           string `json:"model,omitempty"`
+	// AccountLogin is the added login of the account the run spends, and
+	// AccountLoginName its name; both empty for the default login.
+	AccountLogin     string `json:"account_login,omitempty"`
+	AccountLoginName string `json:"account_login_name,omitempty"`
+	// AccountLoginPerUse: the login is billed per use, not by a
+	// subscription's windows: a Console login, or a default login kept as
+	// an API key or a Console profile by a member who added logins.
+	AccountLoginPerUse bool   `json:"account_login_per_use,omitempty"`
+	Task               string `json:"task"`
+	// TaskBytes is set on a run.list row whose Task is only the first
+	// RunListTaskBytes of the task: the task's whole length. run.get
+	// returns the whole task.
+	TaskBytes int `json:"task_bytes,omitempty"`
+	// Subsessions is set on a run.list row with finished subsessions.
+	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
+	Title       string          `json:"title,omitempty"`
+	Harness     string          `json:"harness"`
+	Mode        string          `json:"mode"`
+	Model       string          `json:"model,omitempty"`
 	// RefusedModel is the model the run asked for and the agent refused,
 	// ModelError why; Model is then the one the session runs on, empty for
 	// the agent's default.
@@ -31,6 +45,18 @@ type Run struct {
 	ModelError   string `json:"model_error,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Permission   string `json:"permission"`
+	// AutoAllow is set while the session's agent permission requests are
+	// answered without a person. LaunchedBy is the member who launched the
+	// session, whose own setting can cover it while they still own it.
+	// AutoAllowOff is "session" or "parent" while that session's own "off"
+	// keeps this one asking whatever its owner's setting is.
+	// AutoAllowLostBy is the member whose choice the server turned off
+	// because they may no longer steer the session, while that off is
+	// the session's own.
+	AutoAllow       *AutoAllow `json:"auto_allow,omitempty"`
+	AutoAllowOff    string     `json:"auto_allow_off,omitempty"`
+	AutoAllowLostBy string     `json:"auto_allow_lost_by,omitempty"`
+	LaunchedBy      string     `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`
@@ -43,6 +69,12 @@ type Run struct {
 	// Cause comes from the scheduler: what chose Activity, as in the
 	// run.status event.
 	Cause string `json:"cause,omitempty"`
+	// Stalled comes from the scheduler too: the fact that makes a session
+	// stalled (domain.Stall), empty when it is not.
+	Stalled string `json:"stalled,omitempty"`
+	// Warning comes from the scheduler too: what an Enhanced session could
+	// not record for a member to see, shown beside Reason.
+	Warning string `json:"warning,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`
@@ -61,19 +93,25 @@ type Run struct {
 	// to know", never "not paused", or clients cannot seed pause state.
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
-	// paused or saved its VM, set while it sleeps; AsleepSaved while the VM
-	// keeps every process, AsleepInMemory while it is paused in the host's
-	// memory rather than saved to disk, Waking while a wake starts it, and
-	// WakeError is the last wake's failure.
+	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
+	// every process, AsleepInMemory while it keeps them in memory, not yet
+	// saved to disk, Waking while a wake starts it and WakingSince when
+	// that wake began, WakeError is the last wake's failure and
+	// WakeErrorSince when the wakes that failed without a break began.
 	AsleepSince    *string `json:"asleep_since,omitempty"`
 	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
 	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
 	Waking         bool    `json:"waking,omitempty"`
+	WakingSince    *string `json:"waking_since,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
+	WakeErrorSince *string `json:"wake_error_since,omitempty"`
 	// Runtime retention is enriched from scheduler ownership, not run-row age.
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
 	CleanupError           string  `json:"cleanup_error,omitempty"`
+	// PublishRefusals are the branches of the ended session Cloudfield has
+	// not published, apart from Reason.
+	PublishRefusals []PublishRefusal `json:"publish_refusals,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
 	ControllerMemberID string `json:"controller_member_id"`
@@ -94,14 +132,18 @@ type Run struct {
 	ArchivedAt     *string         `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
-	OutcomeUnseen     bool    `json:"outcome_unseen,omitempty"`
-	FinishUnopened    bool    `json:"finish_unopened,omitempty"`
-	Review            string  `json:"review,omitempty"`
-	ReviewChangedAt   *string `json:"review_changed_at,omitempty"`
-	CreatedAt         string  `json:"created_at"`
-	StartedAt         *string `json:"started_at"`
-	FinishedAt        *string `json:"finished_at"`
-	StatusChangedAt   *string `json:"status_changed_at,omitempty"`
+	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
+	FinishUnopened  bool    `json:"finish_unopened,omitempty"`
+	Review          string  `json:"review,omitempty"`
+	ReviewChangedAt *string `json:"review_changed_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+	StartedAt       *string `json:"started_at"`
+	FinishedAt      *string `json:"finished_at"`
+	StatusChangedAt *string `json:"status_changed_at,omitempty"`
+	// NeedsYouSince is when the oldest request the run still waits on a
+	// person for opened. A request that opens during a running turn does
+	// not move status_changed_at.
+	NeedsYouSince     *string `json:"needs_you_since,omitempty"`
 	ProfileSnapshotID string  `json:"profile_snapshot_id,omitempty"`
 	// Always present, including zero; web clients keep it optional for older
 	// gateways.
@@ -199,6 +241,13 @@ type Workspace struct {
 	Origin string `json:"origin,omitempty"`
 	// OwnerMemberID is the admin who owns and administers the workspace.
 	OwnerMemberID string `json:"owner_member_id,omitempty"`
+	// Questions is whether its sessions may ask their owners questions.
+	// Always sent: a client tells a server without the setting by its
+	// absence.
+	Questions bool `json:"questions"`
+	// Knowledge is the knowledge switch (docs/knowledge.md), sent only when
+	// on until Release 1 of the knowledge layer is switched on.
+	Knowledge bool `json:"knowledge,omitempty"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -248,11 +297,31 @@ func rfc3339ValuePtr(t time.Time) *string {
 	return &s
 }
 
+// PublishRefusal is a branch of an ended session Cloudfield has not
+// published. Outcome is refused, branch-moved, branch-deleted,
+// commit-failed or publish-failed; Error is git's error for the last two.
+// Size, at least that many bytes unless Whole, and Bound describe a
+// refusal; Command raises the bound enough for it, with "<bytes>" when Size
+// is a lower bound. Note is the whole of it in words, as the session's
+// timeline gives it.
+type PublishRefusal struct {
+	Branch  string `json:"branch"`
+	Outcome string `json:"outcome"`
+	Head    string `json:"head"`
+	Size    int64  `json:"size"`
+	Whole   bool   `json:"whole"`
+	Bound   int64  `json:"bound"`
+	Command string `json:"command,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Note    string `json:"note"`
+}
+
 func RunFromDomain(r *domain.Run) Run {
 	return Run{
 		ID:                  string(r.ID),
 		WorkspaceID:         string(r.WorkspaceID),
 		MemberID:            string(r.MemberID),
+		LaunchedBy:          string(r.HomeMemberID),
 		AccountMemberID:     string(r.AccountMember()),
 		Task:                r.Task,
 		Title:               r.Title,
@@ -300,6 +369,8 @@ func RunFromDomain(r *domain.Run) Run {
 		BaseCheckedAt:       rfc3339ValuePtr(r.BaseCheckedAt),
 
 		RequestedAccountMemberID: string(r.RequestedAccountMemberID),
+		AccountLogin:             string(r.AccountLogin),
+		AccountLoginPerUse:       r.AccountLoginPerUse,
 		FallbackAccountMemberIDs: FallbackIDs(r.Fallback),
 		NoFallback:               r.Fallback.Disabled,
 	}
@@ -328,6 +399,8 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		SteerOthers:   w.SteerOthers,
 		Origin:        w.Origin,
 		OwnerMemberID: string(w.OwnerID),
+		Questions:     w.Questions,
+		Knowledge:     w.Knowledge,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }
@@ -373,6 +446,9 @@ type ServerInfoResult struct {
 	MinClientBuild  int      `json:"min_client_build,omitempty"`
 	MinClientHotfix int      `json:"min_client_hotfix,omitempty"`
 	Features        []string `json:"features,omitempty"`
+	// StagingGitUnconfined is set when git-view is off: the git that stages
+	// session checkouts runs outside a view.
+	StagingGitUnconfined bool `json:"staging_git_unconfined,omitempty"`
 }
 
 const FeatureMultiRepo = "multi-repo"
@@ -385,6 +461,30 @@ const FeaturePermission = "permission"
 // reports its administrator as super_admin and serves workspace.access.*. An
 // older server reports admin for the same role.
 const FeatureWorkspaceAccess = "workspace-access"
+
+// FeatureLogins marks a server that keeps added logins: it serves
+// agent.login.*, honours login on run.launch and reports account_login on
+// runs. An older server ignores login and launches on the default login.
+const FeatureLogins = "logins"
+
+// FeatureLoginsPerUseUnshared marks a server that adds a login billed per
+// use with Use for shares off. An older server adds every login shared.
+const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
+
+// FeatureLoginsShareChoice marks a server whose agent.login.add takes
+// shared and whose agent.login.list returns share_new. An older server
+// ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
+const FeatureLoginsShareChoice = "logins-share-choice"
+
+// FeatureLaunchWait marks a server whose run.launch takes wait and that
+// serves launch.waiting.*. An older server refuses wait as an unknown
+// param.
+const FeatureLaunchWait = "launch-wait"
+
+// FeatureLaunchLimits marks a server that holds a launch's own limits to
+// its session limits unless a super admin launches. An older server gives
+// a launch whatever limits it asks for.
+const FeatureLaunchLimits = "launch-limits"
 
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
@@ -506,8 +606,19 @@ type RunLaunchParams struct {
 	Effort string `json:"effort,omitempty"`
 	// Permission is "root", "default" or "isolated"; empty is "default".
 	Permission string `json:"permission,omitempty"`
+	// PermissionPrompts is "ask" or "allow": whether Cloudfield answers
+	// the session's agent permission requests without a person. Empty
+	// follows the caller's own setting. Client is ClientDashboard from a
+	// dashboard and empty otherwise; the server records the kind of client
+	// with the choice.
+	PermissionPrompts string `json:"permission_prompts,omitempty"`
+	Client            string `json:"client,omitempty"`
 	// Empty means the caller's own account.
 	AccountMemberID string `json:"account_member_id,omitempty"`
+	// Login names one of the account's logins, "default" or an added
+	// login's id; only the account's owner may name one. Empty starts from
+	// the account's first login the launcher may use, in its owner's order.
+	Login string `json:"login,omitempty"`
 	// CachedBase retries a transient base-capture failure with the accepted
 	// mirror commit; one launch consumes it.
 	CachedBase string `json:"cached_base,omitempty"`
@@ -520,6 +631,11 @@ type RunLaunchParams struct {
 	// IdempotencyKey makes a retry by the same member return the run the
 	// first launch started instead of starting another.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	// Wait keeps a launch the server has no memory or disk for: the result
+	// then has no run and says where it waits (RunLaunchResult.Waiting),
+	// and the server starts it when there is room. Without it such a
+	// launch is refused with -32004.
+	Wait bool `json:"wait,omitempty"`
 	// ExtraWorkspaceIDs must differ from each other and from WorkspaceID.
 	ExtraWorkspaceIDs []string `json:"extra_workspace_ids,omitempty"`
 	// Children is the run's own child-run setting: "on", "off", or empty to
@@ -539,9 +655,68 @@ type RunLaunchParams struct {
 // SkippedFallbackAccounts are the fallback accounts the launch left out
 // because checking them failed; a replay does not repeat them.
 type RunLaunchResult struct {
-	Run                     Run              `json:"run"`
+	// Run is absent when Waiting is set.
+	Run                     Run              `json:"run,omitzero"`
 	Replayed                bool             `json:"replayed,omitempty"`
 	SkippedFallbackAccounts []SkippedAccount `json:"skipped_fallback_accounts,omitempty"`
+	// Waiting is the launch waiting for room, for a request with Wait. The
+	// same request with the same idempotency_key returns it again while it
+	// waits, and its session once it started.
+	Waiting *LaunchWaiting `json:"waiting,omitempty"`
+	// Limits are the launch's own limits as the session was given them.
+	// LimitsAsked is set when that is less than the launch asked for: only
+	// a super admin's launch may exceed the server's session limits.
+	Limits      *RunLimits `json:"limits,omitempty"`
+	LimitsAsked *RunLimits `json:"limits_asked,omitempty"`
+}
+
+const (
+	// MethodLaunchWaitingList lists the caller's launches that wait for
+	// room and those that stopped waiting without a session in the last
+	// 24 hours.
+	MethodLaunchWaitingList = "launch.waiting.list"
+	// MethodLaunchWaitingCancel stops one of the caller's waiting launches.
+	MethodLaunchWaitingCancel = "launch.waiting.cancel"
+)
+
+// LaunchWaiting is a launch the server had no room for. It is not a session
+// until its state is "started", when ID is its session's.
+type LaunchWaiting struct {
+	// ID is the session ID reserved for it.
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Harness     string `json:"harness"`
+	Task        string `json:"task,omitempty"`
+	// State is "waiting", "starting" (an attempt is under way), "started",
+	// "cancelled", "expired" (no room within 24 hours) or "refused" (a
+	// check every launch makes failed at an attempt).
+	State string `json:"state"`
+	// Refusal is the server's last refusal as a launch would get it, or
+	// why a launch that did not start ended.
+	Refusal string `json:"refusal"`
+	// Attempts counts the tries since the first refusal, and Passed the
+	// launches the server admitted while this one waited.
+	Attempts int `json:"attempts"`
+	Passed   int `json:"passed"`
+	// IdempotencyKey is the request's, absent when it had none.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	CreatedAt      string `json:"created_at"`
+	// ExpiresAt is when a launch still waiting ends "expired".
+	ExpiresAt string `json:"expires_at"`
+	EndedAt   string `json:"ended_at,omitempty"`
+}
+
+type LaunchWaitingListParams struct {
+	// ID returns that one launch, of any state and age.
+	ID string `json:"id,omitempty"`
+}
+
+type LaunchWaitingListResult struct {
+	Waiting []LaunchWaiting `json:"waiting"`
+}
+
+type LaunchWaitingCancelParams struct {
+	ID string `json:"id"`
 }
 
 // SkippedAccount is a fallback account a launch left out and why; no
@@ -551,14 +726,102 @@ type SkippedAccount struct {
 	Error           string `json:"error"`
 }
 
+// RunListPage is the most finished sessions one page of run.list holds,
+// and the most session IDs it takes.
+const RunListPage = 100
+
+// RunListTaskBytes is the most task text a run.list row carries.
+const RunListTaskBytes = 512
+
+// RunListParams are the params of run.list. With none it answers the
+// current sessions the caller reaches, which are the open ones, the
+// completed ones that await their owner's review and the finished ones
+// whose container the server keeps, and the RunListPage finished sessions
+// that changed status last. No answer grows with the sessions a server has
+// ever run or the workspaces it holds.
 type RunListParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	MemberID    string `json:"member_id,omitempty"`
-	ActiveOnly  bool   `json:"active_only,omitempty"`
+	// ActiveOnly answers the open sessions alone.
+	ActiveOnly bool `json:"active_only,omitempty"`
+	// Archived answers a page of the archived sessions, which are all
+	// finished, and no current ones.
+	Archived bool `json:"archived,omitempty"`
+	// Query keeps the sessions that hold each of its words in their title,
+	// task, branch, ID, agent or workspace name.
+	Query string `json:"query,omitempty"`
+	// Any answers a search instead of a listing: the RunListPage sessions
+	// that hold the most of Query's words, at least one, best first and
+	// the newest first among equals, with no History.
+	Any bool `json:"any,omitempty"`
+	// Before is a RunHistory's NextBefore: the answer is that workspace's
+	// next page of finished sessions and no current ones. It needs
+	// WorkspaceID.
+	Before string `json:"before,omitempty"`
+	// IDs answers exactly these sessions, whatever their status, and
+	// ignores every other param.
+	IDs []string `json:"ids,omitempty"`
+	// TopLevel pages the rows of a list that draws subsessions under their
+	// parent, in the order it shows them. The finished subsessions are left
+	// out of the page and of the History row counts: each is reached
+	// through the session it is listed under, whose row counts it. The
+	// sessions that ended failed or interrupted come first, the last to
+	// change status first among them and among the rest; archived ones come
+	// the last archived first.
+	TopLevel bool `json:"top_level,omitempty"`
+	// Parents answers these sessions and one page, across them, of the
+	// finished subsessions below them, those that ended failed or
+	// interrupted first and the newest first among each, and ignores every
+	// other param but Before: the NextBefore of one parent's row, which
+	// continues that parent alone.
+	Parents []string `json:"parents,omitempty"`
+	// Ancestors adds, whatever else is asked, every session an answered
+	// one is listed under, at any depth: a client that draws trees then
+	// never holds a subsession without its parent.
+	Ancestors bool `json:"ancestors,omitempty"`
 }
 
+// RunListResult is the result of run.list: the current sessions oldest
+// first, then one page of the finished ones newest first. History is
+// present, empty when no session has finished, on every answer that pages;
+// a server from before pages answers every session and no History.
 type RunListResult struct {
-	Runs []Run `json:"runs"`
+	Runs    []Run        `json:"runs"`
+	History []RunHistory `json:"history,omitzero"`
+}
+
+// RunHistory is one workspace's finished sessions as a run.list answer
+// left them: NextBefore continues that workspace past the page answered,
+// empty when nothing older is left, and the counts are of every finished
+// session the params keep, on the page or not. Finished are the rows not
+// archived and Archived the archived ones. Failed and ArchivedFailed count,
+// among the finished sessions not archived and the archived ones, those
+// that ended failed or interrupted, subsessions included even when
+// TopLevel leaves them out of the rows. The Mine counts are the caller's
+// own among each.
+type RunHistory struct {
+	WorkspaceID        string `json:"workspace_id"`
+	NextBefore         string `json:"next_before,omitempty"`
+	Finished           int    `json:"finished"`
+	FinishedMine       int    `json:"finished_mine"`
+	Archived           int    `json:"archived"`
+	ArchivedMine       int    `json:"archived_mine"`
+	Failed             int    `json:"failed"`
+	FailedMine         int    `json:"failed_mine"`
+	ArchivedFailed     int    `json:"archived_failed"`
+	ArchivedFailedMine int    `json:"archived_failed_mine"`
+}
+
+// RunSubsessions counts the finished subsessions below a session, at any
+// depth: the ones a list shows under it, which are attached to it,
+// archived exactly when it is, and under a parent the caller reaches.
+// Failed are those of Finished that ended failed or interrupted.
+// NextBefore is set on a row a Parents read asked for while older
+// subsessions than its page are left.
+type RunSubsessions struct {
+	Finished   int    `json:"finished"`
+	Failed     int    `json:"failed"`
+	NextBefore string `json:"next_before,omitempty"`
 }
 
 // RunIDParams are the params of methods addressing one run by ID
@@ -609,10 +872,13 @@ type RunInjectParams struct {
 	ControlGeneration uint64 `json:"control_generation,omitempty"`
 }
 
-// RunCloseParams.Outcome is "merged" or "abandoned".
+// RunCloseParams.Outcome is "merged" or "abandoned". Acknowledged is the
+// boot_error of run.close_check's warning a person was shown: while the
+// session still holds that error, it closes without the work in its VM.
 type RunCloseParams struct {
-	RunID   string `json:"run_id"`
-	Outcome string `json:"outcome"`
+	RunID        string `json:"run_id"`
+	Outcome      string `json:"outcome"`
+	Acknowledged string `json:"acknowledged,omitempty"`
 }
 
 type RunHandoffParams struct {
@@ -651,10 +917,17 @@ type RunSeenParams struct {
 }
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
-// "admins_only".
+// "admins_only"; nil leaves the key out. Questions, when set, turns the
+// workspace's questions on or off; a request that sets it and has no
+// steer_others key changes only questions. Knowledge works the same way
+// for the knowledge switch, which no help text or dashboard control names
+// until Release 1 of the knowledge layer is on (docs/knowledge.md). A
+// request with none of the three keys sets steer_others to "".
 type WorkspaceSettingsParams struct {
-	WorkspaceID string `json:"workspace_id"`
-	SteerOthers string `json:"steer_others"`
+	WorkspaceID string  `json:"workspace_id"`
+	SteerOthers *string `json:"steer_others,omitempty"`
+	Questions   *bool   `json:"questions,omitempty"`
+	Knowledge   *bool   `json:"knowledge,omitempty"`
 }
 
 type WorkspaceSettingsResult struct {
@@ -987,6 +1260,9 @@ type AgentInfo struct {
 	// needs nothing typed back, else "interactive".
 	LoginCommand string `json:"login_command,omitempty"`
 	LoginKind    string `json:"login_kind,omitempty"`
+	// ConsoleLoginCommand signs in with an Anthropic Console account instead
+	// of a subscription; empty when the agent offers no such choice.
+	ConsoleLoginCommand string `json:"console_login_command,omitempty"`
 	// Why a launch on a shared account would be refused; at most one is set,
 	// and none for the caller's own account.
 	LoginMissing   bool   `json:"login_missing,omitempty"`

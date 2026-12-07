@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -29,6 +30,10 @@ type sessionStream struct {
 	wait     func() error
 	waitOnce sync.Once
 	waitErr  error
+	// statusPromised marks a stream whose server ends every acknowledged
+	// session with an exit status, so a close without one is a lost
+	// connection rather than a normal end.
+	statusPromised bool
 }
 
 func (s *sessionStream) Read(p []byte) (int, error) {
@@ -39,6 +44,9 @@ func (s *sessionStream) Read(p []byte) (int, error) {
 	s.waitOnce.Do(func() {
 		if s.wait != nil {
 			s.waitErr = s.wait()
+		}
+		if errors.Is(s.waitErr, errNoExitStatus) && !s.statusPromised {
+			s.waitErr = nil
 		}
 	})
 	if s.waitErr != nil {
@@ -70,26 +78,69 @@ func (w channelStdin) Close() error                { return w.ch.CloseWrite() }
 
 type ptyGeometry struct{ cols, rows uint }
 
-func (c *Conn) openSubsystem(name string, pty *ptyGeometry) (*sessionStream, error) {
-	ch, reqs, err := c.client.OpenChannel("session", nil)
+// openChannel opens a channel until ctx ends or the connection does. An
+// open sent on a connection x/crypto has just found ended is never
+// answered and never fails, so the end itself is waited for.
+func (c *Conn) openChannel(ctx context.Context, kind string, extra []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	type opened struct {
+		ch   ssh.Channel
+		reqs <-chan *ssh.Request
+		err  error
+	}
+	result := make(chan opened)
+	abandoned := make(chan struct{})
+	go func() {
+		ch, reqs, err := c.client.OpenChannel(kind, extra)
+		select {
+		case result <- opened{ch: ch, reqs: reqs, err: err}:
+		case <-abandoned:
+			if err == nil {
+				_ = ch.Close()
+			}
+		}
+	}()
+	select {
+	case o := <-result:
+		return o.ch, o.reqs, o.err
+	case <-c.ended():
+	case <-ctx.Done():
+	}
+	close(abandoned)
+	return nil, nil, c.gaveUp(ctx)
+}
+
+// gaveUp is why a wait on the connection stopped. An end that coincides
+// with a cancel wins, so the caller learns the connection is dead.
+func (c *Conn) gaveUp(ctx context.Context) error {
+	select {
+	case <-c.ended():
+		return fmt.Errorf("the connection ended: %w", c.endErr)
+	default:
+		return ctx.Err()
+	}
+}
+
+func (c *Conn) openSubsystem(ctx context.Context, name string, pty *ptyGeometry) (*sessionStream, error) {
+	ch, reqs, err := c.openChannel(ctx, "session", nil)
 	if err != nil {
 		return nil, fmt.Errorf("cli: open ssh channel: %w", err)
 	}
 	exit := make(chan error, 1)
 	go func() { exit <- awaitRequests(reqs) }()
-	if pty != nil {
-		if perr := requestPTY(ch, pty.cols, pty.rows); perr != nil {
-			_ = ch.Close()
-			return nil, perr
-		}
-	}
-	ok, err := ch.SendRequest("subsystem", true, ssh.Marshal(struct{ Subsystem string }{name}))
-	if err == nil && !ok {
-		err = errSubsystemRefused
+	setup := make(chan error, 1)
+	go func() { setup <- requestSubsystem(ch, name, pty) }()
+	select {
+	case err = <-setup:
+	case <-c.ended():
+		err = fmt.Errorf("cli: subsystem %s: %w", name, c.gaveUp(ctx))
+	case <-ctx.Done():
+		err = fmt.Errorf("cli: subsystem %s: %w", name, c.gaveUp(ctx))
 	}
 	if err != nil {
-		_ = ch.Close()
-		return nil, fmt.Errorf("cli: subsystem %s: %w", name, err)
+		// Close writes to the transport, which another channel's upload can
+		// hold; the caller does not wait for it.
+		go func() { _ = ch.Close() }()
+		return nil, err
 	}
 	return &sessionStream{
 		Reader:  ch,
@@ -100,14 +151,36 @@ func (c *Conn) openSubsystem(name string, pty *ptyGeometry) (*sessionStream, err
 	}, nil
 }
 
+// requestSubsystem leaves closing ch to its caller, which may give up on
+// it while a request here still waits for its reply.
+func requestSubsystem(ch ssh.Channel, name string, pty *ptyGeometry) error {
+	if pty != nil {
+		if err := requestPTY(ch, pty.cols, pty.rows); err != nil {
+			return err
+		}
+	}
+	ok, err := ch.SendRequest("subsystem", true, ssh.Marshal(struct{ Subsystem string }{name}))
+	if err == nil && !ok {
+		err = errSubsystemRefused
+	}
+	if err != nil {
+		return fmt.Errorf("cli: subsystem %s: %w", name, err)
+	}
+	return nil
+}
+
 type RemoteExitError = protocol.RemoteExitError
 
-// awaitRequests treats a close without any exit status as clean. Requests
-// are acknowledged negatively so an accidental one cannot block closure.
+var errNoExitStatus = errors.New("cli: the connection ended before the server sent the session's exit status")
+
+// awaitRequests returns errNoExitStatus for a close without any exit
+// status. Requests are acknowledged negatively so an accidental one cannot
+// block closure.
 func awaitRequests(reqs <-chan *ssh.Request) error {
-	var res error
+	res := errNoExitStatus
 	for req := range reqs {
 		if req.Type == "exit-status" && len(req.Payload) >= 4 {
+			res = nil
 			if status := binary.BigEndian.Uint32(req.Payload); status != 0 {
 				res = &RemoteExitError{Status: int(status)}
 			}
@@ -157,7 +230,12 @@ func (t *TerminalStream) Resize(cols, rows uint) error {
 }
 
 func (c *Conn) Control() (*protocol.Client, error) {
-	stream, err := c.openSubsystem(protocol.SubsystemControl, nil)
+	return c.ControlContext(context.Background())
+}
+
+// ControlContext is Control whose wait for the channel ends with ctx.
+func (c *Conn) ControlContext(ctx context.Context) (*protocol.Client, error) {
+	stream, err := c.openSubsystem(ctx, protocol.SubsystemControl, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +266,7 @@ func (c *Conn) AttachStream(req protocol.AttachRequest) (*TerminalStream, protoc
 		_ = out.Close()
 		return nil, ack, refusal("attach", ack.Code, ack.Error, ack.Data)
 	}
+	out.statusPromised = true
 	return &TerminalStream{bufferedStream: out}, ack, nil
 }
 
@@ -233,6 +312,7 @@ func (c *Conn) TerminalStream(req protocol.TerminalRequest) (*TerminalStream, pr
 		_ = out.Close()
 		return nil, ack, refusal("terminal", ack.Code, ack.Error, ack.Data)
 	}
+	out.statusPromised = true
 	return &TerminalStream{bufferedStream: out}, ack, nil
 }
 
@@ -308,7 +388,7 @@ func refusal(what string, code int, message string, data json.RawMessage) error 
 // openStream decodes the ack whether or not it is a refusal; detecting
 // refusal is the caller's job.
 func (c *Conn) openStream(name string, pty *ptyGeometry, header any, what string, ack any) (*bufferedStream, error) {
-	stream, err := c.openSubsystem(name, pty)
+	stream, err := c.openSubsystem(context.Background(), name, pty)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -15,38 +16,60 @@ import (
 )
 
 func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
-	return s.kill(ctx, run, actor, "")
+	return s.kill(ctx, run, actor, "", nil)
 }
 
 // StopForParent stops a child run on its parent's say-so. The child ends
 // completed with a reason naming the parent, not as an abandoned failure.
-func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID) error {
-	return s.kill(ctx, run, "", parent)
+// The stop may wait for the child's other operations or its git work, so
+// attached is asked before the child's final commit and again just before
+// the child is stopped, and its error refuses the stop.
+func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
+	return s.kill(ctx, run, "", parent, attached)
 }
 
-func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID) error {
+// lockLifecycle takes the lifecycle lock for a request or a wake, which
+// stops waiting when ctx ends.
+func (e *supervised) lockLifecycle(ctx context.Context) error {
+	if err := e.lifecycleMu.LockContext(ctx); err != nil {
+		return fmt.Errorf("wait for another operation on session %s to finish: %w", e.runID, err)
+	}
+	return nil
+}
+
+func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+	ctx = s.answering(ctx)
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil {
 		if pending := s.pending[run]; pending != nil {
-			pending.killRequested = true
-			pending.killActor = actor
-			pending.killBy = by
+			err := requestPendingKillLocked(pending, actor, by, allowed)
 			s.mu.Unlock()
-			return nil
+			return err
 		}
 		s.mu.Unlock()
-		return s.killUnsupervised(ctx, run, actor, by)
+		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
-	s.wakeBeforeEnd(ctx, entry, actor)
-
-	entry.lifecycleMu.Lock()
+	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
+		return err
+	}
 	defer entry.lifecycleMu.Unlock()
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	if s.runs[run] != entry {
 		s.mu.Unlock()
-		return s.killUnsupervised(ctx, run, actor, by)
+		release()
+		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	if entry.destroyPending {
 		s.mu.Unlock()
@@ -63,9 +86,15 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.dismissFinished(ctx, run, actor)
 	}
 	entry.killRequested = true
+	entry.stopping = true
+	defer func() {
+		s.mu.Lock()
+		entry.stopping = false
+		s.mu.Unlock()
+	}()
 	entry.killActor = actor
 	entry.killBy = by
-	workspace, cid := entry.workspaceID, entry.containerID
+	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
 	}
@@ -73,6 +102,13 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	// No container yet (still provisioning): the provisioning checkpoints
 	// see killRequested and abort. Not-found means the desired state is gone.
 	if cid != "" {
+		// Nothing of a spare is kept, so its sandbox ends without a word
+		// from its guest, whose vCPUs are stopped while it waits.
+		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && spare {
+			if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				return err
+			}
+		}
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err
 		}
@@ -85,6 +121,20 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	s.finalizeAsleep(entry, 137)
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	return nil
+}
+
+// requestPendingKillLocked records a stop for a launch still being admitted,
+// unless allowed refuses it. The caller holds s.mu.
+func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
+	pending.killRequested = true
+	pending.killActor = actor
+	pending.killBy = by
 	return nil
 }
 
@@ -157,24 +207,25 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 
 // killUnsupervised writes status under s.mu: every scheduler status write
 // holds the lock, so a concurrent terminal transition cannot be overwritten.
-func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor domain.MemberID, by domain.RunID) error {
+func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	r, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
+	}
+	if elsewhere(r) {
+		return fmt.Errorf("stop session %s: it is on machine %q, and this server cannot stop a session on another machine", id, r.Machine)
 	}
 	s.mu.Lock()
 	if s.runs[id] != nil {
 		// A launch registered the run meanwhile: route through the
 		// supervised path.
 		s.mu.Unlock()
-		return s.kill(ctx, id, actor, by)
+		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	s.mu.Unlock()
 
@@ -197,7 +248,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 			// between expiry and a terminal no-op. A retry with no owner
 			// means a pending launch or a row that moved back to active;
 			// route it through Kill as well so that state is not discarded.
-			return s.kill(ctx, id, actor, by)
+			return s.kill(ctx, id, actor, by, allowed)
 		}
 		return s.dismissFinished(ctx, id, actor)
 	}
@@ -208,35 +259,37 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	if handled, reconcileErr := s.reconcileActiveDestroyPending(ctx, id); reconcileErr != nil {
 		return reconcileErr
 	} else if handled {
-		return s.kill(ctx, id, actor, by)
+		return s.kill(ctx, id, actor, by, allowed)
 	}
 
 	identity := "none"
-	if r.Worktree != "" {
-		committed, cerr := s.commitAll(ctx, id, "wip: "+taskLine(r.Task))
-		if cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", id, "error", cerr)
+	if r.Worktree != "" && !r.Spare {
+		if allowed != nil {
+			if err = allowed(); err != nil {
+				return err
+			}
 		}
-		published, perr := s.cfg.Git.PublishRunBranch(ctx, id)
-		if perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", id, "error", perr)
-		}
-		identity = evidenceCommitIdentity(published, committed, 137)
+		res := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
+		identity = evidenceCommitIdentity(res.published, res.committed, 137)
 	}
 
+	ctx, release, err := s.holdRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.mu.Lock()
 	if s.runs[id] != nil {
 		// A launch registered the run meanwhile: route through the
 		// supervised path.
 		s.mu.Unlock()
-		return s.kill(ctx, id, actor, by)
+		release()
+		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	r, err = s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
@@ -245,17 +298,23 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	}
 	if r.Status.Terminal() {
 		s.mu.Unlock()
-		return s.killUnsupervised(ctx, id, actor, by)
+		return s.killUnsupervised(ctx, id, actor, by, allowed)
 	}
 	// Sidecar writes are serialized by s.mu. Recheck immediately before the
 	// status write so a pending marker installed after the first probe still
 	// owns cleanup and cannot be bypassed by this transition.
 	if sc, serr := s.readSidecar(id); serr == nil && sc.DestroyPending {
 		s.mu.Unlock()
-		return s.killUnsupervised(ctx, id, actor, by)
+		return s.killUnsupervised(ctx, id, actor, by, allowed)
 	} else if serr != nil && !os.IsNotExist(serr) {
 		s.mu.Unlock()
 		return fmt.Errorf("scheduler: inspect destroy-pending sidecar: %w", serr)
+	}
+	if allowed != nil {
+		if err = allowed(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 	}
 	if err = s.persistEvidencePendingErr(id, identity, ""); err != nil {
 		s.mu.Unlock()
@@ -268,7 +327,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	}
 	if captureErr := s.captureFinishEvidence(ctx, id, domain.RunAbandoned, identity); captureErr != nil {
 		logEvidenceFailure(id, captureErr)
-		s.persistEvidencePending(id, identity)
+		s.persistEvidencePending(id, identity, captureErr)
 		return captureErr
 	}
 	if cid := s.developmentContainer(id); cid != "" {
@@ -300,6 +359,8 @@ func (s *Scheduler) DeleteRun(ctx context.Context, run domain.RunID, actor domai
 	if err != nil {
 		return err
 	}
+	// Deleting the session purged the packs that named it.
+	s.ClearWithdrawnPacks(ctx, "")
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
 		RunID:       run,
@@ -317,6 +378,7 @@ func (s *Scheduler) TeardownRun(ctx context.Context, run domain.RunID, actor dom
 }
 
 func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor domain.MemberID, deleteRows func(context.Context) error) (domain.WorkspaceID, error) {
+	ctx = s.answering(ctx)
 	var workspace domain.WorkspaceID
 	for {
 		s.mu.Lock()
@@ -325,10 +387,14 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		pendingDestroy := entry != nil && entry.destroyPending
 		terminal := entry != nil && entry.status.Terminal()
 		retained := entry != nil && entry.retained
-		var done <-chan struct{}
+		var done, kept <-chan struct{}
 		if entry != nil {
 			done = entry.done
 			workspace = entry.workspaceID
+			if entry.kept == nil {
+				entry.kept = make(chan struct{})
+			}
+			kept = entry.kept
 		}
 		s.mu.Unlock()
 
@@ -340,13 +406,13 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		if entry != nil {
 			if pendingDestroy {
-				if err := s.Kill(ctx, run, actor); err != nil {
+				if err := s.deleteUncaptured(entry, s.Kill(ctx, run, actor)); err != nil {
 					return "", err
 				}
 				continue
 			}
 			if retained {
-				if err := s.expireRetained(ctx, entry); err != nil {
+				if err := s.deleteUncaptured(entry, s.expireRetained(ctx, entry)); err != nil {
 					return "", err
 				}
 				continue
@@ -357,8 +423,12 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				}
 			}
 			if done != nil {
+				// An exit whose capture fails keeps the sandbox instead of
+				// releasing it.
 				select {
 				case <-done:
+				case <-kept:
+					continue
 				case <-ctx.Done():
 					return "", ctx.Err()
 				}
@@ -385,12 +455,24 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			continue
 		}
 		if retainedEntry != nil {
-			if err := s.expireRetained(ctx, retainedEntry); err != nil {
+			if err := s.deleteUncaptured(retainedEntry, s.expireRetained(ctx, retainedEntry)); err != nil {
 				return "", err
 			}
 			continue
 		}
 		break
+	}
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	s.mu.Lock()
+	owned := s.runs[run] != nil || s.pending[run] != nil
+	s.mu.Unlock()
+	if owned {
+		release()
+		return s.teardownRun(ctx, run, actor, deleteRows)
 	}
 
 	removeSources := func(cleanupCtx context.Context) error {
@@ -421,6 +503,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 	} else if err := removeSources(ctx); err != nil {
 		return "", err
 	}
+	s.mu.Lock()
+	delete(s.captureBoots, run)
+	delete(s.captureFailed, run)
+	s.mu.Unlock()
 	return workspace, nil
 }
 
@@ -502,7 +588,9 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	}
-	entry.lifecycleMu.Lock()
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return err
+	}
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	if s.runs[run] != entry || entry.containerID == "" ||
@@ -553,7 +641,9 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
-	entry.lifecycleMu.Lock()
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	// A sleep that held the lifecycle lock may have finished meanwhile.
 	if !entry.asleepSince.IsZero() && !entry.retained {
@@ -573,6 +663,16 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
 	s.mu.Unlock()
+	// The agent runs again only on files that hold its owner's pack; a
+	// session whose files cannot be set right stays paused.
+	if err := s.clearForeignPack(ctx, entry); err != nil {
+		return fmt.Errorf("the session stays paused: %w", err)
+	}
+	if !acp {
+		if err := s.packStandardSurviving(ctx, entry); err != nil {
+			return fmt.Errorf("the session stays paused: %w", err)
+		}
+	}
 	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
 		return err
 	}
@@ -584,8 +684,9 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	s.mu.Unlock()
 	s.setPaused(entry, false)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
+	var packErr error
 	if acp {
-		s.acp.resumeAfterPause(ctx, entry)
+		packErr = s.acp.resumeAfterPause(ctx, entry)
 		s.mu.Lock()
 		entry.resuming = false
 		s.mu.Unlock()
@@ -595,9 +696,12 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineResume, "")
 	if terminalsErr != nil {
-		return fmt.Errorf("the session resumed, but its terminals were not recovered: %w", terminalsErr)
+		terminalsErr = fmt.Errorf("the session resumed, but its terminals were not recovered: %w", terminalsErr)
 	}
-	return nil
+	if packErr != nil {
+		packErr = fmt.Errorf("the session resumed, but its context pack was not recorded as not given: %w", packErr)
+	}
+	return errors.Join(terminalsErr, packErr)
 }
 
 func (s *Scheduler) setPaused(entry *supervised, paused bool) {
@@ -607,6 +711,8 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	if !paused {
 		entry.quietFrom = time.Now().UTC()
 		entry.diskHeld = false
+		// The resume retries the wake its mail is owed.
+		entry.parkedSince, entry.owedWake = entry.quietFrom, ""
 	}
 	if s.runs[entry.runID] != entry {
 		// Finalized concurrently: the sidecar is gone and must stay gone.
@@ -622,7 +728,12 @@ func (s *Scheduler) Paused(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && entry.paused && entry.asleepSince.IsZero()
+	return entry != nil && entry.pausedAwake()
+}
+
+// pausedAwake is Paused for an entry; the caller holds s.mu.
+func (e *supervised) pausedAwake() bool {
+	return e.paused && e.asleepSince.IsZero()
 }
 
 // Cause is what chose activity for the live run, empty for an unknown or
@@ -636,6 +747,10 @@ func (s *Scheduler) Cause(run domain.RunID, activity domain.RunActivity) events.
 	return ""
 }
 
+// ErrMoving refuses a message to a session moving to another account or
+// login.
+var ErrMoving = errors.New("scheduler: the session is moving")
+
 // Inject delivers a steering message to the live run's agent through its
 // driver; the tui driver ends it with the harness's submit sequence so the
 // text reaches the agent's conversation rather than sitting in its input box.
@@ -646,6 +761,17 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		s.mu.Unlock()
 		return "", fmt.Errorf("%w: %w; send the message when it finishes", ptyhost.ErrNoSession, ErrSwitching)
 	}
+	// The agent a move replaces would take the message, and the move would
+	// stop it mid-turn.
+	if entry != nil && entry.moving {
+		s.mu.Unlock()
+		return "", s.movingError(ctx, run)
+	}
+	// A terminal showing a dialog takes the typed message as its answer.
+	if entry != nil && !entry.acp && len(entry.pendingInputs) != 0 && !entry.status.Terminal() {
+		s.mu.Unlock()
+		return "", fmt.Errorf("%w: the agent is waiting for an answer in its terminal; answer it there, then send the message again", domain.ErrPromptNotSent)
+	}
 	if entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) {
 		workspace := entry.workspaceID
 		s.mu.Unlock()
@@ -655,9 +781,30 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 
 	_, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
+}
+
+// movingError refuses a message to run, which a move holds.
+func (s *Scheduler) movingError(ctx context.Context, run domain.RunID) error {
+	var to domain.MemberID
+	s.mu.Lock()
+	if entry := s.runs[run]; entry != nil && entry.accountSwap != nil {
+		to = entry.accountSwap.To
+	}
+	s.mu.Unlock()
+	// Members of a move where nobody keeps added logins never see the word.
+	where := "another account"
+	if r, err := s.cfg.Store.GetRun(ctx, run); err == nil {
+		for _, member := range []domain.MemberID{r.MemberID, r.HomeMember(), r.AccountMember(), to} {
+			if logins, listErr := s.cfg.Store.ListAgentLogins(ctx, member, r.Harness); member != "" && listErr == nil && len(logins) > 0 {
+				where += " or login"
+				break
+			}
+		}
+	}
+	return fmt.Errorf("%w: %w to %s; send the message when it finishes", ptyhost.ErrNoSession, ErrMoving, where)
 }
 
 const steerRecordTimeout = 10 * time.Second
@@ -669,18 +816,20 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	defer awake()
+	// A failure before the driver has the prompt is one before the agent
+	// does.
 	m, err := s.cfg.Store.GetMember(ctx, actor)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	// The run stops waiting before the prompt reaches it, so a condition it
 	// registers in answer stays.
 	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, prompt, steer, delivered)
 	if err != nil {
@@ -690,7 +839,8 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	// depend on the caller staying connected.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), steerRecordTimeout)
 	defer cancel()
-	s.publishTimeline(recordCtx, workspace, run, actor, events.TimelineSteer, prompt.Text)
+	s.publish(recordCtx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.TimelinePayload{Kind: events.TimelineSteer, Message: prompt.Text, Via: prompt.Via}})
 	s.RecordSteer(recordCtx, run, actor)
 	return outcome, nil
 }
@@ -712,13 +862,36 @@ func (s *Scheduler) persistRetainedSidecar(sc sidecar) error {
 // detached, paused, committed, published, and retained in their exact
 // container; ordinary headless runs stop immediately.
 func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
-	if outcome != domain.RunMerged && outcome != domain.RunAbandoned {
-		return fmt.Errorf("%w: close outcome must be merged or abandoned, got %q", ErrInvalidTransition, outcome)
+	return s.closeByMember(ctx, run, humanClose(outcome, actor))
+}
+
+// CloseRunAnyway is CloseRun for a person shown bootError, the session's
+// cleanup error naming a failed boot of its stopped VM to commit its work,
+// or a sleeping session's loadErr. While the session still holds that
+// error, the close gives the capture up without booting again
+// (giveUpCapture), or discards the saved memory it could not load, and
+// goes ahead; otherwise it is CloseRun.
+func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
+	spec := humanClose(outcome, actor)
+	spec.acknowledged = bootError
+	return s.closeByMember(ctx, run, spec)
+}
+
+// closesOverBootError reports that a close acknowledging e's cleanup error
+// gives the capture up: a kept sandbox whose VM failed to boot to commit its
+// work, and whose removal is not pending. Caller holds Scheduler.mu.
+func (e *supervised) closesOverBootError() bool {
+	return e.retained && !e.destroyPending && strings.HasPrefix(e.cleanupError, domain.WorkNotCapturedPrefix)
+}
+
+func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec closeSpec) error {
+	if spec.outcome != domain.RunMerged && spec.outcome != domain.RunAbandoned {
+		return fmt.Errorf("%w: close outcome must be merged or abandoned, got %q", ErrInvalidTransition, spec.outcome)
 	}
-	if err := s.closeRun(ctx, run, humanClose(outcome, actor)); err != nil {
+	if err := s.closeRun(ctx, run, spec); err != nil {
 		return err
 	}
-	return s.dismissFinished(ctx, run, actor)
+	return s.dismissFinished(ctx, run, spec.actor)
 }
 
 // reportedOnlyRefusalLocked refuses a reportedOnly close of a run that is
@@ -747,6 +920,7 @@ func (s *Scheduler) reportedOnlyRefusalLocked(ctx context.Context, run domain.Ru
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	closeReason := spec.retained
+	ctx = context.WithValue(s.answering(ctx), closing{}, true)
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {
@@ -756,11 +930,17 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	entry := s.runs[run]
 	s.mu.Unlock()
 	if entry == nil {
+		// The hold is let go before an owner adopted here is locked.
+		heldCtx, release, err := s.holdRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		defer release()
 		// Recovery deliberately leaves an inconclusive active probe
 		// unsupervised. Before closing such a row, reconcile its durable
 		// sidecar so a live harness cannot keep mutating the checkout after
 		// the terminal status is published.
-		r, err := s.cfg.Store.GetRun(ctx, run)
+		r, err := s.cfg.Store.GetRun(heldCtx, run)
 		if err != nil {
 			return err
 		}
@@ -773,7 +953,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		if serr == nil && sc.EvidencePending && sc.ContainerID == "" {
 			identity := sc.EvidenceIdentity
-			if resolveErr := s.resolveEvidencePending(ctx, run, r.Status, identity); resolveErr != nil {
+			if resolveErr := s.resolveEvidencePending(heldCtx, run, r.Status, identity); resolveErr != nil {
 				logEvidenceFailure(run, resolveErr)
 				return resolveErr
 			}
@@ -804,9 +984,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 				return nil
 			}
 			s.mu.Lock()
-			err = s.reportedOnlyRefusalLocked(ctx, run, spec)
+			err = s.reportedOnlyRefusalLocked(heldCtx, run, spec)
 			if err == nil {
-				err = s.transitionOutcomeLocked(ctx, run, r.WorkspaceID, r.Status, outcome, "closed", actor, spec.cause())
+				err = s.transitionOutcomeLocked(heldCtx, run, r.WorkspaceID, r.Status, outcome, "closed", actor, spec.cause())
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -819,18 +999,25 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			if identity == "" {
 				identity = "none"
 			}
-			if captureErr := s.captureFinishEvidence(ctx, run, outcome, identity); captureErr != nil {
+			if captureErr := s.captureFinishEvidence(heldCtx, run, outcome, identity); captureErr != nil {
 				logEvidenceFailure(run, captureErr)
-				s.persistEvidencePending(run, identity)
+				s.persistEvidencePending(run, identity, captureErr)
 				return captureErr
 			}
 			return nil
 		}
+		release()
 	}
 
-	s.wakeBeforeEnd(ctx, entry, actor)
-	entry.lifecycleMu.Lock()
+	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
+		return err
+	}
 	defer entry.lifecycleMu.Unlock()
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.mu.Lock()
 	if err := s.reportedOnlyRefusalLocked(ctx, run, spec); err != nil {
 		s.mu.Unlock()
@@ -856,6 +1043,16 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return retainedTransitionError()
 		}
 		status, workspace = fresh.Status, fresh.WorkspaceID
+	}
+	if live && entry.closesOverBootError() && spec.acknowledged == entry.cleanupError {
+		s.mu.Unlock()
+		if err := s.giveUpCapture(ctx, entry); err != nil {
+			return err
+		}
+		if status == outcome {
+			return nil
+		}
+		s.mu.Lock()
 	}
 	if live && entry.destroyPending {
 		s.mu.Unlock()
@@ -946,6 +1143,14 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, status domain.RunStatus, workspace domain.WorkspaceID, cid runtime.ID, mode domain.LaunchMode, alreadyPaused bool, spec closeSpec) error {
 	run, outcome, actor := entry.runID, spec.outcome, spec.actor
 	closeReason := spec.retained
+	s.mu.Lock()
+	entry.closing = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		entry.closing = false
+		s.mu.Unlock()
+	}()
 	if mode.Interactive() && !status.Terminal() {
 		if err := s.endAsleepVM(ctx, entry); err != nil {
 			return err
@@ -969,17 +1174,10 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		if paused {
 			msg := "wip: "
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
-				msg = "aether: "
+				msg = completedCommitPrefix
 			}
-			committed, cerr := s.commitAll(ctx, run, msg+taskLine(entry.task))
-			if cerr != nil {
-				slog.Warn("scheduler: commit closed TUI run", "run", run, "error", cerr)
-			}
-			published, perr := s.cfg.Git.PublishRunBranch(ctx, run)
-			if perr != nil {
-				slog.Warn("scheduler: publish closed TUI run", "run", run, "error", perr)
-			}
-			identity := finishCaptureIdentity(entry.evidenceIdentity, published, committed, 0)
+			res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
+			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			s.mu.Lock()
 			if s.runs[run] == entry {
 				entry.evidenceIdentity = identity
@@ -1052,6 +1250,9 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				}
 				return transitionErr
 			}
+			if spec.note != "" {
+				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
+			}
 			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				return err
 			}
@@ -1089,14 +1290,14 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
 		logEvidenceFailure(run, captureErr)
 		if entry != nil {
-			s.retainAfterEvidenceFailure(entry)
+			s.retainAfterEvidenceFailure(entry, captureErr)
 		} else {
-			s.persistEvidencePending(run, "none")
+			s.persistEvidencePending(run, "none", captureErr)
 		}
 		return captureErr
 	}
 	if err := s.StopDevelopmentRun(ctx, run); err != nil {
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupRuntimeError)
 		return err
 	}
@@ -1115,6 +1316,7 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	pending, outcome, identity := entry.evidencePending, entry.status, entry.evidenceIdentity
 	paused := entry.paused
 	exited := entry.exitObserved
+	was := entry.cleanupError
 	s.mu.Unlock()
 	if !pending {
 		return nil
@@ -1132,8 +1334,8 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 		s.setPaused(entry, true)
 	}
 	cause = cleanupEvidenceError
-	if err := s.captureFinishEvidence(ctx, entry.runID, outcome, identity); err != nil {
-		logEvidenceFailure(entry.runID, err)
+	if err := s.captureRetained(ctx, entry, outcome, identity); err != nil {
+		cause = captureCause(err, was)
 		return err
 	}
 	cause = cleanupRuntimeError

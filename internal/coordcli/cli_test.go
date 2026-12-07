@@ -164,7 +164,7 @@ func TestCLISkillOutcomesFollowTheLaunchMode(t *testing.T) {
 		{name: "background", background: "1", capabilities: reports,
 			want: []string{backgroundOutcomes, backgroundRule}, refuse: []string{"- needs-input", "- waiting", "- answered"}},
 		{name: "no reports", capabilities: []string{protocol.MethodCoordInbox},
-			want: []string{"aether-internal inbox --wait 30"}, refuse: []string{"- waiting", "END EVERY TURN"}},
+			want: []string{"aether-internal inbox --wait 30"}, refuse: []string{"- waiting", "REPORT ONCE A TURN"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(coordtransport.BackgroundEnv, tc.background)
@@ -231,6 +231,45 @@ func TestCLIHelpIsSocketIndependent(t *testing.T) {
 				t.Fatalf("help output = %q", out.String())
 			}
 		})
+	}
+}
+
+// ask and report help is today's unless coord.status lists the capability
+// for the opt-in part: report questions alone adds --questions-file, ask
+// to owner adds --owner, and no status at all leaves today's text.
+func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
+	help := func(socket, command string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if code, err := Run(context.Background(), []string{command, "--help"}, Config{Socket: socket, Out: &out}); err != nil || code != ExitOK {
+			t.Fatalf("%s --help = %d, %v", command, code, err)
+		}
+		return out.String()
+	}
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+	baseAsk, baseReport := help(missing, "ask"), help(missing, "report")
+	if baseAsk != coordhooks.Named(commandUsages["ask"], coordhooks.OldCLI) || baseReport != coordhooks.Named(commandUsages["report"], coordhooks.OldCLI) ||
+		strings.Contains(baseAsk+baseReport, "--owner") || strings.Contains(baseReport, "--questions-file") {
+		t.Fatalf("help without status:\n%s\n%s", baseAsk, baseReport)
+	}
+	for _, tc := range []struct {
+		capabilities []string
+		owner, file  bool
+	}{
+		{nil, false, false},
+		{[]string{protocol.CapabilityReportQuestions}, false, true},
+		{[]string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner}, true, true},
+	} {
+		status, err := json.Marshal(protocol.CoordStatusResult{WireVersion: protocol.CoordWireVersion, RunID: "run-1", Capabilities: tc.capabilities})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newCLISocket(t, func(protocol.Request) protocol.Response { return protocol.Response{Result: status} })
+		ask, report := help(s.path, "ask"), help(s.path, "report")
+		if !strings.HasPrefix(ask, baseAsk) || !strings.HasPrefix(report, baseReport) ||
+			strings.Contains(ask, "ask --owner") != tc.owner || strings.Contains(report, "--questions-file") != tc.file {
+			t.Fatalf("capabilities %v: ask help %q, report help %q", tc.capabilities, ask, report)
+		}
 	}
 }
 

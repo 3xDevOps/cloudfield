@@ -181,6 +181,10 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
+			// The connector is the same at an edge with regional relays.
+			if policy == edgeproto.PolicyAccount {
+				h.listRegionals(1)
+			}
 			client := newConnectorClient(t)
 			s1 := h.newConnectorServer(policy, client, sshd.Services{})
 			s2 := h.newConnectorServer(policy, client, sshd.Services{})
@@ -271,8 +275,8 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				}
 				names = append(names, tool.Name)
 			}
-			if len(names) != 28 {
-				t.Fatalf("tools with read and write = %v, want 28", names)
+			if len(names) != 29 {
+				t.Fatalf("tools with read and write = %v, want 29", names)
 			}
 			t.Logf("tools/list on %s as %s: %d tools: %s", base, bobName, len(names), strings.Join(names, " "))
 			list := call[protocol.ConnectorListResult](t, bctl, protocol.MethodConnectorList, struct{}{})

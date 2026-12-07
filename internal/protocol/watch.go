@@ -45,6 +45,10 @@ const (
 	WatchSourceMCP       = "mcp"
 )
 
+// WatchServerKeyPrefix starts the idempotency keys of the watches the
+// server makes for the Assistant; no client may send one.
+const WatchServerKeyPrefix = "assistant:"
+
 const (
 	WatchChannelPush  = "push"
 	WatchChannelInApp = "in_app"
@@ -114,16 +118,19 @@ type WatchObserved struct {
 }
 
 type Watch struct {
-	ID               string             `json:"id"`
-	MemberID         string             `json:"member_id"`
-	WorkspaceID      string             `json:"workspace_id"`
-	Target           WatchTarget        `json:"target"`
-	TargetTitle      string             `json:"target_title"`
-	Conditions       []string           `json:"conditions"`
-	State            string             `json:"state"`
-	Error            string             `json:"error,omitempty"`
-	Label            string             `json:"label,omitempty"`
-	Source           string             `json:"source"`
+	ID          string      `json:"id"`
+	MemberID    string      `json:"member_id"`
+	WorkspaceID string      `json:"workspace_id"`
+	Target      WatchTarget `json:"target"`
+	TargetTitle string      `json:"target_title"`
+	Conditions  []string    `json:"conditions"`
+	State       string      `json:"state"`
+	Error       string      `json:"error,omitempty"`
+	Label       string      `json:"label,omitempty"`
+	Source      string      `json:"source"`
+	// Adopted is set on an assistant watch the member asked for too, which
+	// keeps notifying while they have the assistant off.
+	Adopted          bool               `json:"adopted,omitempty"`
 	CreatedAt        string             `json:"created_at"`
 	UpdatedAt        string             `json:"updated_at"`
 	ExpiresAt        string             `json:"expires_at"`

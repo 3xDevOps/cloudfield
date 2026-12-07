@@ -2,7 +2,7 @@ import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { inputTitle } from '@/lib/run-requests'
 import { needsInputPrefix, plainReason, stalledPrefix } from '@/lib/reasons'
-import { liveStateOf, stateLabel, stateTone } from '@/lib/status'
+import { liveStateOf, showsSummary, stateLabel, stateTone } from '@/lib/status'
 import type { StreamState } from '@/lib/acp-stream'
 import type { BackgroundTask, SessionFrame, SessionItem, SessionRequest, SessionState, SessionStreamAck } from '@/lib/session-types'
 import type { Event, RoomMessage, RoomMessageState } from '@/lib/types'
@@ -10,7 +10,7 @@ import type { ControlMetadata } from '@/routes/terminal/attach'
 import type { TakeoverSnapshot } from '@/routes/terminal/session'
 import type { RootStore } from '@/store'
 import { toolTenses, type AgentPayload } from '@/store/activity'
-import { isProvisional } from '@/store/collaboration'
+import { agentMailVia, isProvisional } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import {
   appendItems,
@@ -55,6 +55,7 @@ export interface AcpSession {
   stateSeq: number
   pending: SessionRequest[]
   live: boolean
+  starting: boolean
   stream: StreamState
   streamError?: string
   control?: ControlMetadata
@@ -74,6 +75,8 @@ export interface SessionsSlice {
   appendSessionEvent: (event: Event) => void
 
   acpSessions: Record<string, AcpSession>
+  /** Runs whose open session's agent has not started yet. */
+  startingRuns: Record<string, true>
   /** A person's open or shut choice per row, block or step; a row without one follows its default. */
   expandedRows: Record<string, Record<string, boolean>>
   /** Runs whose Session timeline leaves out messages between agents. */
@@ -121,6 +124,7 @@ const emptySession: AcpSession = {
   stateSeq: 0,
   pending: [],
   live: false,
+  starting: false,
   stream: 'connecting',
   olderLoading: false,
   touched: 0,
@@ -179,6 +183,15 @@ function advance(session: AcpSession, items: SessionItem[]): Pick<AcpSession, 's
   return { state, pending }
 }
 
+/** Keeps `startingRuns` to the runs whose live stream last said the agent has not started. */
+function patchStarting(s: SessionsSlice, runID: string, patch: Partial<AcpSession>): Pick<SessionsSlice, 'acpSessions' | 'startingRuns'> {
+  const next = patchSession(s, runID, patch)
+  const { starting, stream } = next.acpSessions[runID]!
+  const { [runID]: was, ...rest } = s.startingRuns
+  const now = starting && stream === 'live'
+  return { ...next, startingRuns: now === Boolean(was) ? s.startingRuns : now ? { ...rest, [runID]: true } : rest }
+}
+
 function patchSession(s: SessionsSlice, runID: string, patch: Partial<AcpSession>): Pick<SessionsSlice, 'acpSessions'> {
   return { acpSessions: { ...s.acpSessions, [runID]: { ...(s.acpSessions[runID] ?? emptySession), ...patch } } }
 }
@@ -187,11 +200,11 @@ function patchSession(s: SessionsSlice, runID: string, patch: Partial<AcpSession
  * The live background tasks of an Enhanced run that waits on background work with no turn running,
  * or null when it does not. A wait the run stalled in or parked on a question in counts: Stop still ends it.
  */
-export function backgroundWait(run: Pick<RunRecord, 'status' | 'reason'>, session: AcpSession | undefined): BackgroundTask[] | null {
+export function backgroundWait(run: Pick<RunRecord, 'status' | 'state' | 'reason'>, session: AcpSession | undefined): BackgroundTask[] | null {
   const state = session?.stream === 'live' ? session.state : null
   if (!state?.background || state.turn_in_flight) return null
   const parked =
-    run.status === 'needs-attention' && (run.reason?.startsWith(stalledPrefix) || run.reason?.startsWith(needsInputPrefix)) === true
+    run.status === 'needs-attention' && !showsSummary(run) && (run.reason?.startsWith(stalledPrefix) || run.reason?.startsWith(needsInputPrefix)) === true
   return run.status === 'running' || parked ? state.tasks ?? [] : null
 }
 
@@ -221,6 +234,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   },
 
   acpSessions: {},
+  startingRuns: {},
   expandedRows: {},
   hiddenAgentMessages: {},
   acpAck: (runID, ack) =>
@@ -230,7 +244,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       const base = restart
         ? { turns: [], agents: noAgents, seq: 0, oldestSeq: 0, more: (ack.oldest_seq ?? 0) > 1, historyGeneration: held.historyGeneration + 1, olderLoading: false, olderError: undefined }
         : {}
-      return patchSession(s, runID, { ...base, truncatedBefore: ack.truncated_before ?? (ack.epoch === held.epoch && held.truncatedBefore), epoch: ack.epoch, live: ack.live, state: ack.state ?? null, stateSeq: ack.seq, pending: ack.state?.pending ?? [] })
+      return patchStarting(s, runID, { ...base, truncatedBefore: ack.truncated_before ?? (ack.epoch === held.epoch && held.truncatedBefore), epoch: ack.epoch, live: ack.live, starting: !ack.live && (ack.starting ?? false), state: ack.state ?? null, stateSeq: ack.seq, pending: ack.state?.pending ?? [] })
     }),
   acpFrames: (runID, frames) =>
     set((s) => {
@@ -293,7 +307,7 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
       const session = s.acpSessions[runID]
       return session ? patchSession(s, runID, { turns: replaceItem(session.turns, localItem(session.agents, item)), agents: replaceAgentItem(session.agents, item) }) : {}
     }),
-  acpStream: (runID, stream, error) => set((s) => patchSession(s, runID, { stream, streamError: error })),
+  acpStream: (runID, stream, error) => set((s) => patchStarting(s, runID, { stream, streamError: error })),
   acpControl: (runID, control, error) => set((s) => patchSession(s, runID, { control, controlError: error })),
   acpTakeover: (runID, takeover, error) => set((s) => patchSession(s, runID, { takeover, takeoverError: error })),
   touchAcpSession: (runID, open) =>
@@ -376,10 +390,17 @@ const deliveryWord: Record<RoomMessageState, Delivery> = {
   cancelled: 'Cancelled',
 }
 
-export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'failure'> {
+/** Whether the agent's session holds the message queued behind its turn. */
+export function agentQueued(m: RoomMessage): boolean {
+  return m.state === 'sent' && m.agent_delivery === 'queued'
+}
+
+export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'behindTurnSince' | 'failure'> {
+  const queued = agentQueued(m)
   return {
-    delivery: m.state === 'sent' && m.agent_delivery === 'queued' ? 'Queued' : deliveryWord[m.state],
+    delivery: queued ? 'Queued' : deliveryWord[m.state],
     deliverAfter: m.state === 'queued' ? m.deliver_after : undefined,
+    behindTurnSince: queued ? m.behind_turn_since : undefined,
     failure: m.failure?.message,
   }
 }
@@ -421,6 +442,7 @@ function workRow(calls: { id: string; at: string; tool: AgentPayload }[], result
 export interface TimelinePayload {
   kind?: string
   message?: string
+  via?: string
   outcome?: string
   summary?: string
 }
@@ -437,7 +459,7 @@ function timelineRow(event: Event, name: (id: string) => string): SessionRow | n
   const base = { id: event.id, at: event.time }
   switch (p.kind) {
     case 'steer':
-      return { ...base, kind: 'user', authorID: event.actor_id, body: p.message ?? '', delivery: 'Sent' }
+      return { ...base, kind: 'user', authorID: event.actor_id, via: p.via === agentMailVia ? undefined : p.via, body: p.message ?? '', delivery: 'Sent' }
     case 'pause':
       return { ...base, kind: 'event', text: `Paused by ${who}` }
     case 'resume':
@@ -539,8 +561,8 @@ export function rowsForRun({ run, events, room, memberName, paused }: SessionSou
     } else if (m.kind === 'question') {
       const reply = replies.get(m.id)
       items.push({ at: m.created_at, order, row: {
-        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, title: `${memberName(m.actor_id)} asked`, body: m.body,
-        reply: reply && { authorID: reply.actor_id, body: reply.body },
+        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, via: m.via, title: `${memberName(m.actor_id)} asked`, body: m.body,
+        reply: reply && { authorID: reply.actor_id, via: reply.via, body: reply.body },
       } })
     } else if (m.kind === 'system') {
       items.push({ at: m.created_at, order, row: { ...base, kind: 'event', text: m.body } })

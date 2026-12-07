@@ -460,7 +460,10 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 			return DesktopApp{}, err
 		}
 		exe := filepath.Join(app.App, desktopExe)
-		if err := writeShellLink(app.Launcher, exe, filepath.Dir(exe)); err != nil {
+		// Saving truncates the shortcut an earlier install left, which
+		// Windows refuses while another process has it mapped.
+		write := func() error { return writeShellLink(app.Launcher, exe, filepath.Dir(exe)) }
+		if err := retryWhileBusy(write, busyTimeout); err != nil {
 			return DesktopApp{}, fmt.Errorf("localops: create Start Menu shortcut: %w", err)
 		}
 	}
@@ -509,7 +512,7 @@ func swapInstalled(goos, staged, target string) error {
 			return fmt.Errorf("localops: make room beside %s: %w", target, err)
 		}
 		old = filepath.Join(aside, filepath.Base(target))
-		if err := renameWhileBusy(os.Rename, target, old, renameAsideTimeout); err != nil {
+		if err := retryWhileBusy(func() error { return os.Rename(target, old) }, busyTimeout); err != nil {
 			_ = os.RemoveAll(aside)
 			return fmt.Errorf("localops: move the installed %s aside%s: %w", target, removeHint(goos, target, err), err)
 		}
@@ -527,21 +530,21 @@ func swapInstalled(goos, staged, target string) error {
 	return nil
 }
 
-// renameAsideTimeout bounds the wait for Windows to release an app that has
-// just exited: process teardown, Defender and the search indexer hold its
+// busyTimeout bounds the wait for Windows to release an app that has just
+// exited: process teardown, Defender and the search indexer hold its
 // directory for a moment, and the user may have closed the window only
-// seconds before running the build or starting the renamed app.
-const renameAsideTimeout = 10 * time.Second
+// seconds before running the build or starting the renamed app. It also
+// bounds the wait for a shortcut another process has mapped.
+const busyTimeout = 10 * time.Second
 
-// renameWhileBusy renames from to to, retrying with backoff while
-// renameBusy reports the error as a handle Windows has yet to release. The
-// last error is returned unchanged, so a window that is really still open
-// is reported as such.
-func renameWhileBusy(rename func(from, to string) error, from, to string, timeout time.Duration) error {
+// retryWhileBusy runs op, retrying with backoff while fileBusy reports the
+// error as a file Windows has yet to release. The last error is returned
+// unchanged, so a window that is really still open is reported as such.
+func retryWhileBusy(op func() error, timeout time.Duration) error { //nolint:unparam // the Windows tests pass a shorter bound
 	deadline := time.Now().Add(timeout)
 	for delay := 50 * time.Millisecond; ; delay = min(2*delay, time.Second) {
-		err := rename(from, to)
-		if err == nil || !renameBusy(err) || time.Until(deadline) < delay {
+		err := op()
+		if err == nil || !fileBusy(err) || time.Until(deadline) < delay {
 			return err
 		}
 		time.Sleep(delay)

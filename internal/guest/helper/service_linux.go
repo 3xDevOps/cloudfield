@@ -27,10 +27,19 @@ type service struct {
 	cgroup    *sessionCgroup
 	bootID    string
 	bootError string
-	powerOff  func() error
-	setClock  func(time.Time) error
-	reclaim   func()
-	freezer   *freezer
+	// mounts are the configured mounts Boot checks before the session runs.
+	mounts []guest.Mount
+	// steps are the helper's own steps as PID 1, nil outside it.
+	steps *bootSteps
+	// swapped waits for the swap file and DAMON_RECLAIM, which the helper
+	// sets up while it already serves, and returns their failure.
+	swapped  func() error
+	powerOff func() error
+	setClock func(time.Time) error
+	reclaim  func()
+	// freeFrames lists the page frames the kernel holds free.
+	freeFrames func() ([]byte, error)
+	freezer    *freezer
 	// freezing holds the FreezeSession call that runs.
 	freezing  chan struct{}
 	companion *browser
@@ -203,12 +212,27 @@ func (s *service) SetClock(_ context.Context, req *guestpb.SetClockRequest) (*gu
 	return &guestpb.SetClockReply{}, nil
 }
 
-func (s *service) Sync(context.Context, *guestpb.SyncRequest) (*guestpb.SyncReply, error) {
+func (s *service) Sync(_ context.Context, req *guestpb.SyncRequest) (*guestpb.SyncReply, error) {
 	syscall.Sync()
 	if s.reclaim != nil {
 		s.reclaim()
 	}
-	return &guestpb.SyncReply{}, nil
+	reply := &guestpb.SyncReply{}
+	if req.GetReportFreeFrames() && s.freeFrames != nil {
+		var err error
+		if reply.FreeFrames, err = s.freeFrames(); err != nil {
+			reply.FreeFramesError = err.Error()
+		}
+	}
+	return reply, nil
+}
+
+func (s *service) CacheUse(context.Context, *guestpb.CacheUseRequest) (*guestpb.CacheUseReply, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(cacheRoot, &st); err != nil {
+		return nil, status.Errorf(codes.Internal, "statfs %s: %v", cacheRoot, err)
+	}
+	return &guestpb.CacheUseReply{FreeBlocks: st.Bfree, FreeInodes: st.Ffree}, nil
 }
 
 func (s *service) PowerOff(context.Context, *guestpb.PowerOffRequest) (*guestpb.PowerOffReply, error) {
@@ -243,9 +267,14 @@ func rpcError(err error) error {
 	var failed *execError
 	switch {
 	case errors.As(err, &failed):
-		st, detailErr := status.New(codes.FailedPrecondition, failed.Error()).WithDetails(&guestpb.SpawnFailure{ExitCode: int32(failed.code)})
+		code := codes.FailedPrecondition
+		// guest.StartError.TimedOut: nothing of the program runs.
+		if errors.Is(failed.err, errSlowStart) {
+			code = codes.DeadlineExceeded
+		}
+		st, detailErr := status.New(code, failed.Error()).WithDetails(&guestpb.SpawnFailure{ExitCode: int32(failed.code)})
 		if detailErr != nil {
-			return status.Error(codes.FailedPrecondition, failed.Error())
+			return status.Error(code, failed.Error())
 		}
 		return st.Err()
 	case errors.Is(err, errUnknown):

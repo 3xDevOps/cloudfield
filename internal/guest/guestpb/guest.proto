@@ -33,12 +33,24 @@ service Guest {
   // the state. The helper and its git service run outside the session.
   rpc FreezeSession(FreezeSessionRequest) returns (FreezeSessionReply);
   // Sync writes every filesystem's dirty data to its disk, then drops the
-  // page cache, before a save.
+  // page cache, before a save. Asked to, it then lists the page frames the
+  // kernel holds free; a list it cannot make is not a failed Sync.
   rpc Sync(SyncRequest) returns (SyncReply);
+  // CacheUse counts what the cache volume has free. A session that leaves
+  // both counts as it found them added nothing to its caches.
+  rpc CacheUse(CacheUseRequest) returns (CacheUseReply);
   // Browser starts, pauses, resumes or stops the development browser's
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
   rpc Browser(BrowserRequest) returns (BrowserReply);
+  // Connect connects the helper to a Unix socket in the VM and keeps the
+  // connection under the caller's ID as it keeps a process with pipes, in
+  // place of a process started to dial the socket: Read returns what the
+  // socket sends as stdout, Write sends to it, closing the input closes the
+  // connection's write side, and Status reports exit code 0 once the
+  // socket's peer closed the connection. NOT_FOUND reports a socket nobody
+  // listens on.
+  rpc Connect(ConnectRequest) returns (ConnectReply);
 }
 
 message InfoRequest {}
@@ -92,6 +104,15 @@ message BootReply {
   bytes setup_output = 2;
   // setup_output_cut reports that setup_output lost its beginning.
   bool setup_output_cut = 3;
+  // boot_steps are what the helper did as PID 1, in the order each ended,
+  // with how long each took. A helper from before the field sends none.
+  repeated Step boot_steps = 4;
+}
+
+// Step is one thing the helper did and how long it took.
+message Step {
+  string name = 1;
+  uint64 micros = 2;
 }
 
 message SpawnRequest {
@@ -216,9 +237,24 @@ message FreezeSessionRequest {
 
 message FreezeSessionReply {}
 
-message SyncRequest {}
+message SyncRequest {
+  bool report_free_frames = 1;
+}
 
-message SyncReply {}
+message SyncReply {
+  // One bit per page frame, from frame 0 to the end of the last range of
+  // RAM, lowest bit first, set where the page allocator holds the frame
+  // free. Empty unless asked for, and from a helper that knows no list.
+  bytes free_frames = 1;
+  string free_frames_error = 2;
+}
+
+message CacheUseRequest {}
+
+message CacheUseReply {
+  uint64 free_blocks = 1;
+  uint64 free_inodes = 2;
+}
 
 message BrowserRequest {
   enum Action {
@@ -238,3 +274,10 @@ message BrowserRequest {
 }
 
 message BrowserReply {}
+
+message ConnectRequest {
+  string id = 1;
+  string path = 2;
+}
+
+message ConnectReply {}

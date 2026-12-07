@@ -319,6 +319,57 @@ func CgroupWorkingSet(dir string) (uint64, error) {
 	return 0, errors.New("memory.stat has no inactive_file")
 }
 
+// CgroupCPUStat is a cgroup v2 directory's CPU counters since it was made.
+// Periods and Throttled stay 0 without the cpu controller,
+// PressureSomeUsec is nil without pressure, and QuotaCores is 0 with no
+// limit.
+type CgroupCPUStat struct {
+	UsageUsec, Periods, Throttled, ThrottledUsec uint64
+	// PressureSomeUsec is cpu.pressure's "some total": the time at least
+	// one of the cgroup's tasks waited for a CPU.
+	PressureSomeUsec *float64
+	QuotaCores       float64
+}
+
+// CgroupCPU reads dir's cpu.stat, cpu.pressure and cpu.max.
+func CgroupCPU(dir string) (CgroupCPUStat, error) {
+	var st CgroupCPUStat
+	stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	if err != nil {
+		return st, err
+	}
+	fields := map[string]*uint64{"usage_usec": &st.UsageUsec, "nr_periods": &st.Periods, "nr_throttled": &st.Throttled, "throttled_usec": &st.ThrottledUsec}
+	for line := range strings.SplitSeq(string(stat), "\n") {
+		key, value, _ := strings.Cut(line, " ")
+		if field := fields[key]; field != nil {
+			if *field, err = strconv.ParseUint(strings.TrimSpace(value), 10, 64); err != nil {
+				return st, fmt.Errorf("parse %s: %w", filepath.Join(dir, "cpu.stat"), err)
+			}
+		}
+	}
+	if st.PressureSomeUsec, err = readPressure(filepath.Join(dir, "cpu.pressure"), "some", "total"); err != nil {
+		return st, err
+	}
+	limit, err := os.ReadFile(filepath.Join(dir, "cpu.max"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	quota, period, _ := strings.Cut(strings.TrimSpace(string(limit)), " ")
+	if quota == "max" {
+		return st, nil
+	}
+	q, qErr := strconv.ParseFloat(quota, 64)
+	p, pErr := strconv.ParseFloat(period, 64)
+	if qErr != nil || pErr != nil || p <= 0 {
+		return st, fmt.Errorf("parse %s: %q", filepath.Join(dir, "cpu.max"), limit)
+	}
+	st.QuotaCores = q / p
+	return st, nil
+}
+
 // HostMemoryStall is the percentage of the last 10 seconds in which every
 // non-idle task on the host stalled on memory at once (procRoot's
 // pressure/memory, "full avg10"), the figure systemd-oomd acts on. It is nil
@@ -327,7 +378,14 @@ func HostMemoryStall(procRoot string) (*float64, error) {
 	return readPressure(filepath.Join(procRoot, "pressure", "memory"), "full", "avg10")
 }
 
-// readPressure returns the avg field (avg10, avg60) of the "some" or "full"
+// HostCPUWait is the percentage of the last 10 seconds in which at least
+// one task on the host waited for a CPU (procRoot's pressure/cpu, "some
+// avg10"). It is nil when the kernel does not expose pressure.
+func HostCPUWait(procRoot string) (*float64, error) {
+	return readPressure(filepath.Join(procRoot, "pressure", "cpu"), "some", "avg10")
+}
+
+// readPressure returns the avg field (avg10, avg60, total) of the "some" or "full"
 // line, or nil when the kernel has no pressure file. A kernel booted with
 // psi=0 keeps the files but fails reads with EOPNOTSUPP.
 func readPressure(path, kind, avg string) (*float64, error) {

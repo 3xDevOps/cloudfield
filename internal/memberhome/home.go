@@ -7,11 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
@@ -69,6 +71,83 @@ func homeLocked(rel string) bool {
 	return profilesvc.DeniedBasename(rel, shippedDenyNames())
 }
 
+// pinnedLoginPaths are the home paths a session mounts a login over: a
+// shared or added login (the scheduler's loginMounts and addedLoginMounts)
+// or the home's own login pinned in place (pinnedLogins). Replacing or
+// removing one on the server, outside every session's mount namespace,
+// detaches the mounts over it, and a session then runs on whatever the home
+// holds there.
+var pinnedLoginPaths = sync.OnceValue(func() []string {
+	paths := []string{AnthropicProfileDir}
+	for _, p := range harness.Profiles() {
+		logins, _ := p.LoginPaths()
+		paths = append(paths, logins...)
+		paths = append(paths, p.PinnedLogins...)
+		if ac := p.AccountConfig; ac != nil {
+			paths = append(paths, path.Join(ac.Dir, path.Base(ac.File)), ac.Legacy)
+		}
+	}
+	return paths
+})
+
+func (m *Manager) homePinned(rel string) bool {
+	return slices.Contains(pinnedLoginPaths(), rel) || slices.Contains(m.definedLogins, rel)
+}
+
+// terminalPinnedAgents maps the logins the scheduler's pinnedLogins mounts
+// over themselves in the Environment terminal, where deleting or renaming one
+// fails with EBUSY, to their agent.
+var terminalPinnedAgents = sync.OnceValue(func() map[string]string {
+	agents := map[string]string{}
+	for _, p := range harness.Profiles() {
+		for _, rel := range p.PinnedLogins {
+			agents[rel] = p.Name
+		}
+		if ac := p.AccountConfig; ac != nil {
+			agents[path.Join(ac.Dir, path.Base(ac.File))] = p.Name
+			agents[ac.Legacy] = p.Name
+		}
+	}
+	return agents
+})
+
+// terminalPinnedAgentUnder names the agent of a terminal-pinned login inside
+// the directory rel, or "".
+func terminalPinnedAgentUnder(rel string) string {
+	for p, agent := range terminalPinnedAgents() {
+		if strings.HasPrefix(p, rel+"/") {
+			return agent
+		}
+	}
+	return ""
+}
+
+// refusePinned sends the member to the terminal only once no session uses
+// the login: a shell without that mount detaches it the same way.
+func refusePinned(rel, verb string) error {
+	var agent string
+	if verb != "edit" && verb != "replace" {
+		agent = terminalPinnedAgents()[rel]
+	}
+	return refuse(ErrConfigDenied, "%s is a login that sessions use; %s", rel, pinnedNextStep(verb, agent))
+}
+
+// pinnedNextStep names the terminal for a login it can delete or rename
+// (agent empty). Otherwise only Claude Code's login command, claude auth
+// login, is known to sign in again over an existing login; gemini's starts
+// its chat, which offers a sign-in only without one, so its refusal names no
+// step.
+func pinnedNextStep(verb, agent string) string {
+	switch agent {
+	case "claude":
+		return fmt.Sprintf("Files cannot %s it, as that would move a running session onto another login. To change that login, run cloudfield agent login claude", verb)
+	case "":
+	default:
+		return fmt.Sprintf("Files cannot %s it, as that would move a running session onto another login", verb)
+	}
+	return fmt.Sprintf("Files cannot %[1]s it, as that would move a running session onto another login. Stop the sessions that use it, then %[1]s it in the Environment terminal", verb)
+}
+
 // homeHoldsCredentials reports whether renaming the directory rel would move
 // a homeCredentialPaths entry to a path where it is no longer locked.
 func homeHoldsCredentials(rel string) bool {
@@ -80,15 +159,26 @@ func homeHoldsCredentials(rel string) bool {
 	return false
 }
 
+// homeHoldsPinned reports whether the directory rel holds a login path
+// sessions mount, which renaming or removing it would take along.
+func (m *Manager) homeHoldsPinned(rel string) bool {
+	under := func(p string) bool { return strings.HasPrefix(p, rel+"/") }
+	return slices.ContainsFunc(pinnedLoginPaths(), under) || slices.ContainsFunc(m.definedLogins, under)
+}
+
 // inHome runs op on one path of the member's home under that member's home
 // lock. A failure that is only an ErrConfig* kind becomes a refusal naming
 // the path.
 func (m *Manager) inHome(member domain.MemberID, raw string, allowRoot bool, op func(home *os.Root, rel string) error) error {
+	return m.inOpenedHome(member, raw, allowRoot, m.openHome, op)
+}
+
+func (m *Manager) inOpenedHome(member domain.MemberID, raw string, allowRoot bool, open func(domain.MemberID) (*os.Root, error), op func(home *os.Root, rel string) error) error {
 	rel, err := relPath(raw, allowRoot)
 	if err != nil {
 		return refusePath(raw)
 	}
-	home, err := m.openHome(member)
+	home, err := open(member)
 	if err != nil {
 		return err
 	}
@@ -180,6 +270,7 @@ func (m *Manager) HomeRead(ctx context.Context, member domain.MemberID, raw stri
 			return refuseLocked(rel, "read")
 		}
 		out, err = readConfigFile(ctx, home, rel)
+		out.Writable = out.Writable && !m.homePinned(rel)
 		return err
 	})
 	return out, err
@@ -196,6 +287,8 @@ func (m *Manager) HomeWrite(member domain.MemberID, raw string, content []byte, 
 			return ErrConfigBinary
 		case homeLocked(rel):
 			return refuseLocked(rel, "edit")
+		case m.homePinned(rel):
+			return refusePinned(rel, "edit")
 		}
 		out, err = writeConfigFile(home, home, rel, content, expected)
 		if expected == "" && errors.Is(err, ErrConfigConflict) {
@@ -232,8 +325,14 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 		if err != nil {
 			return refusePath(rawTo)
 		}
+		if m.homePinned(from) {
+			return refusePinned(from, "rename or move")
+		}
 		if homeLocked(from) {
 			return refuseLocked(from, "rename or move")
+		}
+		if m.homeHoldsPinned(from) {
+			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", from, pinnedNextStep("rename or move", ""))
 		}
 		if homeHoldsCredentials(from) {
 			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
@@ -262,8 +361,13 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 // HomeRemove deletes a file or symlink, or a directory with everything in it.
 func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 	return m.inHome(member, raw, true, func(home *os.Root, rel string) error {
-		if rel == "." {
+		switch {
+		case rel == ".":
 			return refuse(ErrConfigDenied, "the home itself cannot be deleted")
+		case m.homePinned(rel):
+			return refusePinned(rel, "delete")
+		case m.homeHoldsPinned(rel):
+			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", rel, pinnedNextStep("delete", terminalPinnedAgentUnder(rel)))
 		}
 		parent, err := openHomeParent(home, rel)
 		if err != nil {
@@ -279,14 +383,14 @@ func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 }
 
 // HomeUpload writes one file of arbitrary bytes, creating missing parent
-// directories. An existing file is replaced only with overwrite.
-func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte, overwrite bool) error {
+// directories. An existing file is replaced only with overwrite and keeps its
+// mode; a new one gets mode.
+func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte, overwrite bool, mode os.FileMode) error {
 	return m.inHome(member, raw, false, func(home *os.Root, rel string) error {
 		if len(content) > ConfigMaxFileBytes {
 			return ErrConfigTooLarge
 		}
 		info, err := configTargetInfo(home, rel)
-		var mode os.FileMode = 0o644
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
@@ -297,6 +401,8 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 			return ErrConfigDenied
 		case !overwrite:
 			return refuse(ErrConfigConflict, "%s already exists", rel)
+		case m.homePinned(rel):
+			return refusePinned(rel, "replace")
 		default:
 			mode = info.Mode().Perm()
 		}
@@ -307,15 +413,79 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 	})
 }
 
+// HomeLockTarget opens the regular file at raw for a lookup of the locks on
+// it; the caller closes it. A credential file is opened too: the lookup
+// never reads it. A file on another mount than the home's, such as one an
+// operator bound under it, is refused: its locks are not the home's. So is
+// a file on Btrfs or overlayfs, where its device and inode number can name
+// another member's file too.
+func (m *Manager) HomeLockTarget(member domain.MemberID, raw string) (*os.File, error) {
+	var out *os.File
+	err := m.inHome(member, raw, false, func(home *os.Root, rel string) error {
+		root, err := home.Open(".")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		f, _, err := openConfigFile(home, rel)
+		if err != nil {
+			return err
+		}
+		rootMount, rootErr := hostproc.MountID("/proc", root)
+		fileMount, fileErr := hostproc.MountID("/proc", f)
+		if err = errors.Join(rootErr, fileErr); err != nil || rootMount != fileMount {
+			_ = f.Close()
+			if err != nil {
+				// %v: a missing fdinfo of this process is no missing file.
+				return fmt.Errorf("read the mount of %s: %v", rel, err)
+			}
+			return refuse(ErrConfigDenied, "%s is on another mount than the home", rel)
+		}
+		kind, err := repeatsInodes(f)
+		if err != nil || kind != "" {
+			_ = f.Close()
+			if err != nil {
+				return fmt.Errorf("read the file system of %s: %v", rel, err)
+			}
+			return refuse(ErrConfigDenied, "%s is on %s: locks cannot be told apart on this file system", rel, kind)
+		}
+		out = f
+		return nil
+	})
+	return out, err
+}
+
 // HomeDownload returns the bytes of one regular file up to ConfigMaxFileBytes.
 func (m *Manager) HomeDownload(member domain.MemberID, raw string) ([]byte, error) {
+	return m.HomeDownloadAtMost(member, raw, ConfigMaxFileBytes)
+}
+
+// HomeDownloadAtMost is HomeDownload refusing, with ErrConfigTooLarge, a
+// file over limit bytes before reading more than limit+1 of them.
+func (m *Manager) HomeDownloadAtMost(member domain.MemberID, raw string, limit int64) ([]byte, error) {
+	return m.homeDownloadAtMost(member, raw, limit, m.openHome)
+}
+
+// HomeReadExisting is HomeDownloadAtMost that never creates the home: a
+// member who has none has no file, ErrConfigNotFound.
+func (m *Manager) HomeReadExisting(member domain.MemberID, raw string, limit int64) ([]byte, error) {
+	return m.homeDownloadAtMost(member, raw, limit, func(member domain.MemberID) (*os.Root, error) {
+		home, err := m.openExistingHome(member)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, refuse(ErrConfigNotFound, "%s was not found", raw)
+		}
+		return home, err
+	})
+}
+
+func (m *Manager) homeDownloadAtMost(member domain.MemberID, raw string, limit int64, open func(domain.MemberID) (*os.Root, error)) ([]byte, error) {
 	var out []byte
-	err := m.inHome(member, raw, false, func(home *os.Root, rel string) (err error) {
+	err := m.inOpenedHome(member, raw, false, open, func(home *os.Root, rel string) (err error) {
 		if homeLocked(rel) {
 			return refuseLocked(rel, "read")
 		}
-		out, err = readConfigBytes(home, rel)
-		if err == nil && len(out) > ConfigMaxFileBytes {
+		out, err = readBytesAtMost(home, rel, limit)
+		if err == nil && int64(len(out)) > limit {
 			err = ErrConfigTooLarge
 		}
 		return err

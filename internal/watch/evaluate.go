@@ -37,6 +37,12 @@ type reading struct {
 	notices   []Notice
 	final     bool
 	nextCheck time.Time
+	// held is whether the run's needs were held when they were read.
+	held bool
+	// run is the run target as it was read, and inputs its open requests
+	// by the key of their notice.
+	run    *domain.Run
+	inputs map[string]*domain.RunInputRequest
 }
 
 // evaluate reads watch id's target as it stands and commits what it
@@ -92,6 +98,9 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 		if notes, err = s.notifications(ctx, w, r.notices, now); err != nil {
 			return err
 		}
+		if notes, err = s.pausedForAssistant(ctx, w, notes); err != nil {
+			return err
+		}
 		fired := map[string][]string{}
 		for _, n := range r.notices {
 			fired[n.Condition] = append(fired[n.Condition], n.Key)
@@ -121,7 +130,7 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 	// Queued before the watch is saved, so a watch saved done never
 	// leaves a delivered need without its clear.
 	if readErr == nil && r.ok && !slices.ContainsFunc(r.notices, func(n Notice) bool { return n.Condition == protocol.WatchNeedsYou }) {
-		if err := s.withdrawEnded(ctx, w); err != nil {
+		if err := s.withdrawEnded(ctx, w, r.held); err != nil {
 			return err
 		}
 	}
@@ -131,6 +140,9 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 			return err
 		}
 	} else {
+		if err := s.recordEvents(ctx, w, r, notes); err != nil {
+			return err
+		}
 		recorded, err := s.store.CommitWatchEvaluation(ctx, w, notes)
 		if err != nil {
 			return err
@@ -150,10 +162,10 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 
 // withdrawEnded queues the quiet replacement of w's delivered needs_you
 // pushes, once its target needs nothing from the owner or they stopped
-// watching for it. A paused run's needs read as none while they are still
-// open, so they stay.
-func (s *Service) withdrawEnded(ctx context.Context, w *store.Watch) error {
-	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && w.TargetKind == protocol.WatchTargetRun && s.runs.Paused(w.RunID) {
+// watching for it. held is whether the read that found no need found the
+// run's needs held: they can still come back, so they stay.
+func (s *Service) withdrawEnded(ctx context.Context, w *store.Watch, held bool) error {
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && held {
 		return nil
 	}
 	n, err := s.store.WithdrawWatchNeeds(ctx, w.ID, s.now())
@@ -251,15 +263,25 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	if err != nil {
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
-	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final()}
+	var needs []need
+	var held bool
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
+		if run, needs, held, err = s.matchedNeeds(ctx, run); err != nil {
+			return reading{}, err
+		}
+	}
+	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held, run: run, inputs: map[string]*domain.RunInputRequest{}}
 	link := RunLink(run.ID)
 	r.observed = protocol.WatchObserved{RunStatus: string(run.Status), Activity: string(run.Activity)}
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
-		for i, n := range s.runNeeds(run) {
+		for i, n := range needs {
 			if i == 0 {
 				r.observed.Need = n.body
 			}
 			r.notices = append(r.notices, Notice{Condition: protocol.WatchNeedsYou, Key: n.key, Title: r.title, Body: n.body, Link: link})
+			if n.input != nil {
+				r.inputs[n.key] = n.input
+			}
 		}
 	}
 	fired := w.Fired[protocol.WatchFinished]
@@ -313,7 +335,30 @@ func runSummary(run *domain.Run) string {
 	return strings.ToUpper(string(run.Status[:1])) + strings.ReplaceAll(string(run.Status[1:]), "-", " ")
 }
 
-type need struct{ key, body string }
+// matchedNeeds is run's needs, whether they are held, and run as it
+// stood when they were read.
+func (s *Service) matchedNeeds(ctx context.Context, run *domain.Run) (*domain.Run, []need, bool, error) {
+	for {
+		needs, held := s.runNeeds(run)
+		// The scheduler writes a run's open requests and its row together
+		// under the lock InputState takes, so a row read after them is
+		// at least as new; an unchanged status_seq means the first read
+		// matched them.
+		again, err := s.store.GetRun(ctx, run.ID)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("read session %s: %w", run.ID, err)
+		}
+		if again.StatusSeq == run.StatusSeq {
+			return run, needs, held, nil
+		}
+		run = again
+	}
+}
+
+type need struct {
+	key, body string
+	input     *domain.RunInputRequest
+}
 
 var questionKinds = []string{"question", "form", "extension_ui"}
 
@@ -321,28 +366,35 @@ var questionKinds = []string{"question", "form", "extension_ui"}
 // table's order: each of its own open permission requests and questions,
 // else its status when domain.Run.NeedsAttention holds. Each is a need
 // of its own. A reported success is the finished condition's, not a need.
-func (s *Service) runNeeds(run *domain.Run) []need {
-	if !run.Status.Live() || s.runs.Paused(run.ID) {
-		return nil
+// held is whether the same read found the run's needs held, with none.
+func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
+	inputs, held := s.runs.InputState(run.ID)
+	if !run.Status.Live() || held {
+		return nil, held
 	}
 	var out []need
-	inputs := s.runs.PendingInputs(run.ID)
 	for i := range inputs {
 		if inputs[i].Kind == "permission" {
-			out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Permission requested")})
+			out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Permission requested"), input: &inputs[i]})
 		}
 	}
 	if run.Mode != domain.LaunchHeadless {
 		for i := range inputs {
 			if slices.Contains(questionKinds, inputs[i].Kind) {
-				out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Question")})
+				out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Question"), input: &inputs[i]})
 			}
 		}
 	}
 	if len(out) > 0 || !run.NeedsAttention(false) || run.Review == domain.ReviewReady {
-		return out
+		return out, false
 	}
-	return []need{{key: "status:" + run.NeedKey(), body: push.AttentionBody(run)}}
+	// A need the push layer shows and does not announce is not announced
+	// to a watcher either.
+	body := push.AttentionBody(run)
+	if body == "" {
+		return out, false
+	}
+	return []need{{key: "status:" + run.NeedKey(), body: body}}, false
 }
 
 // followed is whether Follow made w for the assistant, rather than a person
@@ -381,7 +433,7 @@ func inputKey(r *domain.RunInputRequest) string {
 // is the same finish. The caller clears prev when the run went back to
 // work since, so a later finish is a new one.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
-	reason := strings.TrimSuffix(run.Reason, "; retained container")
+	reason := strings.TrimSuffix(run.Reason, domain.RetainedReasonSuffix)
 	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
 		return prev, "Agent reported done", true
 	}

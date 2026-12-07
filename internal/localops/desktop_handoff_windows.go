@@ -42,10 +42,12 @@ func waitForExit(pid int, timeout time.Duration) error {
 	}
 }
 
-// renameBusy reports whether a failed rename is Windows refusing it over a
-// handle another process still holds, which an exiting process releases.
-func renameBusy(err error) bool {
+// fileBusy reports whether a failed rename or write is Windows refusing it
+// over a handle or mapped view another process still holds and may yet
+// release.
+func fileBusy(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
 		errors.Is(err, windows.ERROR_ACCESS_DENIED) ||
-		errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
+		errors.Is(err, windows.ERROR_USER_MAPPED_FILE)
 }

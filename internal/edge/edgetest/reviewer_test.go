@@ -284,6 +284,10 @@ func TestReviewerLockout(t *testing.T) {
 	}
 }
 
+// reviewerMemberName has a space and a plus, which no random field of the
+// page contains and html/template escapes.
+const reviewerMemberName = "Quill Marsh+Vale"
+
 // TestReviewerNeedsServerOptIn has the reviewer sign in to servers that
 // do not let it act as a member: one with edge-reviewer off, whose
 // binding was written to its database by hand, and one under
@@ -303,6 +307,9 @@ func TestReviewerNeedsServerOptIn(t *testing.T) {
 			h, dir, _ := reviewerEdge(t)
 			client := newConnectorClient(t)
 			s, aliceID, bobID := h.reviewerServer(dir, tt.policy, client, tt.reviewer)
+			if err := s.db.UpdateMemberDisplayName(t.Context(), bobID, reviewerMemberName); err != nil {
+				t.Fatal(err)
+			}
 			err := s.local(t, aliceID, protocol.MethodMemberReviewerLink, protocol.MemberReviewerLinkParams{MemberID: string(bobID), Login: reviewerLogin}, nil)
 			switch {
 			case !tt.reviewer && (err == nil || !strings.Contains(err.Error(), "edge-reviewer is off")):
@@ -327,8 +334,9 @@ func TestReviewerNeedsServerOptIn(t *testing.T) {
 			}
 			resp, page := b.send(t, http.MethodPost, action, forms[s.id])
 			if tt.reviewer {
-				if resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="code"`) || strings.Contains(page, s.memberOf(t, bob).DisplayName) {
-					t.Fatalf("consent under approved-devices: %s, want a code asked and bob not named\n%s", resp.Status, page)
+				if resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="code"`) ||
+					strings.Contains(html.UnescapeString(page), reviewerMemberName) || strings.Contains(page, "You signed in at the edge as") {
+					t.Fatalf("consent under approved-devices: %s, want a code asked and %q not named\n%s", resp.Status, reviewerMemberName, page)
 				}
 				return
 			}

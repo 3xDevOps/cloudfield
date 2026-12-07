@@ -6,7 +6,9 @@ import {
   checkClient,
   checkForUpdates,
   clientTarget,
+  commandName,
   readServerStatus,
+  serverStatusPending,
   SERVER_UPDATE_TIMEOUT_MS,
   serverTarget,
   serverTooOld,
@@ -209,6 +211,64 @@ describe('serverTarget', () => {
     })
   })
 
+  it('offers the release an off server prompts for over a failed attempt at another one', () => {
+    const s = store()
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404', prompt: 'v1.3.0' }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'available', latest: 'v1.3.0' })
+  })
+
+  it('takes a status read after a cancel over the cancel', () => {
+    const s = store()
+    s.getState().setServerUpdate(serverUpdateStatus({ update_available: true }))
+    s.getState().applyServerUpdate({ phase: 'cancelled', version: 'v1.3.0' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z' } }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1' })
+  })
+
+  it('drops a take-back frame for another release than the pending one, and names the pending one', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, latest_version: 'v1.4.0', pending: { version: 'v1.4.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z' } }),
+    )
+    const target = serverTarget(s.getState(), Date.now())
+    expect(target).toMatchObject({ state: 'scheduled', latest: 'v1.4.0', by: 'mem_1' })
+    expect(target).not.toHaveProperty('detail', 'a session was starting')
+  })
+
+  it('names who scheduled a waiting update from the status, keeping the frame only for its reason', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:10:00Z', rule: 'available' } }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', by: 'mem_1', byServer: undefined, rule: 'available', detail: 'a session was starting' })
+  })
+
+  it('drops a take-back reason once the waiting update applies under another rule', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting when the release had downloaded; the server tries again by itself' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, auto_update: 'idle', pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'idle' } }),
+    )
+    const target = serverTarget(s.getState(), Date.now())
+    expect(target).toMatchObject({ state: 'scheduled', rule: 'idle' })
+    expect(target).toHaveProperty('detail', undefined)
+  })
+
+  it('takes the rule a waiting update applies under from the status, not an older frame', () => {
+    const s = store()
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'idle' })
+    s.getState().setServerUpdate(
+      serverUpdateStatus({ update_available: true, auto_update: 'available', pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' } }),
+    )
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', rule: 'available' })
+  })
+
   it('reads a status in flight as progress the timeout can end', () => {
     const s = store()
     s.getState().setServerUpdate(serverUpdateStatus({ update_available: true, phase: 'verifying', to_version: 'v1.3.0' }))
@@ -231,6 +291,34 @@ describe('checkForUpdates', () => {
     expect(s.getState().clientCheckError).toBe('update.check: github.com: no such host')
     expect(s.getState().clientChecking).toBe(false)
     expect(s.getState().serverChecking).toBe(false)
+  })
+})
+
+describe('commandName', () => {
+  it.each([
+    ['cfd update', 'cfd'],
+    ['cloudfield update', 'cloudfield'],
+    ['aether update', 'aether'],
+    [undefined, 'cloudfield'],
+    ['rm -rf / update', 'cloudfield'],
+    ['toString', 'cloudfield'],
+  ])('names %s from the gateway as %s', async (command, name) => {
+    const s = store()
+    const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus({ update_command: command as UpdateStatus['update_command'] })) })
+    await checkClient(s, client)
+    expect(commandName(s.getState().update)).toBe(name)
+  })
+
+  it('names cloudfield for the Android app, whose commands are typed on another computer', async () => {
+    const s = store()
+    const status = updateStatus({ update_command: 'aether update' })
+    const client = fakeApi({ localUpdateCheck: vi.fn(async () => ({ ...status, cli: { ...status.cli, packaged: 'Android app' } })) })
+    await checkClient(s, client)
+    expect(commandName(s.getState().update)).toBe('cloudfield')
+  })
+
+  it('names cloudfield where the server serves the page and no update.check runs', () => {
+    expect(commandName(store().getState().update)).toBe('cloudfield')
   })
 })
 
@@ -389,6 +477,45 @@ describe('readServerStatus', () => {
     await older
     expect(s.getState().serverUpdate?.phase).toBe('applied')
     expect(s.getState().serverChecking).toBe(false)
+  })
+
+  it('counts only the newest read as out, so a frame behind a superseded read still gets one', async () => {
+    const s = store()
+    const client = fakeApi({
+      serverUpdateStatus: vi
+        .fn()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValue(serverUpdateStatus({ update_available: true })),
+    })
+    void readServerStatus(s, client)
+    await readServerStatus(s, client)
+    expect(serverStatusPending(s)).toBe(false)
+  })
+
+  it('tells a server too old to serve the status from a read that failed', async () => {
+    const s = store()
+    await readServerStatus(s, fakeApi({ serverUpdateStatus: vi.fn(async () => { throw new ApiError(404, 'server.update_status: method not found', -32601) }) }))
+    expect(s.getState().serverUpdateUnsupported).toBe(true)
+    expect(await readServerStatus(s, fakeApi({ serverUpdateStatus: vi.fn(async () => { throw new Error('server unreachable') }) }))).toBe('server unreachable')
+    expect(s.getState().serverUpdateUnsupported).toBe(false)
+  })
+
+  it('asks again when a frame lands while it is out, so an older answer cannot undo the frame', async () => {
+    const s = store()
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }
+    let answerOld: (status: ReturnType<typeof serverUpdateStatus>) => void = () => {}
+    const client = fakeApi({
+      serverUpdateStatus: vi
+        .fn()
+        .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(serverUpdateStatus({ update_available: true, auto_update: 'available', pending })),
+    })
+    const read = readServerStatus(s, client)
+    s.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: 'a session was starting' })
+    answerOld(serverUpdateStatus({ update_available: true, auto_update: 'available', phase: 'applying', to_version: 'v1.3.0' }))
+    await read
+    expect(client.serverUpdateStatus).toHaveBeenCalledTimes(2)
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'scheduled', detail: 'a session was starting' })
   })
 })
 

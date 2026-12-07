@@ -1,0 +1,4 @@
+login: 652 bytes, sha256 8a262ccf3031
+field tokens.access_token: present
+field tokens.refresh_token: present
+field last_refresh: present

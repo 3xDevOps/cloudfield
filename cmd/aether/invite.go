@@ -34,12 +34,12 @@ func runInvite(args []string) error {
 		switch args[0] {
 		case "list":
 			if len(args) != 1 {
-				return errors.New(inviteUsage)
+				return errors.New(named(inviteUsage))
 			}
 			return inviteList()
 		case "revoke":
 			if len(args) != 2 {
-				return fmt.Errorf("usage: cloudfield invite revoke <invitation-id>")
+				return errors.New(named("usage: cloudfield invite revoke <invitation-id>"))
 			}
 			return withControl(func(c *protocol.Client) error {
 				if err := c.Call(protocol.MethodMemberInvitationRevoke,
@@ -78,9 +78,9 @@ func runInvite(args []string) error {
 }
 
 const inviteUsage = "usage: cloudfield invite [--ttl <seconds>]\n" +
-	"       aether invite --github <login> | --email <address> [--role super_admin|admin|collaborator|viewer]\n" +
-	"       aether invite ... [--workspace <workspace>]...\n" +
-	"       aether invite list | revoke <invitation-id>"
+	"       cloudfield invite --github <login> | --email <address> [--role super_admin|admin|collaborator|viewer]\n" +
+	"       cloudfield invite ... [--workspace <workspace>]...\n" +
+	"       cloudfield invite list | revoke <invitation-id>"
 
 // parseInviteArgs reads an invite command line: the invitation of an edge
 // account, or nil and the lifetime of a one-time invite code. A flag of
@@ -101,14 +101,14 @@ func parseInviteArgs(args []string) (*protocol.MemberInvitationCreateParams, int
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	switch {
 	case fs.NArg() != 0:
-		return nil, 0, nil, errors.New(inviteUsage)
+		return nil, 0, nil, errors.New(named(inviteUsage))
 	case *github == "" && *email == "":
 		if set["role"] {
-			return nil, 0, nil, errors.New("invite: --role applies to --github and --email; a one-time invite code always joins as a collaborator\n" + inviteUsage)
+			return nil, 0, nil, errors.New("invite: --role applies to --github and --email; a one-time invite code always joins as a collaborator\n" + named(inviteUsage))
 		}
 		return nil, *ttl, workspaces, nil
 	case set["ttl"]:
-		return nil, 0, nil, errors.New("invite: --ttl applies to a one-time invite code; an account invitation expires after 7 days\n" + inviteUsage)
+		return nil, 0, nil, errors.New("invite: --ttl applies to a one-time invite code; an account invitation expires after 7 days\n" + named(inviteUsage))
 	}
 	return &protocol.MemberInvitationCreateParams{Login: *github, Email: *email, Role: *role}, 0, workspaces, nil
 }

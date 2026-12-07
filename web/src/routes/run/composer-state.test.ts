@@ -77,7 +77,6 @@ describe('the Enhanced composer gate', () => {
     maySteer: true,
     canReopen: true,
     refused: undefined,
-    sessionLive: true,
     pending: 0,
     hasLease: true,
   }
@@ -108,7 +107,7 @@ describe('composerBlock for a finished run', () => {
   const finished = (reason: string) => toRecord(run({ status: 'merged', reason }))
 
   it.each([
-    ['retained container reclaimed for disk space', 'This session has finished. Its sandbox was removed early because disk space was low.'],
+    ['retained container reclaimed for disk space', 'This session has finished. Its sandbox was removed early to free disk space.'],
     ['retained container expired', 'This session has finished. Its sandbox was removed when it expired.'],
     ['closed', 'This session has finished.'],
   ])('says why a released container is gone: %s', (reason, text) => {

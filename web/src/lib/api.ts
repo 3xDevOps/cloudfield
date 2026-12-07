@@ -8,16 +8,20 @@ import type {
   AgentModelsResult,
   AgentRemoveResult,
   AgentInfo,
+  AgentLogin,
+  AgentLoginListResult,
   LinearIssue,
   LinearStatus,
   LinearTeam,
   AttentionItem,
+  QuestionAnswerResult,
   BudgetReport,
   ChildLimits,
   ChildSettings,
   ChildSettingsParams,
   LaunchDefaultsResult,
   LaunchDefaultsSetParams,
+  PermissionPrompts,
   Connector,
   ConnectorCode,
   ConnectorList,
@@ -60,7 +64,7 @@ import type {
   MemoryAddParams,
   MemoryAddResult,
   MemoryBriefResult,
-  MemoryItem,
+  MemoryPinResult,
   MemoryRmResult,
   MemoryScope,
   MemorySearchParams,
@@ -91,11 +95,24 @@ import type {
   RoomMessageAnchor,
   RoomMessageKind,
   UsageResult,
+  RunHeld,
+  KnowledgeDeliveryResult,
   WaitCondition,
   Watch,
   WatchCreateParams,
   WatchGetResult,
   WatchListParams,
+  MemberExportResult,
+  MemberImportParams,
+  MemberImportResult,
+  MemberExportParams,
+  MemberDeviceResult,
+  MemberSignInsExportParams,
+  MemberSignInsExportResult,
+  MemberSignInsImportParams,
+  MemberSignInsImportResult,
+  AuditListParams,
+  AuditListResult,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -114,18 +131,27 @@ import type {
   FilesTreeResult,
   Permission,
   CloseOutcome,
+  LaunchWaiting,
   Run,
+  RunListParams,
+  RunListResult,
   RunCloseCheck,
   RunPatch,
   Schedule,
   ServerEdge,
   ServerEdgeClaimCode,
   ServerInfo,
+  AutoUpdate,
   ReleaseChannel,
+  ServerAutoUpdateSet,
   ServerReleaseChannelSet,
   ServerUpdateResult,
   ServerUpdateStatus,
   RunLimits,
+  ServerCapacity,
+  Host,
+  HostMode,
+  ServerLiveSessionLimit,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -222,6 +248,7 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
+import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
 const API_BASE = '/api/v1'
@@ -293,7 +320,9 @@ async function uploadTerminalFile(file: File, runID?: string): Promise<{ path: s
 
 /** A JSON-RPC error's data. The local gateway sets `refusal` on every
  * failure on the edge path; other fields belong to the method. */
-export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath } & Record<string, unknown>
+/** `retired` is set when the edge address dialed refused as retired; its
+ * text is `refusal.refusal`. */
+export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retired?: { replacement: string } } & Record<string, unknown>
 
 // internal/protocol's error codes.
 export const codeNotFound = -32000
@@ -340,8 +369,9 @@ export function onUpgradeRequired(listener: (required: UpgradeRequired) => void)
 
 async function refusal(res: Response, label: string): Promise<ApiError> {
   const err = await failure(res)
-  // Server errors mostly open with their method already; a second label would misquote them.
-  const text = err.message.startsWith(`${label}: `) ? err.message : `${label}: ${err.message}`
+  // Server errors mostly open with their method already; a second label would misquote them. The Rules tab shows a
+  // knowledge refusal as the wire words it.
+  const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
   const required = upgradeRequired(refused)
   if (required) upgradeListener(required)
@@ -505,15 +535,68 @@ export function browserStreamURL(params: DevBrowserStreamRequest): string {
 }
 
 
+/** Cloudfield's Always allow, given with an answer: for this session and those under it, or for every session the caller launched and launches. */
+export type Always = 'session' | 'member'
+
+/** What `run.launch` takes. */
+export interface RunLaunchParams {
+  /** A linear.app issue URL; the server links the run to it. */
+  linear_issue_url?: string
+  workspace_id: string
+  task?: string
+  harness: string
+  mode?: string
+  model?: string
+  effort?: string
+  permission?: Permission
+  /** Sent only when the person changed it from their own setting, and only to a server with the auto-allow feature. */
+  permission_prompts?: 'ask' | 'allow'
+  client?: 'dashboard'
+  account_member_id?: string
+  /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
+  login?: string
+  fallback_account_member_ids?: string[]
+  no_fallback?: boolean
+  extra_workspace_ids?: string[]
+  /** The run's own child-run setting; absent follows the owner's. */
+  children?: 'on' | 'off'
+  /** Overrides the server's run limits for this run. */
+  limits?: RunLimits
+  /** The same launch sent again under the same key is that launch, not a second. */
+  idempotency_key?: string
+}
+
+/** What `dictation.stream` takes: one step of one dictation, `seq` 0 opening it. */
+export interface DictationStreamParams {
+  session: string
+  seq: number
+  /** Raw PCM 16-bit little-endian mono at 16 kHz, no header: the samples after those already sent. */
+  audio_base64?: string
+  /** More audio follows at once: the server stores this without decoding. */
+  more?: boolean
+  final?: boolean
+  cancel?: boolean
+  /** Read only with `seq` 0. */
+  hints?: string[]
+}
+
+/** `committed` is the whole text that will not change any more; `tentative`, the text after it, can. */
+export interface DictationStreamResult {
+  committed: string
+  tentative: string
+}
+
 export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
   serverEdgeClaimCode: () => call<ServerEdgeClaimCode>('server.edge.claimcode'),
   dictationTranscribe: (audioBase64: string, hints: string[], signal?: AbortSignal) =>
     call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
+  dictationStream: (params: DictationStreamParams) => call<DictationStreamResult>('dictation.stream', params),
   memberList: () => call<MemberList>('member.list'),
   accountList: () => call<AccountAccess>('account.list'),
-  accountUsage: (params: { account_member_id?: string; refresh?: boolean } = {}) =>
+  /** `login` reads one of the caller's own logins; empty is the default login. */
+  accountUsage: (params: { account_member_id?: string; login?: string; refresh?: boolean } = {}) =>
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
@@ -525,39 +608,39 @@ export const api = {
   memoryAdd: (params: MemoryAddParams) => call<MemoryAddResult>('memory.add', params),
   /** Without a scope the note keeps its own, as `aether memory pin` does. */
   memoryPin: (workspaceID: string, id: string, scope?: MemoryScope) =>
-    call<{ item: MemoryItem }>('memory.pin', { workspace_id: workspaceID, id, scope }),
+    call<MemoryPinResult>('memory.pin', { workspace_id: workspaceID, id, scope }),
   memoryUnpin: (workspaceID: string, id: string) =>
-    call<{ item: MemoryItem }>('memory.unpin', { workspace_id: workspaceID, id }),
+    call<MemoryPinResult>('memory.unpin', { workspace_id: workspaceID, id }),
   memoryRm: (workspaceID: string, id: string) => call<MemoryRmResult>('memory.rm', { workspace_id: workspaceID, id }),
+  knowledgeRules: (workspaceID: string, state: KnowledgeState) =>
+    call<KnowledgeListResult>('knowledge.list', { workspace_id: workspaceID, type: 'rule', state }),
+  knowledgeWrite: (params: KnowledgeWriteParams) => call<KnowledgeItemResult>('knowledge.write', params),
+  knowledgePropose: (params: KnowledgeWriteParams) => call<KnowledgeItemResult>('knowledge.propose', params),
+  knowledgeShow: (workspaceID: string, id: string) => call<KnowledgeShowResult>('knowledge.show', { workspace_id: workspaceID, id }),
+  knowledgeActivate: (workspaceID: string, id: string, version: number) =>
+    call<KnowledgeItemResult>('knowledge.activate', { workspace_id: workspaceID, id, version }),
+  knowledgeSupersede: (params: KnowledgeSupersedeParams) =>
+    call<{ item: KnowledgeItemResult['item']; superseded: KnowledgeItemResult['item'] }>('knowledge.supersede', params),
+  knowledgeInvalidate: (workspaceID: string, id: string, reason: string) =>
+    call<KnowledgeItemResult>('knowledge.invalidate', { workspace_id: workspaceID, id, reason }),
   accountShare: (memberID: string) =>
     call<unknown>('account.share', { member_id: memberID }),
   accountRevoke: (memberID: string) =>
     call<unknown>('account.revoke', { member_id: memberID }),
-  runList: (params: { workspace_id?: string; active_only?: boolean } = {}) =>
-    call<{ runs: Run[] }>('run.list', params).then((r) => r.runs),
+  runList: (params: RunListParams = {}) => call<RunListResult>('run.list', params),
   runGet: (runID: string) =>
     call<{ run: Run }>('run.get', { run_id: runID }).then((r) => r.run),
   runWithPullRequests: (runID: string) =>
     call<{ run: Run; pull_requests?: RecordedPullRequest[] }>('run.get', { run_id: runID }),
-  runLaunch: (params: {
-    /** A linear.app issue URL; the server links the run to it. */
-    linear_issue_url?: string
-    workspace_id: string
-    task?: string
-    harness: string
-    mode?: string
-    model?: string
-    effort?: string
-    permission?: Permission
-    account_member_id?: string
-    fallback_account_member_ids?: string[]
-    no_fallback?: boolean
-    extra_workspace_ids?: string[]
-    /** The run's own child-run setting; absent follows the owner's. */
-    children?: 'on' | 'off'
-    /** Overrides the server's run limits for this run. */
-    limits?: RunLimits
-  }) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
+  runLaunch: (params: RunLaunchParams) => call<{ run: Run }>('run.launch', params).then((r) => r.run),
+  /** `runLaunch` on a server with the `launch-wait` feature: a launch it has
+   * no room for is kept, and the answer is `waiting` instead of `run`.
+   * `limits_asked` is set when the server lowered `limits` to its own. */
+  runLaunchOrWait: (params: RunLaunchParams) =>
+    call<{ run?: Run; waiting?: LaunchWaiting; limits?: RunLimits; limits_asked?: RunLimits }>('run.launch', { ...params, wait: true }),
+  launchWaitingList: (id?: string, signal?: AbortSignal) =>
+    call<{ waiting: LaunchWaiting[] }>('launch.waiting.list', id ? { id } : {}, signal).then((r) => r.waiting),
+  launchWaitingCancel: (id: string) => call<LaunchWaiting>('launch.waiting.cancel', { id }),
   linearStatus: () => call<LinearStatus>('linear.status'),
   linearConnect: (apiKey: string) => call<LinearStatus>('linear.connect', { api_key: apiKey }),
   linearDisconnect: () => call<unknown>('linear.disconnect'),
@@ -574,6 +657,8 @@ export const api = {
     call<{ children: RunChildrenSetting }>('run.children.allow', { run_id: runID, children }),
   runCloseCheck: (runIDs: string[], outcome?: CloseOutcome) =>
     call<{ runs: RunCloseCheck[] }>('run.close_check', { run_ids: runIDs, ...(outcome ? { outcome } : {}) }).then((r) => r.runs),
+  runHeld: (runID: string, signal?: AbortSignal) => call<RunHeld>('run.held', { run_id: runID }, signal),
+  knowledgeDelivery: (runID: string, text = false) => call<KnowledgeDeliveryResult>('knowledge.delivery', { run_id: runID, ...(text ? { text } : {}) }),
   runWaitCancel: (runID: string, waitID: string) => call<{ wait: WaitCondition }>('run.wait.cancel', { run_id: runID, wait_id: waitID }),
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>
@@ -675,17 +760,34 @@ export const api = {
     }),
   roomImage: async (runID: string, messageID: string, index: number, signal?: AbortSignal): Promise<Blob> =>
     (await getResponse(`/run/${encodeURIComponent(runID)}/messages/${encodeURIComponent(messageID)}/attachments/${index}`, signal)).blob(),
-  runInputAnswer: (runID: string, requestID: string, optionID: string, lease: SessionLease, values?: Record<string, unknown>) =>
+  /** `always` goes only with a permission request's allow_once option, on a server with the auto-allow feature. */
+  runInputAnswer: (runID: string, requestID: string, optionID: string, lease: SessionLease, values?: Record<string, unknown>, always?: Always) =>
     call<unknown>('run.input.answer', {
       run_id: runID,
       request_id: requestID,
       option_id: optionID,
       ...(values ? { values } : {}),
+      ...(always ? { always, client: 'dashboard' } : {}),
       ...lease,
     }),
-  runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>) =>
-    call<RunInputRespondResult>('run.input.respond', { run_id: runID, request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
-  attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),
+  /** `was` is the session's own choice as this client last read it; the server refuses a call that would replace anything else. */
+  runAutoAllowSet: (runID: string, state: 'on' | 'off' | 'inherit', was: 'on' | 'off' | 'inherit') =>
+    call<{ run: Run }>('run.auto_allow.set', { run_id: runID, state, was, client: 'dashboard' }).then((r) => r.run),
+  /** `was` is the setting as this client last read it, refused like `runAutoAllowSet`'s. */
+  permissionPromptsSet: (state: PermissionPrompts['state'], was: PermissionPrompts['state']) =>
+    call<PermissionPrompts>('member.permission_prompts.set', { state, was, client: 'dashboard' }),
+  runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>, always?: Always) =>
+    call<RunInputRespondResult>('run.input.respond', {
+      run_id: runID,
+      request_id: requestID,
+      option_id: optionID,
+      ...(values ? { values } : {}),
+      ...(always ? { always, client: 'dashboard' } : {}),
+    }),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
+    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
+  questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
@@ -722,8 +824,9 @@ export const api = {
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
-  runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
-    call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
+  /** acknowledged: the boot_error of the run.close_check warning the person was shown. */
+  runClose: (runID: string, outcome: 'merged' | 'abandoned', acknowledged = '') =>
+    call<{ run: Run }>('run.close', { run_id: runID, outcome, ...(acknowledged && { acknowledged }) }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   runHandoff: (runID: string, toMemberID: string) =>
@@ -740,6 +843,7 @@ export const api = {
     correlation_id?: string
     before?: string
     limit?: number
+    report_bodies?: boolean
   }) => call<CoordMessagesListResult>('coord.messages.list', params),
   runRoomStatus: (params: { workspace_id: string; run_id: string }, signal?: AbortSignal) =>
     call<RoomStatusResult>('run.room.status', params, signal),
@@ -801,6 +905,9 @@ export const api = {
     call<TimelinePage>('workspace.timeline', query),
   runOverlaps: () =>
     call<{ overlaps: Overlap[] }>('run.overlaps').then((r) => r.overlaps),
+  /** Every file two sessions share; `run.overlaps` names only the first few. */
+  runOverlapFiles: (runID: string, peerRunID: string) =>
+    call<{ overlaps: Overlap[] }>('run.overlaps', { run_id: runID, peer_run_id: peerRunID }).then((r) => r.overlaps[0]?.with[0]?.files ?? []),
   /** Whether the server can replace its own binaries, and what update is
    * in flight. Any member may read it; only an admin may call server.update. */
   serverUpdateStatus: (refresh?: boolean) =>
@@ -808,14 +915,36 @@ export const api = {
   /** Super admin: with `dryRun`, what moving to `channel` would do, saving nothing. */
   serverReleaseChannelSet: (channel: ReleaseChannel, dryRun = false) =>
     call<ServerReleaseChannelSet>('server.release_channel_set', { channel, ...(dryRun ? { dry_run: true } : {}) }),
+  /** Super admin: when the server applies a release by itself. */
+  serverAutoUpdateSet: (autoUpdate: AutoUpdate) =>
+    call<ServerAutoUpdateSet>('server.auto_update_set', { auto_update: autoUpdate }),
   /** Asks the server to update itself to the latest release now, at the
    * next idle moment, or to cancel the pending one. */
   serverUpdate: (when: ServerUpdateWhen) =>
     call<ServerUpdateResult>('server.update', { when }),
+  /** What the server measures before it starts or wakes a session, its
+   * session VMs and what it did for want of memory or disk. */
+  serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
+  /** Every host not removed. A super admin also gets each host's allowed workspaces. */
+  hostList: (signal?: AbortSignal) => call<{ hosts: Host[] }>('host.list', undefined, signal),
+  /** Super admin: a host's mode or session cap. */
+  hostSet: (hostID: string, change: { mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
+    call<Host>('host.set', { host_id: hostID, ...change }),
+  /** Super admin: revokes a host's key and closes its connections. */
+  hostRemove: (hostID: string) => call<unknown>('host.remove', { host_id: hostID }),
+  /** Super admin: lets a host run one workspace's sessions, or stops that. */
+  hostWorkspaceSet: (hostID: string, workspaceID: string, allowed: boolean) =>
+    call<unknown>('host.workspace.set', { host_id: hostID, workspace_id: workspaceID, allowed }),
+  /** Lets a host serve the caller's own home, or stops that. */
+  hostMemberSet: (hostID: string, allowed: boolean) =>
+    call<unknown>('host.member.set', { host_id: hostID, allowed }),
   /** Reads the server-wide run limits; with a field set, an admin changes
    * them. Zero clears a field. */
   serverRunLimits: (params: { cpus?: number; memory_bytes?: number; pids?: number } = {}) =>
     call<ServerRunLimits>('server.run_limits', params),
+  /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
+  serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
+    call<ServerLiveSessionLimit>('server.live_session_limit', params),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
@@ -853,10 +982,7 @@ export const api = {
     call<{ device: Device }>('member.device.approve', { device_id: deviceID, code }).then(
       (r) => r.device,
     ),
-  memberDeviceRevoke: (deviceID: string) =>
-    call<{ device: Device }>('member.device.revoke', { device_id: deviceID }).then(
-      (r) => r.device,
-    ),
+  memberDeviceRevoke: (deviceID: string) => call<MemberDeviceResult>('member.device.revoke', { device_id: deviceID }),
   memberIdentityList: (memberID: string) => call<MemberIdentities>('member.identity.list', { member_id: memberID }),
   /** Names an account the caller links to their own member; the link is shown only here. */
   memberIdentityLink: (params: { login?: string; email?: string }) =>
@@ -907,10 +1033,11 @@ export const api = {
     call<unknown>('workspace.owner.set', { workspace_id: workspaceID, member_id: memberID }),
   workspaceDelete: (workspaceID: string) =>
     call<{ ok: true }>('workspace.delete', { workspace_id: workspaceID }),
-  workspaceSettings: (params: { workspace_id: string; steer_others?: string }) =>
+  workspaceSettings: (params: { workspace_id: string; steer_others?: string; questions?: boolean }) =>
     call<{ workspace: Workspace }>('workspace.settings', {
       workspace_id: params.workspace_id,
-      steer_others: params.steer_others ?? '',
+      ...(params.steer_others === undefined ? {} : { steer_others: params.steer_others }),
+      ...(params.questions === undefined ? {} : { questions: params.questions }),
     }).then((r) => r.workspace),
   workspaceEnvironment: (workspaceID: string) =>
     call<WorkspaceEnvironment>('workspace.environment.get', { workspace_id: workspaceID }),
@@ -938,6 +1065,10 @@ export const api = {
   }) => call<WorkspaceMirrorResult>('workspace.mirror.configure', params),
   workspaceMirrorRefresh: (workspaceID: string) =>
     call<WorkspaceMirrorResult>('workspace.mirror.refresh', {
+      workspace_id: workspaceID,
+    }),
+  workspaceMirrorWarm: (workspaceID: string) =>
+    call<Record<string, never>>('workspace.mirror.warm', {
       workspace_id: workspaceID,
     }),
   workspaceMirrorAdopt: (workspaceID: string, generation: number, expectedCommit: string) =>
@@ -997,6 +1128,31 @@ export const api = {
     call<{ agents: AgentInfo[] }>('agent.list', {
       ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
     }).then((r) => r.agents),
+  agentLoginList: (agent: string) =>
+    call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
+  /** The logins with the running sign-in and the remembered share choice. */
+  agentLoginState: (agent: string) => call<AgentLoginListResult>('agent.login.list', { agent }),
+  /**
+   * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
+   * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
+   */
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
+    call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
+  /** Waits for the sign-in to end: the new login, or the reason it was not added. */
+  agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
+  /** Ends the sign-in and waits until what it made is removed. */
+  agentLoginCancel: (agent: string, loginID: string) => call<unknown>('agent.login.cancel', { agent, login_id: loginID }),
+  /** Refuses, in the server's words, while sessions use the default login; an older server answers method not found. */
+  agentLoginCheck: (agent: string) => call<unknown>('agent.login.check', { agent }),
+  agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
+  agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
+  /** Names every login once, `default` included, first to last. */
+  agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
+  agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
+    call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
+  /** Off moves teammates' sessions off the login. */
+  agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
+    call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
@@ -1034,6 +1190,11 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
+  memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
+  memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
+  memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),
+  memberSignInsImport: (params: MemberSignInsImportParams, signal?: AbortSignal) => call<MemberSignInsImportResult>('member.signins.import', params, signal),
+  auditList: (params: AuditListParams) => call<AuditListResult>('audit.list', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),
   watchUpdate: (params: WatchUpdateParams) => call<WatchResult>('watch.update', params),
@@ -1089,7 +1250,9 @@ export const api = {
   localLinkReset: () => local<{ deleted: string }>('link.reset'),
   /** Starts a sign-in at the edge; edge.status reports how it ends. */
   localEdgeLogin: (edge?: string) => local<EdgeLogin>('edge.login', edge ? { edge } : {}),
-  localEdgeStatus: () => local<EdgeStatus>('edge.status'),
+  /** With `notices`, the gateway asks each signed-in edge for its retiring
+   * notice: only for a screen that shows it, never in a polling loop. */
+  localEdgeStatus: (notices = false) => local<EdgeStatus>('edge.status', notices ? { notices } : {}),
   localEdgeServers: (edge: string) =>
     local<{ edge: string; servers: EdgeServer[] }>('edge.servers', { edge }),
   localEdgeHostKey: (serverID: string, edge: string) =>
@@ -1161,6 +1324,8 @@ export const api = {
     socketURL(`/ws/terminal?tab=${encodeURIComponent(tab)}`),
   assistantLoginSocket: (agent: string) =>
     socketURL(`/ws/terminal?assistant_login=${encodeURIComponent(agent)}`),
+  agentLoginSocket: (loginID: string) =>
+    socketURL(`/ws/terminal?agent_login=${encodeURIComponent(loginID)}`),
   eventsSocket: () => socketURL('/ws/events'),
   attachSocket: (runID: string) =>
     socketURL(`/ws/attach/${encodeURIComponent(runID)}`),

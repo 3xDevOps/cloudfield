@@ -18,7 +18,7 @@
 <tbody role="rowgroup">
 {{range .Owned}}<tr role="row">
 <td role="cell"><span class="name">{{.Name}}</span><code class="sub" data-label="Server id">{{.ID}}</code></td>
-<td role="cell" data-label="Before you delete">To hand it over, an admin of it runs <code>{{$.Data.Transfer}}</code>, naming another admin</td>
+<td role="cell" data-label="Before you delete">To hand it over, an admin of it runs <code>cloudfield {{$.Data.Transfer}}</code> or <code>aether {{$.Data.Transfer}}</code>, naming another admin</td>
 </tr>
 {{end}}</tbody>
 </table>

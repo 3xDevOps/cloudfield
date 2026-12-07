@@ -42,7 +42,7 @@ func TestRealEngineTranscribesFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(dir, engine)
+	svc := New(NewLocal(dir, engine))
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

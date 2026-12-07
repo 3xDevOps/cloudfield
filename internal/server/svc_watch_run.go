@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,7 +37,7 @@ func init() {
 			}
 		}
 		d.Runs.UseRunWaits(watches)
-		return &waitRefresher{bus: d.Bus, runs: d.Runs}, nil
+		return &waitRefresher{bus: d.Bus, runs: d.Runs, db: d.Store}, nil
 	})
 }
 
@@ -54,14 +55,29 @@ func (w storeWaitConditions) RunWaits(ctx context.Context, run domain.RunID) ([]
 	}
 	out := make([]scheduler.WaitCondition, 0, len(waits))
 	for _, c := range waits {
-		out = append(out, scheduler.WaitCondition{
+		condition := scheduler.WaitCondition{
 			Spec: c.Spec, CreatedAt: c.CreatedAt, State: c.WaitState,
 			LastCheckedAt: timeOf(c.LastCheckAt), SourceCheckedAt: timeOf(c.SourceCheckedAt), NextCheckAt: timeOf(c.NextCheckAt),
 			ConsecutiveFailures: c.Failures, ResolvedAt: timeOf(c.ResolvedAt), DeliveredAt: timeOf(c.DeliveredAt),
 			LastDeliveryError: c.DeliveryError,
-		})
+		}
+		condition.ReadySince, condition.QueueCheckedAt = readySince(c.Observed)
+		out = append(out, condition)
 	}
 	return out, nil
+}
+
+// readySince is when a wait's observation first read its pull request as
+// able to merge and not queued, with when the merge queue last answered;
+// zero when the observation says no such thing, or does not decode.
+func readySince(observed json.RawMessage) (ready, queueChecked time.Time) {
+	var o protocol.WaitObserved
+	if json.Unmarshal(observed, &o) != nil || o.InMergeQueue == nil || *o.InMergeQueue {
+		return time.Time{}, time.Time{}
+	}
+	ready, _ = time.Parse(time.RFC3339, o.ReadySince)
+	queueChecked, _ = time.Parse(time.RFC3339, o.QueueCheckedAt)
+	return ready, queueChecked
 }
 
 func timeOf(t *time.Time) time.Time {
@@ -72,17 +88,19 @@ func timeOf(t *time.Time) time.Time {
 }
 
 // waitRefresher has the scheduler judge a run's wait again whenever one of
-// its conditions changes.
+// its conditions changes, and start its wait for a wake over whenever its
+// protection or controller does.
 type waitRefresher struct {
 	bus  events.Bus
 	runs *scheduler.Scheduler
+	db   store.Store
 	stop context.CancelFunc
 	done chan struct{}
 }
 
 func (r *waitRefresher) Start(ctx context.Context) error {
 	sub, err := r.bus.Subscribe(ctx, events.SubscribeOptions{
-		Filter: events.Filter{Types: []events.Type{events.TypeRunWaitChanged}}, Buffer: 256,
+		Filter: events.Filter{Types: []events.Type{events.TypeRunWaitChanged, events.TypeRunProtected, events.TypeRunController}}, Buffer: 256,
 	})
 	if err != nil {
 		return fmt.Errorf("watch-run: follow run.wait.changed: %w", err)
@@ -100,7 +118,19 @@ func (r *waitRefresher) Start(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				p, _ := e.Payload.(events.RunWaitChangedPayload)
+				p, changed := e.Payload.(events.RunWaitChangedPayload)
+				if !changed {
+					// A member's control holds the mail of an attached
+					// subsession only.
+					if e.Type == events.TypeRunController {
+						run, err := r.db.GetRun(loop, e.RunID)
+						if err != nil || run.ParentRunID == "" || run.Detached {
+							continue
+						}
+					}
+					r.runs.MailHoldChanged(e.RunID)
+					continue
+				}
 				if err := r.runs.WaitChanged(loop, p.RunID); err != nil && loop.Err() == nil {
 					slog.Warn("watch-run: judge the run's wait again", "run", p.RunID, "error", err)
 				}

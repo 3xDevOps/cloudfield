@@ -100,7 +100,7 @@ const MetaErrorCode = "aether/error_code"
 
 // toolTimeout keeps a connector tool's answer inside ChatGPT's wait of
 // about 50 seconds.
-const toolTimeout = 40 * time.Second
+var toolTimeout = 40 * time.Second
 
 // LongCalls bounds how many of a server's connector tool calls run past
 // After at once, so calls that wait cannot hold every connection the edge
@@ -248,7 +248,14 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 			ctx, unwatch := c.long.watch(ctx, o.waits)
 			defer unwatch()
 			stripIDPrefixes(&in)
-			summary, out, err := run(ctx, c, in)
+			call := func() (string, any, error) { return run(ctx, c, in) }
+			var summary string
+			var out any
+			if c.surface.budget() > 0 {
+				summary, out, err = inTime(ctx, o, in, call)
+			} else {
+				summary, out, err = call()
+			}
 			if err != nil {
 				var ended errLongCalls
 				var mixed *untrustedError
@@ -546,6 +553,9 @@ func (l links) run(id string) string {
 	}
 	return string(l) + "/?run=" + url.QueryEscape(id)
 }
+
+// ClipText cuts agent text at the length the connector's reads cut it.
+func ClipText(text string) string { return clip(text, maxText) }
 
 func clip(text string, n int) string {
 	if r := []rune(text); len(r) > n {

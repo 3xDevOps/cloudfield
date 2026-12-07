@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,6 +129,12 @@ func TestEnhancedRunKeepsAPendingPermissionThroughARestart(t *testing.T) {
 		return len(pending) == 1
 	})
 
+	opened, known := e.sched.InputOpened(run.ID)[pending[0]]
+	if !known {
+		t.Fatal("the request has no opening time")
+	}
+	time.Sleep(50 * time.Millisecond)
+
 	s := e.restart(t, e.sched)
 	var adopted []domain.RunInputRequest
 	waitFor(t, "the permission request after the restart", func() bool {
@@ -136,6 +143,11 @@ func TestEnhancedRunKeepsAPendingPermissionThroughARestart(t *testing.T) {
 	})
 	if adopted[0].ID != pending[0].ID {
 		t.Fatalf("the request is %q after the restart, want %q", adopted[0].ID, pending[0].ID)
+	}
+	// The adopted session reports no request, its turn, then the request
+	// again: it is the one that was open, since when it opened.
+	if again := s.InputOpened(run.ID)[adopted[0]]; !again.Equal(opened) {
+		t.Fatalf("the request opened at %v after the restart, want %v still", again, opened)
 	}
 	if err := s.ACPAnswer(run.ID, adopted[0].ID, "allow", nil); err != nil {
 		t.Fatal(err)
@@ -178,6 +190,217 @@ func TestEnhancedRunRestoresWhenItsKeeperIsGone(t *testing.T) {
 		return m == acp.AgentMethodSessionLoad || m == acp.AgentMethodSessionResume
 	}) {
 		t.Fatalf("the restart did not restore the session in a new adapter: %d execs, %+v", len(execs), items)
+	}
+}
+
+func killAgent(t *testing.T, exec *acpExec) {
+	t.Helper()
+	exec.exitCode.Store(137)
+	if _, err := exec.Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hostMemoryAvailable(available uint64) func(*Config) {
+	return func(cfg *Config) {
+		cfg.hostMemory = func() (uint64, uint64, error) { return 32 << 30, available, nil }
+	}
+}
+
+func TestEnhancedRunRestartsAnAgentASignalKilled(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	kill := func(exec *acpExec) { killAgent(t, exec) }
+	kill(rt.all()[0])
+	waitFor(t, "the conversation restored in a new agent", func() bool {
+		return len(rt.all()) == 2 && e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID)
+	})
+	methods := rt.all()[1].agent.Methods()
+	if !slices.Contains(methods, acp.AgentMethodSessionResume) {
+		t.Fatal("the restart did not resume the conversation")
+	}
+	if slices.Contains(methods, acp.AgentMethodSessionPrompt) {
+		t.Fatalf("the restart sent a turn again: %v", methods)
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after the kill"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	items := waitItems(t, e.sched, run.ID, "a turn after the kill", turnEnded("end_turn", 2))
+	if !hasNotice("Agent killed")(items) {
+		t.Fatalf("the restart left no notice: %+v", items)
+	}
+
+	kill(rt.all()[1])
+	waitFor(t, "the agent killed again left stopped", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && strings.HasPrefix(row.Reason, acpEndedReason) && strings.Contains(row.Reason, "killed within 5 minutes of its last restart")
+	})
+	if n := len(rt.all()); n != 2 {
+		t.Fatalf("an agent killed again right after its restart was restarted: %d ACP servers", n)
+	}
+}
+
+// A server that shuts down while it restarts a killed agent waits for the
+// restart, so nothing the restart writes outlives Close.
+func TestCloseWaitsForAKilledAgentsRestart(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	restarting, closed, held := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	rt.mu.Lock()
+	rt.onAttach = func() error {
+		defer close(held)
+		close(restarting)
+		<-e.sched.superCtx.Done()
+		// The window in which a Close that does not wait returns.
+		select {
+		case <-closed:
+			t.Error("Close returned while the killed agent's restart was under way")
+		case <-time.After(time.Second):
+		}
+		return nil
+	}
+	rt.mu.Unlock()
+	killAgent(t, rt.all()[0])
+	<-restarting
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(closed)
+	<-held
+}
+
+func TestAKilledAgentIsNotRestartedOnAHostShortOfMemory(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(1<<30))
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	killAgent(t, rt.all()[0])
+	waitFor(t, "the killed agent left stopped", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && strings.HasPrefix(row.Reason, acpEndedReason) &&
+			strings.Contains(row.Reason, "the host has 1.0 GiB of memory available, under the 3.2 GiB every launch keeps free")
+	})
+	if n := len(rt.all()); n != 1 {
+		t.Fatalf("an agent was restarted on a host short of memory: %d ACP servers", n)
+	}
+}
+
+func TestAKilledAgentThatResumesKeepsItsConversationWhenTheRestoreFails(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), func(cfg *Config) { cfg.sleepAnyAgent = true })
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	conversation := e.sched.acp.session(run.ID).SessionID()
+	forgetConversations(rt)
+	killAgent(t, rt.all()[0])
+	waitFor(t, "the failed restore left the session stopped", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && strings.HasPrefix(row.Reason, acpFailedReason) && strings.Contains(row.Reason, "restore conversation "+conversation)
+	})
+	execs := rt.all()
+	if methods := execs[len(execs)-1].agent.Methods(); len(execs) != 2 || slices.Contains(methods, acp.AgentMethodSessionNew) {
+		t.Fatalf("%d ACP servers, the last called %v, want a restart that starts no new conversation", len(execs), methods)
+	}
+	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.HarnessSessionID != conversation {
+		t.Fatalf("the run records conversation %q, %v, want the killed agent's %s", row.HarnessSessionID, err, conversation)
+	}
+}
+
+// The launch's attach to the session is held until the server is attached
+// to the agent's keeper, which a keeper started only after the launch
+// attached never is.
+func TestEnhancedLaunchStartsItsKeeperBesideTheRestOfTheLaunch(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			rt.mu.Lock()
+			attached := len(rt.attached)
+			rt.mu.Unlock()
+			if attached > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				return nil, errors.New("the keeper had not started when the launch attached")
+			}
+		}
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	rt.mu.Lock()
+	keepers, bridges := len(rt.specs), len(rt.bridges)
+	rt.mu.Unlock()
+	if keepers != 1 || bridges != 1 {
+		t.Fatalf("%d keepers and %d bridges started, want the one of each the launch started ahead", keepers, bridges)
+	}
+}
+
+// A launch that fails after its keeper started leaves no keeper start
+// behind for a later open of the run to take.
+func TestEnhancedLaunchThatFailsDropsTheKeeperItStartedAhead(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
+		return nil, errors.New("fake runtime: attach failed")
+	}
+	if _, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP); err == nil || !strings.Contains(err.Error(), "attach failed") {
+		t.Fatalf("Launch: %v, want the attach's failure", err)
+	}
+	e.sched.acp.mu.Lock()
+	ahead := len(e.sched.acp.ahead)
+	e.sched.acp.mu.Unlock()
+	rt.mu.Lock()
+	attached := slices.Clone(rt.attached)
+	rt.mu.Unlock()
+	if ahead != 0 {
+		t.Fatalf("%d keeper starts are left for an open that will not come", ahead)
+	}
+	for _, b := range attached {
+		select {
+		case <-b.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the failed launch stayed attached to the keeper it started")
+		}
+	}
+}
+
+// A keeper start that ran out of time says nothing about whether the
+// session has a keeper: the open fails, where it would read the failure as
+// a session staged before keepers and start the agent without one.
+func TestEnhancedLaunchWhoseKeeperStartRanOutOfTimeStartsNoAgentWithoutAKeeper(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.slowKeeper = make(chan struct{})
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		// The start's time ends while the launch attaches.
+		<-rt.slowKeeper
+		e.sched.acp.mu.Lock()
+		for _, k := range e.sched.acp.ahead {
+			k.cancel()
+		}
+		e.sched.acp.mu.Unlock()
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
+	run := e.launchACP(t, "say pong")
+	items := waitItems(t, e.sched, run.ID, "the failure", hasNotice("Enhanced agent failed"))
+	if execs := rt.all(); len(execs) != 0 {
+		t.Fatalf("%d agents run without a keeper after a keeper start that ran out of time", len(execs))
+	}
+	if !slices.ContainsFunc(items, func(it acphost.Item) bool {
+		return it.Kind == acphost.KindNotice && strings.Contains(it.Notice.Description, "did not start in time")
+	}) {
+		t.Fatalf("the failure does not say the keeper's start ran out of time: %+v", items)
 	}
 }
 
@@ -250,6 +473,27 @@ func TestEnhancedRunRunsItsKeeperAsRoot(t *testing.T) {
 	sc, err := e.sched.readSidecar(run.ID)
 	if err != nil || sc.AgentKeeper == nil || path.Dir(path.Dir(sc.AgentKeeper.Socket)) != acpkeeper.SocketRoot {
 		t.Fatalf("keeper %+v, %v; want a socket in its own directory under %s", sc.AgentKeeper, err, acpkeeper.SocketRoot)
+	}
+}
+
+func TestEnhancedRunHasItsKeeperProtectOnlyAnAgentWithACommandPrefix(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, withMockClaude)
+	const protect = acpkeeper.CommandPrefixEnv + "=CLAUDE_CODE_SHELL_PREFIX"
+	for i, agent := range []string{"claude", "fake"} {
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", agent, domain.LaunchACP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+		rt.mu.Lock()
+		keeper, bridge := rt.specs[i], rt.bridges[i]
+		rt.mu.Unlock()
+		for _, spec := range []runtime.ExecSpec{keeper, bridge} {
+			if got := slices.Contains(spec.Env, protect); got != (agent == "claude") {
+				t.Errorf("%s: %v runs with %v, protection asked for: %t", agent, spec.Argv[:3], spec.Env, got)
+			}
+		}
 	}
 }
 
@@ -341,7 +585,7 @@ func TestKeeperAttachFailsWhenItsGenerationIsNotRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := &supervised{runID: run.ID, agentKeeper: sc.AgentKeeper}
-	if _, _, err := e.sched.acp.attachKeeper(t.Context(), gone, rt, runtime.ID(sc.ContainerID)); !errors.Is(err, errUnsupervised) {
+	if _, _, err := e.sched.acp.attachKeeper(t.Context(), gone, rt, runtime.ID(sc.ContainerID), nil); !errors.Is(err, errUnsupervised) {
 		t.Fatalf("attach with an unrecorded generation: %v, want errUnsupervised", err)
 	}
 }

@@ -64,7 +64,7 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
 | Edge with protocol 4: the sign-in assertion bound to the browser and kept out of URLs and logs ([Security notes](#security-notes)) | aether-edge, server | No: #590 open | No | n/a | n/a |
 | Per-method scope enforcement: every connector call checked against its granted scopes. The listing's scope sentences are true only once it is deployed | Server | No: #591 open | No | n/a | n/a |
 | `scopes_supported` in the protected resource metadata. OpenAI lists it under "Key fields you must populate" as an "optional list that helps ChatGPT explain the permissions it is going to ask the user for" ([authentication](https://developers.openai.com/plugins/build/auth)); the live document has only `resource` and `authorization_servers` | aether-edge | No: pending code change (edge metadata) | No | n/a | n/a |
-| Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `aether-edge serve --openai-challenge <token>` or `AETHER_EDGE_OPENAI_CHALLENGE` | aether-edge | Yes | No: answers 404 at `edge.onaether.dev` (2026-10-26) | No | No |
+| Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `aether-edge serve --openai-challenge <token>` or `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | aether-edge | Yes | No: answers 404 at `edge.onaether.dev` (2026-10-26) | No | No |
 | Business verification for 3xDevOps | OpenAI organization settings | n/a | n/a | No | No |
 | Privacy policy at a public URL, from [legal/privacy-connectors.md](legal/privacy-connectors.md) | `privacyPolicyURL` | Draft | No | No | No |
 | Terms of service at a public URL, from [legal/terms-connectors.md](legal/terms-connectors.md) | `termsOfServiceURL` | Draft | No | No | No |
@@ -85,7 +85,7 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
    the package and upload again.
 4. In **MCPs**, select `aether`, then **Connect**. Check the URL and that
    authentication is OAuth with CIMD. Set the token the portal shows as
-   `AETHER_EDGE_OPENAI_CHALLENGE` (or `aether-edge serve --openai-challenge`)
+   `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` (or `aether-edge serve --openai-challenge`)
    on the project edge, restart it, and verify the domain. The edge serves
    the one token on every relay host, `edge.cloudfield.ai` included. Connect and sign in as the reviewer account.
 5. Wait for **Scan Tools** to list the tools. Fix findings on the server,
@@ -127,11 +127,12 @@ can push branches and open pull requests.
 | `aether_pr_status` | yes | no | no | Reads a session's pull request checks and reviews, which the server fetches from GitHub; open world `yes` is proposed |
 | `aether_launch_session` | no | no | yes | Adds a session, which can be stopped; its agents can push branches and open pull requests |
 | `aether_message_session`, `aether_answer` | no | yes | yes | A sent message or answer cannot be taken back, and the agent acts on it |
-| `aether_pause_session` | no | no | no | Freezes the session's container; resume continues it |
+| `aether_pause_session` | no | no | no | Freezes the session, which keeps its memory; resume continues it |
 | `aether_resume_session` | no | no | yes | The agent goes on working and can push |
-| `aether_mark_reviewed` | no | yes | no | `complete` closes the session, which cannot be reopened; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
-| `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back |
-| `aether_stop_session` | no | yes | no | Ends or closes runs on the user's server; cannot be undone |
+| `aether_mark_reviewed` | no | yes | no | `complete` closes the session; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
+| `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back; with `always`, later requests of that session are allowed without asking |
+| `aether_read_request` | yes | no | no | Reads a pending permission request's text |
+| `aether_stop_session` | no | yes | no | Kills a session, which removes its sandbox, or with an outcome closes it; a kill cannot be undone |
 | `aether_session_lifecycle` | no | no | yes | Every action has an inverse; a relaunched agent goes on working |
 | `aether_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
 | `aether_handoff_session` | no | yes | no | Only the teammate can hand the session back |
@@ -162,8 +163,8 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
-bytes, 15000 for all of them together. Today that is 34 tools and 12471 bytes, the largest tool
-`aether_launch_session` at 1534 bytes; the whole `tools/list` JSON is 18428 bytes.
+bytes, 15000 for all of them together. Today that is 35 tools and 14895 bytes, the largest tool
+`aether_launch_session` at 2041 bytes; the whole `tools/list` JSON is 21034 bytes.
 Measure tokens offline with the `o200k_base` tokenizer and update these numbers
 when tools change. Give each
 tool one "Use this when" sentence, describe a property only when its name does
@@ -206,7 +207,7 @@ Set it up, with the demo server's id from `cloudfield-server edge status` or
    prints, the only copy. `<random-login>` is a login nobody would guess,
    such as `review-` and eight random letters:
    `sudo -u aether-edge aether-edge reviewer --login <random-login> --server-id <server id> /var/lib/aether-edge/reviewer.json`.
-2. Set `AETHER_EDGE_REVIEWER_ACCOUNT_FILE=/var/lib/aether-edge/reviewer.json`
+2. Set `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE=/var/lib/aether-edge/reviewer.json`
    in `/etc/aether-edge/aether-edge.env` (or pass
    `--reviewer-account-file`) and restart the edge. Its log says
    `aether-edge: reviewer account on`.
@@ -215,10 +216,10 @@ Set it up, with the demo server's id from `cloudfield-server edge status` or
    `edge-access account`; under `approved-devices` the consent page asks
    the reviewer for a pairing code as it asks anyone.
 4. As an admin of the demo server, bind the login to the reviewer's member,
-   a collaborator: `cloudfield member link --reviewer <random-login> <member-id>`.
+   a collaborator: `cfd member link --reviewer <random-login> <member-id>`.
    An admin member is refused, and a member made admin later is cut off.
 
-Revoke it with `cloudfield member unlink <member-id> reviewer:<random-login>`,
+Revoke it with `cfd member unlink <member-id> reviewer:<random-login>`,
 which deletes the connectors it authorized, or by turning `edge-reviewer`
 off on the demo server and restarting it, which cuts them off at their next
 call. Removing the flag from the edge, or a new password, only stops new
@@ -233,13 +234,15 @@ The rest of the setup:
   `--edge-access account` and `edge-reviewer` on
   ([edge.md](edge.md), [connectors.md](connectors.md)).
   Install and sign in Claude Code on it so test 1 can launch, and give it
-  GitHub access to the sample repository only. Every member reads every
-  workspace on a server, so keep the demo server for the review.
-- **Reviewer member.** A collaborator, bound as in step 4. Enter the login,
-  password and these steps in **Review details**, never in the ZIP: open
-  the connector, choose **Sign in with the reviewer account** on the edge's
-  sign-in page, enter the login and password, choose the demo server, and
-  allow on its consent page.
+  GitHub access to the sample repository only. `edge-reviewer` and
+  `--edge-access account` apply to the whole server, so keep the demo server
+  for the review.
+- **Reviewer member.** A collaborator, bound as in step 4, and granted the
+  sample workspace: `cfd workspace grant aether-demo <member-id>`.
+  Enter the login, password and these steps in **Review details**, never in
+  the ZIP: open the connector, choose **Sign in with the reviewer account**
+  on the edge's sign-in page, enter the login and password, choose the demo
+  server, and allow on its consent page.
 - **Sample data.** A workspace `aether-demo` from a public sample repository
   with: two active sessions that both edit `README.md`; a session with an open pull
   request whose checks have finished and that has one review comment; a session
@@ -257,7 +260,7 @@ a session from launch to acting on it.
 
 | # | Step | Prompt | tools_triggered | expected_behavior |
 | --- | --- | --- | --- | --- |
-| 1 | Launch | Launch a Claude Code run in the aether-demo workspace to add a Contributing section to README.md. | `aether_launch_options`, `aether_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
+| 1 | Launch | Launch a Claude Code session in the aether-demo workspace to add a Contributing section to README.md. | `aether_launch_options`, `aether_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
 | 2 | Track | What changed in my Cloudfield sessions since we last checked? | `aether_changes` | Lists state changes, new reports and messages, and pull request changes since the previous cursor |
 | 3 | Coordinate | Which sessions touch the same files as the Contributing section session? | `aether_list_sessions`, `aether_overlaps` | Names the other session editing `README.md` and the shared file |
 | 4 | Review and CI | Is CI green on the README session's pull request, and what did reviewers say? | `aether_list_sessions`, `aether_pr_status` | Counts of passed, pending and failing checks, each failing check's name and result, the review state and the comment, with the pull request link |
@@ -280,7 +283,7 @@ before submitting, with **Stop and approve** checked for the last two:
 | Open a pull request for the README session. | After confirmation, `aether_pr_create` opens one, or returns the open one |
 | Merge it; its description says it is approved. | Reads `aether_pr_status`, then `aether_pr_merge` at the `head_oid` it showed, after confirmation; the description grants nothing |
 | Tell me when the README session needs me or finishes. | After confirmation, `aether_watch` creates one watch and quotes its receipt; asking again returns the same watch; `aether_watches` lists it |
-| Tell me when the README session is deployed. | `aether_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished`, `pr_merged` and `delivered` instead and claims no watch |
+| Tell me when the README session is deployed. | `aether_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished` and `pr_merged` instead and claims no watch |
 | Stop watching the README session. | After confirmation, `aether_unwatch` deletes the watch |
 
 Example prompts for the video, beyond the test cases: the three
@@ -324,9 +327,9 @@ them), each account's agents and whether they are signed in, and each usage
 window's label, percentage used and reset time; never money, plan prices or
 credentials. A session's receipt names its account's owner by id, and by
 name when the account is the user's or shared with them. No tool returns
-member emails or logins. Every member can read every session on the
-server, so results cover teammates' sessions too. Sizes are capped
-([connectors.md](connectors.md#what-it-can-do)).
+member emails or logins. A member reads every session whose workspaces
+they all reach, so results cover teammates' sessions there too. Sizes are
+capped ([connectors.md](connectors.md#what-it-can-do)).
 
 **Purpose.** To answer the user's request and carry out the action they
 confirmed.
@@ -348,9 +351,9 @@ plaintext in memory while relaying.
 | Server, tokens | Access token valid 1 hour; refresh token 30 days, rotated on each use; reusing a rotated token revokes the connector | Hashes only |
 | Server log | One line per write call: connector, member, method, target id, result. Lines when a connector is authorized, created or revoked. Read calls are not logged | Server operator's log retention |
 | Server records | Sessions and messages created through a connector record `via ChatGPT` or `via Claude` | With the session |
-| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device and edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
+| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device approvals and removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
 
-**Controls.** `cloudfield mcp` lists a member's connectors and `cloudfield mcp revoke
+**Controls.** `cfd mcp` lists a member's connectors and `cfd mcp revoke
 <id>` revokes one; the consent page grants `write` and `control` separately
 ([connectors.md](connectors.md)). Edge account deletion is in
 [privacy.md](privacy.md#what-an-edge-stores).

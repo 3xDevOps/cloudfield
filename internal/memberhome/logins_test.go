@@ -119,6 +119,51 @@ func TestInspectReadsWhatTheSignInSaved(t *testing.T) {
 	}
 }
 
+// A home holding several sign-ins is labelled subscription, then API key,
+// then keyless Console sign-in.
+func TestClaudeIdentityOrderOfSeveralSignIns(t *testing.T) {
+	sub := map[string]string{claudeCredentialPath: subscriptionLogin}
+	key := map[string]string{claudeConfigPath: `{"primaryApiKey":"test-not-a-key"}`}
+	legacyKey := map[string]string{claudeLegacyConfigPath: `{"primaryApiKey":"test-not-a-key"}`}
+	profile := map[string]string{
+		AnthropicProfileDir + "/configs/default.json":     `{"authentication":{"type":"user_oauth"}}`,
+		AnthropicProfileDir + "/credentials/default.json": `{"access_token":"test-console-access","refresh_token":"test-console-refresh"}`,
+	}
+	for _, tc := range []struct {
+		name  string
+		files []map[string]string
+		want  string
+	}{
+		{"none", nil, ""},
+		{"subscription", []map[string]string{sub}, LoginSubscription},
+		{"api key", []map[string]string{key}, LoginAPIKey},
+		{"legacy api key", []map[string]string{legacyKey}, LoginAPIKey},
+		{"profile", []map[string]string{profile}, LoginConsole},
+		{"subscription and api key", []map[string]string{sub, key}, LoginSubscription},
+		{"subscription and profile", []map[string]string{sub, profile}, LoginSubscription},
+		{"api key and profile", []map[string]string{key, profile}, LoginAPIKey},
+		{"all three", []map[string]string{sub, key, profile}, LoginSubscription},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, files := range tc.files {
+				for rel, content := range files {
+					writeLoginFile(t, dir, rel, content)
+				}
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			got, err := claudeIdentity(root, claudeCredentialPath, []string{claudeLegacyConfigPath, claudeConfigPath}, AnthropicProfileDir)
+			if err != nil || got.Kind != tc.want {
+				t.Fatalf("claudeIdentity = %+v, %v; want kind %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // Settle keeps what identifies the login and drops the sign-in's scratch,
 // so the configuration copy that held an account and any backups of it go.
 func TestSettleKeepsTheIdentityAndDropsTheScratch(t *testing.T) {
@@ -263,5 +308,24 @@ func TestIdentityOfAnOversizedConfiguration(t *testing.T) {
 	writeLoginFile(t, dir, LoginConfig, `{"pad":"`+strings.Repeat("p", maxIdentityConfigBytes)+`"}`)
 	if got, err := l.Inspect("mem-ada", "claude", "lgn-one0000000"); err != nil || got != (LoginIdentity{Kind: LoginSubscription, Plan: "max"}) {
 		t.Fatalf("Inspect = %+v, %v", got, err)
+	}
+}
+
+// An identity field with a line or paragraph separator is dropped, as one
+// with a control character is; so is a name written with a zero-width
+// non-joiner or joiner, which some scripts use between letters.
+func TestIdentityDropsSeparatorsAndZeroWidthJoiners(t *testing.T) {
+	for _, name := range []string{"Ada\u2028Org", "Ada\u2029Org", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937"} {
+		l := newTestLogins(t)
+		dir, err := l.Add("mem-ada", "claude", "lgn-one0000000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLoginFile(t, dir, LoginCredentials, subscriptionLogin)
+		writeLoginFile(t, dir, LoginConfig, `{"oauthAccount":{"emailAddress":"ada@example.test","organizationUuid":"org-ada","organizationName":"`+name+`"}}`)
+		got, err := l.Inspect("mem-ada", "claude", "lgn-one0000000")
+		if err != nil || got.OrganizationName != "" || got.Email != "ada@example.test" {
+			t.Fatalf("Inspect with organisation %q = %+v, %v; want the name dropped and the rest kept", name, got, err)
+		}
 	}
 }

@@ -31,8 +31,8 @@ func (s *Server) Local(member domain.MemberID) *Local {
 	return &Local{s: s, member: member}
 }
 
-// AssistantLocal is Local for member's built-in assistant, whose calls a
-// handler can tell apart with fromAssistant.
+// AssistantLocal is Local for member's built-in assistant, whose calls and
+// streams a handler can tell apart with fromAssistant.
 func (s *Server) AssistantLocal(member domain.MemberID) *Local {
 	return &Local{s: s, member: member, assistant: true}
 }
@@ -42,6 +42,15 @@ type assistantCallKey struct{}
 func fromAssistant(ctx context.Context) bool {
 	via, _ := ctx.Value(assistantCallKey{}).(bool)
 	return via
+}
+
+// assistantLease refuses a control lease the Assistant names: only a client
+// that took control holds one, and the Assistant never does.
+func assistantLease(ctx context.Context, method string, lease protocol.ACPLease) *protocol.Error {
+	if !fromAssistant(ctx) || lease == (protocol.ACPLease{}) {
+		return nil
+	}
+	return invalidParams(method + ": control_session_id and control_generation are not accepted from the Assistant; it holds no control lease")
 }
 
 // ConnectorLocal is Local for connector connectorID, which client (such as
@@ -66,6 +75,9 @@ func (l *Local) Call(ctx context.Context, method string, params json.RawMessage)
 		ctx = context.WithValue(ctx, assistantCallKey{}, true)
 	}
 	if l.id != nil {
+		if err := domain.CheckClientName(l.id.connectorClient); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("connector %s is refused: %v", l.id.connector, err)}
+		}
 		ctx = domain.WithVia(context.WithValue(ctx, connIdentityKey{}, *l.id), l.id.connectorClient)
 	}
 	return l.s.dispatch(ctx, l.member, method, params)
@@ -178,6 +190,9 @@ func (l *Local) open(ctx context.Context, header, ack any, serve func(context.Co
 		_ = server.Close()
 		_ = client.Close()
 		return nil, errors.New("sshd: server closed")
+	}
+	if l.assistant {
+		ctx = context.WithValue(ctx, assistantCallKey{}, true)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {

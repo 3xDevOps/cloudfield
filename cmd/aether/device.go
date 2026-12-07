@@ -28,7 +28,7 @@ func init() {
 func runDevice(args []string) error {
 	const usage = "usage: cloudfield device <list|approve <code or device-id>|revoke <device-id>>"
 	if len(args) < 1 {
-		return fmt.Errorf("%s", usage)
+		return errors.New(named(usage))
 	}
 	switch {
 	case args[0] == "list" && len(args) == 1:
@@ -38,7 +38,7 @@ func runDevice(args []string) error {
 	case args[0] == "revoke" && len(args) == 2:
 		return deviceChange(protocol.MethodMemberDeviceRevoke, protocol.MemberDeviceRevokeParams{DeviceID: args[1]}, "revoked")
 	}
-	return fmt.Errorf("%s", usage)
+	return errors.New(named(usage))
 }
 
 // deviceList prints your devices, or every member's for an admin.
@@ -76,6 +76,9 @@ func deviceChange(method string, params any, verb string) error {
 			return err
 		}
 		fmt.Printf("%s device %s %q of member %s\n", verb, res.Device.ID, res.Device.Label, res.Device.MemberID)
+		if res.SlackMessageError != "" {
+			fmt.Println("slack last message failed: " + visible(res.SlackMessageError))
+		}
 		return nil
 	})
 }
@@ -98,7 +101,7 @@ func deviceApprove(codeOrID string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("device approve: not approved; a person must check the device shown above and confirm with y in their own terminal: aether device approve %s, or approve it from the dashboard's Needs you card", codeOrID)
+			return fmt.Errorf("device approve: not approved; a person must check the device shown above and confirm with y in their own terminal: cloudfield device approve %s, or approve it from the dashboard's Needs you card", codeOrID)
 		}
 		var res protocol.MemberDeviceResult
 		params := protocol.MemberDeviceApproveParams{Code: lookup.Code, DeviceID: found.Device.ID}

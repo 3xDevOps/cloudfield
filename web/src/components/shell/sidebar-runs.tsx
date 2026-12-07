@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { reopen } from '@/components/failure'
 import { openToSide } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
@@ -19,17 +19,19 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou, type StateContext } from '@/lib/needs-you'
-import { groupOf, runLabel, stateWords, toneOf, type PresentationState } from '@/lib/status'
+import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
 import { targetRoute } from '@/routes/board/card-action'
+import { useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
 import { useDeviceNeeds, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
+import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { childRunsText, hiddenByMine, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, hiddenByMine, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
 import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
-import type { RunStatusCause, RunWait } from '@/lib/types'
+import type { RunWait } from '@/lib/types'
 
 export const runRowSelector = '#sidebar-runs [data-run-row]'
 
@@ -87,10 +89,14 @@ function useRovingRows(region: React.RefObject<HTMLElement | null>) {
 }
 
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
+  useEndedRuns()
   const listed = useSidebarGroups()
-  const groups = regroup ? regroup(listed) : listed
   const mineOnly = useStore((s) => s.mineOnly)
   const workspace = useStore((s) => s.activeWorkspace)
+  const regrouped = regroup ? regroup(listed) : listed
+  // Finished rows the server has not been asked for keep the group, and with it the way to them.
+  const unread = useOlderRuns(workspace, false).left > 0 && !regrouped.some((group) => group.key === 'finished')
+  const groups = unread ? [...regrouped, { key: 'finished' as const, label: groupLabel.finished, runs: [], count: 0 }] : regrouped
   const ctx = useStateContext()
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
@@ -195,6 +201,9 @@ const reviewRows = 3
 function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; expanded: boolean; toggled: boolean; onToggle: () => void }) {
   const listID = `sidebar-group-${group.key}`
   const [all, setAll] = useState(false)
+  // Finished counts the rows the server has not been asked for too.
+  const older = useOlderRuns(useStore((s) => s.activeWorkspace), false)
+  const count = group.key === 'finished' ? group.count + older.left : group.count
   const extra = group.key === 'review' ? group.runs.length - reviewRows : 0
   const runs = extra > 0 && !all ? group.runs.slice(0, reviewRows) : group.runs
   return (
@@ -211,7 +220,7 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
           >
             <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
             <span className="truncate">{group.label}</span>
-            <CountBadge className="ml-auto">{group.count}</CountBadge>
+            <CountBadge className="ml-auto">{count}</CountBadge>
           </Button>
         </h2>
         {group.key === 'working' && <MineToggle />}
@@ -227,6 +236,13 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
             </Button>
           </li>
         )}
+        {expanded && group.key === 'finished' && older.left > 0 && (
+          <li>
+            <Button variant="link" size="sm" className="ml-5.5 text-ui-sm" disabled={older.reading} onClick={older.more}>
+              Show older ({older.left})
+            </Button>
+          </li>
+        )}
       </ul>
     </div>
   )
@@ -234,7 +250,8 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
 
 function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) {
   const settled = tree.settled ?? []
-  const below = tree.children.length + settled.length
+  const unread = tree.childRuns?.unread ?? 0
+  const below = tree.children.length + settled.length + unread
   const foldable = tree.children.filter((child) => group !== 'needs-you' || !child.needsYou).length
   const [expanded, setExpanded] = useState(below > 0)
   const [settledShown, setSettledShown] = useState(false)
@@ -252,23 +269,28 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
     setExpanded((open) => !open)
   }, [])
   const shown = expanded ? tree.children : tree.children.filter((child) => child.needsYou)
-  const finished = expanded || foldable === 0 ? settled : []
+  const listed = expanded || foldable === 0
+  const finished = listed ? settled : []
+  // The finished subsessions the store has not read: opening the list reads their newest page.
+  const older = listed ? unread : 0
+  const parents = useMemo(() => [tree.run.id], [tree.run.id])
+  const subsessions = useSubsessions(parents, older > 0 && settledShown)
   const openID = useStore((s) => settled.find((row) => onScreen(s, row.run.id))?.run.id)
   return (
     <>
       <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} onToggle={toggle} />
-      {shown.length + finished.length > 0 && (
+      {shown.length + finished.length + older > 0 && (
         <ul aria-label={`Sessions in ${runLabel(tree.run)}`}>
           {shown.map((child) => (
             <li key={child.run.id} className={connectors}>
               <RunRowItem tree={{ ...child, children: [] }} />
             </li>
           ))}
-          {finished.length > 0 && (
+          {finished.length + older > 0 && (
             <li className={cn(connectors, 'flex h-7 items-center coarse:h-11')}>
               <Button variant="quiet" size="sm" className="ml-1 gap-1 text-ui-sm" aria-expanded={settledShown} onClick={() => setSettledShown(!settledShown)}>
                 <ChevronRight className={cn(chevronTurn, settledShown && 'rotate-90')} />
-                {settledShown ? 'Hide finished' : `${finished.length} finished`}
+                {settledShown ? 'Hide finished' : `${finished.length + older} finished`}
               </Button>
             </li>
           )}
@@ -277,6 +299,13 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
               <RunRowItem tree={{ ...child, children: [] }} />
             </li>
           ))}
+          {settledShown && older > 0 && (
+            <li className={cn(connectors, 'flex h-7 items-center coarse:h-11')}>
+              <Button variant="link" size="sm" className="ml-1 text-ui-sm" disabled={subsessions.reading} onClick={() => subsessions.more(tree.run.id)}>
+                Show older ({older})
+              </Button>
+            </li>
+          )}
         </ul>
       )}
     </>
@@ -339,7 +368,7 @@ function RunRowItem({ tree, subsessions = 0, expanded, onToggle }: { tree: RunTr
       since={tree.since}
       workspaceName={tree.workspaceName}
       counts={tree.childRuns ? `${childRunsText(tree.childRuns)} · ${childRunCounts(tree.childRuns)}` : ''}
-      childCount={tree.childRuns?.members.length}
+      childCount={tree.childRuns && childRunCount(tree.childRuns)}
       subsessions={subsessions}
       expanded={expanded}
       onToggle={onToggle}
@@ -353,7 +382,7 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
   waiting: boolean
   reason: string
   next?: string
-  cause?: RunStatusCause
+  cause?: StateCause
   wait?: RunWait
   since: string
   workspaceName?: string
@@ -375,7 +404,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   waiting: boolean
   reason: string
   next?: string
-  cause?: RunStatusCause
+  cause?: StateCause
   wait?: RunWait
   since: string
   workspaceName?: string
@@ -411,6 +440,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     workspaceName,
     title,
     words.detail,
+    run.warning,
     counts,
     unopened && 'Not opened yet',
     timeAgo(since),

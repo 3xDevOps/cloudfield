@@ -27,6 +27,17 @@ func (e pushRefusal) Error() string { return e.msg }
 
 func (e pushRefusal) Is(target error) bool { return target == ErrPushPrecondition }
 
+// ErrNoAetherRemote marks the precondition refusal of a repository with
+// no aether or cloudfield remote for the linked server, so a caller that
+// knows the link can name the command that adds it.
+var ErrNoAetherRemote = errors.New("the repository has no aether or cloudfield remote for this server")
+
+type noRemoteRefusal struct{ pushRefusal }
+
+func (e noRemoteRefusal) Is(target error) bool {
+	return target == ErrNoAetherRemote || e.pushRefusal.Is(target)
+}
+
 // ErrPushRejected marks a push git ran and the workspace refused as a
 // non-fast-forward. The compare that ran first found the push safe, so
 // this is the workspace branch moving in between: the caller compares
@@ -54,37 +65,38 @@ const pushTimeout = 10 * time.Minute
 // stalled network mount is the only way to exceed it.
 const queryTimeout = 10 * time.Second
 
-// Push seeds the workspace by running one `git push -u aether
+// Push seeds the workspace by running one `git push -u <remote>
 // refs/heads/<branch>:refs/heads/<branch>` in repo. The refspec is
 // fully qualified so the push can carry nothing but that one branch: it
 // cannot be read as a force refspec, and it stays unambiguous when a tag
 // shares the branch's name. `--no-follow-tags` holds even for a user
 // whose `push.followTags` would otherwise send tags along.
 //
-// The branch must already exist locally and the `aether` remote must
-// already be set (link.repo writes it).
+// The branch must already exist locally and the remote CheckoutRemote
+// picks for cfg must already be set (link.repo writes it).
 //
 // It returns everything git printed. On failure the output is folded
 // into the error too, so the caller can show git's own words.
-func Push(repo, branch string) (string, error) {
+func Push(cfg cli.Config, repo, branch string) (string, error) {
 	if repo == "" {
 		return "", errors.New("localops: repo path is required")
 	}
 	if !usableBranch(branch) {
 		return "", fmt.Errorf("localops: %q is not a usable branch name", branch)
 	}
-	if err := pushPreflight(repo, branch); err != nil {
+	remote, err := pushPreflight(cfg, repo, branch)
+	if err != nil {
 		return "", err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
 	refspec := "refs/heads/" + branch + ":refs/heads/" + branch
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "push", "--no-follow-tags", "-u", "aether", refspec)
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "push", "--no-follow-tags", "-u", remote.Name, refspec)
 	// Nothing here can answer git's own credential prompt. This does not
 	// reach ssh, which asks for a key passphrase on its own terminal; the
 	// push timeout is what bounds that case.
-	env, err := remoteEnv(repo)
+	env, err := remoteEnv(remote)
 	if err != nil {
 		return "", err
 	}
@@ -127,50 +139,68 @@ func usableBranch(branch string) bool {
 	return !strings.HasPrefix(branch, "-")
 }
 
-// AetherRemoteURL returns the URL a push to repo's `aether` remote would
-// land in, or "" when the repository has no such remote. The URL carries
-// the workspace ID, so a caller can tell which workspace this repository
-// is wired to before pushing to it. `--push` is what makes the answer
-// the push destination: a hand-set `remote.aether.pushurl` overrides the
-// fetch URL, and without it git reports the fetch URL anyway.
-func AetherRemoteURL(repo string) (string, error) {
+// Remote is a clone's git remote for a linked server. URL is where a push
+// to it lands, so it carries the workspace id the clone is wired to.
+type Remote struct {
+	Name string
+	URL  string
+}
+
+// CheckoutRemote picks repo's remote for the server cfg links: the aether
+// remote wherever it points, as before, so a caller's workspace check names
+// it; with no aether remote, a cloudfield remote whose push URL is on cfg's
+// git host. A cloudfield remote elsewhere is the person's own and is never
+// picked. The zero Remote is a repository with neither.
+func CheckoutRemote(cfg cli.Config, repo string) (Remote, error) {
 	names, err := remotes(repo)
 	if err != nil {
-		return "", err
+		return Remote{}, err
 	}
-	if !slices.Contains(names, "aether") {
-		return "", nil
+	for _, name := range []string{"aether", "cloudfield"} {
+		if !slices.Contains(names, name) {
+			continue
+		}
+		url, err := pushURL(repo, name)
+		if err != nil {
+			return Remote{}, err
+		}
+		if _, onHost := cfg.GitURLWorkspace(url); name == "aether" || onHost {
+			return Remote{Name: name, URL: url}, nil
+		}
 	}
+	return Remote{}, nil
+}
+
+// pushURL is where a push to repo's remote name lands. `--push` is what
+// makes the answer the push destination: a hand-set pushurl overrides the
+// fetch URL, and without it git reports the fetch URL anyway.
+func pushURL(repo, name string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "remote", "get-url", "--push", "aether").CombinedOutput()
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "remote", "get-url", "--push", name).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git remote get-url --push aether: %w: %s", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git remote get-url --push %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// AetherPushURLs lists every URL a push to repo's aether remote goes to: a
-// remote can carry several pushurl entries, and git pushes to each.
-func AetherPushURLs(repo string) ([]string, error) {
+// PushURLs lists every URL a push to repo's remote name goes to: a remote
+// can carry several pushurl entries, and git pushes to each.
+func PushURLs(repo, name string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "remote", "get-url", "--push", "--all", "aether").CombinedOutput()
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "remote", "get-url", "--push", "--all", name).CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("git remote get-url --push --all aether: %w: %s", err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("git remote get-url --push --all %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return strings.Fields(string(out)), nil
 }
 
-// remoteEnv is the environment of a git command that dials repo's aether
-// remote: no credential prompt, since nothing here can answer one, and
-// aether edge-ssh when the remote is an edge link.
-func remoteEnv(repo string) ([]string, error) {
-	url, err := AetherRemoteURL(repo)
-	if err != nil {
-		return nil, err
-	}
-	ssh, err := cli.GitSSHEnv(url)
+// remoteEnv is the environment of a git command that dials remote: no
+// credential prompt, since nothing here can answer one, and edge-ssh when
+// the remote is an edge link.
+func remoteEnv(remote Remote) ([]string, error) {
+	ssh, err := cli.GitSSHEnv(remote.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -179,25 +209,25 @@ func remoteEnv(repo string) ([]string, error) {
 
 // pushPreflight refuses, before git dials anything, the states a user
 // can only fix in their own repository. Each refusal says what to do
-// next.
-func pushPreflight(repo, branch string) error {
+// next. It returns the remote CheckoutRemote picks for cfg.
+func pushPreflight(cfg cli.Config, repo, branch string) (Remote, error) {
 	if err := gitQuiet(repo, "rev-parse", "--git-dir"); err != nil {
-		return pushRefusal{repo + " is not a git repository"}
+		return Remote{}, pushRefusal{repo + " is not a git repository"}
 	}
 	if err := gitQuiet(repo, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-		return pushRefusal{repo + " has no commits yet; make your first commit, then push"}
+		return Remote{}, pushRefusal{repo + " has no commits yet; make your first commit, then push"}
 	}
 	if err := gitQuiet(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-		return pushRefusal{missingBranchMessage(repo, branch)}
+		return Remote{}, pushRefusal{missingBranchMessage(repo, branch)}
 	}
-	names, err := remotes(repo)
+	remote, err := CheckoutRemote(cfg, repo)
 	if err != nil {
-		return fmt.Errorf("localops: read git remotes: %w", err)
+		return Remote{}, fmt.Errorf("localops: read git remotes: %w", err)
 	}
-	if !slices.Contains(names, "aether") {
-		return pushRefusal{repo + " has no aether remote yet; add it first with the Add remote button or `aether link --repo`"}
+	if remote.Name == "" {
+		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no aether or cloudfield remote for this server; add one named aether with the Add remote button or `%s link <server-address-or-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
 	}
-	return nil
+	return remote, nil
 }
 
 // missingBranchMessage names the branch the workspace expects and, when

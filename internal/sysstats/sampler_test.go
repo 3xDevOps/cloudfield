@@ -297,3 +297,33 @@ func TestCgroupMemoryPressureReadsAvg60(t *testing.T) {
 		t.Fatalf("CgroupMemoryPressure = %v, %v, want 12.5", got, err)
 	}
 }
+
+// Without the cpu controller cpu.stat has no nr_* lines and there is no
+// cpu.max; without pressure there is no cpu.pressure.
+func TestCgroupCPUReadsStatPressureAndLimit(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := CgroupCPU(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CgroupCPU of a gone cgroup = %v, want not-exist", err)
+	}
+	write("cpu.stat", "usage_usec 5000\nuser_usec 4000\nsystem_usec 1000\n")
+	if got, err := CgroupCPU(dir); err != nil || got != (CgroupCPUStat{UsageUsec: 5000}) {
+		t.Fatalf("CgroupCPU without the cpu controller = %+v, %v", got, err)
+	}
+	write("cpu.stat", "usage_usec 9000\nuser_usec 8000\nsystem_usec 1000\nnr_periods 60\nnr_throttled 12\nthrottled_usec 340000\nnr_bursts 0\n")
+	write("cpu.pressure", "some avg10=1.00 avg60=2.00 avg300=0.50 total=7700000\nfull avg10=0 avg60=0 avg300=0 total=10\n")
+	write("cpu.max", "200000 100000\n")
+	got, err := CgroupCPU(dir)
+	if err != nil || got.UsageUsec != 9000 || got.Periods != 60 || got.Throttled != 12 || got.ThrottledUsec != 340000 ||
+		got.PressureSomeUsec == nil || *got.PressureSomeUsec != 7700000 || got.QuotaCores != 2 {
+		t.Fatalf("CgroupCPU = %+v, %v; want 60 periods, 12 throttled, 7.7 s waited, 2 CPUs", got, err)
+	}
+	write("cpu.max", "max 100000\n")
+	if got, err := CgroupCPU(dir); err != nil || got.QuotaCores != 0 {
+		t.Fatalf("CgroupCPU with no limit = %+v, %v", got, err)
+	}
+}

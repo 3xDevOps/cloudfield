@@ -16,8 +16,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
@@ -113,10 +115,12 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		return fail(cfg.Out, protocol.CodeInvalidRequest, "a command is required; use --help for command usage")
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		return writeHelp(cfg.Out, "", cfg.Name)
+		return writeHelp(cfg.Out, "", cfg.Name, "")
 	}
-	if len(args) >= 2 && (args[len(args)-1] == "-h" || args[len(args)-1] == "--help") {
-		return writeHelp(cfg.Out, strings.Join(args[:len(args)-1], " "), cfg.Name)
+	textAfterDashes := args[0] == "knowledge" && slices.Contains(args[:len(args)-1], "--")
+	if len(args) >= 2 && (args[len(args)-1] == "-h" || args[len(args)-1] == "--help") && !textAfterDashes {
+		command := strings.Join(args[:len(args)-1], " ")
+		return writeHelp(cfg.Out, command, cfg.Name, optInUsage(ctx, cfg.Socket, command))
 	}
 
 	var result any
@@ -142,6 +146,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		result, err = report(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
 	case "terminal", "browser", "control", "artifact":
 		result, err = developmentCommand(ctx, cfg.Socket, args[0], args[1:], cfg.In)
+	case "knowledge":
+		result, err = knowledgeCommand(ctx, cfg.Socket, args[1:])
 	case "memory":
 		return memoryCommand(ctx, cfg, args[1:])
 	case "subsession":
@@ -183,6 +189,7 @@ Run "aether-internal <command> --help" for command options.
 var commandUsages = map[string]string{
 	"hook":       hookUsage,
 	"subsession": childUsage,
+	"knowledge":  knowledgeUsage,
 	"status": `usage: aether-internal status [--json]
 
 Print this session's identity, peers, unread count, and capabilities
@@ -198,6 +205,7 @@ last_sent: your newest message to it, sent, held, delivered, acked or retired. U
 a peer's run_id with send --to or ask --to. A viewer-owned session has no peers;
 it can only reply to questions it was asked. status lists the most relevant
 peers; any other live session's run_id works with send --to and ask --to too.
+vm_held_back, if present, says this session's VM was held back for CPU, frozen or saved.
 `,
 	"skill": `usage: aether-internal skill [terminal|browser|git|subsessions]
        aether-internal skill --hooks
@@ -238,10 +246,10 @@ Delivery and denials work as for send. To ask the user, report needs-input.
 Reply to the sender of one durable question. A body file of "-" reads standard input.
 Answer only what was asked; never include secrets or credentials.
 `,
-	"report": `usage: aether-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... (--summary <text> | --summary-file <path>) [--evidence-ref <ref>] [--idempotency-key <key>]
+	"report": `usage: aether-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... (--summary <text> | --summary-file <path>) [--body <text> | --body-file <path>] [--evidence-ref <ref>] [--idempotency-key <key>]
 
-Record your state: end every turn with exactly one report, as your last
-action. aether-internal skill lists which outcome your role reports when.
+Record your state: report once every turn, when its work is done; your role
+card says whether your reply goes before or after it. aether-internal skill lists which outcome your role reports when.
 Subagents and spawned workflows never report; they return their results to
 the agent that started them.
 Success and failure: verify the changed behavior and collect required evidence
@@ -251,15 +259,21 @@ sessions have one success or failure per launch. A subsession's report goes to i
 parent session. ` + coordhooks.ReviewRule + `
 Blocked is nonterminal and may repeat; its summary is the Needs you reason at
 turn end, not while input is open.
+A success, failure or blocked report may carry a body of up to 12 KiB with
+--body or --body-file: the full result, such as a review's findings. A
+subsession's parent reads it with the report, in the same inbox message, so
+put findings there and do not send them as separate messages first. A longer
+body is refused: shorten it, or commit the rest to a file and name it.
 Needs-input is nonterminal and takes no --evidence-ref: the summary is one
 specific question shown as the Needs you reason at turn end. End your turn
 after it; the reply arrives as your next prompt. Refused for Background sessions.
 Waiting is nonterminal and takes no --evidence-ref: ` + coordhooks.WaitingUse + `
 The summary is what you wait on, and your next turn clears it. Only Enhanced
-sessions, managed Claude Code launches and native pi/omp/OpenCode integrations are
-resumed by mail while idle; elsewhere, in Background sessions and while status
-shows protected, never report waiting: wait inside your turn with
-inbox --wait 30 instead.
+sessions, managed Claude Code launches, Standard Codex on its app-server,
+native pi/omp/OpenCode integrations and Standard Copilot/Gemini/Cursor
+sessions are resumed by mail while idle; elsewhere,
+in Background sessions and while status shows protected, never report
+waiting: wait inside your turn with inbox --wait 30 instead.
 --until, only with waiting and at most 4 times, names a condition Cloudfield
 watches for you: pr:<owner>/<repo>#<n>:merged,
 pr:<owner>/<repo>#<n>:checks[@<head-sha>] (name the commit you pushed) or
@@ -276,7 +290,7 @@ failure instead.
 Use a fresh idempotency key for each new report, including each new waiting,
 answered or needs-input report. Only a retry of the same report reuses its
 key: the same key with another outcome, --for, --until or summary is refused with a
-conflict, and so is a superseded report's key. Every accepted report appears in aether timeline.
+conflict, and so is a superseded report's key. Every accepted report appears in cloudfield timeline.
 A summary file of "-" reads standard input.
 When live capabilities advertise artifact retain, deliberately retain reviewed
 captures before a terminal report can clean up the session; pass its packet_id as
@@ -284,8 +298,56 @@ captures before a terminal report can clean up the session; pass its packet_id a
 `,
 }
 
-// writeHelp writes command's usage, naming the command name as it was run.
-func writeHelp(out io.Writer, command, name string) (int, error) {
+// askOwnerUsage follows ask's usage where coord.status lists
+// protocol.CapabilityAskOwner.
+const askOwnerUsage = `
+usage: aether-internal ask --owner --option <id>=<label>... --default <id> [--pick <id> [--reason <text>]]
+           [--deadline <5m..24h>] [--urgency blocking|soon|fyi] [--in-person] (--body <text> | --body-file <path>) [--idempotency-key <key>]
+
+--owner asks the person who owns this session and returns a question_id at
+once: keep working. Their answer arrives in your inbox; if nobody answers by
+the deadline (2h unless --deadline says otherwise), the default is taken and
+your inbox says so. Make the default the option cheapest to undo; skipping a
+gate, such as merging without a review or without pictures, is never one.
+Set --in-person for releases, tags, credentials, repository settings and
+security disclosure: only a person in the Cloudfield app or CLI may answer.
+A session and its lead's other live subsessions hold at most 3 open questions.
+Report needs-input only when nothing can proceed without an answer.
+`
+
+// reportQuestionsUsage follows report's usage where coord.status lists
+// protocol.CapabilityReportQuestions.
+const reportQuestionsUsage = `
+--questions-file <path>, with any outcome, names a JSON list of up to 3
+questions for your owner, each {"text", "options": [{"id", "label"}], "pick",
+"reason", "default", "deadline_minutes", "urgency", "in_person"} as for
+ask --owner; each is listed until answered, and the result's question_ids
+names them. A question written only in the summary reaches nobody.
+`
+
+// optInUsage is the help a command has beyond today's where coord.status
+// on socket lists the capability for it; none when status is unavailable.
+func optInUsage(ctx context.Context, socket, command string) string {
+	add := map[string]struct{ capability, text string }{
+		"ask":    {protocol.CapabilityAskOwner, askOwnerUsage},
+		"report": {protocol.CapabilityReportQuestions, reportQuestionsUsage},
+	}[command]
+	if add.text == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var status protocol.CoordStatusResult
+	if coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status) != nil ||
+		!slices.Contains(status.Capabilities, add.capability) {
+		return ""
+	}
+	return add.text
+}
+
+// writeHelp writes command's usage and extra, naming the command name as
+// it was run.
+func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 	text, ok := commandUsages[command]
 	if !ok {
 		text, ok = memoryUsages[command]
@@ -293,8 +355,8 @@ func writeHelp(out io.Writer, command, name string) (int, error) {
 	if !ok {
 		text, ok = developmentHelp(command)
 	}
-	if fields := strings.Fields(command); !ok && len(fields) > 0 && fields[0] == "subsession" {
-		text, ok = childUsage, true
+	if fields := strings.Fields(command); !ok && len(fields) > 0 && (fields[0] == "subsession" || fields[0] == "knowledge") {
+		text, ok = commandUsages[fields[0]], true
 	}
 	if command == "" {
 		text, ok = topUsage, true
@@ -302,7 +364,7 @@ func writeHelp(out io.Writer, command, name string) (int, error) {
 	if !ok {
 		return fail(out, protocol.CodeMethodNotFound, "unknown command: "+command)
 	}
-	if _, err := io.WriteString(out, coordhooks.Named(text, name)); err != nil {
+	if _, err := io.WriteString(out, coordhooks.Named(text+extra, name)); err != nil {
 		return ExitFailure, fmt.Errorf("write help: %w", err)
 	}
 	return ExitOK, nil
@@ -384,6 +446,9 @@ const skillBootstrap = `Inspect current state and messages:
   aether-internal --help
 Status is a bounded summary, not the full task. Its capabilities describe
 current authority; help describes syntax, not permission.
+A shell command that changes directory and then removes by a relative path,
+such as cd <dir> && rm -rf *, can wait for a person to approve it (Claude
+Code asks before it): remove by absolute path instead.
 `
 
 const skillWorkflow = `Coordination and completion:
@@ -477,6 +542,9 @@ func writeSkill(raw io.Writer, status *protocol.CoordStatusResult, cli string) (
 		case "":
 		case coordhooks.RoleInteractive:
 			guide = coordhooks.ReportGuide(g) + ordinaryOutcomes
+			if g.AsksOwner() {
+				guide += coordhooks.AskOwnerRule + "\n"
+			}
 		case coordhooks.RoleBackground:
 			guide = coordhooks.ReportGuide(g) + backgroundOutcomes
 		}
@@ -547,13 +615,30 @@ func send(ctx context.Context, socket string, args []string, in io.Reader, errOu
 func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (protocol.CoordAskResult, error) {
 	fs := newFlags("ask")
 	to := fs.String("to", "", "peer session ID from aether-internal status")
+	owner := fs.Bool("owner", false, "ask the person who owns this session (only when the workspace's questions setting is on)")
 	body := fs.String("body", "", "question body")
 	bodyFile := fs.String("body-file", "", "read question from a file, or - for stdin")
 	key := fs.String("idempotency-key", "", "stable key used to replay this mutation")
+	options := optionList{}
+	fs.Var(&options, "option", "with --owner: an answer as <id>=<label> (repeatable)")
+	pick := fs.String("pick", "", "with --owner: the option id you would choose")
+	reason := fs.String("reason", "", "with --owner: why you pick it")
+	fallback := fs.String("default", "", "with --owner: the option id taken at the deadline")
+	deadline := fs.Duration("deadline", 0, "with --owner: when the default is taken, 5m to 24h (default 2h)")
+	urgency := fs.String("urgency", "", "with --owner: blocking, soon or fyi")
+	inPerson := fs.Bool("in-person", false, "with --owner: only a person in the Cloudfield app or CLI may answer")
 	if err := parseFlags(fs, args); err != nil {
 		return protocol.CoordAskResult{}, err
 	}
-	if err := positionalBody(fs.Args(), to, body); err != nil {
+	target := to
+	if *owner {
+		if *to != "" {
+			return protocol.CoordAskResult{}, usageError("choose one of --to and --owner")
+		}
+		ownerTarget := protocol.CoordAskOwner
+		target = &ownerTarget
+	}
+	if err := positionalBody(fs.Args(), target, body); err != nil {
 		return protocol.CoordAskResult{}, err
 	}
 	text, err := resolveBody(*body, *bodyFile, in)
@@ -568,6 +653,17 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 		return protocol.CoordAskResult{}, err
 	}
 	p := protocol.CoordAskParams{ToRunID: *to, Body: text, IdempotencyKey: idempotencyKey}
+	if *owner {
+		if *deadline%time.Minute != 0 {
+			return protocol.CoordAskResult{}, usageError("--deadline is whole minutes, such as 30m or 2h")
+		}
+		p.To = protocol.CoordAskOwner
+		p.CoordQuestionChoice = protocol.CoordQuestionChoice{Options: options, Pick: *pick, Reason: *reason, Default: *fallback,
+			DeadlineMinutes: int(*deadline / time.Minute), Urgency: *urgency, InPerson: *inPerson}
+		if err := protocol.ValidateQuestion(text, p.CoordQuestionChoice); err != nil {
+			return protocol.CoordAskResult{}, usageError(err.Error())
+		}
+	}
 	var out protocol.CoordAskResult
 	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordAsk, p, &out); err != nil {
 		return out, err
@@ -612,11 +708,14 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	waitingFor := fs.String("for", "", "with waiting: agents, ci or process")
 	summary := fs.String("summary", "", "bounded outcome summary")
 	summaryFile := fs.String("summary-file", "", "read summary from a file, or - for stdin")
+	body := fs.String("body", "", "with success, failure or blocked: the full result, such as findings")
+	bodyFile := fs.String("body-file", "", "read the body from a file")
 	key := fs.String("idempotency-key", "", "stable key used to replay this mutation")
 	refs := stringList{}
 	fs.Var(&refs, "evidence-ref", "evidence reference (repeatable)")
 	until := untilList{}
 	fs.Var(&until, "until", "with waiting: wake when this resolves, one of "+protocol.WaitGrammar+" (repeatable, at most 4)")
+	questionsFile := fs.String("questions-file", "", "a JSON list of up to 3 questions for your owner (only when the workspace's questions setting is on)")
 	positional := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		positional, args = args[0], args[1:]
@@ -630,6 +729,14 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	case positional != "":
 		*outcome = positional
 	}
+	// Flag parsing stops at the summary's first word, so a flag after it
+	// would be read as summary text and dropped.
+	for _, a := range fs.Args() {
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && fs.Lookup(name) != nil {
+			return protocol.CoordReportResult{}, usageError(fmt.Sprintf("flag %s after the summary; put flags before it", a))
+		}
+	}
 	if *summary == "" && fs.NArg() > 0 {
 		*summary = strings.Join(fs.Args(), " ")
 	}
@@ -637,16 +744,55 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	if err != nil {
 		return protocol.CoordReportResult{}, err
 	}
+	if *bodyFile == "-" || *body == "-" {
+		return protocol.CoordReportResult{}, usageError("report: the body is read from --body or a file, not from standard input")
+	}
+	full, err := resolveText(*body, *bodyFile, in, protocol.CoordMaxReportBodyBytes)
+	if err != nil {
+		return protocol.CoordReportResult{}, err
+	}
+	if err = protocol.ValidateReportBody(text, full); err != nil {
+		return protocol.CoordReportResult{}, usageError(err.Error())
+	}
+	var questions []protocol.CoordQuestion
+	if *questionsFile != "" {
+		if *questionsFile == "-" {
+			return protocol.CoordReportResult{}, usageError("report: questions are read from a file, not from standard input")
+		}
+		raw, rerr := resolveText("", *questionsFile, in, maxQuestionsFileBytes)
+		if rerr != nil {
+			return protocol.CoordReportResult{}, rerr
+		}
+		if uerr := json.Unmarshal([]byte(raw), &questions); uerr != nil {
+			return protocol.CoordReportResult{}, usageError("report: --questions-file: " + uerr.Error())
+		}
+	}
 	idempotencyKey, err := mutationKey("report", *key, errOut)
 	if err != nil {
 		return protocol.CoordReportResult{}, err
 	}
-	p := protocol.CoordReportParams{Outcome: *outcome, Summary: text, EvidenceRefs: append([]string(nil), refs...), IdempotencyKey: idempotencyKey, WaitingFor: *waitingFor, Until: append([]string(nil), until...)}
+	p := protocol.CoordReportParams{Outcome: *outcome, Summary: text, Body: full, EvidenceRefs: append([]string(nil), refs...), IdempotencyKey: idempotencyKey, WaitingFor: *waitingFor, Until: append([]string(nil), until...), Questions: questions}
 	var out protocol.CoordReportResult
 	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordReport, p, &out); err != nil {
 		return out, err
 	}
-	return out, nil
+	return out, protocol.CheckReportBody(full, out)
+}
+
+// maxQuestionsFileBytes bounds report --questions-file: three questions at
+// their largest, with room for JSON escapes.
+const maxQuestionsFileBytes = 64 << 10
+
+type optionList []protocol.CoordQuestionOption
+
+func (o *optionList) String() string { return fmt.Sprint(*o) }
+func (o *optionList) Set(value string) error {
+	id, label, ok := strings.Cut(value, "=")
+	if !ok {
+		return errors.New("an option is <id>=<label>")
+	}
+	*o = append(*o, protocol.CoordQuestionOption{ID: id, Label: label})
+	return nil
 }
 
 type untilList []string
@@ -706,13 +852,19 @@ func positionalBody(args []string, target, body *string) error {
 	return nil
 }
 
-func resolveBody(body, file string, in io.Reader) (result string, retErr error) {
+func resolveBody(body, file string, in io.Reader) (string, error) {
+	return resolveText(body, file, in, protocol.CoordMaxBodyBytes)
+}
+
+// resolveText is body, or the content of file, or of in for "-", refused
+// above limit bytes.
+func resolveText(body, file string, in io.Reader, limit int) (result string, retErr error) {
 	if body != "" && file != "" {
 		return "", usageError("choose one of --body and --body-file")
 	}
 	if file == "" && body != "-" {
-		if len(body) > protocol.CoordMaxBodyBytes {
-			return "", usageError(fmt.Sprintf("body exceeds %d bytes", protocol.CoordMaxBodyBytes))
+		if len(body) > limit {
+			return "", usageError(fmt.Sprintf("body exceeds %d bytes", limit))
 		}
 		return body, nil
 	}
@@ -731,12 +883,12 @@ func resolveBody(body, file string, in io.Reader) (result string, retErr error) 
 		}()
 		r = f
 	}
-	data, err := io.ReadAll(io.LimitReader(r, protocol.CoordMaxBodyBytes+1))
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 	if err != nil {
 		return "", fmt.Errorf("read body: %w", err)
 	}
-	if len(data) > protocol.CoordMaxBodyBytes {
-		return "", usageError(fmt.Sprintf("body exceeds %d bytes", protocol.CoordMaxBodyBytes))
+	if len(data) > limit {
+		return "", usageError(fmt.Sprintf("body exceeds %d bytes", limit))
 	}
 	return string(data), nil
 }

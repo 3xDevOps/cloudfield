@@ -27,7 +27,7 @@ first to install and sign in to an agent. Other terms are in the
 Like Standard, an Enhanced session acts without asking by default. You can switch
 the session to a mode that asks (Claude Code, Codex and Gemini offer one).
 
-`claude`, `codex` and `pi` need their adapter installed: `cloudfield agent add
+`claude`, `codex` and `pi` need their adapter installed: `cfd agent add
 <name> --enhanced` installs the agent and its adapter
 ([Enhanced adapters](harnesses.md#enhanced-adapters)).
 
@@ -46,7 +46,7 @@ in **New session** or in the **Default mode** select on the **Agents** page, and
 **New session** starts on it. A launch from **New session** saves the
 agent, mode and model on the server, so every device starts from them
 ([Saved launch choices](teams.md#saved-launch-choices)). For an agent with no remembered mode, **New session** starts on Enhanced when the agent's Enhanced mode is installed, and on Standard
-otherwise; `cloudfield session` and the connector do so
+otherwise; `cfd session` and the connector do so
 whenever no mode is named. **New session** lists Enhanced first and marks it
 **Recommended**. Before an agent's Enhanced mode is installed, **Set up**
 suggests Enhanced for Codex, oh-my-pi, OpenCode, Copilot, Gemini and Cursor,
@@ -57,17 +57,34 @@ Enhanced.
 ## Launch an Enhanced session
 
 ```sh
-cloudfield session "fix the flaky login test" --agent codex --mode enhanced
-cloudfield session "fix the flaky login test" --agent claude --mode enhanced --model opus --effort high
+cfd session "fix the flaky login test" --agent codex --mode enhanced
+cfd session "fix the flaky login test" --agent claude --mode enhanced --model opus --effort high
 ```
 
-`--mode` takes `standard`, `enhanced` or `background` on `cloudfield session` and
-`cloudfield template save`. The task is the session's
+`--mode` takes `standard`, `enhanced` or `background` on `cfd session` and
+`cfd template save`. The task is the session's
 first prompt. An agent with no ACP command is refused:
 
 ```text
 scheduler: harness "custom" has no command for mode "acp"
 ```
+
+The launch returns once the session's sandbox runs, without waiting for the
+agent to start. A message sent while the agent starts is held: `run.inject`
+answers `outcome: "queued"`, the message reads **Queued**, and the agent gets
+the task first, then each held message in the order sent. If the agent does
+not start, each held message reads `not_sent` with the error that stopped it
+([Restarts and failures](#restarts-and-failures)). A stop or an option
+change in that window runs once the start has ended, a switch to Standard
+is refused until the agent has reported its session, and a turn cancel or an
+answer is refused with `scheduler: the Enhanced agent is not running: the
+agent is still starting`. A server that shuts
+down in that window waits for the start to end. One killed in that window
+turns held messages `not_sent` with `agent connection closed`; the next
+server process starts the agent again, sets its mode, model and effort, and
+sends it the task. Background
+sessions still wait for the agent, so their launch reports a start that
+failed.
 
 `--model` is set after the session opens, so the launch itself still
 succeeds. If the agent rejects it, the session runs on the agent's default
@@ -96,14 +113,293 @@ driven over ACP fails rather than run at the default. An effort you pick later
 from the composer menu becomes the session's recorded effort and survives a reopen
 and a switch to Standard, like the model.
 
+To change either on a running Enhanced session from a shell:
+
+```sh
+cfd session set <session-id> --model opus --effort high
+```
+
+Give one flag or both. Each value is one the agent offers, as in the composer
+menu, and is recorded like a pick there. `cfd agent models <agent>`
+lists models and `cfd agent list --json` each agent's `effort_levels`.
+The command prints what the agent reports afterwards, such as
+`session <session-id> set to model opus, effort high`, which can differ from
+what you typed: Claude Code's adapter takes `Sonnet` as `sonnet`.
+`cfd timeline <session-id>` then shows the note
+`set model opus, effort high` with the member who ran it. A value the agent
+refuses fails with its reason:
+
+```text
+cloudfield: rpc error -32603: set the session's model: acphost: session/set_config_option: {"code":-32603,"message":"Internal error","data":{"details":"Invalid value for config option model: xyz"}}
+```
+
+The model is set first and stays changed if the effort then fails: the error
+then ends with `; the session is now set to model <model>`, and the timeline
+note names the model alone. The effort levels can depend on the model, and an
+agent with no option for one is refused:
+
+```text
+cloudfield: rpc error -32602: scheduler: the session's agent offers no such option: effort
+```
+
+A paused session is refused, and the error names
+`cloudfield resume <session-id>`. A Standard session is refused too, because
+its model and effort change only inside the agent's own terminal:
+
+```text
+cloudfield: rpc error -32002: run.option.set: session run-d6ay38tj8j is a Standard session, where the model and effort change only inside the agent's own terminal: run cloudfield attach run-d6ay38tj8j and change them there, or run cloudfield session switch run-d6ay38tj8j --mode enhanced first
+```
+
+The error names `cloudfield session switch` only when the session's agent can
+switch a running session ([Switching a running agent](#switching-a-running-agent)).
+
 The session's sandbox is the same as a Standard session's, with the same image, home,
 retention, Pause and Close. The agent's ACP server runs beside a login shell,
 and the **Terminal** tab is that shell: use it to log the agent in or inspect
 the checkout ([terminal.md](terminal.md)).
 
+## Spare sessions
+
+A launch waits for a session VM to boot and for the agent to start. With
+`session-runtime vm`, the server skips that wait by keeping **spare
+sessions**: a session VM with its checkout and an agent that is started
+and has opened no conversation. A launch that a spare matches becomes that
+spare. No member can see a
+spare. It is in no session list, count, notification or event, and
+`cfd kill <session-id>` of one answers that the session is not found.
+On **Insights → System** it is in nobody's list of sandboxes or container
+layers. A super admin sees it only in the count of **Other sandboxes** and,
+by its member, among the largest storage owners.
+
+- **Kinds of launch.** A spare is made for one kind of launch of one
+  member: a workspace, an agent, the account whose default login it runs
+  on, a permission tier, limits, and whether a lead session starts it as a
+  subsession. The subsessions of all your lead sessions are one kind: a
+  spare serves whichever lead starts one next. You keep a **pool** of 2
+  spares for each kind you launched in the last 8 hours, and 3 for 2 hours
+  after two launches of the kind came within 10 seconds, at most 12 in
+  all. After the 2 hours the server removes the spare made first of a kind
+  that still has 3. The server keeps at most 16 for all members. 12 are four kinds
+  at 3 or six at 2; on the production host no member launched more than
+  four kinds of subsession in 8 hours. At 12, a kind that
+  has no spare takes the place of one of the kind you launched longest ago.
+  On the production host the 2 would have served 91 to 94 of 100
+  subsessions, where a spare for each lead served 31 to 66.
+- **Which launches.** An Enhanced session in one repository, on your
+  default login or on the default login of an account shared with you, from
+  the dashboard, the CLI or a connector, and a subsession a lead session
+  starts. A launch on an added or per-use login, one moved to another
+  account by usage fallback, one with extra repositories or a Linear issue,
+  one that waited for room, one of an agent that takes its effort only
+  when it starts (GitHub Copilot CLI), one that names a model for an agent
+  that takes it in its environment (OpenCode with `--model`), and a
+  subsession in a workspace with a
+  [setup script](environments.md#setup-script) leaves no spare and claims
+  none. The rule behind the list: a spare's sandbox started with what is in
+  its kind and nothing else of a launch, so a launch that would start in
+  another sandbox is one no spare stands in for.
+  A launch a template's schedule fired does not count as you being at work,
+  but claims your spare when it matches.
+- **When one is made.** Once the agent of a launch has opened its
+  conversation, the server makes a spare you lack, for the kind that has
+  the fewest and then the one you launched last, one at a time. Every
+  spare starts at the head of the workspace's base branch. None starts
+  while a launch of yours runs or its agent still opens: making one takes
+  about 10 seconds of a VM's CPU, which the session that just began would
+  wait for. Opening the launch dialog in a workspace counts as a launch for
+  the kinds you launched there yourself: their 8 hours start again and
+  missing spares are made. It is no launch for the 10 seconds above: the
+  launch that follows the dialog does not make the pool 3. A launch of
+  yours while a spare still starts
+  cancels that start, which begins again after the launch. A kind whose
+  spare could not be made, as when memory is short, gets no more until your
+  next launch of it.
+- **What it costs while it waits.** Once its agent has started, the server
+  stops the spare's vCPUs with Cloud Hypervisor's pause, as it does for a
+  session [asleep in memory](failure-handling.md#sessions-in-vms). A
+  waiting spare uses no CPU and keeps the memory it held. The claim runs it
+  again and sets its clock. A spare is not a sleeping session: it is never
+  saved to disk, `--vm-unload-after` does not apply to it, and it is
+  removed when its 8 hours end or the host needs its memory.
+- **Claim.** Your launch becomes the spare of its kind when the spare is
+  the session that launch would start now but for its commit: the same
+  member, account, workspace, agent, permission tier, limits, profile
+  snapshot and sandbox (image, user, mounts, environment, secrets, installed agent
+  programs and agent command). The launch makes the spare's branch, named
+  after the task, and returns the spare's session. As after a launch with
+  no spare, the rest follows the launch: the waiting agent opens its
+  conversation (ACP `session/new`), in the checkout as it is then and with
+  the instructions, memory brief and MCP server a launch without a spare
+  sends; the server sets the mode, `--model` and `--effort` and sends the
+  task as the agent's first prompt. A message you send meanwhile reaches
+  the agent after the task. The agent's process is not started again,
+  unless it refuses the conversation: then the server starts it again in
+  the same VM, as a launch without a spare starts it.
+- **The launch's commit.** A spare starts at the head of the workspace's
+  base branch. A launch from another commit or base branch, as every
+  subsession is, which starts from its lead's commit on its lead's branch,
+  has the claim switch the spare's checkout there before the agent opens
+  its conversation. The commit may be ahead of the spare's, behind it or
+  on a history that diverged. The server sends the VM the commit's objects
+  from the workspace's repository, with no fetch from a remote. The
+  checkout then is the one a session started from that commit has: its
+  files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
+  session's base branch, its fork point, its diff history and its diff
+  watch are your launch's, so its changes and every diff in **Files** count
+  from there, also after its VM is stopped and started. Two things make
+  such a launch a miss, since the spare cannot
+  become that session: a file in the spare's checkout that its base does
+  not have, tracked, untracked or ignored (a spare's first boot records
+  every file's stat data in its index, so the claim checks this without
+  reading the files); and a workspace
+  [setup script](environments.md#setup-script), which ran in the spare at
+  the spare's base. Every subsession in a workspace with a setup script
+  would miss, so no spare is kept for subsessions there and none is
+  reserved.
+- **Subsessions.** When a lead session starts a subsession and one of your
+  spares for subsessions waits, the subsession gets that spare's session
+  ID, and its launch claims that spare alone. The spare's sandbox started
+  with `AETHER_SUBSESSION=1`, as every subsession's does, and names no
+  lead: the lead is recorded with the reservation, and the agent's
+  instructions name it when the conversation opens. The server chooses the
+  subsession's account and login when the lead asks for it, as it does
+  again when the subsession starts, and reserves a spare for that launch.
+  A subsession no spare can stand in for (extra repositories, a Linear
+  issue in its task or on its lead, an added login, also one the server
+  chose because it comes first among the account's logins, a move to
+  another account by usage fallback, a workspace with a setup script, a
+  model its agent takes in its environment) reserves
+  none. Nor does one that is queued behind its lead's limit of busy
+  subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
+  stays for your other leads. A spare whose subsession is cancelled or
+  refused before it starts is removed.
+- **Miss.** When anything else differs, the spare is removed and the
+  launch runs as it does without one. A subsession starts once its spare is
+  gone, since it starts under the same session ID. No other launch waits
+  for that removal.
+- **Busy caches.** The claim compares the spare under your cache lock,
+  which another start of yours holds until its VM has booted. A launch that
+  finds the lock held leaves the spare and runs as it does without one. A
+  subsession starts once the lock is free, and then claims its spare.
+- **Removal.** A spare is removed 8 hours after your last launch of its
+  kind, when memory or disk runs short
+  ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
+  when its workspace is deleted, when the share of
+  the account it runs on is revoked or its login turned off for shares, and
+  when you or the owner of the account it runs on are removed, merged into
+  another member, change role or lose a workspace grant. Nothing of a spare
+  is kept, so its removal kills the processes of its VM and asks nothing of
+  the guest, whose vCPUs are stopped.
+- **Server restart.** A spare that waits with its vCPUs stopped stays as it
+  is while the server restarts or updates. The next server keeps it in the
+  pool of the same kind of launch, a spare for subsessions under no lead as
+  before, after it has checked again what the start of a new spare checks: you, the account's owner and the workspace exist, the agent
+  still starts an Enhanced session that takes an effort while it runs, the
+  account's default login is shared with you, signed in and not billed per
+  use, and you and the account's owner reach the workspace. It removes a
+  spare that fails a check, so a share revoked while no server ran leaves
+  none. It also removes one made more than 8 hours ago, one that was
+  still starting, being claimed or reserved for a subsession when the server
+  stopped, one past the limits above or past 2 of its kind, one a server
+  from before the pools made for the subsessions of one lead, and one whose
+  VM a server with another
+  [guest protocol](vm-guest.md) started. Kept spares count toward the
+  pool's 2, so none is made beside them; a kind that had 3 keeps the 2
+  made last, since the next server does not know of the burst.
+  A kept spare is at the commit the base branch had when it was made, and
+  the claim switches its checkout to your launch's commit as it does for
+  any spare. The next server does not run a kept
+  spare's VM and starts no agent in it. The claim runs the VM and attaches
+  to the agent the last server started, through that agent's
+  [keeper](#restarts-and-failures), which kept what the agent answered when
+  it was initialized (ACP `initialize`). The agent is neither started nor
+  initialized again: it opens its first conversation for your launch, as
+  the agent of a spare this server made does. So a kept spare saves your
+  launch what any spare saves: the VM's boot, the checkout and the agent's
+  start. When the server cannot attach to the agent as it waited, the
+  spare is a miss: it is removed and your launch runs as it does without
+  one. The VM keeps the helper of the server that started it, as a session
+  that ran through the update does. A kind of launch outlives a restart
+  only with its spare, whose 8 hours then count from when it was made.
+
+A spare never serves another member, account, workspace or permission
+tier: a subsession is reserved only under a spare of its own member,
+workspace, agent, account and tier, the claim compares member, account and
+workspace with the launch and its sandbox with the one the launch would
+start, checks your access to the workspace again, and your launch has
+passed the checks of the account's share before it looks for a spare. A
+spare carries nothing from one lead to another: it has had no prompt, its
+agent has opened no conversation, so it has read no instruction file,
+started no MCP server and written no transcript, and its checkout is
+switched only while it holds nothing but its base. A spare nobody claims
+leaves no transcript in your home.
+
+What follows from an agent whose process started before the launch:
+
+- What the agent's process reads when it starts, before any conversation,
+  is from the spare's start, up to 8 hours before your launch. Claude
+  Code's adapter (0.86.0) reads nothing of your home or the checkout then:
+  Claude Code itself starts with the conversation, so `~/.claude/settings.json`
+  (hooks), `~/.claude.json` (MCP servers), `~/.claude/CLAUDE.md` and the
+  repository's instruction files are read at the claim, and your
+  `SessionStart` hooks run then. oh-my-pi (17.3.8) reads its settings in
+  your home and the checkout's project settings when its process starts,
+  and reads the project settings again for each conversation. Codex's
+  adapter (2.13.0) starts `codex app-server` when it is initialized; what
+  that program reads then was not checked. pi, OpenCode, Gemini CLI and
+  Cursor were not checked. The claim does not compare these files.
+- A spare nobody claimed is removed as it is: the server commits nothing in
+  its checkout and publishes nothing of it.
+- After a claim that switched the checkout, its remote-tracking branches
+  other than `origin/<base branch>` are as old as the spare, and its reflog
+  also lists the commit the spare started at.
+- A spare has no branch in the workspace's repository, so no `git fetch`
+  and no `cfd sync` sees one. Until the claim the server keeps its
+  checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
+  fetch. The claim creates `cloudfield/run-<task>-<id>` there, the name
+  every session branch has. The checkout's local branch is
+  `cloudfield/run-<id>` until the claim renames it, before the agent opens
+  its conversation.
+- The server makes a spare only while 1 GiB is available for it above its
+  other memory reserves
+  ([install.md](install.md#server-prerequisites)). On the production host
+  a waiting spare's VM held 1.3 to 1.5 GB with oh-my-pi started, so a pool
+  of 2 holds about 3 GB for each kind. The tool caches a spare
+  writes are kept out of your cache pool until a launch claims it
+  ([vm-guest.md](vm-guest.md#kernel-command-line)).
+
+On a bare-metal test host with a scripted agent, a launch that claimed a
+spare returned in 25 to 70 ms, of which running the VM again took 2 to
+8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
+launch with no spare in 511 to 704 ms. A claim with a task and a model
+returned in 25 to 50 ms, whether the agent answered the task at once or
+sent nothing for 3 s. A claim of a spare kept over a server restart
+returned in 60 ms, 33 ms of it attaching to the agent, and the same launch
+after a restart with no spare in 618 ms. A claim that switches the
+checkout waits for the switch. On a quiet host that was about 0.1 s for a
+checkout of 50 files (79 to 134 ms: one commit ahead, 7 files behind, a
+diverged branch, also after a restart, or one with a changed
+`.gitattributes`, where every file is checked out again) and 0.5 to 0.6 s (487
+to 615 ms) for one of 20,000 files to a commit in which 10,005 differ; while
+other builds ran on the host, up to 275 ms and 748 ms.
+
+What the launch does not wait for is the agent's own: opening the
+conversation. The scripted agent opens one at once. Made to take 1.8 s, as
+oh-my-pi took on a production host, the claimed session's agent had its
+task 1.86 to 1.88 s after the launch began, and the agent of a launch with
+no spare 2.5 to 2.7 s after: on that test host a VM boots and the scripted
+agent starts in 0.6 to 0.8 s. On the production host those take about 7 of
+a launch's 9 seconds.
+
+The server log has one line for each claim and each miss
+([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
+
 ## The Chat view
 
 An Enhanced session opens on **Chat**: one timeline, newest at the bottom.
+`cfd logs <session-id> --follow` prints the same conversation in a
+terminal as plain lines: messages, thoughts, plans, tool calls, requests and
+notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 - Your messages are bubbles on the right. Everything the agent writes to
   you renders Markdown under them; its last message is the answer, with the
@@ -145,7 +441,7 @@ An Enhanced session opens on **Chat**: one timeline, newest at the bottom.
 
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
-**Close** ends the session and keeps its sandbox for **Relaunch**, 30 days by
+**Close** ends the session and keeps its sandbox for **Relaunch**, at most 30 days by
 default (`--run-container-ttl`)
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
 
@@ -178,16 +474,38 @@ Reloading the page discards it. While the agent reconnects, the composer keeps
 its shape and Send stays disabled until it is back; an empty box and Send's
 tooltip say why.
 
+While a launched session's agent starts, the session's state reads
+**Starting** and the empty box reads **Message the agent while it starts**. If
+the start fails, the box and an unsent message stay, and the panel above the
+box shows the error and offers **Retry Enhanced**
+([Restarts and failures](#restarts-and-failures)). A message sent before the
+retry is refused with the server's error.
+
 Steering, answering, interrupting and changing options need control of the session.
 The owner's desktop tab takes it when it first shows Chat and nobody holds
 it. Without control you still get **Send**, and the message waits for the
 controller as in a Standard session ([Messages and
-notes](terminal.md#messages-and-notes)).
+notes](terminal.md#messages-and-notes)). From a shell,
+`cfd interrupt <session-id>` stops the turn and
+`cfd session set <session-id>` changes the model or effort
+([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
+nobody holds control or you hold it in a tab, and while another member holds
+it they fail with that member's name.
 
 **Attach files** adds files to the composer, at most eight: images up to 8 MiB,
 other files up to 64 MiB. Images go to the agent as image content and other files
 as a path in the container. If the agent does not advertise image support, remove
 the image before sending.
+An image sent while the agent starts shows **Not sent** if the agent turns out
+not to take images.
+
+From the CLI, `cfd message` queues a message sent during a turn, and
+`cfd message --steer <session-id> "<text>"` is **Steer**. `--steer`
+changes nothing when no turn runs, when the agent cannot steer, and when the
+message waits for the controller. `--attach <path>` is **Attach files**; a
+message with an image is `not sent` to an agent without image support. Both
+flags go before the session id ([Messages and
+notes](terminal.md#messages-and-notes)).
 
 ## Permissions and input
 
@@ -196,9 +514,14 @@ after you switch to a mode that asks, from an agent whose own configuration
 still asks, or for a check the agent never skips. Claude Code in
 `bypassPermissions` still asks for an explicit `ask` rule in its settings, a
 tool that needs a person, and its own safety checks, at every
-[permission tier](security.md#permission-tiers). Answer here, with `cloudfield
-answer`, or with a connector's `aether_decide_approval`. Each request marks the session **Needs you** and docks above the
-composer, one at a time (`1 of N`). The composer stays shut until you answer.
+[permission tier](security.md#permission-tiers), Root access included: a tier
+never sets the agent's own prompts, and Cloudfield cannot turn those checks
+off. In Cloudfield's integration suite, Claude Code in an Enhanced session
+asks before an `rm -rf *` that follows a `cd` in the same command, and
+Always allow answers it. Answer here, with `cfd answer` or a connector's `aether_decide_approval`,
+or let [Always allow](#always-allow) answer for you. A request left for you
+marks the session **Needs you** and docks above the composer, one at a time
+(`1 of N`). The composer stays shut until you answer.
 **Interrupt** stops the turn and cancels the request instead.
 
 If the agent refuses its no-prompt mode, the Chat view shows a **Mode not
@@ -210,22 +533,31 @@ refuses `bypassPermissions` when its settings or managed policy set
 
 - The card names what the agent wants ("Claude Code wants to run a command")
   and shows the command, or the files it changes with their diffs.
-- When the agent offers allow once and allow always, **How long** chooses
-  between **Just once** (the default) and **Always**, and **Allow** answers
-  with that option; **Reject** sits beside it. Other option sets keep the
-  agent's own buttons, allow once filled.
+- When a tool call's options have distinct kinds, among them allow once and
+  allow always, **How long** chooses between **Just once** (the default) and
+  **Agent's own rule**, the agent's rule for requests like this one, and the
+  allow button, named as the agent names it, answers with that option, beside
+  reject once if offered. Other option sets keep the agent's own buttons,
+  allow once filled.
+- Under the answers, a request Always allow can answer offers Cloudfield's own
+  **Always allow in this session** and, on a session you launched and own,
+  **Always allow in all my sessions** ([Always allow](#always-allow)).
 - Keys `1` to `4` pick an option while the card has focus, shown on each
-  button, and `1` never picks an allow-always option.
+  button, and `1` never picks an allow-always option. The Always allow
+  buttons have no key.
 - A form question shows its fields. A link request shows the URL with **Copy
   link** and **Open**.
 - An answered request stays in the timeline as one line, such as "Allowed once
   · run `go test`".
 - A subagent's request is the session's request, answered the same way.
-- From the CLI, `cloudfield sessions <session-id>` lists pending requests and `aether
+- From the CLI, `cfd sessions <session-id>` lists pending requests and `cfd
   answer <session-id> <request-id> <option-id>` answers one: allow once or reject once,
-  never always.
-- Answering needs permission to steer the session and control of it. The first
-  answer wins. Cancelling the turn answers every pending request `cancelled`.
+  never the agent's own always. `--always` with the allow once option also
+  turns on [Always allow](#always-allow), whose choice `cfd sessions
+  <session-id>` shows under `permission prompts`.
+- Answering needs permission to steer the session, and nobody else holding its
+  control. The first answer wins. Cancelling the turn answers every pending
+  request `cancelled`.
 - A Default session's `sudo` command is a request too, in Standard sessions as well. It
   shows under **Needs you** in the session's details, not in the dock: **Approve**
   runs it once as root, **Deny** refuses it. Only the session's owner or an admin
@@ -236,6 +568,176 @@ A message sent during a turn waits for it to end (**Queued**), or joins it with
 **Steer**. If the agent refuses it, the message reads `not_sent` with the agent's
 error. If the connection closes first, the transcript shows `Message not
 delivered: agent connection closed` and the message is not resent.
+
+Its sender can deliver a queued message into the running turn instead:
+**Deliver now** beside it in the dashboard, or the same `aether_message_session`
+call on a connector with the same `idempotency_key` and `steer: true`. Both
+repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
+Nothing is sent unless the agent's session still holds the message queued, so
+the agent gets it once, in the turn or at its end. A room row the agent can
+take this way carries `behind_turn_steerable`. The repeat needs what a new
+steer needs now: **Steer** on the session, the session unprotected, and control
+of it, or no controller and being its owner. Like every `run.inject`, it first
+wakes a sleeping or saved session; a message kept while the VM was saved is
+then delivered into the turn of the agent that picks it up. A member without
+**Steer** is refused like any message to the session. Otherwise, when the
+session is protected or the member does not control it, the session is paused
+or has not come back from the wake yet, or the agent does not support
+steering, the call sends nothing: it returns the message as stored, still
+queued, with the reason in `not_delivered`. If the steer itself fails,
+the agent may have the message: it reads `uncertain` with the error and is not
+queued again. `cfd message` sends each call under a new key, so it
+cannot deliver a queued message now.
+
+A message still queued behind a running turn after ten minutes gets one notice
+in the session's history: `A message from <sender> has been queued behind a
+turn running since <YYYY-MM-DD HH:MM> UTC.`, followed by `Deliver now sends it
+into the turn.` when the agent supports steering and `It is delivered when the
+turn ends.` when it does not. Its row in `run.room.list` then carries
+`behind_turn_since`, the turn's start, and the dashboard reads **Queued behind
+a turn running since <time>** in your local time. A sender that is itself a
+session gets no mail about it.
+
+### Always allow
+
+Always allow makes Cloudfield answer the agent's own permission requests to
+use a tool, in a running Enhanced session, so the session does not stop on
+each one. It picks the request's allow once option as the request arrives,
+never the agent's own always option, so turning it on answers no request
+already waiting; an answer with an Always allow choice answers its own
+request only, and one another answer beat turns nothing on. No session has
+it unless a member's login chose it.
+
+| Choice | Where | What it covers |
+| --- | --- | --- |
+| **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or the switch of that name in **Settings → Launch**; only the dashboard | Your setting, the fallback for an Enhanced session, now or later, when you launched and own it and every session above it, and no choice of its own or of a session above it decides. Every turn-on, and every card answer with it, deletes the ask you set on your running top-level sessions (**Turn off in this session**, `--permission-prompts ask`, **Ask me** at launch); a teammate's ask and one on a subsession stay. A card answer then also turns that session itself on whenever the choice deciding for it is not an on of yours, as **Always allow in this session** does, and that on outlives your setting |
+| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog of an Enhanced session, which starts on your setting; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | The new session and its subsessions. Left untouched in the dialog, the session follows your setting; a pick, even of the option shown, is its own choice |
+
+On the **Needs you** page, a permission request with one allow once and one
+reject once option, each with an id no other option has, is answered on the
+card: one to run a command whose title the card shows with **No**, **Yes**,
+**Review in session** and, on a running Enhanced session, the Always allow
+choices; any other with **Deny** and **Review**. Any other permission
+request, or one while another member holds control, is answered in the
+session. A `sudo` request offers **Deny** and **Approve**.
+
+A connector needs its `control` scope for `always` and for
+`permission_prompts: allow`, reads a request too long for its list with
+`aether_read_request`, and cannot turn Always allow off or change your
+setting ([Writes](connectors.md#writes)).
+
+It never answers:
+
+- a Default session's `sudo` request
+  ([Sudo in a Default session](security.md#sudo-in-a-default-session));
+- approving a plan, or any other change of the agent's mode;
+- a question, with or without a form, or a request to open a link;
+- a request whose tool kind is missing or not one ACP names, that has no
+  allow once option, or whose first allow once option has no id or shares
+  its id with another option;
+- Cloudfield's own approvals, such as the [assistant](assistant.md)'s cards:
+  Always allow is not the assistant's
+  [Auto-approval](assistant.md#auto-approval).
+
+A Standard session asks in its own terminal, where Cloudfield cannot answer,
+and a Background session's agent never asks a person: neither offers it.
+
+Who may turn it on, and its limits:
+
+- A session's choice: a card answer or a turn-on needs permission to steer
+  it ([Who can see and act on a session](security.md#who-can-see-and-act-on-a-session))
+  and nobody else holding its control, a launch only permission to launch;
+  turning it off needs only permission to steer. Your setting needs
+  permission to launch, changes only from the dashboard, and covers only
+  sessions you launched and still own, not one handed to you.
+- Whichever choice decides answers a request only while its member may still
+  steer the session and nobody else holds its control; otherwise the request
+  waits for a person.
+- An agent cannot turn it on with the session's own credentials: its tools,
+  MCP tools, hooks and `cloudfield-internal` reach none of these calls, a
+  subsession it starts cannot be given a choice of its own, and the
+  assistant is refused. An agent that finds your CLI login or connector
+  token can ([Always allow](security.md#always-allow)).
+- A subsession follows the nearest choice above it, and nothing its agent
+  does gives it more. A person who may steer a subsession can still choose
+  for it alone.
+
+#### When the chooser can no longer steer
+
+A member who can no longer steer a session, through a lower role, a revoked
+workspace grant, a new workspace owner,
+`cfd workspace settings --message-others admins-only`,
+`cfd protect <session-id>`, their removal or a merge of members,
+loses the choice of theirs that decides for it there for good, in any mode
+and on a closed session too
+([Always allow](local-gateway.md#always-allow) lists when the server
+checks). A choice the session's own choice hides is judged only once it
+decides, so a right lost and given back meanwhile does not end it.
+
+- The server sets the session's own choice to off and notes "Always allow
+  was turned off: *member* may no longer steer this session" on its
+  timeline. Only a running Enhanced session's **Details → Permission
+  prompts** says so too, with **Turn on** for someone who may steer it while
+  nobody else holds its control.
+- Getting the right back does not turn it on again. Only turning the running
+  Enhanced session on does, by someone who may answer its requests: **Turn
+  on**, `cfd session set <session-id> --permission-prompts allow`, or
+  an answer with Always allow.
+- `--permission-prompts ask` changes nothing there and `follow` is refused,
+  and neither your setting nor a choice turned on for a session above it
+  covers it.
+
+A session's own on lasts until someone turns it off, the server ends it, or
+the session is closed, after which a reopened session follows a parent's
+choice or your setting if one covers it; an ask survives closing, but not a
+turn-on of your setting while the session runs (above). Your setting lasts until you
+turn it off. Both are kept on the server, so they survive a server restart;
+a request you were shown before the restart waits for you. A handoff turns
+it off for the session and for the subsessions that stay with the old owner.
+Turning it off stops the next request; one already answered stays answered.
+
+It is recorded:
+
+- The session's history shows each request it answered as "Allowed
+  automatically".
+- Each automatic answer is a note on the session's timeline naming who
+  turned it on, with the request's title as the agent sent it ("Permission
+  requested" when it sent none); one whose note cannot be written is not
+  given. Each change of the session's own choice, with who made it and,
+  after launch, from which client (dashboard, CLI or connector), and each
+  choice the server ends are notes too, written after the change is saved:
+  a change that reports a failed note took effect, so read the session or
+  your setting again. A change stands for the subsession choices it
+  removes, and a handoff's own entry for its off. Turning your setting on
+  notes each running session it then covers; turning it off, each it
+  covered. Read them on the dashboard's **Activity** page or with
+  `cfd timeline <session-id>`.
+- Every call to change a session's choice or your setting, every launch that
+  sets `permission_prompts`, `ask` included, and every answer that turned it
+  on are in the [audit history](connectors.md#audit-history) (`cfd
+  audit`), unless writing the entry fails: the server logs that and the
+  call still succeeds.
+
+To see it and turn it off:
+
+- While it covers a session, the header shows **Always allow on**, and
+  **Details → Permission prompts** says whether it is set on this session,
+  inherited from its parent session or from a member's setting, who turned
+  it on and when.
+- **Turn off in this session** there, or
+  `cfd session set <session-id> --permission-prompts ask`, makes the
+  session and the subsessions under it ask until it is turned on again or,
+  for an ask you set on your own top-level session, your setting is next
+  turned on. `--permission-prompts follow`, from its owner while nobody else
+  holds its control, removes the session's own choice, on or off; the
+  dashboard offers it as **Follow my setting** or **Follow its parent
+  session** only where it can tell that would stop the session asking.
+- The **Always allow in all my sessions** switch in **Settings → Launch**
+  turns your setting off. A session with its own on stays on until it is
+  turned off there, ended or closed: one turned on with **Always allow in this session**, launched with **Always
+  allow** picked, or turned on by a card answer with **Always allow in all
+  my sessions** (the table).
 
 ## Status
 
@@ -286,10 +788,29 @@ between turns.
   - A call too large for a viewer's frame carries each agent's label and state
     without previews or logs, and the name alone when even that does not fit.
 - A shell such as a dev server does not hold the session, because it may never end.
+- An autonomous turn Claude Code reports no result for ends once the main
+  agent has sent nothing for two minutes, or 15 minutes with a tool call it
+  waits on still open. Output of a subagent it waits on counts as the main
+  agent's; a background subagent's does not, so a message queued behind the
+  turn is delivered while that subagent still runs.
+  The delivery cancels nothing, and a session whose subagent sent output
+  in the last two minutes is not put to sleep or saved as idle.
 - Stop cancels an autonomous turn and parks the session with `turn cancelled`. The
   tasks keep running in Claude Code.
 - A task that never ends keeps the session working until you press Stop, as long as
   the agent sends something within three times `--stall-threshold`.
+- OpenCode 2 runs every subagent in the background. Cloudfield asks
+  `opencode acp` for its child sessions' statuses
+  (`_meta["opencode/child-session-updates"]` in `initialize`), so the session
+  stays `waiting-agents` until the subagent completes, fails or is interrupted,
+  and the turn OpenCode starts on its result shows as an autonomous turn. OpenCode
+  reports no result for that turn, so it ends as Claude Code's does (two minutes
+  of quiet, or 15 with a tool call still open), or at once when you send a
+  message: the message is sent as a new prompt instead of
+  queued, and a subagent still running keeps holding the session. A
+  subagent's tool calls show in the timeline while the prompt that started it
+  runs, as `<subagent title>: <tool>` calls of the main agent; after that they
+  are not shown. OpenCode 1 sends no statuses.
 - Other agents report no background tasks. Output they send with no prompt open
   is logged under their last turn and changes no state.
 
@@ -298,8 +819,11 @@ between turns.
 Messages from other sessions and people ([coordination.md](coordination.md)) reach an
 Enhanced session without hooks. When mail arrives and the session has no turn running,
 the server sends the agent one prompt telling it to run
-`cloudfield-internal inbox` and acknowledge the batch, ending with
-`End this turn with exactly one report as your last action: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
+`cloudfield-internal inbox` and acknowledge the batch, then one line for each of
+the session's own unacknowledged wait wakes, the newest 4, saying when the
+server read the target and, once the wake is more than 5 minutes old, to read
+it again ([coordination.md](coordination.md#calls-across-a-server-restart)), ending with
+`Report when this turn's work is done, then reply as text: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
 Mail that arrives during a turn waits until the turn ends; the agent is not
 told mid-turn. Messages that arrive together
 share one prompt, and each set of new unread messages starts at most one turn,
@@ -338,16 +862,23 @@ retries a waiting prompt at least every 30 seconds.
 ## Restarts and failures
 
 The agent's ACP server runs under a keeper: a process in the session sandbox,
-started from the staged server binary as `aether-internal acp-keeper`, that
-owns the adapter's stdin and stdout and serves them on a socket in
-`/run/aether-acp/`. The server attaches to the keeper with a short-lived
-`aether-internal acp-keeper attach` exec and a token only the server holds.
+started from the staged server binary as `acp-keeper` under the name the
+sandbox provably has ([coordination.md](coordination.md)), that owns the
+adapter's stdin and stdout and serves them on a socket in
+`/run/aether-acp/`. The server attaches to the keeper with a token only the
+server holds. In a session VM it reaches the keeper's socket through the
+VM's helper ([vm-guest.md](vm-guest.md#sessions-and-processes)), so
+attaching after a launch, a server restart or a wake starts no process in
+the session; in a container, and in a VM booted by a server from before
+that, it runs a short-lived `acp-keeper attach` exec, under the name it
+picks for the sandbox at that attach; a keeper that survived a server update
+keeps the name it started with.
 The keeper and that exec run as root, out of the agent's reach; the adapter
 runs as the session's user with the session's environment, `PATH` included, as
 before ([security](security.md#permission-tiers)).
 
 A server restart or update (`systemctl restart aether-server`,
-`cloudfield server update`, a boot trial or a rollback) leaves the keeper and the
+`cfd server update`, a boot trial or a rollback) leaves the keeper and the
 agent running. Terminals started with `cloudfield-internal terminal` run under a
 keeper of their own and keep their output, input and exit status through it
 ([terminal.md](terminal.md#reconnects-and-server-updates)). The next server
@@ -367,6 +898,9 @@ one the memory brake froze does: the server waits 3 seconds for the keeper
 to confirm the detach and 1 second for it to take the ack of the last output
 recorded, then lets go as a killed server would
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)).
+A VM asleep in memory is not asked: the server lets go of its agent at once,
+as a killed server would
+([failure-handling.md](failure-handling.md#sessions-in-vms)).
 A killed one can, rarely, record twice the agent output it logged in the
 instant before it died. A server killed
 after it recorded a new turn but before the turn's prompt reached the keeper
@@ -381,8 +915,11 @@ a command it started still holds its output open. The server then logs **Agent r
 the agent, and restores the conversation in a fresh one, as **Reopen** after
 Close, a failed Close and **Retry Enhanced** always do. A turn cut off that way
 ends with a **Turn interrupted** notice, its pending permission requests are
-dropped, and the session parks with `turn interrupted`. Queued messages read
-**Not sent**: send them again. Background tasks end with the old adapter,
+dropped, and the session parks with `turn interrupted`. Queued messages the
+agent never got read **Not sent**: send them again. One whose turn had started
+when the agent went away, before the agent accepted it, reads **Delivery
+uncertain**: the agent may have it, so check the conversation before sending
+it again. Background tasks end with the old adapter,
 including commands the agent's own shell tool left running, and the log notes
 **Background work interrupted**. Commands in a terminal started with
 `cloudfield-internal terminal` keep running, and the terminal stays usable
@@ -391,7 +928,10 @@ cannot be restored starts a new one and says `Started a new agent
 conversation`. When another process attaches to the keeper, which only a
 second server on the same data directory or root in the container can do, the
 server logs **Agent connection taken over** and restores the conversation the
-same way.
+same way. A sandbox that does not answer the reattach within 1 minute is not
+such a case: the keeper and the agent keep running, the session reads
+**Enhanced agent failed** with the error, and **Retry Enhanced** reattaches
+once the sandbox answers.
 
 A session sandbox keeps the server binary it was created with. A session
 whose container a server without keepers created runs its adapter without
@@ -401,7 +941,10 @@ container; a new session, or an account switch at a usage limit, gets a new
 container with a keeper. When a new keeper fails to start and Cloudfield cannot
 stop it, the session fails with **Enhanced agent failed** and `the keeper that
 failed to start could not be stopped`, instead of running the adapter without
-a keeper beside one the keeper may have started. Rolling the server back to a build without keepers
+a keeper beside one the keeper may have started. A keeper whose start ran out
+of its 1 minute, as in a sandbox short of CPU, is not a container without
+keepers either: the session fails with **Enhanced agent failed** and the
+start's error, and **Retry Enhanced** starts the agent under a keeper. Rolling the server back to a build without keepers
 stops each keeper with its agent and restores the conversation as above.
 
 Restoration depends on the agent's own saved conversation and login. Check the
@@ -415,6 +958,32 @@ again. If the agent loses the conversation again within 5 minutes, Cloudfield st
 adapter and the session parks with
 `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`.
 
+When a signal kills the agent's process itself, as the kernel does with
+signal 9 when the session runs out of memory and as `pkill node` does,
+Cloudfield starts the agent again and restores the conversation the same way,
+with no **Retry Enhanced**. The **Agent killed** notice names the signal,
+and for signal 9 the session's memory limit when the session ran out of
+memory at that limit in the two minutes before. A kill by the host's own
+out-of-memory killer names no limit. The turn in flight ends with **Turn
+interrupted**, and its commands and background tasks are gone: send the
+message again. An agent killed within 5 minutes of such a restart or of a
+lost conversation is not restarted again, and the session parks with
+`enhanced session ended: the agent's ACP server exited with code <n>; ...;
+it was killed within 5 minutes of its last restart, so Cloudfield did not
+restart it again`. A Background session is not restarted.
+
+Two cases park the session instead. It still records its conversation,
+which **Retry Enhanced** restores when the agent can:
+
+- The host's available memory is under the floor every launch keeps free
+  ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)):
+  `...; the host has <n> GiB of memory available, under the <n> GiB every
+  launch keeps free, so Cloudfield did not restart it`.
+- Claude Code cannot restore the conversation in the restarted agent:
+  `enhanced session failed: open the agent conversation: restore
+  conversation <id>: ...`. Other agents start a new conversation, with
+  **Started a new agent conversation**.
+
 If the agent refuses a turn with `Authentication required`, Cloudfield shows
 **Sign-in refused**, or **Agent signed out** when the login file cannot sign
 the agent in, restarts the adapter in the same container so it reads the
@@ -424,9 +993,9 @@ waiting for its turn to end is not restarted. The session parks with the
 agent's error followed by what to do, one of:
 
 ```text
-enhanced turn failed: ... Authentication required ...; Ada's Claude Code login is signed out. Sign in, then send the message again: dashboard Agents page, or aether agent login claude
-enhanced turn failed: ... Authentication required ...; Cloudfield restarted the agent to reread Ada's login: send the message again. Refused again? Sign in: dashboard Agents page, or aether agent login claude
-enhanced turn failed: ... Authentication required ...; a restart did not help. Start a new session, or if Ada's Claude Code login is signed out, sign in: dashboard Agents page, or aether agent login claude
+enhanced turn failed: ... Authentication required ...; Ada's Claude Code login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login claude
+enhanced turn failed: ... Authentication required ...; Cloudfield restarted the agent to reread Ada's login: send it again. Refused again? Sign in: dashboard Agents page, or cloudfield agent login claude
+enhanced turn failed: ... Authentication required ...; a restart did not help. Start a new session, or if Ada's Claude Code login is signed out, sign in: dashboard Agents page, or cloudfield agent login claude
 ```
 
 The first is a login file that cannot sign the agent in; the notice quotes
@@ -470,8 +1039,9 @@ enhanced session ended: the agent's ACP server exited with code 1; stderr: ...
 Fix the cause (for a login, run the agent's login command in the Terminal tab).
 Then choose **Retry Enhanced** in the Chat view, or pause and resume the session,
 to start a fresh ACP server. **Open in Standard** switches the session when the agent
-can switch. Otherwise it starts a new Standard session with the same task and closes
-this one without merging, after asking.
+can switch and has reported a conversation, which it does on its first turn.
+Otherwise, as after a failed start, it starts a new Standard session with the
+same task and closes this one without merging, after asking.
 
 A turn that fails on the account's usage limit does not park with
 `enhanced turn failed:`. The session moves to another account
@@ -488,8 +1058,8 @@ A running Standard or Enhanced session can move to the other mode in the same
 container, keeping the agent's conversation:
 
 ```sh
-cloudfield session switch <session-id> --mode enhanced
-cloudfield session switch <session-id> --mode standard
+cfd session switch <session-id> --mode enhanced
+cfd session switch <session-id> --mode standard
 ```
 
 In the dashboard, **More → Switch to Enhanced…** (or **Switch to Standard…**)
@@ -570,8 +1140,42 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
-- Only Claude Code reports background tasks and autonomous turns.
+- Codex subagents do not nest in the timeline yet: a spawn shows as a
+  `spawnAgent` tool call holding its prompt, the subagent's own work is not
+  shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice that says so and quotes them, and
+  you can answer one by sending your answer as a message (#1928). Its
+  ordinary questions still wait for you. When the session cannot append to
+  its item log (a full disk or a closed log), the server logs an error naming
+  the questions, and the session gets the warning `Codex dismissed questions
+  that could not be recorded for you to see: <error>`, without the log's
+  path. The warning is recorded separately from the session's reason: the
+  `warning` field of the session's `run.status` events and of every session
+  the server returns. It shows from
+  the turn's end or the next change in its background work, not the moment
+  it happens, and stays beside whatever reason the session shows, a
+  question or outcome the agent reported included, until a message you sent
+  after it was shown starts a turn or an autonomous turn starts. A message
+  you sent before it was shown, such as a follow-up queued behind the turn
+  that raised it, keeps it and shows it through its own turn, as does a turn
+  the server starts, such as the [report reminder](#report-reminder) or a
+  wake for mail.
+  The dashboard shows it on a line of its own, with a warning icon in the
+  warning colour, under the session's header, under the state in the
+  sidebar row's hover box and under **Last reason** in Details;
+  `attention.list` shows it after the reason, past a dash;
+  `cfd sessions <session-id>` prints it on a `warning` line, `cfd wait`
+  under the status line, and both as `warning` with `--json`;
+  `cfd timeline` and `cfd changes` add it to the status change as
+  `warning: <text>`, and `aether_changes` as the change's
+  `status.warning`. It shows only in the server log for a dismissal while the
+  session is idle, with no turn or background work to report, and in a
+  [Background session](#background-sessions) once its turn ends, since that
+  ends the session. The server keeps it in memory only: a server restart
+  drops it.
+- Only Claude Code and OpenCode 2 report background work, and OpenCode 2
+  only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
 - A mode switch discards the turn in progress.

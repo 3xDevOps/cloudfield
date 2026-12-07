@@ -69,14 +69,20 @@ function Get-AetherPowerShellExecutable {
 
 function Invoke-AetherPowerShellFile {
     param(
-        [Parameter(Mandatory = $true)][string] $ScriptPath,
+        [string] $ScriptPath,
         [string[]] $Arguments = @(),
-        [hashtable] $Environment = @{}
+        [hashtable] $Environment = @{},
+        [string] $PipedUrl
     )
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = Get-AetherPowerShellExecutable
     $start.WorkingDirectory = $root
-    $argumentText = @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+    $argumentText = if ($PipedUrl) {
+        @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', (Quote-AetherProcessArgument ('irm {0} | iex' -f $PipedUrl)))
+    }
+    else {
+        @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+    }
     foreach ($argument in $Arguments) {
         $argumentText += (Quote-AetherProcessArgument ([string]$argument))
     }
@@ -442,7 +448,7 @@ func main() {
     # Under -File the error is printed once, without a PowerShell error record.
     $errorLines = @($result.Stderr -split "`r?`n" | Where-Object { $_ -ne '' })
     Assert-AetherEqual 1 $errorLines.Count ("bad checksum printed more than one error line: " + $result.Stderr)
-    Assert-AetherTest ($errorLines[0].StartsWith('aether install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
+    Assert-AetherTest ($errorLines[0].StartsWith('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
     Assert-AetherEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'bad checksum replaced the existing CLI'
     Assert-AetherEqual $beforePath (Get-AetherTestUserPath) 'bad checksum changed user PATH'
     Assert-AetherTest (-not (Test-Path -LiteralPath $checksumLog)) 'bad checksum executed the fixture'
@@ -466,7 +472,7 @@ func main() {
             AETHER_BASE_URL = $baseUrl
         }
         Assert-AetherTest ($result.ExitCode -ne 0) 'locked CLI replacement was reported as success'
-        Assert-AetherTest ($result.Stderr.Contains('aether install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('Nothing was changed.') -and $result.Stderr.Contains("Then rerun: & '" + $installer + "' -Version '" + $version + "'")) ("locked CLI did not give the rerun command: " + $result.Output)
     } finally {
         $lockedFile.Dispose()
@@ -550,7 +556,7 @@ func main() {
             '  open Cloudfield from the Start menu, or link from a new terminal:',
             'aether link <server-host>      # on a tailnet: the server''s tailnet name',
             'aether link --claim <code>     # with the claim link server setup printed',
-            ('done: Aether {0} installed in ' -f $version))) {
+            ('done: Cloudfield {0} installed in ' -f $version))) {
         Assert-AetherTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
     }
     # Its console is redirected, so nobody is there to see the app.
@@ -669,6 +675,8 @@ func main() {
     $shimText = '@"%~dp0aether.exe" %*' + "`r`n"
     $freshShim = Join-Path $freshBin 'cloudfield.cmd'
     Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'fresh install did not write the cloudfield.cmd shim'
+    $freshCfd = Join-Path $freshBin 'cfd.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'fresh install did not write the cfd.cmd shim'
     Assert-AetherTest ([Environment]::GetEnvironmentVariable('Path', 'User').StartsWith([Environment]::ExpandEnvironmentVariables($freshUserPath))) 'fresh install stopped expanding PATH tokens'
 
     # Reinstall twice: unrelated files survive and a case/trailing-slash PATH
@@ -694,11 +702,38 @@ func main() {
     Assert-AetherTest (-not ([IO.File]::ReadAllText($requestLog).Contains('aether-windows-amd64.exe'))) 'unchanged reinstall downloaded the CLI again'
     Assert-AetherEqual 'unrelated user file' ([IO.File]::ReadAllText($unrelated)) 'reinstall deleted an unrelated file'
     Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'reinstall changed cloudfield.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'reinstall changed cfd.cmd'
+    Assert-AetherTest (-not $result.Output.Contains('cfd.cmd')) ("reinstall called its own cfd.cmd another's: " + $result.Output)
     $finalUserPath = Get-AetherTestUserPath
     Assert-AetherTest ($finalUserPath.Contains('%SystemRoot%\System32')) 'reinstall lost an expandable PATH token'
     $normalizedEntries = @($finalUserPath -split ';' | ForEach-Object { Get-AetherNormalizedPathEntry $_ })
     $normalizedBin = Get-AetherNormalizedPathEntry $freshBin
     Assert-AetherEqual 1 (@($normalizedEntries | Where-Object { $_ -eq $normalizedBin }).Count) 'reinstall duplicated the install directory in PATH'
+
+    # The documented one-line install pipes the script into Invoke-Expression:
+    # options come from the environment, and a failure must not exit the
+    # caller's session, so PowerShell's own error record follows the error line.
+    $pipedBin = Join-Path $root 'piped-bin'
+    $pipedCli = Join-Path $pipedBin 'aether.exe'
+    $servedScripts = Join-Path $releaseRoot 'scripts'
+    New-Item -ItemType Directory -Path $servedScripts -Force | Out-Null
+    Copy-Item -LiteralPath $installer -Destination $servedScripts
+    $pipedUrl = $baseUrl + '/scripts/install.ps1'
+    $pipedEnv = @{
+        AETHER_BASE_URL = $baseUrl
+        CLOUDFIELD_VERSION = $version
+        CLOUDFIELD_ROLE = 'none'
+        CLOUDFIELD_BIN_DIR = $pipedBin
+    }
+    Write-AetherRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
+    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-AetherEqual 1 $result.ExitCode ("piped install with a bad checksum did not fail: " + $result.Output)
+    Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
+    Assert-AetherTest (-not (Test-Path -LiteralPath $pipedCli)) 'piped install with a bad checksum installed the CLI'
+    Write-AetherRelease $releaseRoot $version $fixture $fixture
+    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-AetherEqual 0 $result.ExitCode ("piped install failed: " + $result.Output)
+    Assert-AetherTest (Get-AetherTestBytesEqual $fixture $pipedCli) 'piped install did not install the release CLI'
 
     # -Role none permits historical releases without invoking the fixture/build.
     $noneBin = Join-Path $root 'none-bin'
@@ -707,6 +742,8 @@ func main() {
     # A cloudfield.cmd the installer did not write is left as it is.
     $takenShim = Join-Path $noneBin 'cloudfield.cmd'
     [IO.File]::WriteAllText($takenShim, 'not ours')
+    $takenCfd = Join-Path $noneBin 'cfd.cmd'
+    [IO.File]::WriteAllText($takenCfd, 'not ours')
     Write-AetherRelease $releaseRoot 'v0.4.0-alpha.6' $fixture $fixture
     $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.4.0-alpha.6', '-Role', 'none', '-BinDir', $noneBin) @{
         AETHER_BASE_URL = $baseUrl
@@ -716,6 +753,8 @@ func main() {
     Assert-AetherTest (Test-Path -LiteralPath (Join-Path $noneBin 'aether.exe') -PathType Leaf) 'CLI-only install did not install the CLI'
     Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenShim)) 'install replaced a cloudfield.cmd it did not write'
     Assert-AetherTest (-not $result.Output.Contains('cloudfield.cmd')) ("install warned about a cloudfield.cmd that is not its own: " + $result.Output)
+    Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenCfd)) 'install replaced a cfd.cmd it did not write'
+    Assert-AetherTest ($result.Stdout.Contains(("{0} is not Cloudfield's, so it was left as it is; type aether" -f $takenCfd))) ("install did not say it left a cfd.cmd that is not its own: " + $result.Output)
     Assert-AetherTest (-not (Test-Path -LiteralPath $noneLog)) 'CLI-only opt out invoked GUI build'
 
     # CLOUDFIELD_X wins over AETHER_X; a blank one falls back.
@@ -774,7 +813,7 @@ catch {
         }
         Assert-AetherEqual 0 $result.ExitCode ("wrapper under {0} failed: {1}" -f $operator, $result.Output)
         Assert-AetherTest ($result.Stdout.Contains('caller caught: aether gui build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('aether install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('fixture desktop failure')) ("desktop failure output did not reach the console: " + $result.Output)
         Assert-AetherEqual 1 ([regex]::Matches($result.Stderr, 'exited with code 23').Count) ("desktop failure under {0} printed the error more than once: {1}" -f $operator, $result.Stderr)
         Assert-AetherTest (Test-Path -LiteralPath (Join-Path $failureBin 'aether.exe') -PathType Leaf) 'desktop failure lost the installed CLI'

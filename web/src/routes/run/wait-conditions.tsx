@@ -77,6 +77,9 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const now = useClock()
   const self = useSelf()
   const cancelledBy = useStore((s) => (wait.ended_by_member_id ? memberName(s, wait.ended_by_member_id) : undefined))
+  const asleepSince = useStore((s) => s.runs[runID]?.asleep_since)
+  const wakeError = useStore((s) => s.runs[runID]?.wake_error)
+  const wakeErrorSince = useStore((s) => s.runs[runID]?.wake_error_since)
   const [cancelling, setCancelling] = useState(false)
   const tone = toneOf(wait)
   const badge = wait.state === 'resolved' && wait.outcome
@@ -87,8 +90,13 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const checks = wait.observed.checks
   const attempts = `${wait.delivery_attempts} ${wait.delivery_attempts === 1 ? 'attempt' : 'attempts'}`
   const woke = wait.state === 'resolved' || wait.state === 'expired' || wait.state === 'error'
+  // A delivery with no attempt was returned in a report, not written to the
+  // inbox.
+  const untold = Boolean(wait.delivered_at && wait.delivery_attempts > 0 && asleepSince && Date.parse(wait.delivered_at) >= Date.parse(asleepSince))
   const delivery = wait.delivered_at
-    ? <>Delivered to the agent <RelativeTime at={wait.delivered_at} /></>
+    ? untold
+      ? <>Written to the inbox <RelativeTime at={wait.delivered_at} />; the session has not started yet{wakeError && <>: <span className="block text-state-failed">{wakeError}</span>{wakeErrorSince && <span className="block text-muted">failing since <RelativeTime at={wakeErrorSince} /></span>}</>}</>
+      : <>Delivered to the agent <RelativeTime at={wait.delivered_at} /></>
     : woke && (wait.last_delivery_error
       ? `Not delivered after ${attempts}: ${wait.last_delivery_error}`
       : wait.delivery_attempts > 0 ? `Delivering, ${attempts} so far` : 'Waiting to be delivered')

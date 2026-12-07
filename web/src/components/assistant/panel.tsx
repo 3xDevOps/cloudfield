@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { MessageSquarePlus, X } from '@/components/icons'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { ActionHistory } from '@/components/assistant/action-history'
-import { assistantTriggerID, useAssistantAvailable } from '@/components/assistant/button'
+import { assistantTriggerID, useAssistantAllowed, useAssistantAvailable } from '@/components/assistant/button'
 import { AssistantRequestCard, cardsHeading, ConfirmationCard, QueuedPrompt } from '@/components/assistant/cards'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { TemporaryChatToggle } from '@/components/assistant/temporary'
@@ -385,6 +385,7 @@ export function AssistantPanel() {
   const state = useStore((s) => s.assistantStatus?.state)
   const waiting = useStore(assistantWaiting) > 0
   const share = useStore(assistantShareView)
+  const allowed = useAssistantAllowed()
   const supported = useAssistantAvailable()
   const textarea = useRef<HTMLTextAreaElement>(null)
   const shown = supported && open
@@ -409,10 +410,23 @@ export function AssistantPanel() {
     },
   } : {})
 
-  // Read once on load and on each open, before the stream decides whether there is a session.
+  // Read once on load and on each open, before the stream decides whether there is a session; the read also says whether the switch is on.
   useEffect(() => {
-    if (supported && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
-  }, [supported, identityKnown, open, identity])
+    if (allowed && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
+  }, [allowed, identityKnown, open, identity])
+  // Another tab or device may have turned the switch since: read again when this window comes back.
+  useEffect(() => {
+    if (!allowed || !identityKnown) return
+    const reread = () => {
+      if (document.visibilityState === 'visible') void refreshAssistant(useStore, api)
+    }
+    window.addEventListener('focus', reread)
+    document.addEventListener('visibilitychange', reread)
+    return () => {
+      window.removeEventListener('focus', reread)
+      document.removeEventListener('visibilitychange', reread)
+    }
+  }, [allowed, identityKnown, identity])
   useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity])
   useEffect(() => (supported && share ? trackViewContext(useStore) : undefined), [supported, share, identity])
   useEffect(() => (shown && hasSession && share ? syncViewContext(useStore, api) : undefined), [shown, hasSession, share, identity])

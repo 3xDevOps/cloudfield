@@ -22,21 +22,27 @@ import (
 // connection. docs/edge.md#operator-commands says what a change does to
 // connections already open.
 //
-// They list, remove and block. None grants: no command approves a
-// device, records an owner or admits an account to a server, so the
-// edge's operator has no way to let anyone in that the servers did not.
-// TestOperatorCommandsOnlyRemoveAndBlock holds the list.
+// They list, remove and block, and lift the edge's own refusals. None
+// grants: no command approves a device, records an owner or admits an
+// account to a server, so the edge's operator has no way to let anyone in
+// that the servers did not. TestOperatorCommandsOnlyRemoveAndBlock holds
+// the list.
 
-const serversUsage = `usage: aether-edge servers <command> [--data <dir>] [<server id>]
+func serversUsage() string {
+	return fmt.Sprintf(`usage: %s servers <command> [--data <dir>] [<server id>]
 
 commands:
   list               claimed and blocked servers
   remove <id>        forget a claimed server; its administrator can claim it again
   block <id>         forget the server and refuse its id from now on
   unblock <id>       accept the server id again
-`
+  accept-unsigned <id>
+                     accept unsigned control messages from the server again
+`, commandName)
+}
 
-const accountsUsage = `usage: aether-edge accounts <command> [--data <dir>] [<provider>:<subject>]
+func accountsUsage() string {
+	return fmt.Sprintf(`usage: %s accounts <command> [--data <dir>] [<provider>:<subject>]
 
 commands:
   list               accounts and blocked accounts
@@ -47,17 +53,19 @@ commands:
 <account> is github:<user id>, as list prints it. An account a build from
 the v0.5.2-alpha.3 tag created with Google, google:<subject>, cannot sign
 in; delete and unblock take it.
-`
+`, commandName)
+}
 
 // errUsage reports a command line that does not name a command; the usage
 // has been printed.
 var errUsage = errors.New("usage")
 
 var serverCommands = map[string]adminCommand{
-	"list":    {run: listServers},
-	"remove":  {arg: checkServerID, run: removeServer},
-	"block":   {arg: checkServerID, run: blockServer},
-	"unblock": {arg: checkServerID, run: unblockServer},
+	"list":            {run: listServers},
+	"remove":          {arg: checkServerID, run: removeServer},
+	"block":           {arg: checkServerID, run: blockServer},
+	"unblock":         {arg: checkServerID, run: unblockServer},
+	"accept-unsigned": {arg: checkServerID, run: acceptUnsigned},
 }
 
 var accountCommands = map[string]adminCommand{
@@ -68,11 +76,11 @@ var accountCommands = map[string]adminCommand{
 }
 
 func servers(args []string, getenv func(string) string, out io.Writer) error {
-	return admin("servers", serversUsage, args, getenv, out, serverCommands)
+	return admin("servers", serversUsage(), args, getenv, out, serverCommands)
 }
 
 func accounts(args []string, getenv func(string) string, out io.Writer) error {
-	return admin("accounts", accountsUsage, args, getenv, out, accountCommands)
+	return admin("accounts", accountsUsage(), args, getenv, out, accountCommands)
 }
 
 // adminCommand is one operator command. arg, when set, checks the single
@@ -89,10 +97,10 @@ func admin(group, usage string, args []string, getenv func(string) string, out i
 	}
 	cmd, ok := cmds[args[0]]
 	if !ok {
-		_, _ = fmt.Fprintf(os.Stderr, "aether-edge: unknown command %q\n%s", group+" "+args[0], usage)
+		_, _ = fmt.Fprintf(os.Stderr, "%s: unknown command %q\n%s", commandName, group+" "+args[0], usage)
 		return errUsage
 	}
-	fs := flag.NewFlagSet("aether-edge "+group+" "+args[0], flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" "+group+" "+args[0], flag.ContinueOnError)
 	dataDir := fs.String("data", dataDirDefault(getenv), "data directory of the edge")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -102,7 +110,7 @@ func admin(group, usage string, args []string, getenv func(string) string, out i
 		want = 1
 	}
 	if fs.NArg() != want {
-		return fmt.Errorf("aether-edge %s %s takes %d argument(s) after its flags, got %d", group, args[0], want, fs.NArg())
+		return fmt.Errorf("%s %s %s takes %d argument(s) after its flags, got %d", commandName, group, args[0], want, fs.NArg())
 	}
 	arg := fs.Arg(0)
 	if cmd.arg != nil {
@@ -149,8 +157,8 @@ func openStore(dataDir string) (*edgestore.Store, func(), error) {
 	if err != nil {
 		release()
 		if beside {
-			err = fmt.Errorf("%w; an edge is running on %s, so run this command with the same image or binary as the running edge, as in docker exec <container> aether-edge servers list",
-				err, dataDir)
+			err = fmt.Errorf("%w; an edge is running on %s, so run this command with the same image or binary as the running edge, as in docker exec <container> %s servers list",
+				err, dataDir, commandName)
 		}
 		return nil, nil, err
 	}
@@ -186,7 +194,7 @@ func checkStoredAccount(key string) error {
 func splitAccount(key string) (provider, subject string, err error) {
 	provider, subject, ok := strings.Cut(key, ":")
 	if !ok || provider == "" || subject == "" {
-		return "", "", fmt.Errorf("%q is not an account: write github:<user id>, as aether-edge accounts list prints it", key)
+		return "", "", fmt.Errorf("%q is not an account: write github:<user id>, as %s accounts list prints it", key, commandName)
 	}
 	return provider, subject, nil
 }
@@ -197,17 +205,20 @@ func listServers(ctx context.Context, s *edgestore.Store, _ string, out io.Write
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SERVER ID\tSTATE\tNAME\tOWNER\tOWNER LOGIN OR EMAIL\tSINCE") //nolint:errcheck // Flush reports it
+	fmt.Fprintln(w, "SERVER ID\tSTATE\tNAME\tOWNER\tOWNER LOGIN OR EMAIL\tSINCE\tSIGNS") //nolint:errcheck // Flush reports it
 	for _, r := range rows {
-		state, since, owner := "claimed", r.ClaimedAt, accountKey(r.Owner)
+		state, since, owner, signs := "claimed", r.ClaimedAt, accountKey(r.Owner), "no"
 		switch {
 		case !r.BlockedAt.IsZero():
-			state, since, owner = "blocked", r.BlockedAt, ""
+			state, since, owner, signs = "blocked", r.BlockedAt, "", "-"
 		case owner == "":
 			state = "ownerless"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, state, dash(r.Name), dash(owner), //nolint:errcheck // Flush reports it
-			dash(contact(r.Owner)), since.Format(time.RFC3339))
+		if !r.SignsSince.IsZero() {
+			signs = "since " + r.SignsSince.Format(time.RFC3339)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, state, dash(r.Name), dash(owner), //nolint:errcheck // Flush reports it
+			dash(contact(r.Owner)), since.Format(time.RFC3339), signs)
 	}
 	return w.Flush()
 }
@@ -241,6 +252,19 @@ func unblockServer(ctx context.Context, s *edgestore.Store, id string, out io.Wr
 		return err
 	}
 	_, err = fmt.Fprintf(out, "unblocked server %s\n", id)
+	return err
+}
+
+func acceptUnsigned(ctx context.Context, s *edgestore.Store, id string, out io.Writer) error {
+	err := s.AcceptUnsigned(ctx, id)
+	if errors.Is(err, edgestore.ErrNotFound) {
+		return fmt.Errorf("server %s is not recorded as signing its control messages at this edge", id)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "server %s: unsigned control messages are accepted from its next connection; "+
+		"it is recorded again once it signs them\n", id)
 	return err
 }
 
@@ -289,7 +313,7 @@ func unblockAccount(ctx context.Context, s *edgestore.Store, key string, out io.
 
 func deleteAccount(ctx context.Context, s *edgestore.Store, key string, out io.Writer) error {
 	provider, subject, _ := splitAccount(key)
-	d, err := s.DeleteAccount(ctx, provider, subject, time.Now())
+	d, err := s.DeleteAccount(ctx, provider, subject, time.Now)
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return fmt.Errorf("account %s does not exist at this edge", key)
 	}

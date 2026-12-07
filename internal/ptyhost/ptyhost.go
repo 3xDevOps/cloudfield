@@ -68,6 +68,7 @@ var (
 	ErrWriteDenied     = errors.New("ptyhost: write access denied")
 	ErrInvalidRunID    = errors.New("ptyhost: invalid session id")
 	ErrSessionReplaced = errors.New("ptyhost: terminal was replaced")
+	ErrPasteModeOff    = errors.New("ptyhost: the terminal has bracketed paste mode off")
 	// ErrSnapshotPending means one bounded, deduplicated background repair is
 	// rebuilding a missing, stale, or invalid screen checkpoint.
 	ErrSnapshotPending = errors.New("ptyhost: terminal snapshot repair pending")
@@ -271,7 +272,14 @@ func (h *Host) Close() error {
 // The session survives zero attachments; when the agent exits (stdout EOF)
 // it enters the ended state and stays queryable until StopSession.
 func (h *Host) StartSession(ctx context.Context, key SessionKey, att runtime.Attachment) error {
-	return h.startSession(ctx, key, att, false, h.cfg.DefaultCols, h.cfg.DefaultRows, nil, 0)
+	return h.startSession(ctx, key, att, false, false, h.cfg.DefaultCols, h.cfg.DefaultRows, nil, 0)
+}
+
+// StartFreshSession is StartSession for a process new to key: the terminal
+// state the previous process left in the recording is reset, its scrollback
+// kept.
+func (h *Host) StartFreshSession(ctx context.Context, key SessionKey, att runtime.Attachment) error {
+	return h.startSession(ctx, key, att, false, true, h.cfg.DefaultCols, h.cfg.DefaultRows, nil, 0)
 }
 
 // StartDevelopmentSession adopts a run shell launched at cols by rows and opts
@@ -286,7 +294,7 @@ func (h *Host) StartDevelopmentSession(ctx context.Context, key SessionKey, att 
 	if err := validateScreenDimensions(cols, rows); err != nil {
 		return err
 	}
-	return h.startSession(ctx, key, att, true, cols, rows, nil, 0)
+	return h.startSession(ctx, key, att, true, false, cols, rows, nil, 0)
 }
 
 // ResumeDevelopmentSession starts a run shell's session on att, a terminal
@@ -306,7 +314,7 @@ func (h *Host) ResumeDevelopmentSession(ctx context.Context, key SessionKey, att
 	if position.Epoch == "" {
 		return errors.New("ptyhost: resumed terminal epoch is required")
 	}
-	if err := h.startSession(ctx, key, att, true, cols, rows, &position, quiet); err != nil {
+	if err := h.startSession(ctx, key, att, true, false, cols, rows, &position, quiet); err != nil {
 		return err
 	}
 	s := h.lookup(key)
@@ -338,7 +346,7 @@ func (h *Host) ResumeDevelopmentSession(ctx context.Context, key SessionKey, att
 	}
 }
 
-func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
+func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
 	// Reserve the key before touching the transcript file so a losing
 	// duplicate StartSession can never truncate the winner's transcript.
 	if err := h.reserve(key); err != nil {
@@ -460,7 +468,9 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	// Ordinary sessions retain the pre-attach initial resize. Development
 	// processes were launched at the explicit geometry and may already be done.
 	if !development {
-		_ = att.Resize(ctx, initialCols, initialRows)
+		resizeCtx, cancel := context.WithTimeout(ctx, resizeTimeout)
+		_ = att.Resize(resizeCtx, initialCols, initialRows)
+		cancel()
 	}
 	s := &session{
 		run:              key,
@@ -485,6 +495,13 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 		development:      development,
 		quiet:            quiet,
 	}
+	if key.signInTab() {
+		s.forget = func() {
+			if err := h.forgetSignInTab(key); err != nil {
+				slog.Warn("ptyhost: remove the recording of an ended sign-in tab", "session", key, "error", err)
+			}
+		}
+	}
 	if resume != nil {
 		// The output before position is not retained here.
 		s.ring.seed(nil, position)
@@ -500,6 +517,11 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 		} else {
 			s.ring.write(seed)
 		}
+	}
+	if fresh && recoveredTranscript {
+		s.mu.Lock()
+		s.commitOutputLocked([]byte(freshTerminalReset))
+		s.mu.Unlock()
 	}
 	if h.cfg.OnTitle != nil {
 		s.onTitle = func(title string) {
@@ -557,6 +579,32 @@ func (h *Host) RemoveSessionTranscript(ctx context.Context, key SessionKey) erro
 	if err := h.StopSession(ctx, key); err != nil && !errors.Is(err, ErrNoSession) {
 		return err
 	}
+	if err := h.removeTranscript(ctx, key); err != nil {
+		return err
+	}
+	// A login's sign-in runs once under its key, and its final screen shows
+	// the sign-in URL and code: nothing of it is kept.
+	if strings.HasPrefix(string(key), "login-signin:") {
+		h.mu.Lock()
+		delete(h.sessions, key)
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+// forgetSignInTab removes everything recorded of a sign-in tab that ended.
+// It runs before the session's end or stop completes, so a new process
+// under the same key cannot start until it returns.
+func (h *Host) forgetSignInTab(key SessionKey) error {
+	err := h.removeTranscript(context.Background(), key)
+	h.mu.Lock()
+	delete(h.sessions, key)
+	delete(h.snapshots, key)
+	h.mu.Unlock()
+	return err
+}
+
+func (h *Host) removeTranscript(ctx context.Context, key SessionKey) error {
 	transcript := h.transcriptPath(key)
 	lifecycle := acquireTranscriptLifecycle(transcript)
 	lifecycle.entry.mu.Lock()
@@ -575,11 +623,6 @@ func (h *Host) RemoveSessionTranscript(ctx context.Context, key SessionKey) erro
 	}
 	h.mu.Lock()
 	delete(h.snapshots, key)
-	// A login's sign-in runs once under its key, and its final screen shows
-	// the sign-in URL and code: nothing of it is kept.
-	if strings.HasPrefix(string(key), "login-signin:") {
-		delete(h.sessions, key)
-	}
 	h.mu.Unlock()
 	return nil
 }
@@ -678,6 +721,19 @@ func (h *Host) LastInput(key SessionKey) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return s.lastInput()
+}
+
+// Drafting reports when a person last typed on an attach without pressing
+// Enter since. It is the zero time once they did, once Inject submitted a
+// line, which takes their draft with it, or when the key has no session.
+func (h *Host) Drafting(key SessionKey) time.Time {
+	s := h.lookup(key)
+	if s == nil {
+		return time.Time{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.draftAt
 }
 
 // Replay opens the retained raw terminal output and its metadata at one
@@ -897,7 +953,19 @@ func (h *Host) Inject(ctx context.Context, key SessionKey, actorName, actorColor
 	if s == nil {
 		return ErrNoSession
 	}
-	return s.inject(ctx, actorName, actorColor, message, submit)
+	return s.inject(ctx, actorName, actorColor, message, submit, false)
+}
+
+// InjectPasted is Inject for text no person sent. Inject writes message and
+// submit as one write when the terminal has bracketed paste mode off, which
+// agent CLIs leave unsent in the input box; InjectPasted then writes nothing
+// and returns ErrPasteModeOff.
+func (h *Host) InjectPasted(ctx context.Context, key SessionKey, actorName, actorColor, message, submit string) error {
+	s := h.lookup(key)
+	if s == nil {
+		return ErrNoSession
+	}
+	return s.inject(ctx, actorName, actorColor, message, submit, true)
 }
 
 // Annotate shows the banner Inject draws for a message actorName sent the
@@ -1181,8 +1249,9 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				return
 			}
 			if n > 0 && s.clientWritable(c) {
+				keys := scan.typed(buf[:n])
 				accept := func() error {
-					return s.writeClientStdinContext(ctx, c, buf[:n])
+					return s.writeClientStdinContext(ctx, c, buf[:n], keys)
 				}
 				if a.InputAdmission != nil {
 					if admissionErr := a.InputAdmission(accept); admissionErr != nil {
@@ -1193,7 +1262,7 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 					report(writeErr)
 					return
 				}
-				if !typed && scan.typed(buf[:n]) {
+				if keys && !typed {
 					typed = true
 					h.reportInput(key, a.Member)
 				}

@@ -1,42 +1,65 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// queueWorld is a member's assistant over a real store, its session a mock
-// agent attached as a live session is.
+// queueWorld is a member's assistant over a real store, its adapters mock
+// agents a mockHost starts as the scheduler starts adapters.
 type queueWorld struct {
 	t      *testing.T
 	dir    string
 	db     *store.DB
 	member domain.MemberID
 	svc    *Service
-	agent  *acpmock.Agent
+	host   *mockHost
+	// from is the first of host's adapters the service started.
+	from int
 	// crash ends the service as a server that stops at once does.
 	crash func()
+	// wrap, when set before boot, stands between the service and db.
+	wrap func(Store) Store
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
 	t.Helper()
-	w := &queueWorld{t: t, dir: t.TempDir()}
-	db, err := storetest.Open(filepath.Join(w.dir, "aether.db"))
+	w := newIdleWorld(t)
+	w.start()
+	return w
+}
+
+// newIdleWorld is a queueWorld whose service has not started yet.
+func newIdleWorld(t *testing.T) *queueWorld {
+	t.Helper()
+	// The tool socket's path must fit in a sockaddr_un.
+	dir, err := os.MkdirTemp("", "queue-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	w := &queueWorld{t: t, dir: dir, host: &mockHost{}}
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,54 +69,243 @@ func newQueueWorld(t *testing.T) *queueWorld {
 		t.Fatal(err)
 	}
 	w.db, w.member = db, ada.ID
-	w.start()
 	return w
 }
 
 // start starts the service as a server start does, with a fresh agent.
 func (w *queueWorld) start() {
 	w.t.Helper()
-	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: w.db, Host: &fakeHost{}})
-	fix, err := acpmock.Load("claude")
-	if err != nil {
-		w.t.Fatal(err)
+	w.boot()
+	if live, err := w.svc.ensure(w.t.Context(), w.member, "claude"); err != nil || live == nil {
+		w.t.Fatalf("start the assistant = %v, %v", live, err)
 	}
-	w.agent = acpmock.New(fix)
-	agentIn, hostOut := io.Pipe()
-	hostIn, agentOut := io.Pipe()
-	go w.agent.Serve(agentIn, agentOut)
-	m := w.svc.member(w.member)
-	var own atomic.Pointer[acphost.Session]
-	sess, err := acphost.Start(w.t.Context(), hostIn, hostOut, acphost.Config{LogPath: w.svc.logPath(w.member), Cwd: w.t.TempDir(),
-		Logger: slog.Default(), OnState: w.svc.onState(m, own.Load)})
-	own.Store(sess)
-	if err != nil {
-		w.t.Fatal(err)
+}
+
+// boot starts the service as a server start does, and starts no agent.
+func (w *queueWorld) boot() {
+	w.t.Helper()
+	w.from = len(w.host.started())
+	var st Store = w.db
+	if w.wrap != nil {
+		st = w.wrap(st)
 	}
-	m.mu.Lock()
-	m.sess = &session{acp: sess, ended: make(chan struct{})}
-	m.mu.Unlock()
-	svc := w.svc
-	w.crash = func() { crash(svc, sess, agentIn, agentOut) }
+	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
+		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }})
+	w.svc = svc
+	w.crash = func() {
+		svc.mu.Lock()
+		svc.closing = true
+		svc.mu.Unlock()
+		svc.cancel()
+		for _, e := range w.host.started() {
+			_, _ = e.Stop(context.Background(), 0)
+		}
+		svc.wg.Wait()
+	}
 	w.t.Cleanup(w.crash)
-	if err = w.svc.Resume(w.t.Context()); err != nil {
+	// Resume first, as the server does: a started adapter's idle report
+	// would send a waiting entry before Resume marks the lost turns.
+	if err := svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
 }
 
-// crash ends svc as a server that stops at once does: nothing it runs
-// records an end.
-func crash(svc *Service, sess *acphost.Session, pipes ...io.Closer) {
-	svc.mu.Lock()
-	svc.closing = true
-	svc.mu.Unlock()
-	svc.cancel()
-	_ = sess.Close()
-	for _, p := range pipes {
-		_ = p.Close()
+// agentLister lists Claude Code as the member's agent, and two of its
+// models.
+type agentLister struct{}
+
+func (agentLister) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAgentList {
+		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code"}]}`), nil
 	}
-	<-sess.Done()
-	svc.wg.Wait()
+	if method == protocol.MethodAgentModels {
+		return json.RawMessage(`{"models":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}],"source":"agent"}`), nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+// mockHost starts each adapter as a mock agent in process.
+type mockHost struct {
+	fakeHost
+	mu    sync.Mutex
+	execs []*mockExec
+	// hold, when set, runs before each adapter starts.
+	hold func()
+	// prepared counts the containers asked for the next start. running
+	// and ready model the container the adapters run in and the one kept
+	// ready: a start takes the ready one, and StopAssistantContainers
+	// destroys both.
+	prepared       int
+	running, ready bool
+	// lastModel is the model last set on any adapter, which a loaded
+	// session reports.
+	lastModel atomic.Pointer[string]
+	// holdSetOption, when set, keeps the options of adapters started after
+	// unanswered until it is closed.
+	holdSetOption chan struct{}
+	// removeErr, when set, is what every adapter's Stop and Status return
+	// once StopAssistantContainers removed its container, which ends the
+	// adapter too: the runtime forgets an exec with its container.
+	// keepRecord keeps the container's record and the adapter's connection
+	// instead, as a stopped VM keeps its record.
+	removeErr  error
+	keepRecord bool
+	removed    bool
+}
+
+func (h *mockHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.removed, nil
+}
+
+func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prepared++
+	h.ready = true
+	return nil
+}
+
+func (h *mockHost) StopAssistantContainers(ctx context.Context, _ domain.MemberID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.running, h.ready, h.removed = false, false, !h.keepRecord
+	if h.removeErr != nil {
+		for _, e := range h.execs {
+			if !e.gone.Load() {
+				e.goneErr = h.removeErr
+				e.gone.Store(true)
+			}
+			if !h.keepRecord {
+				_ = e.agentOut.Close()
+				_ = e.agentIn.Close()
+			}
+		}
+	}
+	return nil
+}
+
+func (h *mockHost) containers() (running, ready bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.running, h.ready
+}
+
+func (h *mockHost) preparedCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.prepared
+}
+
+func (*mockHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
+	return scheduler.AssistantLaunch{Argv: []string{"acpmock"}, Mode: "auto"}, nil
+}
+
+func (*mockHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return true, nil }
+
+func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
+	h.mu.Lock()
+	hold, holdSetOption := h.hold, h.holdSetOption
+	h.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
+	fix, err := acpmock.Load("claude")
+	if err != nil {
+		return nil, err
+	}
+	fix.LastModel, fix.HoldSetOption = &h.lastModel, holdSetOption
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	e := &mockExec{agent: acpmock.New(fix), stdin: hostOut, stdout: hostIn, agentIn: agentIn, agentOut: agentOut, done: make(chan struct{}),
+		identity: runtime.ExecIdentity{ContainerID: "c", ExecID: spec.CreationKey, CreationKey: spec.CreationKey, ClaimToken: "t"}}
+	go func() {
+		e.agent.Serve(agentIn, agentOut)
+		_ = agentOut.Close()
+		close(e.done)
+	}()
+	h.mu.Lock()
+	h.execs = append(h.execs, e)
+	h.running, h.ready, h.removed = true, false, false
+	h.mu.Unlock()
+	return e, nil
+}
+
+func (h *mockHost) started() []*mockExec {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.execs)
+}
+
+type mockExec struct {
+	identity runtime.ExecIdentity
+	agent    *acpmock.Agent
+	stdin    *io.PipeWriter
+	stdout   *io.PipeReader
+	agentIn  *io.PipeReader
+	agentOut *io.PipeWriter
+	done     chan struct{}
+	// goneErr is what Stop and Status return once gone is set. It is
+	// written once, before gone, so they read it without h.mu.
+	goneErr error
+	gone    atomic.Bool
+	// stopErr, when set, is what Stop returns, leaving the adapter running.
+	stopErr error
+}
+
+func (e *mockExec) Identity() runtime.ExecIdentity           { return e.identity }
+func (e *mockExec) Attachment() runtime.Attachment           { return e }
+func (e *mockExec) Stdin() io.WriteCloser                    { return e.stdin }
+func (e *mockExec) Stdout() io.Reader                        { return e.stdout }
+func (e *mockExec) Stderr() io.Reader                        { return strings.NewReader("") }
+func (e *mockExec) Resize(context.Context, uint, uint) error { return errors.New("no terminal") }
+func (e *mockExec) Close() error                             { return nil }
+func (e *mockExec) Detach() error                            { return nil }
+
+func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
+	if e.gone.Load() {
+		return runtime.ExecState{}, e.goneErr
+	}
+	select {
+	case <-e.done:
+		return runtime.ExecState{Exited: true}, nil
+	default:
+		return runtime.ExecState{Running: true}, nil
+	}
+}
+
+func (e *mockExec) stopped() bool {
+	select {
+	case <-e.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *mockExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
+	select {
+	case <-e.done:
+		return runtime.ExitStatus{}, nil
+	case <-ctx.Done():
+		return runtime.ExitStatus{}, ctx.Err()
+	}
+}
+
+func (e *mockExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatus, error) {
+	if e.gone.Load() {
+		return runtime.ExitStatus{}, e.goneErr
+	}
+	if e.stopErr != nil {
+		return runtime.ExitStatus{}, e.stopErr
+	}
+	_ = e.agentOut.Close()
+	_ = e.agentIn.Close()
+	return e.Wait(ctx)
 }
 
 func (w *queueWorld) prompt(text, key string) Entry {
@@ -126,7 +338,11 @@ func (w *queueWorld) until(id, state string) Entry {
 
 func (w *queueWorld) sent() []string {
 	var out []string
-	for _, raw := range w.agent.Prompts() {
+	var prompts []json.RawMessage
+	for _, e := range w.host.started()[w.from:] {
+		prompts = append(prompts, e.agent.Prompts()...)
+	}
+	for _, raw := range prompts {
 		var blocks []struct {
 			Text string `json:"text"`
 		}
@@ -284,7 +500,9 @@ func TestQueueLeavesAPromptQueuedWhenTheServiceCloses(t *testing.T) {
 	}
 }
 
-func TestATurnAfterAConnectorTurnIsTheDashboards(t *testing.T) {
+// TestAConnectorTurnLeavesNoOriginBehind: once a turn ends, a call is decided
+// with no origin.
+func TestAConnectorTurnLeavesNoOriginBehind(t *testing.T) {
 	w := newQueueWorld(t)
 	m := w.svc.member(w.member)
 	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k0", nil, ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"write"}))
@@ -298,11 +516,11 @@ func TestATurnAfterAConnectorTurnIsTheDashboards(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		origin, entry := m.turn()
-		if origin.Door == protocol.AssistantDoorDashboard && origin.Grant == "" && entry == "" {
+		if origin.Door == "" && origin.Grant == "" && entry == "" {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("origin after the connector turn ended = %+v, %q, want the dashboard's", origin, entry)
+			t.Fatalf("origin after the connector turn ended = %+v, %q, want none", origin, entry)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -374,5 +592,172 @@ func TestAnEntryListsEachCardOnce(t *testing.T) {
 	}
 	if got, err := w.svc.Entry(t.Context(), w.member, e.ID); err != nil || !slices.Equal(got.Cards, []string{"CARD1"}) {
 		t.Fatalf("cards = %v, %v, want one", got.Cards, err)
+	}
+}
+
+// TestATurnsEndStopsItsAdapterAndStartsTheNext: the adapter that ran a turn
+// is stopped once the turn ends, a new one is started for the next turn, and
+// the next prompt goes to it. Each start asks for a container for the next.
+func TestATurnsEndStopsItsAdapterAndStartsTheNext(t *testing.T) {
+	w := newQueueWorld(t)
+	first := w.prompt("run echo one", "k0")
+	w.until(first.ID, protocol.AssistantQueueDone)
+	deadline := time.Now().Add(10 * time.Second)
+	for len(w.host.started()) < 2 || w.svc.member(w.member).live() == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d adapters started, want the next one live", len(w.host.started()))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !w.host.started()[0].stopped() {
+		t.Fatal("the adapter whose turn ended still runs")
+	}
+	for w.host.preparedCount() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d containers prepared, want one after each of the 2 starts", w.host.preparedCount())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := w.prompt("run echo two", "k1")
+	if e := w.until(second.ID, protocol.AssistantQueueDone); e.Reply != "two\n" {
+		t.Fatalf("next turn = %+v", e)
+	}
+	if got := w.host.started()[1].agent.Prompts(); len(got) != 1 {
+		t.Fatalf("the new adapter got %d prompts, want the next turn's", len(got))
+	}
+}
+
+// TestACallBeforeTheTurnsOriginIsSetIsUnattended: after an adapter ends
+// mid-turn, a call on the tool socket while the next entry runs but its
+// adapter still starts is unattended, so it parks.
+func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
+	w := newQueueWorld(t)
+	ws := &domain.Workspace{Name: "api", BaseBranch: domain.DefaultBaseBranch}
+	if err := w.db.CreateWorkspace(t.Context(), ws); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: w.member, Task: "fix the login redirect", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := w.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	first := w.prompt(acpmock.PromptWait, "k0")
+	if _, err := w.host.started()[0].Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	w.until(first.ID, protocol.AssistantQueueFailed)
+	// endTurn may have started the next adapter under the queue lock that
+	// ended the entry; stop it so the prompt below starts the one held.
+	m := w.svc.member(w.member)
+	m.queue.Lock()
+	restarted := m.live() != nil
+	m.queue.Unlock()
+	if restarted {
+		m.op.Lock()
+		err := w.svc.stop(t.Context(), m)
+		m.op.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	spy := &pauseSpy{reached: make(chan struct{})}
+	w.svc.cfg.Caller = func(domain.MemberID) tools.Caller { return spy }
+	starting, release := make(chan struct{}), make(chan struct{})
+	w.host.mu.Lock()
+	w.host.hold = sync.OnceFunc(func() {
+		close(starting)
+		<-release
+	})
+	w.host.mu.Unlock()
+	next := make(chan error, 1)
+	go func() {
+		_, err := w.svc.Prompt(t.Context(), w.member, "run echo next", "k1", nil, Door(protocol.AssistantDoorPhone))
+		next <- err
+	}()
+	<-starting
+	m.mu.Lock()
+	running := m.running
+	m.mu.Unlock()
+	if running == "" {
+		close(release)
+		t.Fatal("the next adapter starts with no entry running, want the next entry's start")
+	}
+	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), socketName)
+	called := make(chan error, 1)
+	go func() {
+		called <- coordtransport.Call(t.Context(), sock, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)}, nil)
+	}()
+	select {
+	case <-spy.reached:
+		close(release)
+		t.Fatal("run.pause while the next turn's adapter starts reached the server, want it parked")
+	case err := <-called:
+		close(release)
+		if err == nil || !strings.Contains(err.Error(), "no running turn of your Assistant vouches for it") {
+			t.Fatalf("run.pause while the next turn's adapter starts = %v, want it parked", err)
+		}
+	}
+	if err := wait(t, next); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pauseSpy is agentLister, and closes reached when run.pause reaches it.
+type pauseSpy struct {
+	agentLister
+	reached chan struct{}
+	once    sync.Once
+}
+
+func (p *pauseSpy) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodRunPause {
+		p.once.Do(func() { close(p.reached) })
+	}
+	return p.agentLister.Call(ctx, method, params)
+}
+
+// TestADroppedTurnLeavesNoOriginForTheNext: after the queue is dropped mid-turn,
+// a call while the next entry's adapter starts has no turn.
+func TestADroppedTurnLeavesNoOriginForTheNext(t *testing.T) {
+	w := newQueueWorld(t)
+	w.prompt(acpmock.PromptWait, "k0")
+	m := w.svc.member(w.member)
+	m.op.Lock()
+	err := w.svc.dropQueue(t.Context(), m)
+	m.op.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.host.started()[0].Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		m.mu.Lock()
+		gone := m.sess == nil
+		m.mu.Unlock()
+		if gone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session did not end")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	starting, release := make(chan struct{}), make(chan struct{})
+	w.host.mu.Lock()
+	w.host.hold = sync.OnceFunc(func() {
+		close(starting)
+		<-release
+	})
+	w.host.mu.Unlock()
+	go func() {
+		_, _ = w.svc.Prompt(t.Context(), w.member, "run echo next", "k1", nil, Door(protocol.AssistantDoorDesktop))
+	}()
+	<-starting
+	origin, entry := m.turn()
+	close(release)
+	if entry != "" {
+		t.Errorf("turn() while the next adapter starts = door %q, entry %q; want no turn", origin.Door, entry)
 	}
 }

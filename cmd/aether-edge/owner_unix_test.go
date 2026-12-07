@@ -128,7 +128,7 @@ func TestServeInAGroupOwnedDataDir(t *testing.T) {
 	}
 	out, err = serveAs(65532).CombinedOutput()
 	want = "aether-edge: data directory " + data + " (uid 0, gid 65533, mode 0750) is not writable by uid 65532, the user aether-edge runs as: permission denied; " +
-		"give that user write access as the directory's owner or through its group, or name another with --data or AETHER_EDGE_DATA\n"
+		"give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA\n"
 	if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) || string(out) != want {
 		t.Errorf("directory its group cannot write: %v\n%s\nwant %s", err, out, want)
 	}

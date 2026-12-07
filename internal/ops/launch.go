@@ -189,9 +189,9 @@ func signedIn(a protocol.AgentInfo) (in *bool, signedOut string) {
 	if a.LoginProblem == "" {
 		return a.LoginFound, ""
 	}
-	signedOut = a.LoginProblem + "; the account's owner signs in again on the dashboard's Agents page or with: aether agent login " + a.Name
+	signedOut = a.LoginProblem + "; the account's owner signs in again on the dashboard's Agents page or with: cloudfield agent login " + a.Name
 	if a.LoginCommand == "" {
-		signedOut = a.LoginProblem + "; the account's owner signs in again from: aether terminal"
+		signedOut = a.LoginProblem + "; the account's owner signs in again from: cloudfield terminal"
 	}
 	if a.LoginBlocksLaunch {
 		signedOut += "; a launch is refused until then, unless a workspace variable signs the agent in"
@@ -415,7 +415,7 @@ func launchTemplate(ctx context.Context, c calls, in connectorLaunchInput) (stri
 	var named []string
 	for field, set := range map[string]bool{"task": in.Task != "", "harness": in.Harness != "", "mode": in.Mode != "", "model": in.Model != "",
 		"account_member_id": in.AccountMemberID != "", "fallback_account_member_ids": len(in.FallbackAccountMemberIDs) > 0,
-		"no_fallback": in.NoFallback, "extra_workspace_ids": len(in.ExtraWorkspaceIDs) > 0, "children": in.Children != "", "permission": in.Permission != "", "linear_issue_url": in.LinearIssueURL != ""} {
+		"no_fallback": in.NoFallback, "extra_workspace_ids": len(in.ExtraWorkspaceIDs) > 0, "children": in.Children != "", "permission": in.Permission != "", "permission_prompts": in.Prompts != "", "linear_issue_url": in.LinearIssueURL != ""} {
 		if set {
 			named = append(named, field)
 		}
@@ -443,7 +443,8 @@ func launchTemplate(ctx context.Context, c calls, in connectorLaunchInput) (stri
 			return "", nil, err
 		}
 	}
-	res, finished, err := launch[protocol.TemplateLaunchResult](ctx, c, protocol.MethodTemplateLaunch, withReason(params, in.Reason, c.surface, savedFill{}), done)
+	res, finished, err := launch(ctx, c, protocol.MethodTemplateLaunch, withReason(params, in.Reason),
+		func(_ protocol.TemplateLaunchResult, err error) { done(err) })
 	if err != nil && finished {
 		return "", nil, retryable(err, params.IdempotencyKey)
 	}

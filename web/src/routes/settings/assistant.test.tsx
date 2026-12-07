@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ApiError } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import type { AssistantAccount } from '@/lib/assistant-types'
 import { AssistantSection, autoApproveLabel, autoApproveWarning } from '@/routes/settings/assistant'
 import { useStore } from '@/store'
-import { alice, fakeApi, serverInfo } from '@/test/fixtures'
+import { assistantSwitchOn } from '@/store/assistant'
+import { alice, assistantOn, fakeApi, serverInfo } from '@/test/fixtures'
 
 /** The account check's whole line, which mixes plain text and code. */
 const line = (text: string) => (_: string, element: Element | null) => element?.getAttribute('role') === 'status' && element.textContent === text
@@ -226,5 +227,75 @@ describe('approval rules', () => {
     await user.click(within(section).getByRole('button', { name: 'Try again' }))
     expect(await within(section).findByText('No rules yet')).toBeDefined()
     expect(client.assistantRules).toHaveBeenCalledTimes(2)
+  })
+
+  it('turns the assistant off and on with Use the Assistant, hiding Sign-in while off', async () => {
+    const user = userEvent.setup()
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
+    const client = show(['*'], { assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => ({ ...settings, use_assistant: p.use_assistant ?? true })) })
+    act(() => useStore.getState().setAssistantStatus({ state: 'setup', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }))
+    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    await waitFor(() => expect(use).toHaveProperty('disabled', false))
+    expect(use.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('region', { name: 'Sign-in' })).toBeDefined()
+
+    await user.click(use)
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: false })
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
+    expect(useStore.getState().assistantStatus?.use_assistant).toBe(false)
+    expect(screen.getByText(/^Off\. The Assistant button and phone tab, its panel, .+, and the Ask Cloudfield and Fix this buttons are hidden.+the conversation is where you left it\.$/)).toBeDefined()
+    expect(await screen.findByText('Turn on Use the Assistant above to choose its agent and sign in.')).toBeDefined()
+    expect(screen.queryByRole('region', { name: 'Sign-in' })).toBeNull()
+
+    await user.click(use)
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
+    await waitFor(() => expect(useStore.getState().assistantStatus?.use_assistant).toBe(true))
+    expect(await screen.findByRole('region', { name: 'Sign-in' })).toBeDefined()
+  })
+
+  it('shows the stored model while off without listing the models, and lists them once on', async () => {
+    const user = userEvent.setup()
+    const listing = vi.spyOn(api, 'agentModels').mockResolvedValue({ models: [], source: 'none' })
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true, model: 'claude-opus-4-1', model_agent: 'claude' }
+    let use_assistant = false
+    const client = show(['*'], { assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => {
+      use_assistant = p.use_assistant ?? use_assistant
+      return { ...settings, use_assistant }
+    }) })
+    act(() => useStore.getState().setAssistantStatus({ state: 'idle', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: false }))
+    expect(await screen.findByText('Turn on Use the Assistant above to change the model.')).toBeDefined()
+    expect(screen.getByText('Model: claude-opus-4-1')).toBeDefined()
+    expect(listing).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Use the Assistant' }))
+    expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
+    await waitFor(() => expect(listing).toHaveBeenCalledWith('claude', undefined, false))
+    listing.mockRestore()
+  })
+
+  it('keeps the other surfaces hidden on a failed status read and shows its error here', async () => {
+    const user = userEvent.setup()
+    const client = show(['*'], { assistantStatus: vi.fn(async () => assistantOn) })
+    act(() => useStore.getState().setAssistantStatusError('assistant.status: store: database is locked'))
+    expect(await screen.findByText('Could not read the assistant’s status, so its other surfaces stay hidden: assistant.status: store: database is locked')).toBeDefined()
+    expect(assistantSwitchOn(useStore.getState())).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(assistantSwitchOn(useStore.getState())).toBe(true))
+    expect(client.assistantStatus).toHaveBeenCalled()
+    expect(screen.queryByText(/Could not read the assistant’s status/)).toBeNull()
+  })
+
+  it('reads the switch again when the window comes back, as when it was turned off on another device', async () => {
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
+    let use_assistant = true
+    const client = show(['*'], { assistantSettings: vi.fn(async () => ({ ...settings, use_assistant })) })
+    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('true'))
+
+    use_assistant = false
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
+    expect(client.assistantSettings).toHaveBeenCalledTimes(2)
   })
 })

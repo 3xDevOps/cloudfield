@@ -100,7 +100,7 @@ func TestCoordWireV3ErrorsGolden(t *testing.T) {
 	runs.del("run_09")
 	got = append(got, call(2, protocol.MethodCoordSend, send("run_09", "ping", "unknown-2")))
 	// 3: an authorized peer that has finished.
-	runs.set(domain.Run{ID: "run_02", WorkspaceID: "ws_01", MemberID: "mem_02", Status: domain.RunFailed})
+	runs.set(domain.Run{ID: "run_02", WorkspaceID: "ws_01", MemberID: "mem_02", Status: domain.RunFailed, Reason: "agent exited 1", Branch: "aether/run-run_02"})
 	got = append(got, call(3, protocol.MethodCoordSend, send("run_02", "ping", "finished-3")))
 	// 4: the peer is back, but its inbox is at the depth cap.
 	runs.set(domain.Run{ID: "run_02", WorkspaceID: "ws_01", MemberID: "mem_02", Status: domain.RunRunning})

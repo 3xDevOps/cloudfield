@@ -13,7 +13,48 @@ const (
 	// server and its clients follow, or with dry_run reports what the
 	// change would do (super admin only).
 	MethodServerReleaseChannelSet = "server.release_channel_set"
+	// MethodServerAutoUpdateSet chooses when the server applies a release
+	// its check finds by itself (super admin only).
+	MethodServerAutoUpdateSet = "server.auto_update_set"
 )
+
+// Values of auto_update: when the server applies a release on its channel
+// above the running build by itself.
+const (
+	// AutoUpdateOff: never. The server prompts its admins, once per release.
+	AutoUpdateOff = "off"
+	// AutoUpdateIdle: once no session is working, no terminal is attached
+	// and no SSH connection into a session is open.
+	AutoUpdateIdle = "idle"
+	// AutoUpdateAvailable: as soon as its check finds the release, waiting
+	// only for a session that is starting.
+	AutoUpdateAvailable = "available"
+)
+
+// Values of ServerUpdateStatusResult.AutoUpdateNote.
+const (
+	// AutoUpdateNoteOff: this server updated itself when idle before the
+	// setting existed; it is now off and no super admin has chosen yet.
+	AutoUpdateNoteOff = "off"
+	// AutoUpdateNoteDropped: as AutoUpdateNoteOff, and the upgrade dropped
+	// the update the server had scheduled itself.
+	AutoUpdateNoteDropped = "dropped"
+)
+
+// ServerAutoUpdateSetParams are the params of server.auto_update_set.
+// AutoUpdate is one of the AutoUpdate values.
+type ServerAutoUpdateSetParams struct {
+	AutoUpdate string `json:"auto_update"`
+}
+
+// ServerAutoUpdateSetResult is the result of server.auto_update_set.
+// Retired is the update the server had scheduled itself, cleared because
+// the setting is now off; it is not declined, so the server prompts for it.
+type ServerAutoUpdateSetResult struct {
+	AutoUpdate string `json:"auto_update"`
+	Previous   string `json:"previous"`
+	Retired    string `json:"retired,omitempty"`
+}
 
 // When values of ServerUpdateParams.
 const (
@@ -98,28 +139,40 @@ type ServerUpdateStatusParams struct {
 // PendingServerUpdate is one recorded update waiting for an idle server.
 //
 // ByServer marks an update the server scheduled itself, when its release
-// check found a newer build on its channel; RequestedBy is then "server".
+// check found a newer build on its channel; RequestedBy is then "server"
+// and Rule the auto_update value it applies under. A member's update
+// waits for an idle server and has no Rule.
 type PendingServerUpdate struct {
 	Version     string `json:"version"`
 	RequestedBy string `json:"requested_by"`
 	RequestedAt string `json:"requested_at"`
 	ByServer    bool   `json:"by_server,omitempty"`
+	Rule        string `json:"rule,omitempty"`
 }
 
 // ServerUpdateWaiting says what a pending update has not applied yet for.
 // Paused runs are listed but do not hold anything back: a frozen container
 // survives a restart like a live one, and nothing is working inside it.
+// Starting is how many of Runs have not finished launching, which is all
+// an update under the "available" rule waits for. RetryAt is the earliest the
+// server tries again after it took an attempt back, for a session that was
+// starting or for room that writes under way have booked.
 type ServerUpdateWaiting struct {
-	Runs   int `json:"runs"`
-	Paused int `json:"paused"`
-	Shells int `json:"shells"`
+	Runs     int    `json:"runs"`
+	Paused   int    `json:"paused"`
+	Shells   int    `json:"shells"`
+	Starting int    `json:"starting,omitempty"`
+	RetryAt  string `json:"retry_at,omitempty"`
 }
 
 // ServerUpdateAttempt is the outcome of the last update the server tried.
+// Rule is the auto_update value that applied one the server scheduled
+// itself, empty for a member's.
 type ServerUpdateAttempt struct {
 	Version string `json:"version"`
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail,omitempty"`
+	Rule    string `json:"rule,omitempty"`
 	At      string `json:"at"`
 }
 
@@ -153,11 +206,20 @@ type ServerUpdateAttempt struct {
 // published_at, so a frozen channel shows its age. DeclineNote repeats
 // the last cancel's not_declined, and ScheduleError is why the server last
 // failed to schedule the newest release by itself, such as its preflight.
+//
+// AutoUpdate is one of the AutoUpdate values. Prompt is the release an
+// "off" server asks its super admins to apply: set from the check that
+// found it until it is applied, declined or superseded. AutoUpdateNote is
+// one of the AutoUpdateNote values until a super admin calls
+// server.auto_update_set.
 type ServerUpdateStatusResult struct {
 	ServerVersion   string                    `json:"server_version"`
 	ServerBuild     int                       `json:"server_build,omitempty"`
 	ServerHotfix    int                       `json:"server_hotfix,omitempty"`
 	Channel         string                    `json:"channel,omitempty"`
+	AutoUpdate      string                    `json:"auto_update,omitempty"`
+	AutoUpdateNote  string                    `json:"auto_update_note,omitempty"`
+	Prompt          string                    `json:"prompt,omitempty"`
 	ChannelPending  bool                      `json:"channel_pending,omitempty"`
 	ChannelWait     bool                      `json:"channel_wait,omitempty"`
 	Declined        *ReleaseBuild             `json:"declined,omitempty"`

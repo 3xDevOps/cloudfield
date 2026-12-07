@@ -18,10 +18,10 @@ type AgentLoginStore interface {
 	// ListAgentLogins returns member's logins of agent in order; none when
 	// they added none.
 	ListAgentLogins(ctx context.Context, member domain.MemberID, agent string) ([]domain.AgentLogin, error)
-	// AddAgentLogin adds login, automatic and shared, just before the login
-	// before, or last when before is empty, first writing the default
-	// login's row when it is the member's first. ErrConflict when its name
-	// or id is taken.
+	// AddAgentLogin adds login, automatic and shared as login.Shared says,
+	// just before the login before, or last when before is empty, first
+	// writing the default login's row, automatic and shared, when it is the
+	// member's first. ErrConflict when its name or id is taken.
 	AddAgentLogin(ctx context.Context, login domain.AgentLogin, before domain.LoginID) (domain.AgentLogin, error)
 	// RenameAgentLogin renames an added login; ErrConflict when the name is
 	// taken.
@@ -39,6 +39,11 @@ type AgentLoginStore interface {
 	// AgentLoginOwner returns the member who holds the added login id of
 	// agent; ErrNotFound when none does.
 	AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error)
+	// ShareNewLogins is whether member's next added login starts on for
+	// shares when its add does not say: what their last add that said
+	// chose, true until one did. ErrNotFound for no such member.
+	ShareNewLogins(ctx context.Context, member domain.MemberID) (bool, error)
+	SetShareNewLogins(ctx context.Context, member domain.MemberID, on bool) error
 }
 
 // NewLoginID returns a new added login's id.
@@ -112,9 +117,9 @@ func (d *DB) AddAgentLogin(ctx context.Context, login domain.AgentLogin, before 
 			login.MemberID, login.Agent).Scan(&next); err != nil {
 			return err
 		}
-		insert := `INSERT INTO agent_logins (` + agentLoginColumns + `) VALUES (?, ?, ?, ?, ?, 1, 1, ?)`
+		insert := `INSERT INTO agent_logins (` + agentLoginColumns + `) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
 		if next == 0 {
-			if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, domain.DefaultLogin, domain.DefaultLogin, 0, created); err != nil {
+			if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, domain.DefaultLogin, domain.DefaultLogin, 0, true, created); err != nil {
 				return mapConstraint(err, ErrNotFound)
 			}
 			next = 1
@@ -137,10 +142,10 @@ func (d *DB) AddAgentLogin(ctx context.Context, login domain.AgentLogin, before 
 				}
 			}
 		}
-		if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, login.ID, login.Name, next, created); err != nil {
+		if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, login.ID, login.Name, next, login.Shared, created); err != nil {
 			return mapConstraint(err, ErrNotFound)
 		}
-		login.Position, login.Automatic, login.Shared = next, true, true
+		login.Position, login.Automatic = next, true
 		return nil
 	})
 	if err != nil {
@@ -172,9 +177,7 @@ func (d *DB) DeleteAgentLogin(ctx context.Context, member domain.MemberID, agent
 		if rowErr := requireRow(res, "remove login"); rowErr != nil {
 			return rowErr
 		}
-		_, delErr = tx.ExecContext(ctx, `DELETE FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id = ?3
-			AND NOT EXISTS (SELECT 1 FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id <> ?3)`, member, agent, domain.DefaultLogin)
-		return delErr
+		return dropLoneDefault(ctx, tx, member, agent)
 	})
 	if err != nil {
 		return fmt.Errorf("store: remove login: %w", err)
@@ -215,19 +218,37 @@ func (d *DB) OrderAgentLogins(ctx context.Context, member domain.MemberID, agent
 }
 
 func (d *DB) SetAgentLoginAutomatic(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error {
-	res, err := d.db.ExecContext(ctx, `UPDATE agent_logins SET automatic = ? WHERE member_id = ? AND agent = ? AND id = ?`, boolToInt(on), member, agent, id)
-	if err != nil {
-		return fmt.Errorf("store: set login automatic: %w", err)
-	}
-	return requireRow(res, "set login automatic")
+	return d.setAgentLoginSwitch(ctx, member, agent, id, "automatic", on)
 }
 
 func (d *DB) SetAgentLoginShared(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error {
-	res, err := d.db.ExecContext(ctx, `UPDATE agent_logins SET shared = ? WHERE member_id = ? AND agent = ? AND id = ?`, boolToInt(on), member, agent, id)
-	if err != nil {
-		return fmt.Errorf("store: set login shared: %w", err)
-	}
-	return requireRow(res, "set login shared")
+	return d.setAgentLoginSwitch(ctx, member, agent, id, "shared", on)
+}
+
+func (d *DB) setAgentLoginSwitch(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, column string, on bool) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE agent_logins SET `+column+` = ? WHERE member_id = ? AND agent = ? AND id = ?`, boolToInt(on), member, agent, id)
+		if err != nil {
+			return fmt.Errorf("store: set login %s: %w", column, err)
+		}
+		if err = requireRow(res, "set login "+column); err != nil {
+			return err
+		}
+		if err = dropLoneDefault(ctx, tx, member, agent); err != nil {
+			return fmt.Errorf("store: set login %s: %w", column, err)
+		}
+		return nil
+	})
+}
+
+// dropLoneDefault removes member's default login row when it is their only
+// one with both switches on, so a member with no added login and nothing
+// turned off keeps no row, as before they added one. A switch its owner
+// turned off keeps the row holding that choice.
+func dropLoneDefault(ctx context.Context, tx *sql.Tx, member domain.MemberID, agent string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id = ?3 AND automatic = 1 AND shared = 1
+		AND NOT EXISTS (SELECT 1 FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id <> ?3)`, member, agent, domain.DefaultLogin)
+	return err
 }
 
 func (d *DB) AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error) {
@@ -243,6 +264,26 @@ func (d *DB) AgentLoginOwner(ctx context.Context, agent string, id domain.LoginI
 		return "", fmt.Errorf("store: login owner: %w", err)
 	}
 	return member, nil
+}
+
+func (d *DB) ShareNewLogins(ctx context.Context, member domain.MemberID) (bool, error) {
+	var on bool
+	err := d.db.QueryRowContext(ctx, `SELECT share_new_logins FROM members WHERE id = ?`, member).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("store: share new logins: %w", ErrNotFound)
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: share new logins: %w", err)
+	}
+	return on, nil
+}
+
+func (d *DB) SetShareNewLogins(ctx context.Context, member domain.MemberID, on bool) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE members SET share_new_logins = ? WHERE id = ?`, boolToInt(on), member)
+	if err != nil {
+		return fmt.Errorf("store: set share new logins: %w", err)
+	}
+	return requireRow(res, "set share new logins")
 }
 
 // mergeLogins lists member's logins of every agent, for a merge plan.

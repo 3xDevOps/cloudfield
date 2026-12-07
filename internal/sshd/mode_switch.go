@@ -22,6 +22,9 @@ func (s *Server) runModeSwitch(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = assistantLease(ctx, protocol.MethodRunModeSwitch, p.ACPLease); perr != nil {
+		return nil, perr
+	}
 	mode := domain.LaunchMode(p.Mode)
 	if mode != domain.LaunchTUI && mode != domain.LaunchACP {
 		return nil, invalidParams(`mode must be "tui" (Standard) or "acp" (Enhanced)`)

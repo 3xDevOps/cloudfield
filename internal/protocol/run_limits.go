@@ -28,3 +28,20 @@ type ServerRunLimits struct {
 	Default   RunLimits `json:"default"`
 	Effective RunLimits `json:"effective"`
 }
+
+// MethodServerLiveSessionLimit reads max_live_sessions_per_member, or with
+// the field set changes it. Both are super admin only.
+const MethodServerLiveSessionLimit = "server.live_session_limit"
+
+// ServerLiveSessionLimitParams: a nil field keeps its value; 0 is no limit.
+type ServerLiveSessionLimitParams struct {
+	MaxLiveSessionsPerMember *int `json:"max_live_sessions_per_member,omitempty"`
+}
+
+// ServerLiveSessionLimit is the result of MethodServerLiveSessionLimit.
+// MostLive is how many live sessions, subsessions included, the member
+// with the most owns now.
+type ServerLiveSessionLimit struct {
+	MaxLiveSessionsPerMember int `json:"max_live_sessions_per_member"`
+	MostLive                 int `json:"most_live"`
+}

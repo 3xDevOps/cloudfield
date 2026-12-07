@@ -28,6 +28,13 @@ func TestDiffWatchRefreshDoesNotSpinWhenTreeIdle(t *testing.T) {
 	}
 }
 
+func TestVMDiffCannotSayNotCurrent(t *testing.T) {
+	p, err := decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up"}}`))
+	if err != nil || p.NotCurrent != nil {
+		t.Fatalf("decoded = %+v, %v; want no not_current", p, err)
+	}
+}
+
 func TestDiffWatchTreeDeadlineIsNotDelayedByHeadEvents(t *testing.T) {
 	now := time.Now()
 	w := &diffWatch{

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import { useStore } from '@/store'
+import { assistantOn, serverInfo } from '@/test/fixtures'
 
 beforeEach(() => {
   useStore.setState({ shortcutsOpen: false, singleKeyShortcuts: true })
@@ -47,11 +48,26 @@ describe('shortcut reference', () => {
     expect(screen.getByText('Open this reference')).toBeDefined()
     expect(screen.queryByLabelText('g then b')).toBeNull()
     expect(screen.getByRole('heading', { name: 'In a session' })).toBeDefined()
-    expect(screen.getByText('Leave a session for the board')).toBeDefined()
+    expect(screen.getByText('Leave a session for Home')).toBeDefined()
     expect(screen.getByLabelText('Ctrl+\\')).toBeDefined()
     expect(screen.getByLabelText('Ctrl+1 to 9')).toBeDefined()
     expect(screen.queryByLabelText('Ctrl+2')).toBeNull()
     expect(screen.getByText('Open the session to the side of the focused tile')).toBeDefined()
+  })
+
+  it("lists the assistant's resize handle only while Use the Assistant is on", async () => {
+    act(() => {
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events', 'attach'], local: ['link.status'] } })
+      useStore.getState().setIdentityKey('origin\u0000\u0000alice')
+      useStore.getState().setInfo(serverInfo)
+      useStore.getState().setAssistantStatus({ ...assistantOn, use_assistant: false })
+    })
+    render(<ShortcutsDialog />)
+    act(() => useStore.getState().setShortcutsOpen(true))
+    expect(await screen.findByText(/^Resize the sidebar or a terminal 16px a press/)).toBeDefined()
+
+    act(() => useStore.getState().setAssistantStatus(assistantOn))
+    expect(await screen.findByText(/^Resize the sidebar, the assistant or a terminal 16px a press/)).toBeDefined()
   })
 
   it('ignores a "?" typed into a field', () => {
