@@ -1215,7 +1215,7 @@ library adds two exported components, as every UnifiedPush app has: a
 receiver for the distributor's broadcasts, which acts only on a registration
 it made and hands the app only what decrypts with its keys, and a service the
 distributor binds to keep the app running while it delivers. Any app can
-also open Cloudfield at a dashboard route, as an `aether://` link can, or take
+also open Cloudfield at a dashboard route, as a `cloudfield://` link can, or take
 down one of its notifications; a route is only shown, never acted on.
 
 ### Terminal image uploads

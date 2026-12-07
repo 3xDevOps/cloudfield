@@ -167,8 +167,8 @@ is linked, answer **How does this computer reach your server?**:
 | **Cloudfield relay** | Setup printed a claim link, or someone sent you an invitation. | Click **Sign in with GitHub**, open the address shown and confirm the code. Paste the claim link into **Claim or invite link** and click **Claim and link**. Or paste either link into **Have an invitation or claim link?** first. |
 | **SSH address** | This computer reaches the server's SSH port directly. | Enter `<server-host>:2222`, and an **Invite code** if an admin gave you one, then click **Link**. |
 
-Opening the `aether://claim` link on your computer opens the relay choice with
-the link filled in.
+Opening the claim link on your computer opens the relay choice with the link
+filled in.
 
 Or in a terminal:
 
