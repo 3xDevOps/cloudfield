@@ -425,8 +425,10 @@ and attachment headers; they do not return base64 in a control response.
 `page_revision`) and returns a JSON acknowledgement or refusal. Each following
 binary message is one complete frame: two big-endian 32-bit lengths, JSON
 metadata (at most 16 KiB), then image bytes (at most 2 MiB). Metadata carries
-session/page/revision/viewport identity and image dimensions; clients must
-honor these fences. Input goes through `dev.browser.action`, never this stream.
+session/page/revision/viewport identity and the page's CSS width and height;
+the image may have more pixels (twice each way from a current companion).
+Clients must honor these fences. Input goes through `dev.browser.action`,
+never this stream.
 Late subscribers receive the latest complete frame of the active stream;
 slow viewers skip obsolete frames rather than building an image backlog.
 

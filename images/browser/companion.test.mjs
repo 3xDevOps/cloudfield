@@ -188,6 +188,7 @@ async function liveCompanion(t, html) {
   });
   const watch = (page, phase) => {
     const records = [];
+    let received = 0;
     let stream;
     const first = new Promise((resolve, reject) => {
       stream = http.request({ socketPath, path: '/stream', method: 'POST' }, (response) => {
@@ -203,6 +204,7 @@ async function liveCompanion(t, html) {
             const record = { metadata: JSON.parse(buffered.subarray(8, 8 + metadataSize)), bytes: buffered.subarray(8 + metadataSize, 8 + metadataSize + imageSize) };
             buffered = buffered.subarray(8 + metadataSize + imageSize);
             records.push(record);
+            received++;
             if (records.length > 32) records.shift();
             resolve(record);
           }
@@ -213,7 +215,7 @@ async function liveCompanion(t, html) {
       stream.end(JSON.stringify(page));
     });
     t.after(() => stream.destroy());
-    return { first, records, close: () => stream.destroy() };
+    return { first, records, received: () => received, close: () => stream.destroy() };
   };
   return { session, call, watch, origin: `http://127.0.0.1:${app.address().port}` };
 }
@@ -265,6 +267,97 @@ test('late static viewers receive original current pixels and invalidated frames
   await delay(100);
   const reattached = await watch(page, 'stream restart').first;
   assert.ok(reattached.metadata.sequence > nextFrame.metadata.sequence, 'stream restart cannot reuse its old cache');
+});
+
+test('viewers get paced frames at twice the page size, also after a resize, and the last change of a burst', { timeout: 120000 }, async (t) => {
+  const { session, call, watch, origin } = await liveCompanion(t, `<!doctype html><title>Animation</title><style>body{margin:0;background:#111}#box{position:absolute;width:120px;height:120px;background:#fff}</style><div id="box"></div><script>
+    let tick = 0;
+    window.spinning = true;
+    (function spin() { if (window.spinning) box.style.left = (tick++ * 4) % 500 + 'px'; requestAnimationFrame(spin); })();
+    window.burst = (final) => new Promise((resolve) => {
+      let steps = 30;
+      (function step() {
+        document.body.style.background = --steps ? 'rgb(' + steps * 8 + ',0,' + (255 - steps * 8) + ')' : final;
+        if (steps) requestAnimationFrame(step); else resolve();
+      })();
+    });
+  </script>`);
+  let { page } = await call('/command', { operation: 'open', url: origin, width: 640, height: 480 });
+  const native = session.pages.get(page.page_id).page;
+  const capture = await session.capture(page);
+  assert.deepEqual([capture.bytes.readUInt32BE(16), capture.bytes.readUInt32BE(20)], [640, 480], 'agent screenshots keep CSS pixels');
+  const decode = (bytes) => native.evaluate(async (data) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: 'image/jpeg' }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    context.drawImage(image, 0, 0);
+    return { size: [image.width, image.height], center: [...context.getImageData(image.width >> 1, image.height >> 1, 1, 1).data.slice(0, 3)] };
+  }, bytes.toString('base64'));
+  const rates = async (viewer) => {
+    const received = viewer.received();
+    const sequence = viewer.records.at(-1).metadata.sequence;
+    await delay(2000);
+    return { viewer: (viewer.received() - received) / 2, chromium: (viewer.records.at(-1).metadata.sequence - sequence) / 2 };
+  };
+  const viewer = watch(page, 'animating page');
+  const first = await viewer.first;
+  assert.deepEqual([first.metadata.width, first.metadata.height], [640, 480]);
+  assert.deepEqual((await decode(first.bytes)).size, [1280, 960]);
+  let rate = await rates(viewer);
+  assert.ok(rate.viewer > 10 && rate.viewer <= 25, `viewer gets ${rate.viewer} frames a second`);
+  assert.ok(rate.chromium <= 25, `Chromium encodes ${rate.chromium} frames a second`);
+  ({ page } = await call('/command', { ...page, operation: 'viewport', width: 800, height: 600 }));
+  rate = await rates(viewer);
+  assert.ok(rate.viewer > 10 && rate.viewer <= 25, `viewer gets ${rate.viewer} frames a second after a resize`);
+  const resized = viewer.records.at(-1);
+  assert.deepEqual([resized.metadata.viewport_id, resized.metadata.width, resized.metadata.height], [page.viewport_id, 800, 600]);
+  assert.deepEqual((await decode(resized.bytes)).size, [1600, 1200]);
+  await native.evaluate(() => { window.spinning = false; });
+  const near = (center, rgb) => center.every((value, index) => Math.abs(value - rgb[index]) <= 24);
+  for (const final of [[0, 200, 0], [200, 200, 0], [0, 200, 200]]) {
+    await native.evaluate((rgb) => window.burst(`rgb(${rgb})`), final);
+    const deadline = Date.now() + 3000;
+    let center;
+    do {
+      await delay(100);
+      ({ center } = await decode(viewer.records.at(-1).bytes));
+    } while (!near(center, final) && Date.now() < deadline);
+    assert.ok(near(center, final), `viewer shows the burst's last color ${final}, not ${center}`);
+  }
+});
+
+test('a page whose dense frame exceeds the transport limit streams at page-size pixels', { timeout: 120000 }, async (t) => {
+  const { session, call, watch, origin } = await liveCompanion(t, `<!doctype html><title>Noise</title><style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style><canvas id="noise"></canvas><script>
+    noise.width = innerWidth * devicePixelRatio;
+    noise.height = innerHeight * devicePixelRatio;
+    const context = noise.getContext('2d'), image = context.createImageData(noise.width, noise.height), pixels = new Uint32Array(image.data.buffer);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = Math.random() * 0x1000000 | 0xff000000;
+    context.putImageData(image, 0, 0);
+  </script>`);
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 1600, height: 1000 });
+  const frame = await Promise.race([watch(page, 'noise page').first, delay(15000, null, { ref: false }).then(() => assert.fail('no frame reached the viewer'))]);
+  const size = await session.pages.get(page.page_id).page.evaluate(async (data) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: 'image/jpeg' }));
+    return [image.width, image.height];
+  }, frame.bytes.toString('base64'));
+  assert.deepEqual([frame.metadata.width, frame.metadata.height, ...size], [1600, 1000, 1600, 1000]);
+});
+
+test('a scrolling page of large canvases keeps rendering at density 2', { timeout: 120000 }, async (t) => {
+  const { session, call, watch, origin } = await liveCompanion(t, `<!doctype html><title>Canvases</title><style>body{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:20px}canvas{width:100%;height:770px}</style><body><script>
+    for (let n = 0; n < 4; n++) {
+      const canvas = document.body.appendChild(document.createElement('canvas'));
+      canvas.width = 1250 * devicePixelRatio;
+      canvas.height = 770 * devicePixelRatio;
+      const context = canvas.getContext('2d'), image = context.createImageData(canvas.width, canvas.height), pixels = new Uint32Array(image.data.buffer);
+      for (let i = 0; i < pixels.length; i++) pixels[i] = Math.random() * 0x1000000 | 0xff000000;
+      context.putImageData(image, 0, 0);
+    }
+    (function scroll() { scrollTo(0, (scrollY + 7) % innerHeight); requestAnimationFrame(scroll); })();
+  </script>`);
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 1280, height: 800 });
+  await watch(page, 'canvas page').first;
+  await delay(4000);
+  assert.equal(await session.pages.get(page.page_id).page.evaluate(() => document.title), 'Canvases');
 });
 
 test('host authority cleanup releases native held input without clearing another session or app state', { timeout: 120000 }, async (t) => {

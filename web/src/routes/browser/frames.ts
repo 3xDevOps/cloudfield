@@ -64,13 +64,15 @@ export function frameBox(frame: DevBrowserFrameMetadata, canvas: { width: number
 }
 
 /** The part of a painted frame that shows `bounds` and `margin` pixels around
- * it, as a PNG. Null when none of it is inside the frame. */
+ * it, as a PNG at the painted density. Null when none of it is inside the frame. */
 export function cropFrame(painted: HTMLCanvasElement, frame: DevBrowserFrameMetadata, bounds: DevBrowserRect, margin = 12): Promise<Blob | null> {
   const pixels = framePixels(frame, bounds)
-  const left = Math.max(0, Math.floor(pixels.left - margin))
-  const top = Math.max(0, Math.floor(pixels.top - margin))
-  const width = Math.min(painted.width, Math.ceil(pixels.left + pixels.width + margin)) - left
-  const height = Math.min(painted.height, Math.ceil(pixels.top + pixels.height + margin)) - top
+  const scaleX = painted.width / frame.width
+  const scaleY = painted.height / frame.height
+  const left = Math.max(0, Math.floor((pixels.left - margin) * scaleX))
+  const top = Math.max(0, Math.floor((pixels.top - margin) * scaleY))
+  const width = Math.min(painted.width, Math.ceil((pixels.left + pixels.width + margin) * scaleX)) - left
+  const height = Math.min(painted.height, Math.ceil((pixels.top + pixels.height + margin) * scaleY)) - top
   if (width <= 0 || height <= 0) return Promise.resolve(null)
   const crop = document.createElement('canvas')
   crop.width = width
