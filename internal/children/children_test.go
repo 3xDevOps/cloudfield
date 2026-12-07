@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -65,6 +66,8 @@ type fakeRuns struct {
 	perUse bool
 	// beforeClose runs as a close on a parent's say-so starts.
 	beforeClose func(run domain.RunID)
+	// newCLI are the runs whose container has the command's new name.
+	newCLI map[domain.RunID]bool
 }
 
 var (
@@ -79,6 +82,13 @@ func (f *fakeRuns) tried() int {
 }
 
 func (f *fakeRuns) CapacityRefused(err error) bool { return errors.Is(err, errNoRoom) }
+
+func (f *fakeRuns) RunCLI(_ context.Context, run domain.RunID) string {
+	if f.newCLI[run] {
+		return coordhooks.NewCLI
+	}
+	return coordhooks.OldCLI
+}
 
 func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	f.inflight.Add(1)
@@ -1350,6 +1360,33 @@ func TestParentIsToldOncePerIdleSpell(t *testing.T) {
 	h.settle()
 	if idle() != 2 || len(h.mail.errs) != 0 {
 		t.Fatalf("notices after a second spell = %+v, errors %v; want 2", h.mail.sent, h.mail.errs)
+	}
+}
+
+// What a parent is told names the command its own container has, and
+// keeps the text it quotes as written.
+func TestParentIsToldTheCommandItsContainerHas(t *testing.T) {
+	h := newHarness(t)
+	one := 1
+	if _, err := h.svc.SetLimits(h.ctx, protocol.WorkspaceChildLimitsParams{WorkspaceID: string(h.ws.ID), MaxLive: &one}); err != nil {
+		t.Fatal(err)
+	}
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "x"})
+	queued := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "y"})
+	if !strings.Contains(queued.Next, "(cloudfield-internal subsession options shows the limits)") {
+		t.Fatalf("queued receipt: %q", queued.Next)
+	}
+	h.settle()
+	question := "may I run aether-internal status?"
+	h.svc.NeedsInput(h.ctx, domain.RunID(child.RunID), question)
+	if len(h.mail.sent) != 1 {
+		t.Fatalf("notices = %+v, want the question", h.mail.sent)
+	}
+	body := h.mail.sent[0].body
+	if !strings.Contains(body, "asks its owner: "+question) || !strings.HasSuffix(body, "reply with cloudfield-internal send --to "+child.RunID+".") {
+		t.Fatalf("notice to a parent with the new name: %q", body)
 	}
 }
 

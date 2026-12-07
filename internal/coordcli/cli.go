@@ -156,7 +156,7 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		return fail(cfg.Out, protocol.CodeMethodNotFound, "unknown command: "+args[0])
 	}
 	if err != nil {
-		return fail(cfg.Out, errorCode(err), err.Error())
+		return fail(cfg.Out, errorCode(err), coordhooks.Named(err.Error(), cfg.cli))
 	}
 	if err := writeEnvelope(cfg.Out, Envelope{SchemaVersion: SchemaVersion, OK: true, Result: result}); err != nil {
 		return ExitFailure, fmt.Errorf("write success response: %w", err)
@@ -435,7 +435,7 @@ func skill(ctx context.Context, cfg Config, args []string) (int, error) {
 		if errorCode(err) == protocol.CodeUnavailable {
 			return write(nil)
 		}
-		return fail(out, errorCode(err), err.Error())
+		return fail(out, errorCode(err), coordhooks.Named(err.Error(), cfg.cli))
 	}
 	return write(&status)
 }

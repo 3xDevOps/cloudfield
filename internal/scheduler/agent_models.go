@@ -253,7 +253,7 @@ func (s *Scheduler) execAgentModels(ctx context.Context, key agentModelsKey, exe
 	script, args, parse := claudeModelsScript, []string{claudeModelsRequest}, parseClaudeModels
 	if key.name == "codex" {
 		script, parse = codexModelsScript, parseCodexModels
-		args = []string{fmt.Sprintf(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"aether","version":%q}}}`, version.Version), codexModelsList}
+		args = []string{fmt.Sprintf(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"cloudfield","version":%q}}}`, version.Version), codexModelsList}
 	}
 	if start {
 		startCtx, cancelStart := context.WithTimeout(ctx, agentModelsStartTimeout)

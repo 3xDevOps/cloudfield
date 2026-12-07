@@ -76,16 +76,17 @@ subsystem, SSH port forwarding and the agent hooks, runs
 
 The text an agent reads names `cloudfield-internal` only where the container
 has that path, and `aether-internal` everywhere else. That text is the role
-card, brief, skill, hook context, MCP instructions and the mail and overlap
-prompts, including their closing line that asks for a report. Text the
-CLI or MCP bridge prints inside the container checks for an executable file
-at `/usr/local/bin/cloudfield-internal`. Text the server sends checks the
+card, brief, skill, hook context, MCP instructions, the mail and overlap
+prompts, including their closing line that asks for a report, the errors
+commands return, and what a parent session is told about its subsessions.
+Text the CLI or MCP bridge prints inside the container, including the
+server's errors, checks for an executable file at
+`/usr/local/bin/cloudfield-internal`. Text the server sends checks the
 mounts of the container or micro VM, or the mounts it is about to create; a
 micro VM's come from its stored record. Usage text shows the name the
 command was run by. Hook and plugin files, the reminder sent when a turn ends
 without a report (it starts `Report your state with aether_report or
-aether-internal report`), the team memory brief and messages the server
-returns as command results keep `aether-internal`.
+aether-internal report`) and the team memory brief keep `aether-internal`.
 
 A Default or Isolated session also gets the binary at `/usr/local/bin/sudo`, the
 [sudo shim](security.md#sudo-in-a-default-session). The coordination directory
@@ -473,8 +474,9 @@ Stop it wakes for unread mail not in that record, even mail a hook announced
 during the turn. pi, OMP, and OpenCode add context per model call without
 keeping it, so their notices repeat. OpenCode's plugin gives its `context`
 helper 4 s. If the helper fails or times out, that model call runs without the
-notice and the plugin writes `[aether mailbox]` and the error to the OpenCode
-server's stderr. `opencode run --print-logs` shows that line; OpenCode's
+notice and the plugin writes `[cloudfield mailbox]` (a copy from an older
+release writes `[aether mailbox]`) and the error to the OpenCode server's
+stderr. `opencode run --print-logs` shows that line; OpenCode's
 terminal and its log files under `~/.local/share/opencode/log` do not. The
 helper only reads the session's status, so the mail stays unread and the next
 call announces it.

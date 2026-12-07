@@ -93,7 +93,7 @@ func (s *Service) NeedsInput(ctx context.Context, run domain.RunID, question str
 		return
 	}
 	_ = s.notify(ctx, run, parent, "Subsession "+string(run)+" asks its owner: "+question+
-		"\nIf you can answer within its task, reply with aether-internal send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
+		"\nIf you can answer within its task, reply with "+s.cfg.Runs.RunCLI(ctx, parent)+" send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
 }
 
 func digest(s string) string {

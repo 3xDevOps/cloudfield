@@ -128,10 +128,10 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 		"copilot.json":   "5005106a467ce2f7a91c376c60b13d2ec2be6e179742182c90a6b41ebbf8b794",
 		"cursor.json":    "efcd9c1f391956678bbd6889ccf5b79e3b08071f991521a6eaacb3f314dd6931",
 		"gemini.json":    "f1ec13b3c9c56b5853ced533a6a85e408abb793a6e171ac1c5601fb2b1560df6",
-		"omp.ts":         "13aa53ff460e5aaeabd082d14dd92855781fa8522a09556973827e7391f86200",
-		"pi.ts":          "ef3a6a803bdc55a17ead2bcb7dc7154cc20844f79793a7c19196740f4f9c1f56",
-		"opencode-v1.js": "c7f9686c986170a75a27fcb0c663d92289d1a5d08aa1ffd8ad58e58808d9b8e2",
-		"opencode-v2.js": "fee275dfddc9cb19c0e30197f81a7e5fdbab5af20d6490fdb59ff67d2c87138a",
+		"omp.ts":         "99a9e45fc4df7dd8fa02e814fa4feaaeb4cb4b88e9718b87d160e130e5b69591",
+		"pi.ts":          "1d1faf112104a8a1cf7808975c7af1a47cdc5b2bc7389ff40190b9bba63f5a00",
+		"opencode-v1.js": "c8c90d8b0878cbf9f20b6ead76dca36edb190cf224e2646432447779f269f8dd",
+		"opencode-v2.js": "3e31d4a7af94c8685203f79cf235e90120680b52eeb637c4f0b515c114a18a8a",
 		"generic.sh":     "3d591abcd87d4b7ee1d41a90499f49ed755f4a307bc116e813f1b22c5894c943",
 	}
 	entries, err := coordhooks.Files.ReadDir(".")
@@ -147,5 +147,31 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 		if hex.EncodeToString(got[:]) != sum || strings.Contains(out.String(), coordhooks.NewCLI) || !strings.Contains(out.String(), "/usr/local/bin/aether-internal") {
 			t.Errorf("hook file %s is not the file main shipped:\n%s", name, out.String())
 		}
+	}
+}
+
+// An error the server returns names the command the container has.
+func TestServerErrorsNameTheContainersCommand(t *testing.T) {
+	socket := newCLISocket(t, func(protocol.Request) protocol.Response {
+		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: "coord.report: 1 unread message (from run-a). Run aether-internal inbox, handle them, then report again."}}
+	})
+	report := func() string {
+		t.Helper()
+		var out bytes.Buffer
+		if _, err := Run(t.Context(), []string{"report", "success", "--summary", "done"}, Config{Socket: socket.path, Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		var envelope Envelope
+		if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Error == nil {
+			t.Fatalf("report = %s, %v; want an error envelope", out.String(), err)
+		}
+		return envelope.Error.Message
+	}
+	if got := report(); !strings.Contains(got, "Run aether-internal inbox") {
+		t.Fatalf("a container without the new path was told: %s", got)
+	}
+	newNameContainer(t)
+	if got := report(); !strings.Contains(got, "Run cloudfield-internal inbox") {
+		t.Fatalf("a container with the new path was told: %s", got)
 	}
 }

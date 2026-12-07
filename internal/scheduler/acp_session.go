@@ -425,13 +425,19 @@ func (s *Scheduler) wakeNamed(ctx context.Context, run domain.RunID, prompt stri
 	if strings.HasPrefix(prompt, coordhooks.ReportReminderLead) {
 		return prompt
 	}
+	return coordhooks.Named(prompt, s.RunCLI(ctx, run))
+}
+
+// RunCLI is the command name run's container has (containerCLI), for text
+// the server sends that run.
+func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
 	s.mu.Lock()
 	var cid runtime.ID
 	if entry := s.runs[run]; entry != nil {
 		cid = entry.containerID
 	}
 	s.mu.Unlock()
-	return coordhooks.Named(prompt, s.containerCLI(ctx, cid))
+	return s.containerCLI(ctx, cid)
 }
 
 // Wake prompts run's agent with prompt, text coord generates, naming the

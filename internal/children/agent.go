@@ -246,7 +246,7 @@ func (s *Service) receipt(ctx context.Context, c *domain.ChildReservation, err e
 	case child.State == protocol.ChildQueued && child.Error != "":
 		next = "Waiting to start, which it does by itself when the server has room. " + next + " The server's refusal: " + child.Error
 	case child.State == protocol.ChildQueued:
-		next = "Queued until one of this session's subsessions finishes (aether-internal subsession options shows the limits). " + next
+		next = "Queued until one of this session's subsessions finishes (" + s.cfg.Runs.RunCLI(ctx, c.ParentRunID) + " subsession options shows the limits). " + next
 	}
 	return protocol.ChildReceipt{Child: child, Next: next}, nil
 }

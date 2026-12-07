@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -45,6 +47,31 @@ func TestBridgeNamesTheContainersCommand(t *testing.T) {
 		}
 		if !strings.Contains(text, "`"+tc.want+" skill`") || strings.Contains(text, tc.other) {
 			t.Errorf("with the new path at %q the bridge does not name only %s:\n%s", tc.path, tc.want, text)
+		}
+	}
+}
+
+// An error the server returns names the command the container has.
+func TestBridgeErrorsNameTheContainersCommand(t *testing.T) {
+	fake := newFakeCoord(t, func(protocol.Request) protocol.Response {
+		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: "coord.report: 1 unread message (from run-a). Run aether-internal inbox, handle them, then report again."}}
+	})
+	exe := filepath.Join(t.TempDir(), coordhooks.NewCLI)
+	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { newCLIPath = "" })
+	for _, tc := range []struct{ path, want string }{
+		{"", "Run aether-internal inbox"},
+		{exe, "Run cloudfield-internal inbox"},
+	} {
+		newCLIPath = tc.path
+		res, err := session(t, fake.path, nil).CallTool(t.Context(), &mcp.CallToolParams{Name: toolReport, Arguments: map[string]any{"outcome": "success", "summary": "done", "idempotency_key": "k-1"}})
+		if err != nil || !res.IsError {
+			t.Fatalf("report = %+v, %v; want a tool error", res, err)
+		}
+		if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, tc.want) {
+			t.Errorf("with the new path at %q the error says: %s", tc.path, text)
 		}
 	}
 }

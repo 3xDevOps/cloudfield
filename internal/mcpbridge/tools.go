@@ -270,7 +270,8 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 
 // failed reports a coordination failure the way MCP means a tool to report
 // one: a result the agent reads and acts on, never a protocol error that
-// would take the session down with it.
+// would take the session down with it, naming the command this container
+// has.
 func failed(err error) *mcp.CallToolResult {
 	res := &mcp.CallToolResult{}
 	code := coordtransport.ErrorCode(err)
@@ -278,7 +279,7 @@ func failed(err error) *mcp.CallToolResult {
 	if errors.As(err, &perr) {
 		err, code = errors.New(perr.Message), perr.Code
 	}
-	res.SetError(err)
+	res.SetError(errors.New(coordhooks.Named(err.Error(), coordhooks.LocalCLI(newCLIPath))))
 	if code == 0 {
 		code = protocol.CodeInternal
 	}
