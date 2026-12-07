@@ -150,7 +150,15 @@ func vmPublishesHistoryTheWorkspaceHolds(t *testing.T, how string, fetch []strin
 		if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
 			t.Fatal(err)
 		}
-		p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.Head == head && hasFile("dirty.txt")(d) })
+		// The guest's watch saw upstreamPair build the checkout, so its first
+		// recorded snapshot can name an earlier HEAD, and a HEAD that moves
+		// under an unchanged tree records no new one. A file written after
+		// that snapshot is recorded is taken with the final HEAD.
+		p.nextDiff(t, hasFile("dirty.txt"))
+		if err := os.WriteFile(filepath.Join(p.checkout, "late.txt"), []byte("late\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.Head == head && hasFile("late.txt")(d) })
 		p.host.StopDiffWatch(testRun)
 	} else if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 1 bytes") {
 		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
