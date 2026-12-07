@@ -203,22 +203,24 @@ describe('run frame', () => {
     expect(teammate).toEqual(['Terminal', 'Chat', 'Changes', 'Files', 'Browser'])
   })
 
-  it('folds the state to its dot when a narrow row is still full, and keeps it for a screen reader', async () => {
+  it('folds a login run\'s state to its dot with the row\'s words when a narrow row is still full, and keeps it for a screen reader', async () => {
     const measure = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
     })
-    // The label is squeezed: it needs 54px and has fewer.
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.parentElement?.title.startsWith('Working') && this.previousElementSibling ? 54 : 0
+    const header = (node: Element) => node instanceof HTMLElement && node.dataset.slot === 'pane-header'
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return header(this) ? 420 : 0 })
+    // The row is 30px too wide until its words fold, which frees 50px.
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return header(this) ? (this.className.includes('[data-fold=text]]:sr-only') ? 400 : 450) : 0
     })
     open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
     const banner = await screen.findByRole('banner')
     const label = within(banner).getByText('Working')
-    await waitFor(() => expect(label.className).toBe('sr-only'))
+    await waitFor(() => expect(banner.className).toContain('[&_[data-fold=text]]:sr-only'))
+    expect(label.dataset.fold).toBe('text')
     expect(label.getAttribute('role')).toBe('status')
-    expect(label.previousElementSibling).not.toBeNull()
-    expect(within(banner).getByText("Bob's login work")).toBeDefined()
+    expect(within(banner).getByText("Bob's login work").className).toContain('shrink-0')
     expect(current()).toBe('Terminal')
     expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(3)
   })
