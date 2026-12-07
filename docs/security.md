@@ -913,7 +913,7 @@ in the database, and `cfd env save` never captures the home.
 | File | Holds |
 | --- | --- |
 | `~/.config/gh/hosts.yml` | The gh token, in plain text. |
-| `~/.ssh/aether_signing.pub` | The public half of the signing key, the one registered on GitHub. |
+| `~/.ssh/cloudfield_signing.pub` | The public half of the signing key, the one registered on GitHub. A home connected under an earlier release has it as `~/.ssh/aether_signing.pub` until its next GitHub connect. |
 | `~/.gitconfig` | gh's credential helper for `https://github.com` and the commit-signing settings, with `user.signingkey = key::<public key>`. |
 
 The private key is never in your home. The server keeps it in
@@ -956,10 +956,10 @@ To revoke the connection:
 2. Remove the signing key at
    [github.com/settings/keys](https://github.com/settings/keys), and any
    signing key there you did not add yourself.
-3. Delete `~/.config/gh/hosts.yml` and `~/.ssh/aether_signing.pub` from your
-   home. To retire the private key, a server admin deletes
-   `signing-keys/<member-id>` from the data directory; the next `cfd github
-   connect` creates a new one.
+3. Delete `~/.config/gh/hosts.yml` and `~/.ssh/cloudfield_signing.pub` (or
+   `~/.ssh/aether_signing.pub`) from your home. To retire the private key, a
+   server admin deletes `signing-keys/<member-id>` from the data directory;
+   the next `cfd github connect` creates a new one.
 4. Clear the signing settings in your environment terminal. Without the
    private key, every `git commit` in a session fails with `error: Couldn't find
    key in agent?` until you do:

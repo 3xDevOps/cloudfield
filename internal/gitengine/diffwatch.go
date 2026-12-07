@@ -342,7 +342,7 @@ func (w *diffWatch) underGit(path string) bool {
 }
 
 // ignored reports whether path (absolute) falls outside the watched tree,
-// belongs to Aether's own metadata, or is inside a git-ignored directory
+// is a file save's staged file, or is inside a git-ignored directory
 // that has no tracked or otherwise unignored descendant. Git supplies the
 // ignore state; the visible-path sets keep tracked files and negations
 // reachable even when their parent directory itself is ignored.
@@ -355,7 +355,8 @@ func (w *diffWatch) ignored(path string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
-		if part == ".git" || strings.HasPrefix(part, ".aether-") {
+		// .aether- is what earlier releases staged, and a crash may have left.
+		if part == ".git" || strings.HasPrefix(part, stagedFilePrefix) || strings.HasPrefix(part, ".aether-") {
 			return true
 		}
 	}

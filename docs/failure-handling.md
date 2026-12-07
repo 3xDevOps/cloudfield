@@ -1791,7 +1791,7 @@ and the `base_guest_*` fields are the parts of `base_guest`:
 | `base_guest_forget` | VM | Stopping the VM's diff watch and deleting its snapshot store. |
 | `base_guest_checkout` | VM | `git checkout -B` at the launch's commit, which writes the files that differ. |
 | `base_guest_attributes` | VM | Checking every file out again. Only when a `.gitattributes` differs between the two commits. |
-| `base_guest_identity` | VM | Setting `origin/<base branch>` and `aether.base` and recording the checkout's new identity. |
+| `base_guest_identity` | VM | Setting `origin/<base branch>` and `cloudfield.base` and recording the checkout's new identity. |
 | `base_guest_watch` | VM | Starting the VM's diff watch. |
 | `base_history` | Server | Deleting the pins and the snapshot store of the old base. |
 | `base_ref` | Server | Moving the spare's hidden ref and rewriting its metadata. |

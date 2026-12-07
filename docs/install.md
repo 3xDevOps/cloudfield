@@ -2129,7 +2129,7 @@ sudo rm -f /usr/local/bin/aether-server
 if [ "$(readlink /usr/local/bin/cloudfield-server)" = aether-server ]; then sudo rm /usr/local/bin/cloudfield-server; fi
 sudo rm -rf /usr/local/bin/cloud-hypervisor /usr/local/lib/aether   # with session-runtime vm
 # The VM firewall rules and IP forwarding stay until the next reboot.
-sudo rm -rf /tmp/aether-patch-*
+sudo rm -rf /tmp/cloudfield-patch-* /tmp/aether-patch-*
 ```
 
 Step 2 is the one people miss: containers outlive the service so a restarted
