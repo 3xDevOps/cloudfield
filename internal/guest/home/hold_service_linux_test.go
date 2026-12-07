@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
@@ -295,5 +296,37 @@ func TestAWriteCutRunsAtMostOnce(t *testing.T) {
 		if got := readHost(t, host); got != "changed since" || c.runs != 2 {
 			t.Errorf("attempts %v: the file is %q after %d runs, want it unchanged after the open and one WriteCut", attempts, got, c.runs)
 		}
+	}
+}
+
+// Below the reserve, a WriteCut the service refuses records nothing of the
+// file for the reserve, as main's refused truncate records nothing.
+func TestARefusedWriteCutRecordsNothingForTheReserve(t *testing.T) {
+	home := pinnedHome(t)
+	rel := pinnedNames[0]
+	host := filepath.Join(home, rel)
+	old := readHost(t, host)
+	s := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: home}, {Source: home, Subpath: rel, ReadOnly: true}}}, Reserve{Dir: "/data"})
+	t.Cleanup(s.close)
+	s.space.measure = func(string) (disk.Usage, error) { return disk.Usage{TotalBytes: 100 << 30}, nil }
+	for name, c := range map[string]struct {
+		h    *guestpb.HomeHandle
+		p    string
+		want syscall.Errno
+	}{
+		"through a read handle":                      {openOn(t, s, "0/"+rel, unix.O_RDONLY), "0/" + rel, unix.EBADF},
+		"through a read handle on a read-only share": {openOn(t, s, "1", unix.O_RDONLY), "1", unix.EBADF},
+		"for writing on a read-only share":           {handle(1000, unix.O_WRONLY), "1", unix.EROFS},
+	} {
+		r, _ := s.WriteCut(t.Context(), &guestpb.HomeWriteRequest{Path: c.p, Handle: c.h, Data: []byte("new")})
+		s.space.mu.Lock()
+		held := len(s.space.held)
+		s.space.mu.Unlock()
+		if syscall.Errno(r.GetErrno()) != c.want || held != 0 {
+			t.Errorf("WriteCut %s = %v with %d files recorded for the reserve, want %v and none", name, syscall.Errno(r.GetErrno()), held, c.want)
+		}
+	}
+	if got := readHost(t, host); got != old {
+		t.Errorf("the file is %.40q, want the old one", got)
 	}
 }

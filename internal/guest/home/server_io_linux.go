@@ -306,6 +306,8 @@ func (s *server) WriteCut(_ context.Context, req *guestpb.HomeWriteRequest) (*gu
 			return errnoOf(err)
 		case flags&unix.O_APPEND != 0:
 			return unix.EINVAL
+		case flags&unix.O_ACCMODE == unix.O_RDONLY:
+			return unix.EBADF
 		}
 		if refused := s.space.cutWrite(fd, int64(len(data))); refused != 0 {
 			return refused
