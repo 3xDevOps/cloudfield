@@ -141,7 +141,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		// every remover of the checkout or its store also takes.
 		lock := e.snapshotLock(run)
 		lock.Lock()
-		tree, _, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		tree, _, err = e.stageSnapshotTreeLocked(sameContext(ctx), run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 		lock.Unlock()
 		if err != nil {
 			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)

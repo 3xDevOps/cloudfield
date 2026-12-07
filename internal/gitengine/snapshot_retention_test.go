@@ -464,7 +464,7 @@ func TestDiffSnapshotFailurePublishesCurrentStatsAndNextIntervalGap(t *testing.T
 	e.mu.Lock()
 	e.registry["run1"] = runInfo{workspace: "ws1", branch: meta.Branch}
 	e.mu.Unlock()
-	w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head}
+	w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head, ctx: ctx}
 	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
 	path := filepath.Join(checkout, "notes.txt")
 	if err := os.WriteFile(path, []byte("first\n"), 0o600); err != nil {

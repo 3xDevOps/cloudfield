@@ -233,7 +233,7 @@ func TestSnapshotGapSurvivesEventLogAppendFailure(t *testing.T) {
 			e.mu.Lock()
 			e.registry["run1"] = runInfo{workspace: "ws1", branch: meta.Branch}
 			e.mu.Unlock()
-			w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
+			w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base, ctx: ctx}
 			write := func(body string) {
 				t.Helper()
 				if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(body+"\n"), 0o600); err != nil {
