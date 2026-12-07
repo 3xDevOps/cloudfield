@@ -72,6 +72,7 @@ export function SleepCallout({ run }: { run: RunRecord }) {
         </p>
       ) : (
         <>
+          <p id={aboutID} hidden={!open} className="pt-1 pl-5.5 text-ui-sm text-muted">{about}</p>
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <WorkGroup
@@ -79,12 +80,12 @@ export function SleepCallout({ run }: { run: RunRecord }) {
                 expanded={open}
                 controls={aboutID}
                 wrap
+                opensUp
                 onToggle={() => setOpen(!open)}
               />
             </div>
             {wakeButton('link')}
           </div>
-          <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{about}</p>
         </>
       )}
     </Callout>

@@ -63,6 +63,13 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
       className={cn(sessionColumn, 'flex shrink-0 flex-col pb-2')}
     >
       <div className="flex flex-col rounded-control border border-seam bg-chrome px-2">
+        <ul id={listID} hidden={!expanded} className="max-h-48 overflow-y-auto pt-1 max-md:max-h-[30dvh]">
+          {expanded && files.map((file) => (
+            <li key={file.path}>
+              <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => open({ file: path })} />
+            </li>
+          ))}
+        </ul>
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0 flex-1">
             <WorkGroup
@@ -70,18 +77,12 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
               trailing={truncated ? undefined : <Counts {...totals} />}
               expanded={expanded}
               controls={listID}
+              opensUp
               onToggle={() => useStore.getState().toggleChanges(run.id)}
             />
           </div>
           <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
         </div>
-        <ul id={listID} hidden={!expanded} className="max-h-48 overflow-y-auto pb-1 max-md:max-h-[30dvh]">
-          {expanded && files.map((file) => (
-            <li key={file.path}>
-              <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => open({ file: path })} />
-            </li>
-          ))}
-        </ul>
       </div>
     </section>
   )

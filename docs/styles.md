@@ -273,6 +273,12 @@ The other primitives with motion or a fixed size:
   A pill may carry a muted count. Memory's filters and kinds use it. The
   composer's effort row is the exception: a choice there is a request to the
   agent, so its keys only move and Space, Enter or a click chooses.
+- `WorkGroup` is a disclosure row. In a list it opens downward behind a
+  right-pointing arrow that turns down. The rows stacked above the session
+  composer (changes, subagents, notes, finish, sleep and the folded
+  callouts) pass `opensUp`: the arrow points up, the panel opens above the
+  row and the arrow turns down, so the row stays under the pointer and
+  repeated clicks open and close it in place.
 - `FadeStrip` scrolls a row sideways with no scrollbar and masks whichever
   edge hides content over 22px, so the fade matches any surface.
 - `CountBadge` is an 18px chip of tabular figures; a count changes at once.

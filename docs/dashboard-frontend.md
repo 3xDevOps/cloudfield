@@ -2858,7 +2858,8 @@ or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
 changes, when a `run.pr` event arrives for it, when one of its direct
 subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
-It is one row: "Finished · *fact*" behind a disclosure arrow, then its
+It is one row: "Finished · *fact*" behind an up arrow whose details open
+above the row, then its
 buttons, which wrap to a second line on a narrow screen, lined up with
 "Finished". The fact is what
 the check says of the session's own work: "merged into *branch*" (in
