@@ -93,7 +93,7 @@ reused tag such as `:latest` also needs `docker pull` on the host, except with
 it, so only a new tag or digest reaches VMs.
 
 ```sh
-sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server
+sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server
 ```
 
 ## Install tools in your environment
@@ -377,7 +377,7 @@ Sysbox. Any other value names a runtime registered in Docker. To opt out:
 
 ```sh
 sudo cloudfield-server config set container-runtime runc
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 What to expect:
@@ -502,7 +502,7 @@ lists what is still to come.
 ```sh
 sudo cloudfield-server config set session-runtime vm
 sudo cloudfield-server vm install
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 The server must run as root: it starts each VM in a systemd unit and sets up
@@ -872,11 +872,12 @@ cfd workspace env unset NODE_ENV
 ```
 
 A name cannot be empty or contain `=`, and cannot be either name of a variable
-Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, `CLOUDFIELD_RUN_ID`
-or `AETHER_ENHANCED`. Setting one, as a variable or a secret, is refused:
+Cloudfield sets inside sessions, such as `CLOUDFIELD_RUN_ID` or
+`CLOUDFIELD_ENHANCED` and their `AETHER_` twins. Setting one, as a variable or
+a secret, is refused:
 
 ```
-cloudfield: rpc error -32602: AETHER_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions
+cloudfield: rpc error -32602: CLOUDFIELD_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions
 ```
 
 A variable or secret of such a name saved before this check, or sent in the

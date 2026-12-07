@@ -212,7 +212,7 @@ Set it up, with the demo server's id from `cloudfield-server edge status` or
    `--reviewer-account-file`) and restart the edge. Its log says
    `aether-edge: reviewer account on`.
 3. On the demo server: `sudo cloudfield-server config set edge-reviewer true`,
-   then `sudo systemctl restart aether-server`. It needs
+   then `sudo systemctl restart cloudfield-server`. It needs
    `edge-access account`; under `approved-devices` the consent page asks
    the reviewer for a pairing code as it asks anyone.
 4. As an admin of the demo server, bind the login to the reviewer's member,

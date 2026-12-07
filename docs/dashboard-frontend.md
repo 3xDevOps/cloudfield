@@ -82,7 +82,7 @@ cfd gui --port 8080 --url
 # terminal 2
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
   bun run dev -- --port 3000 --hostname 127.0.0.1
-# open http://127.0.0.1:3000/?token=<token-from-aether-gui>
+# open http://127.0.0.1:3000/?token=<token-from-cfd-gui>
 ```
 
 The client moves `?token=` into `sessionStorage` under `aether.token`, removes
@@ -116,7 +116,7 @@ cfd gui --port 8080 --url
 # terminal 2, with <lan-ip> that computer's address on the phone's network
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
   bun run dev -- --port 3000 --hostname <lan-ip>
-# on the phone: http://<lan-ip>:3000/?token=<token-from-aether-gui>
+# on the phone: http://<lan-ip>:3000/?token=<token-from-cfd-gui>
 ```
 
 - **Binding the LAN address gives up the loopback boundary for as long as
@@ -9410,7 +9410,7 @@ not on the step.
 ## Update prompts
 
 The dashboard tracks three update targets: the **server**, **this client**
-(the `aether` binary running `cfd gui`) and the **desktop shell**.
+(the CLI binary running `cfd gui`) and the **desktop shell**.
 `src/store/updates.ts` derives each target's state from the store:
 `up_to_date`, `checking`, `check_failed`, `available`, `required`,
 `scheduled`, `channel_wait`, `applying`, `restarting`, `ready_to_restart`,
@@ -9598,7 +9598,7 @@ that runs a newer release than a client refuses that client
      at once, unless the cancel says why (turning the setting off, a
      channel change, or a decline the server could not record), since
      those decline nothing. A server that updates itself, has its checks off
-     (`AETHER_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
+     (`CLOUDFIELD_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
      and gets no line; the dialog and Settings still show its release.
      Members of a server with the setting get no line. Nothing prompts
      while `server.update_status` is unread, or its read failed. A server
@@ -9710,7 +9710,7 @@ that runs a newer release than a client refuses that client
   while it is out.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
-  release notes and a dismiss. Updating replaces the `aether` binary on
+  release notes and a dismiss. Updating replaces the CLI binary on
   this machine and restarts the dashboard, which stops attached terminals
   and any running sync session; the sessions keep going on the server.
 
@@ -10418,7 +10418,7 @@ and restart it:
 
 ```sh
 sudo cloudfield-server config set web-port 443
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 Then open `https://<the server's MagicDNS name>/` on a phone joined to the

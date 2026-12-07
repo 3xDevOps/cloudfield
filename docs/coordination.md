@@ -412,7 +412,7 @@ it types one line that points at the inbox, never a message:
    stays in the message. Typed lines and hook-driven sessions get only the
    inbox instruction. Each set of new
    unread messages starts at most one such turn. Hooks stay silent in these sessions
-   (`AETHER_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
+   (`CLOUDFIELD_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These
    CLIs have no hook or API that starts a turn, so the server pastes the
    inbox instruction into the agent's terminal as one line and submits it.
@@ -815,15 +815,17 @@ the coordination part of `skill`.
 Inside the container, `skill`, the hooks and the MCP bridge derive the card
 from live `coord.status` and the session's environment: no report lines when the
 capabilities lack `coord.report`, else
-`background` when `AETHER_BACKGROUND=1` (set in every Background container),
-else `interactive`. `AETHER_BACKGROUND=1` also drops answered, needs-input
-and waiting. The waiting line needs `AETHER_ENHANCED=1` or
-`AETHER_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a
+`background` when `CLOUDFIELD_BACKGROUND=1` (set in every Background container),
+else `interactive`. `CLOUDFIELD_BACKGROUND=1` also drops answered, needs-input
+and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
+`CLOUDFIELD_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a
 native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
-`AETHER_ROLE_CARD=1` marks a launch that already carries the card in its
-system prompt, so hooks and the bridge do not repeat it.
+`CLOUDFIELD_ROLE_CARD=1` marks a launch that already carries the card in its
+system prompt, so hooks and the bridge do not repeat it. Each of these is
+also set under its old `AETHER_` name; in a session an older server started,
+only the `AETHER_` name has a value ([install.md](install.md#old-names)).
 
 Where the instructions go:
 
@@ -890,7 +892,7 @@ available. Message, question, reply, and report bodies read from flags, files,
 or standard input are capped at 4 KiB before a request is sent.
 
 `skill` prints one line with the inbox hook state for this session's agent,
-named by `AETHER_HARNESS`. In an Enhanced session, which gets its mail as a
+named by `CLOUDFIELD_HARNESS`. In an Enhanced session, which gets its mail as a
 session prompt, both print only that hooks are not used. Elsewhere
 `skill --hooks` checks the standard hook
 configuration locations for every agent without changing them. It
@@ -933,7 +935,7 @@ Extension hooks use event `context` and receive plain trusted context text.
 With no pending mail or applicable overlap guidance, stdout is empty.
 `SessionStart` (`sessionStart` for Copilot and Cursor) also prints the session's
 [role card](#agent-instructions) before any notices, unless
-`AETHER_ROLE_CARD=1` says the launch already carries it. When
+`CLOUDFIELD_ROLE_CARD=1` says the launch already carries it. When
 `coord.hook.status` lists `memory.brief`, the card is followed by the
 [team memory](#team-memory) brief, fetched within the same 3-second limit.
 A failed brief keeps the card and prints
@@ -2121,7 +2123,7 @@ Background sessions, and Standard sessions of other agents, are not held.
 `run.report` carries the agent's last message in one case: the turn end of a
 Standard subsession, which the server forwards to its parent as the
 provisional report ([subsessions](#subsessions)). The server sets
-`AETHER_SUBSESSION=1` in the container of a session another session started.
+`CLOUDFIELD_SUBSESSION=1` in the container of a session another session started.
 Only there does a Claude Code `Stop` hook's `run.report` carry `last_message`,
 the first 4 KiB of the payload's `last_assistant_message`. For a stop that was
 held, the server forwards the held stop's message, not the one that follows

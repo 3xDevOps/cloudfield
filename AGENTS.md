@@ -150,11 +150,11 @@ its type; a summary that needs "and" for two unrelated changes is two
 commits. Never `wip`, `update`, `fix stuff`, `misc`, or emoji.
 
 ```
-feat(cli): add aether gui build to package the desktop app
+feat(cli): add cfd gui build to package the desktop app
 fix(scheduler): reattach to surviving containers after a server restart
 docs(quickstart): explain how to get the desktop app
 refactor(store): collapse sessions into workspaces
-feat(cli)!: drop the aether dash command
+feat(cli)!: drop the cfd dash command
 ```
 
 ## Pull request descriptions

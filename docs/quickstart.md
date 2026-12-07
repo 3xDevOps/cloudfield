@@ -133,7 +133,7 @@ by address before the claim works only on the server or through an SSH tunnel
 ([networking.md](networking.md#the-first-admin)).
 
 It worked if `sudo cloudfield-server edge status` shows `connection  connected since
-<time>`, or without the edge, `systemctl status aether-server` shows `active`.
+<time>`, or without the edge, `systemctl status cloudfield-server` shows `active`.
 
 ### Set up over ssh, for agents and scripts
 
@@ -548,7 +548,7 @@ the whole path without a vendor login. On the server, stop the service and run
 it in the foreground with the script (a session's checkout is at `/workspace`):
 
 ```sh
-sudo systemctl stop aether-server
+sudo systemctl stop cloudfield-server
 sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh" cloudfield-server serve
 ```
 
@@ -569,7 +569,7 @@ cfd pull <session-id>
 ```
 
 It worked if the pulled branch has a commit that adds `result.txt`. Stop the
-foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
+foreground server with Ctrl-C, then `sudo systemctl start cloudfield-server`.
 
 ## Troubleshooting
 
