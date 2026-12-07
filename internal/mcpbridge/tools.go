@@ -229,8 +229,8 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	if questions {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name: toolWithdraw,
-			Description: "Withdraw one of your open questions to your owner, from aether_ask to owner or aether_report, once they answered it another way, such as in chat: Needs you drops it and its default is never taken. " +
-				"A question already answered or defaulted is refused; its answer is in aether_inbox.",
+			Description: "Withdraw one of your open questions to your owner, from aether_ask to owner or aether_report's questions, once they answered it another way, such as in chat: Needs you drops it and its default is never taken. " +
+				"A question already answered or defaulted is refused; its answer is in aether_inbox. A needs-input report's question is refused too: your next report closes it.",
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordWithdrawParams) (*mcp.CallToolResult, protocol.CoordWithdrawResult, error) {
 			var out protocol.CoordWithdrawResult
 			if err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, in, &out); err != nil {

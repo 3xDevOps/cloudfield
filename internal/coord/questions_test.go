@@ -435,3 +435,20 @@ func TestWithdrawClosesOwnOpenQuestion(t *testing.T) {
 		t.Fatalf("question = %+v, %v; want withdrawn with closed_at", q, err)
 	}
 }
+
+// A needs-input report's question is not withdrawn: the report still shows
+// on Needs you, and the session's next report closes both.
+func TestWithdrawRefusesANeedsInputQuestion(t *testing.T) {
+	h := newHarness(t, 1, withQuestions(nil))
+	h.questionsOn(true)
+	ctx := context.Background()
+	run := h.run(0)
+	asked := report(t, h, run, protocol.CoordOutcomeNeedsInput, "Which region do I deploy to?", "n1")
+	if _, err := h.svc.Withdraw(ctx, run, protocol.CoordWithdrawParams{QuestionID: asked.QuestionIDs[0]}); err == nil ||
+		err.Code != protocol.CodeInvalidParams || !strings.Contains(err.Message, "your next report closes it") {
+		t.Fatalf("withdraw of a needs-input question = %v, want refused", err)
+	}
+	if q, err := h.db.QuestionByID(ctx, asked.QuestionIDs[0]); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("needs-input question after the refusal = %+v, %v; want open", q, err)
+	}
+}

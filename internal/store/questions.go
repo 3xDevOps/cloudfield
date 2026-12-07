@@ -507,10 +507,16 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 	return q, nil
 }
 
+// ErrQuestionNeedsInput refuses to withdraw a needs-input question: the
+// run's report still shows it, and only the run's next report or prompt
+// closes both.
+var ErrQuestionNeedsInput = errors.New("store: a needs-input question closes with the session's next report")
+
 // WithdrawQuestion closes run's own open question as withdrawn. It fails
-// ErrNotFound when run did not ask it, ErrQuestionsOff while the workspace
-// has the questions setting off and ErrQuestionClosed once the question
-// left open, returning it as it stands.
+// ErrNotFound when run did not ask it, ErrQuestionNeedsInput for a
+// needs-input question, ErrQuestionsOff while the workspace has the
+// questions setting off and ErrQuestionClosed once the question left
+// open, returning it as it stands.
 func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, at time.Time) (*Question, error) {
 	ts, err := encodeTime(at)
 	if err != nil {
@@ -519,7 +525,7 @@ func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, 
 	var q *Question
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'withdrawn', closed_at = ?
-			WHERE id = ? AND run_id = ? AND `+questionsOn+` AND state = 'open'`, ts, id, run)
+			WHERE id = ? AND run_id = ? AND source <> 'needs-input' AND `+questionsOn+` AND state = 'open'`, ts, id, run)
 		if txErr != nil {
 			return txErr
 		}
@@ -539,8 +545,10 @@ func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, 
 			return txErr
 		case !on:
 			return ErrQuestionsOff
+		case q.State != "open":
+			return ErrQuestionClosed
 		}
-		return ErrQuestionClosed
+		return ErrQuestionNeedsInput
 	})
 	if err != nil {
 		return q, fmt.Errorf("store: withdraw question %s: %w", id, err)

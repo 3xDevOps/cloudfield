@@ -72,8 +72,9 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 }
 
 // Withdraw is coord.withdraw: it closes one of from's own open questions
-// to its owner, which the owner answered some other way, so Needs you drops
-// it and its default is never taken.
+// to its owner, from ask --owner or a report's questions, which the owner
+// answered some other way, so Needs you drops it and its default is never
+// taken.
 func (s *Service) Withdraw(ctx context.Context, from domain.RunID, p protocol.CoordWithdrawParams) (protocol.CoordWithdrawResult, *protocol.Error) {
 	const method = protocol.MethodCoordWithdraw
 	if s.cfg.Disabled || s.cfg.Questions == nil {
@@ -94,6 +95,9 @@ func (s *Service) Withdraw(ctx context.Context, from domain.RunID, p protocol.Co
 	case errors.Is(err, store.ErrQuestionsOff):
 		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: workspace %s has the questions setting off", method, q.WorkspaceID)}
+	case errors.Is(err, store.ErrQuestionNeedsInput):
+		return protocol.CoordWithdrawResult{}, invalidParams(method, fmt.Sprintf(
+			"question %s is your needs-input report's; your next report closes it", q.ID))
 	case errors.Is(err, store.ErrQuestionClosed):
 		msg := fmt.Sprintf("%s: question %s is already %s", method, q.ID, q.State)
 		if q.State != protocol.QuestionWithdrawn {

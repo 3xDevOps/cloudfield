@@ -603,8 +603,9 @@ func TestCLISkillForAntigravityReportsNoPackagedHooks(t *testing.T) {
 	}
 }
 
-// ask --withdraw sends coord.withdraw with the question id alone, wherever
-// the flag sits, and refuses a body or a missing id before the socket.
+// ask --withdraw sends coord.withdraw with the question id alone, and
+// refuses any other flag, a body, a repeat or a missing id before the
+// socket; a body that reads --withdraw=… is still a question.
 func TestCLIAskWithdraw(t *testing.T) {
 	var got []protocol.Request
 	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
@@ -617,14 +618,17 @@ func TestCLIAskWithdraw(t *testing.T) {
 			t.Fatalf("%v = code %d, %s", args, code, raw)
 		}
 	}
-	for _, args := range [][]string{{"ask", "--withdraw", ""}, {"ask", "--withdraw", "q-1", "extra"}, {"ask", "--owner", "--withdraw", "q-1"}} {
+	for _, args := range [][]string{{"ask", "--withdraw", ""}, {"ask", "--withdraw", "q-1", "extra"}, {"ask", "--owner", "--withdraw", "q-1"},
+		{"ask", "--withdraw", "--owner"}, {"ask", "--withdraw", "q-1", "--withdraw", "q-2"}} {
 		if code, raw := runCLI(t, s.path, args, ""); code == ExitOK {
 			t.Fatalf("%v = ok, %s; want a usage error", args, raw)
 		}
 	}
-	if len(got) != 2 {
-		t.Fatalf("socket calls = %d, want 2", len(got))
+	if code, raw := runCLI(t, s.path, []string{"ask", "--to", "run-2", "--body", "--withdraw=q-1", "--idempotency-key", "k"}, ""); code != ExitOK ||
+		len(got) != 3 || got[2].Method != protocol.MethodCoordAsk {
+		t.Fatalf("ask with a --withdraw= body = code %d, %s; want coord.ask", code, raw)
 	}
+	got = got[:2]
 	for _, req := range got {
 		var p protocol.CoordWithdrawParams
 		if req.Method != protocol.MethodCoordWithdraw || json.Unmarshal(req.Params, &p) != nil || p.QuestionID != "q-1" {

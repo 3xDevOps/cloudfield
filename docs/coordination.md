@@ -1503,11 +1503,14 @@ stays open on **Needs you** until the session withdraws it:
 ```
 
 `ask --withdraw` (`coord.withdraw`, `aether_withdraw`) closes one of the
-session's own open questions, from `ask --owner` or a report, as
-`withdrawn`: **Needs you** drops it, its default is never taken, and
-**Past questions** shows `The session withdrew it`. A question another
-session asked is refused with `CodeNotFound`; one already answered,
-defaulted or otherwise closed with `CodeConflict`:
+session's own open questions, from `ask --owner` or a report's
+`questions`, as `withdrawn`: **Needs you** drops it, its default is never
+taken, and **Past questions** shows `The session withdrew it`. A
+needs-input report's own question is refused with `CodeInvalidParams`
+(`question q-… is your needs-input report's; your next report closes it`),
+since the report still shows on **Needs you**. A question another session
+asked is refused with `CodeNotFound`; one already answered, defaulted or
+otherwise closed with `CodeConflict`:
 `coord.withdraw: question q-… is already answered; read your inbox for what
 closed it`. A person's answer that loses to the withdrawal is refused with
 `question q-… is already withdrawn …: the session withdrew it`.

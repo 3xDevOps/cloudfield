@@ -139,10 +139,6 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 	case "ack":
 		result, err = ack(ctx, cfg.Socket, args[1:])
 	case "ask":
-		if slices.ContainsFunc(args[1:], func(a string) bool { return a == "--withdraw" || strings.HasPrefix(a, "--withdraw=") }) {
-			result, err = withdraw(ctx, cfg.Socket, args[1:])
-			break
-		}
 		result, err = ask(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
 	case "reply":
 		result, err = reply(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
@@ -321,9 +317,10 @@ Report needs-input only when nothing can proceed without an answer.
 usage: aether-internal ask --withdraw <question-id>
 
 --withdraw closes one of your open questions to your owner, from ask --owner
-or report, once they answered it another way, such as in chat: Needs you
-drops it and its default is never taken. A question already answered or
-defaulted is refused; its answer is in your inbox.
+or report --questions-file, once they answered it another way, such as in
+chat: Needs you drops it and its default is never taken. A question already
+answered or defaulted is refused; its answer is in your inbox. A needs-input
+report's question is refused too: your next report closes it.
 `
 
 // reportQuestionsUsage follows report's usage where coord.status lists
@@ -623,22 +620,16 @@ func send(ctx context.Context, socket string, args []string, in io.Reader, errOu
 	return out, nil
 }
 
-func withdraw(ctx context.Context, socket string, args []string) (protocol.CoordWithdrawResult, error) {
+func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (any, error) {
 	fs := newFlags("ask")
-	id := fs.String("withdraw", "", "the question_id of your open question to withdraw")
-	if err := parseFlags(fs, args); err != nil {
-		return protocol.CoordWithdrawResult{}, err
-	}
-	if *id == "" || len(fs.Args()) > 0 {
-		return protocol.CoordWithdrawResult{}, usageError("ask --withdraw takes one question id and nothing else")
-	}
-	var out protocol.CoordWithdrawResult
-	err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: *id}, &out)
-	return out, err
-}
-
-func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (protocol.CoordAskResult, error) {
-	fs := newFlags("ask")
+	var withdraw *string
+	fs.Func("withdraw", "the question_id of your open question to withdraw", func(v string) error {
+		if withdraw != nil {
+			return errors.New("given twice")
+		}
+		withdraw = &v
+		return nil
+	})
 	to := fs.String("to", "", "peer session ID from aether-internal status")
 	owner := fs.Bool("owner", false, "ask the person who owns this session (only when the workspace's questions setting is on)")
 	body := fs.String("body", "", "question body")
@@ -654,6 +645,14 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 	inPerson := fs.Bool("in-person", false, "with --owner: only a person in the Cloudfield app or CLI may answer")
 	if err := parseFlags(fs, args); err != nil {
 		return protocol.CoordAskResult{}, err
+	}
+	if withdraw != nil {
+		if *withdraw == "" || strings.HasPrefix(*withdraw, "-") || fs.NFlag() != 1 || fs.NArg() > 0 {
+			return protocol.CoordWithdrawResult{}, usageError("ask --withdraw takes one question id and nothing else")
+		}
+		var out protocol.CoordWithdrawResult
+		err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: *withdraw}, &out)
+		return out, err
 	}
 	target := to
 	if *owner {
