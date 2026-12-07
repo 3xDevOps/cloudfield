@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type * as React from 'react'
 import { ArrowUpRight, Camera, ChevronDown, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
@@ -33,7 +33,7 @@ import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
-import { PresenceControls, PresenceErrors, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
+import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import { useRunPullRequest } from '@/routes/run/pull-request'
@@ -134,8 +134,9 @@ function WaitLine({ run }: { run: RunRecord }) {
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
  * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
  * `squeeze` is a run that names a login or is billed per use, whose row folds the label and keeps the mode to make room for it.
+ * `accountFolded` lets the account line truncate, which the row does only once every other part has folded.
  */
-export function StateLine({ run, agentName, narrow, compact, squeeze, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; controls: boolean; chip?: React.ReactNode }) {
+export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode }) {
   const presented = useRunPresentation(run)
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
@@ -254,7 +255,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
         )}
       </div>
       {pinned && !(compact && payer) && (
-        <span className="max-w-1/2 min-w-0 truncate text-ui-sm text-muted" title={account}>{shortAccount}</span>
+        <span className={cn('max-w-1/2 truncate text-ui-sm text-muted', accountFolded ? 'min-w-0' : 'shrink-0')} title={account}>{shortAccount}</span>
       )}
       {/* What the session costs stays when every other part has gone. */}
       {payer && <PerUseBadge className="shrink-0" payer={compact ? payer.payer : undefined} title={payer.title} />}
@@ -331,47 +332,63 @@ function MainViewMenu({ view, views, go, uncover, arrows, onArrow }: {
   )
 }
 
-type FoldPart = 'text' | 'pullRequest' | 'panels'
+type FoldPart = 'pile' | 'text' | 'words' | 'name' | 'count' | 'pullRequest' | 'panels' | 'account'
+
+/** The multiplayer controls' parts, in the order they fold. */
+const controlParts: FoldPart[] = ['pile', 'words', 'name', 'count']
 
 /**
- * The parts a desktop header row has folded to stay inside its width, of `parts` in the order they fold, each with the room it
- * took. A part folds while the row overflows, and while a part after it is folded, so no part stays on screen over one people
- * use more; the last folded comes back once the state's reason, which takes the row's spare room, holds that room again.
- * `taken` measures the room a part on screen takes. A part that folds or unfolds with the keyboard on it, in the row or in a
- * menu the row opened, hands `refocus` the element that left.
+ * The parts a desktop header row has folded to stay inside its width, of `parts` in the order they fold. A part folds while
+ * the row overflows, and while a part after it is folded, so no part stays on screen over one people use more; the last
+ * folded comes back once the state's reason, which takes the row's spare room, holds the room it took again. That room is
+ * how much the row's content, all but the reason, narrowed as the part folded, measured once it has, for the `width` the
+ * row was laid out for, its `layout`, and the multiplayer controls' words, `controls`. A part that folds or unfolds with
+ * the keyboard on it, in the row or in a menu the row opened, hands `refocus` the element that left.
  */
-function useRowFold(row: HTMLElement | null, parts: FoldPart[], taken: (part: FoldPart) => number, refocus: (lost: Element) => void) {
-  const [fold, setFold] = useState<Partial<Record<FoldPart, number>>>({})
+function useRowFold(row: HTMLElement | null, width: number, layout: string, controls: string, parts: FoldPart[], refocus: (lost: Element) => void) {
+  const [fold, setFold] = useState<Partial<Record<FoldPart, { content: number; width: number; layout: string; controls: string; room?: number }>>>({})
+  const [, remeasure] = useReducer((n: number) => n + 1, 0)
   const held = useRef<Element | null>(null)
-  const measure = useRef(() => {})
-  measure.current = () => {
+  const step = useRef((): typeof fold | undefined => undefined)
+  step.current = () => {
     if (!row) return
-    const refold = (next: Partial<Record<FoldPart, number>>) => {
-      const active = document.activeElement
-      held.current = active && (row.contains(active) || active.closest('[role=menu]')) ? active : null
-      setFold(next)
-    }
-    const overflows = row.scrollWidth > row.clientWidth
-    const next = parts.find((part, i) => fold[part] === undefined && (overflows || parts.slice(i + 1).some((later) => fold[later] !== undefined)))
-    if (next) refold({ ...fold, [next]: taken(next) })
-    if (next || overflows) return
+    // A part measured for another layout or while the row was laid out anew, or a multiplayer controls' part measured for
+    // other words, folds again from here if it must.
+    const stale = parts.filter((part) => {
+      const folded = fold[part]
+      const pending = folded?.room === undefined
+      return folded && (folded.layout !== layout || folded.controls !== controls && (pending || controlParts.includes(part)) || pending && folded.width !== width)
+    })
+    if (stale.length) return { ...fold, ...Object.fromEntries(stale.map((part) => [part, undefined])) }
     const room = row.querySelector<HTMLElement>('[data-slot=state-reason]')!.offsetWidth
-    const last = parts.filter((part) => fold[part] !== undefined).at(-1)
+    const content = row.scrollWidth - room
+    // The next part folds only once the last one's room is known.
+    const pending = parts.find((part) => fold[part] && fold[part].room === undefined)
+    if (pending) return { ...fold, [pending]: { ...fold[pending], room: fold[pending]!.content - content } }
+    const overflows = row.scrollWidth > row.clientWidth
+    const next = parts.find((part, i) => !fold[part] && (overflows || parts.slice(i + 1).some((later) => fold[later])))
+    if (next) return { ...fold, [next]: { content, width, layout, controls } }
+    const last = parts.filter((part) => fold[part]).at(-1)
     // Two pixels spare keep a part measured a pixel short from folding and unfolding in turn.
-    if (last && room > fold[last]! + 2) refold({ ...fold, [last]: undefined })
+    if (!overflows && last && room > fold[last]!.room! + 2) return { ...fold, [last]: undefined }
   }
   useLayoutEffect(() => {
     const lost = held.current
     held.current = null
     if (lost && !lost.isConnected && document.activeElement === document.body) refocus(lost)
-    measure.current()
-  })
-  useLayoutEffect(() => {
+    const next = step.current()
+    if (next) {
+      const active = document.activeElement
+      held.current = active && (row!.contains(active) || active.closest('[role=menu]')) ? active : null
+      // Set here, a step renders before anything else can change the row, so the next step measures this one alone.
+      setFold(next)
+    }
     if (!row) return
-    const observer = new ResizeObserver(() => measure.current())
+    // Observed afresh on each render, so a part that mounts or changes its words later is measured too.
+    const observer = new ResizeObserver(() => step.current() && remeasure())
     for (const node of [row, ...row.children]) observer.observe(node)
     return () => observer.disconnect()
-  }, [row])
+  })
   return fold
 }
 
@@ -451,25 +468,21 @@ export function RunHeader({
   const reducedMotion = useReducedMotion()
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
+  const said = usePresenceSummary(run, agent).summary
   useHeaderPrimary(focused && Boolean(primary))
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
-  const panelsRef = useRef<HTMLDivElement>(null)
-  const pullRequestRef = useRef<HTMLDivElement>(null)
-  // Words give way before the pull request, and the panel switches, which people use most, fold last.
-  const parts = (['text', 'pullRequest', 'panels'] as const).filter((part) => part === 'text' || (part === 'panels' ? panelViews.length > 0 : pullRequestShown))
+  const presence = controls && run.mode === 'acp' && shared
+  // The watchers give way first, then the words, the multiplayer controls' words a step at a time, the pull request, the
+  // panel switches, which people use most, and last whose account pays, which on a run without the line frees nothing.
+  const parts = (['pile', 'text', 'words', 'name', 'count', 'pullRequest', 'panels', 'account'] as const).filter((part) =>
+    part === 'pullRequest' ? pullRequestShown : part === 'panels' ? panelViews.length > 0 : part === 'account' ? squeeze : part === 'text' || presence)
   const fold = useRowFold(
     header,
+    row.width,
+    `${narrow} ${compact}`,
+    said,
     parts,
-    (part) => {
-      // A word leaves with its gap; the switches leave the room of one, the Panels menu; the pull request leaves none, nor its gap.
-      if (part === 'text') {
-        return [...header!.querySelectorAll<HTMLElement>('[data-fold=text]')]
-          .reduce((sum, word) => sum + (word.offsetWidth && word.offsetWidth + (parseFloat(getComputedStyle(word.parentElement!).columnGap) || 0)), 0)
-      }
-      if (part === 'panels') return panelsRef.current!.offsetWidth - (panelsRef.current!.firstElementChild as HTMLElement).offsetWidth
-      return (pullRequestRef.current!.nextElementSibling as HTMLElement).offsetLeft - pullRequestRef.current!.offsetLeft
-    },
     (lost) => {
       // A switch that folds hands the keyboard to the Panels menu; the menu, or one of its items, to the same view's switch, else the first.
       const panel = lost.closest<HTMLElement>('[data-panel]')?.dataset.panel
@@ -477,6 +490,7 @@ export function RunHeader({
     },
   )
   const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined
+  const level = controlParts.filter((part) => fold[part]).length
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
     ...(modeSwitch.item ? [modeSwitch.item] : []),
@@ -524,7 +538,6 @@ export function RunHeader({
   const Heading = focused ? 'h1' : 'h2'
   const toggles = (
     <PanelToggles
-      ref={panelsRef}
       runId={run.id}
       views={panelViews}
       main={view}
@@ -540,15 +553,16 @@ export function RunHeader({
       <header
         ref={headerRef}
         data-slot="pane-header"
-        className={cn('@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam px-2 coarse:h-11', fold.text !== undefined && '[&_[data-fold=text]]:sr-only')}
+        className={cn('@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam pl-2 coarse:h-11', fold.text && '[&_[data-fold=text]]:sr-only')}
       >
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
-        {controls && run.mode === 'acp' && shared && <PresenceControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
+        {presence && <PresenceControls run={run} agent={agent} level={level} onPeople={() => nav.reveal('details-people')} />}
         <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} uncover={uncover} arrows={arrows} onArrow={onArrow} />
-        <StateLine run={run} agentName={agentName} narrow={narrow} compact={compact} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
+        <StateLine run={run} agentName={agentName} narrow={narrow} compact={compact} squeeze={squeeze} accountFolded={fold.account !== undefined} controls={controls} chip={controls && !narrow ? workflow : undefined} />
         {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
-        <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1">
-          {pullRequestShown && !pullRequestFolded && <div ref={pullRequestRef} className="flex">{pullRequest.status}</div>}
+        {/* It holds the row's end padding, which Chromium leaves out of an overflowing row's scrollWidth. */}
+        <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1 pr-2">
+          {pullRequestShown && !pullRequestFolded && pullRequest.status}
           {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
           {toggles}
           {/* Held in every tile, so the press that moves the controls here does not move the switches out from under it. */}

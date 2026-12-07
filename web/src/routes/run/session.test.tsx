@@ -1550,73 +1550,194 @@ describe('Enhanced multiplayer controls', () => {
     expect(controls.queryByRole('button', { name: /^Watching: / })).toBeNull()
   })
 
-  /** Lays every element out `room` px wide at 8px a character, where a truncating part can shrink to nothing. */
-  function rowOf(room: number) {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(room)
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      const shrinks = this.classList.contains('truncate') ? [] : [...this.querySelectorAll('.truncate')]
-      return 8 * shrinks.reduce((left, part) => left - part.textContent!.length, this.textContent!.length)
+  /**
+   * Lays the header row out as Chromium would, 8px a character it shows and 24px an icon button, with the reason taking
+   * what the rest leaves. `resize` and `grow` tell the observers of the row, or of one of its parts, as a resize would.
+   */
+  function laidOut(initial: number) {
+    let width = initial
+    let grown = 0
+    const header = () => document.querySelector<HTMLElement>('[data-slot=pane-header]')!
+    const shown = (node: Element): number => {
+      if (node.matches('.sr-only, .hidden, [data-slot=state-reason]')) return 0
+      if (node.matches('[data-fold=text]') && header().className.includes('[data-fold=text]]:sr-only')) return 0
+      const inner = [...node.childNodes].reduce((sum, child) => sum + (child instanceof Element ? shown(child) : 8 * child.textContent!.length), 0)
+      return inner === 0 && node.matches('button') ? 24 : inner
+    }
+    const needs = () => shown(header()) + grown
+    const row = (node: Element) => node.matches('[data-slot=pane-header]')
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width : 0 })
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width, needs()) : 0 })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-slot=state-reason]') ? Math.max(0, width - needs()) : 0
     })
+    const observers = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
+    vi.stubGlobal('ResizeObserver', class {
+      readonly targets: Element[] = []
+      constructor(readonly callback: ResizeObserverCallback) {
+        observers.add(this)
+      }
+      observe(target: Element) {
+        this.targets.push(target)
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this)
+      }
+    })
+    const resized = (target: Element) => act(() => [...observers].filter(({ targets }) => targets.includes(target)).forEach((observer) => {
+      observer.callback(observer.targets.map((node) => ({ target: node, contentRect: node.getBoundingClientRect() }) as ResizeObserverEntry), observer as unknown as ResizeObserver)
+    }))
+    const resize = (to: number) => {
+      width = to
+      resized(header())
+    }
+    return {
+      needs,
+      spare: () => width - needs(),
+      resize,
+      grow(part: Element, by: number) {
+        grown += by
+        resized(part)
+      },
+      /** Narrows the row to a pixel under what it needs, a fold at a time, until `done`. */
+      narrowUntil(done: () => boolean) {
+        for (let i = 0; i < 8 && !done(); i++) resize(needs() - 1)
+        expect(done()).toBe(true)
+      },
+    }
   }
-  const shownWords = (group: HTMLElement) => group.querySelector('[aria-hidden]')?.textContent
+  /** The words beside the controller's avatar. */
+  const shownWords = () => screen.getByRole('group', { name: 'Session controller' }).querySelector(':scope > span:not([role=img]):not(.sr-only)')?.textContent ?? ''
+  const folds = () => ({
+    pile: !screen.queryByRole('button', { name: /^Watching: / }),
+    text: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only'),
+    words: shownWords(),
+    panels: !screen.queryByRole('group', { name: 'Panels' }),
+  })
 
-  it('folds the words to the controller\'s name on a row too tight for them, keeping the avatar and the sentence for screen readers', async () => {
-    rowOf(60)
+  it('folds the watchers, the row\'s words, the controller\'s words a step at a time, then the panel switches, and brings each back, last folded first', async () => {
+    const row = laidOut(2000)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false })
+    await screen.findByRole('button', { name: /^Watching: / })
+    const steps = [folds()]
+    const needed = [row.needs()]
+    for (let i = 0; i < 8 && !steps.at(-1)!.panels; i++) {
+      row.resize(row.needs() - 1)
+      steps.push(folds())
+      needed.push(row.needs())
+    }
+    expect(steps).toEqual([
+      { pile: false, text: false, words: 'Bob controls', panels: false },
+      { pile: true, text: false, words: 'Bob controls', panels: false },
+      { pile: true, text: true, words: 'Bob controls', panels: false },
+      { pile: true, text: true, words: 'Bob', panels: false },
+      { pile: true, text: true, words: '', panels: false },
+      { pile: true, text: true, words: '', panels: true },
+    ])
+    // A part comes back once the row has 2px more than it took.
+    for (let i = steps.length - 2; i >= 0; i--) {
+      row.resize(needed[i]! + 2)
+      expect(folds()).toEqual(steps[i + 1])
+      row.resize(needed[i]! + 3)
+      expect(folds()).toEqual(steps[i])
+    }
+  })
+
+  it('lets the account line truncate only once every other part has folded', async () => {
+    const row = laidOut(2000)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
+    open({ member_id: bob.id, controller_member_id: bob.id, account_member_id: bob.id, account_login: 'lgn-work0001', account_login_name: 'Work' })
+    acpSocket().open({ has_control: false })
+    const line = await screen.findByText(/login Work$/)
+    row.narrowUntil(() => folds().panels)
+    expect(line.className).toContain('shrink-0')
+    row.resize(row.needs() - 1)
+    expect(line.className).toContain('min-w-0')
+    row.resize(row.needs() + 3)
+    expect(line.className).toContain('shrink-0')
+  })
+
+  it('folds multiplayer controls that appear after the row, and again when their words grow', async () => {
+    const row = laidOut(2000)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...watchedRoom, watchers: [alice.id] })
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4 })
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    row.resize(row.needs() + 160)
+    act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
+    const controls = screen.getByRole('group', { name: 'Multiplayer controls' })
+    expect(row.spare()).toBeGreaterThanOrEqual(0)
+    expect(folds()).toMatchObject({ pile: true, panels: false })
+    row.grow(controls, row.spare() + 1)
+    expect(row.spare()).toBeGreaterThanOrEqual(0)
+    expect(folds().panels).toBe(true)
+  })
+
+  it('shows a name whole or not at all, in a group that never narrows', async () => {
+    const row = laidOut(2000)
+    useStore.setState({ members: { [alice.id]: alice, [bob.id]: { ...bob, display_name: 'Roberta Example' } } })
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false })
+    await screen.findByText('Roberta Example controls')
+    const group = screen.getByRole('group', { name: 'Multiplayer controls' })
+    expect(group.className).toContain('whitespace-nowrap')
+    expect(group.className).not.toContain('min-w-0')
+    row.narrowUntil(() => shownWords() === 'Roberta Example')
+    expect(group.querySelector('.truncate')).toBeNull()
+    row.resize(row.needs() - 1)
+    expect(shownWords()).toBe('')
+  })
+
+  it('folds the words to the controller\'s name, keeping the avatar and the sentence for screen readers', async () => {
+    const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     open({ member_id: bob.id, controller_member_id: bob.id })
     acpSocket().open({ has_control: false })
     const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(shownWords(mine)).toBe('Bob'))
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    row.narrowUntil(() => shownWords() === 'Bob')
     expect(within(mine).getByText('Bob controls').className).toContain('sr-only')
     expect(within(mine).getByRole('img', { name: bob.display_name })).toBeDefined()
   })
 
-  it('truncates only the name after its first word', async () => {
-    rowOf(64)
-    useStore.setState({ members: { [alice.id]: alice, [bob.id]: { ...bob, display_name: 'Roberta Example' } } })
-    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
-    open({ member_id: bob.id, controller_member_id: bob.id })
-    acpSocket().open({ has_control: false })
-    const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(within(mine).getByText('Roberta Example controls').className).toContain('sr-only'))
-    expect(shownWords(mine)).toBe('Roberta Example')
-    expect(mine.querySelector('.truncate')?.textContent).toBe('Example')
-  })
-
   it('keeps the ringed avatar alone on a row too tight for the name, and drops it too with the stream down', async () => {
-    rowOf(48)
+    const row = laidOut(2000)
     useStore.setState({ members: { [alice.id]: alice, [bob.id]: { ...bob, display_name: 'Roberta Example' } } })
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     open({ member_id: bob.id, controller_member_id: bob.id })
     acpSocket().open({ has_control: false })
     const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(within(mine).getByText('Roberta Example controls').className).toContain('sr-only'))
-    expect(shownWords(mine)).toBeUndefined()
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    row.narrowUntil(() => within(mine).queryByText('Roberta Example controls')?.className === 'sr-only' && shownWords() === '')
     expect(within(mine).getByRole('img', { name: 'Roberta Example' })).toBeDefined()
     expect(mine.title).toBe('Roberta Example controls')
-    expect(within(mine).getByText('Roberta Example controls').className).toContain('sr-only')
-    // With no words left to shorten, the group keeps its width so the header row folds its own parts instead of drawing over them.
-    expect(screen.getByRole('group', { name: 'Multiplayer controls' }).className).not.toContain('min-w-0')
     act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
-    await waitFor(() => expect(mine.className).toContain('sr-only'))
+    row.narrowUntil(() => mine.className.includes('sr-only'))
     expect(within(mine).queryByRole('img')).toBeNull()
     expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('Reconnecting')).toBeDefined()
   })
 
   it('drops "Nobody" on a tight row and lets Take control say it', async () => {
-    rowOf(40)
+    const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(watchedRoom)
     open({ member_id: bob.id, controller_member_id: '' })
     acpSocket().open({ has_control: false })
     const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(within(mine).getByText('Nobody controls').className).toContain('sr-only'))
-    expect(shownWords(mine)).toBeUndefined()
+    await within(mine).findByText('Nobody controls')
+    row.narrowUntil(() => shownWords() === 'Nobody')
+    row.resize(row.needs() - 1)
+    expect(within(mine).getByText('Nobody controls').className).toContain('sr-only')
+    expect(shownWords()).toBe('')
     expect(within(mine).queryByRole('img')).toBeNull()
     expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByRole('button', { name: 'Take control' })).toBeDefined()
   })
 
-  it.each([[56, true], [40, false]])('keeps the countdown beside the asked controller\'s avatar once the words fold away, while it fits %ipx', async (room, counted) => {
-    rowOf(room)
+  it('keeps the countdown beside the asked controller\'s avatar once the words fold away, and folds it last', async () => {
+    const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     open({ member_id: bob.id, controller_member_id: bob.id })
     const session = acpSocket().open({ has_control: false })
@@ -1624,45 +1745,54 @@ describe('Enhanced multiplayer controls', () => {
     const start = session.socket.frames().at(-1) as { takeover_id: string }
     receiveTakeover(session, 'review', { id: start.takeover_id, requester_member_id: alice.id, requester_session_id: String(session.header().control_session_id), holder_session_id: 'holder-session' })
     const mine = screen.getByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(within(mine).getByText(/^Bob has \ds to answer$/).className).toContain('sr-only'))
-    await waitFor(() => expect(shownWords(mine) ?? '').toMatch(counted ? /^has \ds$/ : /^$/))
+    await waitFor(() => expect(mine.textContent).toMatch(/Bob has \ds to answer$/))
+    row.narrowUntil(() => /^has \ds$/.test(shownWords()))
     expect(within(mine).getByRole('img', { name: bob.display_name })).toBeDefined()
     expect(within(mine).getByText(/^Bob has \ds to answer$/).className).toContain('sr-only')
+    row.resize(row.needs() - 1)
+    expect(shownWords()).toBe('')
+    expect(within(mine).getByRole('img', { name: bob.display_name })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Cancel request' })).toBeDefined()
   })
 
-  it('keeps the verb in the folded words beside View only, so the controller never reads as the one who is view only', async () => {
-    rowOf(120)
+  it('keeps the verb in the shortened words beside View only, so the controller never reads as the one who is view only', async () => {
+    const row = laidOut(2000)
     useStore.setState({ info: { ...serverInfo, member: bob }, members: { [alice.id]: { ...alice, display_name: 'Alice Example' }, [bob.id]: bob } })
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, member_id: alice.id } })
     open({ protected: true, controller_member_id: alice.id })
     acpSocket().open({ has_control: false })
     const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(shownWords(mine)).toBe('Alice Example controls'))
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    // Presence that failed leaves "(last known)" for the short words to drop.
+    act(() => useStore.setState({ roomStatusError: { run_1: 'presence is down' } }))
+    expect(shownWords()).toBe('Alice Example controls (last known)')
+    row.narrowUntil(() => shownWords() === 'Alice Example controls')
     expect(within(mine).getByRole('img', { name: 'Alice Example' })).toBeDefined()
     expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('View only')).toBeDefined()
   })
 
   it('drops the controller\'s avatar beside View only once the words fold away', async () => {
-    rowOf(100)
+    const row = laidOut(2000)
     useStore.setState({ info: { ...serverInfo, member: bob }, members: { [alice.id]: { ...alice, display_name: 'Alice Example' }, [bob.id]: bob } })
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, member_id: alice.id } })
     open({ protected: true, controller_member_id: alice.id })
     acpSocket().open({ has_control: false })
     const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(mine.className).toContain('sr-only'))
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    row.narrowUntil(() => mine.className.includes('sr-only'))
     expect(within(mine).queryByRole('img')).toBeNull()
     expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('View only')).toBeDefined()
   })
 
   it('leaves no dot to lead the row when a viewer\'s controller folds away beside View only', async () => {
-    rowOf(100)
+    const row = laidOut(2000)
     useStore.setState({ info: { ...serverInfo, member: { ...bob, role: 'viewer' } }, members: { [alice.id]: { ...alice, display_name: 'Alice Example' }, [bob.id]: bob } })
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, member_id: alice.id } })
     open({ controller_member_id: alice.id })
     acpSocket().open({ has_control: false })
     const mine = await screen.findByRole('group', { name: 'Session controller' })
-    await waitFor(() => expect(mine.className).toContain('sr-only'))
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    row.narrowUntil(() => mine.className.includes('sr-only'))
     const controls = screen.getByRole('group', { name: 'Multiplayer controls' })
     expect(within(controls).getByText('View only')).toBeDefined()
     expect(controls.textContent).not.toContain('·')
@@ -1782,7 +1912,9 @@ describe('Enhanced multiplayer controls', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(41) })
       expect(session.socket.frames().at(-1)).toMatchObject({ type: 'takeover', action: 'confirm', takeover_id: start.takeover_id })
       receiveTakeover(session, 'review', request)
-      expect(screen.getByText('Bob has 7s to answer')).toBeDefined()
+      const controller = screen.getByRole('group', { name: 'Session controller' })
+      expect(controller.textContent).toContain('Bob has 7s to answer')
+      expect(within(controller).getByText('7').className).toContain('w-[1ch]')
       expect(button.getAttribute('aria-disabled')).toBe('false')
       expect(useStore.getState().acpSessions.run_1?.control?.has_control).toBe(false)
       session.send({ type: 'control', ok: true, has_control: true, control_generation: 5 })
