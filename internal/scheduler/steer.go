@@ -156,14 +156,15 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 
 // killStandsLocked reports whether the stop recorded on e still ends its
 // launch: a parent's stop is asked again, and one it now denies, as for a
-// detached child, is forgotten. Any other error leaves the stop standing:
-// the parent was told it stopped. The caller holds Scheduler.mu.
+// detached child, is forgotten. Any other error, or a stop still acting on
+// the container, leaves the stop standing: the parent was told it stopped.
+// The caller holds Scheduler.mu.
 func (e *supervised) killStandsLocked() bool {
 	if !e.killRequested {
 		return false
 	}
 	var denied *protocol.Error
-	if e.killAllowed == nil || !errors.As(e.killAllowed(), &denied) || denied.Code != protocol.CodeDenied {
+	if e.killAllowed == nil || e.stopping || !errors.As(e.killAllowed(), &denied) || denied.Code != protocol.CodeDenied {
 		return true
 	}
 	e.killRequested, e.killActor, e.killBy, e.killAllowed = false, "", "", nil

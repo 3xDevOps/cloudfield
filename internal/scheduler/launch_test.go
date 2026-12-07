@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,6 +236,45 @@ func TestStopForParentThatStoppedTheContainerStands(t *testing.T) {
 		asked = true
 	}
 	_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	e.waitStoreStatus(t, id, domain.RunAbandoned)
+}
+
+// A parent's stop still stopping its child's container is not taken back
+// by a handoff that lands meanwhile: the child ends stopped by its parent.
+func TestStopForParentStandsWhileItStopsTheContainer(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	entered, release, stopped, launched := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.rt.stopHook = func() { once.Do(func() { close(entered); <-release }) }
+	var detached atomic.Bool
+	var id domain.RunID
+	e.git.watchHook = func(run domain.RunID) {
+		id = run
+		go func() {
+			defer close(stopped)
+			if err := e.sched.StopForParent(context.Background(), run, "run-parent", func() error {
+				if detached.Load() {
+					return detachedMeanwhile
+				}
+				return nil
+			}); err != nil {
+				t.Errorf("stop for parent: %v", err)
+			}
+		}()
+		<-entered
+		detached.Store(true)
+	}
+	go func() {
+		defer close(launched)
+		_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	}()
+	select {
+	case <-launched:
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	<-stopped
 	e.waitStoreStatus(t, id, domain.RunAbandoned)
 }
 
