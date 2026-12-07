@@ -1061,6 +1061,8 @@ func (g *fakeGit) StartDiffWatch(_ context.Context, workspace domain.WorkspaceID
 	return nil
 }
 
+func (g *fakeGit) ForgetFinalTrees(domain.RunID) error { return nil }
+
 func (g *fakeGit) StopDiffWatch(run domain.RunID) {
 	g.mu.Lock()
 	hook := g.stopWatchHook

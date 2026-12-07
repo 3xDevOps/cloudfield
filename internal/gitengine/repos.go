@@ -64,10 +64,16 @@ func (e *Engine) eachExtra(run domain.RunID, history bool, fn func(domain.RunID)
 	return errors.Join(errs...)
 }
 
+// ForgetFinalTrees stops taking the last commit of run and of its extra
+// repositories for what their VM checkouts hold: the session runs on, so a
+// capture of a stopped VM boots it instead.
+func (e *Engine) ForgetFinalTrees(run domain.RunID) error {
+	return errors.Join(e.forgetFinalTree(run), e.eachExtra(run, false, e.forgetFinalTree))
+}
+
 func (e *Engine) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
-	// The session runs again, so no commit of it stands for its checkouts,
-	// even when a watch below fails to start.
-	if err := errors.Join(e.forgetFinalTree(run), e.eachExtra(run, false, e.forgetFinalTree)); err != nil {
+	// The session runs again, even when a watch below fails to start.
+	if err := e.ForgetFinalTrees(run); err != nil {
 		return err
 	}
 	if err := e.startDiffWatch(ctx, workspace, run, false); err != nil {

@@ -897,6 +897,12 @@ func (e *Engine) scratchObjects(ctx context.Context, dir, checkout string, run d
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
+	return e.borrowCheckoutReader(ctx, dir, checkout, run)
+}
+
+// borrowCheckoutReader points dir's objects at run's checkout reader, which
+// is up to date once it returns. The caller holds run's alternates lock.
+func (e *Engine) borrowCheckoutReader(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
 	objects, err := e.checkoutReader(ctx, run, checkout)
 	if err != nil {
 		return "", err
@@ -946,16 +952,28 @@ func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run dom
 	if err != nil {
 		return "", err
 	}
-	if _, statErr := os.Stat(index); statErr == nil {
-		// A persistent store keeps its own index: re-seeding would throw
-		// away the stat cache every snapshot has been refreshing.
-		return index, nil
-	}
-	// Seeding from the checkout's own index carries git's stat cache over,
-	// so staging costs a scan of the worktree rather than a rehash of every
-	// tracked file. A checkout without one still works.
-	if err := e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	read, err := e.readCheckoutIndex(checkout)
+	if err != nil {
 		return "", err
+	}
+	// A persistent store keeps its own index, with the stat cache every
+	// snapshot refreshes, until the checkout's index changes. It records
+	// the sum of the index its seed copied, which the read above may not be.
+	seeded := filepath.Join(dir, "index-seed")
+	if was, readErr := os.ReadFile(seeded); readErr == nil && string(was) == indexSum(read) {
+		if _, statErr := os.Stat(index); statErr == nil {
+			return index, nil
+		}
+	}
+	if e.beforeIndexSeed != nil {
+		e.beforeIndexSeed()
+	}
+	sum, err := e.seedCheckoutIndex(ctx, run, checkout, index)
+	if err != nil {
+		return "", err
+	}
+	if err = os.WriteFile(seeded, []byte(sum), 0o600); err != nil {
+		return "", fmt.Errorf("gitengine: record the index seed of session %s: %w", run, err)
 	}
 	return index, nil
 }
