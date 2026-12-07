@@ -27,7 +27,7 @@ import { createSessionsSlice, type SessionsSlice } from '@/store/sessions'
 import { createWorkspacesSlice, type WorkspacesSlice } from '@/store/workspaces'
 import { createUpdatesSlice, type UpdatesSlice } from '@/store/updates'
 import { createTerminalSlice, type TerminalSlice } from '@/store/terminal'
-import { createTilesSlice, normalizeSavedTiles, type TilesSlice } from '@/store/tiles'
+import { createTilesSlice, normalizeSavedRunPanels, normalizeSavedTiles, panelsFromSavedViews, type TilesSlice } from '@/store/tiles'
 import { createTraceSlice, type TraceSlice } from '@/store/trace-log'
 import { createTimelineSlice, type TimelineSlice } from '@/store/timeline'
 import { createMessagesSlice, messageListViewed, type MessagesSlice } from '@/store/messages'
@@ -42,7 +42,9 @@ import {
   maxSidebarWidth,
   minLaunchWidth,
   minRunDetailsWidth,
+  minRunPanelWidth,
   minSidebarWidth,
+  normalizeRunPanelShares,
   normalizeBoardMapFolded,
   normalizeBoardMapViewports,
   normalizeBoardViews,
@@ -108,6 +110,8 @@ const persistedUi = (s: RootState) => ({
   sidebarWidth: s.sidebarWidth,
   launchWidth: s.launchWidth,
   runDetailsWidth: s.runDetailsWidth,
+  runPanelWidth: s.runPanelWidth,
+  runPanelShares: s.runPanelShares,
   sidebarCollapsed: s.sidebarCollapsed,
   // A phone never reopens the sheet on load.
   assistantOpen: s.assistantOpen && !onPhone(),
@@ -132,6 +136,7 @@ const persistedUi = (s: RootState) => ({
   laneScopes: s.laneScopes,
   savedLaunchDefaults: s.savedLaunchDefaults,
   savedRunViews: s.savedRunViews,
+  savedRunPanels: s.savedRunPanels,
   savedTiles: s.savedTiles,
   dismissedUpdates: s.dismissedUpdates,
   sysboxNudgeDismissed: s.sysboxNudgeDismissed,
@@ -190,7 +195,7 @@ export function createRootStore() {
       }),
       {
         name: 'aether.ui',
-        version: 13,
+        version: 14,
         // Before 2 the Repository step record is unusable and is dropped, so
         // the step asks the gateway again. Before 3 the resume point is an
         // index. Before 4 there is no furthest step, so the resume point
@@ -202,7 +207,8 @@ export function createRootStore() {
         // are is unknown and they are dropped. Before 12 every theme that was
         // never chosen was stored as 'system', so 'system' gives way to the
         // dark default. Before 13 a Mine switch stood where the owner filter
-        // is; the filter starts at everyone.
+        // is; the filter starts at everyone. Before 14 Changes, Files and the
+        // Browser filled a tile; on a desktop they open beside the main view.
         migrate: (persisted, version): PersistedState => {
           const state: PersistedState = { ...((persisted ?? {}) as PersistedState) }
           if (version < 2) {
@@ -243,6 +249,7 @@ export function createRootStore() {
           }
           if (version < 12 && state.theme === 'system') delete state.theme
           if (version < 13) delete (state as { mineOnly?: unknown }).mineOnly
+          if (version < 14 && !onPhone()) Object.assign(state, panelsFromSavedViews(state.savedRunViews, normalizeSavedTiles(state.savedTiles)))
           return state
         },
         // `migrate` only runs on a version change, and xterm does not validate
@@ -263,9 +270,12 @@ export function createRootStore() {
             sessionsLanes: stored.sessionsLanes === true,
             laneScopes: normalizeLaneScopes(stored.laneScopes),
             savedTiles: normalizeSavedTiles(stored.savedTiles),
+            savedRunPanels: normalizeSavedRunPanels(stored.savedRunPanels),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
             launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
             runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, Number(stored.runDetailsWidth) || current.runDetailsWidth)),
+            runPanelWidth: Math.max(minRunPanelWidth, Number(stored.runPanelWidth) || current.runPanelWidth),
+            runPanelShares: normalizeRunPanelShares(stored.runPanelShares),
             // A card's notification opens the panel whatever was stored.
             assistantOpen: openedForACard() || (stored.assistantOpen === true && !onPhone()),
             assistantWidth: clampAssistantWidth(Number(stored.assistantWidth) || current.assistantWidth),

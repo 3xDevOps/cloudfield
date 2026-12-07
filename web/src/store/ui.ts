@@ -1,7 +1,7 @@
 import { clampDockHeight } from '@/components/dock'
 import { clampTerminalFontSize, defaultTerminalFontSize } from '@/lib/term-font'
-import { initialRoute } from '@/lib/url-state'
-import { isRunView, type RunView } from '@/routes/run/views'
+import { hrefFor, initialRoute } from '@/lib/url-state'
+import { isRunRoute, isRunView, type RunView } from '@/routes/run/views'
 import type {
   DaemonInstallResult,
   LaunchMode,
@@ -11,7 +11,7 @@ import type {
   SysboxStatus,
 } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
-import { routeTiles, tilesAfter } from '@/store/tiles'
+import { opensBeside, remembered, routeTiles, samePlace, tilesAfter, viewContext, withMain } from '@/store/tiles'
 import type { RootState } from '@/store'
 
 export type Theme = 'light' | 'dark' | 'system'
@@ -117,6 +117,14 @@ const defaultLaunchWidth = 416
 export const minRunDetailsWidth = 320
 export const maxRunDetailsWidth = 560
 const defaultRunDetailsWidth = 320
+export const minRunPanelWidth = 320
+const defaultRunPanelWidth = 480
+
+/** Each stored share a positive number of a view the session page knows; the rest dropped. */
+export function normalizeRunPanelShares(value: unknown): Partial<Record<RunView, number>> {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(Object.entries(value).filter(([view, share]) => isRunView(view) && typeof share === 'number' && share > 0 && Number.isFinite(share)))
+}
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -125,18 +133,17 @@ function savedLaunch(s: RootState, next: LaunchDefaults): Pick<UiSlice, 'launchD
   return { launchDefaults: next, savedLaunchDefaults: s.identityKey ? { ...s.savedLaunchDefaults, [s.identityKey]: next } : s.savedLaunchDefaults }
 }
 
-const rememberedRuns = 200
-
-/** `runViewMemory` with `view` as `runId`'s newest entry, the oldest dropped past the bound, saved under the signed-in member. */
+/** `runViewMemory` with `view` as `runId`'s newest entry, saved under the signed-in member. */
 function rememberedView(s: RootState, runId: string, view: RunView): Pick<UiSlice, 'runViewMemory' | 'savedRunViews'> {
-  const { [runId]: _, ...others } = s.runViewMemory
-  const next = Object.fromEntries([...Object.entries(others), [runId, view] as const].slice(-rememberedRuns))
+  const next = remembered(s.runViewMemory, runId, view)
   return { runViewMemory: next, savedRunViews: s.identityKey ? { ...s.savedRunViews, [s.identityKey]: next } : s.savedRunViews }
 }
 
 /** `remember: false` shows a run view a member did not pick, such as a Needs you target, without making the run reopen on it. */
 export interface NavigateOptions {
   remember?: boolean
+  /** Back or Forward moved to this route's history entry. */
+  restore?: boolean
 }
 
 export interface UiSlice {
@@ -145,6 +152,10 @@ export interface UiSlice {
   sidebarWidth: number
   launchWidth: number
   runDetailsWidth: number
+  /** The session page's column of panels, beside its main view. */
+  runPanelWidth: number
+  /** How the column's height is shared between the panels open in it, by view. */
+  runPanelShares: Partial<Record<RunView, number>>
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   /** Mounted pages showing their own filled action in their header. */
@@ -217,6 +228,8 @@ export interface UiSlice {
   setSidebarWidth: (width: number) => void
   setLaunchWidth: (width: number) => void
   setRunDetailsWidth: (width: number) => void
+  setRunPanelWidth: (width: number) => void
+  setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
   setSidebarDrawerOpen: (open: boolean) => void
   holdHeaderPrimary: () => () => void
   setTerminalDockHeight: (height: number) => void
@@ -263,12 +276,14 @@ function withEntry(record: Record<string, string>, key: string, value: string | 
   return next
 }
 
-export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
+export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
   launchWidth: defaultLaunchWidth,
   runDetailsWidth: defaultRunDetailsWidth,
+  runPanelWidth: defaultRunPanelWidth,
+  runPanelShares: {},
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   headerPrimaries: 0,
@@ -315,6 +330,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     }),
   setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
   setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
+  setRunPanelWidth: (width) => set({ runPanelWidth: Math.max(minRunPanelWidth, Math.round(width)) }),
+  setRunPanelShares: (shares) => set((s) => ({ runPanelShares: { ...s.runPanelShares, ...shares } })),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),
@@ -378,16 +395,26 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     set((s) => savedLaunch(s, { ...s.launchDefaults, [agent]: { ...s.launchDefaults[agent], mode, at: s.launchDefaults[agent]?.at ?? 0 } })),
   rememberRunView: (runId, view) => set((s) => rememberedView(s, runId, view)),
   navigate: (name, params = {}, options) => {
-    set((s) => ({
-      route: { name, params },
-      ...(name === 'run' && params.runId ? tilesAfter(s, (layout, ctx) => routeTiles(layout, params, ctx)) : {}),
-      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false
+    const s = get()
+    const ctx = viewContext(s)
+    const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId], options?.restore)) : undefined
+    const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }
+    // Opening a panel of the session on screen, or naming its main view again, is no step for Back; a subagent opened there still is.
+    // Written first, the address is current for the store's listener, which pushes nothing.
+    if (tiles && !params.agent && (route.params.main || s.route.params.main) && isRunRoute(s.route, params.runId) && samePlace(s.tiles, tiles.tiles, params.runId, ctx)) {
+      window.history.replaceState(window.history.state, '', hrefFor(window.location.href, route))
+    }
+    set({
+      route,
+      ...tiles,
+      // A panel opens beside the session's view, so the session keeps reopening on that view.
+      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false && !opensBeside(ctx, params.runId, params.view)
         ? rememberedView(s, params.runId, params.view)
         : {}),
       ...(s.route.name === 'onboarding' && name !== 'onboarding'
         ? { onboarded: true, onboardingStep: s.onboardingFurthest }
         : {}),
-    }))
+    })
     if (name === 'workspace' && params.workspaceId) {
       set({ activeWorkspace: params.workspaceId })
     }

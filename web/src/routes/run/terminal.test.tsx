@@ -615,14 +615,14 @@ describe('terminal view', () => {
     attached()
     await waitFor(() => expect(document.querySelector('.xterm')).toBeDefined())
     expect(screen.getByRole('toolbar', { name: 'Terminal toolbar' })).toBeDefined()
-    expect(screen.getByRole('tablist', { name: 'Session views' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'View: Terminal' })).toBeDefined()
     expect(screen.getByRole('tabpanel', { name: 'Terminal' })).toBeDefined()
     const pane = document.querySelector('.xterm')
 
     view.unmount()
 
     expect(screen.queryByRole('toolbar', { name: 'Terminal toolbar' })).toBeNull()
-    expect(screen.queryByRole('tablist', { name: 'Session views' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'View: Terminal' })).toBeNull()
     expect(screen.queryByRole('tabpanel')).toBeNull()
     expect(pane?.isConnected).toBe(false)
   })

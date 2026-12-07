@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { Toaster, toast } from 'sonner'
 import { ApiError } from '@/lib/api'
+import { bindRouteToUrl, historyDepth } from '@/lib/url-state'
 import type { Event, GatewayCapabilities, LinkStatus, Run, RunListResult } from '@/lib/types'
 import { board } from '@/routes/board/selectors'
 import { createRootStore } from '@/store'
@@ -300,6 +301,17 @@ describe('hydrate', () => {
         name: 'run',
         params: { runId: 'run_1' },
       })
+    })
+
+    it('names the main view beside a panel the link opens, in its own entry, so Back to it returns there', async () => {
+      window.history.replaceState({}, '', '/?run=run_1&view=changes')
+      const store = createRootStore()
+      onTestFinished(bindRouteToUrl(store))
+      await hydrate(store, fakeApi())
+
+      expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'changes', main: 'session' } })
+      expect(window.location.search).toBe('?run=run_1&view=changes&main=session')
+      expect(historyDepth()).toBe(0)
     })
 
     it('stays on the board for a completed member requesting a run they cannot see', async () => {

@@ -445,8 +445,9 @@ timeline shows **Done** or **Failed**, and you can keep sending messages.
 default (`--run-container-ttl`)
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)).
 
-The **Multiplayer** strip under the view switch shows who controls the session and
-who watches, with **Take control** and **Release**. Control works as in a
+The multiplayer controls, first in the session's header (a strip under the
+tabs on a phone), show who controls the session and who watches, with
+**Take control** and **Release**. Control works as in a
 Standard session ([Session control](terminal.md#session-control)).
 
 ### The composer
@@ -1036,7 +1037,7 @@ enhanced session failed: open the agent conversation: acphost: session/new: {"co
 enhanced session ended: the agent's ACP server exited with code 1; stderr: ...
 ```
 
-Fix the cause (for a login, run the agent's login command in the Terminal tab).
+Fix the cause (for a login, run the agent's login command in the Terminal panel).
 Then choose **Retry Enhanced** in the Chat view, or pause and resume the session,
 to start a fresh ACP server. **Open in Standard** switches the session when the agent
 can switch and has reported a conversation, which it does on its first turn.

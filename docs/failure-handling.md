@@ -2061,8 +2061,8 @@ conversation survives a restart. Sessions in VMs sleep differently: see
 Activity is any of these within the window: a turn, queued prompt, open
 permission request or question; agent output or a file change in the
 checkout; output or typing in the session's terminal or a shell tab; a
-`cfd ssh` process or port forward still open; a Browser tab action such as
-navigating or clicking (an open Browser tab's own polling does not count); a
+`cfd ssh` process or port forward still open; a Browser view action such as
+navigating or clicking (an open Browser view's own polling does not count); a
 member typing in the composer while another member watches the session, the
 only time the dashboard reports typing. A session that waits for you after
 its turn ended, or waits for CI or another session, is idle.
@@ -2083,9 +2083,9 @@ saved. While the session wakes, the row reads **Waking…**.
 
 The session wakes when you start typing a message in the Chat view's
 composer or send one, change its model, mail reaches it, you type in its
-terminal, open a shell tab, use its Browser tab,
+terminal, open a shell tab, use its Browser view,
 start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
-or choose **Wake** in the Chat view. Opening the session or its Browser tab
+or choose **Wake** in the Chat view. Opening the session or its Browser view
 without acting does not wake it. A port forward wakes the session, but a server
 that ran detached, such as one started with `nohup`, stopped with the sleep:
 the connection is refused until you start it again. The request that woke it waits while the
@@ -2153,7 +2153,7 @@ the agent process. Shell tabs from before the sleep show as ended, and the
 terminal and the Chat view say processes were stopped. No turn is lost: a
 running turn, queued input or open request keeps the session awake.
 
-The Browser tab's companion is removed when the session falls asleep; it
+The Browser view's companion is removed when the session falls asleep; it
 shares the session container's network, which the stop ends. Its open pages,
 cookies and sign-ins, held only in its memory, are gone. The first Browser
 use after the wake starts a new companion.
@@ -2408,8 +2408,8 @@ next wake starts the agent and restores its conversation.
 | **Delete run** (`cfd delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
 
 Every row removes the session's browser companion, the Chromium container
-behind its Browser tab. A relaunched session creates a new companion when its
-Browser tab is next used. A companion left behind by a crash or a failed
+behind its Browser view. A relaunched session creates a new companion when its
+Browser view is next used. A companion left behind by a crash or a failed
 cleanup step is removed at server start and then hourly: when its session has
 ended or is unknown to the server, or when the session container it shares a
 network with is gone. A companion an open session can still reach is never
@@ -2981,7 +2981,7 @@ disks:
 - Files, installed packages and the checkout are as the close left them. The
   environment's setup script does not run again.
 - Processes that ran at the close are gone, as are the terminals and the
-  Browser tab's pages.
+  Browser view's pages.
 - The agent reopens its conversation: an Enhanced session through its ACP
   server, a Standard one with the agent's resume command, such as `claude
   --resume <id>` or `codex resume <id>`.

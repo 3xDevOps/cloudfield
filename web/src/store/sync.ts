@@ -37,7 +37,7 @@ import { applyAssistantNotice, noteServerTime } from '@/store/assistant-notice'
 import { batchNotifications } from '@/store/batch'
 import { diffSnapshot } from '@/store/diff'
 import { coalesce } from '@/store/coalesce'
-import { tileList } from '@/store/tiles'
+import { tileList, viewContext, withMain } from '@/store/tiles'
 import { keepsLaunches, launchUnsettled, loadWaitingLaunches, refreshWaitingLaunches } from '@/store/waiting-launches'
 import { isProvisional } from '@/store/collaboration'
 import { loadDevices } from '@/store/devices'
@@ -371,6 +371,11 @@ export async function hydrate(
       redirectRoute(store, { name: 'onboarding', params: {} })
     }
     else if (unknownLink) redirectRoute(store, { name: 'board', params: {} })
+    else if (linked) {
+      // A link that opened on a panel learns the main view beside it, so Back to its entry returns there.
+      const params = withMain(current.tiles, current.route.params, viewContext(current))
+      if (params.main !== current.route.params.main) store.setState({ route: { ...current.route, params } })
+    }
     s.setUnreachable(null)
     allowSnapshot(store)
     saveSnapshot(store)

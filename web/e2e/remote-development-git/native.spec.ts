@@ -4,6 +4,7 @@ import { expect, test } from '../fixtures'
 import { runContainer } from '../harness/docker'
 import { dockerReachable } from '../harness/server'
 import { memberID, seedWorkspace } from '../harness/setup'
+import { SessionViews } from '../pages/session-views'
 import type { RunGitStatusResult, Workspace } from '../../src/lib/types'
 
 const exec = promisify(execFile)
@@ -41,7 +42,7 @@ test('selected paths preserve unrelated staging, report index failure, and retai
     'git init --bare /tmp/published.git',
     'git remote add writable /tmp/published.git',
   ].join(' && ')])
-  await page.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await new SessionViews(page).show('Changes')
   await page.getByRole('button', { name: 'Publish…', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Select selected.txt', exact: true }).check()
   await page.getByRole('button', { name: 'Review selected paths' }).click()

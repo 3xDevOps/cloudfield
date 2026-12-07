@@ -1,6 +1,7 @@
+import { mobileScreen } from '@/lib/breakpoints'
 import { capability, type Capability } from '@/lib/capability'
 import { randomID } from '@/lib/utils'
-import { defaultView, isRunView, offeredViews, type RunView } from '@/routes/run/views'
+import { defaultView, isPanelView, isRunView, offeredViews, runViews, type RunView } from '@/routes/run/views'
 import type { RootState } from '@/store'
 import type { RunRecord } from '@/store/runs'
 import type { SliceCreator } from '@/store/slice'
@@ -11,6 +12,8 @@ export interface TileTab {
   /** Absent until a view is chosen or the session loads: the tab then follows `runViewMemory`. */
   view?: RunView
   repo?: string
+  /** Views open beside `view` on a desktop, in no order. No tab's view is among them. */
+  panels?: RunView[]
 }
 
 export interface Tile {
@@ -55,6 +58,8 @@ export interface ViewContext {
   runs: Record<string, RunRecord>
   cap: Capability
   memory: Record<string, RunView>
+  /** A phone shows one view at a time, so a panel view replaces the tab's view instead. */
+  phone: boolean
 }
 
 export function emptyTiles(): TileLayout {
@@ -228,7 +233,15 @@ function addTab(layout: TileLayout, tileId: string, tab: TileTab, replace: boole
     const at = tile.tabs.findIndex((other) => other.id === tile.active)
     return { ...tile, tabs: [...tile.tabs.slice(0, replace ? at : at + 1), tab, ...tile.tabs.slice(at + 1)], active: tab.id }
   })
-  return settled(layout, root, tileId)
+  return settled(layout, root && tab.view ? closePanels(root, tab.runId, tab.view) : root, tileId)
+}
+
+/** `root` with no tab of `runId` showing `view` as a panel. */
+function closePanels(root: TileNode, runId: string, view: RunView): TileNode {
+  const open = (tab: TileTab) => tab.runId === runId && tab.panels?.includes(view)
+  return mapTiles(root, (tile) => (tile.tabs.some(open)
+    ? { ...tile, tabs: tile.tabs.map((tab) => (open(tab) ? withPanels(tab, tab.panels!.filter((item) => item !== view)) : tab)) }
+    : tile))!
 }
 
 /**
@@ -240,7 +253,7 @@ function addTab(layout: TileLayout, tileId: string, tab: TileTab, replace: boole
 export function openTab(layout: TileLayout, tileId: string, runId: string, ctx: ViewContext, view?: RunView): TileLayout {
   const tabs = tileList(layout.root).flatMap((tile) => tile.tabs).filter((tab) => tab.runId === runId)
   const run = ctx.runs[runId]
-  const taken = tabs.map((tab) => shownView(tab, ctx))
+  const taken = tabs.flatMap((tab) => [shownView(tab, ctx), ...(tab.panels ?? [])])
   const free = view ?? (tabs.length ? (run ? offeredViews(run, ctx.cap) : []).find((offered) => !taken.includes(offered)) : undefined)
   if (tabs.length && !free) {
     const tile = controlsTile(layout, runId)
@@ -262,7 +275,51 @@ export function pickTab(layout: TileLayout, tileId: string, runId: string, ctx: 
 export function showsRoute(layout: TileLayout, params: Record<string, string>, ctx: ViewContext): boolean {
   const tab = tileList(layout.root).flatMap((tile) => (tile.id === layout.focused ? activeTab(tile) ?? [] : []))[0]
   if (tab?.runId !== params.runId) return false
-  return !isRunView(params.view) || shownView({ runId: params.runId, view: params.view }, ctx) === shownView(tab, ctx)
+  if (!isRunView(params.view)) return true
+  const named = shownView({ runId: params.runId, view: params.view }, ctx)
+  // A phone draws no panels, so the ones a tab keeps for a desktop show nothing there.
+  return named === shownView(tab, ctx) || Boolean(named && !ctx.phone && tab.panels?.includes(named))
+}
+
+function focusedTab(layout: TileLayout): TileTab | undefined {
+  return activeTab(tileList(layout.root).find((tile) => tile.id === layout.focused)!)
+}
+
+/**
+ * `params` with `main` naming the view the focused tab shows beside the panel
+ * `params.view` names, so an address keeps both halves; without it when the
+ * route names no panel there, as on a phone.
+ */
+export function withMain(layout: TileLayout, { main: _, ...params }: Record<string, string>, ctx: ViewContext): Record<string, string> {
+  const tab = focusedTab(layout)
+  const main = !ctx.phone && tab?.runId === params.runId && isRunView(params.view) && tab.panels?.includes(params.view) ? shownView(tab, ctx) : undefined
+  return main ? { ...params, main } : params
+}
+
+/** Whether the focused tile shows the same tab of `runId` on the same view in `before` and `after`: only its panels may differ. */
+export function samePlace(before: TileLayout, after: TileLayout, runId: string, ctx: ViewContext): boolean {
+  const was = focusedTab(before)
+  const is = focusedTab(after)
+  return was?.runId === runId && is?.id === was.id && shownView(was, ctx) === shownView(is, ctx)
+}
+
+/** The views that are panels whatever the session's mode. */
+const alwaysPanels: RunView[] = ['changes', 'files', 'browser']
+
+/** On a desktop a panel view opens beside the view a tab shows; a phone shows it in place. */
+export function opensBeside(ctx: ViewContext, runId: string, view: RunView): boolean {
+  const run = ctx.runs[runId]
+  // A link can arrive before the session list.
+  return !ctx.phone && (run ? isPanelView(run, view) : alwaysPanels.includes(view))
+}
+
+export function withoutPanel(layout: TileLayout, runId: string, view: RunView): TileLayout {
+  const root = closePanels(layout.root, runId, view)
+  return root === layout.root ? layout : { ...layout, root }
+}
+
+function withPanels({ panels: _, ...tab }: TileTab, panels: RunView[]): TileTab {
+  return panels.length ? { ...tab, panels } : tab
 }
 
 /**
@@ -274,21 +331,49 @@ export function showsRoute(layout: TileLayout, params: Record<string, string>, c
  * 5. else it replaces the focused tile's active tab, or fills an empty tile.
  * The tab takes the named view and the route's repo, and its tile the focus.
  * Rule 1 compares what the named view resolves to, so a view the session does
- * not offer lands on the tab that already shows its fallback.
+ * not offer lands on the tab that already shows its fallback. A panel view
+ * goes beside the main view `params.main` names, as a history entry's address
+ * gives, unless another tab of the session shows it, else beside the tab's
+ * own. A new tab on a panel, with no view named, or `restoring` a history
+ * entry opens the panels `lastPanels` holds that the session still offers.
  */
-export function routeTiles(layout: TileLayout, params: Record<string, string>, ctx: ViewContext): TileLayout {
+export function routeTiles(layout: TileLayout, params: Record<string, string>, ctx: ViewContext, lastPanels: RunView[] = [], restoring = false): TileLayout {
   const view = isRunView(params.view) ? params.view : undefined
   const shown = view && shownView({ runId: params.runId, view }, ctx)
-  const placed = ({ id, runId, view: own }: TileTab): TileTab =>
-    ({ id, runId, ...((view ?? own) && { view: view ?? own }), ...(params.repo && { repo: params.repo }) })
+  const panel = Boolean(shown && opensBeside(ctx, params.runId, shown))
+  const mainNamed = isRunView(params.main) && params.main !== shown ? params.main : undefined
+  // A phone draws no panels: the named view replaces the tab's view there, whatever it keeps for a desktop.
+  const besideIn = (tab: TileTab) => !ctx.phone && Boolean(shown && tab.panels?.includes(shown))
+  const placed = (tab: TileTab): TileTab => {
+    const { id, runId, view: own, panels = [] } = tab
+    // A repo picked in Changes stays with the tab until a navigation to Changes names its own.
+    const kept = params.repo ?? (shown === 'changes' ? undefined : tab.repo)
+    const repo = kept ? { repo: kept } : {}
+    if (shown && (besideIn(tab) || (panel && shownView(tab, ctx) !== shown))) {
+      // A main view another tab of the session shows stays there, so no view is drawn twice.
+      const beside = mainNamed && !held.some(({ tab: other }) => other.id !== id && shownView(other, ctx) === mainNamed) ? mainNamed : own
+      return withPanels({ id, runId, ...(beside && { view: beside }), ...repo }, [...panels.filter((item) => item !== shown && item !== beside), shown])
+    }
+    const next = view ?? own
+    return withPanels({ id, runId, ...(next && { view: next }), ...repo }, panels.filter((item) => item !== next))
+  }
   const held = tileList(layout.root).flatMap((tile) => tile.tabs.filter((tab) => tab.runId === params.runId).map((tab) => ({ tile, tab })))
   const active = held.filter(({ tile, tab }) => tile.active === tab.id)
   const target =
-    (shown && held.find(({ tab }) => shownView(tab, ctx) === shown)) ||
+    (shown && held.find(({ tab }) => shownView(tab, ctx) === shown || besideIn(tab))) ||
     active.find(({ tile }) => tile.id === layout.focused) ||
     active[0] ||
     held[0]
-  if (!target) return addTab(layout, layout.focused, placed({ id: randomID('tab'), runId: params.runId }), true)
+  if (!target) {
+    const run = ctx.runs[params.runId]
+    // Beside Chat in either mode: not a remembered Trace, nor a Standard session's terminal, which would take control just to review.
+    const fresh = { id: randomID('tab'), runId: params.runId, ...(panel && { view: mainNamed ?? 'session' }) }
+    const main = shownView(fresh, ctx)
+    const offers = (item: RunView) => item !== main && item !== shown && (run ? isPanelView(run, item) && offeredViews(run, ctx.cap).includes(item) : alwaysPanels.includes(item))
+    if (panel) return addTab(layout, layout.focused, withPanels({ ...fresh, ...(params.repo && { repo: params.repo }) }, [...lastPanels.filter(offers), shown!]), true)
+    const reopened = run && (!view || restoring) ? lastPanels.filter(offers) : []
+    return addTab(layout, layout.focused, withPanels(placed(fresh), reopened), true)
+  }
   const root = inTile(layout, target.tile.id, (tile) => ({
     ...tile,
     active: target.tab.id,
@@ -306,6 +391,11 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
 export function settleTiles(layout: TileLayout, ctx: ViewContext, prune = false, keep: Record<string, unknown> = {}): TileLayout {
   const seen = new Set<string>()
   const gone = new Set<string>()
+  // A view a tab shows leaves every panel, and a panel open in two tabs stays in the first.
+  const tabViews = new Set(tileList(layout.root).flatMap((tile) => tile.tabs.flatMap((tab) => {
+    const run = ctx.runs[tab.runId]
+    return run ? [JSON.stringify([tab.runId, resolveView(tab, run, ctx.cap, ctx.memory)])] : []
+  })))
   const root = mapTiles(layout.root, (tile) => {
     const tabs = tile.tabs.map((tab) => {
       const run = ctx.runs[tab.runId]
@@ -317,7 +407,15 @@ export function settleTiles(layout: TileLayout, ctx: ViewContext, prune = false,
       const key = JSON.stringify([tab.runId, view])
       if (seen.has(key)) gone.add(tab.id)
       seen.add(key)
-      return tab.view === view ? tab : { ...tab, view }
+      const offered = offeredViews(run, ctx.cap)
+      const panels = (tab.panels ?? []).filter((panel) => {
+        const panelKey = JSON.stringify([tab.runId, panel])
+        if (!offered.includes(panel) || !isPanelView(run, panel) || tabViews.has(panelKey) || seen.has(panelKey)) return false
+        seen.add(panelKey)
+        return true
+      })
+      const same = tab.view === view && panels.length === (tab.panels?.length ?? 0)
+      return same ? tab : withPanels({ ...tab, view }, panels)
     })
     return tabs.every((tab, index) => tab === tile.tabs[index]) ? tile : { ...tile, tabs }
   })!
@@ -333,10 +431,11 @@ function normalNode(value: unknown, ids: Set<string>): TileNode | null {
     const kept: TileTab[] = []
     for (const tab of tabs as unknown[]) {
       if (!tab || typeof tab !== 'object') return null
-      const { id: tabId, runId, view, repo } = tab as Record<string, unknown>
+      const { id: tabId, runId, view, repo, panels } = tab as Record<string, unknown>
       if (typeof tabId !== 'string' || ids.has(tabId) || typeof runId !== 'string' || !runId) return null
       ids.add(tabId)
-      kept.push({ id: tabId, runId, ...(typeof view === 'string' && isRunView(view) && { view }), ...(typeof repo === 'string' && repo && { repo }) })
+      const open = Array.isArray(panels) ? runViews.filter((item) => panels.includes(item)) : []
+      kept.push(withPanels({ id: tabId, runId, ...(typeof view === 'string' && isRunView(view) && { view }), ...(typeof repo === 'string' && repo && { repo }) }, open))
     }
     return { id, tabs: kept, active: kept.find((tab) => tab.id === active)?.id ?? kept[0]?.id ?? '' }
   }
@@ -364,6 +463,15 @@ export function normalizeSavedTiles(value: unknown): Record<string, TileLayout> 
   return Object.fromEntries(Object.entries(value).map(([who, layout]) => [who, normalizeTiles(layout)]))
 }
 
+/** Stored panel memory made safe to read: each session keeps the views its list names, and anything not a list is dropped. */
+export function normalizeSavedRunPanels(value: unknown): Record<string, Record<string, RunView[]>> {
+  const entries = (record: unknown) => (record && typeof record === 'object' && !Array.isArray(record) ? Object.entries(record) : [])
+  return Object.fromEntries(entries(value).map(([who, memory]) => [
+    who,
+    Object.fromEntries(entries(memory).flatMap(([runId, panels]) => (Array.isArray(panels) ? [[runId, runViews.filter((view) => panels.includes(view))]] : []))),
+  ]))
+}
+
 export interface TilesSlice {
   /** The signed-in member's session tiles. */
   tiles: TileLayout
@@ -373,24 +481,75 @@ export interface TilesSlice {
   tileDrag: (TileDragSource & { x: number; y: number; from: DOMRect }) | null
   /** Each member's `tiles` on this browser, by identity key. */
   savedTiles: Record<string, TileLayout>
+  /** The panels the signed-in member last had open beside each session's view, oldest first, for a tab of it opened later. */
+  runPanelMemory: Record<string, RunView[]>
+  /** Each member's `runPanelMemory` on this browser, by identity key. */
+  savedRunPanels: Record<string, Record<string, RunView[]>>
   /** For a store that just read every session from the server: closes the tabs of sessions that are gone. */
   pruneTiles: () => void
 }
 
 export function viewContext(s: RootState): ViewContext {
-  return { runs: s.runs, cap: capability(s.capabilities), memory: s.runViewMemory }
+  return { runs: s.runs, cap: capability(s.capabilities), memory: s.runViewMemory, phone: typeof window !== 'undefined' && window.matchMedia(mobileScreen).matches }
+}
+
+const rememberedRuns = 200
+
+/** `memory` with `value` as `runId`'s newest entry, or without one for null, the oldest dropped past the bound. */
+export function remembered<T>(memory: Record<string, T>, runId: string, value: T | null): Record<string, T> {
+  const { [runId]: _, ...others } = memory
+  return Object.fromEntries([...Object.entries(others), ...(value === null ? [] : [[runId, value] as const])].slice(-rememberedRuns))
 }
 
 /**
- * `tiles` after `change`, saved under the signed-in member. Every layout
+ * `tiles` after `change`, saved under the signed-in member, with the panels of
+ * each tab that opened or closed one, or that opened as its session's only
+ * tab, remembered for its session. Every layout
  * change goes through here: once the store holds live sessions, the layout is
  * settled first, so a view that stopped being offered cannot make two tabs
  * show the same thing.
  */
-export function tilesAfter(s: RootState, change: (layout: TileLayout, ctx: ViewContext) => TileLayout): Pick<TilesSlice, 'tiles' | 'savedTiles'> {
+export function tilesAfter(
+  s: RootState,
+  change: (layout: TileLayout, ctx: ViewContext) => TileLayout,
+): Pick<TilesSlice, 'tiles' | 'savedTiles' | 'runPanelMemory' | 'savedRunPanels'> {
   const ctx = viewContext(s)
   const tiles = change(s.hydrated && s.staleSince === null ? settleTiles(s.tiles, ctx) : s.tiles, ctx)
-  return { tiles, savedTiles: s.identityKey && tiles !== s.tiles ? { ...s.savedTiles, [s.identityKey]: tiles } : s.savedTiles }
+  const before = new Map(tileList(s.tiles.root).flatMap((tile) => tile.tabs.map((tab) => [tab.id, String(tab.panels ?? '')])))
+  const tabs = tileList(tiles.root).flatMap((tile) => tile.tabs)
+  const runPanelMemory = tabs.reduce((memory, tab) => {
+    const was = before.get(tab.id)
+    // A session's only tab, new, remembers what it shows, even no panel, so Back to it shows the same.
+    const alone = was === undefined && tabs.every((other) => other === tab || other.runId !== tab.runId)
+    return !alone && String(tab.panels ?? '') === (was ?? '') ? memory : remembered(memory, tab.runId, tab.panels ?? null)
+  }, s.runPanelMemory)
+  return {
+    tiles,
+    savedTiles: s.identityKey && tiles !== s.tiles ? { ...s.savedTiles, [s.identityKey]: tiles } : s.savedTiles,
+    runPanelMemory,
+    savedRunPanels: s.identityKey && runPanelMemory !== s.runPanelMemory ? { ...s.savedRunPanels, [s.identityKey]: runPanelMemory } : s.savedRunPanels,
+  }
+}
+
+/**
+ * Saved state from before side panels, when Changes, Files and the Browser
+ * filled a tile: a session remembered on one of them, or saved in a tab on one
+ * with no other tab of it saved, gets its main view with that one beside it.
+ */
+export function panelsFromSavedViews(savedRunViews: Record<string, Record<string, RunView>> | undefined, savedTiles: Record<string, TileLayout>) {
+  // Read from storage: null where an object belongs is skipped, not thrown on.
+  const members = Object.entries(savedRunViews ?? {}).map(([who, memory]) => [who, Object.entries(memory ?? {})] as const)
+  const panel = ([, view]: [string, RunView]) => alwaysPanels.includes(view)
+  return {
+    savedRunViews: Object.fromEntries(members.map(([who, entries]) => [who, Object.fromEntries(entries.filter((entry) => !panel(entry)))])),
+    savedRunPanels: Object.fromEntries(members.map(([who, entries]) => [who, Object.fromEntries(entries.filter(panel).map(([runId, view]) => [runId, [view]]))])),
+    savedTiles: Object.fromEntries(Object.entries(savedTiles).map(([who, layout]) => {
+      const tabs = tileList(layout.root).flatMap((tile) => tile.tabs)
+      const lone = (tab: TileTab) => tab.view && alwaysPanels.includes(tab.view) && tabs.every((other) => other === tab || other.runId !== tab.runId)
+      const beside = ({ view, ...tab }: TileTab): TileTab => ({ ...tab, panels: [view!] })
+      return [who, { ...layout, root: mapTiles(layout.root, (tile) => ({ ...tile, tabs: tile.tabs.map((tab) => (lone(tab) ? beside(tab) : tab)) }))! }]
+    })),
+  }
 }
 
 export const createTilesSlice: SliceCreator<TilesSlice> = (set) => ({
@@ -398,5 +557,7 @@ export const createTilesSlice: SliceCreator<TilesSlice> = (set) => ({
   tilesCramped: false,
   tileDrag: null,
   savedTiles: {},
+  runPanelMemory: {},
+  savedRunPanels: {},
   pruneTiles: () => set((s) => tilesAfter(s, (layout, ctx) => settleTiles(layout, ctx, true, s.waitingLaunches))),
 })
