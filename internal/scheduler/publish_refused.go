@@ -74,7 +74,17 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 		slog.Warn("scheduler: read a session's refused publishes", "run", run, "error", err)
 		return
 	}
-	if len(refusals) == 0 {
+	published := len(refusals) == 0
+	// A failed final commit's row stays until a commit succeeds
+	// (recordFinal): what was published is not that work.
+	held = slices.DeleteFunc(held, func(h domain.PublishRefusal) bool {
+		if h.Outcome != domain.PublishCommitFailed {
+			return false
+		}
+		refusals = slices.DeleteFunc(refusals, func(r domain.PublishRefusal) bool { return r.Key == h.Key })
+		return true
+	})
+	if published {
 		for _, row := range held {
 			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
 		}

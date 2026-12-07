@@ -454,6 +454,20 @@ func TestAFailedFinalCommitIsRetriedWhileTheCheckoutIsKept(t *testing.T) {
 	}
 	t.Logf("git's error: %s", rows[0].Failure)
 	waitTimelineNote(t, sub, run.ID, rows[0].Failure)
+	e.retryNow(t, run.ID)
+	if again := e.refusals(t, run.ID); len(again) != 1 || again[0].Outcome != domain.PublishCommitFailed {
+		t.Fatalf("rows after a retry whose commit failed again %+v, want the failed commit", again)
+	}
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineNote {
+				t.Fatalf("a retry whose commit failed again noted %q", p.Message)
+			}
+		case <-time.After(time.Second):
+			drained = true
+		}
+	}
 	if err = os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
