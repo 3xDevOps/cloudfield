@@ -99,22 +99,45 @@ func (sp *space) write(fd int, off, n int64) syscall.Errno {
 // to those.
 func (sp *space) truncate(fd int, size int64) syscall.Errno {
 	if low := sp.low(); low != 0 {
-		st, errno := statFD(fd)
+		st, held, errno := sp.cut(fd, size)
 		if errno != 0 {
 			return errno
 		}
-		id := nodeID(&st)
-		sp.mu.Lock()
-		held, cut := sp.held[id]
-		if !cut && size < int64(st.Size) {
-			sp.held[id] = int64(st.Blocks) * 512
-		}
-		sp.mu.Unlock()
 		if size > max(int64(st.Size), held) {
 			return low
 		}
 	}
 	return errnoOf(unix.Ftruncate(fd, size))
+}
+
+// cut returns fd's file's attributes and the bytes it held on disk before
+// its first cut, recording them when a cut to size is that first cut.
+func (sp *space) cut(fd int, size int64) (unix.Statx_t, int64, syscall.Errno) {
+	st, errno := statFD(fd)
+	if errno != 0 {
+		return st, 0, errno
+	}
+	id := nodeID(&st)
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if _, cut := sp.held[id]; !cut && size < int64(st.Size) {
+		sp.held[id] = int64(st.Blocks) * 512
+	}
+	return st, sp.held[id], 0
+}
+
+// cutWrite is what a WriteCut of n bytes to fd's file must fail with: what
+// a write of n bytes at 0 would fail with after a truncate to zero.
+func (sp *space) cutWrite(fd int, n int64) syscall.Errno {
+	low := sp.low()
+	if low == 0 {
+		return 0
+	}
+	_, held, errno := sp.cut(fd, 0)
+	if errno == 0 && n > held {
+		return low
+	}
+	return errno
 }
 
 // avail is how many free blocks of st's filesystem, the one holding root, a

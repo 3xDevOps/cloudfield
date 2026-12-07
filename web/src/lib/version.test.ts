@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareVersions } from '@/lib/version'
+import { compareVersions, releaseOf } from '@/lib/version'
 
 describe('compareVersions', () => {
   it.each([
@@ -22,5 +22,19 @@ describe('compareVersions', () => {
 
   it.each(['dev', '(devel)', 'abc1234', 'v1.2', 'v1.2.3-', 'v1.2.3-a..b'])('%s is not a release', (v) => {
     expect(compareVersions(v, 'v0.8.0')).toBeNull()
+  })
+})
+
+describe('releaseOf', () => {
+  it.each([
+    ['v0.9.0', 'v0.9.0'],
+    ['1.2.3', 'v1.2.3'],
+    ['v0.9.0-beta.2-45-g1a2b3c4', 'v0.9.0-beta.2'],
+    ['v0.9.0-dirty', 'v0.9.0'],
+    ['v1.0.0+build.7', 'v1.0.0'],
+    ['702082255', null],
+    ['dev', null],
+  ])('%s is %s', (version, tag) => {
+    expect(releaseOf(version)).toBe(tag)
   })
 })

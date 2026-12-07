@@ -267,6 +267,7 @@ func TestLocalLinkStatus(t *testing.T) {
 		Links: []cli.NamedLink{
 			{Name: "prod", Addr: "host:2222", User: "alice", Repo: "/src/repo"},
 			{Name: "staging", Addr: "staging:2222"},
+			{Name: "relay", EdgeURL: "https://edge.example.test", ServerID: "srv-1"},
 		},
 	}
 	g := newVerbGateway(t, &verbStubBackend{}, linked)
@@ -296,8 +297,9 @@ func TestLocalLinkStatus(t *testing.T) {
 	if got.Active != "prod" {
 		t.Errorf("active = %q, want prod", got.Active)
 	}
-	if len(got.Links) != 2 || got.Links[0].Name != "prod" || got.Links[0].Addr != "host:2222" ||
-		got.Links[1].Name != "staging" || got.Links[1].Addr != "staging:2222" {
+	if len(got.Links) != 3 || got.Links[0].Name != "prod" || got.Links[0].Addr != "host:2222" ||
+		got.Links[1].Name != "staging" || got.Links[1].Addr != "staging:2222" ||
+		got.Links[2].Name != "relay" || got.Links[2].Addr != "srv-1" {
 		t.Errorf("links = %+v", got.Links)
 	}
 	// The wizard suggests a profile's clone, so the folder rides along; a

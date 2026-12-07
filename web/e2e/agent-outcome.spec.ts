@@ -50,7 +50,7 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   await page.goto(alice.url)
   const card = (column: string) =>
     page.getByRole('region', { name: column }).getByRole('article').filter({ hasText: task })
-  const board = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Board', exact: true }).click()
+  const board = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible({ timeout: 180_000 })
   await expect(card('Needs you')).toHaveCount(0)
   expect((await read()).review).toBe('ready')
@@ -113,7 +113,7 @@ test('Mark complete closes a reported success as completed', async ({ page, aeth
     const done = await read()
     return [done.status, done.review]
   }, { timeout: 60_000 }).toEqual(['completed', 'accepted'])
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Board', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(card('Needs you')).toHaveCount(0)
   await expect(card('Finished').getByRole('img', { name: 'Completed' })).toBeVisible()
 })

@@ -6,15 +6,15 @@ const { screen } = require('electron')
 // docs/dashboard-frontend.md.
 const MIN_WIDTH = 960
 const MIN_HEIGHT = 600
-// Where the macOS traffic lights sit at 100%, centred in the 44px
+// Where the macOS traffic lights sit at 100%, centred in the 40px
 // navigation row; they are 12px tall.
-const TRAFFIC_LIGHTS = { x: 12, y: 16 }
-const ROW_HEIGHT = 44
+const TRAFFIC_LIGHTS = { x: 12, y: 14 }
+const ROW_HEIGHT = 40
 const LIGHT_HEIGHT = 12
 // Electron's own zoom step, as in its zoomIn and zoomOut menu roles.
 const STEP = 0.5
 // The navigation row reserves 80 CSS px for the traffic lights, which keep
-// their native size; below 0.5 levels out (91%) the logo runs into them.
+// their native size; below 0.5 levels out (91%) Home runs into them.
 const SMALLEST_DARWIN = -0.5
 // Chromium stops shrinking the page at 25%.
 const SMALLEST = Math.log(0.25) / Math.log(1.2)

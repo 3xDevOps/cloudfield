@@ -455,7 +455,7 @@ top to bottom:
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
 4. **Manage workspaces**, **Members** and **Settings**, for every member.
-   Board through Templates live in the header instead, leaving the sidebar's
+   Home through Activity live in the header instead, leaving the sidebar's
    height for sessions. The current destination carries
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
    current. Gates come from `src/lib/surfaces.ts`, which also feeds the
@@ -472,8 +472,24 @@ top to bottom:
    Its menu holds **Profile** (a dialog: display name, colour, git identity
    and agent account sharing; see [Members, devices and
    Profile](#members-devices-and-profile)), **Keyboard shortcuts**, **Theme**,
-   **Check for updates…**, and a **Team** line with who is online
-   and the spend against workspace budgets.
+   **Check for updates…**, on the local gateway a **Server** group, and a
+   **Team** line with who is online and the spend against workspace
+   budgets. The button's second line names the server the gateway is on.
+   **Server** lists every saved server once (`savedServers` in
+   `web/src/lib/saved-servers.ts`: a server saved both as the top-level
+   link and under a name is one row under the name, and an unnamed one is
+   labelled by its address), with the one the gateway is on checked.
+   Choosing another calls `link.switch` and reloads the dashboard; a
+   refusal is a toast with the gateway's words, and an unsaved file edit
+   refuses the switch before the gateway moves, since the leave warning
+   would stop the reload. **Link another server** opens onboarding's
+   Connect step where the gateway serves `edge.link`; that step is
+   titled **Link another server**, and its callout reads **Linked, but
+   not connected** in place of **Connected** while the linked server is
+   unreachable. A button with more than one saved server
+   carries the workspace picker's up-down mark. While the server is
+   unreachable the group stays in reach wherever the shell does (a saved
+   page is painted), because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
@@ -553,7 +569,7 @@ checkout flow · Agent working · 15 minutes ago · Bob's session · Vera contro
 you watching"). Its description is the exact time the age counts from.
 
 A Needs you row offers the condition's primary action on hover, focus and a
-coarse pointer, the same one its board card shows (see [Board](#board)):
+coarse pointer, the same one its board card shows (see [Home page](#home-page)):
 **Reply** opens the session's Chat view with the composer focused, and every
 other action goes to the view the condition names. Session rows share one tab stop (roving `tabindex`);
 Arrow keys, Home and End move within them. `j` and `k` move from anywhere (starting at the open
@@ -607,13 +623,17 @@ square left corners, so the bar meets the selected fill; the selected row
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
-Its first row shows the Cloudfield mark on the left
-([Styles](styles.md#type)), then **Board**,
-**Activity**, **Insights**, **Linear** (once the member saved a Linear key), **Memory**, **Files**, **Environment**, **Agents** and
-**Templates** in `nav` "Main navigation". These use the sidebar's `ListRow`
+Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
+**Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
+(once the member saved a Linear key) in `nav` "Main navigation". The
+Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
+at its right end, before the desktop
+window controls. The tag is the release `server.info`'s `server_version` is
+or descends from (`v0.9.0-beta.2` for `v0.9.0-beta.2-45-g1a2b3c4`), or `dev`
+for a build from no tag; hovering it shows the whole version. These use the sidebar's `ListRow`
 styling and current-page selection. A `ResizeObserver` measures the row and
 its buttons, including font and text-size changes. Destinations that do not
-fit move into **More navigation**, a click-to-open menu; Board
+fit move into **More navigation**, a click-to-open menu; Home
 never moves into it. The current page's selection is one `SlidingIndicator`
 that glides between buttons; it sits beside the list, not in it, so the
 overflow measuring still counts only buttons, and it hides while the current
@@ -1246,12 +1266,13 @@ instead. `desktop/zoom.js` scales the window's 960×600 minimum size with
 the zoom, so the layout never narrows into the phone toolbar, which has no
 window controls or drag region. It refuses a zoom whose minimum would not fit
 the display, and on macOS moves the traffic lights to stay centred in the
-row, stopping at 91% where the logo would reach them.
+row, stopping at 91% where **Home** would reach them.
 
 On macOS, the shell keeps the native traffic lights, centers them in the
-44px navigation row and reserves 80px before the logo. The row uses
+40px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
-`no-drag`. The logo and unused row space remain draggable at narrow widths.
+`no-drag`, and so does the release tag, so hovering it shows the whole
+version. The logo and unused row space remain draggable at narrow widths.
 On an initial connection failure, `App.tsx` renders the same header without
 navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.
@@ -1472,7 +1493,7 @@ What gives way first:
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
 - **The board** places its three columns side by side when its own width
-  fits them and otherwise stacks them into one list (see [Board](#board)).
+  fits them and otherwise stacks them into one list (see [Home page](#home-page)).
 
 ## Data flow
 
@@ -1623,7 +1644,18 @@ Removal also repairs the selection and open route before any refresh awaits.
   through an edge and client-to-server on a direct SSH link.
 - **A total failure replaces the shell with one error page.** When nothing has
   hydrated and an error is recorded, `ConnectionError` takes the window
-  instead of an empty sidebar and an empty board behind a toast. Which hop
+  instead of an empty sidebar and an empty board behind a toast. On the
+  local gateway it is never a dead end: the header names the server that
+  failed, and **Use another server** lists the other saved servers with
+  **Switch** (`link.switch`, which dials the server it moves to, so the
+  stopped one is not asked) and, where the gateway serves `edge.link`,
+  **Link another server**. That opens onboarding's Connect step, which
+  `App` shows without a hydrated server; while nothing new is linked the
+  step offers **Back** to the error page in place of **Continue**. A
+  server the new link replaces stays saved (`linkConfig` in
+  `internal/cli/link.go`), so it is in the list once it answers again.
+  Neither is offered for an expired dashboard token or a stopped gateway,
+  which cannot answer them. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
   the selected transport, `gateway` says the local `cfd gui` process
@@ -1933,10 +1965,10 @@ where a resend is deduped or refused and the eventual result still shows:
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
 
-## Board
+## Home page
 
-`src/routes/board/` is the default center view and the triage surface,
-reached through **Board** in the app header; the sidebar owns the session
+`src/routes/board/` is **Home**, the default center view and the triage surface,
+reached through **Home** in the app header; the sidebar owns the session
 explorer and primary New session action. The **Board / List / Map / Lanes** tabs
 in the view header choose the layout, stored per workspace in `aether.ui`:
 triage columns, the same groups as one list, a session canvas, or a timeline of
@@ -2950,7 +2982,7 @@ and the command is disabled until it ends. It is hidden in the Android app,
 whose WebView has no download handler. Pull branch fetches the session branch into the linked
 repository; unless you are already on that branch, its toast offers **Switch
 to it** (`pull.switch`, which refuses a dirty checkout with git's own
-reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open the board**, **Open
+reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open Home**, **Open
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
 serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
@@ -3098,7 +3130,7 @@ the sidebar or the phone top bar, `⌘K` on macOS or `Ctrl+K` elsewhere;
 verbs' destinations and the gated `src/lib/surfaces.ts` list), **Sessions**,
 **Workspaces**, **Focused session · <title>** on a session page, and **Board
 actions**. Navigation comes first, so opening the palette initially selects
-**Open the board**, not a mutation. With an empty query **Sessions** lists the
+**Open Home**, not a mutation. With an empty query **Sessions** lists the
 first 50 sessions in group order, Needs you first; a query searches every session:
 the ones the store holds, and after 200 ms the active workspace's sessions the
 server finds by the words typed (`run.list` with `query`), which stay rows of
@@ -8743,8 +8775,8 @@ Categories:
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the
-  default link, then named ones) with **Switch**, which calls `link.switch`
-  and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
+  same list as the sidebar footer menu's **Server** group) with **Switch**,
+  which calls `link.switch` and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
   **Mirror session files**, which starts and stops a live session's sync overlay
   (`sync.status`). Each row says in one sentence what it does and prefills
   its target read-only: the daemon the linked server and repository, the
@@ -9307,8 +9339,8 @@ claim then pass that edge to the gateway, as `--edge` does on the command
 line. A server picked from the list opens a **Confirm server** panel with its
 id and the host key fingerprint `edge.hostkey` read, and links only on **Link
 and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
-starts on this picker with a server already linked; linking an edge server makes it the default and keeps the
-previous edge default as a saved server named by its server id. **Claim
+starts on this picker with a server already linked; linking a server makes it the default and keeps the
+previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
 or invite link** takes the claim link or code `cloudfield-server setup` printed
 and refuses a claim link naming another edge than the one signed in; a join
 link pasted there opens the Join panel below. It shows below the server
@@ -9807,8 +9839,8 @@ that runs a newer release than a client refuses that client
   - **Copy details** copies the versions, the message, the manual command
     and the last error;
   - **Reload**;
-  - **Switch to <name>** for every other server saved with `cfd link
-    --name`, through `link.switch`.
+  - **Switch to <name>** for every other saved server, through
+    `link.switch`.
 
   A dashboard served by the server itself is never gated. It reloads
   instead when the server comes back on a different version, since its
@@ -9925,7 +9957,7 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `n` | global | New session |
 | `u` | global | Open the next session that needs you |
 | `j` / `k` | global | Focus the next or previous session in the sidebar |
-| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to the board, all workspaces, activity, files, agents, environment, settings |
+| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to Home, all workspaces, activity, files, agents, environment, settings |
 | `[` / `]` | run | Show the previous or next session view in the focused tile, Trace included on an Enhanced session; views another tab holds are skipped |
 | `⌘.` / `Ctrl+.` | run | Show or hide session details |
 | `c` | run | Message the agent: the session's Chat composer when Chat is on screen, else the focused tile's one-line field |

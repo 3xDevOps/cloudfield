@@ -62,6 +62,9 @@ type runMeta struct {
 	// before it is made.
 	Spare bool   `json:"spare,omitempty"`
 	Claim string `json:"claim,omitempty"`
+	// RecordsWatch marks a VM checkout made by a server whose diff watch
+	// writes vmWatchedFile; an older server's left no record of its watch.
+	RecordsWatch bool `json:"records_watch,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -845,10 +848,10 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if err != nil {
 		return err
 	}
+	e.stopDiffWatch(run, true)
 	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 		return err
 	}
-	e.stopDiffWatch(run, true)
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}

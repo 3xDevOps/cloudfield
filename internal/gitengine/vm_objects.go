@@ -29,10 +29,10 @@ import (
 // into the session's store or on into the workspace repository, whatever
 // the workspace's bound. Each copy reserves its cap of the free disk up
 // front, so a bound of its own, unlimited included, must not size it.
-const (
-	maxVMPackBytes    = MaxSnapshotInputBytes
-	maxVMHistoryBytes = 4 << 30
-)
+const maxVMPackBytes = MaxSnapshotInputBytes
+
+// maxVMHistoryBytes is a variable only so a test can reach it without 4 GiB.
+var maxVMHistoryBytes int64 = 4 << 30
 
 // guestReceiveAllocLimit caps a single allocation in any git command that
 // indexes objects a VM sent. index-pack streams a blob larger than it rather
@@ -573,7 +573,82 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 	if err = e.checkSentReached(ctx, store, env, sent, missing, present); err != nil {
 		return fmt.Errorf("gitengine: refuse objects of session %s: %w", run, err)
 	}
+	if err = e.pinBehind(ctx, run, store, env, sent); err != nil {
+		return err
+	}
 	return migrateQuarantine(quarantine, filepath.Join(store, "objects", "pack"))
+}
+
+// pinBehind adds to run's held pin the commits the store now relies on the
+// workspace repository it borrows for: of the commits sent holds and their
+// parents, read with env, each the repository holds and the store does
+// not, unless another of them reaches it. A VM whose checkout's history is
+// shallow or filtered leaves out what lies behind those commits.
+func (e *Engine) pinBehind(ctx context.Context, run domain.RunID, store string, env []string, sent *sentPack) error {
+	var commits []string
+	err := e.gitStream(ctx, store, env, func(w io.Writer) error {
+		for i := range sent.len() {
+			if _, err := io.WriteString(w, sent.id(i)+"\n"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, func(line string) error {
+		if id, kind, _ := strings.Cut(line, " "); kind == "commit" {
+			commits = append(commits, id)
+		}
+		return nil
+	}, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil || len(commits) == 0 {
+		return err
+	}
+	listing, err := e.gitInput(ctx, store, env, []byte(strings.Join(commits, "\n")+"\n"), "rev-list", "--no-walk", "--parents", "--stdin")
+	if err != nil {
+		return err
+	}
+	parents := make(map[string][]string)
+	var ids []string
+	for line := range strings.SplitSeq(listing, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			parents[fields[0]] = fields[1:]
+			ids = append(ids, fields...)
+		}
+	}
+	repo, err := e.borrowedRepo(store)
+	if err != nil || repo == "" {
+		return err
+	}
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
+	lacked, err := e.missingObjects(ctx, repo, ids)
+	if err != nil {
+		return err
+	}
+	own := make(map[string]bool)
+	if err = ownObjects(ctx, e.cfg.GitPath, filepath.Join(store, "objects"), ids, own); err != nil {
+		return err
+	}
+	borrowed := func(id string) bool { return !lacked[id] && !own[id] }
+	pins := make(map[string]string)
+	for _, id := range ids {
+		if borrowed(id) {
+			pins[id] = "commit"
+		}
+	}
+	for commit, of := range parents {
+		if borrowed(commit) {
+			for _, parent := range of {
+				delete(pins, parent)
+			}
+		}
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	return e.pinHeld(ctx, repo, run, pins)
 }
 
 // migrateQuarantine moves the packs index-pack wrote into quarantine to
@@ -725,11 +800,89 @@ func (e *Engine) PackObjects(ctx context.Context, run domain.RunID, wants, haves
 			return fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	present, err := e.presentObjects(ctx, store, haves)
+	scratch, err := e.packScratch(ctx, run, store)
 	if err != nil {
 		return err
 	}
-	return e.packObjects(ctx, store, wants, present, w)
+	defer func() { _ = os.RemoveAll(scratch) }()
+	present, err := e.presentObjects(ctx, scratch, haves)
+	if err != nil {
+		return err
+	}
+	return e.packObjects(ctx, scratch, wants, present, w, "--missing=allow-any")
+}
+
+// packScratch is a scratch repository that borrows store's objects and
+// carries the shallow list of run's checkout. A walk there ends where the
+// checkout's history does, and with --missing=allow-any leaves out what a
+// filtered fetch did not bring: the server takes the pack only when it or
+// the workspace repository holds the rest.
+func (e *Engine) packScratch(ctx context.Context, run domain.RunID, store string) (_ string, err error) {
+	checkout, err := e.existingCheckoutPath(run)
+	if err != nil {
+		return "", err
+	}
+	gitDir, err := e.openCheckoutGit(checkout)
+	if err != nil {
+		return "", err
+	}
+	shallow, err := checkoutShallow(gitDir)
+	_ = gitDir.Close()
+	if err != nil {
+		return "", err
+	}
+	scratch, err := e.scratchBeside(run, "pack")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(scratch)
+		}
+	}()
+	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
+		return "", err
+	}
+	if _, err = borrowObjects(scratch, filepath.Join(store, "objects"), run); err != nil {
+		return "", err
+	}
+	if shallow == nil {
+		return scratch, nil
+	}
+	// git fetch --depth lists a commit it fetched even when the checkout
+	// already holds its parents; the walk must not end there.
+	listing, err := e.gitInput(ctx, scratch, e.gitEnv(), shallow, "rev-list", "--no-walk", "--parents", "--ignore-missing", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	var lines [][]string
+	var parents []string
+	for line := range strings.SplitSeq(listing, "\n") {
+		if fields := strings.Fields(line); len(fields) > 1 {
+			lines = append(lines, fields)
+			parents = append(parents, fields[1:]...)
+		}
+	}
+	present, err := e.presentObjects(ctx, scratch, parents)
+	if err != nil {
+		return "", err
+	}
+	held := make(map[string]bool, len(present))
+	for _, id := range present {
+		held[id] = true
+	}
+	var cut strings.Builder
+	for _, fields := range lines {
+		if slices.ContainsFunc(fields[1:], func(id string) bool { return !held[id] }) {
+			cut.WriteString(fields[0] + "\n")
+		}
+	}
+	if cut.Len() > 0 {
+		if err = os.WriteFile(filepath.Join(scratch, "shallow"), []byte(cut.String()), 0o600); err != nil {
+			return "", fmt.Errorf("gitengine: copy checkout shallow: %w", err)
+		}
+	}
+	return scratch, nil
 }
 
 // PackNewObjects is PackObjects for a counted call: of the blobs, the pack
@@ -752,15 +905,20 @@ func (e *Engine) PackNewObjects(ctx context.Context, run domain.RunID, wants, ha
 		}
 		revs.WriteString(id + "\n")
 	}
+	scratch, err := e.packScratch(ctx, run, store)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
 	for _, id := range haves {
-		if validObjectID(id) && e.hasObject(ctx, store, id) {
+		if validObjectID(id) && e.hasObject(ctx, scratch, id) {
 			revs.WriteString("^" + id + "\n")
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	git := func(stderr *bytes.Buffer, args ...string) (*exec.Cmd, error) {
-		cmd, cmdErr := e.repoCommand(ctx, store, append([]string{"-C", store, "-c", "safe.directory=*"}, args...)...)
+		cmd, cmdErr := e.repoCommand(ctx, scratch, append([]string{"-C", scratch, "-c", "safe.directory=*"}, args...)...)
 		if cmdErr != nil {
 			return nil, cmdErr
 		}
@@ -769,7 +927,7 @@ func (e *Engine) PackNewObjects(ctx context.Context, run domain.RunID, wants, ha
 		return cmd, nil
 	}
 	var listErr, typeErr, packErr bytes.Buffer
-	list, err := git(&listErr, "rev-list", "--objects", "--stdin")
+	list, err := git(&listErr, "rev-list", "--objects", "--missing=allow-any", "--stdin")
 	if err != nil {
 		return err
 	}

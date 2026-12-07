@@ -80,13 +80,7 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 		return
 	}
 	for i := range failed {
-		failed[i].Run, failed[i].Workspace = run, r.WorkspaceID
-		if j := slices.IndexFunc(r.Extras, func(x domain.RunRepo) bool { return x.Key == failed[i].Key }); j >= 0 {
-			failed[i].Workspace = r.Extras[j].WorkspaceID
-		}
-		if failed[i].Branch == "" {
-			failed[i].Branch = r.Branch
-		}
+		ofRun(r, &failed[i])
 	}
 	if !r.Status.Terminal() {
 		for _, f := range failed {
@@ -124,6 +118,18 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 		} else {
 			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, h, publishedNote)
 		}
+	}
+}
+
+// ofRun makes row, of a repository of r, r's: with the repository's
+// workspace, and r's branch when row names none.
+func ofRun(r *domain.Run, row *domain.PublishRefusal) {
+	row.Run, row.Workspace = r.ID, r.WorkspaceID
+	if j := slices.IndexFunc(r.Extras, func(x domain.RunRepo) bool { return x.Key == row.Key }); j >= 0 {
+		row.Workspace = r.Extras[j].WorkspaceID
+	}
+	if row.Branch == "" {
+		row.Branch = r.Branch
 	}
 }
 

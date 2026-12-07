@@ -160,7 +160,7 @@ export function Board() {
   return (
     <Tabs value={tab} onValueChange={choose} asChild>
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
-        <ViewHeader title="Board" titleAdornment={
+        <ViewHeader title="Home" titleAdornment={
           <TabsList look="segmented" aria-label="Board view">
             <TabsTrigger value="board"><Columns3 />Board</TabsTrigger>
             {fits && <TabsTrigger value="list"><List />List</TabsTrigger>}
