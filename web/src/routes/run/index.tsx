@@ -376,7 +376,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         views={views}
         shown={shown}
         onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
-        uncover={covered ? uncover : undefined}
+        uncover={covered ? (picked) => !elsewhere.includes(picked) && uncover() : undefined}
         arrows={arrows}
         onArrow={onArrow}
         agent={agent}

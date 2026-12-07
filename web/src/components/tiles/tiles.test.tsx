@@ -800,6 +800,22 @@ describe('the composer', () => {
     expect(state().route.params).toEqual({ runId: 'run_3', view: 'session' })
   })
 
+  it('keeps the panels covering a narrow tile when its View menu picks a view another tile shows', async () => {
+    // Two tiles fit side by side, and each is narrow enough for its panels to cover its main view.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.closest('[data-tile]') ? 500 : 1000
+      return { width, height: 800, left: 0, top: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    show('run_3', 'changes')
+    beside('run_3', 'trace')
+    await settled()
+    fireEvent.pointerDown(viewMenu(1), { button: 0, ctrlKey: false })
+    expect(screen.getByRole('menuitemradio', { name: /^Chat/ }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Trace/ }))
+    expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'session', panels: ['changes'] })
+  })
+
   it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
     show('run_3', 'trace')
     beside('run_3', 'session')

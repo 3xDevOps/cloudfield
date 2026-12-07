@@ -290,7 +290,7 @@ function MainViewMenu({ view, views, go, uncover, arrows, onArrow }: {
   view: RunView
   views: RunView[]
   go: (view: RunView) => void
-  uncover?: () => void
+  uncover?: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
 }) {
@@ -310,7 +310,7 @@ function MainViewMenu({ view, views, go, uncover, arrows, onArrow }: {
           value={uncover ? '' : view}
           onValueChange={(next) => {
             if (!isRunView(next)) return
-            uncover?.()
+            uncover?.(next)
             if (next !== view) go(next)
           }}
         >
@@ -415,8 +415,8 @@ export function RunHeader({
   onPanel: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
-  /** Closes the panels whose column covers all of the main view, while it does. */
-  uncover?: () => void
+  /** While the panels' column covers all of the main view, closes them for a view picked to show in this tile. */
+  uncover?: (view: RunView) => void
   agent: AgentTerminal
   nav: RunNavigation
   /** The phone's soft keyboard is up, so the header folds to one row. */

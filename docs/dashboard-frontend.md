@@ -4275,7 +4275,7 @@ wide. Where the tile has no room for those 240px beside 320px, the column
 covers the whole main view, however narrow, and has no "Resize panels",
 rather than leave a strip of it; the covered view is inert, the View menu
 checks no view, and **Reply**, **Answer**, `c` and a view picked in that
-menu close the column's panels to reach it. Details, the Session tree and a subagent's
+menu to show in this tile close the column's panels to reach it. Details, the Session tree and a subagent's
 inspector dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at
