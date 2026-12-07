@@ -52,10 +52,13 @@ type vmWatch struct {
 	historyGap bool
 	lastWarn   time.Time
 	// notCurrent is the not-current state, kept in the store's
-	// notCurrentFile; nil once a recorded tree is acknowledged. kept is
-	// true while it is both the last event published and written there.
+	// notCurrentFile; nil once a recorded tree whose files are listed is
+	// acknowledged. kept is true while it is both the last event published
+	// and written there. unlisted is true while it is lastTree's count of
+	// files too many to list.
 	notCurrent *events.DiffNotCurrent
 	kept       bool
+	unlisted   bool
 	// held answers the VM's held events of one count; the next count's
 	// first event starts a new budget of ids. heldIDs and heldAt bound them
 	// all to the watch's snapshot rate: one count's ids per snapshot.
@@ -293,11 +296,7 @@ func (w *vmWatch) record(data []byte) error {
 		// err can quote the VM's git service, so the person is shown one of
 		// the server's own sentences and err goes only to the log.
 		shown := vmRecordFailed
-		var tooMany errVMTooManyFiles
-		switch {
-		case errors.As(err, &tooMany):
-			shown = fmt.Sprintf("%d files changed: too many to list.", int(tooMany))
-		case errors.Is(err, ErrSnapshotStorageLimit):
+		if errors.Is(err, ErrSnapshotStorageLimit) {
 			shown = "The snapshot exceeds 128 MiB or the server's free disk headroom."
 		}
 		return errors.Join(err, w.markNotCurrent(shown, err.Error(), ""))
@@ -379,13 +378,22 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		}
 		return payload.Tree, fresh, nil
 	}, func(tree string) error {
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil {
+		if tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) {
 			return nil
 		}
 		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
+		var tooMany errVMTooManyFiles
+		if errors.As(filesErr, &tooMany) {
+			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), ""); markErr != nil {
+				return markErr
+			}
+			w.unlisted = true
+			return nil
+		}
 		if filesErr != nil {
 			return filesErr
 		}
+		w.unlisted = false
 		if w.notCurrent != nil {
 			// Forgotten first, so a restart never reads back a state the last
 			// event denies.
@@ -414,7 +422,9 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		return errors.New("gitengine: an earlier interval was recorded instead; send the snapshot again")
 	}
 	// Only now, so a failure before keeps the first one's time.
-	w.notCurrent = nil
+	if !w.unlisted {
+		w.notCurrent = nil
+	}
 	return nil
 }
 

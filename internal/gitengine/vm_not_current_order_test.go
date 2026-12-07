@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,25 +87,70 @@ func failVMSnapshot(t *testing.T, w *vmWatch, next func(time.Duration) *events.R
 	return *got.NotCurrent
 }
 
-// A recorded tree whose file list is too long to list marks the diff not
-// current, keeping the first failure's time, rather than show an earlier
-// or an empty list as current.
+// A tree whose file list is too long to list is recorded and acknowledged;
+// only its list is marked not current, from the first moment it stopped
+// being current until a tree whose list is shown.
 func TestATreeTooLongToListMarksTheDiffNotCurrent(t *testing.T) {
 	r := newBaseReceive(t)
 	_, next := vmDiffs(t, r)
 	w := r.watch(t)
-	useGitWrapper(t, r.e, filepath.Join(t.TempDir(), "git"), `case " $* " in *" --raw "*) exec head -c 17000000 /dev/zero ;; esac`)
-	_, data := r.reportedSnapshot(t)
-	_ = w.record(data)
+	dir := t.TempDir()
+	tooLong, calls := filepath.Join(dir, "too-long"), filepath.Join(dir, "raw-calls")
+	if err := os.WriteFile(tooLong, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	useGitWrapper(t, r.e, filepath.Join(dir, "git"), fmt.Sprintf(`case " $* " in *" --raw "*) echo >> %q; [ -e %q ] && exec head -c 17000000 /dev/zero ;; esac`, calls, tooLong))
+	rawCalls := func() int {
+		data, _ := os.ReadFile(calls)
+		return len(data)
+	}
+	tree, data := r.reportedSnapshot(t)
+	if err := w.record(data); err != nil {
+		t.Fatalf("a tree too long to list = %v, want it recorded", err)
+	}
+	if got := gitOutput(t, r.store(t), "rev-parse", snapshotPublishedRef); got != tree {
+		t.Fatalf("%s is %s after a tree too long to list, want the tree %s", snapshotPublishedRef, got, tree)
+	}
 	got := next(10 * time.Second)
-	if got == nil || got.NotCurrent == nil || got.NotCurrent.Error != "2 files changed: too many to list." {
+	if got == nil || got.NotCurrent == nil || got.NotCurrent.Error != "2 files changed: too many to list." || len(got.Files) != 0 {
 		t.Fatalf("a new session's tree too long to list published %+v, want the diff not current with the count of its 2 changed files", got)
 	}
+	marker := filepath.Join(r.store(t), notCurrentFile)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("a tree too long to list kept no not-current state: %v", err)
+	}
+	listed := rawCalls()
+	if err := w.record(data); err != nil {
+		t.Fatalf("the same tree sent again = %v, want it acknowledged", err)
+	}
+	if again := next(2 * time.Second); again != nil || rawCalls() != listed {
+		t.Fatalf("the same tree sent again published %+v and listed its files %d more times, want nothing", again, rawCalls()-listed)
+	}
 	first := failVMSnapshot(t, w, next)
-	_ = w.record(data)
+	if !first.Since.Equal(got.NotCurrent.Since) {
+		t.Fatalf("a failure after a tree too long to list is not current since %v, want since %v", first.Since, got.NotCurrent.Since)
+	}
+	if err := w.record(data); err != nil {
+		t.Fatalf("a tree too long to list after a failure = %v, want it recorded", err)
+	}
 	got = next(10 * time.Second)
-	if got == nil || got.NotCurrent == nil || !got.NotCurrent.Since.Equal(first.Since) {
+	if got == nil || got.NotCurrent == nil || got.NotCurrent.Error != "2 files changed: too many to list." || !got.NotCurrent.Since.Equal(first.Since) {
 		t.Fatalf("a tree too long to list published %+v, want the diff still not current since %v", got, first.Since)
+	}
+	if err := os.Remove(tooLong); err != nil {
+		t.Fatal(err)
+	}
+	r.write(t, "more.txt", "a listable change\n")
+	r.commit(t, "more")
+	_, data = r.reportedSnapshot(t)
+	if err := w.record(data); err != nil {
+		t.Fatalf("a listable tree = %v, want it recorded", err)
+	}
+	if got = next(10 * time.Second); got == nil || got.NotCurrent != nil || len(got.Files) == 0 {
+		t.Fatalf("a listable tree after one too long to list published %+v, want its files as current", got)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) || w.notCurrent != nil {
+		t.Fatalf("a listable tree left the not-current state %+v, marker: %v", w.notCurrent, err)
 	}
 }
 

@@ -2374,8 +2374,11 @@ session's snapshot store carries that across a server restart. Only the
 server sets the field. For a session in a VM it does so when the VM reports
 a snapshot without a tree, when the server cannot record one, and when the
 changed files of a recorded tree are too many to list within 16 MiB of
-`git diff --raw --numstat` output: `since` is the server's time of the
-first such failure, kept until a later record is acknowledged, and `error`
+`git diff --raw --numstat` output. The server still records and
+acknowledges such a tree; only its list is not current, until a tree whose
+files are listed is acknowledged, and the same tree sent again publishes
+nothing. `since` is the server's time of the first such failure, kept until
+a tree whose files are listed is acknowledged, and `error`
 is one of the server's own sentences, such as `120000 files changed: too
 many to list.` with the count from the server's own git; the failure itself
 goes only to the server log, quoted with `%q`. The `not-current` file is
