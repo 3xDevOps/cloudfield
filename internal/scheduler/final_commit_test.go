@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // gitFailure stands in for git's own error text.
@@ -303,6 +306,121 @@ func TestAPersonsRetryPublishesAFailedFinalPublishNow(t *testing.T) {
 	}
 	if got := runGit(t, bare, "rev-parse", run.Branch); got != head {
 		t.Fatalf("the retry moved %s to %s, want %s", run.Branch, got, head)
+	}
+}
+
+// endedWithFailedPublish is a closed session of e with a failed publish
+// row.
+func endedWithFailedPublish(t *testing.T, e *testEnv, task string) *domain.Run {
+	t.Helper()
+	run, _ := e.launchFake(t, task)
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := domain.PublishRefusal{Run: run.ID, Key: run.ID, Workspace: e.ws.ID, Branch: run.Branch, Head: "h1", Outcome: domain.PublishFailed,
+		Failure: gitFailure, UpdatedAt: time.Now().UTC()}
+	if err = e.db.SetPublishRefusal(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	return ended
+}
+
+// A person's retry of one session does not wait for another session's
+// retry, however long that one takes.
+func TestAPersonsRetryDoesNotWaitForAnotherSessionsRetry(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	slow, mine := endedWithFailedPublish(t, e, "slow"), endedWithFailedPublish(t, e, "mine")
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.git.mu.Lock()
+	e.git.publishHook = func(run domain.RunID) {
+		if run == slow.ID {
+			close(entered)
+			<-release
+		}
+	}
+	e.git.mu.Unlock()
+	hourly := make(chan error, 1)
+	go func() { hourly <- e.sched.retryHeldPublishes(t.Context(), slow.ID, nil) }()
+	<-entered
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.sched.RetryPublish(t.Context(), mine)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RetryPublish of %s: %v", mine.ID, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("RetryPublish of %s waited 10s for the retry of %s", mine.ID, slow.ID)
+	}
+	close(release)
+	if err := <-hourly; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session reopened while a person's retry ran answers that it runs, not
+// the rows it had while ended.
+func TestAPersonsRetryOfASessionReopenedMeanwhileIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ended := endedWithFailedPublish(t, e, "reopened")
+	e.git.mu.Lock()
+	e.git.publishErr = errors.New(gitFailure)
+	e.git.publishHook = func(domain.RunID) {
+		r, err := e.db.GetRun(context.Background(), ended.ID)
+		if err == nil {
+			r.Status = domain.RunRunning
+			err = e.db.UpdateRun(context.Background(), r)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	e.git.mu.Unlock()
+	shown, err := e.sched.RetryPublish(t.Context(), ended)
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState {
+		t.Fatalf("RetryPublish of a session reopened meanwhile = %+v, %v; want an invalid-state refusal", shown, err)
+	}
+}
+
+// listFailingStore fails ListPublishRefusals while fail is set.
+type listFailingStore struct {
+	store.Store
+	fail atomic.Bool
+}
+
+func (s *listFailingStore) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error) {
+	if s.fail.Load() {
+		return nil, errors.New("database is locked")
+	}
+	return s.Store.ListPublishRefusals(ctx, run)
+}
+
+// A person's retry that cannot read what is still unpublished says so,
+// rather than answering that nothing is.
+func TestAPersonsRetryThatCannotReadTheRowsAfterItFails(t *testing.T) {
+	t.Parallel()
+	var failing *listFailingStore
+	e := newTestEnv(t, func(cfg *Config) {
+		failing = &listFailingStore{Store: cfg.Store}
+		cfg.Store = failing
+	})
+	ended := endedWithFailedPublish(t, e, "unreadable")
+	e.git.mu.Lock()
+	e.git.publishErr = errors.New(gitFailure)
+	e.git.publishHook = func(domain.RunID) { failing.fail.Store(true) }
+	e.git.mu.Unlock()
+	if shown, err := e.sched.RetryPublish(t.Context(), ended); err == nil || !strings.Contains(err.Error(), "database is locked") {
+		t.Fatalf("RetryPublish that cannot read the rows after the try = %+v, %v; want the store's error", shown, err)
 	}
 }
 

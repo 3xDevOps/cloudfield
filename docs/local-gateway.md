@@ -880,9 +880,11 @@ the session with `retry` again now, as the server's hourly try does, then answer
 every branch is published. It uses the `Kill` capability, as `run.close`
 does, and only a person calls it: a connector and the assistant are
 refused with `-32001`, and a session's agent cannot reach it. A session
-that has not ended, or one on another machine, is refused with `-32002`.
-The try runs for at most 5 minutes, whether or not the caller waits; past
-that the call fails and the hourly try goes on.
+that has not ended, or one on another machine, is refused with `-32002`,
+as is one reopened while the try ran. The try waits for another try of the
+same session, never of another one, and runs for at most 5 minutes,
+whether or not the caller waits; past that the call fails and the hourly
+try goes on.
 
 #### Independent execution and input state
 

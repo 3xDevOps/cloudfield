@@ -202,11 +202,14 @@ func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 
 // retryHeldPublishes retries those of rows, run's unpublished branches,
 // that it still holds unchanged, or all it holds when rows is nil. One
-// retry runs at a time, so a person's and the hourly pass's never publish
-// the same branch together nor act on a row the other changed.
+// retry of run runs at a time, so a person's and the hourly pass's never
+// publish the same branch together nor act on a row the other changed.
 func (s *Scheduler) retryHeldPublishes(ctx context.Context, run domain.RunID, rows []domain.PublishRefusal) error {
-	s.publishRetryMu.Lock()
-	defer s.publishRetryMu.Unlock()
+	unlock, err := s.lockPublishRetry(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	held, err := s.cfg.Store.ListPublishRefusals(ctx, run)
 	if err != nil {
 		return fmt.Errorf("read session %s's unpublished branches: %w", run, err)
@@ -222,6 +225,36 @@ func (s *Scheduler) retryHeldPublishes(ctx context.Context, run domain.RunID, ro
 	return nil
 }
 
+// lockPublishRetry waits, until ctx ends, for the retry of run's
+// unpublished branches under way to end, and makes the caller's the one
+// under way until unlock.
+func (s *Scheduler) lockPublishRetry(ctx context.Context, run domain.RunID) (unlock func(), err error) {
+	for {
+		s.publishRefusedMu.Lock()
+		busy, ok := s.publishRetries[run]
+		if !ok {
+			done := make(chan struct{})
+			if s.publishRetries == nil {
+				s.publishRetries = make(map[domain.RunID]chan struct{})
+			}
+			s.publishRetries[run] = done
+			s.publishRefusedMu.Unlock()
+			return func() {
+				s.publishRefusedMu.Lock()
+				delete(s.publishRetries, run)
+				s.publishRefusedMu.Unlock()
+				close(done)
+			}, nil
+		}
+		s.publishRefusedMu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for the other try to publish session %s's branches: %w", run, ctx.Err())
+		}
+	}
+}
+
 // RetryPublish retries now, as the hourly pass does, every unpublished
 // branch of run, which has ended on this server, and answers them as its
 // page shows them after the try. The try runs to its end, for at most
@@ -231,13 +264,21 @@ func (s *Scheduler) RetryPublish(ctx context.Context, run *domain.Run) ([]protoc
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), protocol.RunRepublishTimeout)
 	defer cancel()
 	defer context.AfterFunc(s.superCtx, cancel)()
-	if err := s.retryHeldPublishes(ctx, run.ID, nil); err != nil {
-		return nil, err
-	}
+	err := s.retryHeldPublishes(ctx, run.ID, nil)
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("publish session %s's branches again: the try did not end within %s; the server tries again within the hour", run.ID, protocol.RunRepublishTimeout)
 	}
-	return s.PublishRefusals(ctx, run), nil
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read session %s after publishing its branches again: %w", run.ID, err)
+	}
+	if !r.Status.Terminal() {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is %s again; Cloudfield publishes its branch as it ends", r.ID, r.Status)}
+	}
+	return s.publishRefusals(ctx, r)
 }
 
 // retryRefusedPublish publishes again each of rows, the unpublished
@@ -323,15 +364,25 @@ func (s *Scheduler) retryReason(r *domain.Run, row domain.PublishRefusal) string
 }
 
 // PublishRefusals are the branches of an ended session Cloudfield has not
-// published, as its page shows them; none while it runs.
+// published, as its page shows them; none while it runs, or when they
+// cannot be read.
 func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
 	if !run.Status.Terminal() {
 		return nil
 	}
-	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run.ID)
+	out, err := s.publishRefusals(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: read a session's refused publishes", "run", run.ID, "error", err)
-		return nil
+	}
+	return out
+}
+
+// publishRefusals are the branches of ended run Cloudfield has not
+// published, as its page shows them.
+func (s *Scheduler) publishRefusals(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read session %s's unpublished branches: %w", run.ID, err)
 	}
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
@@ -345,5 +396,5 @@ func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []prot
 		}
 		out = append(out, shown)
 	}
-	return out
+	return out, nil
 }
