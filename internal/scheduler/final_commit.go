@@ -21,9 +21,20 @@ const (
 	finalPublishTimeout = time.Minute
 )
 
-// errFinalRunning is commitAndPublish's answer to a person's call that
-// stopped waiting while the final commit and publish still run.
-var errFinalRunning = errors.New("the final commit and publish are still running")
+// finalRunning is commitAndPublish's answer to a person's call that
+// stopped waiting while job, run's final commit and publish, still runs.
+type finalRunning struct {
+	run domain.RunID
+	job *finalJob
+}
+
+func (f *finalRunning) Error() string {
+	return fmt.Sprintf("scheduler: session %s: the final commit and publish are still running", f.run)
+}
+
+// finalDoneKey holds, for the kill or close endAfterFinal runs again, the
+// finalResult of the final commit and publish it waited for.
+type finalDoneKey struct{}
 
 // endingNote is the timeline's note of a kill or close that answered
 // before the final commit and publish ended, and finishes after them.
@@ -48,6 +59,9 @@ type finalResult struct {
 // ends or, for a call a person waits for (answering), it answers; the
 // commit and publish go on either way, tracked by wg.
 func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, message string) (finalResult, error) {
+	if res, ok := ctx.Value(finalDoneKey{}).(finalResult); ok {
+		return res, nil
+	}
 	s.mu.Lock()
 	job := s.finalJobs[run]
 	if job == nil {
@@ -79,27 +93,22 @@ func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, mess
 	case <-ctx.Done():
 		return finalResult{}, fmt.Errorf("scheduler: wait for the final commit and publish of session %s: %w", run, ctx.Err())
 	case <-answer:
-		return finalResult{}, fmt.Errorf("scheduler: session %s: %w", run, errFinalRunning)
+		return finalResult{}, &finalRunning{run: run, job: job}
 	}
 }
 
-// endAfterFinal notes on run's timeline that it is ending, and runs again,
-// in the background, once run's final commit and publish under way end.
-// again is the kill or close that answered errFinalRunning; it gets the
-// time a final commit, publish and the steps after them have.
-func (s *Scheduler) endAfterFinal(run domain.RunID, workspace domain.WorkspaceID, again func(context.Context) error) {
-	s.publishTimeline(context.Background(), workspace, run, "", events.TimelineNote, endingNote)
-	s.mu.Lock()
-	job := s.finalJobs[run]
-	s.mu.Unlock()
+// endAfterFinal notes on the run's timeline that it is ending, and runs
+// again, in the background, once running's final commit and publish end.
+// again is the kill or close that answered running; it takes their result
+// instead of committing again, and gets the time the steps after them have.
+func (s *Scheduler) endAfterFinal(running *finalRunning, workspace domain.WorkspaceID, again func(context.Context) error) {
+	s.publishTimeline(context.Background(), workspace, running.run, "", events.TimelineNote, endingNote)
 	s.wg.Go(func() {
-		if job != nil {
-			<-job.done
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), finalCommitTimeout+finalPublishTimeout+finalizeTimeout)
+		<-running.job.done
+		ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), finalDoneKey{}, running.job.res), finalizeTimeout)
 		defer cancel()
 		if err := again(ctx); err != nil {
-			slog.Warn("scheduler: end a session after its final commit and publish", "run", run, "error", err)
+			slog.Warn("scheduler: end a session after its final commit and publish", "run", running.run, "error", err)
 		}
 	})
 }
