@@ -110,6 +110,8 @@ beforeEach(() => {
     runViewMemory: {},
     tiles: emptyTiles(),
     savedTiles: {},
+    runPanelMemory: {},
+    savedRunPanels: {},
     roomMessages: {},
     roomStatus: {},
     acpSessions: {},
@@ -502,6 +504,28 @@ describe('a session in two tiles', () => {
     const layout = state().tiles
     fireEvent.click(own)
     expect(state().tiles).toBe(layout)
+  })
+
+  it.each([[1000, []], [2000, ['files']]])('closes the panels a pop-out leaves covering all of Chat, in a %ipx area', (width, left) => {
+    // A tile is its share of the area wide; only the sessions' own rows report a new size.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return DOMRect.fromRect({ width: (width * parseFloat(this.closest<HTMLElement>('[data-tile]')?.style.width || '100')) / 100, height: 800 })
+    })
+    const rows: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.matches('.h-full.min-w-0.flex-col')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    show('run_1', 'changes')
+    fireEvent.click(panelSwitch(1, 'Files'))
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    act(() => rows.forEach((report) => report()))
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
+    expect(tileList(state().tiles.root)[0].tabs[0].panels ?? []).toEqual(left)
   })
 
   it('names the button for a new tab where the area has no room for a tile beside, and opens one', () => {

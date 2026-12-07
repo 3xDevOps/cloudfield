@@ -335,6 +335,18 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
   }, [focused, row.width, open.length, params])
 
+  // A panel moved to another tile can leave this one too narrow for its main view: once that width is measured, the
+  // panels left behind close rather than cover all of the view the tab names. Panels that already covered it stay.
+  const before = useRef({ open, covered })
+  const movedOut = useRef(false)
+  useEffect(() => {
+    if (!before.current.covered && before.current.open.some((item) => !open.includes(item) && elsewhere.includes(item))) movedOut.current = true
+    before.current = { open, covered }
+    if (!movedOut.current || Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width) return
+    movedOut.current = false
+    if (covered) uncover()
+  }, [open.length, row.width, covered])
+
   // A desktop tile steps through its main views; the others are panels, with switches of their own.
   const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))
   const step = (delta: number) => free.length && go(free[(free.indexOf(view) + delta + free.length) % free.length]!)

@@ -4286,7 +4286,10 @@ right edge sits from the area's (`FrameTile.right`), so a tile the
 assistant does not reach keeps its column where it was.
 
 A view shows once per session, so a panel dragged or opened into a tile
-leaves the column. A phone has no column: each of these views is a tab of
+leaves the column. When that leaves the tile it came from too narrow for
+240px of main view beside the panels still in its column, those panels
+close too, so the tile shows the view its tab names; panels that already
+covered the main view stay. A phone has no column: each of these views is a tab of
 its own, and the panels a tab keeps for a desktop are not shown
 ([Phone session](#phone-session)). How the column moves is in
 [styles.md](styles.md#session-state-and-motion).
