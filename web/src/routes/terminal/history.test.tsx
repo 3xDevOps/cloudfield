@@ -17,6 +17,7 @@ vi.mock('@/components/terminal-presentation', () => ({ captureTerminalPresentati
 
 const frozenScreen: FrozenTerminal = {
   rows: Array.from({ length: 40 }, (_, index) => `<span>original screen ${index}</span>`),
+  wrapped: [],
   cols: 80,
   viewportY: 20,
   baseY: 20,
@@ -198,6 +199,27 @@ test('copies a selection across recorded rows as lines without their padding', a
   const setData = vi.fn()
   fireEvent.copy(output, { clipboardData: { setData } })
   expect(setData).toHaveBeenCalledWith('text/plain', 'row\nsecond row\nthird')
+  view.dispose()
+})
+
+test('copies a soft-wrapped screen row as one line with the row before it', async () => {
+  const rows = [...frozenScreen.rows]
+  rows[20] = '<span>$ curl https://example.test/a/</span>'
+  rows[21] = '<span>very/long?x=1   </span>'
+  const wrapped = rows.map((_, index) => index === 21)
+  vi.mocked(captureTerminalPresentation).mockReturnValue({ ...frozenScreen, rows, wrapped })
+  const view = mountHistory(cacheFor(fakeApi({ terminalHistory: vi.fn(async () => historyResult([])) })))
+  const output = await beginReading(view)
+  const start = await screen.findByText('$ curl https://example.test/a/')
+  const end = screen.getByText('very/long?x=1', { exact: false })
+  const range = document.createRange()
+  range.setStart(start.firstChild!, 0)
+  range.setEnd(end.firstChild!, end.textContent!.length)
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  const setData = vi.fn()
+  fireEvent.copy(output, { clipboardData: { setData } })
+  expect(setData).toHaveBeenCalledWith('text/plain', '$ curl https://example.test/a/very/long?x=1')
   view.dispose()
 })
 

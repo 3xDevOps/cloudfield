@@ -59,18 +59,28 @@ function rowText(html: string): string {
 
 /**
  * Rows are absolutely placed, so the browser's own copy runs them together,
- * and captured screen rows carry the terminal's padding to full width.
+ * and captured screen rows carry the terminal's padding to full width. A row
+ * that soft-wraps on joins the next one, as xterm's own copy does.
  */
+function rowsText(rows: HTMLElement[], text: (row: HTMLElement) => string): string {
+  return rows.map((row, at) => {
+    const part = text(row)
+    const joined = at > 0 && row.dataset.wrapped !== undefined ? '' : at > 0 ? '\n' : ''
+    return joined + (rows[at + 1]?.dataset.wrapped !== undefined ? part : part.trimEnd())
+  }).join('')
+}
+
 function selectedRowsText(scroller: HTMLElement, selection: Selection | null): string | undefined {
   if (!selection?.rangeCount || selection.isCollapsed || !selection.anchorNode || !scroller.contains(selection.anchorNode)) return undefined
   const range = selection.getRangeAt(0)
-  return [...scroller.querySelectorAll<HTMLElement>('[data-history-row]')].filter((row) => range.intersectsNode(row)).map((row) => {
+  const rows = [...scroller.querySelectorAll<HTMLElement>('[data-history-row]')].filter((row) => range.intersectsNode(row))
+  return rowsText(rows, (row) => {
     const part = document.createRange()
     part.selectNodeContents(row)
     if (row.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset)
     if (row.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset)
-    return part.toString().trimEnd()
-  }).join('\n')
+    return part.toString()
+  })
 }
 
 export function TerminalHistory({
@@ -568,7 +578,7 @@ export function TerminalHistory({
         const box = row.getBoundingClientRect()
         return box.bottom > bounds.top && box.top < bounds.bottom
       })
-      void copyTerminalText(visible.map((row) => (row.textContent ?? '').trimEnd()).join('\n'))
+      void copyTerminalText(rowsText(visible, (row) => row.textContent ?? ''))
     },
     findNext: (query) => find(query, false),
     findPrevious: (query) => find(query, true),
@@ -701,7 +711,7 @@ export function TerminalHistory({
         )}
         {frozen.rows.slice(frozenStart, frozenEnd).map((html, offset) => {
           const index = frozenStart + offset
-          return <div key={index} data-history-row={index}
+          return <div key={index} data-history-row={index} data-wrapped={frozen.wrapped[index] || undefined}
             className={match === index ? 'bg-selection' : undefined}
             style={{ position: 'absolute', top: rowTop(index, origin, cellHeight), left: padding, height: rowTop(index + 1, origin, cellHeight) - rowTop(index, origin, cellHeight), whiteSpace: 'pre' }}
             dangerouslySetInnerHTML={{ __html: html }} />

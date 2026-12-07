@@ -3,6 +3,8 @@ import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm'
 export interface FrozenTerminal {
   /** Standalone safe HTML row fragments, never unescaped PTY output. */
   rows: string[]
+  /** Whether each row continues the one above it, as a soft wrap. */
+  wrapped: boolean[]
   cols: number
   viewportY: number
   baseY: number
@@ -133,6 +135,7 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
   // supplies these defaults before opening a terminal.
   const frozen: FrozenTerminal = {
     rows: [],
+    wrapped: [],
     cols: terminal.cols,
     viewportY: 0,
     baseY: 0,
@@ -312,6 +315,7 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
       }
       flush()
       frozen.rows.push(`${html}</div>${backingEnd}`)
+      frozen.wrapped.push(line.isWrapped)
     }
   } finally {
     measure.remove()

@@ -247,9 +247,13 @@ export async function copyScreen(term: Terminal): Promise<boolean> {
   const lines: string[] = []
   for (let row = 0; row < term.rows; row++) {
     const y = buffer.viewportY + row
-    const wrapsOn = row + 1 < term.rows && buffer.getLine(y + 1)?.isWrapped
-    const text = buffer.getLine(y)?.translateToString(!wrapsOn) ?? ''
-    if (buffer.getLine(y)?.isWrapped && lines.length) lines[lines.length - 1] += text
+    const line = buffer.getLine(y)
+    const next = row + 1 < term.rows ? buffer.getLine(y + 1) : undefined
+    const wrapsOn = next?.isWrapped
+    // A wide character that did not fit leaves a blank cell before the wrap, which xterm's own copy drops too.
+    const pushedOn = wrapsOn && next?.getCell(0)?.getWidth() === 2 && line?.getCell(term.cols - 1)?.getChars() === ''
+    const text = line?.translateToString(!wrapsOn, 0, pushedOn ? term.cols - 1 : undefined) ?? ''
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text
     else lines.push(text)
   }
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()

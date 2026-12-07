@@ -29,6 +29,7 @@ function savedView(row = -197): SavedHistoryView {
     anchor: { row, offset: 7.25, left: 123.5 },
     screen: {
       rows: ['<span style="color: #ff0000;">current &lt;screen&gt;</span>', 'wide screen content'],
+      wrapped: [],
       cols: 160,
       viewportY: 11,
       baseY: 20,

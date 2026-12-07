@@ -360,9 +360,9 @@ const Line = memo(function Line({
           {numbers}
         </LineGutter>
       ) : numbers}
-      <code className={cn('min-w-0 flex-1 px-2', wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre')}>
+      <code className={cn('min-h-lh min-w-0 flex-1 px-2', wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre')}>
         <span className="select-none">{linePrefix[line.kind]}</span>
-        {line.text.length > longLine ? line.text.slice(0, longLine) : line.text || ' '}
+        {line.text.length > longLine ? line.text.slice(0, longLine) : line.text}
         {line.text.length > longLine && (
           <span className="text-muted select-none"> … {(line.text.length - longLine).toLocaleString('en-US')} more characters</span>
         )}
