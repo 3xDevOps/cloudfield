@@ -72,6 +72,13 @@ func (e *Engine) ensureScratchGitDir(ctx context.Context, dir, workTree string) 
 	if ready {
 		return nil
 	}
+	// An init killed with its step leaves these, and refuses to run again
+	// beside them; every init holds scratchGitMu.
+	for _, name := range []string{"config.lock", "HEAD.lock"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("gitengine: clear a stale lock of scratch git directory: %w", err)
+		}
+	}
 	objectFormat, err := e.checkoutObjectFormat(workTree)
 	if err != nil {
 		return err

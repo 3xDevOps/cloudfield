@@ -378,6 +378,14 @@ func (e *Engine) pinHeld(ctx context.Context, repo string, key domain.RunID, hel
 	message := "held content of session " + string(key)
 	env := append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=aether@localhost",
 		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost")
+	// A pin killed with its step leaves the ref's lock, which refuses every
+	// later pin; a live pin holds it for far less than a step.
+	lock := filepath.Join(repo, filepath.FromSlash(ref)) + ".lock"
+	if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > snapshotTimeout {
+		if err = os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: clear the stale held pin lock of session %s: %w", key, err)
+		}
+	}
 	// Another server process may pin at once; update-ref takes the commit
 	// only from the parent it was built on.
 	for range 3 {

@@ -28,6 +28,9 @@ const snapshotInflightUpstreamRef = "refs/aether/inflight/upstream"
 const snapshotInflightFreshRef = "refs/aether/inflight/fresh"
 
 func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checkout, store string) error {
+	if err := clearStaleLocks(ctx, store); err != nil {
+		return err
+	}
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return err
 	}

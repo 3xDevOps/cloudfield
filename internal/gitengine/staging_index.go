@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,6 +126,34 @@ func (e *Engine) keptIndex(ctx context.Context, store, checkout string, run doma
 	return index, base, nil
 }
 
+// clearStaleLocks removes the lock files a git killed at its step's end,
+// or by a stop, left in store: the staging index's, those of the
+// refs/aether refs, and packed-refs.lock, which deleting a ref takes. Only
+// a holder of the run's snapshot lock, as the caller is, takes any of them.
+func clearStaleLocks(ctx context.Context, store string) error {
+	for _, name := range []string{"index.lock", "packed-refs.lock"} {
+		if err := os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("gitengine: clear a stale lock of %s: %w", store, err)
+		}
+	}
+	err := filepath.WalkDir(filepath.Join(store, "refs", "aether"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {
+			return os.Remove(path)
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: clear the stale ref locks of %s: %w", store, err)
+	}
+	return nil
+}
+
 // stagedEntry is the mode and object id an index stages at a path.
 type stagedEntry struct{ mode, id string }
 
@@ -215,6 +244,9 @@ func (e *Engine) dropIgnored(ctx context.Context, checkout, store, base, index s
 	defer func() { _ = root.Close() }()
 	var added []byte
 	for path := range now {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
 		// check-ignore reads each path as a pathspec; ./ keeps a name such
 		// as :(literal)x from parsing as magic.
 		if _, ok := was[path]; !ok && !underNonDirectory(root, path) {

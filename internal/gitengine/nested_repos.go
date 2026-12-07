@@ -162,6 +162,9 @@ func (e *Engine) leaveOutGitlinks(ctx context.Context, workTree string, call git
 	}
 	var dirs, records []string
 	for _, gitlink := range gitlinks {
+		if err = ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if !canonicalPath(gitlink.path) {
 			return nil, nil, fmt.Errorf("gitengine: the index holds a gitlink at %q, which is not a canonical path", gitlink.path)
 		}

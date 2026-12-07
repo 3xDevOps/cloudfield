@@ -955,7 +955,7 @@ func (w *diffWatch) snapshot() {
 		// when no further filesystem event arrives.
 		w.dirty = true
 		w.lastEvent = time.Now()
-		if !attempted || errors.Is(treeErr, ErrSnapshotStorageLimit) {
+		if (!attempted || errors.Is(treeErr, ErrSnapshotStorageLimit)) && !w.stopped() {
 			payload := events.RunDiffPayload{
 				Files: files, Truncated: truncated, Base: base, Head: head, HeadSubject: headSubject, HistoryGap: true,
 				SnapshotError: "Snapshot history unavailable; current change statistics remain live.",
@@ -1024,9 +1024,10 @@ func (e *Engine) packProgress(run domain.RunID) func() {
 
 // publishNotCurrent publishes that the diff stopped being current when a
 // snapshot first fails, and again when the error changes. In a VM the guest
-// publishes none: the server does not take that state from a guest.
+// publishes none: the server does not take that state from a guest. Nor
+// does a watch stopped on purpose.
 func (w *diffWatch) publishNotCurrent(cause error) {
-	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
+	if w.e.cfg.Relay != nil || w.stopped() || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
 		return
 	}
 	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error()}
@@ -1046,6 +1047,12 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 	if data, err := json.Marshal(state); err == nil {
 		_ = os.WriteFile(filepath.Join(w.checkout+snapshotStoreSuffix, notCurrentFile), data, 0o600)
 	}
+}
+
+// stopped reports a watch stopped on purpose, which cancels its context: a
+// snapshot that stop cut short is no failure to report.
+func (w *diffWatch) stopped() bool {
+	return errors.Is(w.ctx.Err(), context.Canceled)
 }
 
 // notCurrentFile, in a run's snapshot store, holds the not-current state its

@@ -67,10 +67,11 @@ func (e *Engine) diffStats(ctx context.Context, run domain.RunID, checkout, base
 			continue
 		}
 		lines, read, err := countLines(ctx, checkoutRoot, path, budget)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, false, ctxErr
+		}
 		if errors.Is(err, errCountBudget) {
 			truncated = true
-		} else if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, false, ctxErr
 		} else if err != nil {
 			continue
 		}

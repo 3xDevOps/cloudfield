@@ -510,11 +510,6 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 			}
 		}
 	}()
-	// Every writer holds snapshotLock, so an index lock here is stale:
-	// left by a git killed at the snapshot timeout or by a server crash.
-	if rmErr := os.Remove(index + ".lock"); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-		return "", false, fmt.Errorf("gitengine: clear stale index lock for session %s: %w", run, rmErr)
-	}
 	var files []treeEntry
 	if !held.none() {
 		staged, stagedErr := e.stagedSince(next(), store, base, index)
@@ -525,7 +520,7 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 			return "", false, err
 		}
 	}
-	before, err := storeLooseObjects(store)
+	before, err := storeLooseObjects(next(), store)
 	if err != nil {
 		return "", false, err
 	}
@@ -572,8 +567,11 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 	return tree, fresh, nil
 }
 
-// storeLooseObjects is the size of each loose object in store, by id.
-func storeLooseObjects(store string) (map[string]int64, error) {
+// storeLooseObjects is the size of each loose object in store, by id. It
+// removes the partly written objects, tmp_obj_*, that a git killed while
+// writing one left: only a holder of the run's snapshot lock, as the caller
+// is, writes loose objects into store.
+func storeLooseObjects(ctx context.Context, store string) (map[string]int64, error) {
 	objects := filepath.Join(store, "objects")
 	sizes := map[string]int64{}
 	folders, err := os.ReadDir(objects)
@@ -584,11 +582,20 @@ func storeLooseObjects(store string) (map[string]int64, error) {
 		if len(folder.Name()) != 2 || !folder.IsDir() {
 			continue
 		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
 		files, readErr := os.ReadDir(filepath.Join(objects, folder.Name()))
 		if readErr != nil {
 			return nil, fmt.Errorf("gitengine: list the objects of %s: %w", store, readErr)
 		}
 		for _, file := range files {
+			if strings.HasPrefix(file.Name(), "tmp_obj_") {
+				if err = os.Remove(filepath.Join(objects, folder.Name(), file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return nil, fmt.Errorf("gitengine: remove a partly written object of %s: %w", store, err)
+				}
+				continue
+			}
 			if info, infoErr := file.Info(); infoErr == nil && info.Mode().IsRegular() {
 				sizes[folder.Name()+file.Name()] = info.Size()
 			}
@@ -607,7 +614,7 @@ func (e *Engine) copiedBytes(ctx context.Context, store string, held heldContent
 	if e.view == nil || held.none() {
 		return 0, nil
 	}
-	after, err := storeLooseObjects(store)
+	after, err := storeLooseObjects(ctx, store)
 	if err != nil {
 		return 0, err
 	}
@@ -690,6 +697,9 @@ func (e *Engine) recordWatchSnapshot(step stepContext, run domain.RunID, base st
 		return "", err
 	}
 	if err = os.WriteFile(filepath.Join(store, "history-gap"), []byte("1\n"), 0o600); err != nil {
+		return "", err
+	}
+	if err = clearStaleLocks(ctx, store); err != nil {
 		return "", err
 	}
 	var tree, previous, upstream, freshTree string
