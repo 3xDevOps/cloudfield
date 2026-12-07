@@ -11,6 +11,9 @@ export function encodeFrame(metadata, bytes) {
   return Buffer.concat([prefix, header, bytes]);
 }
 
+// Small frames flow at up to 20 a second; large ones slow toward the budget, never below 10 a second.
+export const frameGap = (bytes) => Math.min(100, Math.max(50, bytes * 1000 / limits.viewerBytesPerSecond));
+
 export async function streamPage(session, request, response) {
   const state = session.target(request);
   requireValue(state.streams.size < 4, 'Maximum browser viewers reached', 'resource_limit');
@@ -32,7 +35,7 @@ export async function streamPage(session, request, response) {
   let timer;
   const flush = () => {
     if (ended || !ready || blocked || !latest) return;
-    const wait = lastSent + Math.max(50, lastBytes * 1000 / limits.viewerBytesPerSecond) - Date.now();
+    const wait = lastSent + frameGap(lastBytes) - Date.now();
     if (wait > 0) { timer ??= setTimeout(() => { timer = undefined; flush(); }, wait); return; }
     const frame = latest;
     latest = null;

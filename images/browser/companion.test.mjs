@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserSession, limits } from './session.mjs';
-import { encodeFrame } from './stream.mjs';
+import { encodeFrame, frameGap } from './stream.mjs';
 import { renderTerminal } from './terminal.mjs';
 import { startServer } from './server.mjs';
 
@@ -189,7 +189,6 @@ async function liveCompanion(t, html) {
   const watch = (page, phase) => {
     const records = [];
     let received = 0;
-    let bytes = 0;
     let stream;
     const first = new Promise((resolve, reject) => {
       stream = http.request({ socketPath, path: '/stream', method: 'POST' }, (response) => {
@@ -206,7 +205,6 @@ async function liveCompanion(t, html) {
             buffered = buffered.subarray(8 + metadataSize + imageSize);
             records.push(record);
             received++;
-            bytes += 8 + metadataSize + imageSize;
             if (records.length > 32) records.shift();
             resolve(record);
           }
@@ -217,7 +215,7 @@ async function liveCompanion(t, html) {
       stream.end(JSON.stringify(page));
     });
     t.after(() => stream.destroy());
-    return { first, records, received: () => received, bytes: () => bytes, close: () => stream.destroy() };
+    return { first, records, received: () => received, close: () => stream.destroy() };
   };
   return { session, call, watch, origin: `http://127.0.0.1:${app.address().port}` };
 }
@@ -344,7 +342,7 @@ test('a page whose dense frame exceeds the transport limit streams at page-size 
   assert.deepEqual([frame.metadata.width, frame.metadata.height, ...size], [1280, 800, 1280, 800]);
 });
 
-test('a large page streams at most 2560x1600 image pixels and 3 MiB a second to a viewer', { timeout: 120000 }, async (t) => {
+test('a large page streams at most 2560x1600 image pixels and its large frames at most 10 a second', { timeout: 120000 }, async (t) => {
   const { session, call, watch, origin } = await liveCompanion(t, `<!doctype html><title>Moving noise</title><style>body{margin:0}canvas{display:block;width:40vw;height:40vh}</style><canvas id="noise"></canvas><script>
     noise.width = innerWidth * 0.4 * devicePixelRatio;
     noise.height = innerHeight * 0.4 * devicePixelRatio;
@@ -362,11 +360,12 @@ test('a large page streams at most 2560x1600 image pixels and 3 MiB a second to 
     return [image.width, image.height];
   }, first.bytes.toString('base64'));
   assert.deepEqual([first.metadata.width, first.metadata.height, ...size], [1600, 1000, 2560, 1600]);
-  const [frames, bytes, started] = [viewer.received(), viewer.bytes(), Date.now()];
+  const [frames, started] = [viewer.received(), Date.now()];
   await delay(3000);
   const seconds = (Date.now() - started) / 1000;
   assert.ok(viewer.received() - frames >= 3, `viewer got ${viewer.received() - frames} frames`);
-  assert.ok(viewer.bytes() - bytes <= limits.viewerBytesPerSecond * seconds + limits.frame, `viewer got ${Math.round((viewer.bytes() - bytes) / seconds / 1024)} KiB a second`);
+  assert.ok(first.bytes.length > limits.viewerBytesPerSecond / 10 && (viewer.received() - frames) / seconds <= 11, `viewer got ${viewer.received() - frames} frames of about ${first.bytes.length} bytes in ${seconds} s`);
+  assert.deepEqual([50 * 1024, 200 * 1024, 490 * 1024, limits.frame].map(frameGap), [50, 200 / 3072 * 1000, 100, 100]);
 });
 
 test('a scrolling page of large canvases keeps rendering at density 2', { timeout: 120000 }, async (t) => {

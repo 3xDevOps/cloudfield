@@ -1126,8 +1126,8 @@ pass the 2 MiB frame limit switches that page's stream to CSS-size images
 until its last viewer leaves. PNGs from `browser screenshot` stay at CSS size.
 Chromium encodes up to 20 frames a second: the companion acknowledges frames
 50 ms apart, never waiting on a slow viewer. Each viewer gets the newest frame
-at most once per 50 ms and at most 3 MiB a second, so large frames come less
-often.
+at most once per 50 ms; frames large enough to pass 3 MiB a second at that
+rate come less often, down to one per 100 ms.
 Resizing to the current width and height preserves the viewport
 identity and cached frame. A changed viewport fences out old-geometry frames
 before Chromium renders its replacement, then restarts an active screencast so
