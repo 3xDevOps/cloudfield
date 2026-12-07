@@ -14,23 +14,25 @@ test('a stopped server does not lock a person out of their other saved server', 
     await alice.api.local('link.apply', { addr: aether.server.addr, name: 'home' })
     await alice.api.local('link.apply', { addr: lab.addr, name: 'lab' })
     const active = async () => (await alice.api.local<{ active?: string }>('link.status')).active ?? ''
-    const profileOf = (on: Page) => on.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: /^admin, / })
+    // The button names the server once the page knows it, so a click never lands on a page still loading.
+    const profileOn = (on: Page, server: string) =>
+      on.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: new RegExp(`^admin, server ${server}, `) })
 
     await page.goto(alice.url)
-    await profileOf(page).click()
+    await profileOn(page, 'lab').click()
     await expect(page.getByRole('menuitemradio', { name: /^lab/ })).toBeChecked()
     // The page reloads onto the server it switched to.
     await Promise.all([page.waitForEvent('load'), page.getByRole('menuitemradio', { name: /^home/ }).click()])
     expect(await active()).toBe('home')
-    await profileOf(page).click()
+    await profileOn(page, 'home').click()
     await expect(page.getByRole('menuitemradio', { name: /^home/ })).toBeChecked()
     await page.keyboard.press('Escape')
 
     await aether.server.stop()
     // This browser keeps the page it last painted, with the menu still in reach.
     await page.reload()
-    await expect(page.getByText(/^server unreachable: /)).toBeVisible()
-    await profileOf(page).click()
+    await expect(page.getByText(/^server unreachable: /).first()).toBeVisible()
+    await profileOn(page, 'home').click()
     await expect(page.getByRole('menuitemradio', { name: /^lab/ })).toBeVisible()
 
     // A browser with nothing saved has only the full-window page.
@@ -43,7 +45,7 @@ test('a stopped server does not lock a person out of their other saved server', 
       fresh.getByRole('list', { name: 'Other saved servers' }).getByRole('button', { name: 'Switch to lab' }).click(),
     ])
     expect(await active()).toBe('lab')
-    await profileOf(fresh).click()
+    await profileOn(fresh, 'lab').click()
     await expect(fresh.getByRole('menuitemradio', { name: /^lab/ })).toBeChecked()
     await context.close()
   } finally {
