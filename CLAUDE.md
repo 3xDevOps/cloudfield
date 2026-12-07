@@ -214,8 +214,9 @@ Many sessions share the same CI runners.
   or the merge queue runs for you (Go unit tests, integration, dashboard
   end-to-end, VM tests); run one locally only to reproduce a failure CI
   reported. No job before `main` runs the Assistant eval, the Session
-  prompt eval, `make android`, the edge image or the Windows client tests,
-  so run the one your change touches. Where a failure in the queue would
+  prompt eval, `make android` or the edge image, so run the one your change
+  touches. The Windows client tests need a Windows machine; without one,
+  `make vet-client` is the check. Where a failure in the queue would
   hold up the entries behind yours, as for a change to the integration
   suites themselves,
   `gh workflow run ci-ready.yml --ref <branch>` runs the integration and

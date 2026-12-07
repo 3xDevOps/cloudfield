@@ -176,10 +176,13 @@ where you can:
 pinned toolchain can flag files CI accepts. Check with the pinned one:
 `"$(GOTOOLCHAIN=go1.26.11 go env GOROOT)/bin/gofmt" -l .`
 
-The slower suites run in CI, so you need not run them before you open a
-pull request. Run one locally to reproduce or debug a failure:
-`make test-integration` (real Docker and git) for server work that touches
-containers, git or storage, and `make test-e2e` for dashboard flows.
+The merge queue runs the integration and dashboard end-to-end suites, so
+you need not run them before you open a pull request. Run one locally to
+reproduce or debug a failure: `make test-integration` (real Docker and git)
+for server work that touches containers, git or storage, and
+`make test-e2e` for dashboard flows. No job before `main` runs the
+Assistant eval, the Session prompt eval, `make android` or the edge image,
+so run the one your change touches.
 [docs/testing.md](docs/testing.md#which-suite-to-run) maps each kind of
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
