@@ -53,6 +53,7 @@ import {
   ClipboardPaste as LucideClipboardPaste,
   ScanText as LucideScanText,
   ImageUp as LucideImageUp,
+  ImagePlus as LucideImagePlus,
   Camera as LucideCamera,
   ScrollText as LucideScrollText,
   PanelRight as LucidePanelRight,
@@ -233,6 +234,7 @@ export const ClipboardCopy = icon(LucideClipboardCopy)
 export const ClipboardPaste = icon(LucideClipboardPaste)
 export const ScanText = icon(LucideScanText)
 export const ImageUp = icon(LucideImageUp)
+export const ImagePlus = icon(LucideImagePlus)
 export const Camera = icon(LucideCamera)
 export const WrapText = icon(LucideWrapText)
 export const ScrollText = icon(LucideScrollText)

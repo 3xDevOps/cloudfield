@@ -3220,6 +3220,22 @@ The Task textarea grows as text is typed or pasted, up to 12rem; longer tasks
 scroll inside the field. A shared prompt grows without that cap so the whole
 prompt is visible.
 
+The image button under the Task box (`launch-images.tsx`), left of the
+dictation mic, attaches images; pasting or dropping images onto the box does
+the same. It takes up to eight PNG, JPEG, GIF or WebP images of at most 8 MiB
+each, shows them as thumbnails with a remove button in the button's row, and
+names the reason for each file it refuses. The Task help mentions images
+while they are offered. It shows only where the gateway serves
+`terminal.image` and `run.inject`, and not in Background mode, which takes no
+input. `run.launch` carries no images: the dashboard holds them in memory and
+the session page (`routes/run/launch-images.ts`, in any view) uploads them and
+sends them as a message without text: in a Standard session once it is
+running, and in an Enhanced one once the task's turn (turn 1 or later) is in
+the session log, steering that turn when it still runs. A message sent while
+an Enhanced agent starts would reach it ahead of the task. If the send fails, a toast shows the error and the images wait in
+the composer as attachments. Reloading the page before then drops them; the
+draft does not keep images.
+
 On desktop, clicking outside the form with a blank or whitespace-only **Task**
 saves the agent, mode and model from an edited or recovered form as launch
 defaults and discards the draft. With task text, active dictation or a launch

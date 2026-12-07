@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { setDictationState } from '@/components/dictation/state'
 import { readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
+import { takeLaunchImages } from '@/components/launch/launch-images'
 import { useIsMobile } from '@/lib/breakpoints'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
@@ -17,9 +18,10 @@ import { agentInfo, alice, bob, otherWorkspace, run, runRecords, serverInfo, ver
 import { chooseModel, pickModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
 
-vi.mock('@/lib/api', async () => {
+vi.mock('@/lib/api', async (importOriginal) => {
   const { fakeApi } = await import('@/test/fixtures')
-  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error, codeUnavailable: -32004 }
+  const { MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType } = await importOriginal<typeof import('@/lib/api')>()
+  return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error, codeUnavailable: -32004, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, isTerminalImageType }
 })
 
 const claude = (over: Parameters<typeof agentInfo>[0] = {}) =>
@@ -2174,5 +2176,58 @@ describe('login', () => {
       expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
       expect(useStore.getState().paletteDialog).toBe('launch')
     })
+  })
+})
+
+describe('images', () => {
+  const png = (name: string) => new File(['png'], name, { type: 'image/png' })
+  const offerImages = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'terminal.image', 'run.inject'], ws: [] })
+
+  beforeEach(() => {
+    URL.createObjectURL = vi.fn(() => 'blob:preview')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  it('hides the attach button from a server that cannot take images', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
+  })
+
+  it('attaches picked and pasted images, refuses other files, and hands them to the launched session', async () => {
+    offerImages()
+    await open()
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png'), new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    expect(screen.getByRole('alert').textContent).toBe('Only PNG, JPEG, GIF and WebP images can be attached.')
+    fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('two.png')], items: [], getData: () => '' } })
+    const strip = screen.getByRole('list', { name: 'Attached images' })
+    expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['one.png', 'two.png'])
+
+    await user.click(screen.getByRole('button', { name: 'Remove image 1: one.png' }))
+    expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['two.png'])
+
+    setTask('fix the layout in this screenshot')
+    await user.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('images')
+    expect(takeLaunchImages(run().id).map((file) => file.name)).toEqual(['two.png'])
+  })
+
+  it('keeps a blank-task draft with images on an outside click', async () => {
+    offerImages()
+    render(<><button>Main chat</button><PaletteDialogs /></>)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    const user = userEvent.setup()
+    await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
+    await user.click(screen.getByRole('button', { name: 'Main chat' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume new session draft' })).toBeTruthy())
+  })
+
+  it('offers no images to a Background session, which takes no input', async () => {
+    offerImages()
+    await open()
+    expect(screen.getByRole('button', { name: 'Attach images' })).toBeDefined()
+    fireEvent.click(modeSegment('Background'))
+    expect(screen.queryByRole('button', { name: 'Attach images' })).toBeNull()
   })
 })

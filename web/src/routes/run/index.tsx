@@ -32,6 +32,7 @@ import { SubagentInspector } from '@/routes/run/subagent-inspector'
 import { TerminalView } from '@/routes/run/terminal-view'
 import { TraceView } from '@/routes/run/trace-view'
 import { defaultView, isRunView, offeredViews, runRoute, type RunView } from '@/routes/run/views'
+import { useLaunchImages } from '@/routes/run/launch-images'
 import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
@@ -124,6 +125,7 @@ function useVisited(view: RunView, elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
+  useLaunchImages(run)
   const { focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow } = tile ?? lone
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
