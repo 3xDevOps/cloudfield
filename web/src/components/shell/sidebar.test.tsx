@@ -209,10 +209,11 @@ describe('run rows', () => {
   })
 
   it('keeps a finish nobody has opened at full strength, nested child runs too, and says so in its name', () => {
+    const repos = [workspace, otherWorkspace].map((w, i) => ({ workspace_id: w.id, name: w.name, path: w.name, branch: 'main', primary: i === 0 }))
     useStore.setState((s) => ({
       runs: {
         ...s.runs,
-        run_5: toRecord(run({ id: 'run_5', task: 'bump the linter', status: 'failed', finish_unopened: true })),
+        run_5: toRecord(run({ id: 'run_5', task: 'bump the linter', status: 'failed', finish_unopened: true, repos })),
         run_parent: toRecord(run({ id: 'run_parent', task: 'coordinate' })),
         run_child: toRecord(run({
           id: 'run_child', task: 'port the parser', status: 'completed', parent_run_id: 'run_parent', finish_unopened: true,
@@ -221,7 +222,7 @@ describe('run rows', () => {
     }))
     render(<AppShell />)
     const shown = (state: string, task: string) => {
-      const row = runList().getByRole('button', { name: new RegExp(`^${state} · ${task} · `) })
+      const row = runList().getByRole('button', { name: new RegExp(`^${state} · (.+ · )?${task} · `) })
       return {
         unopened: row.getAttribute('aria-label')!.includes(' · Not opened yet · '),
         muted: within(row).getByText(task).className.includes('text-recede'),
@@ -229,14 +230,26 @@ describe('run rows', () => {
       }
     }
 
+    const context = () => {
+      const row = runList().getByRole('button', { name: /^Failed · .* · bump the linter · / })
+      const tone = (el: Element) => ['text-text', 'text-muted', 'text-recede'].find((c) => el.classList.contains(c))
+      return { prefix: tone(within(row).getByText(/\+1 ·$/)), meta: tone(row.querySelector('time')!.parentElement!) }
+    }
+
     fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
     expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, medium: true })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
     expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, medium: true })
     expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, medium: false })
 
     act(() => useStore.getState().applyFinishOpened('run_5'))
 
     expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true, medium: false })
+    expect(context()).toEqual({ prefix: 'text-recede', meta: 'text-recede' })
+
+    act(() => useStore.getState().navigate('run', { runId: 'run_5' }))
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, medium: false })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-text' })
   })
 
   it('folds a session’s subsessions independently and keeps Needs you subsessions visible', () => {

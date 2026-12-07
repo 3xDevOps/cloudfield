@@ -120,7 +120,7 @@ the system theme over the native error and update panels.
 | `--scrim-strong` | `bg-scrim-strong` | black 85% | black 85% | ACP image viewer |
 | `--text` | `text-text` | `#303246` | `#cdd6f4` | Text |
 | `--text-muted` | `text-muted` | `#5c5f77` | `#a6adc8` | Placeholders, timestamps, meta |
-| `--text-recede` | `text-recede` | `#5c5f77` | `#9095ad` | The title of a sidebar row that recedes |
+| `--text-recede` | `text-recede` | `#5c5f77` | `#9095ad` | The title, workspace prefix and time of a sidebar row that recedes |
 | `--icon-faint` | `text-icon-faint` | `#7c7f93` | `#7f849c` | Disabled text, decorative icons, scrollbar thumbs, tree connectors |
 | `--accent-fill` | `bg-action` | `#a44007` | `#fab387` | The one primary button |
 | `--accent-mark` | `bg-accent`, `border-accent`, `outline-accent` | `#0375a3` | `#89dceb` | What is selected or active: checked controls, the current tab, progress, control outlines |
@@ -623,7 +623,9 @@ connectors: a trunk under the centre of the root's status dot, and for each
 child a wire from the trunk to the row's left edge, level with the child's
 dot. The trunk ends at the last child's wire. Connectors stay in the indent,
 outside every row's hover, selection and focus box. A row that recedes shows
-its title in `text-recede`, never with opacity; a row that does not recede
+its title, workspace prefix and time in `text-recede`, never with opacity,
+except while it is selected, since `text-recede` fails 4.5:1 on
+`selection`; a row that does not recede
 sets its title at weight 500. A finished row no member has
 opened yet keeps `text-text` at weight 500 (see
 [dashboard-frontend.md](dashboard-frontend.md#sidebar)). A row's details box
