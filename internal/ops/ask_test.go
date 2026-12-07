@@ -106,6 +106,26 @@ func TestEndedInPersonQuestionPointsAtNeedsYou(t *testing.T) {
 	}
 }
 
+// An ended session's branches Cloudfield has not published are in
+// aether_get_session, git's error of a failed one under untrusted, since a
+// commit hook can write it.
+func TestSessionSaysWhichBranchesAreNotPublished(t *testing.T) {
+	f := newFake(t)
+	r := testRun
+	r.Status = "abandoned"
+	r.PublishRefusals = []protocol.PublishRefusal{{Branch: "cloudfield/run-fix-1", Outcome: "publish-failed", Head: "5f3e2a1c9b",
+		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1'", Note: "Cloudfield could not publish commit 5f3e2a1c9b"}}
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	text, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
+	rows, _ := out["publish_refusals"].([]any)
+	errs, _ := out["untrusted"].(map[string]any)["publish_errors"].(map[string]any)
+	if !strings.Contains(text, "Cloudfield has not published 1 of its branches") || len(rows) != 1 ||
+		rows[0].(map[string]any)["outcome"] != "publish-failed" || rows[0].(map[string]any)["head"] != "5f3e2a1c9b" || rows[0].(map[string]any)["error"] != nil ||
+		errs["cloudfield/run-fix-1"] != "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1'" {
+		t.Fatalf("aether_get_session = %q %v, want the failed publish, its error under untrusted", text, out)
+	}
+}
+
 // A session whose close or kill waits for its wake says, in
 // aether_get_session, since when it sleeps and since when Cloudfield wakes
 // it.

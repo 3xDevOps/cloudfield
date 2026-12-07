@@ -111,8 +111,9 @@ func TestEveryFinalCommitPathRecordsAFailure(t *testing.T) {
 				if got != want {
 					t.Fatalf("row %+v, want %+v", got, want)
 				}
-				if shown := e.sched.PublishRefusals(t.Context(), r); len(shown) != 0 {
-					t.Fatalf("the session's publish_refusals send %+v, want none until the dashboard shows this outcome", shown)
+				shown := e.sched.PublishRefusals(t.Context(), r)
+				if len(shown) != 1 || shown[0].Outcome != string(failing) || shown[0].Branch != r.Branch || shown[0].Head != want.Head || shown[0].Error != gitFailure {
+					t.Fatalf("the session's publish_refusals send %+v, want the %s of %s with git's error", shown, failing, r.Branch)
 				}
 			})
 		}
@@ -260,6 +261,48 @@ func TestAFailedFinalPublishIsRetriedAtTheRecordedHead(t *testing.T) {
 	}
 	if rows = e.refusals(t, run.ID); len(rows) != 0 {
 		t.Fatalf("rows after the retry %+v, want none", rows)
+	}
+}
+
+// A person's retry publishes now what the hourly one would, and answers
+// what is still unpublished: the failed publish with git's new error while
+// the ref stays locked, then nothing once the branch holds the commit.
+func TestAPersonsRetryPublishesAFailedFinalPublishNow(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	bare := seed(e.ws.ID)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "locked branch", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(run.Worktree, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(bare, "refs", "heads", run.Branch+".lock")
+	if err = os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	ended, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := runGit(t, run.Worktree, "rev-parse", "HEAD")
+	shown, err := e.sched.RetryPublish(t.Context(), ended)
+	if err != nil || len(shown) != 1 || shown[0].Outcome != string(domain.PublishFailed) || shown[0].Head != head || !strings.Contains(shown[0].Error, ".lock") {
+		t.Fatalf("RetryPublish with the ref locked = %+v, %v; want the failed publish of %s with git's error", shown, err, head)
+	}
+	if err = os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if shown, err = e.sched.RetryPublish(t.Context(), ended); err != nil || len(shown) != 0 {
+		t.Fatalf("RetryPublish once the lock is gone = %+v, %v; want nothing unpublished", shown, err)
+	}
+	if got := runGit(t, bare, "rev-parse", run.Branch); got != head {
+		t.Fatalf("the retry moved %s to %s, want %s", run.Branch, got, head)
 	}
 }
 

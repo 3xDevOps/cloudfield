@@ -138,6 +138,11 @@ const (
 	// MethodRunArchive hides or restores a finished run; its data is
 	// untouched (same gate as run.delete: Kill).
 	MethodRunArchive = "run.archive"
+	// MethodRunRepublish publishes an ended session's unpublished branches
+	// again now, as the hourly retry does, and answers them after the try
+	// (Kill-gated, like run.close; no connector, assistant or agent may
+	// call it).
+	MethodRunRepublish = "run.republish"
 	// MethodRunSeen records that the caller opened a run: it clears
 	// finish_unopened, and outcome_unseen too when the caller owns the run.
 	MethodRunSeen = "run.seen"

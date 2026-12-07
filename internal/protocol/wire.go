@@ -316,6 +316,16 @@ type PublishRefusal struct {
 	Note    string `json:"note"`
 }
 
+// RunRepublishTimeout bounds the try of one run.republish: a failed
+// commit's commit and publish, then each other branch's publish.
+const RunRepublishTimeout = 5 * time.Minute
+
+// RunRepublishResult is what run.republish left unpublished: none once
+// every branch is published.
+type RunRepublishResult struct {
+	PublishRefusals []PublishRefusal `json:"publish_refusals"`
+}
+
 func RunFromDomain(r *domain.Run) Run {
 	return Run{
 		ID:                  string(r.ID),

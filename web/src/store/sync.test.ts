@@ -1666,6 +1666,13 @@ describe('applyEvent', () => {
     vi.mocked(client.runGet).mockResolvedValue(run())
     await applyEvent(store, note(7, 'Cloudfield published branch b, which it did not publish when the session ended.'), client)
     expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+    const failed = { ...deleted, outcome: 'publish-failed' as const, error: 'fatal: cannot lock ref', note: 'Cloudfield could not publish commit h to branch b' }
+    vi.mocked(client.runGet).mockResolvedValue(run({ publish_refusals: [failed] }))
+    await applyEvent(store, note(8, 'Cloudfield could not publish commit h to branch b:\nfatal: cannot lock ref'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([failed])
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(9, 'Cloudfield no longer tries to publish branch b: the session\'s checkout or its workspace repository is gone.'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
   })
   it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
     const store = createRootStore()

@@ -75,6 +75,7 @@ import type {
   MergeProposal,
   Overlap,
   PresenceEntry,
+  PublishRefusal,
   PullResult,
   PullSwitchResult,
   RecordedPullRequest,
@@ -1170,6 +1171,9 @@ export const api = {
     call<{ run: Run }>('run.archive', { run_id: runID, archived }).then((r) => r.run),
   runRelaunch: (runID: string) =>
     call<{ run: Run }>('run.relaunch', { run_id: runID }).then((r) => r.run),
+  /** Publishes an ended session's unpublished branches again now; answers those still unpublished. */
+  runRepublish: (runID: string) =>
+    call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),
   runSeen: (runID: string) =>
     call<{ run: Run }>('run.seen', { run_id: runID }).then((r) => r.run),
   /** The server's push key, and whether the browser behind `endpoint` is subscribed. */

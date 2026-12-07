@@ -395,6 +395,9 @@ type Scheduler struct {
 	publishRefused   map[domain.RunID][]domain.PublishRefusal
 	publishRetrying  bool
 	publishRefusedMu sync.Mutex
+	// publishRetryMu lets one retry of a run's unpublished branches run at
+	// a time: the hourly pass's or a person's (RetryPublish).
+	publishRetryMu sync.Mutex
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.

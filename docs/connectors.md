@@ -789,7 +789,12 @@ with its state, agent and account, `stale` when the session's branch moved past
 the commit the subsession started from, its latest report's `outcome` and `at`, and
 what its parent asked of it and the report's summary under `untrusted`;
 `children_error` says why they could not be read, unless the server has no
-subsessions.
+subsessions. For an ended session with a branch Cloudfield has not published
+it lists `publish_refusals`, each with its `branch`, `outcome`, `head` and,
+for a refusal, `size`, `bound` and `command`, and git's error of a failed
+commit or publish under `untrusted.publish_errors`, by branch, since a commit
+hook can write it. Only a person publishes them again, from the dashboard or
+`cloudfield republish`; no connector can.
 
 ### Progress evidence
 

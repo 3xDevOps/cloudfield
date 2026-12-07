@@ -158,10 +158,52 @@ func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 			for n < len(rows) && rows[n].Run == rows[0].Run {
 				n++
 			}
-			s.retryRefusedPublish(s.superCtx, rows[0].Run, rows[:n:n])
+			if err := s.retryHeldPublishes(s.superCtx, rows[0].Run, rows[:n:n]); err != nil {
+				slog.Warn("scheduler: retry a refused publish", "run", rows[0].Run, "error", err)
+			}
 			rows = rows[n:]
 		}
 	})
+}
+
+// retryHeldPublishes retries those of rows, run's unpublished branches,
+// that it still holds unchanged, or all it holds when rows is nil. One
+// retry runs at a time, so a person's and the hourly pass's never publish
+// the same branch together nor act on a row the other changed.
+func (s *Scheduler) retryHeldPublishes(ctx context.Context, run domain.RunID, rows []domain.PublishRefusal) error {
+	s.publishRetryMu.Lock()
+	defer s.publishRetryMu.Unlock()
+	held, err := s.cfg.Store.ListPublishRefusals(ctx, run)
+	if err != nil {
+		return fmt.Errorf("read session %s's unpublished branches: %w", run, err)
+	}
+	if rows != nil {
+		held = slices.DeleteFunc(held, func(h domain.PublishRefusal) bool {
+			return !slices.ContainsFunc(rows, func(r domain.PublishRefusal) bool { return r.Key == h.Key && r.UpdatedAt.Equal(h.UpdatedAt) })
+		})
+	}
+	if len(held) > 0 {
+		s.retryRefusedPublish(ctx, run, held)
+	}
+	return nil
+}
+
+// RetryPublish retries now, as the hourly pass does, every unpublished
+// branch of run, which has ended on this server, and answers them as its
+// page shows them after the try. The try runs to its end, for at most
+// protocol.RunRepublishTimeout or until shutdown, whether or not the caller
+// waits.
+func (s *Scheduler) RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), protocol.RunRepublishTimeout)
+	defer cancel()
+	defer context.AfterFunc(s.superCtx, cancel)()
+	if err := s.retryHeldPublishes(ctx, run.ID, nil); err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("publish session %s's branches again: the try did not end within %s; the server tries again within the hour", run.ID, protocol.RunRepublishTimeout)
+	}
+	return s.PublishRefusals(ctx, run), nil
 }
 
 // retryRefusedPublish publishes again each of rows, the unpublished
@@ -249,7 +291,7 @@ func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []prot
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
 		switch r.Outcome {
-		case domain.PublishRefused, domain.PublishBranchMoved, domain.PublishBranchDeleted:
+		case domain.PublishRefused, domain.PublishBranchMoved, domain.PublishBranchDeleted, domain.PublishCommitFailed, domain.PublishFailed:
 		default:
 			continue
 		}

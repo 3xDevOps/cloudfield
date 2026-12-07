@@ -1,17 +1,47 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { UnpublishedBranches } from '@/components/unpublished-branches'
+import { api } from '@/lib/api'
+import type * as apiModule from '@/lib/api'
 import type { PublishRefusal } from '@/lib/types'
+import { useStore } from '@/store'
+import { toRecord } from '@/store/runs'
+import { alice, run, serverInfo, workspace } from '@/test/fixtures'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof apiModule>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
 
 const refused: PublishRefusal = {
   branch: 'cloudfield/run-export-1', outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
   command: 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384', note: 'server words',
 }
 
+const lockError = "gitengine: git update-ref: exit status 128: fatal: cannot lock ref 'refs/heads/b':\nUnable to create 'refs/heads/b.lock': File exists."
+
+const publishFailed: PublishRefusal = { ...refused, outcome: 'publish-failed', size: 0, bound: 0, command: undefined, error: lockError }
+
+function show(refusals: PublishRefusal[], role: 'admin' | 'viewer' = 'admin') {
+  const record = toRecord(run({ id: 'run_1', status: 'abandoned', member_id: alice.id, publish_refusals: refusals }))
+  useStore.setState({
+    workspaces: { [workspace.id]: { ...workspace, role } },
+    runs: { [record.id]: record },
+    info: { ...serverInfo, member: alice },
+    hydrated: true,
+  })
+  function Box() {
+    const current = useStore((s) => s.runs.run_1)
+    return <UnpublishedBranches run={current} />
+  }
+  return render(<Box />)
+}
+
 const said = () => screen.getByRole('status').textContent?.replace(/\s+/g, ' ') ?? ''
 
 describe('UnpublishedBranches', () => {
   it('says a refusal in readable sizes, with the command on its own line to copy', () => {
-    render(<UnpublishedBranches refusals={[refused]} />)
+    show([refused])
     expect(said()).toContain('Branch not published')
     expect(said()).toContain('its new commits are 584 MiB (612368384 bytes), over this workspace\'s 512 MiB bound.')
     expect(said()).toContain('To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:')
@@ -22,19 +52,73 @@ describe('UnpublishedBranches', () => {
   })
 
   it('says a size cut short is a lower bound', () => {
-    render(<UnpublishedBranches refusals={[{ ...refused, whole: false, size: 20000, bound: 10240, command: 'sudo git -C /r config receive.maxInputSize <bytes>' }]} />)
+    show([{ ...refused, whole: false, size: 20000, bound: 10240, command: 'sudo git -C /r config receive.maxInputSize <bytes>' }])
     expect(said()).toContain('its new commits are at least 19.5 KiB (20000 bytes), over this workspace\'s 10 KiB bound.')
     expect(said()).toContain('setting it above 20000 bytes:')
   })
 
   it('says a member deleted the branch, with no command', () => {
-    render(<UnpublishedBranches refusals={[{ ...refused, outcome: 'branch-deleted', command: undefined }]} />)
+    show([{ ...refused, outcome: 'branch-deleted', command: undefined }])
     expect(said()).toContain('a member deleted it, and no ref of the workspace holds the session\'s HEAD 5f3e2a1c9b.')
     expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull()
   })
 
+  it('names a failed final commit and shows git\'s error as plain wrapped text', () => {
+    show([{ ...publishFailed, outcome: 'commit-failed', head: '', error: `${lockError}\n<b>not markup</b>` }])
+    expect(said()).toContain('Cloudfield could not commit the session\'s changes to branch cloudfield/run-export-1. Git said:')
+    expect(said()).toContain('The changes stay in the session\'s checkout; while it is on the server, the server commits and publishes them again within the hour')
+    const block = screen.getByRole('status').querySelector('pre')
+    expect(block?.textContent).toBe(`${lockError}\n<b>not markup</b>`)
+    expect(block?.querySelector('b')).toBeNull()
+    expect(block?.className).toContain('whitespace-pre-wrap')
+  })
+
+  it('names a failed final publish with the commit it was to publish', () => {
+    show([publishFailed])
+    expect(said()).toContain('Cloudfield could not publish commit 5f3e2a1c9b to branch cloudfield/run-export-1. Git said:')
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe(lockError)
+    expect(screen.getByRole('button', { name: 'Publish again' })).toBeDefined()
+  })
+
+  it('publishes again: pending while the server tries, then the box goes once the branch is published', async () => {
+    let answer!: (rows: PublishRefusal[]) => void
+    vi.mocked(api.runRepublish).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    show([publishFailed])
+    fireEvent.click(screen.getByRole('button', { name: 'Publish again' }))
+    expect(api.runRepublish).toHaveBeenCalledWith('run_1')
+    const pending = screen.getByRole('button', { name: 'Publishing…' })
+    expect(pending.getAttribute('aria-busy')).toBe('true')
+    expect(pending.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => answer([]))
+    expect(useStore.getState().runs.run_1.publish_refusals).toBeUndefined()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('keeps the box with the new error when the try fails again', async () => {
+    const again = { ...publishFailed, error: 'fatal: the new error' }
+    vi.mocked(api.runRepublish).mockResolvedValueOnce([again])
+    show([publishFailed])
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Publish again' })))
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('fatal: the new error')
+    expect(screen.getByRole('button', { name: 'Publish again' })).toBeDefined()
+  })
+
+  it('shows the server\'s refusal of Publish again, word for word', async () => {
+    const refusal = 'run.republish: session run_1 is on machine "vm-host", and this server cannot publish a session on another machine'
+    vi.mocked(api.runRepublish).mockRejectedValueOnce(new Error(refusal))
+    show([publishFailed])
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Publish again' })))
+    expect(screen.getByRole('alert').textContent).toBe(`Publish again failed: ${refusal}`)
+    expect(screen.getByRole('button', { name: 'Publish again' }).getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('offers Publish again only to whoever may close the session', () => {
+    show([publishFailed], 'viewer')
+    expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
+  })
+
   it('shows nothing without a refusal', () => {
-    const { container } = render(<UnpublishedBranches refusals={[]} />)
+    const { container } = show([])
     expect(container.innerHTML).toBe('')
   })
 })
