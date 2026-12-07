@@ -503,7 +503,8 @@ export function remembered<T>(memory: Record<string, T>, runId: string, value: T
 
 /**
  * `tiles` after `change`, saved under the signed-in member, with the panels of
- * each tab that opened or closed one remembered for its session. Every layout
+ * each tab that opened or closed one, or that opened as its session's only
+ * tab, remembered for its session. Every layout
  * change goes through here: once the store holds live sessions, the layout is
  * settled first, so a view that stopped being offered cannot make two tabs
  * show the same thing.
@@ -515,10 +516,13 @@ export function tilesAfter(
   const ctx = viewContext(s)
   const tiles = change(s.hydrated && s.staleSince === null ? settleTiles(s.tiles, ctx) : s.tiles, ctx)
   const before = new Map(tileList(s.tiles.root).flatMap((tile) => tile.tabs.map((tab) => [tab.id, String(tab.panels ?? '')])))
-  const runPanelMemory = tileList(tiles.root).flatMap((tile) => tile.tabs).reduce(
-    (memory, tab) => (String(tab.panels ?? '') === (before.get(tab.id) ?? '') ? memory : remembered(memory, tab.runId, tab.panels ?? null)),
-    s.runPanelMemory,
-  )
+  const tabs = tileList(tiles.root).flatMap((tile) => tile.tabs)
+  const runPanelMemory = tabs.reduce((memory, tab) => {
+    const was = before.get(tab.id)
+    // A session's only tab, new, remembers what it shows, even no panel, so Back to it shows the same.
+    const alone = was === undefined && tabs.every((other) => other === tab || other.runId !== tab.runId)
+    return !alone && String(tab.panels ?? '') === (was ?? '') ? memory : remembered(memory, tab.runId, tab.panels ?? null)
+  }, s.runPanelMemory)
   return {
     tiles,
     savedTiles: s.identityKey && tiles !== s.tiles ? { ...s.savedTiles, [s.identityKey]: tiles } : s.savedTiles,

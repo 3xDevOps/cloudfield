@@ -830,7 +830,10 @@ describe('the Enhanced session view', () => {
   })
 
   it('points Details at the docked request instead of repeating it', async () => {
-    open()
+    open().unmount()
+    const View = lookupRoute('run')!
+    const Routed = () => <View params={useStore((s) => s.route.params)} />
+    render(<Routed />)
     acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [
       item('turn_start', 1),
       tool(1, 'x1', 'execute', 'rm -rf build', 'pending'),

@@ -4128,14 +4128,15 @@ Changes names another repo, or none, which shows the primary repo.
 Each session's open panels are remembered per signed-in member in
 `runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
 `savedRunPanels` by identity key. Opening, closing or detaching a panel
-updates the entry; closing the session's tab does not. A new tab of the
+updates the entry, and so does opening the session's only tab, with the
+panels it shows; closing the session's tab does not. A new tab of the
 session opened with no view named, as from a sidebar row, a card title or
 the next or previous session, or by Back or Forward to a session switched
 away from, reopens the remembered panels the session still offers, never
 its main view. One opened by a control that names a main view, such as
-**Reply** or a Needs you button, shows that view alone. Before the session
-list loads, only a tab opened on a panel reopens them, limited to Changes,
-Files and Browser. On a desktop, the first load of
+**Reply** or a Needs you button, shows that view alone, so the session then
+remembers no panels. Before the session list loads, only a tab opened on a
+panel reopens them, limited to Changes, Files and Browser. On a desktop, the first load of
 saved state from before panels (`aether.ui` version 13) turns a chosen
 Changes, Files or Browser view into a remembered panel, and a saved tab on
 one of them, when no other tab of that session is saved, into a tab on the

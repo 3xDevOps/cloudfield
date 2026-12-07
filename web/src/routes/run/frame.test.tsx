@@ -643,6 +643,29 @@ describe('run frame', () => {
     expect(composer.closest('[inert]')).toBeNull()
     expect(document.activeElement).toBe(composer)
   })
+
+  it('closes the panels covering Chat for a Reply that mounts the tile afresh', async () => {
+    atViewport(900)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes').unmount()
+    act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
+    const View = lookupRoute('run')!
+    render(<View params={useStore.getState().route.params} />)
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true))
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
+  })
+
+  it('closes covering panels for a Reply once, so a panel opened after it stays open', () => {
+    atViewport(900)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true, status: 'completed' }, 'changes')
+    act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
+    expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true)
+    act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'changes' }))
+    expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(false)
+  })
 })
 
 describe('the Trace view', () => {

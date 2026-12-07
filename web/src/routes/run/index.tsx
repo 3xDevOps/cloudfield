@@ -244,8 +244,6 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
   const panelsFill = area < minRunPanelWidth + uncoveredWidth
   const covered = measured && panelsFill && open.length > 0
-  // A request to type or answer in a main view the column covers closes the column's panels.
-  const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
     if (inline) setDetailsPreference(open)
@@ -313,22 +311,22 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     },
     focusRequest: () => {
       if (!inline) setOverlayDetails(false)
-      if (covered) uncover()
+      if (!mobile) return navigate('run', { runId: run.id, view: 'session', focus: 'request' }, { remember: false })
       go('session', { remember: false })
       requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     },
   }
 
   const [composeRequested, setComposeRequested] = useState(false)
+  // With panels open, waits for the measure that tells whether their column covers all of Chat, and then closes them.
   useEffect(() => {
-    if (!focused || params.focus !== 'composer') return
-    setComposeRequested(true)
+    if (!focused || !params.focus || (open.length > 0 && !measured)) return
+    if (covered) changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
+    if (params.focus === 'composer') setComposeRequested(true)
+    else requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
-  }, [focused, params])
-  useEffect(() => {
-    if (composeRequested && covered) uncover()
-  }, [composeRequested, covered])
+  }, [focused, measured, open.length, params])
 
   // A desktop tile steps through its main views; the others are panels, with switches of their own.
   const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))

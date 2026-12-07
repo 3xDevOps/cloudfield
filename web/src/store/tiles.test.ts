@@ -696,7 +696,7 @@ describe('the tiles in the store', () => {
     expect(store.getState().savedRunPanels[who]).toEqual({ run_1: ['changes', 'files'] })
   })
 
-  it('reopens the panels a session had open when Back returns to an entry naming its main view, not for Reply', async () => {
+  it('reopens the panels a session had open when Back returns to an entry naming its main view, and not those Reply left shut', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true }), run({ id: 'run_2' })] }) }))
     const stop = bindRouteToUrl(store)
@@ -712,6 +712,9 @@ describe('the tiles in the store', () => {
     store.getState().navigate('run', { runId: 'run_2' })
     store.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false })
     expect(tabs(store.getState())).toEqual(['run_1:session'])
+    store.getState().navigate('run', { runId: 'run_2' })
+    window.history.back()
+    await vi.waitFor(() => expect(tabs(store.getState())).toEqual(['run_1:session']))
   })
 
   it('leaves the layout alone when a change names a tab the settle closed', async () => {
