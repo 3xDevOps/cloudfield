@@ -250,7 +250,7 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
+rpc error -32005: this client is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
 A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or

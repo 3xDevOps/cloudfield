@@ -45,7 +45,7 @@ flowchart LR
 | Old name | New name | Note |
 | --- | --- | --- |
 | `aether` | `cloudfield` | The CLI. `cloudfield` is a symlink to `aether` in the same directory; the file keeps the old name. |
-| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the CLI's errors and next steps say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`; a next step whose argument can be an `aether://` link, or that repeats a launch with your task in it, says `aether`, but help examples such as `cfd link --claim <claim-link>` do not, so on Windows type `aether` for a link as the `cfd.cmd` row says; text the server sends stays as the server wrote it. |
+| `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the CLI's errors and next steps say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`; on Windows a next step whose argument can be an `aether://` link, or that repeats a launch with your task in it, says `aether`, but help examples such as `cfd link --claim <claim-link>` do not, so there type `aether` for a link as the `cfd.cmd` row says; text the server sends stays as the server wrote it. |
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether.exe` | `cfd.cmd` | Windows, the same text as `cloudfield.cmd`, with the same limit. |
@@ -1696,8 +1696,8 @@ cloudfield: update the server first: cloudfield server update (the server runs v
 
 It never asks for privileges. A CLI in a directory you cannot write, such as
 `/usr/local/bin`, fails before anything downloads with
-``/usr/local/bin is not writable by this user; re-run as `sudo aether update` ``.
-`sudo` resets `HOME`, so `sudo aether update` cannot see your link; pass the
+``/usr/local/bin is not writable by this user; re-run as `sudo cfd update` ``.
+`sudo` resets `HOME`, so `sudo cfd update` cannot see your link; pass the
 server's version (from `cfd server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
 with a root unit, `sudo cfd update` runs `sudo cloudfield-server update`.
@@ -1743,7 +1743,7 @@ pointer mark is in `update.json` beside `config.json`.
 A server refuses any client older than itself. The CLI prints this and exits 1:
 
 ```
-aether: rpc error -32005: this aether is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
+aether: rpc error -32005: this client is v0.7.0-alpha.11 and the server runs v0.8.0; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
 For a client from v0.8.7-beta.15 on, the refusal names `cloudfield update`,

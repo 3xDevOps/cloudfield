@@ -186,7 +186,7 @@ A shell says it understands 76 by setting `AETHER_SHELL_QUITS_ON_76=1` in
 the sidecar's environment. An older shell respawns on 76 and never quits, so
 without that variable a supervised Windows gateway starts no helper: it
 records "this desktop app is too old to update itself on Windows: quit it
-and run `aether gui build`, or reinstall the desktop app" as the build
+and run `cfd gui build`, or reinstall the desktop app" as the build
 error, exits **0**, and the older shell respawns on the new CLI.
 
 ## Design
@@ -3266,7 +3266,7 @@ the temp directory so it never holds the app directory open), and exits
     and no dialog to install through - Linux, or a macOS gateway with no
     GUI session (started over SSH), which `update.check` already reported
     as `manual`: the same refusal the command prints, ending in ``re-run as
-    `sudo aether update` ``, before anything is downloaded. If osascript
+    `sudo cfd update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
     macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
     a terminal on this Mac`` (`aether update` where no `cloudfield` runs this binary). Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`

@@ -1283,8 +1283,11 @@ When an accepted commit exists, the CLI prints a one-off retry from it:
 
 ```text
 retry from cached <commit> with:
-  aether session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
+  cfd session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
 ```
+
+On Windows the line starts with `aether`: `cfd.cmd` would pass your task
+through `cmd.exe`, which expands `%` and splits at `&`.
 
 `--cached-base` applies to that launch only, and is refused when the base has
 moved since. To repair the mirror itself (admins):

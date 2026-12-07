@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -70,10 +71,24 @@ type linkOptions struct {
 	direct    string
 }
 
-const linkUsage = "usage: cloudfield link <addr | server id> [--invite] [--key] [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
-	"       aether link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
-	"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
-	"       aether link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]"
+// verbatimCommand is the command for a hint whose argument can be an
+// aether:// link or text the person typed: on Windows the cfd.cmd and
+// cloudfield.cmd shims pass it through cmd.exe, which splits it at & and
+// expands %, so there only aether.exe takes it whole.
+func verbatimCommand() string {
+	if runtime.GOOS == "windows" {
+		return "aether"
+	}
+	return cli.SelfCommand()
+}
+
+func linkUsage() string {
+	link := verbatimCommand()
+	return named("usage: cloudfield link <addr | server id> [--invite] [--key] [--name] [--repo] [--workspace] [--edge] [--addr]\n" +
+		"       " + link + " link <join link> [--addr] [--name] [--repo] [--workspace]\n" +
+		"       cloudfield link --from-edge <server id> [--yes] [--edge] [--addr] [--name] [--repo] [--workspace]\n" +
+		"       " + link + " link --claim <code | claim link> [--edge] [--addr] [--name] [--repo] [--workspace]")
+}
 
 func parseLinkArgs(args []string) (linkOptions, error) {
 	fs := newFlagSet("link")
@@ -95,9 +110,9 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 		}
 		addr = *fromEdge
 	case err != nil:
-		return linkOptions{}, fmt.Errorf("%w\n%s", err, named(linkUsage))
+		return linkOptions{}, fmt.Errorf("%w\n%s", err, linkUsage())
 	case addr == "" || *claim != "" || *fromEdge != "":
-		return linkOptions{}, errors.New(named(linkUsage))
+		return linkOptions{}, errors.New(linkUsage())
 	}
 	var join string
 	_, _, _, _, joinErr := edgeproto.ParseJoinLink(addr)
@@ -109,9 +124,9 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 		}
 		join, addr = addr, ""
 	case strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
-		return linkOptions{}, errors.New("link: a claim link goes after --claim: aether link --claim '<claim link>'")
+		return linkOptions{}, errors.New("link: a claim link goes after --claim: " + verbatimCommand() + " link --claim '<claim link>'")
 	case codeErr == nil:
-		return linkOptions{}, errors.New("link: that is a claim code, which goes after --claim: aether link --claim <code>")
+		return linkOptions{}, errors.New(named("link: that is a claim code, which goes after --claim: cloudfield link --claim <code>"))
 	case strings.Contains(addr, "://"):
 		return linkOptions{}, fmt.Errorf("link: %w; an address looks like host[:port], and a claim link goes after --claim", joinErr)
 	}
