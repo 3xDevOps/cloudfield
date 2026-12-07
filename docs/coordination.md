@@ -79,14 +79,16 @@ has that path, and `aether-internal` everywhere else. That text is the role
 card, brief, skill, hook context, MCP instructions, the mail and overlap
 prompts, including their closing line that asks for a report, the errors
 commands return, and what a parent session is told about its subsessions.
-Text the CLI or MCP bridge prints inside the container, including the
-server's errors, checks for an executable file at
-`/usr/local/bin/cloudfield-internal`. Text the server sends checks the
-mounts of the container or micro VM, or the mounts it is about to create; a
-micro VM's come from its stored record. Usage text shows the name the
-command was run by. Hook and plugin files, the reminder sent when a turn ends
-without a report (it starts `Report your state with aether_report or
-aether-internal report`) and the team memory brief keep `aether-internal`.
+Text the CLI or MCP bridge writes inside the container checks for an
+executable file at `/usr/local/bin/cloudfield-internal`. Text the server
+sends, its errors included, checks the mounts of the container or micro VM,
+or the mounts it is about to create; a micro VM's come from its stored
+record. The CLI and the bridge print the server's errors unchanged, so a
+server from before this release names `aether-internal` in them. Usage text
+shows the name the command was run by. Hook and plugin files, the reminder
+sent when a turn ends without a report (it starts `Report your state with
+aether_report or aether-internal report`) and the team memory brief keep
+`aether-internal`.
 
 A Default or Isolated session also gets the binary at `/usr/local/bin/sudo`, the
 [sudo shim](security.md#sudo-in-a-default-session). The coordination directory

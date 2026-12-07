@@ -843,6 +843,7 @@ func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 	}
 
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
 	raw, _ := json.Marshal(protocol.ChildOptionsParams{})
 	out, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildOptions, raw)
 	if err != nil {
@@ -860,7 +861,7 @@ func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 		t.Fatalf("claude on Ada's own account = %v, want denied as off, naming the command that turns that account back on", own)
 	}
 	if _, codex := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex", AccountMemberID: string(h.bob.ID), Task: "codex"}); code(codex) != protocol.CodeDenied ||
-		!strings.HasSuffix(strings.SplitN(codex.Error(), "(", 2)[1], "cloudfield subsessions on --agent codex); aether-internal subsession options lists the agents and accounts that are on") {
+		!strings.HasSuffix(strings.SplitN(codex.Error(), "(", 2)[1], "cloudfield subsessions on --agent codex); cloudfield-internal subsession options lists the agents and accounts that are on") {
 		t.Fatalf("codex on Bob's account = %v, want denied: codex is off on every account, turned back on without --account", codex)
 	}
 	onBob := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", AccountMemberID: string(h.bob.ID), Task: "bob"})
@@ -1330,7 +1331,7 @@ func TestParentIsToldOncePerIdleSpell(t *testing.T) {
 		t.Fatalf("notices = %+v, want one for the waiting child only (not the working or paused one)", h.mail.sent)
 	}
 	body := h.mail.sent[0].body
-	for _, want := range []string{waiter.RunID, "watch ci", "waiting-ci", "checks pending", "aether-internal send --to " + waiter.RunID, "subsession cancel --run-id " + waiter.RunID} {
+	for _, want := range []string{waiter.RunID, "watch ci", "waiting-ci", "checks pending", "aether-internal send --to " + waiter.RunID, "aether-internal subsession cancel --run-id " + waiter.RunID} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("notice %q lacks %q", body, want)
 		}
@@ -1378,6 +1379,9 @@ func TestParentIsToldTheCommandItsContainerHas(t *testing.T) {
 	if !strings.Contains(queued.Next, "(cloudfield-internal subsession options shows the limits)") {
 		t.Fatalf("queued receipt: %q", queued.Next)
 	}
+	if err := h.svc.ValidateReport(h.ctx, parent.ID, store.CoordOutcomeSuccess); err == nil || !strings.Contains(err.Error(), "(cloudfield-internal subsession list)") {
+		t.Fatalf("success with unfinished subsessions = %v", err)
+	}
 	h.settle()
 	question := "may I run aether-internal status?"
 	h.svc.NeedsInput(h.ctx, domain.RunID(child.RunID), question)
@@ -1396,6 +1400,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
 	crashed := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "review", Task: "c"})
 	refused := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "fix", Task: "r"})
 	reported := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "f"})
@@ -1469,7 +1474,8 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		t.Fatalf("notices for a failed turn = %q, want the one for a stopped subsession", told)
 	}
 	if len(merge) != 1 || strings.Contains(merge[0], "does not continue on its own") || !strings.Contains(merge[0], "merge or queue it") ||
-		!strings.Contains(merge[0], "ship") || !strings.Contains(merge[0], "subsession cancel --run-id "+unqueued.RunID) {
+		!strings.Contains(merge[0], "ship") || !strings.Contains(merge[0], "cloudfield-internal send --to "+unqueued.RunID) ||
+		!strings.Contains(merge[0], "cloudfield-internal subsession cancel --run-id "+unqueued.RunID) {
 		t.Fatalf("notices for a pull request nobody queued = %q, want one that says to merge or queue it", merge)
 	}
 	// A message would wait behind the same turn: the parent is not told to send one.
@@ -1480,18 +1486,18 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		}
 	}
 	if len(quiet) != 1 || strings.Contains(quiet[0], "send --to") || !strings.Contains(quiet[0], "behind a turn that shows no progress") ||
-		!strings.Contains(quiet[0], "port2") || !strings.Contains(quiet[0], "subsession cancel --run-id "+behind.RunID) {
+		!strings.Contains(quiet[0], "port2") || !strings.Contains(quiet[0], "cloudfield-internal subsession cancel --run-id "+behind.RunID) {
 		t.Fatalf("notices for a message behind a quiet turn = %q, want one that tells the parent no message helps", quiet)
 	}
 	if len(h.mail.sent) != 7 {
 		t.Fatalf("notices = %+v, want none for a reported failure, a question, a paused, a prompted or a delivered subsession", h.mail.sent)
 	}
 	for id, want := range map[string][]string{
-		crashed.RunID:     {"review", "disconnected", exited, "Retry Enhanced", "subsession cancel --run-id " + crashed.RunID},
-		refused.RunID:     {"fix", "failed", "Authentication required", "aether-internal send --to " + refused.RunID, "subsession cancel --run-id " + refused.RunID},
-		interrupted.RunID: {"port", "needs-you", domain.InterruptedReason, "aether-internal send --to " + interrupted.RunID},
+		crashed.RunID:     {"review", "disconnected", exited, "Retry Enhanced", "cloudfield-internal subsession cancel --run-id " + crashed.RunID},
+		refused.RunID:     {"fix", "failed", "Authentication required", "cloudfield-internal send --to " + refused.RunID, "cloudfield-internal subsession cancel --run-id " + refused.RunID},
+		interrupted.RunID: {"port", "needs-you", domain.InterruptedReason, "cloudfield-internal send --to " + interrupted.RunID},
 		limited.RunID:     {"docs", vendorLimit},
-		broken.RunID:      {"ci", waitBroken, "aether-internal send --to " + broken.RunID},
+		broken.RunID:      {"ci", waitBroken, "cloudfield-internal send --to " + broken.RunID},
 	} {
 		body := notices(id)[0]
 		for _, w := range append(want, id) {
@@ -1501,8 +1507,8 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		}
 	}
 	for _, m := range h.mail.sent {
-		if m.to != parent.ID {
-			t.Fatalf("notice went to %s, want the parent", m.to)
+		if m.to != parent.ID || strings.Contains(m.body, coordhooks.OldCLI) {
+			t.Fatalf("notice to %s names the old command or goes to another session than the parent: %q", m.to, m.body)
 		}
 	}
 
@@ -1906,8 +1912,9 @@ func TestSubsessionAtTheLiveSessionLimitWaits(t *testing.T) {
 	if err != nil || child.State != domain.ChildQueued || child.Error != want {
 		t.Fatalf("subsession at the limit = %+v, %v; want it queued with %q", child, err, want)
 	}
-	if len(h.mail.sent) != 1 || !strings.Contains(h.mail.sent[0].body, "is waiting to start: "+want) {
-		t.Fatalf("notices = %+v; want one waiting notice with the limit", h.mail.sent)
+	if len(h.mail.sent) != 1 || !strings.Contains(h.mail.sent[0].body, "is waiting to start: "+want) ||
+		!strings.HasSuffix(h.mail.sent[0].body, "To stop waiting: aether-internal subsession cancel --run-id "+c.RunID) {
+		t.Fatalf("notices = %+v; want one waiting notice with the limit and the command that stops it", h.mail.sent)
 	}
 
 	if err = h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 2); err != nil {

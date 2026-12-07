@@ -82,7 +82,7 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"coord.report: %d subsessions are unfinished (aether-internal subsession list); wait for their reports and report waiting --for agents, or stop them with subsession cancel", unfinished)}
+		"coord.report: %d subsessions are unfinished (%s subsession list); wait for their reports and report waiting --for agents, or stop them with subsession cancel", unfinished, s.cfg.Runs.RunCLI(ctx, run))}
 }
 
 // NeedsInput tells an attached child's parent what the child asked its

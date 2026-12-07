@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -418,14 +419,15 @@ func (s *Scheduler) Wakeable(run domain.RunID) bool {
 	return s.IdleEnhanced(run)
 }
 
-// wakeNamed is prompt naming the command run's container has. The turn-end
-// report reminder keeps the old name: released dashboards recognise it by
-// its lead.
+// wakeNamed is prompt naming the command run's container has. Prompts name
+// it by its full path, which nothing they quote, such as a wait's
+// repository, can contain. The turn-end report reminder keeps the old name:
+// released dashboards recognise it by its lead.
 func (s *Scheduler) wakeNamed(ctx context.Context, run domain.RunID, prompt string) string {
-	if strings.HasPrefix(prompt, coordhooks.ReportReminderLead) {
+	if strings.HasPrefix(prompt, coordhooks.ReportReminderLead) || s.RunCLI(ctx, run) != coordhooks.NewCLI {
 		return prompt
 	}
-	return coordhooks.Named(prompt, s.RunCLI(ctx, run))
+	return strings.ReplaceAll(prompt, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
 }
 
 // RunCLI is the command name run's container has (containerCLI), for text

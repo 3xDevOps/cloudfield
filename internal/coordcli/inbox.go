@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -33,7 +32,7 @@ func inbox(ctx context.Context, cfg Config, args []string) (int, error) {
 	}
 	var out protocol.CoordInboxResult
 	if err := coordtransport.Call(ctx, cfg.Socket, protocol.MethodCoordInbox, protocol.CoordInboxParams{AckToken: *ack, WaitSeconds: *wait, ReportBodies: true}, &out); err != nil {
-		return fail(cfg.Out, errorCode(err), coordhooks.Named(err.Error(), cfg.cli))
+		return fail(cfg.Out, errorCode(err), err.Error())
 	}
 	if out.Messages == nil {
 		out.Messages = []protocol.CoordMessage{}

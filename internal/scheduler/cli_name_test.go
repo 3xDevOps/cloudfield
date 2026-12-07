@@ -262,6 +262,9 @@ func TestWakePromptNamesTheContainersCommand(t *testing.T) {
 	}
 	wake(inbox, strings.ReplaceAll(inbox, "aether-internal", "cloudfield-internal"))
 	wake(reminder, reminder)
+	// The repository a wait quotes is no command.
+	waited := protocol.CoordWaitContext("pr:acme/aether-internal#3:merged resolved", "", 0)
+	wake(inbox+waited, strings.ReplaceAll(inbox, "aether-internal", "cloudfield-internal")+waited)
 
 	c := e.rt.byName(string(run.ID))
 	c.mu.Lock()

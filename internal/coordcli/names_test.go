@@ -119,7 +119,7 @@ func TestHookContextNamesTheContainersCommand(t *testing.T) {
 
 // Hook and plugin files are copied into member homes, which containers made
 // by any server version share, so they keep calling the old path. hook file
-// writes each byte for byte as main shipped it, under either name.
+// writes each byte for byte as pinned here, under either name.
 func TestHookFilesKeepTheOldPath(t *testing.T) {
 	newNameContainer(t)
 	want := map[string]string{
@@ -145,33 +145,35 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 		}
 		got := sha256.Sum256(out.Bytes())
 		if hex.EncodeToString(got[:]) != sum || strings.Contains(out.String(), coordhooks.NewCLI) || !strings.Contains(out.String(), "/usr/local/bin/aether-internal") {
-			t.Errorf("hook file %s is not the file main shipped:\n%s", name, out.String())
+			t.Errorf("hook file %s is not the pinned file:\n%s", name, out.String())
 		}
 	}
 }
 
-// An error the server returns names the command the container has.
-func TestServerErrorsNameTheContainersCommand(t *testing.T) {
-	socket := newCLISocket(t, func(protocol.Request) protocol.Response {
-		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: "coord.report: 1 unread message (from run-a). Run aether-internal inbox, handle them, then report again."}}
-	})
-	report := func() string {
-		t.Helper()
-		var out bytes.Buffer
-		if _, err := Run(t.Context(), []string{"report", "success", "--summary", "done"}, Config{Socket: socket.path, Out: &out}); err != nil {
-			t.Fatal(err)
-		}
-		var envelope Envelope
-		if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Error == nil {
-			t.Fatalf("report = %s, %v; want an error envelope", out.String(), err)
-		}
-		return envelope.Error.Message
-	}
-	if got := report(); !strings.Contains(got, "Run aether-internal inbox") {
-		t.Fatalf("a container without the new path was told: %s", got)
-	}
+// The server names the command the caller's container has where it writes
+// an error, so the command prints the error as written, also in a container
+// with the new path: a branch or a session's reason that contains the old
+// name is quoted text, and a person's words that mention the command stay
+// theirs.
+func TestServerErrorsArePrintedAsWritten(t *testing.T) {
 	newNameContainer(t)
-	if got := report(); !strings.Contains(got, "Run cloudfield-internal inbox") {
-		t.Fatalf("a container with the new path was told: %s", got)
+	for _, message := range []string{
+		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: " +
+			"its owner can launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id run-b`, merges it and starts a new subsession",
+		"coord.send: session run-b has finished (failed: the task says run aether-internal skill first) and reads no mail",
+	} {
+		socket := newCLISocket(t, func(protocol.Request) protocol.Response {
+			return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: message}}
+		})
+		for _, args := range [][]string{{"send", "--to", "run-b", "--body", "hi"}, {"inbox"}, {"skill"}} {
+			var out bytes.Buffer
+			if _, err := Run(t.Context(), args, Config{Socket: socket.path, Out: &out}); err != nil {
+				t.Fatal(err)
+			}
+			var envelope Envelope
+			if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Error == nil || !strings.Contains(envelope.Error.Message, message) {
+				t.Errorf("%s printed %s, %v; want the server's error as written", args[0], out.String(), err)
+			}
+		}
 	}
 }
