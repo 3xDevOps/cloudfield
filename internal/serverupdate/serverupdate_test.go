@@ -543,7 +543,7 @@ func TestUpdateWithNoVersionNeverGoesBackwards(t *testing.T) {
 	setVersion(t, "v0.3.0")
 	e := newEnv(t, false)
 	_, _, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{When: protocol.ServerUpdateNow})
-	if !errors.Is(err, ErrUpToDate) || !strings.Contains(err.Error(), "aether-server v0.3.0 is not older than the latest release v0.2.0") {
+	if !errors.Is(err, ErrUpToDate) || !strings.Contains(err.Error(), "cloudfield-server v0.3.0 is not older than the latest release v0.2.0") {
 		t.Fatalf("err = %v, want no update", err)
 	}
 	e.untouched(t)

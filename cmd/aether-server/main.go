@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime/pprof"
 	"slices"
 	"strconv"
@@ -88,12 +89,12 @@ func main() {
 		return
 	}
 	if h, ok := subcommandHelp[cmd]; ok && slices.ContainsFunc(args, isHelpFlag) {
-		fmt.Print(h)
+		fmt.Print(named(h))
 		return
 	}
 	switch cmd {
 	case "version", "--version":
-		fmt.Println("aether-server", version.String())
+		fmt.Println(selfupdate.ServerCommand(), version.String())
 	case "mcp":
 		exitOn(mcp(args))
 	case "report":
@@ -136,7 +137,7 @@ func main() {
 	case "status":
 		exitOn(statusCmd(args))
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "%s: unknown command %q\n", filepath.Base(os.Args[0]), cmd)
+		_, _ = fmt.Fprintf(os.Stderr, "%s: unknown command %q\n", errorPrefix(), cmd)
 		usage(os.Stderr)
 		os.Exit(2)
 	}
@@ -275,7 +276,7 @@ func exitOn(err error) {
 	if err == nil {
 		return
 	}
-	_, _ = fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
+	_, _ = fmt.Fprintln(os.Stderr, errorPrefix()+":", err)
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)
@@ -285,16 +286,38 @@ func exitOn(err error) {
 	os.Exit(1)
 }
 
-func usage(w io.Writer) {
-	_, _ = fmt.Fprintf(w, `usage: cloudfield-server <command>
+// errorPrefix is the command an error line names: the one that was run,
+// except the real file aether-server, which systemd and the installer
+// run, is called by the name a person types.
+func errorPrefix() string {
+	if name := filepath.Base(os.Args[0]); name != "aether-server" {
+		return name
+	}
+	return selfupdate.ServerCommand()
+}
 
+var commandWord = regexp.MustCompile("(^|[\\s(`\"])cloudfield-server ")
+
+// named is help or usage text, which names no systemd unit, with each
+// command it names called by the name that runs this binary.
+func named(text string) string {
+	return commandWord.ReplaceAllString(text, "${1}"+selfupdate.ServerCommand()+" ")
+}
+
+func usage(w io.Writer) {
+	name := selfupdate.ServerCommand()
+	_, _ = fmt.Fprintf(w, "usage: %s <command>\n", name)
+	if name == "cfd-server" {
+		_, _ = fmt.Fprintln(w, "cloudfield-server and aether-server still work in place of cfd-server")
+	}
+	_, _ = io.WriteString(w, named(fmt.Sprintf(`
 commands:
   serve    run the server
   install  write the systemd unit and the config file (same options as serve)
   setup    walk through the install interactively
   sysbox   status | install: let sessions start their own Docker daemon
   config   show | path | set <key> <value> | edit
-  update   [--version <tag>]: replace the server and aether binaries and restart the service
+  update   [--version <tag>]: replace the server and CLI binaries and restart the service
   edge     status | claim-code | trust | leave
   device   approve <code> | review: approve or revoke members' edge devices
   member   role <member-id> <role>: set a member's role
@@ -309,7 +332,7 @@ serve and install options, which are also the config file keys:
   %s
 
 run "cloudfield-server serve -h" for what each one does, or keep them in %s
-`, joinOptions(), serversetup.DefaultConfigPath)
+`, joinOptions(), serversetup.DefaultConfigPath)))
 }
 
 type serveOptions struct {
@@ -579,7 +602,7 @@ func serve(args []string) error {
 			}
 		}
 		if _, nerr := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); nerr != nil {
-			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo cloudfield-server vm install` retries", "error", nerr)
+			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo "+selfupdate.ServerCommand()+" vm install` retries", "error", nerr)
 		}
 		vmCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err = ensureVMFiles(vmCtx, *o.vmKernel)
@@ -588,12 +611,12 @@ func serve(args []string) error {
 			return trial.Fail(errors.Join(fmt.Errorf("install this release's files for session VMs: %w", err), srv.Close()))
 		}
 		if err != nil {
-			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo cloudfield-server vm install` retries", "error", err)
+			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo "+selfupdate.ServerCommand()+" vm install` retries", "error", err)
 		}
 	}
 	go commitWhenServing(ctx, srv, trial, func(bound net.Addr) {
-		_, _ = fmt.Fprintf(os.Stderr, "aether-server %s serving SSH on %s (data dir %s)%s\n",
-			version.String(), withBoundPort(*o.addr, bound), *o.dataDir, from)
+		_, _ = fmt.Fprintf(os.Stderr, "%s %s serving SSH on %s (data dir %s)%s\n",
+			selfupdate.ServerCommand(), version.String(), withBoundPort(*o.addr, bound), *o.dataDir, from)
 	})
 	go warnIfUnitOutdated()
 	err = runWithStopBound(ctx, srv.Run, stopBound)
@@ -777,7 +800,7 @@ func warnIfUnitOutdated() {
 	}
 	if outdated {
 		slog.Warn("the installed systemd unit differs from this release's; apply it with: "+
-			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart "+serversetup.ServiceName,
+			"sudo "+selfupdate.ServerCommand()+" install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart "+serverunit.RestartName(),
 			"unit", serversetup.UnitPath)
 		return
 	}
@@ -802,7 +825,7 @@ func warnIfUnitOutdated() {
 	}
 	if applies {
 		slog.Warn("the systemd slice for session containers is missing or differs from this release's; apply it, without a restart, with: " +
-			"sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload")
+			"sudo " + selfupdate.ServerCommand() + " install --sysbox=false && sudo systemctl daemon-reload")
 	}
 }
 

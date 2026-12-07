@@ -159,14 +159,9 @@ stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a
 # Shown only on Windows:
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
 # Run on another machine, whose install may have no cloudfield name yet:
-stays 'cmd/aether-server/install\.go' '"aether (login|link|mcp)' # a person at a computer that has not connected yet; link also takes aether:// links
-stays 'internal/sshd/server\.go' '(on this machine run `aether login\%\[1\]s`, then `aether link --claim <code>\%\[1\]s`|in another terminal `aether link 127\.0\.0\.1:\%\[2\]s`)' # the first-admin banner, before any client gate; --claim also takes aether:// links
-stays 'internal/sshd/connector\.go' '(a code from aether mcp|binds it with aether member link --reviewer|role with aether member role)' # a browser on the connector consent page, for another computer
 stays 'internal/edge/service/pages\.go' '(run cloudfield login or aether login again|cloudfield login --edge \%s or aether login --edge \%s")' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
 stays 'internal/edge/proto/refused\.go' '(\\n|")  sudo aether-server device (approve \%s|review)(\\n|")' # the edge's refusal banner: the server host it names may predate cloudfield-server
 stays 'docs/edge\.md' '(  sudo aether-server device review|approval code for `sudo aether-server device)$' # people comparing the edge's refusal in refused.go
-stays 'docs/install\.md' '`aether (login` and|link --claim <code>` on your computer)' # people comparing setup's steps in cmd/aether-server/install.go
-stays 'docs/quickstart\.md' ' {7}aether (login|link --claim <server id>-<secret>|mcp|link my-server\.tail1234\.ts\.net)$' # people comparing setup's steps in cmd/aether-server/install.go
 stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether link' # the invitee, on another computer
 # A server known only over the wire, which may predate cloudfield-server (v0.8.7):
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
@@ -205,14 +200,9 @@ stays 'cmd/aether-server/update\.go' 'ExecStart does not run `aether-server serv
 stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the process's command line
 stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process
 stays 'docs/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
-stays 'scripts/install\.sh' '(`aether-server setup`, which needs a terminal| {24}`aether gui build`$|say "running aether-server setup")' # the installer names the file it runs; --help is printed before the links exist
 stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve --data-dir <run>/data| gui --json --port <port>)' # agents reading what the e2e harness runs: dist/aether-server and dist/aether by path
 stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether ' # git: the remote is named aether in every linked checkout
 # A program's name before its version:
-stays 'cmd/aether-server/main\.go' '"aether-server \%s serving SSH on' # an admin reading the server's journal
-stays 'cmd/aether-server/update\.go' 'aether-server +\%s( -> | +started| +restarted onto| stays on its build| to reconnect its sessions| is up to date)' # an admin reading the update's progress
-stays 'internal/serverupdate/serverupdate\.go' 'aether-server \%s is not older than the latest release' # an admin: the running build
-stays 'internal/serverupdate/trial\.go' 'aether-server \%s started instead of' # an admin: the build that started
 stays '(internal/edge/relay/http\.go|docs/(connectors|edge)\.md)' 'runs aether-server (\%s|<version>), which (has no MCP endpoint|does not serve the connector)' # a person reading the edge's refusal: the version that server runs
 stays 'docs/edge-retire\.md' '`aether-server <version> \(<commit>\)`\. The last command' # an admin comparing status's version line
 

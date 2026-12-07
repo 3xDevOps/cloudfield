@@ -378,7 +378,7 @@ func Boot(dir string, host Host) (*Trial, error) {
 // start retries rather than serving on the migrated database.
 func (t *Trial) closeByHand() error {
 	rec := t.rec
-	detail := fmt.Sprintf("aether-server %s started instead of %s before the update finished", version.Version, rec.ToVersion)
+	detail := fmt.Sprintf("%s %s started instead of %s before the update finished", selfupdate.ServerCommand(), version.Version, rec.ToVersion)
 	if version.Version == rec.FromVersion {
 		restored, err := restoreSnapshot(rec)
 		if err != nil {
@@ -447,7 +447,7 @@ const probeTimeout = 30 * time.Second
 
 // ErrRestartUnit is returned instead of re-executing when the systemd unit
 // will start the next binary itself. The caller exits with status 75.
-var ErrRestartUnit = errors.New("exiting with status 75 so systemd starts aether-server")
+var ErrRestartUnit = errors.New("exiting with status 75 so systemd starts the server")
 
 func (h Host) restartsUnit() bool {
 	return h.RestartsOnExit75 != nil && h.RestartsOnExit75()
@@ -459,7 +459,7 @@ func (t *Trial) rollBackAndExec(cause string) error {
 		return fmt.Errorf("serverupdate: %s: %w", t.rec.Error, err)
 	}
 	if !t.host.complete() {
-		return errors.New("serverupdate: rolled back, but this build cannot re-execute; start aether-server again")
+		return errors.New("serverupdate: rolled back, but this build cannot re-execute; start the server again")
 	}
 	if t.host.restartsUnit() {
 		return fmt.Errorf("%w %s", ErrRestartUnit, t.rec.FromVersion)
@@ -576,7 +576,7 @@ func ExecAfterDrain(dir string, host Host, argv []string) error {
 			// systemd cannot roll back a binary it fails to exec, and no
 			// Boot would run, so prove the new one starts first.
 			var out []byte
-			perr := stoplog.Step("new binary check", "the new aether-server to print its version, for 30 seconds at most", func() error {
+			perr := stoplog.Step("new binary check", "the new server binary to print its version, for 30 seconds at most", func() error {
 				ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 				defer cancel()
 				var runErr error
@@ -586,7 +586,7 @@ func ExecAfterDrain(dir string, host Host, argv []string) error {
 			if perr == nil {
 				return fmt.Errorf("%w %s", ErrRestartUnit, rec.ToVersion)
 			}
-			cause = fmt.Errorf("the new aether-server does not run: %w: %s", perr, bytes.TrimSpace(out))
+			cause = fmt.Errorf("the new server binary does not run: %w: %s", perr, bytes.TrimSpace(out))
 		} else {
 			err = host.Exec(argv[0], argv, os.Environ())
 			if err == nil {

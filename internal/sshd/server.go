@@ -459,17 +459,22 @@ func fromLoopback(cm ssh.ConnMetadata) bool {
 
 // The CLI folds a banner onto one line, so every command is quoted. A
 // claim code names no edge, so a server on another edge needs --edge on
-// both client commands.
+// both client commands. The banner comes before the client gate, so a
+// client older than the cloudfield command is told aether.
 func firstAdminBanner(origin string, cm ssh.ConnMetadata) string {
 	edge := ""
 	if !edgeclient.Hosted(origin) {
 		edge = " --edge " + origin
 	}
 	_, port, _ := net.SplitHostPort(cm.LocalAddr().String())
+	cli := "cloudfield"
+	if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
+		cli = "aether"
+	}
 	return fmt.Sprintf("%[3]s, so it takes its first admin by SSH key only from itself or through an SSH tunnel.\n"+
-		"Claim it with a code instead: on the server run `sudo cloudfield-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
-		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `aether link 127.0.0.1:%[2]s`.\n",
-		edge, port, protocol.FirstAdminRefusal)
+		"Claim it with a code instead: on the server run `sudo %[4]s edge claim-code`; on this machine run `%[5]s login%[1]s`, then `%[5]s link --claim <code>%[1]s`.\n"+
+		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `%[5]s link 127.0.0.1:%[2]s`.\n",
+		edge, port, protocol.FirstAdminRefusal, selfupdate.ServerCommand(), cli)
 }
 
 // storeIsFresh reports whether no member exists yet (bootstrap window).

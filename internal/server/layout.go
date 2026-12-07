@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
@@ -78,8 +79,8 @@ func CheckDataDir(root, dataDir, configPath string) error {
 	msg := fmt.Sprintf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new database and host key. "+
 		"Check that the data disk is mounted: findmnt %s", oldDir, link, StorePath(dataDir), shellquote.Quote(resolved))
 	if evalErr == nil && resolved != oldDir && resolved != newDir {
-		msg += fmt.Sprintf(". To start a new server in %s on purpose, set data-dir to it: sudo cloudfield-server config set data-dir %s --config %s",
-			resolved, shellquote.Quote(resolved), shellquote.Quote(configPath))
+		msg += fmt.Sprintf(". To start a new server in %s on purpose, set data-dir to it: sudo %s config set data-dir %s --config %s",
+			resolved, selfupdate.ServerCommand(), shellquote.Quote(resolved), shellquote.Quote(configPath))
 	}
 	return errors.New(msg)
 }

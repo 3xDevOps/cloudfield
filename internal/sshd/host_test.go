@@ -186,17 +186,17 @@ func TestHostJoinCodeRefusals(t *testing.T) {
 			t.Fatalf("wrong try %d banner = %q", i+1, got)
 		}
 	}
-	if got := join(other); got != "this join code has no attempts left: "+newJoinCode {
+	if got := join(other); got != "this join code has no attempts left: "+newJoinCode() {
 		t.Fatalf("the wrong try that spends the last attempt: banner %q", got)
 	}
-	if got := join(user); got != "this join code has no attempts left: "+newJoinCode {
+	if got := join(user); got != "this join code has no attempts left: "+newJoinCode() {
 		t.Fatalf("right code after five wrong ones: banner %q", got)
 	}
 	e.newJoinCode(t, time.Now().Add(-time.Second))
-	if got := join(other); got != "this join code expired: "+newJoinCode {
+	if got := join(other); got != "this join code expired: "+newJoinCode() {
 		t.Fatalf("expired code banner %q", got)
 	}
-	if got := join(other); got != "this server has no join code waiting: "+newJoinCode {
+	if got := join(other); got != "this server has no join code waiting: "+newJoinCode() {
 		t.Fatalf("no code banner %q", got)
 	}
 	// A member's key cannot join as a host.

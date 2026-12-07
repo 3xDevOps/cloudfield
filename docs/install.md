@@ -47,6 +47,7 @@ flowchart LR
 | `aether` | `cloudfield` | The CLI. `cloudfield` is a symlink to `aether` in the same directory; the file keeps the old name. |
 | `aether` | `cfd` | The CLI's short name, linked like `cloudfield`. On macOS only a release that knows `cfd` makes it, when it starts: an install of an older release gets `cfd` at its first update, and until then you type `cloudfield`. A `cfd` that is not Cloudfield's, such as another program of that name, is left as it is, and the Linux installer says so. Help, usage, `version`, the error prefix, and the CLI's errors and next steps say `cfd` only where the `cfd` that PATH finds is this link; otherwise they say `cloudfield` by the same check, else `aether`. A command they hand to someone else, such as an admin, the human at another terminal or your other sign-in, says `cloudfield`; on Windows a next step whose argument can be an `aether://` link, or that repeats a launch with your task in it, says `aether`, but help examples such as `cfd link --claim <claim-link>` do not, so there type `aether` for a link as the `cfd.cmd` row says; text the server sends stays as the server wrote it. |
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
+| `aether-server` | `cfd-server` | The server's short name, linked like `cfd` on Linux. A `cfd-server` that is not Cloudfield's is left as it is, and the installer says so. Help, usage, `version`, the error prefix and the server's own output say `cfd-server` only where the `cfd-server` that PATH finds is this link, else `cloudfield-server`; under `cfd-server`, help adds that `cloudfield-server` and `aether-server` still work. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether.exe` | `cfd.cmd` | Windows, the same text as `cloudfield.cmd`, with the same limit. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
@@ -435,7 +436,7 @@ in `/usr/local/bin` that would run first.
 
 Beside `aether` and `aether-server` the script adds `cloudfield` and
 `cloudfield-server`, relative symlinks to them; the files keep the `aether`
-names. On Linux it adds `cfd` the same way. On macOS it makes no `cfd` and
+names. On Linux it adds `cfd` and `cfd-server` the same way. On macOS it makes no `cfd` and
 prints `cloudfield`: a release that knows `cfd` makes the link when it
 starts, and an older release, which started as `cfd` would save that path
 into a launchd unit and git's `core.sshCommand`, makes none. A name that
@@ -614,7 +615,7 @@ and `aether-android.aab`. `aether-edge` also ships as the image
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
 it on your `PATH`, then add the new names as symlinks beside it. Install a
 server binary as `/usr/local/bin/aether-server`, the path the systemd unit
-runs, and link `cloudfield-server` to it the same way.
+runs, and link `cloudfield-server` and `cfd-server` to it the same way.
 
 ```sh
 grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
@@ -852,8 +853,8 @@ super admin unless you pass `--tailnet-require-key`.
 With the edge on, install also prints the edge, policy and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo cloudfield-server edge claim-code`, then `aether login` and
-`aether link --claim <code>` on your computer.
+`next:` with `sudo cloudfield-server edge claim-code`, then `cloudfield login` and
+`cloudfield link --claim <code>` on your computer.
 
 A rerun that names an option the kept config file sets differently exits 1,
 writes nothing, and prints `cloudfield-server config set <key> <value>` for each
@@ -1188,15 +1189,15 @@ the wait at the end lasts until the new server has reconnected every open
 session:
 
 ```
-aether-server v0.8.7-beta.12 -> v0.8.7-beta.13
+cfd-server v0.8.7-beta.12 -> v0.8.7-beta.13
 https://github.com/3xDevOps/cloudfield/releases/tag/v0.8.7-beta.13
 checking and downloading the release ... done in 4.12s
-stopping aether-server; sessions keep running ... done in 2.31s
+stopping cfd-server; sessions keep running ... done in 2.31s
 copying the 9.1 GB database to /var/lib/aether/server-update/cloudfield.db.pre-update so a failed start can roll back ... done in 21.43s
-starting aether-server ... done in 120ms
-waiting for aether-server v0.8.7-beta.13 to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session
-aether-server  v0.8.7-beta.12 -> v0.8.7-beta.13  restarted in 1m12s (pid 1234 -> 5678)
-aether         /usr/local/bin/aether  v0.8.7-beta.13
+starting cfd-server ... done in 120ms
+waiting for cfd-server v0.8.7-beta.13 to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session
+cfd-server         v0.8.7-beta.12 -> v0.8.7-beta.13  restarted in 1m12s (pid 1234 -> 5678)
+aether             /usr/local/bin/aether  v0.8.7-beta.13
 ```
 
 With `session-runtime vm`, `sudo cloudfield-server update` has the new binary run
@@ -1454,7 +1455,7 @@ This server runs v0.9.0-nightly.12 (build 412). Beta is at v0.9.0-beta.1 (build 
 
 Meanwhile `server.update_status` reports `channel_wait`, and `sudo
 cloudfield-server update` prints
-`aether-server v0.9.0-nightly.12 (build 412) stays on its build until beta reaches it: beta is at v0.9.0-beta.1 (build 380)`.
+`cfd-server v0.9.0-nightly.12 (build 412) stays on its build until beta reaches it: beta is at v0.9.0-beta.1 (build 380)`.
 The same build under the lower channel's tag installs. Each channel keeps
 its own pointer mark in `server-update/check.json`, so switching away and
 back never lets an older pointer in.
@@ -2127,6 +2128,7 @@ sudo docker volume rm $(sudo docker volume ls -q --filter label=aether.managed=t
 sudo rm -rf /var/lib/aether /etc/aether
 sudo rm -f /usr/local/bin/aether-server
 if [ "$(readlink /usr/local/bin/cloudfield-server)" = aether-server ]; then sudo rm /usr/local/bin/cloudfield-server; fi
+if [ "$(readlink /usr/local/bin/cfd-server)" = aether-server ]; then sudo rm /usr/local/bin/cfd-server; fi
 sudo rm -rf /usr/local/bin/cloud-hypervisor /usr/local/lib/aether   # with session-runtime vm
 # The VM firewall rules and IP forwarding stay until the next reboot.
 sudo rm -rf /tmp/aether-patch-*
