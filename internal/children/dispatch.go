@@ -14,7 +14,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/linear"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -380,13 +379,7 @@ func (s *Service) settle(ctx context.Context) error {
 			}
 			// The child's result was delivered to the parent and is part of
 			// its work: close it as the parent was.
-			var closeErr error
-			if parent.Status == domain.RunCompleted {
-				_, closeErr = s.cfg.Runs.Review(ctx, c.RunID, c.OwnerID, protocol.RunReviewComplete, false)
-			} else {
-				closeErr = s.cfg.Runs.CloseRun(ctx, c.RunID, c.OwnerID, parent.Status)
-			}
-			if closeErr != nil {
+			if closeErr := s.cfg.Runs.CloseForParent(ctx, c.RunID, c.OwnerID, parent.Status, s.stillAttached(ctx, c.RunID)); closeErr != nil {
 				slog.Warn("subsessions: close the subsession of a closed session", "child", c.RunID, "parent", c.ParentRunID, "error", closeErr)
 				continue
 			}

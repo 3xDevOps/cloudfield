@@ -551,6 +551,8 @@ type supervised struct {
 	killRequested  bool
 	killActor      domain.MemberID
 	killBy         domain.RunID // the parent that stopped this child run
+	// killAllowed is asked again where that stop would end a launch.
+	killAllowed func() error
 	// diskRetries counts the guard's failed resumes of this hold, and
 	// diskRetryAt is when it tries next. A restart forgets both.
 	diskRetries int
@@ -864,6 +866,7 @@ type pendingRun struct {
 	killRequested bool
 	killActor     domain.MemberID
 	killBy        domain.RunID
+	killAllowed   func() error
 }
 
 func (s *Scheduler) beginPending(run domain.RunID) *pendingRun {
