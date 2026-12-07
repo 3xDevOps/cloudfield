@@ -19,7 +19,7 @@ func TestTheHelperReadsWhichHomeSharesArePinned(t *testing.T) {
 		{"two pinned logins", "aether.mount=home,0,/root aether.mount=home,1,/root/.claude/.credentials.json,pinned aether.mount=home,3,/root/.gemini/oauth_creds.json,pinned", []int{1, 3}, false},
 		{"a login not marked", "aether.mount=home,0,/root aether.mount=home,1,/root/.claude/.credentials.json", nil, false},
 		{"a read-only login", "aether.mount=home,1,/root/.claude/.credentials.json,ro", nil, false},
-		{"a pinned mark on another volume", "aether.mount=share,repos/x,/repos/x,pinned", nil, false},
+		{"a pinned mark on another volume", "aether.mount=share,2,/repos/x,pinned", nil, false},
 		{"pinned and read-only", "aether.mount=home,1,/root/.claude/.credentials.json,pinned,ro", nil, true},
 		{"a misspelt mark", "aether.mount=home,1,/root/.claude/.credentials.json,pined", nil, true},
 		{"a pinned source that is no index", "aether.mount=home,one,/root/.claude/.credentials.json,pinned", nil, true},
