@@ -556,6 +556,7 @@ describe('an agent permission request on Needs you', () => {
     respond.mockImplementationOnce(() => new Promise((_, reject) => { failFirst = () => reject(new Error('refused: req_q')) }))
     const cards = await show(permission())
     fireEvent.click(cards.getByRole('button', { name: 'No' }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [permission({ id: 'req_r', title: 'go vet ./...' })] })
     act(() => useAttention.setState({ items: [permission({ id: 'req_r', title: 'go vet ./...' })] }))
     respond.mockRejectedValueOnce(new Error('refused: req_r'))
     fireEvent.click(await cards.findByRole('button', { name: 'No' }))
