@@ -41,6 +41,9 @@ func TestAStoppedVMKeepsItsDiskWhileItsHeadIsOverWhatOneCopyMayBring(t *testing.
 	if !errors.Is(kept, ErrCheckoutKept) || !strings.Contains(kept.Error(), "one copy from a VM may bring") {
 		t.Fatalf("removal = %v, want the disk kept with the copy's error", kept)
 	}
+	if f := FinalFailures(kept); len(f) != 1 || f[0].Key != baseRun || f[0].Branch != r.meta.Branch || f[0].Outcome != domain.PublishCheckoutKept {
+		t.Fatalf("kept checkouts = %+v, want %s on branch %s", f, baseRun, r.meta.Branch)
+	}
 
 	// A HEAD the VM reports later replaces the one no copy could bring.
 	if err = recordVMHead(baseRun, r.store(t), r.base); err != nil {

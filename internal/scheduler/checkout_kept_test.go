@@ -50,7 +50,41 @@ func (e *testEnv) failRemoval(err error) {
 }
 
 func keptError(run domain.RunID) error {
-	return fmt.Errorf("gitengine: keep the checkout of session %s, %w: its VM reported HEAD %s, which was never copied to the server", run, gitengine.ErrCheckoutKept, strings.Repeat("ab", 20))
+	f := &gitengine.FinalFailure{Err: fmt.Errorf("gitengine: keep the checkout of session %s, %w: its VM reported HEAD %s, which was never copied to the server", run, gitengine.ErrCheckoutKept, strings.Repeat("ab", 20))}
+	f.Key, f.Outcome = run, domain.PublishCheckoutKept
+	return f
+}
+
+func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testing.T) {
+	e, row, sweep, advance := endedForCleanup(t)
+	kept := keptError(row.ID)
+	e.failRemoval(kept)
+	sweep()
+	advance(cleanupRetryBase)
+	sweep()
+
+	rows, err := e.db.ListPublishRefusals(t.Context(), row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Key != row.ID || rows[0].Outcome != domain.PublishCheckoutKept ||
+		rows[0].Failure != kept.Error() || rows[0].Branch != row.Branch || rows[0].Workspace != row.WorkspaceID {
+		t.Fatalf("rows after two cleanups of a kept checkout = %+v, want one %s row for branch %s with %q", rows, domain.PublishCheckoutKept, row.Branch, kept.Error())
+	}
+	if shown := e.sched.PublishRefusals(t.Context(), row); len(shown) != 0 {
+		t.Fatalf("the session shows %+v, want no kept checkout yet", shown)
+	}
+	e.sched.retryRefusedPublish(t.Context(), row.ID, rows)
+	if again, _ := e.db.ListPublishRefusals(t.Context(), row.ID); len(again) != 1 {
+		t.Fatalf("rows after a retry pass = %+v, want the kept checkout's row untouched", again)
+	}
+
+	e.failRemoval(nil)
+	advance(2 * cleanupRetryBase)
+	sweep()
+	if rows, err = e.db.ListPublishRefusals(t.Context(), row.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("rows after the checkout was published and removed = %+v, %v; want none", rows, err)
+	}
 }
 
 // noNoteSince fails if sub got a timeline note for run before one the test

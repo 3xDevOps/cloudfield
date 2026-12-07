@@ -200,9 +200,10 @@ func PublishRefusals(err error) []domain.PublishRefusal {
 }
 
 // FinalFailure is the failed commit or publish of one repository of a
-// session, other than a refusal: its Key and Branch, the Outcome
-// (commit-failed or publish-failed) and, for a publish, the Head it was to
-// publish, with git's error.
+// session, other than a refusal, or its checkout kept as its commits are
+// not published: its Key and Branch, the Outcome (commit-failed,
+// publish-failed or checkout-kept) and, for a publish, the Head it was to
+// publish, with the error.
 type FinalFailure struct {
 	domain.PublishRefusal
 	Err error
@@ -213,7 +214,7 @@ func (f *FinalFailure) Error() string { return f.Err.Error() }
 func (f *FinalFailure) Unwrap() error { return f.Err }
 
 // FinalFailures lists every FinalFailure err holds, one per repository
-// from CommitAll or PublishRunBranch.
+// from CommitAll, PublishRunBranch, PublishKept or RemoveRunCheckout.
 func FinalFailures(err error) []*FinalFailure {
 	var out []*FinalFailure
 	var walk func(error)
@@ -770,7 +771,9 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
-		return fmt.Errorf("gitengine: keep the checkout of session %s, %w: %w", run, ErrCheckoutKept, err)
+		f := &FinalFailure{Err: fmt.Errorf("gitengine: keep the checkout of session %s, %w: %w", run, ErrCheckoutKept, err)}
+		f.Key, f.Branch, f.Outcome = run, meta.Branch, domain.PublishCheckoutKept
+		return f
 	}
 	return nil
 }

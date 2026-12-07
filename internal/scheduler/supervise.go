@@ -939,6 +939,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			s.mu.Lock()
 			delete(s.cleanupRetries, r.ID)
 			s.mu.Unlock()
+			s.recordKeptCheckouts(ctx, fresh, nil)
 			var clearErr error
 			if clearer, ok := s.cfg.Store.(store.RunWorktreeStore); ok {
 				clearErr = clearer.ClearRunWorktree(ctx, fresh.ID, fresh.Worktree, fresh.Status)

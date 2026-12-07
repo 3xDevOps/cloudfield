@@ -124,6 +124,40 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 	s.publishTimeline(ctx, workspace, row.Run, "", events.TimelineNote, fmt.Sprintf(note, row.Branch))
 }
 
+// recordKeptCheckouts makes kept, the repositories of ended r whose
+// checkouts its last cleanup kept for their unpublished commits, r's
+// checkout-kept rows; with none, as once cleanup removed the checkouts,
+// every such row goes. A repository with a row of another outcome keeps
+// it, and its retry. The timeline note is cleanupFailed's.
+func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept []domain.PublishRefusal) {
+	s.publishRefusedMu.Lock()
+	defer s.publishRefusedMu.Unlock()
+	held, err := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+	if err != nil {
+		slog.Warn("scheduler: read a session's refused publishes", "run", r.ID, "error", err)
+		return
+	}
+	for _, h := range held {
+		if h.Outcome != domain.PublishCheckoutKept || slices.ContainsFunc(kept, func(k domain.PublishRefusal) bool { return k.Key == h.Key }) {
+			continue
+		}
+		if err := s.cfg.Store.DeletePublishRefusal(ctx, r.ID, h.Key); err != nil {
+			slog.Warn("scheduler: drop a kept checkout", "run", r.ID, "repo", h.Key, "error", err)
+		}
+	}
+	for _, k := range kept {
+		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == k.Key }); i >= 0 &&
+			(held[i].Outcome != domain.PublishCheckoutKept || held[i].Failure == k.Failure) {
+			continue
+		}
+		ofRun(r, &k)
+		k.UpdatedAt = time.Now().UTC()
+		if err := s.cfg.Store.SetPublishRefusal(ctx, k); err != nil {
+			slog.Warn("scheduler: record a kept checkout", "run", r.ID, "repo", k.Key, "error", err)
+		}
+	}
+}
+
 // publishedNote is the timeline's note once a refused branch is published,
 // and goneNote once nothing of the session is kept to publish it from.
 const (
@@ -201,7 +235,8 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 		})
 	}
 	for _, row := range rows {
-		if row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID) {
+		// Checkout cleanup publishes a kept checkout, and records it.
+		if row.Outcome == domain.PublishCheckoutKept || row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID) {
 			continue
 		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
