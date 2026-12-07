@@ -1360,3 +1360,199 @@ func TestCheckoutReaderChecksAPackOnceWhateverItsNames(t *testing.T) {
 		t.Fatalf("index-pack ran %d times for one pack file", n)
 	}
 }
+
+// unsortedTreePack packs into the checkout a tree whose entries are out of
+// order, which git's fsck refuses as treeNotSorted, and returns its id.
+func unsortedTreePack(t *testing.T, checkout string) string {
+	t.Helper()
+	blob, err := hex.DecodeString(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(name string) string { return "100644 " + name + "\x00" + string(blob) }
+	bad := rawObject(t, checkout, "tree", entry("b.txt")+entry("a.txt"))
+	packLoose(t, checkout, bad)
+	return bad
+}
+
+// checkedGitOf is checkedGit for run's checkout.
+func checkedGitOf(t *testing.T, e *Engine, run domain.RunID, checkout string, args ...string) (string, error) {
+	t.Helper()
+	for {
+		out, err := e.gitCheckout(t.Context(), run, checkout, args...)
+		if !errors.Is(err, ErrObjectsChecking) {
+			return out, err
+		}
+	}
+}
+
+// requireChecked fails unless run's checkout reads a commit of a new pack,
+// which it makes, and refuses a pack holding an unsorted tree with git's treeNotSorted.
+func requireChecked(t *testing.T, e *Engine, run domain.RunID, checkout string) {
+	t.Helper()
+	putFile(t, filepath.Join(checkout, "checked.txt"), "checked\n")
+	runCheckoutGit(t, checkout, "add", "checked.txt")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-q", "-m", "checked")...)
+	runCheckoutGit(t, checkout, "repack", "-dq")
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	if kind, err := checkedGitOf(t, e, run, checkout, "cat-file", "-t", head); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s = %q, %v", head, kind, err)
+	}
+	bad := unsortedTreePack(t, checkout)
+	if _, err := checkedGitOf(t, e, run, checkout, "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "treeNotSorted") {
+		t.Fatalf("cat-file -t %s = %v, want the check's treeNotSorted", bad, err)
+	}
+}
+
+// restartedEngine is a new engine over e's folders, as after a restart.
+func restartedEngine(t *testing.T, e *Engine) *Engine {
+	t.Helper()
+	again, err := newConfiguredEngine(Config{ReposDir: e.cfg.ReposDir, CheckoutsDir: e.cfg.CheckoutsDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	return again
+}
+
+// TestEachKindOfCheckoutIsChecked reads each kind of host checkout the
+// server makes or meets: each is checked with its workspace's severities.
+func TestEachKindOfCheckoutIsChecked(t *testing.T) {
+	t.Run("no history store yet", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		store, err := e.snapshotStorePath(readerRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Lstat(store); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the history store is there before the first read: %v", err)
+		}
+		requireChecked(t, e, readerRun, checkout)
+	})
+	t.Run("a spare", func(t *testing.T) {
+		e := newUnitEngine(t)
+		seedEvidenceWorkspace(t, e, readerWS)
+		repo, err := e.repoPath(readerWS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkout, _, err := e.CreateSpareCheckoutAt(t.Context(), readerWS, readerRun, runCheckoutGit(t, repo, "rev-parse", "main"), "main", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireChecked(t, e, readerRun, checkout)
+	})
+	t.Run("an extra repository", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		const extraWS = domain.WorkspaceID("ws-extra")
+		seedEvidenceWorkspace(t, e, extraWS)
+		repo, err := e.repoPath(extraWS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runCheckoutGit(t, repo, "config", "fetch.fsckObjects", "true")
+		runCheckoutGit(t, repo, "config", "fetch.fsck.badTimezone", "error")
+		var extras []string
+		for position := range 2 {
+			extra, _, createErr := e.CreateRunCheckout(t.Context(), extraWS, domain.RepoKey(readerRun, position+1), "main", "write", "")
+			if createErr != nil {
+				t.Fatal(createErr)
+			}
+			extras = append(extras, extra)
+		}
+		requireChecked(t, e, domain.RepoKey(readerRun, 1), extras[0])
+		bad := badTimezoneCommit(t, extras[1])
+		packLoose(t, extras[1], bad)
+		if _, err = checkedGitOf(t, e, domain.RepoKey(readerRun, 2), extras[1], "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "badTimezone") {
+			t.Fatalf("cat-file -t %s in the extra repository's checkout = %v, want its workspace's badTimezone", bad, err)
+		}
+		bad = badTimezoneCommit(t, checkout)
+		packLoose(t, checkout, bad)
+		if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", bad); err != nil || kind != "commit" {
+			t.Fatalf("cat-file -t %s in the session's own checkout = %q, %v", bad, kind, err)
+		}
+	})
+	t.Run("after the server starts again", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		newPack(t, checkout, 1<<10)
+		head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+		if _, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil {
+			t.Fatalf("cat-file -t %s: %v", head, err)
+		}
+		e = restartedEngine(t, e)
+		if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil || kind != "commit" {
+			t.Fatalf("cat-file -t %s after the start = %q, %v", head, kind, err)
+		}
+		requireChecked(t, e, readerRun, checkout)
+	})
+	t.Run("after its history store went", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		readerSnapshot(t, e, checkout)
+		newPack(t, checkout, 1<<10)
+		head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+		if _, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil {
+			t.Fatalf("cat-file -t %s: %v", head, err)
+		}
+		if err := e.ForgetCheckoutHistory(t.Context(), readerRun); err != nil {
+			t.Fatal(err)
+		}
+		if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil || kind != "commit" {
+			t.Fatalf("cat-file -t %s once the store went = %q, %v", head, kind, err)
+		}
+		requireChecked(t, e, readerRun, checkout)
+	})
+	t.Run("a shallow workspace", func(t *testing.T) {
+		e := newUnitEngine(t)
+		repo, err := e.InitWorkspaceRepo(t.Context(), readerWS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := t.TempDir()
+		gitFileTest(t, source, "init", "-q", "-b", "main")
+		for _, content := range []string{"one\n", "one\ntwo\n"} {
+			putFile(t, filepath.Join(source, "file.txt"), content)
+			gitFileTest(t, source, "add", "file.txt")
+			gitFileTest(t, source, append(strings.Fields(testAuthor), "commit", "-q", "-m", content)...)
+		}
+		gitFileTest(t, repo, "fetch", "-q", "--depth=1", "file://"+source, "main:refs/heads/main")
+		checkout, _, err := e.CreateRunCheckout(t.Context(), readerWS, readerRun, "main", "write", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Stat(filepath.Join(checkout, ".git", "shallow")); err != nil {
+			t.Fatalf("the checkout of a shallow workspace is not shallow: %v", err)
+		}
+		requireChecked(t, e, readerRun, checkout)
+	})
+}
+
+// TestAStoreAnOlderServerLeftIsChecked reads a checkout whose history store
+// an older server left reading the checkout's objects, directly or through
+// its linked reader: it is read through the checked reader.
+func TestAStoreAnOlderServerLeftIsChecked(t *testing.T) {
+	for name, objects := range map[string]func(store, checkout string) string{
+		"the checkout's objects": func(_, checkout string) string { return filepath.Join(checkout, ".git", "objects") },
+		"its linked reader":      func(store, _ string) string { return filepath.Join(store, linkedReaderDir, "objects") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, checkout := checkedCheckout(t)
+			readerSnapshot(t, e, checkout)
+			store, err := e.snapshotStorePath(readerRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.RemoveAll(filepath.Join(store, checkoutReaderDir)); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.MkdirAll(filepath.Join(store, linkedReaderDir, "objects"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			putFile(t, filepath.Join(store, "objects", "info", "alternates"), objects(store, checkout)+"\n")
+			e = restartedEngine(t, e)
+			requireChecked(t, e, readerRun, checkout)
+			if _, err = os.Lstat(filepath.Join(store, linkedReaderDir)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the older server's reader is still there: %v", err)
+			}
+		})
+	}
+}
