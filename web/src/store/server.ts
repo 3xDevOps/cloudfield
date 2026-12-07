@@ -31,8 +31,9 @@ import { historyBudget } from '@/store/lanes'
  * claimed, `edge-refused` refused it for another reason,
  * `signed-out` has no valid sign-in for this machine, `not-member` means
  * the edge or the server no longer counts the account as a member, the
- * server refused this device as `device-revoked` or `device-pending`, or
- * for another reason as `server-refused`. */
+ * server refused this device as `device-revoked` or `device-pending`,
+ * failed while admitting it as `admit-failed`, or refused it for another
+ * reason as `server-refused`. */
 export type UnreachableKind =
   | 'network'
   | 'gateway'
@@ -46,6 +47,7 @@ export type UnreachableKind =
   | 'not-member'
   | 'device-revoked'
   | 'device-pending'
+  | 'admit-failed'
   | 'server-refused'
   | 'refused'
   | 'identity'
@@ -62,6 +64,7 @@ const phaseOrder: Record<ServerUpdatePhase, number> = {
   failed: 0,
   rolled_back: 0,
   cancelled: 0,
+  available: 0,
 }
 
 /** The phases between the decision to update and the new process committing. */
@@ -94,6 +97,8 @@ function stalePhase(
   next: ServerUpdatePayload,
 ): boolean {
   if (!current) return false
+  // The server takes an attempt back with a scheduled frame that says why.
+  if (next.phase === 'scheduled' && next.detail) return false
   if (phaseOrder[next.phase] === 0 || phaseOrder[current.phase] === 0) return false
   if (current.version !== next.version) return false
   return phaseOrder[next.phase] < phaseOrder[current.phase]
@@ -127,6 +132,14 @@ function progressAfterStatus(
     return { serverUpdateProgress: next, serverUpdateProgressAt: Date.now() }
   }
   if (!progress) return { serverUpdateProgress: null, serverUpdateProgressAt: at }
+  // A status is written only when it was read after the last frame, so it
+  // outranks a cancel's answer, and a frame about another release than the pending one.
+  const otherPending = progress.phase === 'scheduled' && status.pending && status.pending.version !== progress.version
+  if (progress.phase === 'cancelled' || otherPending) return { serverUpdateProgress: null, serverUpdateProgressAt: 0 }
+  // A take-back reason belongs to the rule the attempt was taken back under.
+  if (progress.phase === 'scheduled' && progress.detail && status.pending && status.pending.rule !== progress.rule) {
+    progress = { ...progress, detail: undefined }
+  }
   const scheduledStill = progress.phase === 'scheduled' && status.pending !== undefined
   if (status.phase) {
     return scheduledStill
@@ -185,12 +198,16 @@ export interface ServerSlice {
    * never reached, which are two different things to tell an admin.
    */
   serverUpdateError: string | null
+  /** The last status read was refused as an unknown method: a server from before server.update_status. */
+  serverUpdateUnsupported: boolean
   /** How far the running self-update has got, from the server.update feed
    * and the RPC results. Session-scoped: a reload re-reads the status. */
   serverUpdateProgress: ServerUpdatePayload | null
   /** When the progress last changed phase, in ms; what times out a server
    * that never comes back. */
   serverUpdateProgressAt: number
+  /** Counts server.update frames applied; a status read asked before the last one is asked again. */
+  serverUpdateFrames: number
   agentList: { identity: string | null; agents: AgentInfo[] } | null
   setAgentList: (identity: string | null, agents: AgentInfo[]) => void
   setInfo: (info: ServerInfo) => void
@@ -205,8 +222,8 @@ export interface ServerSlice {
   setUnreachable: (kind: UnreachableKind | null, approvalCode?: string, at?: Partial<EdgePath>, retiredText?: string) => void
   setServerUpdate: (status: ServerUpdateStatus) => void
   /** Records a failed status read, keeping the last good answer. */
-  setServerUpdateFailed: (detail: string) => void
-  /** Applies one update phase, from an event or from an RPC result. */
+  setServerUpdateFailed: (detail: string, unsupported?: boolean) => void
+  /** Applies one update phase, from an event or from an RPC result. An "off" server's `available` prompt is no phase: only the status carries it. */
   applyServerUpdate: (payload: ServerUpdatePayload) => void
   /** Forgets a settled update before a new attempt is asked for. */
   clearSettledServerUpdate: () => void
@@ -246,8 +263,10 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
     retiredText: null,
     serverUpdate: null,
     serverUpdateError: null,
+    serverUpdateUnsupported: false,
     serverUpdateProgress: null,
     serverUpdateProgressAt: 0,
+    serverUpdateFrames: 0,
     agentList: null,
     setAgentList: (identity, agents) => set({ agentList: { identity, agents } }),
     setInfo: (info) => set({ info }),
@@ -272,6 +291,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
         savedTiles: { ...s.savedTiles, [identityKey]: tiles },
         paletteLaunchTask: '',
         paletteLaunchLinear: null,
+        paletteLaunchFollowUp: null,
         launchDraft: inMemoryDraft ?? restored.draft,
         launchDraftError: inMemoryDraft ? null : storageError
           ? `Could not remove launch draft from this browser: ${storageError}`
@@ -318,14 +338,16 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
       set((s) => ({
         serverUpdate,
         serverUpdateError: null,
+        serverUpdateUnsupported: false,
         ...progressAfterStatus(s.serverUpdateProgress, s.serverUpdateProgressAt, serverUpdate),
       })),
-    setServerUpdateFailed: (serverUpdateError) => set({ serverUpdateError }),
+    setServerUpdateFailed: (serverUpdateError, unsupported = false) => set({ serverUpdateError, serverUpdateUnsupported: unsupported }),
     applyServerUpdate: (payload) =>
       set((s) =>
-        stalePhase(s.serverUpdateProgress, payload) || settledAlready(s.serverUpdateProgress, payload)
-          ? {}
+        payload.phase === 'available' || stalePhase(s.serverUpdateProgress, payload) || settledAlready(s.serverUpdateProgress, payload)
+          ? { serverUpdateFrames: s.serverUpdateFrames + 1 }
           : {
+              serverUpdateFrames: s.serverUpdateFrames + 1,
               serverUpdateProgress: payload,
               serverUpdateProgressAt:
                 s.serverUpdateProgress?.phase === payload.phase ? s.serverUpdateProgressAt : Date.now(),

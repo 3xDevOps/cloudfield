@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 )
 
@@ -156,9 +157,9 @@ func (s *Scheduler) loginRefused(account domain.Account, agent, stamp string, ca
 // shipped agent has a login command.
 func signInSteps(agent string, profile harness.Profile) string {
 	if profile.LoginCommand == "" {
-		return "aether terminal, then " + agent + "'s own sign-in"
+		return "cloudfield terminal, then " + agent + "'s own sign-in"
 	}
-	return "dashboard Agents page, or aether agent login " + agent
+	return "dashboard Agents page, or cloudfield agent login " + agent
 }
 
 // environmentSignsIn reports whether a variable the workspace sets signs
@@ -350,7 +351,7 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 	}
 	if login.account.Login.Added() {
 		login.name = s.addedLoginName(ctx, login.account, login.agent)
-		if login.fileProblem, err = s.addedLoginProblem(login.account, login.agent); err != nil {
+		if login.fileProblem, err = AddedLoginProblem(s.cfg.Logins, login.account, login.agent); err != nil {
 			return runLogin{}
 		}
 		if login.stamp, err = s.cfg.Logins.Stamp(login.account.Member, login.agent, login.account.Login); err != nil {
@@ -398,7 +399,7 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 	s.loginRefused(login.account, login.agent, login.stamp, cause)
 	steps, which := signInSteps(login.agent, login.profile), login.label+" login"
 	if login.name != "" {
-		steps, which = readdSteps(login.agent, login.name), which+" "+login.name
+		steps, which = s.readdSteps(login.account, login.agent, login.name), which+" "+login.name
 	}
 	switch {
 	case login.fileProblem != "" && how == refusedRestarting:
@@ -406,17 +407,23 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 	case login.fileProblem != "":
 		return fmt.Sprintf("%s's %s is signed out. Sign in: %s", login.owner, which, steps)
 	case how == refusedRestarting:
-		return fmt.Sprintf("Cloudfield restarted the agent to reread %s's login: send the message again. Refused again? Sign in: %s", login.owner, steps)
+		return fmt.Sprintf("Cloudfield restarted the agent to reread %s's login: send it again. Refused again? Sign in: %s", login.owner, steps)
 	case how == refusedAfterRestart:
 		return fmt.Sprintf("a restart did not help. Start a new session, or if %s's %s is signed out, sign in: %s", login.owner, which, steps)
 	}
 	return fmt.Sprintf("%s's %s may be signed out. Sign in: %s", login.owner, which, steps)
 }
 
-// readdSteps is how the owner of agent's added login name signs it in
-// again: a login is signed in once, when it is added.
-func readdSteps(agent, name string) string {
-	return fmt.Sprintf("its owner removes it and adds it again, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s", name, agent, name)
+// readdSteps is how the owner of agent's added login name, account's,
+// signs it in again: Sign in again keeps the login, and the CLI removes it
+// and adds it again, with --console for a login that recorded a Console
+// sign-in.
+func (s *Scheduler) readdSteps(account domain.Account, agent, name string) string {
+	flags := ""
+	if recorded, err := s.cfg.Logins.Identity(account.Member, agent, account.Login); err == nil && recorded.Kind == memberhome.LoginConsole {
+		flags = " --console"
+	}
+	return fmt.Sprintf("its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s%s", name, agent, name, flags)
 }
 
 // turnWorked forgets a refusal on the run's account once a turn there ends

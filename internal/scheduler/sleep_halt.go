@@ -1,0 +1,230 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// haltLive halts an idle open session's VM in memory instead of saving it.
+// The agent's session and the diff watch stay attached: a halted guest
+// sends them nothing, and the wake only runs the guest again. The terminals
+// are let go of as a save lets go of them, so a member who types in one
+// reattaches it, which wakes the session. A halt that fails, or one the
+// agent started a turn under, takes the terminals up again and the run
+// stays awake. Caller holds entry.lifecycleMu, set sleeping and marked the
+// run asleep.
+func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime.HaltRuntime) error {
+	if s.agentWorking(entry) {
+		return errors.Join(errStayAwake, s.unmarkAsleep(entry))
+	}
+	s.mu.Lock()
+	cid := entry.containerID
+	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
+	// From here exec and terminal recovery treat the VM as frozen.
+	entry.paused = true
+	s.mu.Unlock()
+	detachErrs, acpDriven := s.detachTerminals(ctx, entry)
+	if acpDriven {
+		if err := s.cfg.PTY.StopSession(ctx, ptyhost.RunSession(entry.runID)); err != nil && !errors.Is(err, ptyhost.ErrNoSession) {
+			detachErrs = append(detachErrs, fmt.Errorf("let go of the agent's terminal: %w", err))
+		}
+	}
+	detachErr := errors.Join(detachErrs...)
+	err := vms.Halt(ctx, cid)
+	// Nothing would run the VM again for a turn the agent started meanwhile.
+	if err == nil && s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != "" {
+		err = errors.Join(errStayAwake, vms.Unhalt(context.WithoutCancel(ctx), cid))
+	}
+	if err != nil {
+		s.mu.Lock()
+		entry.paused = false
+		if !errors.Is(err, errStayAwake) {
+			entry.saveFailedAt = time.Now().UTC()
+		}
+		s.mu.Unlock()
+		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), entry), s.unmarkAsleep(entry))
+	}
+	s.mu.Lock()
+	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
+	s.mu.Unlock()
+	s.endSleep(entry, true)
+	return detachErr
+}
+
+// runHalted reports whether run's VM is halted in memory, so its guest
+// answers nothing. One the brake also froze is not asked: a frozen monitor
+// answers nothing until the call times out.
+func (s *Scheduler) runHalted(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	entry := s.runs[run]
+	var cid runtime.ID
+	if entry != nil {
+		cid = entry.containerID
+	}
+	s.mu.Unlock()
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	return ok && entry != nil && !s.vmFrozen(cid) && vms.Halted(ctx, cid)
+}
+
+// takeUpTerminals takes up the agent's terminal of entry's VM, which a halt
+// let go of, and has the development terminals reattach behind it: they
+// also reattach on their next use.
+func (s *Scheduler) takeUpTerminals(ctx context.Context, entry *supervised) error {
+	s.mu.Lock()
+	cid, acpDriven := entry.containerID, entry.acp && !entry.appServer
+	s.mu.Unlock()
+	att, err := s.cfg.Runtime.Attach(ctx, cid)
+	if err != nil {
+		return err
+	}
+	if acpDriven {
+		err = s.cfg.PTY.StartSession(ctx, ptyhost.RunSession(entry.runID), att)
+	} else {
+		err = s.entryDriver(entry).Resume(ctx, entry, att)
+	}
+	if err != nil {
+		_ = att.Close()
+		return fmt.Errorf("take up the agent's terminal: %w", err)
+	}
+	s.goMove(func() {
+		if err := s.RecoverDevelopmentTerminals(s.superCtx, entry.runID); err != nil {
+			slog.Warn("scheduler: reattach to the terminals of a session that woke", "run", entry.runID, "error", err)
+		}
+	})
+	return nil
+}
+
+// wakeHeld runs entry's halted VM again and records the run awake. The
+// agent's session never left it, so nothing in the guest is started, and
+// no memory is admitted: the VM held it all along. Only the diff watch may
+// need starting, after a take-up. A wake that fails lets go of the agent,
+// and the caller wakes the VM as one a server restart left in memory, or
+// starts it from its disk if it is gone.
+// Caller holds entry.lifecycleMu.
+func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error) {
+	s.mu.Lock()
+	cid, running := entry.containerID, entry.asleepRunning
+	s.mu.Unlock()
+	defer s.needGuest(cid)()
+	defer func() {
+		if err == nil {
+			return
+		}
+		s.mu.Lock()
+		entry.paused, entry.asleepRunning, entry.asleepHeld = true, running, false
+		s.mu.Unlock()
+		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
+		defer cancel()
+		_ = s.whileLettingGo(letGoCtx, entry, func() error { return nil })
+	}()
+	if err = s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+		return err
+	}
+	runtime.Step(ctx, "resume")
+	s.mu.Lock()
+	entry.paused, entry.asleepHalted = false, false
+	s.mu.Unlock()
+	// Still attached after haltLive; a take-up after a restart starts none.
+	err = s.cfg.Git.StartDiffWatch(ctx, entry.workspaceID, entry.runID)
+	runtime.Part(ctx, "diff_watch")
+	if err != nil {
+		return err
+	}
+	if err = s.takeUpTerminals(ctx, entry); err != nil {
+		return err
+	}
+	runtime.Step(ctx, "terminal")
+	s.mu.Lock()
+	entry.asleepRunning, entry.asleepHeld = false, false
+	s.mu.Unlock()
+	return s.recordAwake(entry)
+}
+
+// unloadIdle saves to disk a sleeping session's VM that has held its memory
+// for VMUnloadAfter. It runs the guest again first, so the save syncs and
+// trims it as the save of any idle VM does, and a wake that arrives before
+// the guest is paused again ends the save. A VM this server is not attached
+// to, as a restart left it, is halted again when its save fails. A save
+// without room on disk is not started, and the VM stays halted, as does one
+// the memory brake froze, which the memory guard saves as it stands. One
+// that died holds no memory any more: its next wake starts it from its disk.
+func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
+	entry.lifecycleMu.Lock()
+	defer entry.lifecycleMu.Unlock()
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	saver, saves := s.saver(cid)
+	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !saves || !halts || s.vmFrozen(cid) {
+		return errStayAwake
+	}
+	if info, inspectErr := s.cfg.Runtime.Inspect(ctx, cid); errors.Is(inspectErr, runtime.ErrNotFound) || inspectErr == nil && info.Exited {
+		s.mu.Lock()
+		entry.asleepRunning = false
+		s.mu.Unlock()
+		s.publishSleep(entry)
+		return nil
+	}
+	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
+	if err != nil {
+		s.mu.Lock()
+		stampSaveLocked(entry, err)
+		s.mu.Unlock()
+		return err
+	}
+	release()
+	s.mu.Lock()
+	held := entry.asleepHeld
+	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
+		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
+		s.mu.Unlock()
+		return errStayAwake
+	}
+	if held {
+		entry.sleeping = true
+		entry.sleepDone = make(chan struct{})
+	}
+	s.mu.Unlock()
+	if !held {
+		defer s.markSaving(entry)()
+	}
+	if err = s.clearForeignPack(ctx, entry); err != nil {
+		if held {
+			s.endSleep(entry, true)
+		}
+		return err
+	}
+	if err = vms.Unhalt(ctx, cid); err != nil {
+		s.mu.Lock()
+		entry.saveFailedAt = time.Now().UTC()
+		s.mu.Unlock()
+		if held {
+			s.endSleep(entry, true)
+		}
+		return err
+	}
+	s.mu.Lock()
+	entry.asleepHeld, entry.asleepHalted = false, false
+	s.mu.Unlock()
+	if !held {
+		if err = s.saveRecoveredAsleep(ctx, entry, saver); err != nil {
+			haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
+			s.mu.Lock()
+			entry.asleepHalted = haltErr == nil
+			s.mu.Unlock()
+			return errors.Join(err, haltErr)
+		}
+		s.publishSleep(entry)
+		return nil
+	}
+	defer s.countBackgroundSave(entry, causeIdleSleep, s.agentTasksAlive(entry.runID))
+	return s.saveMarked(ctx, entry, saver, false)
+}

@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { assistantLabel, assistantTriggerID, useAssistantAvailable } from '@/components/assistant/button'
 import { Bell, Ellipsis, List, Plus, Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useUpdateNotice } from '@/components/update-banner'
 import { canLaunch, launchBlocked } from '@/lib/commands'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { useKeyboardUp } from '@/lib/keyboard-inset'
@@ -71,6 +72,8 @@ export function PhoneTabBar() {
   const moreOpen = useStore((s) => s.sidebarDrawerOpen)
   const setMoreOpen = useStore((s) => s.setSidebarDrawerOpen)
   const asking = useAskingCount()
+  // The sidebar's update line is inside More on a phone.
+  const update = useUpdateNotice()
   const assistant = useAssistantAvailable()
   const coarse = useMediaQuery(coarsePointer)
   const attention = useAttentionSupported()
@@ -82,6 +85,7 @@ export function PhoneTabBar() {
   // A mouse and a hardware keyboard leave the screen alone, so only touch hides the bar.
   const hidden = useKeyboardUp(typingTarget) && coarse
   const bar = useRef<HTMLElement>(null)
+  const pressed = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
     const element = bar.current
     if (!element) return
@@ -100,7 +104,24 @@ export function PhoneTabBar() {
 
   return (
     <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
-      <ul className="flex items-stretch px-1">
+      <ul
+        className="flex items-stretch px-1"
+        // Tabs come and go as the member loads, and a touch's click goes to the tab under the finger when it lifts, not the one it pressed.
+        onPointerDownCapture={(event) => {
+          pressed.current = event.pointerType === 'touch' ? (event.target as Element).closest('button') : null
+        }}
+        onPointerCancelCapture={() => {
+          pressed.current = null
+        }}
+        onClickCapture={(event) => {
+          const from = pressed.current
+          pressed.current = null
+          const to = (event.target as Element).closest('button')
+          if (from === null || to === null || to === from || event.detail === 0) return
+          event.stopPropagation()
+          from.click()
+        }}
+      >
         {attention && (
           <Tab
             label="Needs you"
@@ -135,10 +156,13 @@ export function PhoneTabBar() {
             onClick={() => setAssistantOpen(!assistantOpen)}
           />
         )}
+        {/* Where the Assistant tab was, so New stays on the centre line with two tabs either side. */}
+        {attention && canLaunch({ cap, role }) && !assistant && <li aria-hidden className="flex-1" />}
         <Tab
           id="sidebar-drawer-trigger"
           label="More"
-          aria-label="More pages"
+          aria-label={update ? `More pages, ${update.title ?? update.text}` : 'More pages'}
+          dot={update !== null}
           icon={<Ellipsis />}
           active={moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you')}
           aria-expanded={moreOpen}

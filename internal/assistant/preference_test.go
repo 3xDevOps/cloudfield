@@ -62,7 +62,7 @@ func newPrefFixture(t *testing.T) *prefFixture {
 	fake := &actionServer{}
 	f.svc = New(Config{Dir: filepath.Join(f.dir, "assistant"), Store: db, Host: f.host, Preferences: f.prefs, Caller: func(domain.MemberID) tools.Caller { return fake }})
 	t.Cleanup(func() { _ = f.svc.Close() })
-	f.m = f.svc.member(alice.ID)
+	f.m = inTurn(f.svc.member(alice.ID))
 
 	sock, err := os.MkdirTemp("", "pref-")
 	if err != nil {
@@ -122,8 +122,8 @@ func errCode(err error) int {
 	if err == nil {
 		return 0
 	}
-	if i := strings.LastIndex(err.Error(), "[aether error "); i >= 0 {
-		_, _ = fmt.Sscanf(err.Error()[i:], "[aether error %d]", &code)
+	if i := strings.LastIndex(err.Error(), "[cloudfield error "); i >= 0 {
+		_, _ = fmt.Sscanf(err.Error()[i:], "[cloudfield error %d]", &code)
 	}
 	return code
 }
@@ -230,7 +230,7 @@ func TestMemoryOffRefusesReadingAndSavingButNotForgetting(t *testing.T) {
 	f := newPrefFixture(t)
 	var ids []string
 	for _, text := range []string{"Prefer table output", "Prefer short answers"} {
-		res, err := f.prefs.Add(t.Context(), f.m.id, text, "", protocol.PreferenceSourceSettings, "")
+		res, err := f.prefs.Add(t.Context(), f.m.id, text, "", protocol.PreferenceSourceSettings, "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -341,7 +341,7 @@ func TestMyPreferencesFitTheirBudgetAsEncoded(t *testing.T) {
 	f := newPrefFixture(t)
 	for i := range 30 {
 		if _, err := f.prefs.Add(t.Context(), f.m.id, fmt.Sprintf("Prefer table output for report number %d in the weekly summary", i), "",
-			protocol.PreferenceSourceSettings, ""); err != nil {
+			protocol.PreferenceSourceSettings, "", true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -362,7 +362,7 @@ func TestMyPreferencesFitTheirBudgetAsEncoded(t *testing.T) {
 // call.
 func TestSocketRefusesTheForgetCardsRead(t *testing.T) {
 	f := newPrefFixture(t)
-	res, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "")
+	res, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestForgetShowsTheTextAndTellsTheNextPrompt(t *testing.T) {
 // nothing: the member approved the text the card showed.
 func TestForgetKeepsAPreferenceChangedWhileItsCardWaits(t *testing.T) {
 	f := newPrefFixture(t)
-	saved, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "")
+	saved, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestForgetKeepsAPreferenceChangedWhileItsCardWaits(t *testing.T) {
 // A forget whose held approval was discarded must not run.
 func TestForgetWithoutItsApprovalIsRefused(t *testing.T) {
 	f := newPrefFixture(t)
-	saved, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "")
+	saved, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestForgetWithoutItsApprovalIsRefused(t *testing.T) {
 	}
 	c := f.svc.preferenceCaller(f.m, nil)
 	conv, cancel := context.WithCancel(context.Background())
-	f.m.actions.hold(conv, protocol.AssistantAction{Method: protocol.MethodAssistantForget}, raw, saved.Preference.UpdatedAt)
+	f.m.actions.hold(conv, protocol.AssistantAction{Method: protocol.MethodAssistantForget}, raw, saved.Preference.UpdatedAt, nil, "")
 	cancel()
 	var refused *protocol.Error
 	if _, err = c.forget(t.Context(), raw); !errors.As(err, &refused) || refused.Code != protocol.CodeDenied || !strings.Contains(err.Error(), "approval for this forget is gone") {
@@ -498,7 +498,7 @@ func TestAutoApprovalNeverPassesAPreference(t *testing.T) {
 // preferences it read earlier in the conversation.
 func TestEveryPromptWhileMemoryIsOffSaysSo(t *testing.T) {
 	f := newPrefFixture(t)
-	if _, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, ""); err != nil {
+	if _, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatal(err)
 	}
 	on, off := true, false
@@ -563,10 +563,10 @@ func TestWorkspacePreferencesFollowTheView(t *testing.T) {
 	if err := f.db.CreateWorkspace(ctx, ws); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.prefs.Add(ctx, f.m.id, "Prefer pnpm here", string(ws.ID), protocol.PreferenceSourceSettings, ""); err != nil {
+	if _, err := f.prefs.Add(ctx, f.m.id, "Prefer pnpm here", string(ws.ID), protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.prefs.Add(ctx, f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, ""); err != nil {
+	if _, err := f.prefs.Add(ctx, f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := f.mine(); len(list) != 1 || list[0].Scope != "all" {
@@ -682,7 +682,7 @@ func TestQuotedSkipsPastedText(t *testing.T) {
 // other words.
 func TestCarriesPreferenceMatchesWholeWords(t *testing.T) {
 	f := newPrefFixture(t)
-	if _, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, ""); err != nil {
+	if _, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatal(err)
 	}
 	for task, want := range map[string]bool{
@@ -733,7 +733,7 @@ func refusingAssistant(t *testing.T) (*Service, *member, *preference.Service, pr
 		Caller: func(domain.MemberID) tools.Caller { return noAgents{} }})
 	t.Cleanup(func() { _ = s.Close() })
 	m := s.member(alice.ID)
-	saved, err := prefs.Add(t.Context(), alice.ID, "Prefer table output", "", protocol.PreferenceSourceSettings, "")
+	saved, err := prefs.Add(t.Context(), alice.ID, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

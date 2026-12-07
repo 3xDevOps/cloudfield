@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	// MethodAttentionList lists what needs the caller: the dashboard's Needs
@@ -11,8 +14,9 @@ const (
 	// refused while another member holds the run's control.
 	MethodRunInputRespond = "run.input.respond"
 
-	// The data.reason of the CodeConflict run.input.respond and
-	// run.interrupt return while another member holds the run's control.
+	// The data.reason of the CodeConflict run.input.respond, run.interrupt
+	// and run.option.set return while another member holds the run's
+	// control.
 	ErrorReasonControlHeld = "control_held"
 
 	RunInputRespondAnswered        = "answered"
@@ -31,33 +35,81 @@ const (
 	AttentionKindNeedsInput    = "needs-input"
 	AttentionKindReady         = "ready"
 	AttentionKindFailed        = "failed"
+	// AttentionKindEnded is a session the server ended, failed with no
+	// report from its agent or interrupted, that no member has opened since.
+	AttentionKindEnded = "ended"
+	// AttentionKindAsk is a question a session asked its owner
+	// (question.answer), listed by question, beside the session's own row.
+	// Only workspaces with the questions setting on list it.
+	AttentionKindAsk = "ask"
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every
-// workspace.
+// workspace. DefaultedSince (RFC 3339) lists in Defaulted the defaults
+// taken after it; empty is the last AttentionDefaultedFor.
 type AttentionListParams struct {
-	WorkspaceID string `json:"workspace_id,omitempty"`
+	WorkspaceID    string `json:"workspace_id,omitempty"`
+	DefaultedSince string `json:"defaulted_since,omitempty"`
 }
 
+// AttentionListResult.Defaulted lists the ask items of the caller's
+// sessions, live or ended, whose question took its default while nobody
+// answered; they ask nothing, so they are not in Items.
 type AttentionListResult struct {
-	Items []AttentionItem `json:"items"`
+	Items     []AttentionItem `json:"items"`
+	Defaulted []AttentionItem `json:"defaulted,omitempty"`
+	// ReadAt is the server time the read began (RFC 3339), set when a
+	// workspace read has the questions setting on: a caller that showed
+	// this result has seen every default up to it.
+	ReadAt string `json:"read_at,omitempty"`
 }
+
+// AttentionDefaultedFor is how far back Defaulted reaches without
+// DefaultedSince.
+const AttentionDefaultedFor = 24 * time.Hour
 
 // AttentionItem is one run that needs the caller. Reason is worded as the
 // dashboard's Needs you row. Since is RFC 3339, empty when unknown. The
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
-// queued-message.
+// queued-message, Question for ask. Stalled names the fact behind a stalled session's item
+// (domain.Stall).
 type AttentionItem struct {
-	Kind        string            `json:"kind"`
-	RunID       string            `json:"run_id"`
-	WorkspaceID string            `json:"workspace_id"`
-	Title       string            `json:"title"`
-	Harness     string            `json:"harness"`
-	Reason      string            `json:"reason"`
-	Since       string            `json:"since,omitempty"`
-	Request     *AttentionRequest `json:"request,omitempty"`
-	Message     *AttentionMessage `json:"message,omitempty"`
+	Kind        string             `json:"kind"`
+	RunID       string             `json:"run_id"`
+	WorkspaceID string             `json:"workspace_id"`
+	Title       string             `json:"title"`
+	Harness     string             `json:"harness"`
+	Reason      string             `json:"reason"`
+	Since       string             `json:"since,omitempty"`
+	Stalled     string             `json:"stalled,omitempty"`
+	Request     *AttentionRequest  `json:"request,omitempty"`
+	Message     *AttentionMessage  `json:"message,omitempty"`
+	Question    *AttentionQuestion `json:"question,omitempty"`
+}
+
+// AttentionQuestion is an ask item's question, answered with
+// question.answer by option id or, for a person, in words. State is open,
+// or defaulted for one that took its default while nobody answered.
+// Answers says the caller may answer it now, as question.answer admits
+// them: a defaulted one takes a late answer only while its session is
+// live. Ended says the session ended; ToParent that an answer then
+// reaches its live parent session, as nothing else would read it.
+type AttentionQuestion struct {
+	ID       string            `json:"id"`
+	Text     string            `json:"text"`
+	Source   string            `json:"source"`
+	Options  []AttentionOption `json:"options,omitempty"`
+	Pick     string            `json:"pick,omitempty"`
+	Reason   string            `json:"reason,omitempty"`
+	Default  string            `json:"default,omitempty"`
+	Deadline string            `json:"deadline,omitempty"`
+	Urgency  string            `json:"urgency"`
+	InPerson bool              `json:"in_person,omitempty"`
+	State    string            `json:"state"`
+	Ended    bool              `json:"ended,omitempty"`
+	ToParent bool              `json:"to_parent,omitempty"`
+	Answers  bool              `json:"answers,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with
@@ -73,6 +125,9 @@ type AttentionRequest struct {
 	// URL is the page a link request asks the person to open; it is set
 	// only on a link request, which is otherwise a question.
 	URL string `json:"url,omitempty"`
+	// ToolKind is the ACP kind of the tool call a permission request is
+	// about, such as execute or switch_mode.
+	ToolKind string `json:"tool_kind,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,
@@ -85,11 +140,13 @@ type AttentionOption struct {
 
 // AttentionMessage is a room question to the run's owner (answered with a
 // run.room.post reply), or a queued message its controller decides with
-// run.room.decide. From is the sender's member id.
+// run.room.decide. From is the sender's member id, and Via is RoomMessage.Via:
+// under "agent mail" the server wrote the message for the run's owner.
 type AttentionMessage struct {
 	ID   string `json:"id"`
 	Body string `json:"body"`
 	From string `json:"from,omitempty"`
+	Via  string `json:"via,omitempty"`
 }
 
 // RunInputRespondParams is RunInputAnswerParams without the lease.
@@ -98,6 +155,8 @@ type RunInputRespondParams struct {
 	RequestID string         `json:"request_id"`
 	OptionID  string         `json:"option_id"`
 	Values    map[string]any `json:"values,omitempty"`
+	Always    string         `json:"always,omitempty"`
+	Client    string         `json:"client,omitempty"`
 }
 
 // RunInputRespondResult.Status is RunInputRespondAnswered, or

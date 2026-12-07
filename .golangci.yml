@@ -18,6 +18,8 @@ linters:
           files:
             - "**/internal/edge/service/**"
             - "**/internal/edge/relay/**"
+            - "**/internal/edge/regional/**"
+            - "**/internal/edge/addrlimit/**"
             - "**/internal/edge/store/**"
           deny:
             - pkg: github.com/3xDevOps/cloudfield/internal/sshd$

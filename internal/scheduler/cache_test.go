@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,8 +52,7 @@ func requireCacheExists(t *testing.T, path string, want bool) {
 }
 
 func TestCachePressureSeparatesRunAndPermanentTerminalPools(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)} })
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +134,7 @@ func TestCacheTerminalCreateGapDoesNotBlockSweepOrLoseData(t *testing.T) {
 }
 
 func TestProtectedCacheTrimsOldestGoBuildEntriesToMemberCap(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)} })
 	run, _ := e.launchFake(t, "go builder")
 	member := run.HomeMember()
 	if _, err := e.sched.EnsureTerminal(t.Context(), member); err != nil {
@@ -165,7 +164,7 @@ func TestProtectedCacheTrimsOldestGoBuildEntriesToMemberCap(t *testing.T) {
 	oldest := write(filepath.Join(runs, "go-build", "ab", "oldest-d"), entry, 5*time.Hour)
 	older := write(filepath.Join(terminal, "go-build", "cd", "older-a"), entry, 4*time.Hour)
 	newer := write(filepath.Join(runs, "go-build", "ab", "newer-d"), entry, 3*time.Hour)
-	inUse := write(filepath.Join(runs, "go-build", "ab", "in-use-a"), entry, goBuildCacheInUseAge-time.Minute)
+	inUse := write(filepath.Join(runs, "go-build", "ab", "in-use-a"), entry, disk.GoBuildInUseAge-time.Minute)
 	other := write(filepath.Join(runs, "go-build", "ab", "other"), 0, 6*time.Hour)
 	e.sched.sweepCaches(t.Context(), false)
 	requireCacheExists(t, oldest, false)
@@ -267,7 +266,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	path := writeCacheFixture(t, e, e.member.ID, "terminal", 4096)
 	tag := memberImageRepo(e.member.ID) + ":obsolete"
 	e.rt.images = map[string]string{tag: "image"}
-	e.rt.holdImage(tag, true)
+	e.rt.removeImageErr = errors.New("test: daemon unreachable")
 	if err := e.db.DeleteMember(t.Context(), e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +276,7 @@ func TestDeletedMemberImageFailureRetainsDiscoverableRetry(t *testing.T) {
 	if err != nil || info.CleanupError == "" || !e.rt.hasImage(tag) {
 		t.Fatalf("failed image retry lost: %+v, %v", info, err)
 	}
-	e.rt.holdImage(tag, false)
+	e.rt.removeImageErr = nil
 	e.sched.sweepCaches(t.Context(), false)
 	if e.rt.hasImage(tag) {
 		t.Fatal("normal maintenance did not retry removed-member image")
@@ -368,8 +367,9 @@ func (r slowWaitRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitS
 }
 
 func TestSlowRuntimeDoesNotKeepAStoppedTerminalsCache(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = slowWaitRuntime{&cacheImageRuntime{fakeRuntime: e.rt}}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Runtime = slowWaitRuntime{&cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}}
+	})
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -393,9 +393,11 @@ func TestLegacyCacheExplicitChoicesSurviveInactiveSweep(t *testing.T) {
 	for _, source := range []string{"image", "idle workspace edit", "idle workspace secret", "profile plan"} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
-			rt := &cacheImageRuntime{fakeRuntime: e.rt, user: "1000:1000"}
-			e.sched.cfg.Runtime = rt
+			var rt *cacheImageRuntime
+			e := newTestEnv(t, func(cfg *Config) {
+				rt = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), user: "1000:1000"}
+				cfg.Runtime = rt
+			})
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -460,16 +462,18 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 	for _, failure := range []string{"store", "image", "unsupported inspection"} {
 		t.Run(failure, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
-			rt := &cacheImageRuntime{fakeRuntime: e.rt}
-			e.sched.cfg.Runtime = rt
+			var rt *cacheImageRuntime
+			e := newTestEnv(t, func(cfg *Config) {
+				if failure != "unsupported inspection" {
+					rt = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
+					cfg.Runtime = rt
+				}
+			})
 			switch failure {
 			case "store":
 				e.sched.cfg.Store = cacheConfigReadFailure{e.db}
 			case "image":
 				rt.err = errors.New("image unavailable")
-			case "unsupported inspection":
-				e.sched.cfg.Runtime = e.rt
 			}
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
@@ -491,8 +495,14 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 			if readErr != nil || !strings.Contains(failed.CleanupError, unrelated) {
 				t.Fatalf("configuration failure erased another cleanup error: %+v, %v", failed, readErr)
 			}
+			if rt == nil {
+				if err = e.sched.Close(); err != nil {
+					t.Fatal(err)
+				}
+				rt = &cacheImageRuntime{fakeRuntime: e.rt}
+				e.sched = e.newScheduler(t, rt, newFakePTY())
+			}
 			e.sched.cfg.Store = e.db
-			e.sched.cfg.Runtime = rt
 			rt.err = nil
 			e.sched.sweepCaches(t.Context(), true)
 			requireCacheExists(t, legacy, false)
@@ -509,12 +519,13 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 }
 
 func TestCacheDefaultsPreserveImageSettingsWithExplicitPlanPrecedence(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt, env: map[string]string{
-		"npm_config_cache": "/image/npm", "PIP_CACHE_DIR": "", "GOCACHE": "/image/go",
-		"YARN_CACHE_FOLDER": "/image/yarn",
-		"SECRET_TOKEN":      "never-copy", "HOME": "/image/home",
-	}}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), env: map[string]string{
+			"npm_config_cache": "/image/npm", "PIP_CACHE_DIR": "", "GOCACHE": "/image/go",
+			"YARN_CACHE_FOLDER": "/image/yarn",
+			"SECRET_TOKEN":      "never-copy", "HOME": "/image/home",
+		}}
+	})
 	e.ws.Environment.Variables["GOCACHE"] = "/workspace/go"
 	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), nil, e.ws, e.member,
 		harness.Profile{Env: map[string]string{"UV_CACHE_DIR": "/profile/uv"}}, EnvironmentPurposeRun)
@@ -676,8 +687,9 @@ func TestLegacyCacheExplicitPathBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
-			e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt, env: map[string]string{"UV_CACHE_DIR": tc.value}}
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), env: map[string]string{"UV_CACHE_DIR": tc.value}}
+			})
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -706,6 +718,7 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
 	e.rt.holdImage(busy, true)
+	writeImageRecord(t, e, old, busy)
 	e.sched.sweepCaches(t.Context(), false)
 	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
 		t.Fatal("sweep removed a current, in-use or unrelated image")
@@ -715,19 +728,190 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	}
 }
 
-func TestSweepRemovesUnusedBrowserImages(t *testing.T) {
+// Another server on the same Docker daemon may run any browser tag; only
+// the ones Docker created a companion from for this server are its to remove.
+func TestSweepRemovesOnlyRecordedBrowserImages(t *testing.T) {
 	e := newTestEnv(t, nil)
 	repo := "registry.example/aether-browser"
-	current, old, busy := repo+":v0.2.0", repo+":v0.1.0", repo+":v0.0.9"
+	current, recorded, other := repo+":v0.3.0", repo+":v0.2.0", repo+":v0.1.0"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "registry.example/aether-standard:v2", "registry.example/aether-standard:v2"
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
-	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
-	e.rt.holdImage(busy, true)
+	e.rt.images = map[string]string{current: "image", recorded: "image", other: "image"}
+	writeImageRecord(t, e, recorded)
 	e.sched.sweepCaches(t.Context(), false)
-	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
-		t.Fatal("sweep removed a current, in-use or unrelated browser image")
+	if e.rt.hasImage(recorded) {
+		t.Fatal("sweep kept an unused browser tag this server recorded")
 	}
-	if e.rt.hasImage(old) {
-		t.Fatal("sweep kept an unused browser image tag")
+	if !e.rt.hasImage(current) || !e.rt.hasImage(other) {
+		t.Fatalf("sweep removed the current or an unrecorded browser tag: %v", e.rt.images)
+	}
+	if got := readImageRecord(t, e); got != "registry.example/aether-standard:v2\n" {
+		t.Fatalf("record = %q, want the removed browser tag dropped", got)
+	}
+}
+
+func writeImageRecord(t *testing.T, e *testEnv, tags ...string) {
+	t.Helper()
+	data := ""
+	for _, tag := range tags {
+		data += tag + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(e.sched.cfg.StateDir, "default-images"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readImageRecord(t *testing.T, e *testEnv) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.sched.cfg.StateDir, "default-images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Another server on the same Docker daemon runs tags of the same
+// repository; only the tags this server recorded are its to remove.
+func TestSweepKeepsStandardImagesThisServerNeverRan(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, other := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", other: "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(other) {
+		t.Fatal("first sweep removed a tag this server never ran")
+	}
+	if got := readImageRecord(t, e); got != current+"\n" {
+		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v3", repo+":v3"
+	e.rt.images[repo+":v3"] = "image"
+	e.sched.sweepCaches(t.Context(), false)
+	if e.rt.hasImage(current) {
+		t.Fatal("sweep kept the replaced image this server ran")
+	}
+	if !e.rt.hasImage(other) {
+		t.Fatal("sweep removed a tag this server never ran")
+	}
+	if got := readImageRecord(t, e); got != repo+":v3\n" {
+		t.Fatalf("record = %q, want the removed tag dropped", got)
+	}
+}
+
+func TestSweepSeedsTheRecordFromThisServersReferences(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, previous := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", previous: "image"}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if got := readImageRecord(t, e); got != previous+"\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's image seeded", got)
+	}
+}
+
+func TestCustomStandardImageServerSweepsNoDefaultImage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	def, other := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "busybox:1.36", def
+	e.rt.images = map[string]string{def: "image", other: "image", "busybox:1.36": "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if len(e.rt.images) != 3 {
+		t.Fatalf("a custom-image server removed default images: %v", e.rt.images)
+	}
+	if got := readImageRecord(t, e); got != "" {
+		t.Fatalf("record = %q, want nothing recorded", got)
+	}
+}
+
+func TestSweepRemovesNothingWithAnUnreadableRecord(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, old := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old, "not a tag")
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(old) {
+		t.Fatal("sweep removed an image while its record was unreadable")
+	}
+	if got := readImageRecord(t, e); got != old+"\nnot a tag\n" {
+		t.Fatalf("record = %q, want it left for a person to inspect", got)
+	}
+}
+
+func TestSweepRemovesNothingWithATruncatedRecordLine(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, old := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old, repo+":")
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(old) {
+		t.Fatal("sweep removed an image while its record held a truncated line")
+	}
+}
+
+// vmTaggedRuntime keeps its own image store, as the VM runtime does under
+// the server's data directory; its embedded fakeRuntime is the shared
+// Docker daemon.
+type vmTaggedRuntime struct {
+	*fakeRuntime
+	tags []string
+}
+
+func (r *vmTaggedRuntime) VMImageTags(repo string) ([]string, error) {
+	var out []string
+	for _, tag := range r.tags {
+		if strings.HasPrefix(tag, repo+":") {
+			out = append(out, tag)
+		}
+	}
+	return out, nil
+}
+
+func (r *vmTaggedRuntime) UntagVMImage(tag string) error {
+	r.tags = slices.DeleteFunc(r.tags, func(t string) bool { return t == tag })
+	return nil
+}
+
+func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo, browserRepo := "registry.example/aether-standard", "registry.example/aether-browser"
+	digested := repo + ":v1@sha256:" + strings.Repeat("a", 64)
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v2", repo+":v2"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.2.0", browserRepo+":v0.2.0"
+	e.rt.images = map[string]string{repo + ":v1": "image", repo + ":v2": "image", browserRepo + ":v0.1.0": "image"}
+	vms := &vmTaggedRuntime{fakeRuntime: e.rt, tags: []string{repo + ":v1", digested, repo + ":v2", browserRepo + ":v0.1.0", browserRepo + ":v0.2.0", "registry.example/other:v1"}}
+	e.sched.cfg.Runtime = vms
+	e.sched.sweepCaches(t.Context(), false)
+	if want := []string{repo + ":v2", browserRepo + ":v0.2.0", "registry.example/other:v1"}; !slices.Equal(vms.tags, want) {
+		t.Fatalf("VM store tags = %v, want %v", vms.tags, want)
+	}
+	if !e.rt.hasImage(repo+":v1") || !e.rt.hasImage(browserRepo+":v0.1.0") {
+		t.Fatal("sweep removed another server's Docker copy of a tag this server had only in its VM store")
+	}
+	if got := readImageRecord(t, e); got != repo+":v2\n" {
+		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v3", repo+":v3"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.3.0", browserRepo+":v0.3.0"
+	vms.tags = append(vms.tags, repo+":v3", browserRepo+":v0.3.0")
+	e.sched.sweepCaches(t.Context(), false)
+	if want := []string{"registry.example/other:v1", repo + ":v3", browserRepo + ":v0.3.0"}; !slices.Equal(vms.tags, want) {
+		t.Fatalf("VM store tags after an upgrade with a record = %v, want %v", vms.tags, want)
+	}
+	if e.rt.hasImage(repo + ":v2") {
+		t.Fatal("sweep kept the replaced Docker image this server recorded")
+	}
+	if got := readImageRecord(t, e); got != repo+":v3\n" {
+		t.Fatalf("record = %q, want the removed tag dropped", got)
 	}
 }
 
@@ -764,10 +948,130 @@ func TestALaunchTriedAgainUnaskedReclaimsNoDisk(t *testing.T) {
 		calls++
 		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 1}, nil
 	}
-	if _, err := e.sched.reserveRetry(t.Context()); !errors.Is(err, ErrDiskFull) {
+	if _, err := e.sched.reserveLaunch(t.Context(), "", true, nil); !errors.Is(err, ErrDiskFull) {
 		t.Fatalf("a retry under disk pressure = %v, want the refusal", err)
 	}
 	if calls != 1 {
 		t.Fatalf("a retry measured the disk %d times, want once and no reclaim pass", calls)
+	}
+	// One that may reclaim says so when it does, and measures again.
+	calls, reclaims := 0, 0
+	if _, err := e.sched.reserveLaunch(t.Context(), "", true, func() { reclaims++ }); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a retry that may reclaim, with nothing to reclaim = %v, want the refusal", err)
+	}
+	if reclaims != 1 || calls < 2 {
+		t.Fatalf("a retry that may reclaim reclaimed %d times and measured the disk %d times, want one reclaim and a fresh measurement", reclaims, calls)
+	}
+}
+
+// A server on the cloudfield-* names sweeps the aether-* tags of the images
+// it ran before the update too, and keeps one a terminal row, a container or
+// the current version under the other name still uses.
+func TestSweepCoversBothNamesOfTheSessionImages(t *testing.T) {
+	e := newTestEnv(t, nil)
+	host := "registry.example/"
+	current := host + "cloudfield-standard:v2"
+	twin, unused, kept, busy := host+"aether-standard:v2", host+"aether-standard:v0", host+"aether-standard:v1", host+"aether-standard:v0.5"
+	oldBrowser, newBrowser := host+"aether-browser:v1.0.0", host+"cloudfield-browser:v1.0.1"
+	unusedNew := host + "cloudfield-standard:v0"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = newBrowser, newBrowser
+	e.rt.images = map[string]string{current: "image", twin: "image", unused: "image", kept: "image", busy: "image", oldBrowser: "image", newBrowser: "image", unusedNew: "image"}
+	e.rt.holdImage(busy, true)
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: kept}); err != nil {
+		t.Fatal(err)
+	}
+	writeImageRecord(t, e, unused, kept, busy, unusedNew, oldBrowser)
+	e.sched.sweepCaches(t.Context(), false)
+	for _, image := range []string{current, twin, kept, busy, newBrowser} {
+		if !e.rt.hasImage(image) {
+			t.Errorf("sweep removed %s, which is current, the other name of the current tag, in use or not this version's browser", image)
+		}
+	}
+	for _, image := range []string{unused, unusedNew, oldBrowser} {
+		if e.rt.hasImage(image) {
+			t.Errorf("sweep kept the unused recorded image %s", image)
+		}
+	}
+}
+
+func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
+	e := newTestEnv(t, nil)
+	host := "registry.example/"
+	current, previous := host+"cloudfield-standard:v2", host+"aether-standard:v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "aether-standard:v2"}}
+	e.rt.images = map[string]string{current: "image", previous: "image"}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if got := readImageRecord(t, e); got != previous+"\n"+host+"aether-standard:v2\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's aether-* image seeded and the current tag under both names", got)
+	}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: current}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if e.rt.hasImage(previous) {
+		t.Fatal("sweep kept the aether-* image nothing references any more")
+	}
+}
+
+// Docker keeps an aether-* tag beside each cloudfield-* one it pulls; the
+// sweep after an update removes both.
+func TestSweepRemovesTheLegacyTagKeptBesideAPreviousVersion(t *testing.T) {
+	e := newTestEnv(t, nil)
+	host := "registry.example/"
+	previous, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = previous, previous
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: previous, Legacy: host + "aether-standard:v1"}}
+	e.rt.images = map[string]string{previous: "old", host + "aether-standard:v1": "old"}
+	e.sched.sweepCaches(t.Context(), false)
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "aether-standard:v2"}}
+	e.rt.images[current], e.rt.images[host+"aether-standard:v2"] = "new", "new"
+	e.sched.sweepCaches(t.Context(), false)
+	for _, image := range []string{previous, host + "aether-standard:v1"} {
+		if e.rt.hasImage(image) {
+			t.Errorf("sweep kept %s after the update", image)
+		}
+	}
+}
+
+// The two names of a previous release are one image: the sweep keeps both
+// while either is used, even by a container Docker would let it untag one
+// name under, and removes both once nothing uses them.
+func TestSweepKeepsOrRemovesBothNamesTogether(t *testing.T) {
+	host := "registry.example/"
+	legacy, cloudfield, current := host+"aether-standard:v1", host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
+	for _, c := range []struct {
+		name string
+		use  func(*testing.T, *testEnv)
+		kept bool
+	}{
+		{"a terminal row uses the new name", func(t *testing.T, e *testEnv) {
+			if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: cloudfield}); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"a container uses the new name", func(_ *testing.T, e *testEnv) { e.rt.holdImage(cloudfield, true) }, true},
+		{"nothing uses either", func(*testing.T, *testEnv) {}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+			e.rt.images = map[string]string{legacy: "old", cloudfield: "old", current: "new"}
+			e.rt.imageLabels = map[string]map[string]string{}
+			writeImageRecord(t, e, legacy, cloudfield)
+			c.use(t, e)
+			e.sched.sweepCaches(t.Context(), false)
+			if e.rt.hasImage(legacy) != c.kept || e.rt.hasImage(cloudfield) != c.kept {
+				t.Fatalf("%s present = %v, %s present = %v; want both %v", legacy, e.rt.hasImage(legacy), cloudfield, e.rt.hasImage(cloudfield), c.kept)
+			}
+			if recorded := strings.Contains(readImageRecord(t, e), legacy); recorded != c.kept {
+				t.Fatalf("record = %q; want %s recorded = %v", readImageRecord(t, e), legacy, c.kept)
+			}
+		})
 	}
 }

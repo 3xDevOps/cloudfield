@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -151,6 +152,91 @@ func TestStreamReturnsACancelledOpenWithoutProbing(t *testing.T) {
 	}
 }
 
+// A call cancelled on a connection that has ended still drops it, so the
+// next call redials instead of failing on the dead one.
+func TestSSHBackendDropsAnEndedConnectionOnACancelledCall(t *testing.T) {
+	shortenKeepalive(t, time.Minute, time.Minute)
+	home := testhome.Isolate(t)
+	server := listen(t)
+	signer, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(signer)
+	endServer := make(chan struct{})
+	go func() {
+		raw, aerr := server.Accept()
+		if aerr != nil {
+			return
+		}
+		conn, _, reqs, serr := ssh.NewServerConn(raw, serverConfig)
+		if serr != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		<-endServer
+		_ = conn.Close()
+	}()
+	b := NewSSHBackend(cli.Config{Addr: server.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")}).(*sshBackend)
+	t.Cleanup(func() { _ = b.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := b.live(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(endServer)
+	for {
+		_, err = conn.ControlContext(ctx)
+		if err != nil && strings.Contains(err.Error(), "the connection ended") {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the client did not see the connection end within 10s: %v", err)
+		}
+	}
+
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	_, err = b.callOnce(gone, protocol.MethodServerInfo, nil, false)
+	b.mu.Lock()
+	cached := b.conn
+	b.mu.Unlock()
+	if cached == conn {
+		t.Fatalf("a cancelled call on an ended connection (%v) kept the connection", err)
+	}
+}
+
+// A transport can return context.Canceled when its connection closes under
+// a request that was not cancelled; only the request's own context ending
+// counts as a cancel, so that failure drops the connection.
+func TestOwnCancelNeedsTheRequestsOwnContext(t *testing.T) {
+	live := context.Background()
+	gone, stop := context.WithCancel(live)
+	stop()
+	expired, expire := context.WithTimeout(live, time.Nanosecond)
+	defer expire()
+	<-expired.Done()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"transport cancel under a live request", live, context.Canceled, false},
+		{"transport deadline under a live request", live, context.DeadlineExceeded, false},
+		{"request cancelled", gone, context.Canceled, true},
+		{"request cancelled, wrapped", gone, fmt.Errorf("cli: subsystem: %w", context.Canceled), true},
+		{"request expired", expired, context.DeadlineExceeded, true},
+		{"request cancelled, connection ended", gone, io.EOF, false},
+	} {
+		if got := ownCancel(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: ownCancel = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A call whose connection went silent after the request left may have
 // reached the server. One unsafe to repeat fails without a replay, since a
 // replayed run.launch starts a second run; a read is answered over a new
@@ -273,6 +359,33 @@ func TestSSHBackendSlowCallFailsAlone(t *testing.T) {
 	}
 	if got := connections.Load(); got != 1 {
 		t.Fatalf("server accepted %d connections, want 1", got)
+	}
+}
+
+// agent.login.result waits while a sign-in's terminal opens, its container
+// starts and the member signs in, so it is answered past callTimeout.
+func TestSSHBackendWaitsOutALoginSignIn(t *testing.T) {
+	if bound, want := callBound(protocol.MethodAgentLoginResult), protocol.AgentLoginSignInOpenWithin+protocol.AgentLoginSignInProvision+protocol.AgentLoginSignInTimeout; bound <= want {
+		t.Fatalf("agent.login.result bound = %v, want more than the sign-in's %v", bound, want)
+	}
+	oldTimeout := callTimeout
+	callTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { callTimeout = oldTimeout })
+	home := testhome.Isolate(t)
+	server := listen(t)
+	serveControl(t, server, func(method string) json.RawMessage {
+		if method == protocol.MethodAgentLoginResult {
+			time.Sleep(3 * callTimeout)
+		}
+		return json.RawMessage(`{}`)
+	})
+	b := NewSSHBackend(cli.Config{Addr: server.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")})
+	t.Cleanup(func() { _ = b.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, perr := b.Call(ctx, protocol.MethodAgentLoginResult, nil); perr != nil {
+		t.Fatalf("agent.login.result answered after %v = %v, want its answer", 3*callTimeout, perr)
 	}
 }
 

@@ -34,6 +34,7 @@ type terminalTestRuntime struct {
 	// binary predates them.
 	keepers     bool
 	keeperTerms map[string]*testTermKeeper
+	keeperArgv  [][]string
 	gone        map[string]bool
 	// failAttach is how many more keeper bridges fail to start.
 	failAttach int

@@ -1,13 +1,17 @@
 import type { ReactNode } from 'react'
 import { Participants } from '@/components/messages/message-row'
+import { PerUseBadge } from '@/components/per-use-badge'
+import { SenderName } from '@/components/via-mark'
 import type { EventType } from '@/lib/events'
 import { budgetStateLabel, money } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { plainReason } from '@/lib/reasons'
 import { liveStateOf, stateLabel } from '@/lib/status'
-import type { BudgetState, Event, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
+import type { BudgetState, Event, NotCurrent, RoomMessageKind, RoomMessageState, RunActivity, RunStatus } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
+import { agentMailVia, assistantVia } from '@/store/collaboration'
+import { notCurrentLine } from '@/store/diff'
 
 type Payload = Record<string, unknown>
 
@@ -32,6 +36,14 @@ export function Who({ id, fallback = 'Someone', object = false }: { id: unknown;
   return name ?? fallback
 }
 
+/** A message's sender with its ViaMark; your own assistant's message is "Your" and the badge. */
+function Sender({ id, via, object = false }: { id: unknown; via: unknown; object?: boolean }) {
+  const self = useStore((s) => s.info?.member.id)
+  const through = text(via)
+  if (through === assistantVia && text(id) === self) return <SenderName via={through} own>{object ? 'your' : 'Your'}</SenderName>
+  return <SenderName via={through}><Who id={id} object={object} /></SenderName>
+}
+
 function MemberRenamed({ member, actor, name }: { member: unknown; actor: unknown; name: unknown }) {
   const self = useStore((s) => s.info?.member.id)
   const whom = text(member) === text(actor) ? 'themselves' : text(member) === self ? 'you' : 'a teammate'
@@ -42,6 +54,15 @@ function AccountOf({ id }: { id: unknown }) {
   const self = useStore((s) => s.info?.member.id)
   const name = useStore((s) => (resolveMember(s, text(id)).member ? memberName(s, text(id)) : undefined))
   return text(id) === self ? 'your account' : `${name ?? 'another member'}'s account`
+}
+
+/** The badge of a move onto a login billed per use, naming the account it charges as a session's header does. */
+function PerUseOf({ id, login }: { id: unknown; login: string }) {
+  const self = useStore((s) => s.info?.member.id)
+  const name = useStore((s) => (resolveMember(s, text(id)).member ? memberName(s, text(id)) : undefined))
+  const own = text(id) === self
+  const whose = `${name ?? 'another member'}'s`
+  return <PerUseBadge className="ml-1.5 align-middle" payer={own ? 'yours' : whose} title={`Billed per use to ${own ? 'your' : whose} account, ${login}`} />
 }
 
 const statusWords: Record<Exclude<RunStatus, 'running' | 'needs-attention'>, string> = {
@@ -66,7 +87,7 @@ function statusLine(p: Payload): string {
 }
 
 const steerStates: Record<RoomMessageState, string> = {
-  queued: 'is waiting for the controller',
+  queued: 'is waiting for the member in control',
   sent: 'reached the agent',
   not_sent: 'was not sent',
   uncertain: 'may not have reached the agent',
@@ -75,7 +96,7 @@ const steerStates: Record<RoomMessageState, string> = {
 }
 
 function roomLine(p: Payload, actor: string): ReactNode {
-  const who = <Who id={p.actor_id} />
+  const who = <Sender id={p.actor_id} via={p.via} />
   switch (text(p.kind) as RoomMessageKind) {
     case 'comment':
       if (p.resolution === 'done') return <><Who id={actor} /> completed a note</>
@@ -89,7 +110,8 @@ function roomLine(p: Payload, actor: string): ReactNode {
       return 'Cloudfield added a note'
     case 'steer_request': {
       const state = steerStates[text(p.state) as RoomMessageState]
-      return state ? <>A message from <Who id={p.actor_id} object /> {state}</> : <>{who} messaged the agent</>
+      if (p.via === agentMailVia) return `A line telling the agent to read its inbox ${p.state === 'denied' ? 'was dismissed' : state ?? 'was held'}`
+      return state ? <>A message from <Sender id={p.actor_id} via={p.via} object /> {state}</> : <>{who} messaged the agent</>
     }
     default:
       return <>{who} posted on the session</>
@@ -101,7 +123,7 @@ function timelineLine(p: Payload, actor: string): ReactNode {
   const message = text(p.message)
   switch (text(p.kind)) {
     case 'steer':
-      return <>{who} messaged the agent{message && <>: <Quote>{bounded(message, 240)}</Quote></>}</>
+      return <><Sender id={actor} via={p.via} /> messaged the agent{message && <>: <Quote>{bounded(message, 240)}</Quote></>}</>
     case 'pause':
       return <>{who} paused the session</>
     case 'resume':
@@ -161,16 +183,28 @@ const presenceWords: Record<string, string> = {
 }
 
 const updateWords: Record<string, (version: string) => string> = {
+  available: (v) => `Server update${v} is available`,
   scheduled: (v) => `Server update${v} scheduled for when no session is active`,
+  applied: (v) => `Server updated${v}`,
+  rolled_back: (v) => `Server update${v} rolled back`,
   applying: (v) => `Downloading the server update${v}`,
   restarting: (v) => `Server restarting${v}`,
   failed: (v) => `Server update${v} failed`,
   cancelled: (v) => `Server update${v} cancelled`,
 }
 
+const updateRule: Record<string, string> = {
+  off: 'automatic updates are off',
+  idle: 'automatic updates: when idle',
+  available: 'automatic updates: as soon as released',
+}
+
 function updateLine(p: Payload): string {
   const version = text(p.version) ? ` to ${text(p.version)}` : ''
-  const line = (updateWords[text(p.phase)] ?? ((v: string) => `Server update${v}`))(version)
+  const immediate = text(p.phase) === 'scheduled' && text(p.rule) === 'available'
+  const words = immediate ? (v: string) => `Server update${v} scheduled for as soon as no session is starting` : updateWords[text(p.phase)]
+  const rule = updateRule[text(p.rule)]
+  const line = `${(words ?? ((v: string) => `Server update${v}`))(version)}${rule ? ` (${rule})` : ''}`
   return text(p.detail) ? `${line}: ${text(p.detail)}` : line
 }
 
@@ -253,7 +287,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'run.retention': retentionLine,
   'run.input': (p) => Array.isArray(p.pending_inputs) && p.pending_inputs.length > 0
     ? `The agent is waiting on ${p.pending_inputs.length === 1 ? 'an answer' : `${p.pending_inputs.length} answers`}`
-    : "The agent's questions were answered",
+    : 'The agent is not waiting on an answer',
   'run.deleted': () => 'Session deleted',
   'workspace.deleted': () => 'Workspace deleted',
   'workspace.access': () => 'Workspace access changed',
@@ -265,17 +299,33 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
     return 'Subsessions follow the owner’s setting'
   },
   'run.wait.changed': (p) => `A wait condition is now ${typeof p.state === 'string' ? p.state : 'changed'}`,
+  'run.question': (p) => `A question to the owner is now ${typeof p.state === 'string' ? p.state.replaceAll('_', ' ') : 'changed'}`,
   'run.protected': (p, e) => <><Who id={e.actor_id} /> {p.protected ? 'protected the session' : 'removed the session’s protection'}</>,
   'run.controller': (p, e) => {
     if (p.member_id) return <><Who id={p.member_id} /> took control</>
     return e.actor_id ? <><Who id={e.actor_id} /> released control</> : 'Control released'
   },
   'run.mode': (p) => modeLine(p),
-  'run.account': (p) => <>Moved from <AccountOf id={p.previous_account_member_id} /> to <AccountOf id={p.account_member_id} /></>,
+  'run.account': (p) => {
+    // Both logins are named once either is an added one; an empty or `default` id is the default login.
+    const added = (id: unknown) => text(id) !== '' && text(id) !== 'default'
+    const logins = added(p.login) || added(p.previous_login)
+    const login = (id: unknown, name: unknown) => `login ${text(name) || (added(id) ? text(id) : 'default')}`
+    const perUse = p.per_use === true && <PerUseOf id={p.account_member_id} login={login(p.login, p.login_name)} />
+    if (logins && text(p.account_member_id) === text(p.previous_account_member_id)) {
+      return <>Moved from {login(p.previous_login, p.previous_login_name)} to {login(p.login, p.login_name)}{perUse}</>
+    }
+    return (
+      <>
+        Moved from <AccountOf id={p.previous_account_member_id} />{logins && `, ${login(p.previous_login, p.previous_login_name)}`} to <AccountOf id={p.account_member_id} />{logins && `, ${login(p.login, p.login_name)}`}
+        {perUse}
+      </>
+    )
+  },
   'run.usage_limit': (p) => (text(p.message) ? `Usage limit reached: ${bounded(p.message, 160)}` : 'Usage limit reached'),
   'run.model': (p) => (text(p.model) ? <>Model set to <Quote>{bounded(p.model, 160)}</Quote></> : "Model refused, so the agent's default runs"),
   'run.effort': (p) => <>Effort set to <Quote>{bounded(p.effort, 160)}</Quote></>,
-  'run.sleep': (p) => p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: paused in memory with every process' : p.asleep_saved ? 'Fell asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : 'Woke',
+  'run.sleep': (p) => p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : 'Woke',
   'run.archived': (p, e) => <><Who id={e.actor_id} fallback="Cloudfield" /> {p.archived_at ? 'archived the session' : 'restored the session'}</>,
   'run.outcome_seen': (_, e) => <><Who id={e.actor_id} fallback="The owner" /> opened the finished session</>,
   'run.finish_opened': (_, e) => <><Who id={e.actor_id} fallback="A member" /> opened the finished session</>,
@@ -284,7 +334,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   ),
   'run.title': (p) => <>Agent set the title to <Quote>{bounded(p.title, 160)}</Quote></>,
   'run.agent': (p) => agentLine(p),
-  'run.diff': (p) => `${files(p.files)} changed`,
+  'run.diff': (p) => (p.not_current ? notCurrentLine(p.not_current as NotCurrent) : `${files(p.files)} changed`),
   'run.cost': (p) => {
     const used = `Used ${tokens.format(Number(p.input_tokens ?? 0))} input and ${tokens.format(Number(p.output_tokens ?? 0))} output tokens`
     return p.metered && Number(p.cost_usd) > 0 ? `${used}, ${money.format(Number(p.cost_usd))}` : used

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -23,8 +24,16 @@ const (
 	// evidencePrunePending marks a workspace repository whose removed
 	// evidence refs still await a gc. It is a file so it survives restarts.
 	evidencePrunePending = "aether-evidence-prune"
+	// evidencePruneKeep holds, while the gc runs, a second name of each
+	// loose object file that has more than one link, so the prune keeps
+	// those of the objects it keeps as the startup compaction does (#1811).
+	evidencePruneKeep    = "aether-evidence-prune-keep"
 	evidencePruneDelay   = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
+	// evidencePushWait bounds the gc's wait for pushes in flight, so a push
+	// held open cannot postpone it past one attempt, and leaves it the rest
+	// of evidencePruneTimeout to run.
+	evidencePushWait = evidencePruneTimeout / 2
 
 	// Evidence diff statistics are metadata, not patch content. Keep both the
 	// subprocess output and the parsed facts bounded before either can grow a
@@ -61,8 +70,8 @@ type EvidenceRevision struct {
 // CaptureEvidence freezes run's current checkout into packetID's private,
 // workspace-scoped evidence ref. The snapshot tree is first written to the
 // run's existing sidecar object store, then a commit that points at that tree
-// is fetched into the workspace repository. Fetching the commit recursively
-// copies every tree and blob, so removing the checkout and sidecar cannot
+// is copied into the workspace repository with every tree and blob it names
+// that the repository lacks (a VM session's commit is fetched whole), so removing the checkout and sidecar cannot
 // remove the evidence.
 //
 // packetID is the idempotency key: a second capture for an existing packet
@@ -126,6 +135,17 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
 		}
 		checkout = ""
+	} else {
+		// Staging reads the whole checkout, so it holds only this run's
+		// snapshot lock, which every writer of the checkout's files and
+		// every remover of the checkout or its store also takes.
+		lock := e.snapshotLock(run)
+		lock.Lock()
+		tree, _, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		lock.Unlock()
+		if err != nil {
+			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
+		}
 	}
 
 	e.fileWriteMu.Lock()
@@ -143,20 +163,11 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		return e.readEvidenceRevision(ctx, repo, meta.Workspace, commit)
 	}
 
-	if !meta.VM {
-		// writeSnapshotTreeLocked stages the server's own checkout, so its
-		// per-run lock is safe to hold under the engine-wide mutexes.
-		lock := e.snapshotLock(run)
-		lock.Lock()
-		defer lock.Unlock()
-		if boundsErr := e.checkEvidenceCaptureBounds(ctx, run, checkout); boundsErr != nil {
-			return EvidenceRevision{}, boundsErr
-		}
-		if tree, err = e.writeSnapshotTreeLocked(ctx, run, checkout); err != nil {
-			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
-		}
-		if boundsErr := e.checkEvidenceSnapshotBounds(ctx, run, checkout, tree); boundsErr != nil {
-			return EvidenceRevision{}, boundsErr
+	if checkout != "" {
+		// The checkout may have been removed since it was staged; its store
+		// then holds the tree on its own.
+		if _, statErr := os.Stat(checkout); statErr != nil {
+			checkout = ""
 		}
 	}
 	staging, err := os.MkdirTemp("", "aether-evidence-")
@@ -169,22 +180,25 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	}
 	// The staging repo reads base from the workspace repository directly, so
 	// it survives a concurrent checkout removal detaching the run's store.
-	if alternatesErr := writeEvidenceAlternates(staging, store, checkout, repo); alternatesErr != nil {
+	if alternatesErr := writeEvidenceAlternates(staging, store, repo); alternatesErr != nil {
 		return EvidenceRevision{}, alternatesErr
 	}
 	commit, err := e.commitEvidence(ctx, staging, tree, base, run, packetID)
 	if err != nil {
 		return EvidenceRevision{}, err
 	}
-	if _, err := e.git(ctx, staging, "update-ref", ref, commit); err != nil {
-		return EvidenceRevision{}, fmt.Errorf("gitengine: stage evidence ref: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return EvidenceRevision{}, err
 	}
-	// The staged tree came from the VM, so the fetch that copies it into the
-	// workspace repo carries the guest-receive limits too.
-	if err := e.gitReceive(ctx, repo, "fetch", "--quiet", "--no-tags", staging, ref+":"+ref); err != nil {
+	if meta.VM {
+		err = e.retainVMEvidence(ctx, staging, repo, commit, ref)
+	} else {
+		var held heldContent
+		if held, err = e.heldRepo(run); err == nil {
+			err = e.retainNewObjects(ctx, run, store, checkout, staging, held, commit, base, ref)
+		}
+	}
+	if err != nil {
 		// A concurrent server process may have won the same idempotency key.
 		if existing, found, refErr := e.evidenceRefCommit(ctx, repo, ref); refErr == nil && found {
 			return e.readEvidenceRevision(ctx, repo, meta.Workspace, existing)
@@ -366,10 +380,60 @@ func (e *Engine) runEvidencePrune(ws domain.WorkspaceID, p *evidencePrune) {
 // It holds RemoveEvidence's locks, so clearing the pending marker cannot
 // drop a removal made while the gc ran.
 func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error {
-	e.fileWriteMu.Lock()
+	// The prune never waits for the workspace's clones while it holds an
+	// engine-wide lock, nor for an engine-wide lock while it holds back the
+	// workspace's launches. It waits for each kind holding nothing, only
+	// tries the other, and goes round again until one try succeeds: a
+	// stream of launches leaves the engine locks to try, and a busy engine
+	// lock leaves the moments the workspace has no clone running.
+	// Once it holds them all, it waits for the pushes in flight holding
+	// nothing, up to evidencePushWait, then runs anyway; a push takes none
+	// of these locks, and waits only for a running gc (startGC).
+	lock := e.repoLock(ws)
+	pushWait := time.NewTimer(e.evidencePushWait)
+	defer pushWait.Stop()
+	overdue := false
+	var end func()
+	for {
+		for {
+			lock.Lock()
+			if e.fileWriteMu.TryLock() {
+				if e.repoMaintenanceMu.TryLock() {
+					break
+				}
+				e.fileWriteMu.Unlock()
+			}
+			lock.Unlock()
+			e.fileWriteMu.Lock()
+			e.repoMaintenanceMu.Lock()
+			if lock.TryLock() {
+				break
+			}
+			e.repoMaintenanceMu.Unlock()
+			e.fileWriteMu.Unlock()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+		}
+		var pushed <-chan struct{}
+		if pushed, end = e.startGC(ws, overdue); end != nil {
+			break
+		}
+		e.repoMaintenanceMu.Unlock()
+		e.fileWriteMu.Unlock()
+		lock.Unlock()
+		select {
+		case <-pushed:
+		case <-pushWait.C:
+			overdue = true
+		case <-ctx.Done():
+			return fmt.Errorf("gitengine: wait for the pushes into %s: %w", ws, ctx.Err())
+		}
+	}
+	defer end()
 	defer e.fileWriteMu.Unlock()
-	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
+	defer lock.Unlock()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -377,17 +441,123 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if err != nil {
 		return err
 	}
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err = e.pinRecordedTreesOnce(ctx, repo); err != nil {
+		return err
+	}
+	keep := filepath.Join(repo, evidencePruneKeep)
+	if err = holdLinkedLoose(repo, keep); err != nil {
+		return errors.Join(err, e.restoreLinkedLoose(ctx, repo, keep))
+	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	// gc's repack, pack-objects and prune children outlive a killed gc and
 	// would keep rewriting the repository after the locks are released.
-	if runErr := runInProcessGroup(cmd); runErr != nil {
-		return fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+	runErr := runInProcessGroup(cmd)
+	if runErr != nil {
+		runErr = fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+	}
+	if err = errors.Join(runErr, e.restoreLinkedLoose(ctx, repo, keep)); err != nil {
+		return err
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: clear pending evidence prune: %w", removeErr)
+	}
+	return nil
+}
+
+// holdLinkedLoose links each of repo's loose object files that has more
+// than one link into keep, named by its object id. A name a stopped prune
+// left in keep stays.
+func holdLinkedLoose(repo, keep string) error {
+	if err := os.MkdirAll(keep, 0o700); err != nil {
+		return fmt.Errorf("gitengine: keep linked loose objects: %w", err)
+	}
+	objects := filepath.Join(repo, "objects")
+	dirs, err := os.ReadDir(objects)
+	if err != nil {
+		return fmt.Errorf("gitengine: keep linked loose objects: %w", err)
+	}
+	for _, dir := range dirs {
+		name := dir.Name()
+		if !dir.IsDir() || len(name) != 2 {
+			continue
+		}
+		files, readErr := os.ReadDir(filepath.Join(objects, name))
+		if readErr != nil {
+			return fmt.Errorf("gitengine: keep linked loose objects: %w", readErr)
+		}
+		for _, file := range files {
+			id := name + file.Name()
+			if !validObjectID(id) {
+				continue
+			}
+			info, infoErr := file.Info()
+			if errors.Is(infoErr, fs.ErrNotExist) {
+				continue
+			}
+			if infoErr != nil {
+				return fmt.Errorf("gitengine: keep linked loose objects: %w", infoErr)
+			}
+			if linkCount(info) <= 1 {
+				continue
+			}
+			linkErr := os.Link(filepath.Join(objects, name, file.Name()), filepath.Join(keep, id))
+			if linkErr != nil && !errors.Is(linkErr, fs.ErrExist) {
+				return fmt.Errorf("gitengine: keep linked loose objects: %w", linkErr)
+			}
+		}
+	}
+	return nil
+}
+
+// restoreLinkedLoose gives each file in keep whose object repo still has
+// back its name in repo's objects where that name is gone, then removes
+// keep. Objects gc prunes are not restored.
+func (e *Engine) restoreLinkedLoose(ctx context.Context, repo, keep string) error {
+	held, err := os.ReadDir(keep)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+	}
+	var ids []string
+	for _, file := range held {
+		if id := file.Name(); validObjectID(id) {
+			ids = append(ids, id)
+		}
+	}
+	var present []string
+	if len(ids) > 0 {
+		var listing bytes.Buffer
+		if err = e.runGroupGit(ctx, repo, strings.NewReader(strings.Join(ids, "\n")+"\n"), &listing,
+			"cat-file", "--batch-check=%(objectname)"); err != nil {
+			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+		}
+		for line := range strings.SplitSeq(listing.String(), "\n") {
+			if validObjectID(line) {
+				present = append(present, line)
+			}
+		}
+	}
+	for _, id := range present {
+		dir := filepath.Join(repo, "objects", id[:2])
+		if err = os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+		}
+		if err = os.Link(filepath.Join(keep, id), filepath.Join(dir, id[2:])); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+		}
+	}
+	if err = os.RemoveAll(keep); err != nil {
+		return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
 	}
 	return nil
 }
@@ -523,17 +693,15 @@ func parseDiffCount(value string) (int, error) {
 }
 
 // writeEvidenceAlternates points the staging repository at the objects it
-// needs: the run's store (the snapshot tree and its blobs), the workspace
-// repository (the base commit), and the checkout when one is on disk.
-func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) error {
+// needs: the run's store (the snapshot tree and its blobs, with the checkout
+// reader the store borrows while the checkout is on disk) and the workspace
+// repository (the base commit).
+func writeEvidenceAlternates(staging, store, workspaceRepo string) error {
 	objects := filepath.Join(staging, "objects")
 	if err := os.MkdirAll(filepath.Join(objects, "info"), 0o700); err != nil {
 		return fmt.Errorf("gitengine: stage evidence alternates: %w", err)
 	}
 	sources := []string{filepath.Join(store, "objects"), filepath.Join(workspaceRepo, "objects")}
-	if checkout != "" {
-		sources = append(sources, filepath.Join(checkout, ".git", "objects"))
-	}
 	alternates := []byte(strings.Join(sources, "\n") + "\n")
 	if err := os.WriteFile(filepath.Join(objects, "info", "alternates"), alternates, 0o600); err != nil {
 		return fmt.Errorf("gitengine: stage evidence alternates: %w", err)
@@ -541,15 +709,25 @@ func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) err
 	return nil
 }
 
+// retainVMEvidence fetches commit, with every tree and blob it names, into
+// the workspace repository. The staged tree came from the VM, so the fetch
+// carries the guest-receive limits too.
+func (e *Engine) retainVMEvidence(ctx context.Context, staging, repo, commit, ref string) error {
+	if _, err := e.git(ctx, staging, "update-ref", ref, commit); err != nil {
+		return fmt.Errorf("gitengine: stage evidence ref: %w", err)
+	}
+	return e.gitReceive(ctx, repo, "fetch", "--quiet", "--no-tags", staging, ref+":"+ref)
+}
+
 func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, run domain.RunID, packetID string) (string, error) {
 	env := append(e.gitEnv(),
-		"GIT_AUTHOR_NAME=Aether",
-		"GIT_AUTHOR_EMAIL=aether@localhost",
-		"GIT_COMMITTER_NAME=Aether",
-		"GIT_COMMITTER_EMAIL=aether@localhost",
+		"GIT_AUTHOR_NAME="+committerName,
+		"GIT_AUTHOR_EMAIL="+committerEmail,
+		"GIT_COMMITTER_NAME="+committerName,
+		"GIT_COMMITTER_EMAIL="+committerEmail,
 	)
 	commit, err := e.gitIn(ctx, repo, env, "commit-tree", tree, "-p", base,
-		"-m", fmt.Sprintf("aether evidence %s for session %s", packetID, run))
+		"-m", fmt.Sprintf("cloudfield evidence %s for session %s", packetID, run))
 	if err != nil {
 		return "", fmt.Errorf("gitengine: create evidence commit: %w", err)
 	}
@@ -564,8 +742,10 @@ func (e *Engine) gitBareBounded(ctx context.Context, repo string, limit int, arg
 }
 
 func (e *Engine) gitBareBoundedEnv(ctx context.Context, repo string, env []string, limit int, args ...string) (string, bool, error) {
-	argv := append([]string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, repo, append([]string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false"}, args...)...)
+	if err != nil {
+		return "", false, err
+	}
 	cmd.Env = env
 	out := &boundedBuffer{limit: limit}
 	var stderr bytes.Buffer

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -20,9 +21,11 @@ import (
 
 type quietRuns struct{}
 
-func (quietRuns) PendingInputs(domain.RunID) []domain.RunInputRequest { return nil }
-func (quietRuns) Paused(domain.RunID) bool                            { return false }
-func (quietRuns) ACPPending(domain.RunID) []acphost.Request           { return nil }
+func (quietRuns) InputState(domain.RunID) ([]domain.RunInputRequest, bool) { return nil, false }
+func (quietRuns) Paused(domain.RunID) bool                                 { return false }
+func (quietRuns) ACPPending(domain.RunID) []acphost.Request                { return nil }
+func (quietRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall    { return "" }
+func (quietRuns) UsageLimited(domain.RunID) bool                           { return false }
 
 // pullRequest is a pull request source whose one pull request's checks are
 // running until done.
@@ -46,8 +49,8 @@ func (p *pullRequest) Snapshot(_ context.Context, _ domain.MemberID, repo string
 		URL: "https://github.com/acme/app/pull/7", CheckRuns: []github.CheckRun{run}}, nil
 }
 
-func (*pullRequest) QueueRemoval(context.Context, domain.MemberID, string, int) (*github.QueueRemoval, error) {
-	return nil, nil
+func (*pullRequest) MergeQueue(context.Context, domain.MemberID, string, int) (github.MergeQueue, error) {
+	return github.MergeQueue{}, nil
 }
 
 type fullInbox struct{}
@@ -144,5 +147,36 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 	}
 	if c.State != protocol.WaitResolved || c.ResolvedAt.IsZero() || !c.DeliveredAt.IsZero() || c.LastDeliveryError != "coord: inbox write: disk full" {
 		t.Fatalf("resolved condition = %+v, want resolved, undelivered, with the inbox error", c)
+	}
+}
+
+// The scheduler hears that a pull request stands ready from the observation
+// the watch service stores, in the form it stores it, and only while the
+// same observation says it is not queued.
+func TestReadySinceReadsTheStoredObservation(t *testing.T) {
+	at := time.Date(2026, 11, 29, 3, 12, 0, 0, time.UTC)
+	read := at.Add(40 * time.Minute)
+	no, yes := false, true
+	for _, tc := range []struct {
+		name     string
+		observed protocol.WaitObserved
+		want     time.Time
+	}{
+		{"ready and not queued", protocol.WaitObserved{InMergeQueue: &no, ReadySince: at.Format(time.RFC3339), QueueCheckedAt: read.Format(time.RFC3339)}, at},
+		{"queued", protocol.WaitObserved{InMergeQueue: &yes, ReadySince: at.Format(time.RFC3339), QueueCheckedAt: read.Format(time.RFC3339)}, time.Time{}},
+		{"the queue was never read", protocol.WaitObserved{ReadySince: at.Format(time.RFC3339)}, time.Time{}},
+		{"not ready", protocol.WaitObserved{InMergeQueue: &no, QueueCheckedAt: read.Format(time.RFC3339)}, time.Time{}},
+	} {
+		raw, err := json.Marshal(tc.observed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, checked := readySince(raw)
+		if !got.Equal(tc.want) || !tc.want.IsZero() && !checked.Equal(read) {
+			t.Errorf("%s: ready since %v, queue read at %v; want %v and %v", tc.name, got, checked, tc.want, read)
+		}
+	}
+	if got, _ := readySince(json.RawMessage(`{"ready_since":`)); !got.IsZero() {
+		t.Errorf("an observation that does not decode: ready since %v", got)
 	}
 }

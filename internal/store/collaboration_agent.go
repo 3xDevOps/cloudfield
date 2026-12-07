@@ -54,6 +54,30 @@ func (d *DB) SettleRoomMessageAgentDelivery(ctx context.Context, id string, fail
 	return affected(res)
 }
 
+// MarkRoomMessageAgentUncertain records a steer that left the agent's queue
+// for a write to the agent whose outcome is unknown. It returns false once
+// the steer is no longer queued.
+func (d *DB) MarkRoomMessageAgentUncertain(ctx context.Context, id string, failure *RoomMessageFailure) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: mark room message uncertain: id is required")
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	failureJSON, err := marshalCollaborationJSON(failure, "")
+	if err != nil {
+		return false, fmt.Errorf("store: mark room message uncertain: %w", err)
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = '', failure = ?, updated_at = ?
+		WHERE id = ? AND state = ? AND agent_delivery = ?`,
+		RoomMessageUncertain, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued)
+	if err != nil {
+		return false, fmt.Errorf("store: mark room message %s uncertain: %w", id, err)
+	}
+	return affected(res)
+}
+
 // Agent sessions end with the server process, so a steer still queued at
 // startup can never reach its agent.
 func (d *DB) DropAgentQueuedRoomMessages(ctx context.Context, failure *RoomMessageFailure) ([]string, error) {

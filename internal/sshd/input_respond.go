@@ -32,6 +32,9 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	if p.RequestID == "" || p.OptionID == "" {
 		return nil, invalidParams("request_id and option_id are required")
 	}
+	if p.Always != "" && strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
+		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
+	}
 	if strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
 		if perr = s.decideSudo(ctx, member, domain.RunID(p.RunID), p.RequestID, p.OptionID); perr != nil {
 			return nil, perr
@@ -48,13 +51,26 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
 	}
+	always, perr := s.checkAlways(ctx, member, run, protocol.MethodRunInputRespond, p.RequestID, p.OptionID, p.Always, p.Client)
+	if perr != nil {
+		return nil, perr
+	}
 	status := protocol.RunInputRespondAnswered
 	perr = s.admitWithoutLease(ctx, member, run, protocol.MethodRunInputRespond, "the request is theirs to answer", func() error {
+		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputRespond, always); err != nil {
+			return err
+		}
 		err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values)
 		if errors.Is(err, acphost.ErrAlreadyAnswered) {
-			status, err = protocol.RunInputRespondAlreadyAnswered, nil
+			// Someone else's answer won, so this caller's always did not
+			// go with an answer they gave.
+			status = protocol.RunInputRespondAlreadyAnswered
+			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return s.applyAlways(ctx, member, run, always)
 	})
 	if perr != nil {
 		return nil, perr
@@ -86,6 +102,12 @@ func (s *Server) admitWithoutLease(ctx context.Context, member domain.MemberID, 
 			return admitted()
 		})
 	}
+	return s.controlRefusal(ctx, err, method, run, theirs)
+}
+
+// controlRefusal is err of an act admitted under run's control admission
+// lock, with a controlHeldError naming the member in control.
+func (s *Server) controlRefusal(ctx context.Context, err error, method string, run domain.RunID, theirs string) *protocol.Error {
 	var heldErr *controlHeldError
 	if !errors.As(err, &heldErr) {
 		return acpError(err)

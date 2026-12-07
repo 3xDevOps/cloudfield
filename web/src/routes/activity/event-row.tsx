@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import { describeEvent, Who } from '@/components/event-words'
 import { deliveryWord, MessageKindGlyph, Participants } from '@/components/messages/message-row'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -10,6 +11,7 @@ import { liveStateOf, outcomeState, runLabel, stateTone } from '@/lib/status'
 import type { CoordMessageAckedPayload, CoordMessagePayload, Event, RunStatusPayload } from '@/lib/types'
 import type { Visit } from '@/routes/activity/visits'
 import { useStore } from '@/store'
+import { agentMailVia } from '@/store/collaboration'
 
 function statusTone({ to, state }: Partial<RunStatusPayload>): Tone | undefined {
   if (!to) return undefined
@@ -57,9 +59,11 @@ function RunLink({ runID }: { runID: string }) {
   )
 }
 
+export const rowGrid = "grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']"
+
 function Row({ time, dot, who, children, runID }: { time: string; dot?: Tone; who: ReactNode; children: ReactNode; runID?: string }) {
   return (
-    <div className="grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] hover:bg-hover sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']">
+    <div className={`${rowGrid} hover:bg-hover`}>
       <span className="pt-0.5 text-ui-sm text-muted tabular-nums [grid-area:time] max-sm:text-right">
         <RelativeTime at={time} />
       </span>
@@ -69,6 +73,11 @@ function Row({ time, dot, who, children, runID }: { time: string; dot?: Tone; wh
       {runID && <RunLink runID={runID} />}
     </div>
   )
+}
+
+function RunAgent({ runID }: { runID?: string }) {
+  const harness = useStore((s) => s.runs[runID ?? '']?.harness)
+  return harness ? <AgentGlyph agent={harness} /> : null
 }
 
 function MemberAvatar({ id }: { id: string }) {
@@ -85,10 +94,17 @@ export const VisitRow = memo(function VisitRow({ visit }: { visit: Visit }) {
   )
 })
 
+/** Agent-message rows name both runs in their words and carry no session link unless shown raw. */
+export function isAgentMessage(type: string): boolean {
+  return type === 'coord.message' || type === 'coord.message.acked'
+}
+
 export const EventRow = memo(function EventRow({ event, raw }: { event: Event; raw: boolean }) {
   const status = event.type === 'run.status' ? statusTone((event.payload ?? {}) as Partial<RunStatusPayload>) : undefined
-  const message = event.type === 'coord.message' || event.type === 'coord.message.acked'
+  const message = isAgentMessage(event.type)
   const kind = message ? ((event.payload as Partial<CoordMessagePayload>)?.kind ?? 'message') : ''
+  // The server writes a held mail wake as the session's owner, who did nothing.
+  const mailWake = event.type === 'workspace.room_message' && (event.payload as { via?: string } | undefined)?.via === agentMailVia
   if (raw) {
     return (
       <Row time={event.time} who={null} runID={event.run_id}>
@@ -101,7 +117,7 @@ export const EventRow = memo(function EventRow({ event, raw }: { event: Event; r
     <Row
       time={event.time}
       dot={status}
-      who={message ? <MessageKindGlyph kind={kind} /> : <MemberAvatar id={event.actor_id} />}
+      who={message ? <MessageKindGlyph kind={kind} /> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} />}
       runID={message ? undefined : event.run_id}
     >
       {body(event)}

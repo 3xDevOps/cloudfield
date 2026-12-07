@@ -1,8 +1,8 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
 import { MessageAttachments } from '@/components/messages/message-images'
-import { DecisionButtons } from '@/components/decision-buttons'
+import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -11,22 +11,30 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
 import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
+import { SenderLine, SenderName } from '@/components/via-mark'
+import { api } from '@/lib/api'
+import { clockTime, errorSentence } from '@/lib/format'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
+import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
-import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
-import { DeliveryCountdown, requestCardID } from '@/routes/run/requests'
+import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
+import { agentMailVia, assistantVia } from '@/store/collaboration'
 import { useSelf } from '@/store/hooks'
+import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
 import type { SessionRow } from '@/store/session-rows'
+import { sessionLease } from '@/store/session-stream'
+import { agentQueued } from '@/store/sessions'
 import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
 export type FlatRow =
@@ -111,7 +119,7 @@ export function rowGap(flat: FlatRow): string {
   if (flat.kind !== 'row') return 'pt-0'
   switch (flat.row.kind) {
     case 'user':
-      return 'pt-6'
+      return flat.row.via === agentMailVia ? 'pt-2' : 'pt-6'
     case 'note':
       return 'pt-4'
     case 'steps':
@@ -132,17 +140,45 @@ export interface RowContext {
   reveal: RunNavigation['reveal']
   /** How the viewer settles another member's queued message, when they may. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
+  /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
+  deliverNow?: (message: RoomMessage) => Promise<void>
+}
+
+const leftQueued = 'The server left it queued.'
+
+async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
+  useStore.getState().setRoomActionError(m.id)
+  try {
+    const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
+    const queued = agentQueued(result.message)
+    // With an outcome the turn ended as the steer arrived, so the turn the message waits behind may be another one.
+    const since = result.message.behind_turn_since ?? (result.outcome ? undefined : m.behind_turn_since)
+    useStore.getState().upsertRoomMessage(queued ? { ...result.message, behind_turn_since: since } : result.message)
+    if (result.not_delivered) useStore.getState().setRoomActionError(m.id, `Not delivered now: ${result.not_delivered}`)
+    // An outcome means the steer reached the agent as its turn ended; the room event then reports the delivery.
+    else if (!result.outcome && queued) useStore.getState().setRoomActionError(m.id, leftQueued)
+  } catch (err) {
+    useStore.getState().setRoomActionError(m.id, errorSentence(err))
+  }
 }
 
 export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom): RowContext {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
-  const free = useStore((s) => (run.controller_member_id !== undefined ? !run.controller_member_id : !s.roomStatus[run.id]?.controller))
+  const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const control = useImplicitControl(run, agent)
+  // The server refuses every steer on a protected session, an admin's too.
+  const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
+  // A lease the viewer holds from another device is theirs to move here.
+  const free = useStore((s) => {
+    const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
+    return !holder || holder === s.info?.member.id
+  })
   const latest = useRef({ agent, nav, room })
   latest.current = { agent, nav, room }
   const steer = !room ? undefined
     : agent.localControl ? 'decide'
-      : free && agent.steerable && !agent.controlUnavailable && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }) ? 'take-control'
+      : free && agent.steerable && !agent.controlUnavailable && maySteer ? 'take-control'
         : undefined
   return useMemo(() => ({
     runID: run.id,
@@ -158,7 +194,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     steer: steer === 'decide' ? { decide: (id, approve) => latest.current.room!.decide(id, approve ? 'approve' : 'deny') }
       : steer === 'take-control' ? { takeControl: () => latest.current.agent.session.takeControl() }
         : undefined,
-  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer])
+    deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
+  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer, delivers])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
@@ -167,31 +204,88 @@ function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
   return <div className="pl-6"><AgentMessage message={m} flush label={(id) => (id === runID ? 'This session' : undefined)} /></div>
 }
 
+function SteerDecision({ steer, id, answers }: { steer: NonNullable<RowContext['steer']>; id: string; answers?: DecisionAnswers }) {
+  return 'decide' in steer
+    ? <DecisionButtons decide={(approve) => steer.decide(id, approve)} answers={answers} />
+    : <><StaleReason /><RequestAction label="Take control to decide" onClick={steer.takeControl} /></>
+}
+
+/** A held mail wake is the server's notice, not a message to the agent: it reads as an event, and what it will do shows only while it waits. */
+function MailWakeRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext }) {
+  const refusal = useStore((s) => s.roomActionError[row.id])
+  const waiting = row.deliverAfter !== undefined
+  return (
+    <EventRow
+      tone={waiting ? 'needs-you' : 'neutral'}
+      trailing={<RelativeTime at={row.at} />}
+      full
+      detail={waiting ? (
+        <>
+          {row.body}
+          {ctx.steer && <div className="mt-2 flex flex-wrap items-center gap-2"><SteerDecision steer={ctx.steer} id={row.id} answers={mailWakeAnswers} /></div>}
+          {refusal && <p role="alert" className="mt-2 text-state-failed">{refusal}</p>}
+        </>
+      ) : row.failure}
+    >
+      Agent mail · {waiting ? <DeliveryCountdown deliverAfter={row.deliverAfter} mail /> : row.delivery === 'Denied' ? 'Dismissed' : row.delivery}
+    </EventRow>
+  )
+}
+
+function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const late = usePastDeadline(busy)
+  const press = () => {
+    setBusy(true)
+    void deliver().finally(() => setBusy(false))
+  }
+  return (
+    <RequestActions>
+      <RequestAction
+        label={busy ? (late ? stillWaiting : 'Delivering…') : 'Deliver now'}
+        title="Send this message into the running turn instead of after it"
+        className="min-w-52"
+        disabled={busy}
+        onClick={press}
+      />
+    </RequestActions>
+  )
+}
+
 function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext; name: (id: string) => string }) {
   const self = useStore((s) => s.info?.member.id)
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
   const authorID = row.authorID ?? (row.images?.length || row.files?.length ? undefined : ctx.ownerID)
   const color = useStore((s) => (authorID ? resolveMember(s, authorID).member?.color : undefined))
-  const author = authorID === self && !row.via ? undefined : `${authorID ? name(authorID) : 'User'}${row.via ? ` via ${row.via}` : ''}`
+  const own = authorID === self
+  const yours = own && row.via === assistantVia
+  const sender = yours ? 'Your' : own && !row.via && !row.door ? undefined : `${authorID ? name(authorID) : 'User'}${row.door ? ` via ${row.door}` : ''}`
+  const author = sender && <SenderLine name={sender} via={row.via} own={yours} />
   const other = authorID !== undefined && authorID !== self
   const asking = other && row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
+  const { deliverNow } = ctx
+  const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
+  const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
+  const refusal = useStore((s) => s.roomActionError[row.id])
+  // A repeat that sent nothing can also clear behind_turn_steerable, so its reason outlives the button.
+  const shownRefusal = refusal && ((authorID && steer) || held) ? refusal : undefined
   return (
     <MessageRow
       author={author}
       border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
-      actions={authorID && steer && (
+      actions={((authorID && steer) || queued || shownRefusal) && (
         <>
-          <Avatar name={name(authorID)} color={color} size="header" />
-          {'decide' in steer
-            ? <DecisionButtons decide={(approve) => steer.decide(row.id, approve)} />
-            : <><StaleReason /><RequestAction label="Take control to decide" onClick={steer.takeControl} /></>}
+          {authorID && steer
+            ? <><Avatar name={name(authorID)} color={color} size="header" /><SteerDecision steer={steer} id={row.id} /></>
+            : queued && <DeliverNowButton deliver={() => deliverNow!(queued)} />}
+          {shownRefusal && <p role="alert" className="basis-full text-right text-ui-sm text-state-failed">{shownRefusal}</p>}
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
       meta={
         <>
-          {author && <span aria-hidden className="-ml-1">·</span>}
+          {author && <span aria-hidden>·</span>}
           {row.delivery && (
             <>
               <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
@@ -203,6 +297,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
         </>
       }
+      status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}
     >
       {body}
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
@@ -234,7 +329,7 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
   const name = (id: string) => memberName({ members, mergedInto }, id)
   switch (row.kind) {
     case 'user':
-      return <UserRow row={row} ctx={ctx} name={name} />
+      return row.via === agentMailVia ? <MailWakeRow row={row} ctx={ctx} /> : <UserRow row={row} ctx={ctx} name={name} />
     case 'note':
       return (
         <NoteMessage authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} status={row.pending ? 'Sending…' : undefined} />
@@ -254,17 +349,18 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
           {ctx.hasAgentTerminal && <Button variant="link" size="sm" onClick={ctx.openTerminal}>Open terminal</Button>}
         </p>
       )
-    case 'request':
+    case 'request': {
+      const title = row.via && row.authorID ? <><SenderName via={row.via}>{name(row.authorID)}</SenderName> asked</> : row.title
       if (row.reply) {
         return (
           <EventRow trailing={<RelativeTime at={row.at} />}>
-            {row.title}: {row.body} · {name(row.reply.authorID)} replied: {row.reply.body}
+            {title}: {row.body} · <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: {row.reply.body}
           </EventRow>
         )
       }
       return (
         <RequestCard
-          title={row.title}
+          title={title}
           meta={<RelativeTime at={row.at} />}
           description={row.answer === 'input' ? inputHint(ctx.hasAgentTerminal) : row.body}
           footer={(row.answer !== 'input' || ctx.hasAgentTerminal) && (
@@ -278,8 +374,9 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
           )}
         />
       )
+    }
     case 'event':
-      return <EventRow tone={row.tone} full={row.full} detail={row.detail && <span className="whitespace-pre-wrap"><LinkedText text={row.detail} /></span>} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
+      return <EventRow tone={row.tone} full={row.full} detail={row.detail && <span className="whitespace-pre-wrap">{row.plain ? row.detail : <LinkedText text={row.detail} />}</span>} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
     case 'finished':
       return <EventRow tone={row.tone} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
     case 'agent-message':

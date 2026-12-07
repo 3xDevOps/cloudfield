@@ -6,12 +6,15 @@ import (
 	"path/filepath"
 
 	"github.com/3xDevOps/cloudfield/internal/children"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -25,27 +28,43 @@ func init() {
 		if !ok {
 			return nil, errors.New("coordination needs a store with the session mailbox")
 		}
+		questions, ok := d.Store.(store.QuestionStore)
+		if !ok {
+			return nil, errors.New("coordination needs a store that keeps questions")
+		}
+		var memberEvents coord.Events
+		if es, isEvents := d.Store.(memberevent.Store); isEvents {
+			memberEvents = memberevent.New(es)
+		}
 		childSvc, _ := d.SSH.Services.Children.(*children.Service)
 		var childAuthority coord.ChildService
 		if childSvc != nil {
 			childAuthority = childSvc
 		}
+		rooms, ok := d.SSH.Services.Rooms.(*collab.Service)
+		if !ok {
+			return nil, errors.New("coordination needs the collaboration service, which must register before it")
+		}
 		svc, err := coord.New(coord.Config{
 			Dir:              filepath.Join(d.DataDir, "coord"),
 			Disabled:         d.Config.CoordinationDisabled,
 			Store:            d.Store,
+			Self:             d.Spares.GetRun,
 			RetainsContainer: d.Runs.RetainsContainer,
+			Relaunchable:     scheduler.Relaunchable,
 			Mail:             mail,
 			Bus:              d.Bus,
 			Peers:            lazyRadar{ssh: d.SSH},
 			// The scheduler is the single writer of run statuses, so the
 			// agent's own status reports land on it.
-			Reports:     d.Runs,
-			Waits:       d.Runs,
-			Outcomes:    d.Runs,
-			Sudo:        d.Runs,
-			Development: d.Runs,
-			Memory:      d.Memory,
+			Reports:      d.Runs,
+			Waits:        d.Runs,
+			Held:         d.Runs,
+			Outcomes:     d.Runs,
+			Sudo:         d.Runs,
+			Development:  d.Runs,
+			ContextPacks: d.Runs,
+			Memory:       d.Memory,
 			// coord.report captures evidence before accepting the durable
 			// outcome; the coordination service publishes its evidence event
 			// only after finalization.
@@ -57,10 +76,17 @@ func init() {
 			WakeAdmission:     newCoordWakeAdmission(d),
 			Waker:             d.Runs,
 			ReminderAdmission: newCoordReminderAdmission(d),
+			HoldWake:          rooms.HoldWake,
+			WakeSweep:         d.Config.WakeSweep,
+			Questions:         questions,
+			MailWakes:         d.Runs.MailWakes,
+			Events:            memberEvents,
 		})
 		if err != nil {
 			return nil, err
 		}
+		rooms.SetWaker(svc.TypeHeldWake)
+		d.SSH.Services.Questions = svc
 		if childSvc != nil {
 			childSvc.SetMailer(svc)
 		}

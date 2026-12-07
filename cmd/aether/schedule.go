@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -69,7 +70,7 @@ func scheduleSet(args []string) error {
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	rest, err := parseTwoArgs(fs, args)
 	if err != nil {
-		return fmt.Errorf("usage: cloudfield schedule set <template> \"<cron>\" [--workspace]\ncron is standard five-field syntax or an @descriptor, in UTC unless prefixed CRON_TZ=<zone>")
+		return errors.New(named("usage: cloudfield schedule set <template> \"<cron>\" [--workspace]\ncron is standard five-field syntax or an @descriptor, in UTC unless prefixed CRON_TZ=<zone>"))
 	}
 	template, spec := rest[0], rest[1]
 	return withControl(func(c *protocol.Client) error {
@@ -94,10 +95,10 @@ func scheduleDelete(args []string) error {
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	template, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield schedule delete <template> [--workspace]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield schedule delete <template> [--workspace]"), err)
 	}
 	if template == "" {
-		return fmt.Errorf("usage: cloudfield schedule delete <template> [--workspace]")
+		return errors.New(named("usage: cloudfield schedule delete <template> [--workspace]"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		wsID, err := resolveWorkspace(c, *workspace)

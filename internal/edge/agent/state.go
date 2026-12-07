@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
@@ -60,6 +61,12 @@ type State struct {
 	// writeNotices links the pin file and pinFirst publishes one; tests
 	// pin a key there as an older binary, which takes no lock, would.
 	beforeLink, beforePublish func()
+	// beforeOwnerWrite, when set, runs after attemptClaim removed the
+	// claim code and before it records the owner; tests stop there.
+	beforeOwnerWrite func()
+	// beforeRemovalSync, when set, runs after removeDurably removed a
+	// file and before it syncs the directory; tests act there.
+	beforeRemovalSync func()
 	// linkFile and renameNoReplace replace os.Link and the rename that
 	// replaces nothing when set; tests make them fail as a file system
 	// without them does.
@@ -82,6 +89,9 @@ type Status struct {
 	Heartbeat time.Time `json:"heartbeat,omitzero"`
 	// Protocol is the edge protocol version of the connection.
 	Protocol int `json:"protocol,omitempty"`
+	// Regional is the connection's latest measurement of the edge and the
+	// regional relays it listed, nil while it listed none.
+	Regional *Regional `json:"regional,omitempty"`
 }
 
 // HeartbeatMaxAge is how old the heartbeat of a live control connection
@@ -206,27 +216,6 @@ func (s *State) pinned() (pin, error) {
 func (s *State) PinnedKey() (ed25519.PublicKey, error) {
 	p, err := s.pinned()
 	return p.Key, err
-}
-
-// Pin replaces the pinned edge key. It deletes the notices stored for the
-// key it replaces and for key, so none survives a change of pin.
-func (s *State) Pin(key ed25519.PublicKey) error {
-	if len(key) != ed25519.PublicKeySize {
-		return fmt.Errorf("edgeagent: edge key is %d bytes, want %d", len(key), ed25519.PublicKeySize)
-	}
-	unlock, err := s.lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	cur, err := s.pinned()
-	if err != nil {
-		return err
-	}
-	if err := s.forgetNotices(cur.Key, key); err != nil {
-		return err
-	}
-	return s.write(pinFile, pin{Key: key})
 }
 
 func (s *State) noReplace(oldname, newname string) error {
@@ -369,7 +358,7 @@ func (s *State) publishPin(key ed25519.PublicKey) (pin, bool, error) {
 		p, oerr := openPin(s.path(pinFile))
 		if oerr == nil && p.Key == nil {
 			oerr = fmt.Errorf("edgeagent: %s exists but names no readable pin file, as a symbolic link to a missing file does; "+
-				"pin the edge's key with `aether-server edge trust`", s.path(pinFile))
+				"pin the edge's key with `cloudfield-server edge trust`", s.path(pinFile))
 		}
 		return p, false, oerr
 	}
@@ -407,7 +396,7 @@ func (s *State) refuseEarlierPins() error {
 		return nil
 	}
 	return fmt.Errorf("edgeagent: %s: an edge key pinned by an earlier development build, which this server does not read; "+
-		"pin the edge's key with `sudo aether-server edge trust`, or remove the old state with `sudo rm -r %s` to pin the key the edge presents at the next connection",
+		"pin the edge's key with `sudo cloudfield-server edge trust`, or remove the old state with `sudo rm -r %s` to pin the key the edge presents at the next connection",
 		strings.Join(earlier, ", "), strings.Join(dirs, " "))
 }
 
@@ -645,11 +634,12 @@ func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, t
 func (s *State) RemoveClaimCode() error { return s.remove(claimFile) }
 
 // attemptClaim spends one attempt of the claim code on presented. On a
-// match it calls claim with the admin member the code names, and on
-// claim's success destroys the code and records owner. A code is destroyed when it matches, and made unusable
-// when it expires or runs out of attempts. The refusals are the
-// edgeproto claim refusals.
-func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string) error) error {
+// match it calls claim with the admin member the code names and with
+// admit, which destroys a code that names an admin; on claim's success
+// it destroys the code, and only once that succeeded records owner. A
+// code is made unusable when it expires or runs out of attempts. The
+// refusals are the edgeproto claim refusals.
+func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string, admit func() error) error) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -693,14 +683,35 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 		}
 		return refusal
 	}
-	if err := claim(c.Admin); err != nil {
-		if werr := s.write(claimFile, c); werr != nil {
-			return errors.Join(err, werr)
+	spent := false
+	cerr := claim(c.Admin, func() error {
+		if c.Admin == "" {
+			return nil
 		}
-		return err
+		if err := s.removeDurably(claimFile); err != nil {
+			return err
+		}
+		spent = true
+		return nil
+	})
+	switch {
+	case cerr != nil && spent:
+		return cerr
+	case cerr != nil:
+		if werr := s.write(claimFile, c); werr != nil {
+			return errors.Join(cerr, werr)
+		}
+		return cerr
 	}
-	// Either write alone keeps the used code from claiming again.
-	return errors.Join(s.writeOwner(owner), s.remove(claimFile))
+	if !spent {
+		if err := s.removeDurably(claimFile); err != nil {
+			return err
+		}
+	}
+	if s.beforeOwnerWrite != nil {
+		s.beforeOwnerWrite()
+	}
+	return s.writeOwner(owner)
 }
 
 // transferOwner replaces the owner with owner and runs report; when
@@ -717,7 +728,7 @@ func (s *State) transferOwner(origin string, owner edgeproto.Account, report fun
 		return err
 	}
 	if prev == nil {
-		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `aether-server edge claim-code`", origin)
+		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `cloudfield-server edge claim-code`", origin)
 	}
 	if err := s.writeOwner(owner); err != nil {
 		return err
@@ -782,10 +793,17 @@ func swapPolicy(dataDir string, p edgeproto.AccessPolicy) (edgeproto.AccessPolic
 	return prev.Policy, nil
 }
 
-// Status returns the agent's last status, false when it never ran.
+// Status returns the agent's last status, false when it never ran, with
+// the errors it holds through edgeclient.Clean.
 func (s *State) Status() (Status, bool, error) {
 	var st Status
 	ok, err := s.read(statusFile, &st)
+	st.Error = edgeclient.Clean(st.Error)
+	if st.Regional != nil {
+		for i := range st.Regional.Times {
+			st.Regional.Times[i].Error = edgeclient.Clean(st.Regional.Times[i].Error)
+		}
+	}
 	return st, ok, err
 }
 
@@ -860,6 +878,26 @@ func (s *State) writeTemp(name string, v any) (string, error) {
 func (s *State) remove(name string) error {
 	if err := os.Remove(s.path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("edgeagent: %w", err)
+	}
+	return nil
+}
+
+// removeDurably removes name and syncs its directory, so the removal
+// outlasts a power loss that follows.
+func (s *State) removeDurably(name string) error {
+	if err := s.remove(name); err != nil {
+		return err
+	}
+	d, err := os.Open(filepath.Dir(s.path(name)))
+	if err != nil {
+		return fmt.Errorf("edgeagent: %w", err)
+	}
+	defer d.Close() //nolint:errcheck // read-only, synced below
+	if s.beforeRemovalSync != nil {
+		s.beforeRemovalSync()
+	}
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("edgeagent: sync %s: %w", d.Name(), err)
 	}
 	return nil
 }

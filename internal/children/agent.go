@@ -47,6 +47,14 @@ func (s *Service) HandleAgent(ctx context.Context, run domain.RunID, method stri
 		if perr != nil {
 			return nil, perr
 		}
+		// Only a person chooses whether permission requests are answered
+		// without one; a subsession follows its parent.
+		var person struct {
+			PermissionPrompts json.RawMessage `json:"permission_prompts"`
+		}
+		if json.Unmarshal(raw, &person) == nil && person.PermissionPrompts != nil {
+			return nil, invalid("%s: permission_prompts is a person's choice at launch; a subsession follows its parent session", method)
+		}
 		return s.start(ctx, run, p)
 	case protocol.MethodChildList:
 		p, perr := decode[protocol.ChildListParams](raw)
@@ -162,7 +170,24 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 		Purpose: req.Purpose, Task: req.Task, BaseCommit: base, BaseBranch: p.parent.Branch,
 		Fallback: spec.fallback, IdempotencyKey: req.IdempotencyKey, RequestHash: requestHash(req),
 	}
+	counts, err := s.cfg.Store.ChildCounts(ctx, p.parent.ID)
+	if err != nil {
+		return protocol.ChildReceipt{}, rpcErr(method, err)
+	}
+	// A spare session that waits for a subsession of this kind becomes it,
+	// unless the subsession waits for one of its parent's to finish: the
+	// spare would be kept from the member's other sessions until then.
+	var spare domain.RunID
+	if counts.Busy+counts.Queued < p.limits.MaxLive {
+		spare = s.cfg.Runs.ReserveSpare(ctx, c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
+			return s.launchOf(ctx, p, c, func() (*domain.Run, error) { return p.parent, nil })
+		})
+	}
+	c.RunID = spare
 	reserved, replay, err := s.cfg.Store.ReserveChild(ctx, c)
+	if spare != "" && (err != nil || reserved.RunID != spare) {
+		s.cfg.Runs.DropReservedSpare(p.owner, spare)
+	}
 	if err != nil {
 		return protocol.ChildReceipt{}, rpcErr(method, err)
 	}
@@ -332,6 +357,8 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 	case domain.ChildQueued:
 		err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
 		if err == nil {
+			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
+			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
 			s.publish(ctx, c.ParentRunID, "")
 		}
 		if !errors.Is(err, store.ErrConflict) {
@@ -370,12 +397,16 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	if err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
-	// A finished child's checkout may be gone; its branch was published as
-	// it ended.
+	// A finished child's checkout may be gone, its branch published as it
+	// ended. One still kept may hold commits that publish refused, such as
+	// at the workspace's bound: those are published now, or the fetch fails
+	// saying why, rather than return the branch without them.
 	if !r.Status.Terminal() {
 		if _, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
 		}
+	} else if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the ended subsession's kept commits: %w", err))
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
 	commit, err := s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
@@ -424,6 +455,9 @@ func (s *Service) wire(ctx context.Context, c *domain.ChildReservation) (protoco
 			return protocol.Child{}, err
 		}
 		out.State, out.Branch, out.AccountMemberID, out.Model = childState(r), r.Branch, string(r.AccountMember()), r.Model
+		if r.Status.Terminal() && r.FinishedAt != nil {
+			out.EndedAt = r.FinishedAt.UTC().Format(time.RFC3339)
+		}
 		if stopped(r.Activity, r.Reason) {
 			out.Error = r.Reason
 		}

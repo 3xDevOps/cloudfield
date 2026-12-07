@@ -10,6 +10,31 @@ const MethodCoordMessagesList = "coord.messages.list"
 
 const CoordMessageKindReport = "report"
 
+// MethodRunReportGet returns one report of a session with its body. It
+// needs View on the session; a report of another session is not found.
+const MethodRunReportGet = "run.report.get"
+
+type RunReportGetParams struct {
+	RunID    string `json:"run_id"`
+	ReportID string `json:"report_id"`
+}
+
+type RunReportGetResult struct {
+	Report StoredReport `json:"report"`
+}
+
+// StoredReport is a success, failure or blocked report as the server
+// stored it. Body is empty for a report sent without one.
+type StoredReport struct {
+	ID         string `json:"id"`
+	RunID      string `json:"run_id"`
+	Outcome    string `json:"outcome"`
+	Summary    string `json:"summary"`
+	NextAction string `json:"next_action,omitempty"`
+	Body       string `json:"body,omitempty"`
+	CreatedAt  string `json:"created_at"`
+}
+
 // CoordMessagesListParams.RunID matches either side of a message.
 type CoordMessagesListParams struct {
 	WorkspaceID   string `json:"workspace_id"`

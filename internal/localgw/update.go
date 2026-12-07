@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -93,6 +94,10 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		// the probe itself failed; the click then reports that error.
 		CLIPath       string            `json:"cli_path,omitempty"`
 		InstallMethod selfupdate.Method `json:"install_method,omitempty"`
+		// UpdateCommand is how a terminal on this machine updates the CLI:
+		// cfd or cloudfield only where that name runs this binary. Empty with
+		// CLIPath.
+		UpdateCommand string `json:"update_command,omitempty"`
 		// TargetVersion is the release this CLI should move to, empty when
 		// there is none or ServerFirst holds. It is set where update.apply
 		// refuses to install it, CanSelfUpdate false: the user then
@@ -116,6 +121,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	}
 	if access, err := probeAccess(); err == nil {
 		out.CLIPath, out.InstallMethod = access.Path, access.Method
+		out.UpdateCommand = selfupdate.CommandName(access.Path) + " update"
 	}
 
 	info, err := g.serverInfo(r)
@@ -135,6 +141,15 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	out.MinClientBuild, out.MinClientHotfix = info.MinClientBuild, info.MinClientHotfix
 	out.ClientUpdateRequired = cli.UpgradeRequired(info) != nil
 	return out, nil
+}
+
+// updateCommand is the command that updates this CLI from a terminal.
+func updateCommand() string {
+	access, err := probeAccess()
+	if err != nil {
+		return "aether update"
+	}
+	return selfupdate.CommandName(access.Path) + " update"
 }
 
 // serverFirst is cli.ServerFirst for the linked server: server.info
@@ -215,7 +230,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 	// replaced only by its app, whether or not GitHub answers.
 	if app := g.cfg.Packaged; app != "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "this aether is part of the " + app + ", which installs its updates; update the " + app + " instead"}
+			Message: "this cloudfield is part of the " + app + ", which installs its updates; update the " + app + " instead"}
 	}
 	// One install at a time: a second click from another tab while the
 	// dialog is up would stack a second dialog and a second copy. Claimed
@@ -236,13 +251,13 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 			Message: "this is a dev build with no release to update to; rebuild it with `make build`"}
 	case check.Disabled:
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "release checks are off: " + selfupdate.OptOutEnv + " is set in this process's environment"}
+			Message: "release checks are off: " + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set in this process's environment"}
 	case g.serverFirst(r, info, targetRelease(check, info, target)):
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "update the server first: aether server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
+			Message: "update the server first: cloudfield server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
 	case target == "" && check.Latest == "":
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "no signed release is published yet; this aether stays on " + check.Version}
+			Message: "no signed release is published yet; this cloudfield stays on " + check.Version}
 	case target == "":
 		// Nothing to install. Downloading the running version over itself
 		// would answer success for work that changed nothing, and on a
@@ -262,7 +277,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 		var err error
 		updated, err = applyUpdate(r.Context(), g.cfg.Update.BaseURL(), target)
 		if err != nil {
-			return nil, applyError(err, target)
+			return nil, applyError(err, target, updateCommand())
 		}
 		// A second name that cannot be made never fails the update.
 		if err = linkBinaries(updated); err != nil {
@@ -286,7 +301,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 	// then say the app was rebuilt, when it was built from the tag before.
 	rebuilding := outcome == rebuildStarted || outcome == rebuildBusy
 
-	note := "rerun aether gui to use the new binary"
+	note := "rerun cloudfield gui to use the new binary"
 	switch {
 	case rebuilt:
 		note = "the desktop app was rebuilt; restart it to use the new version"
@@ -332,7 +347,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 // applyError maps what the install returned to the answer the banner
 // acts on. Each carries the underlying message verbatim: osascript's own
 // line for the dialog, CheckWritable's sudo command for a refusal.
-func applyError(err error, latest string) *protocol.Error {
+func applyError(err error, latest, command string) *protocol.Error {
 	switch {
 	case errors.Is(err, macinstall.ErrCanceled):
 		// The user dismissed the dialog, or macOS gave up on the password.
@@ -345,7 +360,7 @@ func applyError(err error, latest string) *protocol.Error {
 		// to show the dialog; the terminal it was started from does have
 		// sudo.
 		return &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: err.Error() + "; run `sudo aether update` in a terminal on this Mac"}
+			Message: err.Error() + "; run `sudo " + command + "` in a terminal on this Mac"}
 	case errors.Is(err, os.ErrPermission):
 		// Linux: the message already ends with the sudo command.
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}

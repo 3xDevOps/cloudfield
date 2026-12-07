@@ -41,7 +41,7 @@ func fixture(t *testing.T) (dir string, s *server) {
 	}
 	s = newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{
 		{Source: h}, {Source: h, Subpath: "dir/login.json"}, {Source: h, ReadOnly: true}, {Source: h, Subpath: "escape/secret"},
-	}})
+	}}, Reserve{MinFree: -1})
 	t.Cleanup(s.close)
 	return dir, s
 }
@@ -156,6 +156,121 @@ func TestServerCreatesOnlyPlainFilesWithoutSetIDBits(t *testing.T) {
 	}
 }
 
+// Share 1 pins home/dir/login.json beneath the writable home share 0, so the
+// directory that holds it is reachable as 0/dir. A rename or remove of that
+// directory, or of what would clobber it, is refused, while an unrelated
+// directory of the same share still moves and is removed.
+func TestServerKeepsADirectoryHoldingAPin(t *testing.T) {
+	dir, s := fixture(t)
+	ctx := t.Context()
+	if err := os.Mkdir(filepath.Join(dir, "home/free"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, errno := range map[string]int32{
+		"rename the directory": func() int32 {
+			r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/dir", NewPath: "0/dir-old"})
+			return r.GetErrno()
+		}(),
+		"remove the directory": func() int32 {
+			r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: "0/dir", Dir: true})
+			return r.GetErrno()
+		}(),
+		"rename onto the directory": func() int32 {
+			r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/free", NewPath: "0/dir"})
+			return r.GetErrno()
+		}(),
+	} {
+		if syscall.Errno(errno) != unix.EBUSY {
+			t.Errorf("%s = %v, want EBUSY", name, syscall.Errno(errno))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home/dir/login.json")); err != nil {
+		t.Errorf("the directory holding the pin was changed: %v", err)
+	}
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/free", NewPath: "0/free-moved"}); r.GetErrno() != 0 {
+		t.Errorf("rename of an unrelated directory = %v, want 0", syscall.Errno(r.GetErrno()))
+	}
+	if r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: "0/free-moved", Dir: true}); r.GetErrno() != 0 {
+		t.Errorf("remove of an unrelated directory = %v, want 0", syscall.Errno(r.GetErrno()))
+	}
+}
+
+// A pin can sit several directories deep: a Cursor login at
+// .config/cursor/auth.json and an OpenCode login at
+// .local/share/opencode/auth.json. Every directory on the way to either is
+// held in place, not only its immediate parent, and a RENAME_EXCHANGE that
+// would move one is refused like a plain rename, while an unrelated directory
+// still moves.
+func TestServerKeepsEveryDirectoryAboveAPin(t *testing.T) {
+	dir := t.TempDir()
+	h := filepath.Join(dir, "home")
+	pins := []string{".config/cursor/auth.json", ".local/share/opencode/auth.json"}
+	for _, d := range []string{filepath.Join(h, ".config/cursor"), filepath.Join(h, ".local/share/opencode"), filepath.Join(h, "free")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shares := []Share{{Source: h}}
+	for _, rel := range pins {
+		if err := os.WriteFile(filepath.Join(h, rel), []byte("token"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		shares = append(shares, Share{Source: h, Subpath: rel})
+	}
+	s := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: shares}, Reserve{MinFree: -1})
+	t.Cleanup(s.close)
+	ctx := t.Context()
+	for _, held := range []string{"0/.config", "0/.config/cursor", "0/.local", "0/.local/share", "0/.local/share/opencode"} {
+		if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: held, NewPath: held + "-old"}); syscall.Errno(r.GetErrno()) != unix.EBUSY {
+			t.Errorf("rename %s = %v, want EBUSY", held, syscall.Errno(r.GetErrno()))
+		}
+		if r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: held, Dir: true}); syscall.Errno(r.GetErrno()) != unix.EBUSY {
+			t.Errorf("remove %s = %v, want EBUSY", held, syscall.Errno(r.GetErrno()))
+		}
+	}
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/.config", NewPath: "0/free", Flags: unix.RENAME_EXCHANGE}); syscall.Errno(r.GetErrno()) != unix.EBUSY {
+		t.Errorf("exchange of a directory holding a pin = %v, want EBUSY", syscall.Errno(r.GetErrno()))
+	}
+	for _, rel := range pins {
+		if _, err := os.Stat(filepath.Join(h, rel)); err != nil {
+			t.Errorf("a directory holding %s was changed: %v", rel, err)
+		}
+	}
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/free", NewPath: "0/free-moved"}); r.GetErrno() != 0 {
+		t.Errorf("rename of an unrelated directory = %v, want 0", syscall.Errno(r.GetErrno()))
+	}
+}
+
+// An Isolated session serves the home read-only, so a directory holding a pin
+// is never renamed or removed on the real home: the guest's overlay copies it
+// up to the VM disk (proven end to end in
+// TestKVMIsolatedHomeDirectoryCopiesUp). The host refuses the write with
+// EROFS and the real home stays intact.
+func TestServerNeverMovesAnIsolatedHomeDirectory(t *testing.T) {
+	dir := t.TempDir()
+	h := filepath.Join(dir, "home")
+	for _, d := range []string{h, filepath.Join(h, "dir")} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(h, "dir/login.json"), []byte("token-1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(Config{Shares: []Share{{Source: h, ReadOnly: true}, {Source: h, Subpath: "dir/login.json"}}}, Reserve{MinFree: -1})
+	t.Cleanup(s.close)
+	ctx := t.Context()
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/dir", NewPath: "0/dir-old"}); syscall.Errno(r.GetErrno()) != unix.EROFS {
+		t.Errorf("rename on the read-only lower = %v, want EROFS", syscall.Errno(r.GetErrno()))
+	}
+	if r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: "0/dir", Dir: true}); syscall.Errno(r.GetErrno()) != unix.EROFS {
+		t.Errorf("remove on the read-only lower = %v, want EROFS", syscall.Errno(r.GetErrno()))
+	}
+	if data, _ := os.ReadFile(filepath.Join(h, "dir/login.json")); string(data) != "token-1" {
+		t.Errorf("the real home was changed through an isolated session: %q", data)
+	}
+}
+
 func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	dir, s := fixture(t)
 	ctx := t.Context()
@@ -168,7 +283,7 @@ func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	if r, _ := s.Write(ctx, &guestpb.HomeWriteRequest{Path: "1", Handle: rw, Data: []byte("token-2")}); r.GetWritten() != 7 {
 		t.Fatalf("write = %+v", r)
 	}
-	restarted := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}})
+	restarted := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	t.Cleanup(restarted.close)
 	if r, _ := restarted.Read(ctx, &guestpb.HomeReadRequest{Path: "0/dir/login.json", Handle: rw, Size: 64}); r.GetErrno() != 0 || string(r.GetData()) != "token-2" {
 		t.Errorf("read through a handle the service never opened = %+v", r)
@@ -193,7 +308,7 @@ func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	if err := os.Rename(filepath.Join(dir, "home/dir/new.json"), filepath.Join(dir, "home/dir/login.json")); err != nil {
 		t.Fatal(err)
 	}
-	replaced := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}})
+	replaced := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	t.Cleanup(replaced.close)
 	if r, _ := replaced.Write(ctx, &guestpb.HomeWriteRequest{Path: "0/dir/login.json", Handle: rw, Data: []byte("x")}); syscall.Errno(r.GetErrno()) != unix.ESTALE {
 		t.Errorf("write through a handle whose file was replaced since the restart = %v, want ESTALE", syscall.Errno(r.GetErrno()))
@@ -204,7 +319,7 @@ func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "home/dir/login.json")); err != nil {
 		t.Fatal(err)
 	}
-	again := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}})
+	again := newServer(Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
 	t.Cleanup(again.close)
 	if r, _ := again.Read(ctx, &guestpb.HomeReadRequest{Path: "0/dir/login.json", Handle: rw, Size: 64}); syscall.Errno(r.GetErrno()) != unix.ESTALE {
 		t.Errorf("read of a file deleted since the restart = %v, want ESTALE", syscall.Errno(r.GetErrno()))
@@ -217,7 +332,9 @@ func TestServeAnswersOverASocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}) }()
+	go func() {
+		_ = Serve(l, Config{Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1}, "")
+	}()
 	t.Cleanup(func() { _ = l.Close() })
 	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

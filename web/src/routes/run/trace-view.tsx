@@ -22,6 +22,7 @@ import { TraceClock, TraceRowItem, type TraceGeometry } from '@/routes/run/trace
 import { useTraceAnnouncement } from '@/routes/run/trace-announce'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
+import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
 import { loadOlderItems } from '@/store/session-stream'
 import { findSpan, parentIDs, pathOf } from '@/store/trace'
 import { axisAt, axisMarks, withHeadroom } from '@/store/trace-axis'
@@ -308,6 +309,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
           onErrors={nextError}
         />
         <HistoryNotice run={run} paged={data.paged} />
+        <SubsessionsNotice run={run} className="border-b border-seam px-4" />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <TraceAxisHeader
             marks={marks}

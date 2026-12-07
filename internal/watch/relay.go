@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -138,6 +139,11 @@ func (s *Service) relay(ctx context.Context, r *store.WatchRelay) error {
 	if !slices.Contains(w.RelayTo, r.RunID) {
 		return settle(protocol.WatchStatusCleared, "Not delivered: the session was removed from relay_to", nil)
 	}
+	if off, perr := s.assistantPaused(ctx, w); perr != nil {
+		return perr
+	} else if off {
+		return settle(protocol.WatchStatusSkipped, "Not relayed: "+errAssistantOff.Error(), nil)
+	}
 	member, err := s.store.GetMember(ctx, w.MemberID)
 	if err != nil {
 		return err
@@ -156,6 +162,20 @@ func (s *Service) relay(ctx context.Context, r *store.WatchRelay) error {
 			return derr
 		}
 		return settle(protocol.WatchStatusFailed, "Not relayed: "+err.Error(), nil)
+	}
+	if w.Source == protocol.WatchSourceAssistant && s.grants != nil {
+		d, gerr := s.grants.Relay(ctx, w.MemberID, run)
+		if gerr != nil {
+			return gerr
+		}
+		if d.Kind == grant.Refuse {
+			if run.MemberID != w.MemberID {
+				if derr := s.dropRelay(ctx, w.ID, r.RunID); derr != nil {
+					return derr
+				}
+			}
+			return settle(protocol.WatchStatusFailed, "Not relayed: "+d.Reason, nil)
+		}
 	}
 	if run.Status.Terminal() {
 		return s.ended(ctx, w, r, settle)

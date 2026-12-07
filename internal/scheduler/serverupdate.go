@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -54,6 +55,108 @@ func (s *Scheduler) tickUpdates(ctx context.Context) {
 // A store read that fails reports Unknown, which is never idle: an unknown
 // answer must not be the one that decides to restart.
 func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
+	out := s.working(ctx)
+	select {
+	case s.capacityGate <- struct{}{}:
+		out.Starting = max(out.Starting, s.admittedStarts())
+		<-s.capacityGate
+	case <-ctx.Done():
+		out.Unknown = true
+	case <-time.After(time.Second):
+		// Admission is measuring for something: a launch or a wake.
+		out.Starting = max(out.Starting, 1)
+	}
+	return out
+}
+
+// admittedStarts counts the starts that hold an admission. A launch holds
+// its own from before its session exists until its agent has started, an
+// Enhanced one past the status running; a wake, a boot, a reopened session
+// and a move to another account hold one the same way. A woken VM's claim
+// that only waits for its memory to load back is no start. Caller holds
+// capacityGate.
+func (s *Scheduler) admittedStarts() int {
+	n := 0
+	for _, c := range s.memoryClaims {
+		if !c.released {
+			n++
+		}
+	}
+	return n
+}
+
+// ErrServerUpdating refuses a start that arrives once a server update is
+// committed: the restart would cut it. It is ErrCapacityUnknown to everything
+// that waits or tries again on a capacity refusal, so a launch that may wait
+// for room starts by itself on the updated server.
+var ErrServerUpdating error = updatingError{}
+
+type updatingError struct{}
+
+func (updatingError) Error() string {
+	return "scheduler: the server is restarting for an update, so nothing starts until it is back; try again in a minute"
+}
+
+func (updatingError) Is(target error) bool { return target == ErrCapacityUnknown }
+
+// CloseStarts refuses every start from now on with ErrServerUpdating and
+// returns what the server is doing and what admits starts again. Without
+// force it closes nothing and returns no reopen while a start holds its
+// admission or the answer is unknown, so the caller applies its update only
+// when the restart cuts no start; with force it closes whatever is starting,
+// and the caller waits for those starts.
+func (s *Scheduler) CloseStarts(ctx context.Context, force bool) (domain.ServerBusy, func()) {
+	var measuring <-chan time.Time
+	if !force {
+		measuring = time.After(time.Second)
+	}
+	select {
+	case s.capacityGate <- struct{}{}:
+	case <-ctx.Done():
+		return domain.ServerBusy{Unknown: true}, nil
+	case <-measuring:
+		out := s.working(ctx)
+		out.Starting = max(out.Starting, 1)
+		return out, nil
+	}
+	defer func() { <-s.capacityGate }()
+	out := s.working(ctx)
+	out.Starting = max(out.Starting, s.admittedStarts())
+	if !force && (out.Unknown || out.Starting > 0) {
+		return out, nil
+	}
+	s.startsClosed = true
+	return out, func() {
+		s.capacityGate <- struct{}{}
+		s.startsClosed = false
+		<-s.capacityGate
+	}
+}
+
+// admitStart admits a start that takes no room of its own: a closed session
+// reopened in its container, or a launch given its member's spare session.
+func (s *Scheduler) admitStart(ctx context.Context) (func(), error) {
+	select {
+	case s.capacityGate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-s.capacityGate }()
+	if s.startsClosed {
+		return nil, ErrServerUpdating
+	}
+	claim := &memoryClaim{}
+	s.memoryClaims = append(s.memoryClaims, claim)
+	return func() {
+		s.capacityGate <- struct{}{}
+		s.releaseClaim(claim)
+		<-s.capacityGate
+	}, nil
+}
+
+// working reports the sessions and terminals of Busy, without the starts
+// that hold an admission.
+func (s *Scheduler) working(ctx context.Context) domain.ServerBusy {
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		slog.Warn("scheduler: read active runs for the idle check", "error", err)
@@ -64,10 +167,14 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 	out.Shells = s.shells
 	for _, r := range active {
 		switch {
+		case r.Spare:
 		case s.runs[r.ID] != nil && s.runs[r.ID].paused:
 			out.Paused++
 		default:
 			out.Runs++
+			if r.Status == domain.RunQueued || r.Status == domain.RunProvisioning {
+				out.Starting++
+			}
 		}
 	}
 	s.mu.Unlock()

@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -56,7 +57,7 @@ func (e *loginShareEnv) addLogin(t *testing.T, owner domain.MemberID, id domain.
 	if err := e.logins.Settle(owner, "claude", id, identity); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: owner, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: owner, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	return domain.Account{Member: owner, Login: id}
@@ -131,7 +132,7 @@ func TestATeammatesSessionMountsTheSharedAddedLogin(t *testing.T) {
 			return false
 		}
 	})
-	if inUse, err := e.sched.LoginInUse(t.Context(), work); err != nil || inUse[run.ID] != e.member.ID {
+	if inUse, err := e.sched.LoginInUse(t.Context(), work, "claude"); err != nil || inUse[run.ID] != e.member.ID {
 		t.Fatalf("LoginInUse = %v, %v; want the session", inUse, err)
 	}
 }
@@ -300,7 +301,7 @@ func TestALaunchNamingNoLoginNeverFallsBackToALoginThatIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, "claude", domain.LaunchTUI, "")
-	if !errors.Is(err, ErrNoStartLogin) || !strings.Contains(err.Error(), ": work: ") || !strings.Contains(err.Error(), "default is automatic off; name one with cloudfield session --login <name>") {
+	if !errors.Is(err, ErrNoStartLogin) || !strings.Contains(err.Error(), ": work: ") || !strings.Contains(err.Error(), "default is automatic off; name one with cloudfield session --agent claude --login <name>") {
 		t.Fatalf("Ada's start with work signed out and her API-key default automatic off: %v; want refused naming both", err)
 	}
 	dir, _ := e.logins.Path(e.member.ID, "claude", work.Login)
@@ -438,7 +439,7 @@ func TestAnAgentDefinitionWithItsOwnExecutableCarriesNoAddedLogin(t *testing.T) 
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	e.sched.harnesses["claude"] = HarnessSpec{Executable: "claude", TUIArgs: []string{"claude", "{task}"}, CredentialPaths: []string{".claude/.credentials.json"}}
 	const reason = "from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry"
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare"); err == nil || !strings.Contains(err.Error(), reason) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, false, nil); err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatalf("a sign-in under the definition: %v; want refused", err)
 	}
 	if _, err := e.launchOn(t, work, ""); err == nil || !strings.Contains(err.Error(), reason) {
@@ -720,7 +721,8 @@ func TestASubsessionIsChosenForAnewOffAPerUseOrNamedLogin(t *testing.T) {
 }
 
 // Removing a login waits until every kept session container's record was
-// read, naming the one that could not be, and a kept container whose
+// read. The error leaves out the path of the record that could not be, as
+// it names a session that may be a teammate's. A kept container whose
 // session cannot be read holds the login: neither is passed over as not on
 // it.
 func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
@@ -746,26 +748,26 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 			return false
 		}
 	})
-	if inUse, err := e.sched.LoginInUse(ctx, work); err == nil || !strings.Contains(err.Error(), "could not read the record of a kept session container") || !strings.Contains(err.Error(), e.sched.sidecarPath(kept.ID)) {
-		t.Fatalf("LoginInUse with an unreadable kept session = %v, %v; want refused, naming the record", inUse, err)
+	if inUse, err := e.sched.LoginInUse(ctx, work, "claude"); err == nil || !strings.Contains(err.Error(), "could not read the record of a kept session container") || strings.Contains(err.Error(), e.sched.sidecarPath(kept.ID)) || strings.Contains(err.Error(), string(kept.ID)) {
+		t.Fatalf("LoginInUse with an unreadable kept session = %v, %v; want refused without the record's path", inUse, err)
 	}
 	if err := os.Remove(e.sched.sidecarPath(kept.ID)); err != nil {
 		t.Fatal(err)
 	}
-	// A record whose session row is gone, and that cannot be read, is named
-	// too.
+	// A record whose session row is gone, and that cannot be read, refuses
+	// too, without its path.
 	if err := os.WriteFile(e.sched.sidecarPath("run-orphan"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.cleanupTerminalSidecars(ctx)
-	if inUse, err := e.sched.LoginInUse(ctx, work); err == nil || !strings.Contains(err.Error(), e.sched.sidecarPath("run-orphan")) {
-		t.Fatalf("LoginInUse with an unreadable orphan record = %v, %v; want refused, naming the record", inUse, err)
+	if inUse, err := e.sched.LoginInUse(ctx, work, "claude"); err == nil || !strings.Contains(err.Error(), "could not read the record of a kept session container") || strings.Contains(err.Error(), "run-orphan") {
+		t.Fatalf("LoginInUse with an unreadable orphan record = %v, %v; want refused without the record's path", inUse, err)
 	}
 	if err := os.Remove(e.sched.sidecarPath("run-orphan")); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.cleanupTerminalSidecars(ctx)
-	if inUse, err := e.sched.LoginInUse(ctx, work); err != nil || len(inUse) != 0 {
+	if inUse, err := e.sched.LoginInUse(ctx, work, "claude"); err != nil || len(inUse) != 0 {
 		t.Fatalf("LoginInUse once every record was read = %v, %v; want none", inUse, err)
 	}
 	e.sched.mu.Lock()
@@ -776,14 +778,73 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 		delete(e.sched.runs, "run-gone")
 		e.sched.mu.Unlock()
 	})
-	if inUse, err := e.sched.LoginInUse(ctx, work); err == nil || !strings.Contains(err.Error(), "could not be read") {
+	if inUse, err := e.sched.LoginInUse(ctx, work, "claude"); err == nil || !strings.Contains(err.Error(), "could not be read") {
 		t.Fatalf("LoginInUse with a kept container whose session cannot be read = %v, %v; want refused", inUse, err)
+	}
+}
+
+// A spare on the default login is not in use for a sign-in again of Claude
+// Code: nobody can see or end it. Nor is another agent's session on it,
+// Ada's own or a teammate's borrowing it, which reads other files. A
+// running Claude Code session beside them is.
+func TestLoginInUseOfTheDefaultLoginPassesOverSparesAndOtherAgents(t *testing.T) {
+	e := newShareEnv(t, func(c *Config) { c.Store = storetest.Unscoped{DB: c.Store.(storetest.Unscoped).WithSpares()} })
+	ctx := t.Context()
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	e.sched.cleanupTerminalSidecars(ctx)
+	var ids []domain.RunID
+	for _, r := range []*domain.Run{
+		{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: true},
+		{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning},
+		{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning},
+		{WorkspaceID: e.ws.ID, MemberID: e.owner.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning},
+	} {
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+		e.sched.mu.Lock()
+		e.sched.runs[r.ID] = &supervised{runID: r.ID, containerID: runtime.ID("container-" + string(r.ID)), done: make(chan struct{})}
+		e.sched.mu.Unlock()
+	}
+	t.Cleanup(func() {
+		e.sched.mu.Lock()
+		for _, id := range ids {
+			delete(e.sched.runs, id)
+		}
+		e.sched.mu.Unlock()
+	})
+	inUse, err := e.sched.LoginInUse(ctx, domain.Account{Member: e.member.ID}, "claude")
+	if err != nil || len(inUse) != 1 || inUse[ids[1]] != e.member.ID {
+		t.Fatalf("LoginInUse of the default login = %v, %v; want only the Claude Code session %s, not the spare %s or the omp sessions %v", inUse, err, ids[1], ids[0], ids[2:])
+	}
+}
+
+// The CLI step that adds a signed-out login again carries --console for a
+// Console login, so it adds the login back as the kind it was.
+func TestReaddStepsAddAConsoleLoginBackAsConsole(t *testing.T) {
+	e := newLoginShareEnv(t)
+	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	api := e.addLogin(t, e.member.ID, "lgn-api0000000", "api", "")
+	if got := e.sched.readdSteps(work, "claude", "work"); !strings.HasSuffix(got, "then cloudfield agent login claude --as work") {
+		t.Fatalf("readdSteps of a subscription login = %q; want it to end with --as work", got)
+	}
+	if got := e.sched.readdSteps(api, "claude", "api"); !strings.HasSuffix(got, "then cloudfield agent login claude --as api --console") {
+		t.Fatalf("readdSteps of a Console login = %q; want it to end with --as api --console", got)
 	}
 }
 
 // An agent's refusal for want of a sign-in in a session on an added login
 // is remembered for that login, not the default one, and a turn that works
-// there forgets it. Its advice names the login and how to add it again.
+// there forgets it. Its advice names the login and how to sign it in again.
 func TestARefusalOnAnAddedLoginIsKeyedByThatLogin(t *testing.T) {
 	e := newLoginShareEnv(t)
 	ctx := t.Context()
@@ -797,9 +858,9 @@ func TestARefusalOnAnAddedLoginIsKeyedByThatLogin(t *testing.T) {
 		t.Fatal("the session's login is unknown")
 	}
 	advice := e.sched.loginRefusedAdvice(login, acp.NewAuthRequired(nil), refusedUnrestarted)
-	if !strings.Contains(advice, "Claude Code login work may be signed out") || !strings.Contains(advice, "cloudfield agent logins remove work, then cloudfield agent login claude --as work") ||
-		strings.Contains(advice, "Agents page") {
-		t.Fatalf("advice = %q; want it to name work and how to add it again, not the default login's sign-in", advice)
+	if !strings.Contains(advice, "Claude Code login work may be signed out. Sign in: its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove work, then cloudfield agent login claude --as work") ||
+		strings.Contains(advice, "dashboard Agents page") {
+		t.Fatalf("advice = %q; want it to name work and how to sign it in again, not the default login's sign-in", advice)
 	}
 	profile, _ := harness.Lookup("claude")
 	if problem, _, err := e.sched.LoginProblem(e.member.ID, e.member.ID, "claude", profile); err != nil || problem != "" {
@@ -885,7 +946,7 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 	if err := e.db.DeleteAgentLogin(ctx, e.member.ID, "claude", work.Login); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: work.Login, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: work.Login, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.rt.mu.Lock()
@@ -900,7 +961,23 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 	e.rt.mu.Lock()
 	e.rt.volumeErr = nil
 	e.rt.mu.Unlock()
-	if err := e.sched.ReconcileLogins(ctx, ""); err != nil {
+	// A sign-in again of the old owner's that settles holds their logins
+	// lock until it has named its directory; the move waits for it.
+	unlock := e.sched.LockLogins(e.member.ID)
+	done := make(chan error, 1)
+	go func() { done <- e.sched.ReconcileLogins(ctx, "") }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("a reconcile finished while a sign-in held the old owner's logins lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := os.Lstat(old); err != nil {
+		unlock()
+		t.Fatalf("the login's directory while a sign-in held the lock: %v; want it where it was", err)
+	}
+	unlock()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	e.rt.mu.Lock()

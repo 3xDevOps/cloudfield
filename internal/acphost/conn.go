@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -115,11 +117,20 @@ type connEvents interface {
 	replayedSubagent(c subagentChild)
 	authStatus(raw json.RawMessage)
 	sdkMessage(raw json.RawMessage)
+	childUpdate(u childUpdate)
 	promptAnswered()
 	// flushText writes the streamed text the session still buffers.
 	flushText()
+	// deniedTool returns why the session refuses tool call toolCallID,
+	// empty when it does not, or errRequestCancelled once cancelled is
+	// closed.
+	deniedTool(ctx context.Context, toolCallID string, cancelled <-chan struct{}) (string, error)
 	requestOpened(r Request)
 	requestClosed(r Request)
+	// notice writes the notice of dismissed Codex questions into the
+	// session. When it cannot, the session's TurnState.Warning says so, with
+	// the error.
+	notice(n Notice) error
 }
 
 type answer struct {
@@ -149,10 +160,13 @@ type Conn struct {
 	lastActivity atomic.Int64
 	// answers counts session/prompt answers read from the agent, in wire
 	// order with requests.
-	answers   atomic.Int64
-	autoAllow bool
+	answers    atomic.Int64
+	autoAllow  bool
+	autoAnswer func(Request, <-chan struct{}) (AutoAnswer, bool)
 	// childSessions declares the ACP subagents client capability.
 	childSessions bool
+	// childUpdates asks opencode acp for childUpdateMethod.
+	childUpdates bool
 	// sessionMeta is the _meta of session/new, session/resume and
 	// session/load.
 	sessionMeta map[string]any
@@ -170,6 +184,11 @@ type Conn struct {
 	// cancelled is closed and replaced each time pending requests are
 	// cancelled.
 	cancelled chan struct{}
+	// logged holds the agent's ids of the requests an adopted session's log
+	// already has; allLogged is set when the log could not be read, and
+	// every request then counts as one of them.
+	logged    map[string]bool
+	allLogged bool
 	// reuse holds the ids an adopted session's log gives requests still
 	// pending, for the agent's requests the keeper sends again.
 	reuse []Request
@@ -281,6 +300,9 @@ func (c *Conn) initialize(ctx context.Context) error {
 		clientCaps["subagents"] = map[string]any{}
 		// Cursor's ACP SDK drops the field above and reads this one.
 		meta["subagents"] = map[string]any{}
+	}
+	if c.childUpdates {
+		meta["opencode/child-session-updates"] = true
 	}
 	res, err := call[initializeResult](c, ctx, acp.AgentMethodInitialize, map[string]any{
 		"protocolVersion":    acp.ProtocolVersionNumber,
@@ -578,6 +600,15 @@ func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage
 			c.events.sdkMessage(n.Message)
 		}
 		return nil, nil
+	case childUpdateMethod:
+		var u childUpdate
+		if err := json.Unmarshal(params, &u); err != nil {
+			return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
+		}
+		if c.childUpdates && u.RootSessionID == c.SessionID() {
+			c.events.childUpdate(u)
+		}
+		return nil, nil
 	case answeredMarker:
 		c.events.promptAnswered()
 		return nil, nil
@@ -720,17 +751,37 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	var tc struct {
 		ToolCallID string `json:"toolCallId"`
 		Title      string `json:"title"`
+		Kind       string `json:"kind"`
 	}
 	_ = json.Unmarshal(p.ToolCall, &tc)
 	if u := toolCallUpdateFrom(p.ToolCall); u != nil {
 		c.events.update(parent, u)
 	}
-	req := Request{Kind: RequestPermission, Title: tc.Title, ToolCallID: tc.ToolCallID, RPCID: rpcID}
+	req := Request{Kind: RequestPermission, Title: tc.Title, ToolCallID: tc.ToolCallID, ToolKind: tc.Kind, RPCID: rpcID}
 	if req.Title == "" {
 		req.Title = "Permission requested"
 	}
 	for _, o := range p.Options {
 		req.Options = append(req.Options, Option{ID: string(o.OptionId), Name: o.Name, Kind: string(o.Kind)})
+	}
+	refused, err := c.events.deniedTool(ctx, tc.ToolCallID, cancelled)
+	if err != nil {
+		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+	}
+	if refused != "" {
+		if err := c.events.notice(Notice{Severity: "info", Title: refused}); err != nil {
+			c.logger.Warn("acphost: the refusal's notice was not recorded", "tool_call", tc.ToolCallID, "err", err)
+		}
+		reject := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "reject_once" })
+		if reject < 0 {
+			reject = slices.IndexFunc(req.Options, func(o Option) bool { return strings.HasPrefix(o.Kind, "reject_") })
+		}
+		if reject < 0 {
+			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+		}
+		req.ID, req.Status, req.Answer = rand.Text(), RequestAnswered, req.Options[reject].ID
+		c.events.requestClosed(req)
+		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
 	// allow_always can persist a rule into settings the run commits.
 	i := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "allow_once" })
@@ -742,11 +793,42 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		c.events.requestClosed(req)
 		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
+	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && req.OneOption(req.Options[i].ID) &&
+		c.autoAnswer != nil && !c.fromBeforeRestart(rpcID) {
+		if auto, ok := c.autoAnswer(req, cancelled); ok {
+			select {
+			case <-cancelled:
+				return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+			default:
+			}
+			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, req.Options[i].ID, &auto
+			c.events.requestClosed(req)
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
+		}
+	}
 	a, ok := c.wait(ctx, req, cancelled)
 	if !ok {
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
 	return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": a.optionID}}, nil
+}
+
+// fromBeforeRestart reports whether the agent sent rpcID before this
+// connection and the item log has it: a request a person was shown, or one
+// they answered just as the last server process ended, which the keeper
+// sends again. It stays a person's to answer.
+func (c *Conn) fromBeforeRestart(rpcID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.allLogged || c.logged[rpcID] || c.logged != nil && rpcID == ""
+}
+
+// loggedRequests records what fromBeforeRestart answers for an adopted
+// session.
+func (c *Conn) loggedRequests(ids map[string]bool, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.logged, c.allLogged = ids, !ok
 }
 
 // toolCallUpdateFrom turns a permission request's tool call into a
@@ -787,6 +869,16 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 			return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
 		}
 	}
+	// codex-acp asks Codex's async questions this way (#1928): an answer can
+	// start a turn Codex owns, which the session does not track for Codex,
+	// so one is never offered to a person.
+	if p.Mode == "form" && asyncQuestion(params) {
+		n := dismissalNotice(questionTitles(p.RequestedSchema))
+		if err := c.events.notice(n); err != nil {
+			c.logger.Error("acphost: dismissed a Codex question the session could not show", "questions", n.Description, "error", err)
+		}
+		return map[string]any{"action": "cancel"}, nil
+	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
 	switch p.Mode {
 	case "form":
@@ -805,6 +897,62 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		res["content"] = a.content
 	}
 	return res, nil
+}
+
+// asyncQuestion reports whether an elicitation's _meta.codex.delivery is
+// the string "async", read by exact keys.
+func asyncQuestion(params json.RawMessage) bool {
+	field := func(raw json.RawMessage, key string) json.RawMessage {
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &m)
+		return m[key]
+	}
+	var delivery string
+	return json.Unmarshal(field(field(field(params, "_meta"), "codex"), "delivery"), &delivery) == nil && delivery == "async"
+}
+
+// questionTitles quotes the titles of the questions in codex-acp's form,
+// question_0, question_1 and on, leaving out its note fields.
+func questionTitles(schema json.RawMessage) []string {
+	var s struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	_ = json.Unmarshal(schema, &s)
+	var quoted []string
+	for i := 0; ; i++ {
+		raw, ok := s.Properties["question_"+strconv.Itoa(i)]
+		if !ok {
+			return quoted
+		}
+		var q map[string]json.RawMessage
+		var title string
+		if json.Unmarshal(raw, &q) != nil || json.Unmarshal(q["title"], &title) != nil || title == "" {
+			title = "question_" + strconv.Itoa(i)
+		}
+		quoted = append(quoted, strconv.Quote(title))
+	}
+}
+
+// dismissalNotice says why Codex's questions were dismissed and what to do,
+// then quotes them as long as the notice fits one streamed item, saying how
+// many it leaves out.
+func dismissalNotice(titles []string) Notice {
+	n := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Cloudfield cannot yet answer questions" +
+		" Codex asks while it keeps working, so it dismissed them. To answer, send your answer as a message.\nCodex asked:"}
+	if len(titles) > 1 {
+		n.Title = "Codex questions dismissed"
+	}
+	// Room for the item around the notice and for the line naming the rest.
+	budget := protocol.ACPWireItemBytes - 1<<10
+	for i, title := range titles {
+		next := n.Description + "\n" + title
+		if b, _ := json.Marshal(Notice{Severity: n.Severity, Title: n.Title, Description: next}); len(b) > budget {
+			n.Description += fmt.Sprintf("\n…and %d more", len(titles)-i)
+			break
+		}
+		n.Description = next
+	}
+	return n
 }
 
 // wait registers a pending request and blocks until it is answered, the

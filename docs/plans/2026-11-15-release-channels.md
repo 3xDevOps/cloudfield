@@ -2,7 +2,7 @@
 
 **Goal:** an Aether install follows one of three release channels:
 `nightly`, `beta` or `stable`. The newest green commit on `main` becomes a
-nightly at most every 4 hours. An admin promotes a nightly to beta and a
+nightly about every hour. An admin promotes a nightly to beta and a
 beta to stable. One setting on the server picks the channel for the server
 and the apps that connect to it.
 
@@ -15,7 +15,9 @@ stands unless the owner changes it.
 
 - Three channels: `nightly`, `beta`, `stable`.
 - Nightly builds the newest commit on `main` whose push CI is green, at
-  most every 4 hours, plus a manual "build now". It is not one release per
+  most every 4 hours until 2026-12-03, about every hour since (the owner's
+  change),
+  plus a manual "build now". It is not one release per
   merge. The tag is `vX.Y.Z-nightly.N`. The base `X.Y.Z` is the last
   stable with the minor bumped: after `v0.8.7`, nightlies are
   `v0.9.0-nightly.N`. Promotion may override it.
@@ -45,8 +47,10 @@ stands unless the owner changes it.
 - A server on any channel applies updates by itself when idle
   ([Applying updates](#applying-updates)). The project's own server runs
   nightly.
-- Nightly assets are pruned after 14 days, except a nightly a waiting
-  server may still run ([Pruning](#pruning)). Beta and stable are kept.
+- Nightly assets are pruned after 3 days (14 days until 2026-12-03),
+  except a nightly a waiting server may still run and one a beta or
+  stable was promoted from ([Pruning](#pruning)). Beta and stable are
+  kept.
 
 ## Today
 
@@ -556,30 +560,42 @@ it only with that run's attestation and a passing `release-check`.
 
 `nightly.yml` runs:
 
-- on a schedule every 30 minutes, and
+- on a schedule every 30 minutes,
+- on `workflow_run` when a `push` run of `CI` on this repository's `main`
+  passes (the schedule fires only a few times a day), and
 - on `workflow_dispatch` ("build now", admin only, which skips the
-  4-hour wait).
+  50-minute wait after the newest nightly and the hour's wait before a
+  failed one is retried).
 
 Each run:
 
-1. Takes `main`'s head and walks back to the newest commit whose push CI
+1. Stops if a `promote.yml` run has not ended: it holds `channels`
+   through its approvals, and a nightly queued behind it would hold the
+   `nightly` group too.
+2. Takes `main`'s head and walks back to the newest commit whose push CI
    passes `scripts/release-ci-check.sh`.
-2. Stops if that commit is already the newest nightly's.
-3. Stops, unless dispatched, if the newest nightly was published less
-   than 4 hours ago.
-4. Builds and publishes it.
+3. Stops if that commit is already the newest nightly's.
+4. Stops, unless dispatched, if the newest nightly was published less
+   than 50 minutes ago.
+5. Builds and publishes it.
 
 It runs in one concurrency group with `cancel-in-progress: false`, so one
 build runs at a time and a build is never cancelled halfway. GitHub keeps
 one pending run and cancels the older one, so a "build now" waiting
-behind a running build can be replaced by a scheduled run. Step 3
+behind a running build can be replaced by a scheduled run. Step 4
 therefore also skips the wait when the Actions API lists a
 `workflow_dispatch` run of `nightly.yml` created after the newest
 nightly was published.
 
-At most 6 nightlies a day, about 3.6 runner-hours, and fewer on quiet
-days. A merge is in a nightly within about 4.5 hours, or at once by
-"build now".
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so two
+start at least about an hour apart while new green commits arrive. At
+most about 24 nightlies a day, and fewer on quiet days. One build ran 31
+jobs on GitHub-hosted runners for 47.7 runner-minutes, 67 with each job
+rounded up to a whole minute (run 47016408105 on 2026-12-03), so 24 come
+to about 19 to 27 runner-hours. Once its push CI is green, a merge is in a
+nightly within about 1 hour 40 minutes when the scheduled runs come on time and
+the build succeeds; "build now" skips the wait, not the build.
 
 ### Tagging
 
@@ -598,16 +614,16 @@ callers use it:
 `nightly.yml` computes `N` and the build number and passes them to
 `release-build.yml`. The sign-and-publish job creates the annotated tag
 through the API once every asset is built, because `publish-release.sh`
-creates the draft with `--verify-tag` (`:165-166`). A build that fails
-earlier leaves no tag, and the next run reuses both numbers. A later run
-that finds a nightly tag without a published release re-runs that
-release instead of taking new numbers. The concurrency group makes them
-race-free. `release.yml` refuses a pushed `-nightly.N` tag.
+creates the draft only for a tag that names the built commit. A build
+that fails earlier leaves no tag, and the next run reuses both numbers.
+A later run that finds a nightly tag without a published release re-runs
+that release instead of taking new numbers. The concurrency group makes
+them race-free. `release.yml` refuses a pushed `-nightly.N` tag.
 
 ### Pruning
 
-After 14 days, `nightly.yml` deletes a nightly's GitHub release and its
-image tags. Its git tag stays, so the version still names a commit and
+After 3 days (`keep_hours` in `scripts/nightly-prune.sh`), `nightly.yml`
+deletes a nightly's GitHub release and its image tags. Its git tag stays, so the version still names a commit and
 its build number stays taken. Betas and stables are kept.
 
 A server that left nightly waits on its nightly, and its clients install
@@ -616,12 +632,16 @@ so pruning it would leave new and gated clients a 404. Pruning therefore
 keeps the nightly a waiting server runs: the newest nightly and every
 nightly whose build is above `stable.json`'s, which covers a server
 waiting for beta too, because beta is never below stable. It also keeps
-a nightly whose image an Edge channel tag still carries. It prunes
+a nightly whose image an Edge channel tag still carries, and every
+nightly a published beta or stable was promoted from: a promotion
+rebuilds the nightly's commit with its build, so the beta's or stable's
+signed manifest names both. A beta or stable whose manifest does not
+verify keeps every nightly published before it. It prunes
 nothing while `stable.json` or `nightly.json` cannot be read and
 verified. Every nightly
 since the last stable is therefore kept, so storage grows with the time
-between stables. A server that stays on a nightly at or below
-`stable.json` for 14 days, because its update check is off or its updates
+between stables. A server that stays for 3 days on a nightly at or below
+`stable.json` that no beta or stable was promoted from, because its update check is off or its updates
 keep failing, loses that nightly's assets, and its clients cannot install
 it until the server updates. Accepted.
 

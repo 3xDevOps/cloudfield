@@ -21,6 +21,10 @@ const (
 	// cacheLimit is the most a pool's newest cache may take on the host; a
 	// larger one is dropped, so the pool's next session starts empty.
 	cacheLimit = 20 << 30
+	// poolCaches is the most caches a pool holds: its newest, and two that
+	// disks made before the newest still read through. With one, a VM that
+	// stays up on it leaves the newest fixed while any other VM is on that.
+	poolCaches = 3
 	// currentCache names, in a pool's directory, the link to its newest
 	// cache.
 	currentCache = "current"
@@ -43,7 +47,7 @@ func (s *Store) NewCacheDisk(ctx context.Context, pool, path string) (Disk, erro
 	s.mu.Lock()
 	newest, err := s.readNewest(filepath.Join(s.cachesDir(), pool))
 	if err == nil {
-		err = s.pinLocked(newest.Path, rootPin(path, newest.ID))
+		err = s.pinLocked(newest.Path, RootPin(path, newest.ID))
 	}
 	if err == nil {
 		now := time.Now()
@@ -53,7 +57,7 @@ func (s *Store) NewCacheDisk(ctx context.Context, pool, path string) (Disk, erro
 	if err == nil {
 		disk, rootErr := s.NewRootDisk(ctx, newest, path)
 		if rootErr != nil {
-			return Disk{}, errors.Join(rootErr, removeIfExists(rootPin(path, newest.ID)))
+			return Disk{}, errors.Join(rootErr, removeIfExists(RootPin(path, newest.ID)))
 		}
 		return disk, nil
 	}
@@ -125,12 +129,47 @@ func linkNewest(dir, name string) error {
 	return os.Rename(link+".tmp", link)
 }
 
-// extendsNewest reports whether the cache in snapshot holds what the pool's
-// newest cache does: the pool has none, or the snapshot's disk reads
-// through it.
-func (s *Store) extendsNewest(dir, snapshot string) bool {
-	newest, err := s.readNewest(dir)
-	return err != nil || sameFile(newest.Path, filepath.Join(snapshot, "base.raw"))
+// promotableLocked reports whether the cache in snapshot may become the
+// newest of the pool in dir: the pool has no newest or the snapshot's disk
+// reads through it, and disks read through fewer than poolCaches of the
+// pool's caches. A snapshot's own link to a cache is no disk: it goes when
+// its promotion ends.
+func (s *Store) promotableLocked(dir, snapshot string) (bool, error) {
+	if newest, err := s.readNewest(dir); err == nil && !sameFile(newest.Path, filepath.Join(snapshot, "base.raw")) {
+		return false, nil
+	}
+	caches, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("vmimage: promote cache: %w", err)
+	}
+	snapshots, err := os.ReadDir(s.tmpDir())
+	if err != nil {
+		return false, fmt.Errorf("vmimage: promote cache: %w", err)
+	}
+	read := 0
+	for _, e := range caches {
+		if !strings.HasSuffix(e.Name(), ".raw") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		info, err := os.Stat(path)
+		if err != nil {
+			return false, fmt.Errorf("vmimage: promote cache: %w", err)
+		}
+		disks := int(info.Sys().(*syscall.Stat_t).Nlink) - 1
+		for _, snap := range snapshots {
+			if sameFile(path, filepath.Join(s.tmpDir(), snap.Name(), "base.raw")) {
+				disks--
+			}
+		}
+		if disks > 0 {
+			read++
+		}
+	}
+	if read >= poolCaches {
+		return false, fmt.Errorf("vmimage: promote cache: skipped: disks still read through %d caches of the pool, which holds at most %d", read, poolCaches)
+	}
+	return true, nil
 }
 
 // SnapshotCache links a stopped VM's cache disk, and a qcow2 one's base,
@@ -159,69 +198,59 @@ func (s *Store) SnapshotCache(disk Disk) (string, error) {
 }
 
 // UnshareCache gives the cache disk of a VM about to start a file of its
-// own while a promotion still reads the one it has.
-func (s *Store) UnshareCache(ctx context.Context, disk Disk) error {
-	linked, err := linkedElsewhere(disk.Path)
+// own while a promotion still reads the one it has. The copy is booked as
+// something a start needs, so it is refused only below the reserve.
+func (s *Store) UnshareCache(ctx context.Context, cache Disk) error {
+	linked, err := linkedElsewhere(cache.Path)
 	if err != nil || !linked {
 		return err
 	}
-	tmp := disk.Path + ".tmp"
+	need, err := copyNeed(cache.Path, "")
+	if err != nil {
+		return fmt.Errorf("vmimage: unshare cache %s: %w", cache.Path, err)
+	}
+	release, err := s.ledger.Book(disk.Save, need, "a session's own copy of its cache disk")
+	if err != nil {
+		return fmt.Errorf("vmimage: unshare cache %s: %w", cache.Path, err)
+	}
+	defer release()
+	tmp := cache.Path + ".tmp"
 	if err = removeIfExists(tmp); err != nil {
 		return err
 	}
-	if err = copyDisk(ctx, disk.Path, tmp); err == nil {
-		err = os.Rename(tmp, disk.Path)
+	if err = copyDisk(ctx, cache.Path, tmp); err == nil {
+		err = os.Rename(tmp, cache.Path)
 	}
 	if err != nil {
-		return errors.Join(fmt.Errorf("vmimage: unshare cache %s: %w", disk.Path, err), removeIfExists(tmp))
+		return errors.Join(fmt.Errorf("vmimage: unshare cache %s: %w", cache.Path, err), removeIfExists(tmp))
 	}
 	return nil
 }
 
-// reservePromotion holds, until release, the room a promotion of cache may
-// take on the store's filesystem: a copy of cache, and for one read over
-// base a copy of base and cache's blocks again, which land in that copy's
-// holes. It refuses a promotion that would leave less free than disk
-// reclaim keeps, counting what the promotions under way hold: reclaim would
-// delete sessions' state to make up a dip that ends with the promotion.
-func (s *Store) reservePromotion(cache, base string) (release func(), err error) {
-	if s.minFree < 0 {
-		return func() {}, nil
-	}
-	info, err := os.Stat(cache)
+// copyNeed is the most a copy of the disk at top may write: what top holds,
+// and for one flattened over base, when base is there, a copy of base and
+// top's blocks again, which land in that copy's holes. A filesystem that
+// shares blocks between files writes less.
+func copyNeed(top, base string) (uint64, error) {
+	info, err := os.Stat(top)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	need := uint64(info.Sys().(*syscall.Stat_t).Blocks) * 512
 	if info, err = os.Stat(base); err == nil {
 		need = 2*need + uint64(info.Sys().(*syscall.Stat_t).Blocks)*512
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	data, err := disk.Filesystem(s.dir)
-	if err != nil {
-		return nil, err
-	}
-	floor := disk.Reserve(data.TotalBytes, s.minFree) + disk.ReclaimHeadroom
-	if data.FreeBytes < floor+s.promoting+need {
-		return nil, fmt.Errorf("skipped: it may write %d bytes and other promotions hold %d more, and %s has %d free with %d to keep free",
-			need, s.promoting, s.dir, data.FreeBytes, floor)
-	}
-	s.promoting += need
-	return func() {
-		s.mu.Lock()
-		s.promoting -= need
-		s.mu.Unlock()
-	}, nil
+	return need, nil
 }
 
 // PromoteCache writes a snapshot SnapshotCache took as a raw disk, a copy
 // of a qcow2 one read over its base, and makes that pool's newest cache, or
 // drops the pool's caches when it takes more than cacheLimit, then deletes
-// the snapshot and every cache of the pool no disk uses. A snapshot that
-// does not extend the pool's newest cache changes nothing and is not
-// copied, so a session never replaces what another has promoted since it
-// started; nor does one the store's filesystem has no room to write.
+// the snapshot and every cache of the pool no disk uses. A snapshot
+// promotableLocked refuses changes nothing and is not copied; nor is one
+// that comes while another is copied, or one the ledger has no room for:
+// the copy is optional, so it leaves free what disk reclaim frees up to,
+// and reclaim never deletes sessions' state to make up for it.
 func (s *Store) PromoteCache(pool, snapshot string) error {
 	defer func() { _ = os.RemoveAll(snapshot) }()
 	if !validPool(pool) {
@@ -230,42 +259,63 @@ func (s *Store) PromoteCache(pool, snapshot string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
 	defer cancel()
 	dir := filepath.Join(s.cachesDir(), pool)
-	if !s.extendsNewest(dir, snapshot) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return errors.Join(os.RemoveAll(snapshot), s.sweepCachesLocked(dir))
+	flat, cache, base := filepath.Join(snapshot, "disk.raw"), filepath.Join(snapshot, "cache"), filepath.Join(snapshot, "base.raw")
+	s.mu.Lock()
+	// Swept first, so a cache no disk reads any more takes no room from
+	// this one.
+	err := s.sweepCachesLocked(dir)
+	promote := false
+	if err == nil {
+		promote, err = s.promotableLocked(dir, snapshot)
 	}
-	disk, cache, base := filepath.Join(snapshot, "disk.raw"), filepath.Join(snapshot, "cache"), filepath.Join(snapshot, "base.raw")
-	release, err := s.reservePromotion(cache, base)
-	if err != nil {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return errors.Join(fmt.Errorf("vmimage: promote cache: %w", err), os.RemoveAll(snapshot), s.sweepCachesLocked(dir))
+	var release func()
+	switch {
+	case !promote:
+	case s.promoting:
+		err = errors.New("vmimage: promote cache: skipped: another cache is being copied, and the store copies one at a time")
+	default:
+		var need uint64
+		if need, err = copyNeed(cache, base); err == nil {
+			release, err = s.ledger.Book(disk.Optional, need, "a cache publication")
+		}
+		if err != nil {
+			err = fmt.Errorf("vmimage: promote cache: skipped: %w", err)
+		}
 	}
-	defer release()
+	if !promote || err != nil {
+		defer s.mu.Unlock()
+		return errors.Join(err, os.RemoveAll(snapshot), s.sweepCachesLocked(dir))
+	}
+	s.promoting = true
+	s.mu.Unlock()
 	if _, statErr := os.Stat(base); statErr == nil {
 		top := filepath.Join(snapshot, "top.qcow2")
 		if err = copyDisk(ctx, cache, top); err == nil {
-			err = flatten(ctx, top, base, disk)
+			err = flatten(ctx, top, base, flat)
 		}
 	} else {
-		err = copyDisk(ctx, cache, disk)
+		err = copyDisk(ctx, cache, flat)
 	}
-	if err != nil {
-		return fmt.Errorf("vmimage: promote cache: %w", err)
-	}
-	info, err := os.Stat(disk)
-	if err != nil {
-		return fmt.Errorf("vmimage: promote cache: %w", err)
+	release()
+	var info os.FileInfo
+	if err == nil {
+		info, err = os.Stat(flat)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.promoting = false
+	if err != nil {
+		err = fmt.Errorf("vmimage: promote cache: %w", err)
+	} else {
+		// A session may have started from the newest cache during the copy.
+		promote, err = s.promotableLocked(dir, snapshot)
+	}
 	switch {
-	case !s.extendsNewest(dir, snapshot):
+	case !promote || err != nil:
 	case info.Sys().(*syscall.Stat_t).Blocks*512 > cacheLimit:
 		err = removeIfExists(filepath.Join(dir, currentCache))
 	default:
-		_, err = s.publishCacheLocked(dir, disk, snapshotSeq(snapshot))
+		_, err = s.publishCacheLocked(dir, flat, snapshotSeq(snapshot))
 	}
 	// The snapshot's link would keep the base it read through from the sweep.
 	return errors.Join(err, os.RemoveAll(snapshot), s.sweepCachesLocked(dir))

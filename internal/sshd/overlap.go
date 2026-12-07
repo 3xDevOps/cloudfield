@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -14,7 +15,15 @@ func init() {
 	registerMethod(protocol.MethodRunOverlaps, (*Server).runOverlaps)
 }
 
-func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.RunOverlapsParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	pair := p.RunID != "" && p.PeerRunID != ""
+	if !pair && (p.RunID != "" || p.PeerRunID != "") {
+		return nil, invalidParams("run_id and peer_run_id name one pair: give both or neither")
+	}
 	idx := s.cfg.Services.Overlaps
 	if idx == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.overlaps: conflict radar is not enabled"}
@@ -45,6 +54,9 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, _ json
 	}
 	out := make([]protocol.Overlap, 0, len(entries))
 	for _, e := range entries {
+		if pair && string(e.RunID) != p.RunID {
+			continue
+		}
 		ok, err := reaches(e.RunID)
 		if err != nil {
 			return nil, rpcError(err)
@@ -53,24 +65,36 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, _ json
 			continue
 		}
 		peers := make([]protocol.OverlapPeer, 0, len(e.With))
-		for _, p := range e.With {
-			ok, err := reaches(p.RunID)
+		shared := make(map[string]struct{})
+		for _, peer := range e.With {
+			if pair && string(peer.RunID) != p.PeerRunID {
+				continue
+			}
+			ok, err := reaches(peer.RunID)
 			if err != nil {
 				return nil, rpcError(err)
 			}
 			if !ok {
 				continue
 			}
+			for _, f := range peer.Files {
+				shared[f] = struct{}{}
+			}
+			files := peer.Files
+			if !pair {
+				files = files[:min(len(files), events.OverlapSampleFiles)]
+			}
 			peers = append(peers, protocol.OverlapPeer{
-				RunID:    string(p.RunID),
-				MemberID: string(p.MemberID),
-				Files:    p.Files,
+				RunID:     string(peer.RunID),
+				MemberID:  string(peer.MemberID),
+				Files:     files,
+				FileCount: len(peer.Files),
 			})
 		}
 		if len(peers) == 0 {
 			continue
 		}
-		out = append(out, protocol.Overlap{RunID: string(e.RunID), With: peers})
+		out = append(out, protocol.Overlap{RunID: string(e.RunID), FileCount: len(shared), With: peers})
 	}
 	return protocol.RunOverlapsResult{Overlaps: out}, nil
 }

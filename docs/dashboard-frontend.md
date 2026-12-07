@@ -6,7 +6,7 @@ in its own sandbox, a container or virtual machine on the server. The dashboard 
 watch, message and review them, and holds the pages for agents, files,
 templates, members and settings.
 
-It is one static bundle served through either dashboard gateway: `cloudfield gui`
+It is one static bundle served through either dashboard gateway: `cfd gui`
 on the user's machine, or `cloudfield-server --web-port` over HTTPS on the
 server's tailnet addresses. Next.js 16.3.4 produces the static export, React
 19 + TypeScript render the client runtime, Tailwind v4 and the Radix-based
@@ -25,6 +25,16 @@ The gateways and their transport boundaries are documented in
 surfaces on the capabilities descriptor while keeping shared Files,
 configuration, runs and terminal surfaces available through either transport.
 This guide describes the dashboard's routes, store and components.
+
+A command the reader runs on their own machine names the client by
+`useCommandName` (`src/store/hooks.ts`): the name in the local gateway's
+`update.check` `update_command` (`cfd`, `cloudfield` or `aether`, whichever
+that gateway proved runs its binary; `aether` is its fallback), else
+`cloudfield`. A page the server serves, the Android app's page, and a command
+the reader hands to an admin or runs on another computer, say `cloudfield`;
+hints that take an `aether://` link say `aether`. The manual update command
+is the gateway's whole `update_command`, `aether update` when it reports
+none.
 
 ## Runtime boundary and commands
 
@@ -54,7 +64,7 @@ cd web && bun run typecheck  # tsc --noEmit
 `bun run dev` starts `dev-server.mjs`, the development-only Node loopback
 server. It defaults to `127.0.0.1:3000`, accepts `--port`/`-p` and
 `--hostname`/`-H`, and uses `CLOUDFIELD_DASHBOARD` as its gateway target. The
-target may be a local `cloudfield gui` URL or a server-hosted HTTPS dashboard;
+target may be a local `cfd gui` URL or a server-hosted HTTPS dashboard;
 local targets also proxy `/local`, while both targets proxy `/api` and `/ws`
 with WebSocket support. The proxy preserves the browser `Host` and `Origin`
 headers so the shared gateway remains the WebSocket origin boundary. Other
@@ -67,7 +77,7 @@ dev URL:
 
 ```sh
 # terminal 1
-cloudfield gui --port 8080 --url
+cfd gui --port 8080 --url
 
 # terminal 2
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
@@ -78,7 +88,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 The client moves `?token=` into `sessionStorage` under `aether.token`, removes
 only that query parameter from the address bar, and sends the value as a
 Bearer token on HTTP or a `token` query parameter on WebSockets. The token is
-minted per `cloudfield gui` process and stops working when that process exits.
+minted per `cfd gui` process and stops working when that process exits.
 When `CLOUDFIELD_DASHBOARD` points at the server gateway instead, the browser
 sends no token: Tailscale WhoIs identifies the phone or development browser
 on every request.
@@ -97,11 +107,11 @@ The shipped phone path is the server-hosted gateway, checked by hand as
 
 For a contributor's loop against a dashboard build that is not embedded in a
 server yet, use the development server as a LAN-facing proxy to a local
-`cloudfield gui`:
+`cfd gui`:
 
 ```sh
 # terminal 1, on the computer the phone will reach
-cloudfield gui --port 8080 --url
+cfd gui --port 8080 --url
 
 # terminal 2, with <lan-ip> that computer's address on the phone's network
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
@@ -120,7 +130,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 - `--hostname` has to be the address typed on the phone. Next's development
   server permits only localhost and the hostname it was started on; any other
   origin needs `allowedDevOrigins` in `web/next.config.ts`.
-- The token is minted per `cloudfield gui` process, and the phone needs that one.
+- The token is minted per `cfd gui` process, and the phone needs that one.
   Nothing else authenticates the local development proxy.
 - A tunnel or proxy in front of this must preserve `Host` and `Origin`. One
   that rewrites `Host` breaks every WebSocket - the terminal, the event feed
@@ -147,6 +157,30 @@ hydration, so opening a view fetches no script: on an Edge link, another app
 can take over the gateway's loopback port after the local GUI exits. A chunk
 that failed to load stays failed until the page is reloaded; its view shows
 the import error with a Reload button, and nothing reloads on its own.
+
+A script written in the first page's HTML that does not load would leave the
+splash up for ever, and Chromium cancels requests in flight when the device
+changes network. An inline script (`web/src/app/script-load-script.ts`)
+hears the failure and reloads the page once, unlike a view's script above:
+the app has not started. It marks the tab in
+`sessionStorage` before it does, and `App` clears the mark when it mounts, so
+a second failure in a row loads nothing more: the page says `Cloudfield could not load this script, so the
+dashboard cannot start:` with the path of the latest script to fail and a
+**Reload** button. A browser that refuses `sessionStorage` gets that message
+at the first failure, and so does an address that has changed since the page
+opened or that carries a fragment or a shared `prompt`: the app takes a
+handed `#join=` or `#claim=` link and a shared prompt out of the address
+into memory, where a reload would lose them, and one still in the address
+would go to whatever answers on the gateway's port by then. A reload does not stop the page it replaces, which
+can still start when the framework's second fetch of a script succeeds
+first; that page finds `data-script-reload` on the document and leaves the
+mark alone. Next writes its stylesheet and scripts ahead of
+anything a layout puts in the head, so `bun run build` runs
+`web/head-script.ts` after `next build` to move the script to the start of
+the head of `web/dist/index.html`, the one page that starts the dashboard;
+under `next dev` it stays where the layout renders it. The framework fetches
+a script it asked for itself a second time, so `App` also removes the message
+when it mounts. After that, a view's own script is `lazyChunk`'s to report.
 
 `web/embed.go` embeds `web/dist` with `//go:embed all:dist`, which fails to
 compile against an empty directory. The build output is not committed, so the
@@ -282,7 +316,12 @@ those created at the same instant keep the order the server inserted them,
 which it reports newest first. A `coord.message` event
 carries no body, so every held scope the message belongs to re-reads its
 newest page, a kept session list included: a view that mounts on one finds
-it current. A scope whose first read failed is held empty so it re-reads too.
+it current. A scope whose first read failed is held empty so it re-reads too,
+and so does a scope on screen whose first read has not answered yet: that
+answer may predate the message. Two reads of one list can then be in flight:
+a newest page that answers after one read later is dropped, rows and error
+alike, and so is an older page that answers after a newest page replaced the
+list, since its cursor continues rows the list no longer holds.
 A failed read records its error only while a view shows the list.
 `coord.message.acked` stamps the row. Both re-read the recipient session for its
 `unacked_messages`.
@@ -416,7 +455,7 @@ top to bottom:
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
 4. **Manage workspaces**, **Members** and **Settings**, for every member.
-   Board through Templates live in the header instead, leaving the sidebar's
+   Home through Activity live in the header instead, leaving the sidebar's
    height for sessions. The current destination carries
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
    current. Gates come from `src/lib/surfaces.ts`, which also feeds the
@@ -433,17 +472,46 @@ top to bottom:
    Its menu holds **Profile** (a dialog: display name, colour, git identity
    and agent account sharing; see [Members, devices and
    Profile](#members-devices-and-profile)), **Keyboard shortcuts**, **Theme**,
-   **Check for updates…**, and a **Team** line with who is online
-   and the spend against workspace budgets.
+   **Check for updates…**, on the local gateway a **Server** group, and a
+   **Team** line with who is online and the spend against workspace
+   budgets. The button's second line names the server the gateway is on.
+   **Server** lists every saved server once (`savedServers` in
+   `web/src/lib/saved-servers.ts`: a server saved both as the top-level
+   link and under a name is one row under the name, and an unnamed one is
+   labelled by its address), with the one the gateway is on checked.
+   Choosing another calls `link.switch` and reloads the dashboard; a
+   refusal is a toast with the gateway's words, and an unsaved file edit
+   refuses the switch before the gateway moves, since the leave warning
+   would stop the reload. **Link another server** opens onboarding's
+   Connect step where the gateway serves `edge.link`; that step is
+   titled **Link another server**, and its callout reads **Linked, but
+   not connected** in place of **Connected** while the linked server is
+   unreachable. A button with more than one saved server
+   carries the workspace picker's up-down mark. While the server is
+   unreachable the group stays in reach wherever the shell does (a saved
+   page is painted), because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
 not the controller); the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
-("15m", "3h", "2d") of the time the explorer sorts by: when a Needs you row
-began waiting on the viewer, else the session's last status change (`since` on
-the row, `src/store/selectors.ts`). Only a snapshot without
+("15m", "3h", "2d") of the time the explorer sorts by: when a queued message
+or a teammate's question was sent, once the session's room is loaded in this
+tab, else the session's last status change
+(`since` on the row, `src/store/selectors.ts`). A permission request or
+question can open during a running turn, which changes no status, so a row
+waiting on one counts from the record's `needs_you_since`, the opening of the
+oldest request it lists. The store keeps that time with the requests it was
+read with: a `run.input` event that leaves requests open whose time the store
+does not hold reads the session before it applies them and takes the time only from a read
+of the same requests (`id`, `session_id` and `kind`). A read of other requests
+keeps the held time, and one of the same requests never moves it earlier: an
+id can return for a later dialog. A server that sends no `needs_you_since` leaves the
+status change, and a resume, which brings no `run.input`, reads a session the
+store holds without one. The board card, the row's hover ("Waiting since"),
+the All workspaces list, the session header and its tab show the same time
+(`useRunSince`). Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
@@ -470,7 +538,12 @@ title keeps its room.
 **Session details.** Resting a mouse on a row for 400ms opens a box docked to
 the row's right edge (`run-details.tsx`): the whole title, the state's
 reason, the workspace, the agent and mode, the branch, a root's subsession counts, when the session started, when it last changed if that is later,
-its owner, and the people on it with the controller marked **Controlling**.
+its owner, the account it is on in the header's words when it is on an added
+login, a default login billed per use, or a fallback (from a server with the
+`logins` feature, or for a run that carries a login), with the **Billed per
+use** badge on a login billed per use, and the people on it with the
+controller marked **Controlling**. The row itself names no account and
+carries no badge.
 A live session nobody controls says so above them and names who had control
 last, when the server knows. Moving to another row swaps the box without
 the delay or the animation. The box takes no pointer events, closes when the
@@ -496,7 +569,7 @@ checkout flow · Agent working · 15 minutes ago · Bob's session · Vera contro
 you watching"). Its description is the exact time the age counts from.
 
 A Needs you row offers the condition's primary action on hover, focus and a
-coarse pointer, the same one its board card shows (see [Board](#board)):
+coarse pointer, the same one its board card shows (see [Home page](#home-page)):
 **Reply** opens the session's Chat view with the composer focused, and every
 other action goes to the view the condition names. Session rows share one tab stop (roving `tabindex`);
 Arrow keys, Home and End move within them. `j` and `k` move from anywhere (starting at the open
@@ -507,6 +580,9 @@ since it finished (`finish_unopened`, see [Session state](#session-state)): its 
 keeps the text colour and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
+An interrupted session, or a failed one with no report from its agent, is
+listed in Needs you instead while it is unopened, as the server's `ended`
+item is ([Session state](#session-state)).
 
 Every subsession in the list is indented beneath its parent and joined to it
 by tree connectors: a vertical trunk under the parent's status dot and a
@@ -517,6 +593,14 @@ with nothing left for a person leaves the list: one that reported success
 `abandoned`, such as one its parent stopped. Its parent's last nested line
 counts them (**3 finished**, outside the chevron's count) and lists them in place until **Hide finished**,
 for this browser session only; the one that is open lists there regardless.
+That count is the server's: it includes the finished subsessions the store
+has not read, whatever their outcome. Opening the list reads 100 of them,
+the failed ones first and then the newest, and **Show older (n)** under it
+reads the next 100; a failed one moves up among the listed subsessions once
+read.
+Under **Finished**, whose badge counts every finished row of the workspace,
+**Show older (n)** reads the next 100 rows. The group stays while rows are
+left to read, even when Mine hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or
 needs you stays listed, and a finished one returns while it works again. The
 session stays open either way (`settled` in `src/store/selectors.ts`). **Mine** also filters
@@ -539,13 +623,17 @@ square left corners, so the bar meets the selected fill; the selected row
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
-Its first row shows the Cloudfield mark on the left
-([Styles](styles.md#type)), then **Board**,
-**Activity**, **Insights**, **Linear** (once the member saved a Linear key), **Memory**, **Files**, **Environment**, **Agents** and
-**Templates** in `nav` "Main navigation". These use the sidebar's `ListRow`
+Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
+**Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
+(once the member saved a Linear key) in `nav` "Main navigation". The
+Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
+at its right end, before the desktop
+window controls. The tag is the release `server.info`'s `server_version` is
+or descends from (`v0.9.0-beta.2` for `v0.9.0-beta.2-45-g1a2b3c4`), or `dev`
+for a build from no tag; hovering it shows the whole version. These use the sidebar's `ListRow`
 styling and current-page selection. A `ResizeObserver` measures the row and
 its buttons, including font and text-size changes. Destinations that do not
-fit move into **More navigation**, a click-to-open menu; Board
+fit move into **More navigation**, a click-to-open menu; Home
 never moves into it. The current page's selection is one `SlidingIndicator`
 that glides between buttons; it sits beside the list, not in it, so the
 overflow measuring still counts only buttons, and it hides while the current
@@ -586,7 +674,16 @@ On a phone the Sessions list is regrouped by `attention.list` (`byAttention`
 in `src/routes/needs-you/attention.ts`): its Needs you group has the badge's
 count and order, and a session the server lists as finished moves to the
 review group, newest change first. A session only the dashboard's copy of the
-rule puts in Needs you stays listed, last, and is not counted.
+rule puts in Needs you stays listed, last, and is not counted. The session
+list, here and in the desktop sidebar, reads the session of each `ended` item
+that the store does not hold, with the sessions it is listed under
+(`useEndedRuns`), since a session the server ended may be older than the
+first page of finished sessions a load reads, or a subsession. A desktop
+window that has not read `attention.list` reads it once for this. A read
+that answers after the run list was replaced (a change of access) or the
+identity changed is dropped, and one that answers after a
+`run.finish_opened` for its session leaves the session opened. An archive
+clears `finish_unopened` in the store, as the server does.
 
 A phone that opens the dashboard with no `run` or `page` in the address lands
 on Needs you (`initialRoute` in `src/lib/url-state.ts`; Back to such an
@@ -617,8 +714,10 @@ and closes it; every other shell key stands down while it is open.
 **Needs you** (`src/routes/needs-you/`) reads the server's `attention.list`
 ([local-gateway.md](local-gateway.md#methods-for-an-external-assistant)), not
 the dashboard's copy of the rule. It reads it again within 250ms of any change
-to a session's status, state, review, outcome flag, pause, requests, room
-messages and their decisions, or controller, after a reconnect, and each time
+to a session's status, state, review, outcome flag, `finish_unopened`, pause,
+requests, room messages and their decisions, or controller, on a
+`run.finish_opened`, `run.outcome_seen` or `run.pr` event for a session the
+list names, which the store may not hold, after a reconnect, and each time
 the page opens. One read runs at a time; a change during it asks for one more.
 A different member or server clears the list. While the page shows a saved
 snapshot and the list has not been read, Needs you lists the saved sessions the
@@ -629,20 +728,61 @@ viewer, as the sidebar's Needs you does; their board cards (`DeviceCard`,
 `MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
-disconnected, blocked, needs input, failed, and a kind this dashboard does not
-know last. Within a kind the server's order holds, oldest first. Each card is
+disconnected, blocked, needs input, failed, ended, and a kind this dashboard
+does not know last. An `ended` card has the Interrupted tone, the server's
+reason and **Open**; one whose 7 days ran out leaves at the next read. A dashboard older than the `ended` kind shows the card
+in the Needs you tone after every other card and counts it in the badge, but
+its desktop sidebar does not list the session, its phone list counts it with
+no row when the session is not loaded, and opening the session does not read
+the list again, so a phone's count can stay until the next change. Within a kind the server's order holds, oldest first. Each card is
 a `RequestCard`. Its title, at most two lines, opens the session's view the
 condition names; the request's detail is clamped to five lines with **Show
 more**. Then comes its inline answer:
 
-- A permission with `allow_once` and `reject_once` options shows **Deny** and
-  a second half. A sudo request's title is the whole command, so the second
-  half is **Approve** (the session's own `DecisionButtons`). An agent's tool
-  call can be a file edit or a plan that `attention.list` does not carry, so
-  its second half is **Review**, which opens the session where the change is
-  shown and approved. Deny and Approve send `run.input.respond` with the
-  request's id and that option, so a tap that lands after the request changed
-  decides nothing else. **Always** is not offered. A Standard session's
+- A permission with `allow_once` and `reject_once` options, each id held
+  by that option alone, is answered on the card; one whose id another
+  option shares shows only the condition's button, which opens the
+  session. Commands are answered on the page, everything else is reviewed
+  where its preview is: an agent's request to run a command (`toolRequest`
+  in `routes/run/auto-allow.ts`, of a kind in `pageAnswerableKinds`, which
+  is `execute` alone) whose title the card shows shows **Review in
+  session**, then **No** and **Yes**. A read, search or fetch can name its
+  real path only in the tool call's locations, so it is reviewed too, as
+  is an edit, delete, move, think or other call, a request whose title the
+  card does not show (empty, only spaces, the server's "Permission
+  requested", or a title the reason already holds), a plan approval or
+  another change of mode, and a request from a server that sends no
+  `tool_kind`: they keep **Deny** and **Review**. Both Review buttons open
+  the session's view with the request's id in the route's `request`
+  param, and its dock starts on that request once the stream has caught
+  up, or says "The request you
+  opened from Needs you is no longer waiting." When `alwaysOffer` finds the
+  session's record in the store a running Enhanced one on a server with
+  `auto-allow`, Cloudfield's [Always allow](local-gateway.md#always-allow)
+  choices follow No and Yes, the same `AlwaysAllowChoices` group the
+  session's card shows (`stacked` here, so each choice keeps its own line
+  at every width): **Always allow in this session**, and for the member who
+  launched and owns it **Always allow in all my sessions**, each with its
+  scope under it and one line on what still asks. An always answer sends
+  `run.input.respond` with `always` and `client: "dashboard"`, then reads
+  the run, and after "all my sessions" the launch defaults. The toast says
+  only what those reads verified: Always allow on in this session when the
+  fresh record shows it; for "all my sessions", that the member's setting
+  is on for the sessions they launch when the fresh launch defaults say
+  `allow`; that this session still asks when its record does not show it;
+  otherwise where to check (the session's Details, or Settings > Launch).
+  When an earlier answer won, it says Always allow was not turned on. A
+  failed always answer says the state is unknown, reads the run, and locks
+  the card until an `attention.list` read that started after the answer
+  succeeds (`freshAttention`); a read already in flight does not count.
+  While that read fails the card says so and offers **Read again**. Each
+  request's refusal lives with that request (`InlineAnswer`, keyed by it),
+  so a late failure never shows on, or clears, the next request. A sudo
+  request's title is the whole command, so it shows **Deny** and
+  **Approve** (the session's own `DecisionButtons`). Every answer sends the
+  request's id and that option, so a tap that lands after the request
+  changed decides nothing else, and none is sent from a painted snapshot.
+  The agent's own allow always is not offered. A Standard session's
   permission has no options and opens the terminal instead.
 - An Enhanced session's question shows its form and its options, answered the
   same way. A link question opens the session.
@@ -681,7 +821,15 @@ session orders them **Terminal**, **Chat**, **Changes**. **Changes** carries
 the muted `+N −M` of the latest snapshot, unless it was truncated, and drops
 it below 400px while a fourth tab shows. The pull request, with its checks,
 feedback and **Watch PR**, would crowd the tabs, so it sits in a 44px row of
-its own under them on the Changes tab only.
+its own under them on the Changes tab only. A session on an added login, on
+a default login billed per use, or moved to another account by a fallback,
+has the account on a line of its own
+under the title (from a server with the `logins` feature, or for a run that
+carries a login; a server without them shows the phone what it did before), wrapping rather than cut: "On your account, login console"
+with a **Billed per use** badge, whose tooltip and accessible name say
+"Billed per use to your account, login console", or "On Ada's account, …"
+on a teammate's; a removed login is named by its id. The line and its
+badge hide while the on-screen keyboard is up.
 
 **More** opens with a **Views** group (Trace, Files, Browser, **Session
 details**, **Session tree**, **Search…**, **Assistant**), then the session's
@@ -736,8 +884,27 @@ member's own environment; the server side is
 [the assistant plan](plans/2026-10-14-assistant.md). `AssistantPanel`
 (`components/assistant/panel.tsx`) is mounted by `AppShell` as a flex sibling
 after `main`, so it is available on every route, onboarding included. It
-renders nothing unless the server lists `assistant.status` and the member can
-launch sessions (`useAssistantAvailable`); the same check gates every entry point.
+renders nothing unless the server lists `assistant.status`, the member can
+launch sessions (`useAssistantAllowed`) and their **Use the Assistant** switch
+is on (`useAssistantAvailable`); the same check gates every entry point. The
+switch is `use_assistant` in `assistant.status` and `assistant.settings`, read
+by `assistantSwitchOn` in `store/assistant.ts`. Until the first status read
+succeeds, every entry point stays hidden, so none shows and then vanishes for a
+member who turned the assistant off; a failed read keeps them hidden and
+Settings → Assistant shows its error under **Use the Assistant** with **Try
+again**, and a server that sends no `use_assistant` reads as on. A status read
+that fails on the assistant stream keeps the switch last read; before one was
+read the stream sends no status. With
+the switch off the panel, the sidebar and top-bar buttons, the phone tab, the
+session menu's **Assistant** item, the shortcut, the palette's assistant
+commands, `AskAssistantButton`, the empty board's **Ask Cloudfield** and
+setup's **Stuck? Ask Cloudfield** render nothing; the actions beside each stay.
+The panel still reads the status, which is how it learns the switch, and
+reads it again whenever the window regains focus or becomes visible, so a
+switch turned in another tab or on another device shows here without a
+reload; a draft stays in the store while the panel is hidden. With the
+switch off and New shown beside Needs you, the phone tab bar keeps an empty
+cell where the Assistant tab was, so **New** stays on the centre line.
 
 - **Desktop, docked:** an `aside` named "Assistant", 400px by default and
   resizable from 320px to 640px by a `separator` on its left edge (same keys
@@ -770,7 +937,7 @@ launch sessions (`useAssistantAvailable`); the same check gates every entry poin
   `/ws/terminal?assistant_login=<agent>`; `failed`
   shows the server's error above the transcript with **Retry**
   (`assistant.start`). Otherwise the transcript (`role="log"`), which reuses
-  the session Session's `TimelineRow` and `useFlatRows`, with the Session's
+  the Chat view's `TimelineRow` and `useFlatRows`, with its
   open blocks, and the constant row context id `assistant`, and the composer (Enter sends, Shift+Enter inserts a
   newline, `Mod+Enter` also sends; **Stop** replaces **Send** while a turn
   runs and reads **Stopping…** while `assistant.cancel` is in flight, so a
@@ -1037,10 +1204,15 @@ member named by `member_id`. `applyAssistantNotice` (`store/assistant-notice.ts`
 a toast with an **Open session** action (warning style for `needs_*`, plain for
 `finished`) and adds one to `assistantNotices`. The Assistant button counts
 those updates beside the waiting requests, named "Assistant, 1 request
-waiting, 2 updates", and opening the panel clears them. The stream does not
+waiting, 2 updates", and opening the panel clears them. A notice with
+neither `run_id` nor `watch_id`, such as the one of a sign-ins export or
+import, is written to no conversation, so it does not count toward the badge,
+even replayed. Its toast has an **Open Agents** action instead of **Open
+session**, a close button, and stays until closed. A watch's notice with no
+`run_id` counts and has no action. The stream does not
 mark replayed events, so a notice older than 30 seconds on the server's clock (the offset read from `server.info`) counts toward the
-badge but raises no toast. The desktop app shows the same notice as an OS
-notification that opens the session on click (`desktop/notify.js`), and skips a `needs_attention` one
+badge but raises no toast. The desktop app shows a notice with a session as an OS
+notification that opens the session on click (`desktop/notify.js`), shows none for a notice with no `run_id`, and skips a `needs_attention` one
 when a needs-you notification for the same session fired within five
 seconds. A phone gets the web push the server sends for the same notice.
 
@@ -1094,12 +1266,13 @@ instead. `desktop/zoom.js` scales the window's 960×600 minimum size with
 the zoom, so the layout never narrows into the phone toolbar, which has no
 window controls or drag region. It refuses a zoom whose minimum would not fit
 the display, and on macOS moves the traffic lights to stay centred in the
-row, stopping at 91% where the logo would reach them.
+row, stopping at 91% where **Home** would reach them.
 
 On macOS, the shell keeps the native traffic lights, centers them in the
-44px navigation row and reserves 80px before the logo. The row uses
+40px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
-`no-drag`. The logo and unused row space remain draggable at narrow widths.
+`no-drag`, and so does the release tag, so hovering it shows the whole
+version. The logo and unused row space remain draggable at narrow widths.
 On an initial connection failure, `App.tsx` renders the same header without
 navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.
@@ -1130,7 +1303,7 @@ Repository step applies the first such pick, unless the field was edited,
 link is in flight or a clone is connected. A window the shell cannot resolve
 rejects with `no window asked for the folder dialog`.
 Both properties are optional on the type for the same reason `shellVersion`
-exists: a shell built by an older `cloudfield gui build` lacks them.
+exists: a shell built by an older `cfd gui build` lacks them.
 
 ### Launch splash
 
@@ -1312,19 +1485,86 @@ What gives way first:
   ([Session tiles](#session-tiles)).
 - **The session header** is one row sized from its own width: under 800px the
   view switch is icons, under 560px the reason and what follows it leave.
-  Above that the mode, the permission badge, the fallback account and
+  Above that the mode, the permission badge, the **Always allow on** badge
+  (while `auto_allow` is set; its title says who turned it on and when; a
+  phone's subtitle puts "· Always allow on" after the state instead),
+  the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
 - **The board** places its three columns side by side when its own width
-  fits them and otherwise stacks them into one list (see [Board](#board)).
+  fits them and otherwise stacks them into one list (see [Home page](#home-page)).
 
 ## Data flow
 
 `connect()` in `src/store/sync.ts` owns the whole lifecycle. One round of HTTP
 fetches hydrates the store (`server.info`, `workspace.list`, `member.list`,
 `run.list`, `run.overlaps`, and `GET /api/v1/capabilities`), then `/ws/events`
-is the only thing that changes it. `setWorkspaces` keeps a valid selection;
+is the only thing that changes it.
+
+The store never holds every session. `run.list` (asked with `top_level` and
+`ancestors`, [Local gateway](local-gateway.md)) answers the current sessions,
+which are every open one, every completed one that awaits its owner's review
+and every finished one the scheduler still owns a sandbox or pending cleanup
+for, then the first 100 finished rows across every workspace, each with at
+most the first 512 bytes of its task. The rows come in the order Finished
+shows them, the failed and interrupted ones first and the last to change
+status first among them and among the rest, so a page is the head of the
+list and no failure waits behind **Show older** while a success is on
+screen. Archived rows come the last archived first. A finished
+subsession is no row: a list shows it under its parent (`listedUnder` in
+`src/store/runs.ts`, which mirrors the server's rule), so the server counts
+it on that parent's row (`subsessions`) and leaves it off the page. The
+answer's `history` counts, per workspace, the finished and archived rows,
+and the sessions of any depth among each that ended failed or interrupted.
+
+The store keeps what is left to read: `runsLeft` per workspace, and
+`subsessionsLeft` on each session with finished subsessions it does not
+hold. Both are the server's count less what the store holds, set again from
+every answer, so a count on screen is exact whatever is loaded: a Finished
+or Archived header, a parent's **N subsessions** and its working, failed and
+done counts, **n finished**, the Map's captions and its **N failed** chip.
+`src/store/run-history.ts` reads further only for these:
+
+- A load, a list re-read or a workspace switch reads the active
+  workspace's own next page when one is left: one page, with Mine on too.
+- **Show older (n)** reads a workspace's next page; opening **Archived
+  (n)** reads the archived rows. A page holds every member's rows, so with
+  Mine on the read continues page by page until one brings a row of the
+  viewer's or none of theirs is left.
+- Opening a parent's **n finished**, the Map, a session's Session tree or
+  its Trace reads 100 finished subsessions (`parents`), the failed ones
+  first and then the newest; **Show older (n)** beside them reads the next
+  100.
+- Lanes and **Archive finished sessions…** need subsessions as sessions of
+  their own, so they read every finished session of a workspace, newest
+  first: Lanes back to its window, the archive confirmation to the end.
+- The activity feed, a subsession's lineage, a session opened by its ID and
+  an event about a session the store does not hold read that session by ID.
+
+Every one of these reads asks for `ancestors`, so a subsession is never
+held without the session it is listed under. The palette's search is no
+such read: its hits are rows of the palette alone, and one joins the store
+when it is opened. A failed read shows its error
+in a toast. A reload re-reads the first page, the archived list a view had
+open, and any session a tab or the address shows; an open list of
+subsessions and the IDs a view names are asked again. Archiving or deleting
+a session the store does not hold, or one with subsessions it has not read,
+moves sessions between lists in ways the store cannot follow, so the event
+marks the lists stale (`runsStale`) and the connection reads them again
+once the burst of events it came in has been applied. That read replaces
+every session with what the server held when it started, so the event queue
+waits for it as it does for a load, and a read that fails falls back to a
+full load. It reads each list's first page only, so rows that **Show older**
+had added are dropped and are read again by the same control. A server from before pages answers every session and no
+`history`, and is asked for nothing more (`runsPaged`).
+
+Two counts stay bounds, and say so: the Map's and All workspaces' session
+totals read **N shown** while the server holds sessions that are not on
+screen, and a Lanes section reads **N+ ended before this window** while
+finished rows are left to read, whose subsessions the server has not
+counted.
+`setWorkspaces` keeps a valid selection;
 an unset selection or a workspace that has been deleted falls back to the
 first by ID, or clears the selection when none remain. An open deleted
 workspace route moves to the replacement workspace or **Manage workspaces**;
@@ -1397,17 +1637,28 @@ Removal also repairs the selection and open route before any refresh awaits.
   failure, is named as the servers the edge does see online beside the
   server id the dashboard is linked to. Each failure is stored with the
   server id it was measured on. A failure measured on another server than
-  the linked one means the gateway followed a re-link (`cloudfield link
+  the linked one means the gateway followed a re-link (`cfd link
   --from-edge`): the dashboard re-reads the link status, resets the
   connection as for any server switch, and shows the failure under the new
   server's id. An offline computer is the client-to-edge layer on a link
   through an edge and client-to-server on a direct SSH link.
 - **A total failure replaces the shell with one error page.** When nothing has
   hydrated and an error is recorded, `ConnectionError` takes the window
-  instead of an empty sidebar and an empty board behind a toast. Which hop
+  instead of an empty sidebar and an empty board behind a toast. On the
+  local gateway it is never a dead end: the header names the server that
+  failed, and **Use another server** lists the other saved servers with
+  **Switch** (`link.switch`, which dials the server it moves to, so the
+  stopped one is not asked) and, where the gateway serves `edge.link`,
+  **Link another server**. That opens onboarding's Connect step, which
+  `App` shows without a hydrated server; while nothing new is linked the
+  step offers **Back** to the error page in place of **Continue**. A
+  server the new link replaces stays saved (`linkConfig` in
+  `internal/cli/link.go`), so it is in the list once it answers again.
+  Neither is offered for an expired dashboard token or a stopped gateway,
+  which cannot answer them. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
-  the selected transport, `gateway` says the local `cloudfield gui` process
+  the selected transport, `gateway` says the local `cfd gui` process
   stopped answering, `tailnet` says the phone got no answer from the server
   that serves it the page, and an access refusal preserves the gateway's own
   reason. A fetch that got no answer at all is `gateway` only on the desktop
@@ -1422,8 +1673,10 @@ Removal also repairs the selection and open route before any refresh awaits.
   recorded the server's owner, and the server has not applied the claim to
   its live connection yet; says to retry), `edge-refused`
   (the edge's other refusals), `signed-out` (no valid device token; gives
-  the `aether login --edge` command), `not-member`, `device-revoked`,
-  `device-pending`, and `server-refused` for the server's other refusals.
+  the `cloudfield login --edge` command), `not-member`, `device-revoked`,
+  `device-pending`, `admit-failed` (the server failed while admitting the
+  device; says to retry), and `server-refused` for the server's other
+  refusals.
   The `device-pending` page says an admin approves the device from Needs
   you, or the member from an approved device, and shows `sudo aether-server
   device approve <code>` only when the refusal carries `approval_code`. A
@@ -1440,9 +1693,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   server.** `connect` reads `GET /api/v1/capabilities` before it opens the
   stream, and a `401` there means the local gateway refused its token. The
   store records that refusal verbatim, stops retrying and tells the member to
-  open a fresh URL from `cloudfield gui`. The token is minted per process and held
+  open a fresh URL from `cfd gui`. The token is minted per process and held
   in the tab's session storage, so a bookmarked URL, a second tab or a
-  restarted `cloudfield gui` needs a newly printed URL. On the server gateway
+  restarted `cfd gui` needs a newly printed URL. On the server gateway
   there is no token check: WhoIs identifies the source address on every
   request, while a tagged node is denied and an unavailable identity service
   reports its own `403` or `503` refusal.
@@ -1536,14 +1789,34 @@ Removal also repairs the selection and open route before any refresh awaits.
   hydration would otherwise render as a raw ID forever. A
   `workspace.timeline` entry of kind `handoff` re-reads its session the same way,
   because a handoff publishes no `run.status` event to carry the new owner.
+  So does a `note` on a session it holds whose message names Always allow,
+  except an automatic answer's ("allowed automatically …"), because an
+  Always allow change publishes only that note. An automatic answer's note on
+  a session shown as asking reads its Always allow state once. The running sessions held
+  under it, at every level, are re-read with it, since they follow the change and get no note; a finished one's record
+  never carries the state.
+  A `run.status` that takes a held session into or out of running reads its
+  `auto_allow` and `auto_allow_off` again, which that event does not carry.
+  The server ends a choice whose member can no longer steer the session, so
+  the events that change who may steer read the state of every
+  running Enhanced session using that workspace, as its own or an extra
+  repository, again: a `workspace.access` grant, revocation or new owner,
+  and the workspace note "workspace settings: steer_others set to …", the
+  only event a steer-others change publishes; that note also reads the
+  workspaces again, so `steer_others` is fresh. A change of a member's role
+  and a member's removal publish no event of their own to other members,
+  but the server ends each choice such a change takes away and writes the
+  note "Always allow was turned off: *name* may no longer steer this
+  session" on its session, which re-reads it and the sessions under it as
+  any Always allow note does. Every read carries `auto_allow_lost_by` with
+  the two fields.
   `run.title`, `run.model`, `run.effort`, `run.protected` and `run.archived` follow the
   same fetch-first rule on a session the client has never seen; `run.controller`
   skips an unknown session, whose snapshot carries the holder. `run.account`
   likewise skips an unknown session, and on a known one replaces
   `account_member_id` and `requested_account_member_id` with the payload's, so
   the header names the new account at once. `run.children` re-reads its session,
-  which carries the session's own subsession setting, `child_refused` and
-  `detached`.
+  which carries the session's own subsession setting and `detached`.
   `run.retention` also fetches an unknown session, then replaces only its runtime
   deadline and cleanup metadata. It does not re-fetch known sessions or change
   `finished_at`, `stateChangedAt`, the business status, `outcome_unseen` or
@@ -1586,7 +1859,7 @@ may do. `useSelfRole()` and `useIsAdmin()` in the same hooks file read the
 role off `server.info`'s member record, and every admin affordance needs both
 predicates: the gateway can carry the method *and* the caller holds the admin
 role. Reads are gated on capability only, so the roster is reachable on the
-server-hosted dashboard as well as through `cloudfield gui`; the server remains
+server-hosted dashboard as well as through `cfd gui`; the server remains
 the authority and checks every call again. A non-admin cannot edit membership
 or roles but can grant or revoke access to their own agent account.
 
@@ -1599,7 +1872,7 @@ patch, disk gauge and capabilities descriptor are read through `GET`;
 development and retained capture bytes also use an authenticated binary `GET`,
 not base64 in control JSON. The shared browser's observation-only WebSocket is
 `/ws/dev/browser/{run_id}`; actions stay on the typed HTTP control API.
-`cloudfield gui` sends its per-process token as `Authorization: Bearer` on HTTP
+`cfd gui` sends its per-process token as `Authorization: Bearer` on HTTP
 and as `?token=` on WebSockets. The server-hosted gateway sends no token;
 WhoIs authenticates each request.
 
@@ -1673,6 +1946,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | --- | --- | --- |
 | Question **Reply** (Details) | Replying… | Yes: a resend of the same text reuses the idempotency key, and the reply arrives as a room event |
 | Teammate message and permission **Approve** / **Deny** (Details) | Approving… / Denying… | No: a second decision would race the first, and its "already decided" refusal would sit beside the first's success |
+| Held typed wake **Type it now** / **Dismiss** (Details and its Chat row) | Typing… / Dismissing… | No, for the same reason |
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
@@ -1687,12 +1961,14 @@ where a resend is deduped or refused and the eventual result still shows:
 | Invite code **Generate code** | Generating… | No: each call mints a new code |
 | Roster **Remove** (confirm dialog) | Removing… | Closes the dialog, as for Device **Approve** |
 | Giving up your own admin role (confirm dialog) | Becoming *role*… | Closes the dialog, as for Device **Approve** |
+| Logins **Automatic** / **Use for shares** switch, **Move up** / **Move down** (Agents) | Saving… / Moving… | No: the control stays locked until the server answers and the list is read again |
+| Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
 
-## Board
+## Home page
 
-`src/routes/board/` is the default center view and the triage surface,
-reached through **Board** in the app header; the sidebar owns the session
+`src/routes/board/` is **Home**, the default center view and the triage surface,
+reached through **Home** in the app header; the sidebar owns the session
 explorer and primary New session action. The **Board / List / Map / Lanes** tabs
 in the view header choose the layout, stored per workspace in `aether.ui`:
 triage columns, the same groups as one list, a session canvas, or a timeline of
@@ -1709,8 +1985,8 @@ is hidden. A group of more than 60 cards renders only the cards its scroll
 shows (`card-list.tsx`, virtua).
 
 In a flat session list (`run-list.tsx`) a root lists its subsessions
-under it with a toggle naming the count (**Show 2 subsessions
-**). Subsessions start shown, and a folded one that needs you still shows. Nested rows add the model to the
+under it with a toggle naming the count (**Show 2
+subsessions**). Subsessions start shown, and a folded one that needs you still shows. Nested rows add the model to the
 agent. **All workspaces** leaves out the finished subsessions the sidebar
 does (`withoutSettled`), from its rows and its count, except one with
 sessions under it.
@@ -1728,7 +2004,9 @@ A card (`run-card.tsx`, on the `Card` primitive) has three parts:
    across several repos, which truncates first; then the agent name
    (`agent.list` `display_name`, else the session's `harness` value), owner
    avatar, `+added −deleted` from the newest `run.diff` snapshot (`N files`
-   when that snapshot is `truncated`, because its counts are only a floor),
+   when that snapshot is `truncated`, because its counts are only a floor,
+   and **Diff not current** in `state-failed`, titled with the time and the
+   server's error, when it carries `not_current`),
    the `card:meta` slot (file overlaps, sync) and the Needs you action.
 
 The agent name shows once the card is 365px wide, where the description and
@@ -1760,11 +2038,11 @@ both show:
 
 | Condition | Action |
 | --- | --- |
-| Enhanced turn interrupted or stopped short, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends); in the sidebar it opens the session's Chat view with the composer focused |
+| Enhanced turn interrupted or stopped short, an `owed-wake` or `ready-not-queued` stall, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; a composer left open when the session turns to a stall a message does not answer reads "A message no longer answers what this session needs. Open it instead." and sends nothing; in the sidebar it opens the session's Chat view with the composer focused |
 | Native permission or question on a Standard session; blocked, held, or an Enhanced failure | **Open terminal** |
 | Native permission or question on an Enhanced session, or teammate question | **Answer** |
 | Usage limit with no account to move to | **Open** |
-| Teammate's message waiting for the controller | **Review message** |
+| Teammate's message waiting for the controller | **Review message** (the session's header says **Agent mail** for a held [typed wake](harnesses.md#typed-wake)) |
 | Unreviewed finish | **Review** |
 
 Every action but Approve and the card's Reply goes where the condition's
@@ -1786,15 +2064,22 @@ crossing 60 cards, or a move to another group - keeps them and still reads
 from, never one opened after it. Authenticating as another member or
 server drops the reply.
 
-**Finished footer.** **Archived (n)** swaps Finished for archived sessions in
+**Finished footer.** The Finished heading counts every finished row in
+scope, read or not. **Show older (n)** reads the next 100 of the n rows the
+dashboard has not read, or of the archived ones while they are shown.
+**Archived (n)** swaps Finished for archived sessions in
 scope (Mine applies); **Back to Finished** returns. Archived sessions have no
-automatic deletion countdown. **More finished-run actions** (`…`, in the Finished
+automatic deletion countdown. **More finished-session actions** (`…`, in the Finished
 heading, only when it has an item) holds **Archive finished sessions…** and, for
 admins, **Free retained sandboxes…**. Both open the
 store-hosted confirmations (`src/components/palette/clear-done-dialog.tsx`,
 drawn by `src/routes/board/clear-done-dialog.tsx`) over a plan snapshotted
 when they open: `clearDonePlan()` and `releaseFinishedPlan()` in
 `src/lib/commands.ts`, over the whole active workspace whoever owns the session.
+The archive confirmation first reads every finished session of the
+workspace the store has not read, subsessions included, showing **Checking
+sessions…** meanwhile, so its count is of them all; every session that keeps
+a sandbox is already held.
 `runClearDone()` and `runReleaseFinished()` run at most six calls at once,
 continue past failures and report each session's real error; archive counts
 `CodeNotFound` as done. Archiving hides a session whose status is final or
@@ -1878,7 +2163,8 @@ session's label over a muted line (agent display name, model, and the workspace
 for a session outside the active one) and a state pill (`Badge` with the
 `StatusDot`); the reason, two lines at most, in the text colour when it
 needs you and muted otherwise; and a meta row with the owner avatar when
-it differs from the section's, `+added −deleted`, the compact age, the
+it differs from the section's, `+added −deleted` (or **Diff not current**,
+as on a board card), the compact age, the
 `card:meta` slot, the card's action on hover, focus or a touch screen and, on
 a parent session, the fold button. The action and fold button keep their full
 width; when the row runs out of room, the rest is clipped from the
@@ -1892,17 +2178,29 @@ Cards from another workspace, and all cards in All workspaces, name their
 workspace. **Archived (n)** replaces Finished sessions with individual archived
 sessions while keeping Needs you and Working visible; **Back to Finished**
 returns. Archived sessions obey workspace and Mine, and an all-archived scope
-keeps the toggle available.
+keeps the toggle available. **Show older (n)** reads the next page of the
+list shown, as in Board.
 
-The Sessions strip counts every session in scope, folded subsessions included: **Sessions
-N**, **N working**, and the **N needs you** and **N failed** chips. Each chip
+The Sessions strip counts every card in scope, folded subsessions included: **Sessions
+N**, **N working**, and the **N needs you** and **N failed** chips. While the
+server holds sessions in scope that are no card yet, it reads **Sessions N
+shown**. **N failed** stays exact: it adds the failed sessions the server
+counts that are no card yet. Each chip
 opens a list (oldest wait first; newest failure first) whose rows bring the
 session into view: its family unfolds if folded, the camera centres it at a
-readable zoom, and its title takes focus.
+readable zoom, and its title takes focus. The failed list ends with "n more
+not loaded" while some are no card.
 
 `map-layout.ts` lays out units: a standalone session, or, for a session with subsessions
 , a `family` unit with every descendant hanging under the root, captioned
-"N subsessions", whoever owns them. Relationships come from `parent_run_id`
+"N subsessions", whoever owns them. N is the server's count. Opening the Map
+reads 100 finished subsessions across the families in view, the failed ones
+first and then the newest; a
+family with more shows **Show older (n)** beside its caption, which reads
+its next 100, and its fold button then reads "n shown", the cards it folds.
+A session in Needs you elsewhere counts only the subsessions shown with it
+and reads none: its finished ones are outside the scope too, so no page
+would add a card. Relationships come from `parent_run_id`
 (a detached subsession is its own unit). Up to four subsessions hang in one row from
 a bus; five or more fill four fixed columns row by row, each on a rail, so a
 new subsession is appended without moving the others.
@@ -1970,6 +2268,8 @@ Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
   the control then reads **Custom**.
 - **Show**: which relationships to draw (Agent messages, Overlaps).
 - **Group lanes by**: status or owner.
+- **Show finished**: a switch; off, finished sessions draw no lane at all
+  (see Sections). While **Archived** is on, it reads on and is disabled.
 - **Legend**: every bar fill, mail mark and link style with its meaning.
 - **Now**, shown only after panning into the past. While the window ends at
   now it follows now.
@@ -1984,35 +2284,62 @@ title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
 popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only) and **Archived (n)** switches, the **Show** checkboxes, **Legend** and **Reset**. The
+only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
 button counts the filters changed from their defaults (this workspace, not
-only mine, not archived, every relationship shown, by status) and turns
+only mine, finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
 dropped. The track keeps the room the live mail arrow needs left of now.
 
 **Sections.** By status, sections follow the sidebar: Needs you (oldest wait
 first), Finished: review and Working (newest start first), then Finished
-(failed first, then latest end). Finished starts folded into one summary lane ("37
-finished · 3 failed") whose strip shows each moment's outcome. By owner, there
-is one section per owner, yours first. A section header counts the sessions that
-ended before the window and offers the next wider window. When no session reaches
+(failed first, then latest end). Finished starts folded into one summary lane ("34
+finished · 3 failed", failed ones counted apart) whose strip shows each moment's outcome. By owner, there
+is one section per owner, yours first; its finished sessions start folded into
+one such lane after the rest, and a folded owner section still lists the
+sessions that need you. A section header counts the sessions that
+ended before the window and offers the next wider window. The count includes
+the finished sessions the store has not read, which are all older than the
+window; it reads "N+" while finished rows are left whose subsessions the
+server has not counted. When no session reaches
 the window, a line above the lanes says so; the axis stays, so panning and
 zooming still reach older sessions. A session with subsessions lists as a header lane
 (the session's title, "N subsessions" and their counts, with the Network glyph)
 followed by the session and its subsessions, oldest first, in the
-section of its most urgent member. A family starts open while live with eight subsessions or fewer, or when a
+section of its most urgent member. In a live family the finished subsessions
+fold into one summary lane after the others, a failed one counted there too;
+subsessions that work, await review or need you stay listed. A family starts
+open while live with eight unfinished subsessions or fewer, or when a
 subsession needs you; folded, it draws its parent's bar and a strip of its
 subsessions' most urgent state over time, and still lists any subsession that needs
-you. Disclosure choices last until the view unmounts.
+you or awaits review. Every summary lane and header has a chevron and opens and folds like any
+other tree item.
+
+With **Show finished** off there is no Finished section, no finished
+subsession in a family and no summary lane; a live session that has ended
+still heads its family. The "ended before this window" counts then leave out
+finished sessions, which a wider window would not bring back, and when only
+finished sessions reached the window the line above the lanes says so and
+offers **Show finished**.
+
+Fold choices and the switch are kept per scope (a workspace, or All
+workspaces) in `aether.ui` as `laneScopes`, across leaving the view and a
+reload; the newest 200 choices per scope are kept. Needs you is the
+exception: folding it lasts until the view unmounts, so a remembered fold
+never hides a session that newly needs you.
 
 **Bars.** A bar runs from the session's creation to its end or now. A dashed
 outline covers Starting (queued and provisioning); then each span takes the
 state `run.status` history gives it. History knows only the server's
 needs-attention, so a past span reads **Needed attention**; the span since
 the last change shows the viewer's own state (`presentRun`), which alone
-knows Needs you, Paused and Finished: review. Once a session ends, its working
-spans take its outcome's colour, so only live work reads Working. Time
-before the history read is a dotted outline that says "History not loaded";
+knows Needs you, Paused and Finished: review. A request opened in a running
+turn changes no status, so a Needs you dated by its request (a permission,
+a question, a queued message) starts when the request opened, the time the
+card and sidebar show, and runs to now as one segment. Before it, the last
+history point holds until the request; only a session with no history point
+takes the server's state, or Running when that state is the request itself.
+Once a session ends, its working spans take its outcome's colour, so only
+live work reads Working. Time before the history read is a dotted outline that says "History not loaded";
 if the read fails, bars fall back to the current state and a **Session history**
 callout shows the server's error with **Retry**. A working bar has a 2px end
 cap and its activity text shimmers; a Needs you bar ends in a **Needs you**
@@ -2025,8 +2352,8 @@ pair within 24px) draws as marks joined by a hairline: a dot on the
 sender's bar and a ring on the recipient's, at the send time, on the bar
 edge facing the other lane, and a thin line between them under the bars.
 The hairlines are fainter below 768px. Marks within 8px on one edge merge
-and show their message count. Mail into a folded family or Finished marks its header. Mail with a session that
-has no lane in this view (another workspace, hidden by **Mine**) keeps its
+and show their message count. Mail into a folded family or a summary lane marks that lane. Mail with a session that
+has no lane in this view (another workspace, hidden by **Mine** or **Show finished**) keeps its
 drawn end, marked on the top edge. A mark's or link's tooltip names sender,
 recipient, time and how many messages are not yet acknowledged; a session
 folded into a family or Finished keeps its own name and counts.
@@ -2080,7 +2407,8 @@ has the colour coding.
 (with one open, one click on another lane, mark or link moves it there,
 clicking its own lane again closes it, and dragging the track or a pinned
 button closes it):
-"agent · state · elapsed", the title, the reason, next step, branch and diff,
+"agent · state", the title, when it was created and its age (or how long it lasted),
+the reason, next step, branch and diff,
 unread mail, pending inputs, overlaps and the state span under the pointer,
 then the card's primary action (Reply opens the same composer as a card),
 **Open session** and, for Enhanced sessions, **Show agents**, then the
@@ -2151,7 +2479,12 @@ ended**. The `idle` older servers wrote reads exactly as `waiting`; no
 surface says Idle. The reason line is the server's `status_reason` (`reason` on the
 wire) in plain words, such as an agent's waiting summary, "Turn ended
 without a report" or "No update for 12m"; the dashboard never invents one.
-Details lists the raw `reason` as **Last reason**.
+Details lists the raw `reason` as **Last reason**. An Enhanced session's
+`warning` ([Enhanced sessions](enhanced-sessions.md)) is a field of its own,
+set from the run snapshot and every `run.status` event like `reason`, and
+never part of the reason line: `ReasonWarning` shows it, with `TriangleAlert`, in
+`text-state-needs-you`, on a line under the session header, under the state
+in the sidebar row's hover box (clamped with it) and under **Last reason**.
 
 `stateLabel` and `stateTone` in `src/lib/status.ts` are the one mapping from
 state to label, dot colour and dot shape; the sidebar, board, session header,
@@ -2268,31 +2601,39 @@ a `run.review` event under the same `status_seq` rule.
 **Review** is the owner's answer to a reported success
 ([failure-handling.md](failure-handling.md#review)). `run.review` with
 `action` `complete` closes a live session as `completed` (or records it on a
-`completed` run) and sets `review` to `accepted`; `later` sets it to `later`
+`completed` session) and sets `review` to `accepted`; `later` sets it to `later`
 and leaves the session where it is; `not-yet` clears it on a live session. All
 return `{"run": Run}` and need the same
 permission as `run.close`.
 
 The Needs you group, its counts and badges follow the session-state attention
-rule push notifications, watches and `cloudfield sessions --needs-you`
+rule push notifications, watches and `cfd sessions --needs-you`
 share ([failure-handling.md](failure-handling.md)): a live session (`running` or
 `needs-attention`) that is not paused, with `state` `needs-you`,
 `disconnected`, or `failed` while `outcome_unseen`. Waiting, every Waiting
 for state, Working, a reported success awaiting review (`review` `ready` or
-`later`) and a finished session never count. An attached subsession's
+`later`) and a finished session never count, but for one the server ended:
+the `ended` condition holds for an `interrupted` or `failed` session that
+is `finish_unopened` and not archived, and that the last `attention.list`
+read names as `ended` (the store's `endedItems`), in the item's words.
+Without an item the rule stands in for `endedItem` in
+`internal/sshd/attention.go`: the owner's session, not `failed` with
+`outcome_unseen`, ended within 7 days of `status_changed_at` on the
+server's clock, and an attached subsession only once the store holds its
+parent as ended. Only the item can say the branch holds unmerged work. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
 the subsession as done or failed. Its run commands offer no **Mark
-complete**, **Not yet** or **Review later**, and its session view shows no
-completion prompt. The sidebar's Needs you count, the workspace badges and the
+complete**, **Not yet** or **Review later**, and its finish box is one line
+that says it closes with its parent. The sidebar's Needs you count, the workspace badges and the
 list's Needs you rows come from the same `runRows`, so they always agree. The request rows below need a live, unpaused session
 too.
 Needs you means the viewer can resolve it.
 
 The queued message and teammate question rows are the dashboard's own:
 they come from the room, which the session's `state` does not cover, so push and
-`cloudfield sessions --needs-you` do not announce them.
+`cfd sessions --needs-you` do not announce them.
 `src/lib/needs-you.ts` holds the conditions as one table, checked in order;
 `needsYou(run, ctx)` returns the first that applies:
 
@@ -2301,19 +2642,23 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending sudo command of a Default session | owner or an admin | Permission requested |
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
-| Queued message from another member | terminal controller | Bob sent a message, approve to deliver |
-| Teammate question to the owner | owner | Bob asked you: … |
+| Question the session asked its owner (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asks you, and works on with its default meanwhile / Went ahead on its default: … / Asked you before it ended, with **Answer** |
+| Queued message from another member | terminal controller | Bob sent a message, approve to deliver; the sender reads Bob's Assistant or Bob (ChatGPT connector) when Bob's Assistant or a connector sent it |
+| Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
+| Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
-| `state` `needs-you` with a `needs input: <question>` reason | owner | Agent asks: …, with **Reply** |
+| `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
+| `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
+| `state` `needs-you` with `stalled` set ([stalled](failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn` gets **Open**, because a message would wait behind the same turn (on the session's own page, whose header and Details card have no button for a session-wide **Open**, Chat's composer has **Interrupt** while the turn runs); a rule the dashboard does not know, and any stalled Background session, get **Open** and no instruction of their own. A `wait broken: ` reason that ends with one of those rules' instructions reads as that rule while `stalled` is missing. On the Needs you page a stalled row's action follows the `attention.list` item's `stalled`, or the rule its reason names, as its words do; it is **Open** too when the loaded session is held on a rule a message does not answer, and for a `ready-not-queued` item whose session is not loaded yet (the item does not say whether the session is Background). A row that offers **Open** drops " · reply to continue" from the server's reason, and a reply typed before the row turned so stays in sight with "A message no longer answers what this session needs. Open it instead." and is not sent. A needs-input item that names no stall keeps the action it had before stalls |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
+| `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
-Needs you row does. A control hold waits since the attempt's
-`takeover_since`.
+Needs you row does.
 
 A device waiting for approval is not a session, so `deviceNeeds` in the same
 file turns it into a card for an admin, and a member's own pending device
@@ -2409,38 +2754,120 @@ opens the session, the next turn or Close. A session that has ended is never in
 Needs you; it keeps its unopened marker in Finished: review or
 Finished.
 
-**Completion review** is the owner's answer to a reported success, held by
+**Completion review** is the answer to a reported success, held by
 the server as the session's `review` (`""`, `ready`, `later`, `accepted`) and
 `review_changed_at`. A success report sets `ready`; opening the session does not
-change it, so the session stays in Finished: review. While the open session is `ready`,
-`CompletionPrompt` (`src/routes/run/completion-prompt.tsx`) shows an inline
-callout above the Chat composer, or at the foot of any other session view:
-"Your agent reports this task is
-finished. Mark complete?", the summary of the session's latest success
-report (three lines, with **Show more** when it overflows them as laid out;
-opened, it scrolls within 30% of the viewport), **Mark complete**,
-**Not yet** and **Review later** (Not yet only on a live session), and "Closes
-the session.", which also describes **Mark complete** to assistive technology.
-**Mark complete** is a secondary button, and no button takes focus on its own. Each is a run command
-(`src/lib/commands.ts`) that follows [Actions](#actions): **Mark complete**
-(`complete`) sends `run.review {action: "complete"}` and predicts `review`
-`accepted` and, for a live session, status `completed`; **Not yet**
-(`not-yet`) sends `action: "not-yet"` and predicts `""`; once the server
-accepts it, the command opens the Chat view with the composer focused, from
-the callout, the actions menu or the palette alike, and the composer's
-placeholder reads "Say what is left to do". **Review later**
-(`review-later`) sends `action: "later"` and predicts `later`. A refusal puts
-the callout back and toasts the server's error. While `review` is `later` the
-callout folds to one line, "Finished, kept for later ·" and **Review now**,
-which unfolds it. After Not yet the session reads Answered, "Not finished
-yet" (`notFinishedYet` in `src/lib/status.ts`), its Chat view records
-"*name* said the task is not finished yet" from the `run.review` event, and the callout
-stays hidden until a new success report sets `ready` again. The session's
-actions menu and the palette offer the same commands, except that until
-someone opens the result (`finish_unopened`, which any member opening the
-session clears) they offer **Review the result**, which opens its Chat view,
-in place of **Mark complete**. All need the gateway's `run.review`
-method and the kill permission.
+change it, so the session stays in Finished: review.
+
+**The finish box** (`FinishBox`, `src/routes/run/finish-box.tsx`) is where a
+finished session is ended from its own page. It sits directly above the Chat
+composer, under the Asleep and files-changed rows, and at the foot of every
+other session view. A live session shows it only once its agent has reported
+success; an ended session shows its strip to a member who may archive it. It
+has three forms.
+
+*Awaiting review* (a live session in `state` `finished`, whatever its `review`,
+or a `completed` one whose `review` is `ready` or `later`). The box reads
+`run.close_check` when it shows, again whenever the session's `status_seq`
+changes, when a `run.pr` event arrives for it, when one of its direct
+subsessions ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
+that check says, most pressing first:
+
+| Check | Title | Lead button |
+| --- | --- | --- |
+| not answered yet | Finished · checking what closing affects… | **Checking…**, disabled |
+| `error` | Finished · could not check what closing affects, then the server's error and **Check again** | **Close anyway** |
+| an open pull request | Finished · pull request #412 open (with the checks summary the header already holds) | **Close anyway** |
+| `merged_pull_request` | Finished · pull request merged | **Close as merged**, or **Close anyway** when another warning remains |
+| `unmerged_work` | Finished · commits not in a merged pull request | **Close anyway** |
+| only `subsessions` | Finished · unfinished subsessions | **Close anyway** |
+| no warning | Finished · no open pull request or unmerged commits | **Mark complete** |
+
+Under the title come the summary of the session's latest success report (one
+line, with **Show more** when it overflows; opened, it scrolls within 30% of
+the viewport), every warning of the check as `CloseWarningLines` writes it
+(scrolling within 10rem), "Asleep: closing tries to wake it to commit its
+files; its processes end either way." for a session saved to disk, and the
+line that describes the lead button to assistive technology: "Mark complete
+commits any uncommitted files to *branch* and closes the session. The branch
+stays; Relaunch can reopen it while its sandbox is kept." The warnings are
+in the box, so the click is the acknowledgement and no `CloseConfirmation`
+opens. The close is a merged one (`run.close` with outcome `merged`) when the
+check reports `merged_pull_request` and no pull request of the session is
+still open; the session's own `unmerged_work` is then no warning, a
+subsession's still is. Otherwise it is the `complete` command
+(`run.review {action: "complete"}`). **Close anyway** is whichever of the two
+applies, with warnings listed; a merged one made while the session's own
+`cleanup_pending` warning shows its `boot_error` sends that text as `acknowledged`. A lead button with nothing to warn of carries
+the suggested-button accent ([styles.md](styles.md#primitives)). On a
+`completed` session the button is always **Mark complete** and the line reads
+"The session has already ended; Mark complete records that its result is
+accepted."
+Every button is `secondary`: the header's **Review** stays the one filled
+action. No button takes focus on its own.
+
+A click first reads the check again. If the signed-in identity changed
+meanwhile nothing happens; if the session changed (`closeState`) or another
+verb on it is pending, nothing is sent and a toast says so; if the check now says
+something else the box shows the new facts with "This changed since it was
+shown. Read it again, then close." and waits for another click. A refusal puts
+the box back and toasts the server's error.
+
+**Not yet** (`not-yet`, a live session only) sends `action: "not-yet"` and
+predicts `""`; once the server accepts it, the command opens the Chat view
+with the composer focused, from the box, the actions menu or the palette
+alike, and the composer's placeholder reads "Say what is left to do". After
+Not yet the session reads Answered, "Not finished yet" (`notFinishedYet` in
+`src/lib/status.ts`), its Chat view records "*name* said the task is not
+finished yet" from the `run.review` event, and the box stays hidden until a
+new success report sets `ready` again. **Review later** (`review-later`)
+sends `action: "later"` and predicts `later`; the box then keeps one row,
+"Kept for later · Finished · pull request merged" with **Review now**, which
+opens it again. A session with no recorded `review` has no **Review later**.
+
+The box shows to whoever may close the session: the `complete` command of
+`runCommands` exists, which needs the gateway's `run.review` method and the
+kill permission (an admin, the owner, or a collaborator on an unprotected
+session where `steer_others` allows it). When the viewer is not the owner the
+title names the owner in place of "Finished" ("Bob's session · pull request
+merged") and the line ends "The close is recorded in your name." A viewer who
+may not close it sees one line and no button: "The agent reports this task is
+finished. Bob owns this session and is asked to mark it complete." An
+attached subsession, which closes with its parent, shows "This subsession
+reported to its parent and closes with it:" and a link to the parent.
+
+*Ended* (any ended session that is not awaiting review, for a member who may
+archive it). One strip: what it ended as and when ("Marked complete 2 minutes
+ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
+(the `archive` command). For a `completed` session the strip reads
+`run.close_check` with outcome `completed` first and keeps **Archive** disabled
+until it answers; when the server would refuse the archive (`archiveHolds` in
+`internal/sshd/close_check.go`: an open pull request, live subsessions,
+sessions waiting on it, pending cleanup) the strip says "The server refuses
+to archive it while:" with those warnings, the pull request linked, and
+**Check again**, in place of the button. A check that failed shows its error
+with **Check again** and leaves **Archive** for the server to answer. For an
+`interrupted` or `failed` session the strip reads `run.close_check` with no
+outcome and lists the session's open pull requests and commits in no merged
+pull request below the line, as information, to any viewer, one who may not
+archive it included: the server refuses only a completed session's archive,
+so **Archive** stays. A check that failed shows its error with **Check
+again**. While they include an unmerged-commits warning, or an open pull
+request on a branch whose last commit is not its base (a pull request
+warning names no repository), a local gateway with the `pull` verb puts
+**Pull branch** beside it, to continue from the branch. After **Archive** succeeds the view
+opens the viewer's oldest session awaiting review at that moment, or the
+board when there is none; a refusal toasts the server's error and stays. While another of the
+viewer's sessions awaits review the strip also offers **Next to review:
+*title***.
+
+*Archived*. The same strip reads "Archived *when* · hidden from the sidebar
+and lists" with **Restore** (the `restore` command).
+
+The session's actions menu and the palette offer the same commands, except
+that until someone opens the result (`finish_unopened`, which any member
+opening the session clears) they offer **Review the result**, which opens its
+Chat view, in place of **Mark complete**.
 An interactive session still accepts messages and terminal input; the reason
 line says it remains open for follow-up. Its next working turn returns it
 to Working. Archive eligibility and input gates use the wire status, not
@@ -2541,9 +2968,9 @@ It is reached from the workspace switcher, `g` then `l` and the palette's
 `src/lib/commands.ts` holds the commands as data: an id, label, icon,
 capability gate, optional confirmation and call. Session verbs (`runCommands`):
 **Pause session** / **Resume session**, **Send a message to the agent…**, **Forward a
-port…** (local gateway), **Close session…**, **Kill run**, **Delete run**, **Free
-sandbox…**, **Archive run** / **Restore run**, **Protect run** /
-**Unprotect run**, **Relaunch**, **Pull branch** (local gateway), **Export
+port…** (local gateway), **Close session…**, **Kill session**, **Delete session**, **Free
+sandbox…**, **Archive session** / **Restore session**, **Protect session** /
+**Unprotect session**, **Relaunch**, **Pull branch** (local gateway), **Export
 session** and **Hand off to <member>**. Export session
 (`src/lib/session-export.ts`) is offered to anyone who can view the session,
 in every status. It reads `run.get`, then every page of `run.acp.history`
@@ -2555,10 +2982,10 @@ and the command is disabled until it ends. It is hidden in the Android app,
 whose WebView has no download handler. Pull branch fetches the session branch into the linked
 repository; unless you are already on that branch, its toast offers **Switch
 to it** (`pull.switch`, which refuses a dirty checkout with git's own
-reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open the board**, **Open
+reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open Home**, **Open
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
-serves `assistant.status`), **New session…**, **Launch from a template…**,
+serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
 **Archive finished sessions…**, **Free retained sandboxes…** and the three theme
 commands. Each verb is offered only when the server would allow it: the gates
 ask the same questions `internal/permissions` does. `useCommandRunner()`
@@ -2649,7 +3076,7 @@ the server's events with an RPC response.
   (`isRetainedRun`). A freed or expired session no longer offers it, and the
   server checks the lifecycle again if the session changed after the menu opened.
 - **Relaunch** resumes a retained Standard or Enhanced session after explicit
-  Close (`cloudfield reopen` on the command line). It is offered in **More** and
+  Close (`cfd reopen` on the command line). It is offered in **More** and
   as the primary button in the composer slot of a finished session, which calls
   `run.relaunch` and swaps the finished record for the live one the server
   returns. A session is eligible while the server reports `container_retained_until`
@@ -2675,9 +3102,16 @@ there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each, cleanup,
 protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary. On a phone they stack in reading order,
-Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
-`unmerged_work`. A command with `closes` (Mark complete, outcome `completed`)
+without one merging is the primary. A choice made while the session's own
+`cleanup_pending` warning shows its `boot_error` (`closeAcknowledges`), never
+after a check that failed, sends `run.close` with that text as `acknowledged`
+and says closing does not capture the VM's work, which stays until a later
+try captures it or the session is deleted; that lets a session whose VM cannot boot close
+([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
+`unmerged_work`. A command with `closes` (Mark complete from the
+actions menu or the palette, outcome `completed`; the finish box lists the
+warnings itself and runs the command without `closes`)
 is checked by the runner itself before it runs, once at a time per session
 (`closeChecking`): with warnings, or a check that failed, the runner opens
 `CloseConfirmation` instead, and **Close anyway** runs the command. More locks
@@ -2696,8 +3130,11 @@ the sidebar or the phone top bar, `⌘K` on macOS or `Ctrl+K` elsewhere;
 verbs' destinations and the gated `src/lib/surfaces.ts` list), **Sessions**,
 **Workspaces**, **Focused session · <title>** on a session page, and **Board
 actions**. Navigation comes first, so opening the palette initially selects
-**Open the board**, not a mutation. With an empty query **Sessions** lists the
-first 50 sessions in group order, Needs you first; a query searches every session. A
+**Open Home**, not a mutation. With an empty query **Sessions** lists the
+first 50 sessions in group order, Needs you first; a query searches every session:
+the ones the store holds, and after 200 ms the active workspace's sessions the
+server finds by the words typed (`run.list` with `query`), which stay rows of
+the palette until one is opened. A
 session matches on its label, branch, agent, workspace name and session ID, never the
 full task text. Opening a workspace also makes it the active scope.
 
@@ -2732,7 +3169,9 @@ includes a caller-generated `idempotency_key`, which stays the same when the
 request is retried and changes only after the message payload changes or the
 submission succeeds. The server records the message as a room
 `steer_request`, so it follows the controller lease, 45-second queue,
-moderation and receipt rules. The launch and message forms are store dialogs
+moderation and receipt rules. A message the server did not send keeps the
+dialog open on its text, with "Not sent: <the server's reason>", such as
+the session moving to another account or login. The launch and message forms are store dialogs
 (`openPaletteDialog` on the `palette` slice) hosted by `AppShell`, so a
 button on any surface opens one by asking the store, with no dependence on
 the palette being on screen. The template form's open state lives with
@@ -2753,13 +3192,25 @@ for any agent whose login file cannot sign it in (`login_blocks_launch`), or
 "Sign-in refused" when `login_problem` is only an agent's own refusal. Such
 an agent stays selectable: the server refuses the launch itself when
 `login_blocks_launch` is set, unless a workspace variable signs the agent in.
+`login_found` and `login_problem` speak of the default login only, so while an
+added login is picked in **Login** the row speaks of that login instead:
+"Ready", or "Signed out" with its `problem` as the tooltip, and then a
+needs-you callout "Your login <name> is signed out" with the problem verbatim
+and **Sign in to <name> again** (where the gateway serves the terminal
+socket; where `agent.login.list` returns `added_refused`, that reason
+verbatim instead).
 For the chosen agent a needs-you callout under the refusal notes says
 "Claude Code is signed out" or "Claude Code's sign-in was refused" (on a
 shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
 Claude Code sign-in was refused") with `login_problem` verbatim; on the member's own
-account it has **Sign in on Agents**, which closes the dialog and opens
-Agents, and on a shared one it says "<owner> signs in again on their Agents
-page or with `aether agent login <agent>`". While
+account it has **Sign in again**, which opens the sign-in dialog over the
+launch dialog on that agent's default login (where the gateway serves the
+terminal socket), and on a shared one it says "<owner> signs in again on their Agents
+page or with `cloudfield agent login <agent>`". When `login_blocks_launch`
+is set it adds "Until you sign in again, a launch on your default login is
+refused, unless a workspace variable signs the agent in." (on a shared
+account, "Until then a launch here is refused, …"), left out while a healthy
+added login is picked. While
 the list is read again for another account the last one stays, dimmed and
 disabled, and Launch stays off until it answers. An agent
 that is not installed is not listed. **Install more agents...** below the
@@ -2847,7 +3298,26 @@ installed ("The Enhanced adapter for <agent> is not installed.", with
 **Set up**). A launch never switches mode on its own: the mode sent is the
 one the control shows, and a refusal from `run.launch` appears in the dialog
 verbatim under "Launch failed" while the dialog stays open, until another
-agent or mode is chosen. `run.launch` answers only once the session is
+agent or mode is chosen. A refusal naming one of the caller's added logins
+as signed out (`scheduler: login is signed out: login <name>: …`) gets
+**Sign in to <name> again** beside it, which opens the sign-in dialog on that
+login, or, where `agent.login.list` returns `added_refused`, that reason
+verbatim. Once a sign-in opened from the dialog closes, the dialog reads the
+agents, the logins and the caller's own account row again. On a server whose `server.info` lists `launch-wait` the
+dialog sends `wait` and an `idempotency_key`, so a launch the server has no
+memory or disk for is not a failure: the server keeps it (unless it is over
+the server's limits for waiting launches, which it refuses), the dialog closes with the toast
+`The launch waits and starts by itself.` over the server's refusal, such as
+`scheduler: the server is restarting for an update, so nothing starts until
+it is back; try again in a minute` (or `The server has no room yet.` before
+it when the server sent none), and
+the dashboard opens the [waiting launch](#missing-run) under the session ID
+reserved for it. A launch whose answer never arrived (no response, or the
+gateway's "server did not answer") is sent again under the same key when the
+member presses Launch with the form unchanged, so the server returns the
+launch it kept and not a second. A changed form, a reload and any refusal
+but the server's "unavailable", which keeps nothing under the key, each end
+it. A launch that does not wait is answered only once the session is
 provisioned, which can take seconds, so the dialog navigates only then: until
 the answer the button reads "Launching…" with a spinner,
 and past the deadline "Still waiting for the server…". A refusal that
@@ -2864,7 +3334,8 @@ installed; an empty task is left out.
 `run.launch` and passed to the agent as is
 ([per-agent flags](harnesses.md#choose-a-model)). Its first entry, **Agent
 default**, sends no `model` and shows what that default resolves to when the
-agent reports it. The rest come from `agent.models` for the chosen agent and
+agent reports it, in the list and on the closed field (`Agent default ·
+Opus 5.5`). The rest come from `agent.models` for the chosen agent and
 account, fetched when the field first shows and kept for the page session;
 the refresh button asks again with `refresh: true`. The list says when it is
 the agent's cache, and shows a failed discovery's error verbatim without
@@ -2893,6 +3364,21 @@ chosen tier allows. It starts on the saved `permission`, else Default, saves
 each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
 
+**Permission prompts** (`PermissionPromptsControl` in
+`src/components/launch/permission-prompts-control.tsx`) follows it when
+`server.info` lists `auto-allow` and `launch.defaults.get` returned
+`permission_prompts`: **Ask me** or **Always allow**, starting on the member's
+setting, which is marked **Your setting**. A line under it says Always allow
+makes Cloudfield allow the agent's tool requests in an Enhanced session, and
+what still asks (`stillAsked` in `routes/run/auto-allow.ts`, the one sentence
+the card and Settings also use). The launch sends `permission_prompts` with
+`client: "dashboard"` whenever the person picked one, the setting's own value
+included, so the pick holds if the setting changes elsewhere; untouched, it
+sends neither and the session follows the setting. A
+launch that is not Enhanced hides the field and sends neither: the server
+refuses it for Background, and `allow` for Standard. It is not saved in the
+draft.
+
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
 server (`store/launch-defaults.ts`), so every browser and device opens on
@@ -2911,11 +3397,16 @@ saved account is preselected when `account.list` still lists it and `get`
 does not mark it invalid, and the saved fallback policy fills the fallback
 list, keeping only listed accounts. A launch never saves the account or the
 fallback; **Save as my default** under **Account** does, and says "Saved
-for every device." until the account or fallback changes again. It saves the fallback list as the session sends
-it, without the selected account. **Session**, **Default mode** and **Set up** on
+for every device." until the account or fallback changes again. Beside it,
+it says what it saves: "Saves this account and fallback for launches on
+every device.", "Saves the fallback …" with only the caller's own account,
+and "; not the login" while the **Login** field shows, since the login is
+not saved; with several logins it names the move switch instead (see
+**Login** below). It saves the fallback list as the session sends
+it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
-Agents reads the saved choices too, and its **Default mode** and **Session** use
+Agents reads the saved choices too, and its **Default mode** and **Run** use
 the saved mode, else this browser's. Saves
 run one at a time, each from the last one's answer; a save after the
 signed-in member changes is refused, and a failed save reads the choices
@@ -2986,16 +3477,107 @@ heading reads "Neither you nor <owner> has an agent installed." and the note
 says the session uses the owner's login and the caller's installation, or the
 owner's when the caller has none.
 
+**Login** (`login-picker.tsx`) is a select under Account for Claude Code on
+the caller's own account, where `server.info` lists the `logins` feature,
+however many logins `agent.login.list` returns. Where the gateway serves the
+terminal socket, its last entry, under a separator, is **Add a login…**,
+which opens the sign-in dialog to add one over the launch dialog and, once
+one is added, picks it. Where `agent.login.list` returns `added_refused`, the
+entry is disabled with that reason verbatim under it. Its value is short:
+**Automatic**, which sends no `login`, or the picked login's name; it sends
+that login's id as `run.launch` `login` (`default` for the default login). A line under it says what happens: Automatic
+"Starts on the first automatic login in your order with usage left, and
+moves to the first other one with usage left when it runs out." (the Agents
+page's lead says the same), and a picked login "The session starts on this
+login, and moves to the first other automatic login in your order with usage
+left when it runs out.", or, for a login billed per use, which has no usage
+windows, "… It has no usage windows, so it moves to the first other
+automatic login … only if Anthropic reports it out of credit with a
+usage-limit message; otherwise it stops with Anthropic's error.", or, when the dialog read it at
+its limit, "This login is at its limit, so the session may start on the
+first other automatic login in your order with usage left." A move goes only
+to a login with Automatic on, whatever the session started on. With
+automatic changes off the server weighs no usage, so they read "Starts on the
+first automatic login in your order, even at its limit, and stays on it: it
+never moves to <name>." and "The session starts on this login and stays on
+it: it never moves to <name>.", naming the logins billed per use a move could
+have reached, if any. Under them, on lines of their own led by a coins icon,
+it says what can cost and whom it charges, the login's organisation or else
+"your account": "<name> is billed per use to <organisation>." for a picked
+one, "Can start on <name>, billed per use to <organisation>." when the first
+automatic login is, and, while moves are on and another login with Automatic
+on that a move could reach is billed per use, "Can move to <name>, billed per
+use to <organisation>, when the automatic logins before it run out." ("when
+<picked> runs out" for a picked login, "if Anthropic reports <picked> out of
+credit" for one billed per use). Under those lines sits the dialog's one
+control for moves, the **Let this session move to another login** switch
+(**… login or account** when another account is shared with the caller;
+`MoveSwitch` in `login-picker.tsx`), for Automatic and for a picked login
+alike, which sets `no_fallback`. On a phone the Login field, its lines and
+the switch sit in the sheet above **More options**, in view whether it is
+shut or open. The menu is as wide as the
+field and its options wrap; each shows as muted detail "Tries <name> first"
+for Automatic, and for a login its kind and plan ("Subscription · pro",
+"Console · billed per use"), an Automatic that is off, and
+"At its limit (<window>) · resets in …", by the same rule as the Agents
+page, when the dialog already read its usage (the default login's, read with the account's when there are several
+accounts; the dialog reads no usage per login). A teammate's account never
+shows it: only a login's owner names one.
+
+The picked login, id and name, is kept in the launch draft, so it survives
+collapsing the form and a reload. Each opening reads `agent.login.list`
+afresh, and the pick is sent only once that read holds it: while it is read
+the field says "<name>: reading your logins…", a failed read shows "Your
+logins could not be read." with the error verbatim and **Retry login read**
+(only with a login picked, several logins in the last read, or a saved
+"your logins only" below; otherwise, where **Add a login…** would be offered,
+the **Login** field says "Your logins could not be read: <error>" with
+**Retry login read**, and an Automatic launch goes ahead),
+and a login removed meanwhile reads "You have no login <name> any more. Pick
+another to launch."; **Launch** stays off in all three. Without a pick,
+for a member with several logins in the last read or a saved "your logins
+only", **Launch** also waits for the read under "Login · Reading your
+logins…", and a failed read keeps the several-logins form, so the saved
+choice is sent and saved unchanged. When the caller's only
+login has Automatic off, a line above **Launch** says a session that names no
+login is refused until Automatic is on, on Agents or with `cloudfield agent
+logins auto default on`. With several
+logins, **Save as my default** still shows, since `no_fallback` also stops
+moves between one account's logins, and names what it saves: "Saves
+whether a session may move to another login, for launches on every device;
+not the login.", or with other accounts "Saves this account, the fallback
+accounts and whether a session may move to another login or account, …".
+**Fallback** then holds only what the switch does not: **Fallback accounts ·
+Most usage left first** (or **In your order**) **· after your logins**, which
+wraps between words on a narrow sheet and never breaks "after your logins", the
+other accounts' list without a checkbox, shown while the switch is on and
+another account is shared with the caller, and gone otherwise. Unticking
+every other account leaves moves between the caller's own logins on: the
+caption reads **Fallback accounts · None · your logins only**, and the
+launch sends `fallback_account_member_ids` with the caller's own id alone,
+which the server reads as that account's logins only; only the switch sends
+`no_fallback`. Saved, that is the `ordered` policy with the caller's id,
+which has one meaning wherever it is read: on the caller's own account, for
+Claude Code on a server with `logins`, it is sent as their own logins only
+while they have several or the list cannot be read, and as `no_fallback`
+otherwise (another agent, one login). The right half of **New session**
+reads `agent.login.list` to send exactly that. **Save as my default** in a
+dialog that reads it as Off keeps it saved unless the fallback was changed. Settings
+→ **Launch** and the assistant's launch card name it "Your logins only".
+
 Where the server offers `run.children.allow`, the form has a **Child
 sessions** select: **Use my setting** (naming it, "(off)"), **Allow for this
-session** and **Off for this session**, sent as `run.launch` `subsessions: "on"` or
+session** and **Off for this session**, sent as `run.launch` `children: "on"` or
 `"off"`; the first sends nothing.
 
 The collapsed **Fallback** under the account list, whose caption reads
-"Automatic", "Ordered" or "Off", then "if <owner> runs out" with only the
-name truncated, holds the [usage
+"Automatic", "Ordered" or "Off", then "if <owner> runs out" with only
+the name truncated (on the caller's own account with several logins it is
+**Fallback accounts**, above), holds the [usage
 fallback](teams.md#usage-fallback) controls (`launch-options.tsx`): a
-**Fall back to another account** checkbox and the **Fallback accounts** list,
+**Fall back to another account** checkbox (left out with several logins,
+where the switch under **Login** is that control) and the **Fallback
+accounts** list,
 each account with a checkbox, "You" or "Shared", the account list's status
 ("Skipped: <status>" where a launch would be refused, which usage fallback
 skips too, and "No saved login" for "Sign in after launch", whose tooltip
@@ -3005,10 +3587,13 @@ and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "If
 <owner>'s usage is 95% or more at launch, or the vendor reports the limit
 mid-session, the session moves to the ticked account with the most usage
 left.", with "the first ticked account, top to bottom, with usage left" once
-the list was changed. Untouched, the form sends neither field and the server
+the list was changed; with several logins, "If a login's usage is 95% or more
+at launch, or the vendor reports its limit mid-session, the session moves to
+the first other automatic login in your order with usage left", then to those accounts. Untouched,
+the form sends neither field and the server
 orders by usage left. After a reorder or untick it sends the ticked accounts
 in order as `fallback_account_member_ids`; with the checkbox off, or every
-account unticked, it sends `no_fallback: true`. The list leaves out the
+account unticked (with a single login), it sends `no_fallback: true`. The list leaves out the
 selected account but keeps its place and tick, so selecting another account
 and editing the list never drops it; changed from automatic, the list adds
 it last, ticked. An account the changed list did not hold, such as one
@@ -3116,6 +3701,17 @@ it once more with `stopped: true`. A received entry lapses 6 seconds after its
 last signal, so a closed tab or lost connection stops showing. A restored draft
 signals nothing until it changes. Typing is held in memory only and feeds no
 count, chart or timeline.
+
+The first keystroke in the Chat view's composer of a sleeping session also
+calls `run.wake`, once per sleep, so the wake runs while the member writes.
+An Enhanced session's composer docked under Changes, Files and Trace does
+not: it unmounts while a wake resubscribes the agent stream.
+
+The Chat view's message box stays mounted, with its focus and draft, while a
+session falls asleep, wakes or its agent stream reconnects. While the stream
+reconnects, Send is off and a draft with content shows `Reconnecting to the
+agent…` under the box. A message to an Enhanced agent that is not running is
+refused with the server's error, shown above the box; the draft is kept.
 
 ### Session tiles
 
@@ -3294,19 +3890,45 @@ agent's last terminal or Enhanced session title,
 line, else the task's first line cut at 120 characters, with a lock for a
 protected session. The row holds, from the left:
 
-- The view switch.
+- The view switch. Below 800px of row width its views are icons; beside a
+  login or a per-use badge it then keeps its width, so no view leaves the
+  row. Otherwise it scrolls when the row is too narrow for it.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
-  [Session tree panel](#session-tree-panel)'s chip.
+  [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
+  per-use badge, when the row is still full the label folds to its dot,
+  first of anything, and stays the accessible state; it returns once the
+  reason's room holds it.
 - From 560px of row width, the reason, then `repo +N` on a
   [multi-repo session](#multi-repo-sessions), the mode ("Standard"; the
   tooltip adds the `agent.list` display name, `run.model` and `run.effort`,
-  "Claude Code · Standard · opus · high"), "On `<name>`'s account (fallback)" when the session carries
-  `requested_account_member_id` ([usage fallback](teams.md#usage-fallback);
-  a `run.account` event updates it live when the session moves), "Launched via
-  `<name>`". Each part that does not fit drops whole,
-  last first; the reason truncates last, and with under 96px left for it
-  drops whole too, before the view switch gives way.
+  "Claude Code · Standard · opus · high"), "Launched via `<name>`". Each
+  part that does not fit drops whole, last first; the reason truncates
+  last, and with under 96px left for it drops whole too, leaving the room
+  to the parts after it beside a login or a per-use badge; a session with
+  neither then drops every part, as before logins.
+- "On `<name>`'s account (fallback)" when the session carries
+  `requested_account_member_id` and no login to name ([usage
+  fallback](teams.md#usage-fallback); a `run.account` event updates it live
+  when the session moves), after the mode as one of the parts above, as it
+  was before logins.
+- The account line, at the same place for every login: "On
+  `<name>`'s account, login `<login>`" (with " (fallback)" after a usage
+  fallback), or "On your account, …" to its
+  owner, when it is on an added login (`account_login_name`, or the
+  `account_login` id once that login is removed, as the activity line
+  names it), or "login default" when its default login is billed per use
+  (an API key, a Console profile, or a key that `~/.claude/settings.json`
+  signs in with). It truncates only past half the row, with the full line as
+  its tooltip. Under 560px it stays only where it says who pays: on
+  another member's account, or on a login billed per use; below 800px a
+  teammate's reads "`<name>`'s login `<login>`". A session on a login
+  billed per use (`account_login_per_use`) has a **Billed per use** badge,
+  led by a coins icon (`PerUseBadge`, the same on every surface), whose
+  tooltip and accessible name say "Billed per use to Ada's account, login
+  console". Below 800px of row width, where the views are icons, the
+  badge takes the account line's place and names the payer itself in
+  short: "Per use · Ada's", or "Per use · yours".
 - From 560px, the **Root access** (needs-you tone) or **Isolated** badge and,
   on the tile that carries the session's controls, the watch button. Neither
   yields to a long reason.
@@ -3327,8 +3949,8 @@ The actions, in order:
    card and sidebar row show, performed inside the frame: **Reply** opens Chat
    with its composer focused, in whichever tile or tab holds the session's
    Chat, and is absent on Chat while a request card waits there, **Open terminal** switches to Terminal and asks for the
-   lease, **Answer** focuses the docked request on Session or reveals the
-   question's card in Details, **Review message** reveals the queued message's
+   lease, **Answer** focuses the docked request on Chat or reveals the
+   question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
    the header; the toolbar has **Take control**. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
@@ -3339,7 +3961,7 @@ The actions, in order:
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Captures…** and
    **Raw events…**, then **Close
-   session…**, **Kill run** and **Delete run** after a separator. Kill, Delete
+   session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
    and **Free sandbox…** confirm first. Where the server offers
    `run.children.allow`, the owner of a live session also gets
    **Allow subsessions** (`run.children.allow` `on`), and the owner or an
@@ -3361,13 +3983,14 @@ ask, and never on a phone (`phoneScreen`), which has no editor to hand the
 session to. A paused session shows it disabled with **Resume the session first**. Its
 dialog has a **VS Code**, a **Cursor** and a **Zed** button, each navigating
 to that editor's deep link for the ssh host `<run-id>.aether` and the
-checkout `/workspace`, then `ssh <session-id>.aether` and `cloudfield ssh-config` as
+checkout `/workspace`, then `ssh <session-id>.aether` and `cfd ssh-config` as
 copyable commands for whoever has not set the host up. The item is
 not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
 nothing: the server authorizes when the editor connects
 ([terminal.md](terminal.md#ssh-and-editors)). The desktop app lets exactly
-those three link shapes out of its window.
+those three link shapes out of its window, with the host ending `.aether` or
+`.cloudfield`.
 
 The mode switch (`mode-switch.tsx`) is **Switch to Enhanced…** or **Switch
 to Standard…**, shown only for a live session of an agent `agent.list` reports
@@ -3446,10 +4069,10 @@ Chat, Trace and Changes. It shows the controller and every watcher
 with their member name and `Avatar`, protection and the
 `ControlButton`, with **Release** on the button. A local lease acknowledgement takes precedence
 over polled controller metadata; the controller's name remains visible
-beside **You control** or **You control in another session since <time>**.
+beside **You control** or **You control in another tab since <time>**.
 That text appears when `run.room.status` names your member with a
 `control_session_id` other than this tab's: another tab, device or
-`cloudfield attach`, held since the lease's `acquired_at`.
+`cfd attach`, held since the lease's `acquired_at`.
 **Multiplayer** still opens Details for shared notes and run facts.
 The strip is one row whenever the controls fit beside a 6rem roster. Only
 when they cannot, as with
@@ -3550,7 +4173,7 @@ from `next_seq`, which a backward page sets to the head. The list is
 are in [Session control](terminal.md#session-control). A refused send or image upload
 shows the error above the textarea (`role="alert"`, **Dismiss**); Details
 shows only the failures of its own actions. Details' **Agent messages**
-section ends with **Hide from Session** (**Show in Session** once hidden),
+section ends with **Hide from Chat** (**Show in Chat** once hidden),
 which drops those messages from the timeline; the choice is per session, in
 `hiddenAgentMessages`, until the page reloads. `Esc` in an empty composer focuses the list's
 viewport; the next `Esc` is the session's `leave-run`.
@@ -3579,7 +4202,7 @@ right gutter (`session-notes.tsx`), not as transcript rows: stacked oldest first
 236px wide, 20px from the top, right and bottom edges, each card rotated a degree
 off the last, and not scroll-linked to the rows above it; the rail scrolls its own
 contents instead of growing past the pane. A card still being sent shows "Sending…"
-in place of the time and "via ChatGPT" after the name when a connector posted it,
+in place of the time and an **Assistant** badge or "(ChatGPT connector)" after the name,
 the same as a thread row, and its Complete and Delete stay disabled until the
 saved copy, under its server id, replaces it. A check completes a
 note: red strokes scratch across its text, the text dims, then the card fades
@@ -3632,7 +4255,10 @@ once opened. Expanded, it lists each file with its status letter and
 `+a −d`, at most 192px tall (30% of the viewport on a phone). A file opens
 the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
-The bar is hidden while nothing has changed and once the session is merged or
+A snapshot with `not_current` replaces the bar with one `state-failed` line,
+"Diff not current since 14:02: " and the server's error, beside **Review**,
+until a snapshot succeeds; the phone header's Changes tab says "not current"
+in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout; a
 failed read shows the server's error with **Retry**. Conversation rows carry no file lists: each edit's diff stays in its edit step.
 
@@ -4012,7 +4638,7 @@ reported, and the window grew since, used splits into **Earlier context** and
 **Latest turn**; after a compaction or once that turn is trimmed it is one
 **Used** row. Pointing at a legend row or a cell dims the other cells and
 swaps the headline and footer to that row; touch and a single category skip
-this. **Session cost** shows only when the agent reported one. The single
+this. **Conversation cost** shows only when the agent reported one. The single
 `role="meter"` is the headline inside the popover. **Compact** appears only when
 the agent advertises `/compact`; it puts `/compact ` in the message box and
 focuses it, so **Send** (or the pill's steer and queue rules) still decides
@@ -4144,11 +4770,39 @@ URL with **Copy link** and
 **Open**. Options with exactly one `allow_once` and one `allow_always`, all
 kinds distinct and set, once the tool call is known and is not a mode switch,
 become **How long** pills,
-**Just once** (the default, never remembered) and **Always**, beside the
+**Just once** (the default, never remembered) and **Agent's own rule**, with a
+line that the agent saves its own rule for requests like this one, beside the
 `reject_once` option as Deny, `reject_always` as a quiet extra, and Allow
 named after the chosen option. Anything else keeps one button per option in
 the agent's words, rejects first and the primary (allow once, or accept) last.
-A `delete` call's Allow is `danger`. `1`-`4` pick options in allow-once-first,
+A `delete` call's Allow is `danger`.
+
+On a server whose `server.info` lists `auto-allow`, a session's own card
+(not the assistant's) adds Cloudfield's
+[Always allow](local-gateway.md#always-allow) as a group of visible buttons
+under the answers, when `alwaysOffer` in `routes/run/auto-allow.ts` finds a
+pending agent permission request with one `allow_once` option on a running
+Enhanced session that is not Background, and the request's own `tool_kind`
+is one ACP names other than `switch_mode`: never a `sudo-` request, a
+question, a link, a plan approval or a request without a kind. **Always allow in this session** answers with that
+option and `always: "session"`; **Always allow in all my sessions**, shown
+only when the viewer is both the session's `member_id` and its
+`launched_by`, answers with `always: "member"`. Each button has its own line
+under it: the first says it covers the session and its subsessions, except
+any whose Always allow was ended, until turned off in Details, the second counts the running sessions it covers from
+`launch.defaults.get`'s `permission_prompts.sessions`, and where that answer
+certainly turns this session on with its own choice (`AlwaysOffer.ownChoice`:
+it follows someone else's choice, or `auto_allow_lost_by` is set) adds that
+it is turned off in its Details. A plain `off` says nothing more: the record
+does not say whose it is, and the setting removes the member's own; one line under both names what still asks. The group sits below the card's sticky answers,
+not in them, so on a phone the answers never grow over the command or diff,
+and the session view lets the docked card take 70% of a phone's height, up from 40%, so the choices and their lines show without scrolling. The Needs you page's card offers the same group
+(see [Phone layout](#phone-layout)). Both pass `client: "dashboard"`, have no digit
+and no confirm dialog, read **Sending…** while sent, and show the server's
+refusal under the footer, and as a toast, since the answer may already have
+taken the card away. After either the dashboard reads the run again, and after "all my
+sessions" the launch defaults. In the option-button layout,
+an `allow_always` option reads "*name* (agent's rule)" beside them. `1`-`4` pick options in allow-once-first,
 allow-always-last order while a card has focus, `1` never an allow-always one;
 each button shows its digit as a `Kbd` on a fine pointer. A pressed answer
 reads **Sending…**, then "Still waiting for the server…", and errors show
@@ -4161,13 +4815,30 @@ Details sheet and focuses the card; on other views it lists the cards. `routes/r
 **Retry Enhanced** and **Open in Standard**, which starts a new Standard
 session when the switch is refused with `session_not_reported`, and a sign-in failure with the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
-since signing in does not start it. On a run on the viewer's own account it adds **Sign in
-on Agents**, and when that agent's `agent.list` row has `login_problem` its
-title is the alert's ("Claude Code is signed out" or "Claude Code's sign-in
-was refused"); a login-file problem shows verbatim, while a refusal is
-already the failure quoted below. On a run on another member's account it
+since signing in does not start it. **Open in Standard** that starts a replacement keeps,
+when the viewer owns the run, its account, fallback and subsession setting,
+naming no login: a run does not say whether its login was named at launch or
+chosen by the server, so the replacement is chosen as a launch that names
+none. Another viewer's replacement launches as any launch of theirs does, on
+their own account and settings. On a run on the viewer's own account it adds **Sign in
+again** as its primary action (the terminal buttons turn secondary), where the
+gateway serves the terminal socket, which opens the
+sign-in dialog in place on the run's login (`account_login`: an added one,
+or else the default login). On the default login, when that agent's
+`agent.list` row has `login_problem` its title is the alert's ("Claude Code
+is signed out" or "Claude Code's sign-in was refused"); a login-file problem
+shows verbatim, while a refusal is already the failure quoted below. On an
+added login the title is "Claude Code's sign-in to <name> was refused", the
+button reads **Sign in to <name> again**, and the text says the session keeps
+its old sign-in until it ends, so the fix is that sign-in and then a new
+session on the login, or a login from a terminal in this session. Where
+`agent.login.list` returns `added_refused` (the card reads it once), there is
+no such button: the text says to log in from a terminal in this session, with
+that reason verbatim under it. On a run on another member's default login it
 says that member signs in again on their Agents page or with
-`aether agent login <agent>`.
+`cloudfield agent login <agent>`; on another member's added login it says
+the owner uses Sign in again on that login's row on their Agents page and
+then a new session is needed, since this one keeps the old sign-in.
 
 ### Dictation
 
@@ -4177,11 +4848,14 @@ that stores the new text, and optional hints. It is mounted left of **Send** in
 the session composer and the assistant composer, and in a row under the New
 session **Task** box (`run-fields.tsx`). It renders nothing unless
 `server.info` lists the `dictation` feature, which the server sets only once
-dictation is installed.
+dictation is installed. When `server.info` also lists `dictation.live` and the
+gateway forwards `dictation.stream`, the words appear in the box while the
+person speaks ([live text](#live-text)); otherwise the whole recording is
+transcribed after it stops.
 
 The button and the composer around it share state through `state.ts`, keyed by
 the box's ref: `useDictationState(textarea)` returns `active` (starting,
-recording or transcribing) and the current `notice`. While `active`, the
+recording, finishing or transcribing) and the current `notice`. While `active`, the
 composer's text-sending actions (Send, Steer, Queue) are disabled and Enter
 does nothing, so a missed press cannot send the old draft mid-recording;
 Interrupt, Stop waiting and Resume stay available. The mic will not start in
@@ -4198,6 +4872,7 @@ dismisses it and returns focus to the box.
 | Idle | Mic in text colour | - |
 | Starting | Neutral pill: spinner, "Starting mic…" | Starting microphone |
 | Recording | Red pill: stop square, seven-bar level meter, elapsed time | Recording. Press again to stop, Escape to cancel. |
+| Finishing (live text) | Neutral pill: spinner, "Finishing…" | Finishing |
 | Transcribing | Neutral pill: spinner, "Transcribing…" | Transcribing |
 
 The button's name is always **Dictate**; `aria-pressed` says whether it is
@@ -4206,8 +4881,8 @@ between states. A tap starts and a second tap stops. A press held 300 ms or
 more after recording began stops on release (hold to talk); a press that
 outlasted the browser's permission prompt counts as a tap. Enter and Space
 toggle like a tap. A pointer press keeps focus in the box, so a phone keeps its
-keyboard up. Escape pressed in the box or on the mic while starting, recording
-or transcribing drops the audio or the request in flight; an Escape anywhere
+keyboard up. Escape pressed in the box or on the mic while starting, recording,
+finishing or transcribing drops the audio or the request in flight; an Escape anywhere
 else goes to its own owner. Recording stops by
 itself at 2:00.
 
@@ -4237,6 +4912,45 @@ microphone; the notice names the origin. The meter keeps reading the level
 under reduced motion but drops its transition. On a coarse pointer the mic and
 pills are 44px tall.
 
+#### Live text
+
+`live.ts` streams the recording to `dictation.stream`. When recording starts
+it sends `seq` 0 with the hints and does not wait for the answer, so the
+server loads its model while the person speaks. About once a second it takes
+the samples `capture.ts` recorded since the last take, resamples them with
+`wav.ts`'s `resampler` (the pieces, joined, are sample for sample the whole
+recording's), and sends them as raw PCM16 at 16 kHz with no WAV header.
+Requests go one at a time. A backlog left by a slow answer goes in pieces of
+at most 44000 bytes, which keep a request under the server's 64 KiB frame,
+with `more` on all but the last; less than 0.25 s waits for the next round.
+Each answer puts `committed` and `tentative`, joined by a space, where
+`insertTranscript` would put the final text, through `onInsert`; until the
+first words arrive that place reads "Listening…".
+
+A textarea cannot colour part of its text, so `veil.tsx` greys the live words
+with a copy of the text portalled into the box's parent, which each caller
+makes `relative`. The copy takes the box's computed size, padding, border,
+font, line height, spacing and wrapping, plus room for a classic scrollbar,
+and follows its scroll position and size through a scroll listener and a
+`ResizeObserver`. Its text is transparent; the live range wears the first
+background painted behind the box at 40%. It takes no pointer events and is
+`aria-hidden`. While live words show, the box cancels `beforeinput`, so
+typing, pasting, cutting and dropping do nothing while the caret still moves;
+it is not made read-only, which means "sending" to the composers and drops a
+phone's keyboard. When something else writes the box meanwhile, such as an
+inserted template, its text stays. The button compares the box with what it
+last wrote there: live words the write left alone come out, what they
+replaced goes back and dictation carries on at that place; live words the
+write changed stay as its text and dictation carries on at the end.
+
+Stop sends what is left with `final` and shows "Finishing…"; the committed
+text replaces the live words as plain text and the caret lands after it. An
+empty result puts the box back and shows "No speech was recognized.". Escape
+or leaving the composer puts the box back and sends `cancel` without waiting.
+When any `dictation.stream` request fails, the live words leave the box,
+recording goes on, and stop transcribes the whole recording with
+`dictation.transcribe`; only a failure of that shows.
+
 ### Trace view
 
 The Trace view (`src/routes/run/trace-view.tsx`) shows when each part of an
@@ -4256,8 +4970,8 @@ view already holds; nothing new is read from the agent:
 | Subsession | its `started_at`, else `created_at` | `finished_at`, else now |
 
 A subagent whose launch is not held starts at its first held item and sits
-in that item's turn, or under the session when that turn is not held either. A session's subsessions
-sessions join the Workers group as spans from their creation
+in that item's turn, or under the session when that turn is not held either. A session's
+subsessions join the Subsessions group as spans from their creation
 (or start) to their end, drawn failed or stopped by their status; they come
 from the sessions the dashboard already holds, so a new subsession appears at once.
 
@@ -4314,8 +5028,8 @@ The details open beside the bar, or as a bottom sheet on a phone: the kind
 ("Tool call · Bash", "Turn 4 · autonomous"), state, duration, start and
 end ("+43s", the clock time in its tooltip), exit code, spans below, files
 changed, context window, the command and the stop reason or exit code of a
-failure. **Open subagent**, **Show in Session** (switches views and scrolls
-the Session to that row, opening its block of steps and any fold that hides
+failure. **Open subagent**, **Show in Chat** (switches views and scrolls
+the Chat to that row, opening its block of steps and any fold that hides
 the step; for a wait still open, focuses the docked request), **Open subsession**, **Zoom to this span** and **Copy command** act on it.
 
 While earlier history is not held, the view reads up to 5 older pages
@@ -4730,7 +5444,11 @@ and the Environment keep native xterm scrollback.
   An interactive attach remains open as a read-only mirror, with no replay or
   reconnect. Input carries the current `control_generation`; stale input is
   fenced. Take and release do not reconnect or replay, and the UI changes its
-  writable state only from acknowledged metadata.
+  writable state only from acknowledged metadata. Closing or reloading the
+  tab sends that release on `pagehide` for a lease the tab holds
+  (`routes/terminal/session.ts`), so a reload's write attach takes it
+  straight back. A tab that never gets `pagehide`, such as one that crashed
+  or a phone discarded, leaves the lease to its reconnect window.
 - **A missing session is not a dead terminal.** `-32004` means the session has
   no PTY, and `internal/sshd/attach.go` refuses rather than waits
   for one, so the client is what has to tell a container that is still
@@ -4937,7 +5655,12 @@ both what it renders and the overlap set the conflict chips read.
   and then be cleared by the response: the answer records the revision it was
   issued at, and anything newer asks again. A failure records the revision
   too, so it cannot spin, and the patch already on screen stays beside the
-  server's error; the next snapshot or **Refresh** asks again. One fetch per
+  server's error and "The changes below are from the last diff that
+  loaded."; the next snapshot or **Refresh** asks again. While the newest
+  `run.diff` carries `not_current`, a `failed` `Callout` above the patch
+  says "Diff not current since 14:02: " and the server's error; the next
+  snapshot that succeeds removes it. The view learns of one from before the
+  page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
   frozen or reshuffled mid-read: the strip's button becomes **New changes ·
@@ -4983,6 +5706,7 @@ both what it renders and the overlap set the conflict chips read.
   snapshot with no tree - from a server that predates them, or one whose
   capture failed with `snapshot_error` - is a disabled row whose description
   says why; a `history_gap` before a recorded tree does not disable it. A
+  `not_current` event is not a checkpoint and has no row. A
   failed history read shows the server's error with **Retry**. A link
   with `file` or `diff: 'current'` selects **All changes**.
 - **Big files start closed.** Each file (`patch-view.tsx`, `FilePatch`) has a
@@ -5039,7 +5763,7 @@ both what it renders and the overlap set the conflict chips read.
   An open editor's text is sent in place of the pinned text; an empty one
   leaves the pinned text as it is. A sent or queued review clears the comments
   it carried, except one changed while the request was out, and leaves "Sent 2
-  comments to <agent>." with **Open the session**; the receipt reads the room
+  comments to <agent>." with **Open the chat**; the receipt reads the room
   message from the store, so a later denial or failed delivery replaces it. A
   send the server refuses, cannot deliver or cannot vouch for keeps every
   comment and shows the server's error in the bar, beside the reason when the
@@ -5075,7 +5799,7 @@ both what it renders and the overlap set the conflict chips read.
   conclusion and link, or the comment with its author, lines, commit and
   diff hunk. The server returns no log for a check, so none is sent; the
   link is what the agent reads it from. The row then shows the receipt, "Sent
-  1 check to Claude Code." with **Open the session**, or the server's error
+  1 check to Claude Code." with **Open the chat**, or the server's error
   with the button still there. One send is out at a time: the other rows'
   buttons are disabled from the click until the server answers, including
   while the owner's tab is taking control, and a send whose control never
@@ -5176,6 +5900,9 @@ both what it renders and the overlap set the conflict chips read.
 - **Conflict chips write their list out for a finger.** The overlapping file
   names live in the chip's tooltip, which a touch screen cannot open, so on a
   coarse pointer the same list is rendered as visible text beside the chip.
+  The server names the first three shared files of each pair and counts the
+  rest, so the list ends "and n more"; a Lanes overlap link reads every file
+  of its pair when opened (`run.overlaps` with `run_id` and `peer_run_id`).
 - **Conflict chips are advisory.** `conflict-chips.tsx` registers an overlap
   count into `card:meta`, whose popover lists the chips, and the Changes view
   renders the chips in its strip. It reads the overlap set the conflict radar
@@ -5266,7 +5993,7 @@ dev.browser.status: scheduler: the session has no live environment: the session 
   820 × 1180, **Phone** 390 × 844. In a pane narrower than 480px the same
   choices head the **Browser actions** menu instead.
 - **Browser actions**: **New page**, **Screenshot**, **Release control**
-  while this tab drives, **Close page…** and **Reset session…**.
+  while this tab drives, **Close page…** and **Reset browser…**.
 - Who is driving, when it is not nobody; see Control below.
 
 A second page or a popup adds a `tablist` named "Pages" under the toolbar;
@@ -5347,7 +6074,7 @@ localops: listen on 127.0.0.1:8000: bind: address already in use
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
-`aether forward <session-id> <port>` beside **Copy the command**.
+`cloudfield forward <session-id> <port>` beside **Copy the command**.
 
 **Control.** Input to the page is serialized by one lease per session browser
 (`dev.control.*`, surface `browser`). The server fences every mutation by the
@@ -5451,7 +6178,7 @@ address-bar shortcut uses the same record with an empty address.
 
 Switching to another session view or closing the dashboard detaches observation
 only. The app, pages and login continue according to the session's lifetime.
-**Close page…** and **Reset session…** take the lease like any other action
+**Close page…** and **Reset browser…** take the lease like any other action
 and then confirm in the shared `AlertDialog`. Close removes the selected page
 for everyone while leaving the other pages and the session; Reset destroys
 shared pages, cookies and logins. Each confirmation captures the session and
@@ -5593,7 +6320,17 @@ and applies again once there is room. Sections (`details.tsx`):
 - **Needs you**: `RequestCard`s for pending native inputs, teammate messages
   awaiting the controller with **Deny** / **Approve** through
   `run.room.decide` and a bar draining toward `deliver_after`, and teammate
-  questions with a reply field. Message bodies clamp to six lines with
+  questions with a reply field. A held [typed wake](harnesses.md#typed-wake)
+  is such a message with `via` `agent mail`: its card is titled **Unread
+  agent mail** behind the agent's glyph, counts down as **Types in Ns**
+  and then reads **Waiting**,
+  and answers `run.room.decide` with **Type it now** (`approve`) and a
+  `secondary` **Dismiss** (`deny`), under the line "Dismiss types nothing.
+  The agent still finds this mail the next time it reads its inbox." It is
+  shown to the controller
+  although the server writes it as the session's owner, it stays out of the
+  composer's history, and Chat draws it as an event row, not a message
+  bubble, with its body only while it waits. Message bodies clamp to six lines with
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
   these, one card with the needs-you reason and the header's action as a
@@ -5612,7 +6349,9 @@ and applies again once there is room. Sections (`details.tsx`):
   reported yet"); **Last verified**; **Next check** while it is still
   ahead; **Failures** ("3 in a row: <error>") with the source's own error;
   **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
-  delivered", or "Not delivered after N attempts: <error>"); why it ended,
+  delivered", or "Not delivered after N attempts: <error>"; while the
+  session is still asleep, "Written to the inbox; the session has not
+  started yet" with the wake's own error and since when wakes fail); why it ended,
   "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
   and when a pending one gives up. Only the session's owner and admins get
   what the server read and the errors. The server publishes
@@ -5626,10 +6365,17 @@ and applies again once there is room. Sections (`details.tsx`):
   every `run.wait.changed` event.
 - **Subsessions**, where the server offers `run.children` and the session has
   any: every descendant, nearest first and indented by depth, with its
-  purpose, state, agent and model, "On `<name>`'s account" plus "(fallback
-  from `<name>`)" when the store's session carries `requested_account_member_id`,
+  purpose, state, agent and model, "On `<name>`'s account" plus ", login
+  `<login>`" while the store's session is on an added login of that account,
+  and "(fallback from `<name>`)" when it carries `requested_account_member_id`,
   its cost or "Cost not reported", its latest report and error, and
-  a **Detached** badge. **Open** opens a started subsession. Under the list: the cost of this session and all its
+  a **Detached** badge. A `queued` or `starting` subsession that carries an
+  error is waiting for room on the server: it reads **Waiting to start**
+  with the waiting dot, the server's refusal text verbatim in a neutral
+  box, **Open Machines**, which opens Settings › Machines when the
+  server answers `server.capacity`, and `The server tries it again until it
+  has room, for up to 24 hours from the request.`; any other error is in the
+  failed colour. **Open** opens a started subsession that is not waiting. Under the list: the cost of this session and all its
   descendants, "At least $X: N sessions report no cost" when some are unmetered
   and "Cost not reported" when none are metered, never $0; the split by
   paying account; tokens; and "1 of 8 busy, 1 queued" against the
@@ -5637,7 +6383,17 @@ and applies again once there is room. Sections (`details.tsx`):
   descendant the store holds changes. A failed read shows the server's
   error with **Retry**.
 - **Agent messages**: the session-scoped agent mail, which the Chat view also
-  shows inline, with **Show older** and **Show all**. A failed read shows the
+  shows inline. Sent and received mail is one list, newest first: the newest
+  five, then **Show all** for every loaded message and **Show older** under
+  them for the next page. Chat keeps its own order, oldest first. Mail that
+  arrives while the top of the list is scrolled out of view above waits
+  behind **N new messages**, a button that stays at the top of the panel
+  while the section is in view, so the rows being read do not move; the
+  button shows the waiting mail and scrolls to it, and so does scrolling
+  back to the top of the list. While the top of the list is on screen, new
+  mail shows at once and the rows under it move down. A newest page that
+  shares no message with the list (over a page of mail missed at once)
+  replaces the list, waiting or not. A failed read shows the
   server's error with **Retry**, also when no message has been read yet.
 - **Notes**: a thread (`note-thread.tsx`) of teammates' `question` messages,
   human to human on the session, plus open `comment` messages too, unless
@@ -5645,7 +6401,7 @@ and applies again once there is room. Sections (`details.tsx`):
   its tile narrowed it) - there, the rail already shows open
   comments, so the thread here holds only questions.
   Each note is a row: the author's `Avatar` ringed in their member colour, the name
-  ("via ChatGPT" after it when a connector posted it, the name the message
+  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
   carried when the member is gone), a **question** badge, the time, and the
   body indented under the name, clamped to eight lines with **Show more**.
   A reply to a question nests under it behind an L connector. A teammate
@@ -5689,22 +6445,112 @@ and applies again once there is room. Sections (`details.tsx`):
   its id client-side, so a `run.room.list` page already in flight when it lands
   cannot re-add the row, and a retried send that turns out to target an
   already-deleted note drops its own sticky too, rather than leaving an orphan.
+- **Context**: only where the session's workspace has its knowledge switch
+  on ([knowledge.md](knowledge.md#the-context-section)): the newest context
+  pack the session was given, read from `knowledge.delivery` when Details
+  opens, again when the session starts or changes owner, on a
+  `memory.change` or knowledge switch note for its workspace, on any
+  `run.deleted`, `workspace.access`, `member.access` or
+  `workspace.deleted`, and every 5 seconds while a session started under
+  5 minutes ago has no pack. Each read is numbered and applied whole,
+  delivery and text together; a reply a newer read made stale is
+  dropped. While the text is open each re-read asks for it too, so an
+  unchanged pack keeps it open; while the pack waits for the first
+  message, a change of the session's title, status or mode reads again,
+  and so does a session's `context pack ...` timeline note. Version
+  ("v2 · built at launch, <time>" or "built when the session reopened",
+  the time the pack was built) and Route, each with a muted hint, and
+  between them Given: a `StatusDot` in the state's tone before "given",
+  "waiting for the session's first message", "not yet given: the agent
+  is still starting", "not given: <reason>", "not given: this open sent
+  the running agent nothing", or "not given: <error>"
+  in the failed tone with the real error, wrapping rather than cut off; the **Show the pack text** secondary
+  button, which reads the text from the server into a code block with
+  **Copy** and a bottom fade while more is below, or why the
+  text is not there (deleted by a purge, the session changed hands and
+  the pack was made for another member, not the reader's, or names no
+  member and the reader is no admin, or it names a line the reader
+  cannot read); a muted line
+  naming the over-budget ids the pack named; the lines under
+  **Authority**, **Reference** and **Not given in full**, each heading
+  with a `CountBadge` and a one-line hint, each line a kind badge and
+  title over a muted line of version, why and where it came from, a held
+  line with its id in unbroken code font; and a muted count of lines the reader cannot read. With
+  no pack it says "No context pack is recorded for this session." (or
+  that it is still starting) and which sessions get the team memory
+  brief instead. A method-not-found answer from an older server or
+  gateway hides the section; any other failed read shows the error with
+  **Retry**.
 - **Details**: the task, Owner, Agent account (when it is someone else's),
-  Agent and mode, Branch, Created, Changed, Last commit, In control,
+  Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
+  the account and login that pay, since a session does not know the
+  login's organisation), Agent and mode, **Permission prompts** (on a server
+  with `auto-allow`, while `auto_allow` is set or the session is a running
+  Enhanced one: "Always allow on · set on this session", "inherited from its
+  parent session", "from your setting" or "from *name*'s setting", "· turned
+  on by *name*" and when, with **Turn off in this session**, which sends
+  `run.auto_allow.set` `off`, and a line that the setting or the parent
+  stays on for other sessions. When the server ended a choice because its
+  member could no longer steer the session (`auto_allow_lost_by`), "Always
+  allow was turned off: *name* could no longer steer this session." stands
+  in for "Asks you", with **Turn on** (`run.auto_allow.set` `on`) on a
+  running Enhanced session for a viewer who may steer it by the same check
+  as other steer controls (owner, protection and the workspace's
+  steer-others rule, which the steer-others note reads again), and no
+  follow control,
+  since the server refuses `inherit` there; no header badge shows.
+  Otherwise "Asks you". When the session's own
+  `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
+  gets a control that sends `inherit` (`followTarget`): on a subsession whose
+  running Enhanced parent shows a choice of its own or inherited, **Follow
+  its parent session**, beside "its parent session has Always allow on,
+  turned on by *name* *when*; this session does not follow it"; else, when
+  the viewer launched it and their setting covers it, **Follow my setting**.
+  A line under it says what the click does: following the setting stops
+  the session asking; following the parent takes the parent's choice,
+  which ends at once if its chooser may not steer this session, so it
+  promises no end to asking.
+  While another member holds the session's control, Turn on and the
+  follow controls give way to "*name* controls this session, so Always
+  allow can be turned on only once they release it."; Turn off stays. The
+  follow controls also need a viewer who may steer the session. Nothing is
+  offered when what it would follow also asks, or when the
+  parent's record carries no state (not loaded, not running, or not
+  Enhanced), since the result is unknown. Each
+  call carries `was`, the session's own choice as last read (`ownChoice`); a
+  refusal reads the session and the launch defaults again), Branch, Created, Changed, Last commit, In control,
   Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
-  or "Removed"), Sandbox size (what a Docker session wrote inside its container
+  or "Removed"), Held back (the `lines` of `run.held` verbatim in plain
+  text, one per line, with a warning icon in the needs-you colour by the
+  label when there is at least one; shown only when there are lines or a
+  read failed, on a server that offers `run.held`, for a session that has
+  not finished. It is read when Details opens and 10 s after each answer
+  while it stays open; closing Details cancels a read in flight, and each
+  read gives up after 10 s where the browser has `AbortSignal.any`. The web
+  gateway lists every method, so a method-not-found answer from an older
+  server hides the row and ends the reads. Any other failed read keeps the
+  last lines and shows its error under them in muted text, led by "Could
+  not refresh: " when there are lines; an error that names no call, such as
+  a timeout, is shown as `run.held: <message>`. Past and current lines look
+  alike: the answer does not say which line is which), Sandbox size (what a Docker session wrote inside its container
   outside the mounted home, checkout and cache; shown to the session's owner and
   admins once measured), Archived, and **Last reason**, the server's `run.reason`, so
   a parked error or stall detail the reason line leaves out is never hidden.
 
-Any other failed room action shows its error above the sections with
-**Dismiss**; the composer's own failures stay above the composer.
+A refused `run.room.decide` shows its error on the message's card and under
+its Chat row (`roomActionError` by message id). Any other failed room action
+shows its error above the sections with **Dismiss**; the composer's own
+failures stay above the composer.
 
 ### Session tree panel
 
 The Session tree panel (`src/routes/run/workflow-panel.tsx`) shows what the session
 and its agents are doing as a tree; the [Trace view](#trace-view) shows when
-they did it. "Workflow" in the dashboard's copy means a Claude Code workflow
+they did it. Both list the subsessions the store holds: opening either reads
+100 finished ones, the failed first and then the newest, and while more are
+left a line under the tree and above the trace reads "Older subsessions not
+loaded" with **Show older (n)**
+(`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
 name. Its chip sits after the view switch, on the tile that carries
 the session's controls and in place of the state's dot and label, ends in a tree icon, and
@@ -5796,9 +6642,43 @@ store actually knows. While the server is unreachable it reports that, in
 the same words `run-list.tsx` uses and with the same split - a dead token is
 not a server that is retrying, so that one says what the error recorded -
 rather than a claim about the session. While the store is still hydrating it is
-a skeleton, held behind `useDelayed` so a fast load never flashes one. Only
-once the store has hydrated does it say the session is not on the server, and
-offer **Back to board**. The launch paths seed the session they just started -
+a skeleton, held behind `useDelayed` so a fast load never flashes one. The
+store holds the open sessions and the newest finished ones, so once it has
+hydrated the session is read by its ID, with the sessions it is listed
+under: found, it opens; a failed read shows its error. Only
+when the server answers that it has no such session does it say the session is not on the server, and
+offer **Back to board**. A launch waiting for room is not a session yet, so
+on a server with `launch-wait` its ID shows the launch in place of "Session
+not found" (`src/components/waiting-launch.tsx`), without that read when the store
+holds the launch: **Waiting for room on the
+server**, the task, that no session exists yet, when the server gives up,
+how long ago it was asked, how often it was tried and how many launches
+started while it waited, the server's last refusal verbatim, and **Cancel
+launch** (`launch.waiting.cancel`) beside **Back to board** (**Back to
+sessions** on a phone). A launch that ended without a session reads
+**Launch gave up waiting**, **Launch refused** or **Launch cancelled** with
+why and when, in the failed colour, and has no Cancel. Once the session
+exists its own page takes over.
+
+The store holds these launches (`src/store/waiting-launches.ts`): the
+member's own from `launch.waiting.list`, waiting or ended without a session
+in the last day (the server leaves out those the member cancelled), and any
+other a tab shows, read by ID. Hydration reads them before it closes the
+tabs of unknown sessions, so a waiting launch's tab and link survive a
+reload and a reconnect; when that read fails, no tab is closed until one
+succeeds. While the store holds a launch whose ending it has not seen the
+connection asks again every 5 seconds, one read at a time, and once a minute
+it reads the list for a launch made elsewhere. A launch that started is
+replaced by its session, fetched with `run.get` when its event has not
+arrived; when that session has been deleted since, nothing is left of it. An ID the
+server answers "not found" for shows "Session not found"; any other read
+error is shown as it is and asked again. The phone's Sessions list and the
+All workspaces list show the member's launches above their sessions: each
+row opens the launch and shows its state and refusal, and a waiting one has
+**Cancel launch**. The sidebar shows the same rows without the refusal and
+the button, which the launch's page has.
+
+The launch paths seed the session they just started -
 both template launches and the onboarding first-session form, the way
 `launch-dialog.tsx` does - so a launch never lands on the deleted claim. On
 a desktop it fills the tile whose tab names the session, and the tab closes
@@ -5874,12 +6754,23 @@ in **Needs you**.
   `run.pr` and `workspace.presence`
   only when asked for by type),
   skipping a sequence already held. The cursor follows only while the window
-  is whole - no read in flight, failed or cut short - and a view reads from
-  the cursor again when the stream reconnects. A failed or cut-short read is
-  retried on the next event applied (a failed opening read reopens the
-  window), so one bad response does not pin the error until the user changes a
-  filter. A read that reaches the log head clears the cut-short notice. "Load
-  older" reads the new stretch only, up to where the previous window began,
+  is whole - no read in flight, and no forward read failed or cut short. A
+  view reads again when the stream reconnects, and retries a failed or
+  cut-short forward read on the next event applied, so one bad response does
+  not pin the error until the user changes a filter. Either read goes on from the cursor only once a forward
+  page has landed after the current open's probe found the head, since only
+  then do the rows on screen run up to it; otherwise it probes the head
+  again. "Load older" stays disabled until then, so it never reads under a
+  floor the current filters did not find. A read that reaches the log head
+  clears the forward failure and the cut-short notice; a "Load older" read
+  on a sparse filter can get there too, since its query has no upper bound.
+  Otherwise "Load older" leaves them standing, because the stretch from the
+  cursor to the head is still unread. Its own failure (`feedOlderError`)
+  is kept apart and shows as "Load older failed: <error>" in the same
+  callout. The callout's **Retry** is disabled while a read is in flight and
+  runs one read per click, the forward one first: the same read the next
+  event would run while the forward failure stands, then the failed "Load
+  older" read from its restored floor. "Load older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
   end of it. Pages merge into the feed in sequence order however they arrive,
@@ -5904,7 +6795,11 @@ in **Needs you**.
   type without words fails the test. A type this dashboard has never heard of
   reads "Something changed" under the type name "Other". A
   [usage fallback](teams.md#usage-fallback) move reads "Moved from Alice's
-  account to your account" (`run.account`, filter **Account changed**), and
+  account to your account" (`run.account`, filter **Account changed**); a
+  move to or from an added login names both logins, "Moved from login work
+  to login console" and the badge "Per use · yours" (or "Per use · <name>'s"),
+  titled "Billed per use to your account, login console", when the login that now pays is billed per use, with each account only when the two
+  differ, and
   the headless Claude output that triggered it "Usage limit reached: You've
   hit your session limit · resets 3pm (UTC)", the agent's message cut at 160
   characters (`run.usage_limit`, filter **Usage limit reached**).
@@ -5926,7 +6821,9 @@ in **Needs you**.
   a history icon.
 - **Rows share one time column.** Each row is a grid: relative time, a state
   dot only on `run.status` (the session's new state), the actor's avatar or the
-  message kind glyph, the sentence, and the session as a quiet link. On a phone
+  message kind glyph, the sentence, and the session as a quiet link. A held
+  [typed wake](harnesses.md#typed-wake)'s row has the session's agent glyph
+  instead of the avatar of the owner the server wrote it as. On a phone
   the sentence shares the first line with the time and the session link takes
   the full width under it. `coord.message` and `coord.message.acked` rows
   name sender and recipient by their session titles, never
@@ -6171,7 +7068,7 @@ Top to bottom:
   Dana", or "Pinned for you" or "Pinned for Dana" on a pin for one member's
   briefs) and **Superseded**; cited files are in the detail. Under a mouse,
   hover or focus shows **Pin for every new session** or **Pin for your new sessions**
-  (no `scope`, so the note keeps its own, as `cloudfield memory pin`), **Unpin**,
+  (no `scope`, so the note keeps its own, as `cfd memory pin`), **Unpin**,
   **Replace** and **Remove**; a replaced note offers only **Remove**. On a
   touch screen a tap opens the detail instead. A pin or unpin glides the row
   into its group. While a new search or filter is read, the previous list
@@ -6211,11 +7108,11 @@ A row opens `memory.show`: the note's text, its provenance (author, session and
 its ID, commit, pull request, files, the report or question it came from,
 when it was written and pinned, what replaced it) and the supersede chain in
 replacement order, each other note a link. A member who may push gets **Pin
-for me only** (`scope: member`, as `cloudfield memory pin --me`), **Pin** on a
+for me only** (`scope: member`, as `cfd memory pin --me`), **Pin** on a
 workspace-scope note, **Unpin**, **Replace…** and **Remove**, which closes the
 detail and offers **Undo** in the footer; a replaced note offers no pin and
 no **Replace…**. **Replace**, from a row or the detail, opens the composer as
-`cloudfield memory add --supersedes`: the note's text, its kind (an outcome
+`cfd memory add --supersedes`: the note's text, its kind (an outcome
 note's becomes decision), its files and **Only me** for a member-scope note.
 It sends `supersedes` with the note's ID; from the detail it then opens the
 replacement. For a pinned note the server moves the pin to the replacement in
@@ -6400,7 +7297,7 @@ Home listing from the store (`refreshHome`), so each open folder is reread;
 watches the home: a file an agent writes shows after a refresh.
 
 A name is typed where the entry sits. **New file** and **New folder** open
-the folder and put `NameRow` first among its subsessions, with the entry's
+the folder and put `NameRow` first among its children, with the entry's
 icon; **Rename**, or F2 on a focused row, replaces the row's label with a
 field holding the name, its stem selected. Enter commits, and a new file
 then opens in the editor. Escape or leaving the field cancels. A name is one
@@ -6600,7 +7497,12 @@ server reports one,
 one button by state: **Set up** while not installed, **Log in** while
 installed with no login found or signed out, and **Run** once ready, with **Set up again**
 in the row's **More** menu; closing a setup returns focus to that row's
-button. On the Agents page only, where the gateway serves `agent.remove`, the
+button. On the Agents page, where the gateway serves the terminal socket, an
+installed agent whose `agent.list` row carries `login_command` has **Sign in**
+in place of **Log in** (primary on the first such row while no sign-in runs),
+and a signed-out one **Sign in again**, beside **Run** when another login can
+run it; both open the sign-in dialog on its default
+login. On the Agents page only, where the gateway serves `agent.remove`, the
 **More** menu of a member agent or an installed agent also has **Remove…**.
 It opens `RemoveAgent` (`remove-agent.tsx`), a confirmation that says what is
 deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
@@ -6622,17 +7524,309 @@ command's first word, which is also the executable. A session that is not
 signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
+**Several logins.** Where `server.info` lists the `logins` feature, the
+installed Claude Code row adds **Add login** under its logins, which opens the
+sign-in dialog. A member with only the default
+login sees nothing else new, unless a switch of that login is off: the server
+keeps its row then, and the list below shows it with its switches, so they can
+be turned back on. With Automatic off there, the list's lead says that a
+session that names no login is refused until Automatic is on, here or with
+`cfd agent logins auto default on`, since the launch dialog's
+**Automatic** names none. Turned back on, the server drops the row; the page keeps
+it, and the focus on its switch, until the member leaves the page. With more, the row's status reads "Installed · 3
+logins" ("Installed · 3 logins · default login signed out" while
+`login_problem` names the default one and `login_blocks_launch` is set,
+"… · default login sign-in refused" while it is not), the row offers **Run** while any
+login can sign it in (an added login counts when the list reads its kind
+and names no `problem`), and the row lists `agent.login.list` in priority order
+(`agent-logins.tsx`). Everything owner-only there, the list and its reads,
+whom the account is shared with, **Add login** and its outcome and the
+running sign-in, belongs to the signed-in identity: a gateway bound to
+another member shows none of it, and an answer read for the previous one
+never lands. Each login has its rank (1, 2, 3) with framed
+**Move <name> up** and **Move <name> down** arrows under it, the disabled
+one at either end drawn without a frame
+(`agent.login.order`, every id). Each control is a server-decided action
+(see [Actions](#actions)): while its call and the read of the list after it
+are pending, it alone is locked (a switch with `aria-disabled`, so it keeps
+focus) and shows "Saving…" beside a switch or
+"Moving…" in the moved row, then "Still waiting for the server…" past the
+deadline. Any outcome of a change, an answer, a refusal or a failure that
+may hide a committed change, reads the list again, and only the newest read
+of the list lands; a call waits for that newest read. Every arrow waits for
+an order call until a list read after it lands, since the next move is built
+from the order the server keeps: if that read fails, the arrows stay off
+under the "Logins not read" error until **Retry** lands a list. Each login shows its name, kind and plan, "· tried
+first" in the same muted text on the first login with Automatic on (the login a launch that
+names none starts from before usage is weighed), a **Billed per use** badge,
+and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·
+resets in …" while its 5-hour or 7-day window is at 95% or more (the
+server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
+resets last: those are the windows and the read the server starts and moves
+a session on, so a per-model window or a `stale` read shows as usage only; email and
+organisation; with Use for shares on, a line only where it adds a fact
+beyond the switch: whom the share serves, "Sessions of <teammates> can run
+here too." (the teammates from `account.list` `shared_with`), which for a
+login billed per use adds ", charged per use to <organisation>" ("login
+<name>" when it has no organisation); "No new teammate session starts or
+moves onto it while Automatic is off; one already on it keeps running."; or "A share cannot use this kind of login." for a default login
+kept as an API key or a Console profile, which has no file a share mounts.
+The teammates line is left out while `account.list` is unanswered, whose
+error the list's lead shows verbatim, and when the account is shared with
+nobody, which the lead says; the other two do not wait for it. The lead ends
+with **How logins work**, a link to [agents.md](agents.md#several-logins).
+The badge's tooltip and accessible name name the payer, "Billed
+per use to <organisation>"; its
+**Automatic** (`agent.login.automatic`) and **Use for shares**
+(`agent.login.share`) switches, each a row of its own; and its usage windows
+(`account.usage` with `login`), whose reset reads in days and hours past 24
+hours ("resets in 1d 16h"), as the launch dialog's limit lines do; Settings →
+Usage reads hours ("resets in 76h"). A Console login, whose usage the server
+reports `unsupported`, reads "No usage windows"; any other
+read error shows verbatim, and windows kept from a refresh that failed (`stale`)
+add "Last read, not current:" with its error. A login billed per use with Automatic on, below
+the first automatic login, adds "Sessions can move here when the automatic
+logins above it run out, charged per use to <organisation>." An added login has **Rename** (inline,
+`agent.login.rename`) and **Remove** as icon buttons on its name line;
+**Remove** confirms first, naming the email and organisation recorded for
+the login when there are any and saying it does not sign the login out at
+Anthropic (`agent.login.remove`). **Save** of a rename and **Remove** close
+once their call answers, and the list is read again after. A
+refusal shows verbatim and leaves only **Cancel** until the dialog is opened
+again; on a login off for shares that teammates' sessions still hold, a line
+above it says "Use for shares is off, so no teammate's session starts or
+moves onto this login now; one already on it holds it until it ends." It links each of the caller's sessions it
+lists after "your sessions", and, when it names `cloudfield account revoke`, links
+Members, where a share is revoked. The default login has neither button and
+says "Your default login, kept in your home. It cannot be renamed or
+removed." A login that cannot sign Claude Code in shows why verbatim (the
+default login's `login_problem` from `agent.list`, an added login's `problem`).
+The default login then has **Sign in again** under it, or **Sign in** with
+none found; signed in with no problem, it has **Switch account** (named
+"Switch the account of default") when `agent.list` gives Claude Code a
+`console_login_command`, as without one the dialog offers no choice of kind.
+While the list is hidden, a Claude Code default login that `agent.list`
+reads as found with no `login_problem`, with a `console_login_command`, puts
+**Switch account** ("Switch the account of Claude Code") beside **Run** on the
+agent's row (`agent-list.tsx` `switchAccount`). Both open
+`{ agent: 'claude', mode: 'again', switching: true }`. Every added login has **Sign in again** under its facts,
+whether or not it shows a problem, as the vendor can reject a login whose
+files look fine. Each opens the sign-in dialog on that login. Below
+1024px the switches sit under the facts and above the usage bars, and the
+share line and the Automatic line each sit under the switch they explain.
+
+**Sign-in dialog.** `SignInDialog` (`components/agents/sign-in-dialog.tsx`), mounted once by
+`AppShell`, is the one place a sign-in runs. A surface opens it with
+`openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
+signs a default login in, `add` adds a Claude Code login (with `login`, it
+returns to that running sign-in), `again` signs a login in again (with
+`login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
+the launch dialog picks. The store holds only that, never anything typed, and
+is not persisted. Surfaces open it only where the gateway serves the terminal
+socket (`useCanSignIn`). It is a portal over the page, so the signed-out
+band coming or going above the page never resizes its terminal. Below 768px the dialog is a full-height sheet whose
+actions stay at its bottom, above the keyboard, while the step's body
+scrolls; wider, it is 576px, and 768px on the Sign in step. A
+`StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
+`add`, Sign in and Done otherwise, each step checked once done; a sign-in
+that added nothing crosses out the last step and names it "Not added".
+
+When `agent.list` gives the agent a `console_login_command` (Claude Code on a
+current server), every path but one asks **Sign in with** before anything
+runs; **Sign in again** of an added login of known kind runs that kind
+(below):
+`SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
+two options, "Claude subscription" ("Pro, Max, Ultra, Team or Enterprise,
+signed in at claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
+`add`, and, for a default login, on a step of its own before the terminal
+opens. While `agent.login.add` is pending the options are disabled. Each option is a bordered card with a radio dot; the checked one has
+the accent border and dot over a faint accent fill (`bg-accent-soft`). "Anthropic Console" adds a line on what Claude
+Code may ask next (`ConsoleDetail`), starting "If Claude Code asks how to
+sign in": "Sign in with your Console account" creates no API key, and a
+sign-in that saves one adds nothing for an added login, replaces nothing
+when it signs an added login in again, and for the default login keeps it in
+Claude Code's configuration, billed per use. The
+default login's dialog shows "Reading your logins…" with **Start sign-in**
+disabled until `agent.login.list` answers, then starts at "Anthropic Console"
+when the default login's `kind` is `console` or `api_key`, else at "Claude
+subscription". A failed read shows its error verbatim under "Your logins
+were not read" with **Retry**, and neither option checked: **Start
+sign-in** waits for a pick or a read. **Start sign-in** fixes the command,
+so a later read changes neither the choice nor what the terminal types.
+**Sign in again** of an added login of kind `subscription` or `console`
+asks nothing and says, in body text, "Signs in with Anthropic Console, as
+this login does; to sign in with a Claude subscription, add a new login."
+(the two kinds swapped for a subscription login), since the server refuses
+a sign-in again of another kind, with `ConsoleDetail` under it in the muted
+helper style for a Console login; one of an unknown kind keeps
+the choice. A Console login on a server whose `agent.list` gives no
+`console_login_command`, as an older server served by a newer `cloudfield
+gui` does, is not signed in again: the dialog says the server cannot run an
+Anthropic Console sign-in and must be updated, with **Close**. The
+choice sends `console: true` to `agent.login.add`, or makes the default login
+type `console_login_command`. **Start again** and **Return to the sign-in**
+keep the kind the sign-in ran as; a listed sign-in without `console` ran as
+a subscription. **Return to the sign-in** on the Agents row passes the
+listed sign-in's name, `replaces` and `console` into the dialog's target, so
+a sign-in that ends before the dialog reads the list still offers **Start
+again** as the same Sign in again or add, of the same kind. Until `agent.list` answers, the `add` and `again` dialog
+shows "Reading your agents…", and its failure verbatim under "Your agents
+were not read" with **Retry**: only an answer without a
+`console_login_command` asks nothing, sends nothing, and drops "or Anthropic
+Console account" from the Name step's description.
+
+Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
+are disabled; a failed read, a later one too, shows the error verbatim
+with **Retry** and **Cancel**. A refused **Start sign-in** shows the
+server's words verbatim whatever else the step shows.
+
+**Name** checks the name as it is typed against the server's rule
+(`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
+member has), showing the rule under the field and the server's words in its
+place once the name breaks it, the field bordered in the failed colour.
+**Use for shares** starts from `share_new` in `agent.login.list` and says
+"Sessions of the teammates you share your account with (<names from
+`account.list`>) can run on this login too.", the words its row and Done
+use; with nobody it is disabled, saying "Your account is not shared with
+anyone, so this has no effect until you share it.", and its value is still
+sent. **Start sign-in** calls `agent.login.add` with `shared`. A server
+without the `logins-share-choice` feature adds a subscription login shared
+whatever it is sent: there the switch shows on and disabled, saying "This
+server always adds a subscription login for shares; turn sharing off on the
+last step.", and no `shared` is sent. A server without
+`logins-per-use-unshared` adds every login shared, a Console one too: there
+it says "This server adds every login, a Console one too, on for shares,
+and a teammate's session on a Console login is charged per use; turn
+sharing off on the last step." A line says Automatic is on and what it
+does.
+
+**Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
+`SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
+shown, under "Runs `<command>` in a sandbox of its own." naming the command
+the sign-in runs, from `sign_in.console` when it is returned to. Above it, the link the terminal printed, when it is an https page on
+the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
+**Paste code** field that types the code and Enter into the terminal and
+clears itself; the code stays in that field's state alone. Until the
+sign-in prints something, a spinner says "Starting the sign-in…" and the
+field is disabled. Once a code is sent, the panel keeps its height and
+shows "Finishing the sign-in…" with **Send another code**, and the footer
+drops the countdown and disables **Cancel sign-in** until the outcome. While
+the field has focus, a touch screen's terminal key
+bar is hidden, and a terminal made shorter, as by a keyboard, keeps its
+last rows in view. A device code is
+read in the terminal, never picked out of its words. The terminal opens only
+the links the button would; any other prints "Not opened, as it is not a
+<vendor> sign-in page:" and the link as text. For an agent whose sign-in
+hosts Cloudfield does not know, every link prints "Not opened: Cloudfield
+opens only the sign-in pages it knows, and it knows none for <agent>. Copy
+the link from the terminal:" and the link. A link printed before the
+dialog attached arrives in the replayed screen, which drops terminal link
+targets: it is read from the drawn rows, joining the rows the terminal
+wrapped, and one ending at the right edge is left to the terminal, as the
+agent may have broken it across lines. From 768px the terminal starts at 12
+rows and grows with what it printed. The footer reads "Close keeps it
+running. If you do not finish, it stops in about <n> minutes and adds
+nothing.", <n>
+from `sign_in.ends_at` and updated as it passes. **Cancel sign-in** calls
+`agent.login.cancel` and shows a refusal verbatim; **Close** leaves the
+sign-in running. The dialog waits on `agent.login.result`, waiting again on
+an answer the server did not give, such as a proxy's 502 or 504 without a
+protocol error code.
+
+**Done** shows the login's kind and plan, email and organisation, its place
+("Added second in your Claude Code login order") and its live **Automatic** and **Use
+for shares** switches, the same calls as on its row; a login billed per use
+says why it is off for shares. A sign-in that added nothing shows the
+server's words verbatim at once. **Start again** waits for an
+`agent.login.list` read made after the sign-in ended; a failed read shows
+its error verbatim under the refusal, which then carries the heading
+"Sign-in result", with **Read logins again** instead.
+A guide the server names in its words (`docs/<file>.md#<anchor>`) is a link
+to that guide on GitHub (`ui/server-text.tsx`).
+
+A running sign-in comes from `sign_in` in `agent.login.list`, so a reload or
+another device finds it: the Claude Code row and every dialog entry show
+"Sign-in for <name> is still running", the same "If you do not finish" line,
+**Return to the sign-in** and **Cancel sign-in**. While the page shows a
+filled Sign in or Return to the sign-in, it holds the header primary, so the
+phone tab bar's **New** is drawn unfilled. The page and the dialog's card
+wait on its result and read the list again when it ends, so one finished
+or cancelled on another device disappears; the dialog drops its card on
+the result itself, before that read; the page reads it again when
+the dialog closes. **Return to the sign-in** takes the listed sign-in as
+it is: an add ends as "Added", one with `sign_in.replaces` as "Signed in
+again", and **Start again** repeats that same kind. **Sign in again** of an
+added login sends `replace` with the login's id; a running sign-in whose
+`sign_in.replaces` names a login is one too, so returning to it from Agents
+titles it "Sign in to <name> again" and the card "Sign-in again for
+<name>". It ends as "Signed in again: <name>", the login kept in its place,
+or as "Not signed in again: <name>" with the server's words. **Sign in
+again** of a login the list no longer has, as one removed on another
+device, says "Login <name> is no longer in your logins." with **Close**.
+
+When `agent.login.list` carries `added_refused`, the server starts no
+added login of this agent (on a server whose `--agent-definitions` entry
+gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
+disabled, and one line under **Add login**, "Added logins cannot run on
+this server:" and the reason verbatim, describes them all
+(`aria-describedby`). The dialog opened in add or again mode shows the
+title "Added logins cannot run on this server", the reason verbatim and
+**Close**, with no steps, and a sign-in that ended refused offers no
+**Start again**. The default login's
+**Sign in** stays. **Start again** of a **Sign in again** shows only while
+that read still lists the login.
+
+A default login signs in as `cfd agent login` does: the agent's
+`login_command`, or `console_login_command` when "Anthropic Console" is
+chosen, runs in a fresh Environment terminal tab
+(`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
+after the agent exits reaches a shell. The description above names the
+command. Opened with `switching`, it first calls `agent.login.check`:
+"Checking the sessions on your default login…", then the refusal verbatim
+with **Retry** and **Cancel**, or the choice; method not found (an older
+server) passes. **Start sign-in** checks again, showing a refusal the same
+way, and types the command only once the check passes; **Start again**
+checks again too. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
+only. **Cancel sign-in** is enabled once the terminal attached, as the
+command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
+later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
+shows the login it found, or why the agent is still signed out. For
+Claude Code, **Done** shows the default login's facts and switches only
+from the `agent.login.list` read after the exit: "Reading your logins…"
+until it lands, and a failed read verbatim with **Retry**. When the kind
+read back is not the one chosen (a subscription after "Anthropic Console",
+or a Console profile or API key after "Claude subscription"), the callout
+turns needs-you, its heading shows the kind and plan without the email or
+organization (those come from Claude Code's configuration, which the new
+sign-in may have written), and an alert says what Cloudfield found in which file
+(`~/.claude/.credentials.json`, `~/.config/anthropic/credentials/<profile>.json`,
+`primaryApiKey`), then what Anthropic documents Claude Code uses;
+for a subscription read after the Console it also says Cloudfield cannot
+tell which of a subscription and a saved API key Claude Code uses. After a
+switch, a default login read back with the kind it had in the list at
+**Start sign-in**, and the same organization id and email, at least one of them recorded, turns the callout needs-you with
+"Your default login did not change: …", after the kind alert when the kind
+is not the one chosen, and puts **Start again** beside
+**Done**, since the terminal's exit carries no result. A default
+Console or API-key login's **Use for shares** says "A share cannot use this
+kind of login.", as on its row. A dropped
+connection leaves the tab running and says so.
+
 **Signed-out logins.** `SignedOutAlert` (`components/shell/signed-out-alert.tsx`),
 mounted by `AppShell` under `StaleBanner`, shows while any installed agent in
 the member's own `agent.list` has `login_problem`: a needs-you band with one
 line per agent, "Claude Code is signed out" when the login file cannot sign
 it in (`login_blocks_launch`) or "Claude Code's sign-in was refused" when an
-agent refused, then the problem verbatim, **Sign in on Agents** and a dismiss
-button at the right. On narrow screens each agent's label and problem stack;
+agent refused, then the problem verbatim, **Sign in again** and a dismiss
+button at the right. **Sign in again** opens the sign-in dialog in place on
+that agent's default login; with several agents signed out there is one per
+agent, at the end of its line (under it on narrow screens), named and hinted
+"Sign in to <agent> again", and where the gateway serves no terminal
+socket there is none. On narrow screens each agent's label and problem stack;
 the actions stay beside them. Dismissal hides the alert for the current app
 launch; it appears again next launch. Otherwise it leaves out what already
 sits beside its own sign-in action: everything on the Agents page, and, in
-the Chat view of a session on the member's own account whose reason is a
+the Chat view of a session on the member's own account and default login whose reason is a
 refused turn or open, that session's agent. If not dismissed, it goes when a
 read no longer reports the problem. `agent.list`
 has no event, so it reads again every 60 seconds while the page is visible,
@@ -6674,7 +7868,7 @@ install command appears above the dock. Use **Copy login command** or
 **Copy install command**, paste at a shell prompt, review the command, then
 press Enter. Resize the dock by dragging its visible top grip or using the expand/shrink button;
 both stop at the space available to the dock. A gateway without a terminal
-socket prints the `aether terminal` commands.
+socket prints the `cloudfield terminal` commands.
 **Check** re-reads `agent.list` and lists
 **Installed**, **Enhanced installed** and **Login found** or **No login
 found**, or **Signed out:** or **Sign-in refused:** with `login_problem` when
@@ -6731,7 +7925,7 @@ There are three shapes. A gh the member installed into their own home
 directory - which the probe reports as `path`, and which comes first on PATH
 and survives every image - is named as the file it is, with no image command
 at all. A member on their own saved image is offered the install-and-save that
-keeps it first, and told that `aether env reset` removes it. A member on the
+keeps it first, and told that `cloudfield env reset` removes it. A member on the
 server's standard image is told an admin runs the command, or just to reopen
 the terminal when the image has already moved without them. Every remedy the
 copy names is reachable from the dock right below: **Save environment**, or
@@ -6753,13 +7947,13 @@ rest on the server; success names the account and the signing key's
 fingerprint, and **Close** returns to the page, whose **GitHub** disclosure
 then opens on "Connected in this session as `<login>`" - the connection is
 React state that a reload loses. Server refusals - most often `github: not
-logged in to github.com in the environment terminal; run aether github
+logged in to github.com in the environment terminal; run cloudfield github
 connect` - render verbatim in the same
 monospace pane the Repository step gives git's output, because gh's answer
 runs to several lines, and leave the screen open to retry.
 
 Where the gateway serves no terminal socket the screen gives the CLI path
-and nothing else: `aether terminal`, the same `gh auth login`, then `aether
+and nothing else: `cloudfield terminal`, the same `gh auth login`, then `cloudfield
 github connect`. There is no **I've logged in** button there - with no
 terminal to log in through, the whole flow is the CLI's. The login command
 itself lives in `src/lib/github.ts`, so the screen and the Playwright spec
@@ -7037,7 +8231,7 @@ link '<link>'`, then approve that device. **Merge with another member**
 opens a dialog with two tabs:
 
 - **Get a merge code** sends `member.merge.start` and shows the code, a
-  per-second expiry countdown and `aether member merge <code>`. Proposing
+  per-second expiry countdown and `cloudfield member merge <code>`. Proposing
   and cancelling publish no event, so `connect` re-reads
   `member.merge.pending` every 5 seconds while that code is valid or a
   proposal is open, dialog closed or not, and when the tab wakes. Only the
@@ -7046,8 +8240,21 @@ opens a dialog with two tabs:
   board and in Sign-ins.
 - **I have a merge code** sends `member.merge.preview` and shows both
   members side by side (role, sign-ins, devices, sessions, schedules,
-  settings), stacked at phone width. **Keep settings from** has no
-  default; choosing a side lists what the other loses. When the roles
+  added logins, settings), stacked at phone width. **Keep settings from** has no
+  default; choosing a side lists what the other loses: its home, with its
+  default logins, archived, and its added logins moving to the survivor,
+  off for shares, each under the name it arrives with: "If <survivor>
+  already has a login with the same name, the moved login is renamed
+  `<name>-2`, or the next free number". The preview does not say that the
+  server keeps each moved login's Automatic switch, puts it after the
+  survivor's own logins, and cuts a long name to fit 32 characters before
+  the suffix ([teams.md](teams.md#link-or-merge-sign-ins)). A plan from a
+  server without logins carries none and the preview says nothing of them.
+  Each card lists
+  its added logins with what the plan carries for each, name, agent and id;
+  the plan has no account or billing for them. The accepting side's card
+  lists the same. The confirming checkboxes and **Propose merge** stay in
+  view at the dialog's foot while it scrolls. When the roles
   differ the resulting role is stated, and the admin side gets **Keep the
   merged member an admin** only when the plan carries
   `role_with_keep_admin`. **Propose merge** (danger style) stays disabled
@@ -7185,7 +8392,9 @@ server-fetched source with its mirror status and deploy key, the checkout
 Origin) with its Advanced part open; **Environment**, below; and **Team**:
 **Access**, naming the owner, with **Access…** for the workspace's admin; the
 budget with **Set budget…** (`budget.set`) and who may message others'
-sessions with **Change…** (`workspace.settings`), and, where the server offers
+sessions with **Change…** (`workspace.settings`), whose dialog also has a
+**Questions** switch, shown only when the workspace carries `questions` and
+sent only when changed, and, where the server offers
 `workspace.child_limits`, the subsession limit ("8 subsessions busy at once per parent session"). The
 admin's **Change…** dialog edits it as **Busy at once**, saving with
 `workspace.child_limits`. Last, for the workspace's admin, **Danger zone**
@@ -7200,7 +8409,7 @@ read with `workspace.environment.get` when the page opens. A link that opens
 the page with `section: 'environment'` scrolls that section into view once it
 has loaded.
 
-- An admin edits the **Setup script** in a monospace field and each variable
+- The workspace's owner or a super admin edits the **Setup script** in a monospace field and each variable
   as a row: name, value, a **Secret** checkbox and **Remove**. A saved secret
   shows a fixed row of dots, since the page never holds its value: its name is
   read-only, **Replace** swaps the dots for an empty field and **Keep
@@ -7209,10 +8418,11 @@ has loaded.
   A value with line breaks, whether loaded, imported or pasted into the
   one-line field, is edited in a multi-line field that does not wrap. As a
   secret it shows the dots and **Replace** instead, since that field cannot
-  mask.
+  mask. A saved variable the server gives a `note` (a name Cloudfield sets
+  inside sessions) shows that note under its row until the name is changed.
 - **Import .env…** (`components/workspace-environment-import.tsx`) takes
   pasted `NAME=VALUE` lines or a chosen file, parsed by `lib/dotenv.ts`, the
-  format `cloudfield workspace env import` reads. It lists each name as **New** or
+  format `cfd workspace env import` reads. It lists each name as **New** or
   **Replaces the current value**, counts the lines it skips, and has **Store
   as secrets** ticked. An empty value has nothing to hide and is added
   plain; over a saved secret it stays a secret with no value, which **Save**
@@ -7232,7 +8442,7 @@ has loaded.
   sends nothing. The server's refusal shows verbatim under **Not saved**, and
   the edits stay. A result's `warning` shows under **Saved**.
 - Any other member reads the script, each name and each plain value, with
-  **Secret** in place of a secret's value, whether egress is limited and to
+  **Secret** in place of a secret's value and a variable's `note` under it, whether egress is limited and to
   which hosts, and **Only an admin can change this.** A failed read shows the server's error with **Retry**.
 
 When the setup script fails a launch, the New session and template launch
@@ -7241,7 +8451,7 @@ the script printed (`components/launch/setup-output.tsx`, from the error's
 `setup_output`).
 When the refusal is a pending source mirror with a revision to adopt (error
 data `adopt_command`), the New session dialog shows the server's reason with
-its closing `aether workspace mirror adopt` command moved into a code block
+its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
 **Review source mirror → Adopt candidate**; other members read where an admin
 adopts it.
@@ -7275,16 +8485,90 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`) |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow in all my sessions, on a server with `auto-allow`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"` and says since when it is on and how many running sessions it covers |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |
+| You | Memory (`memory`) | Assistant: Use my preferences in the assistant (`preferences-enabled`); Preferences (`preference-list`); Export and import (`export-import`) |
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
+
+**Export and import** (`memory-portable.tsx`), at the end of Memory, has
+two buttons. **Export…** opens a dialog with a box for each section,
+preferences, notes and the environment recipe, all ticked. Each choice
+calls `member.export` with `dry_run`, `only` naming exactly the ticked
+sections and `recipe: true` when the recipe is one of them. Rows show
+only the answer to the request the boxes make now: a count for preferences
+and notes, and for the recipe its size, **None** with `cloudfield env
+draft` to write one, or **Left out** with the reason from `left_out`, such
+as a control character or a viewer's missing launch right. An answer to an
+earlier choice is never shown, and **Download** stays off until the
+current one arrives. A server older than the recipe section refuses
+`only` with `unknown section "recipe"`; the dialog shows that error and a
+line saying this server does not carry the recipe and to untick it, and
+unticks nothing itself. The dialog also shows what was left
+out and why, what is never included and the secret scan; **Download** sends
+the request of the dry run shown, without `dry_run`. If its answer
+differs from the dry run shown in size, sections, counts, the recipe's size
+or `left_out`, it saves nothing, shows the new answer and says the export
+changed since it was shown, or that it now holds nothing to export; otherwise it checks the file's SHA-256 in the browser and saves
+`cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
+mismatch; closing the dialog first discards the download. With nothing to
+export it reads **Nothing to export yet**.
+**Import…** takes a file and shows `member.import`'s dry run item by item,
+each group in the file's order, a **Left out** row in warning text with
+its reason; each group shows 20 rows and **Show N more**
+the next 20, and its tally counts them all. A workspace name in the file
+that matched none, or several, of the member's workspaces in any dry run,
+as the server reports it, gets a select (20, then **Show N more**) that
+maps it, by id, to one of them (`workspaces`) or leaves its items out
+(`leave_out`); a name several workspaces share is told apart by base
+branch, owner, origin and id. Rows of a name the latest dry run could not
+resolve, and no choice covers, read **Needs a workspace**, and a line beside
+**Import** counts them, such as `7 items need a workspace`; left out, they
+read **Left out**, muted, with the server's reason. A row mapped to a
+workspace of another name shows both, such as `"old-project" → "project"`.
+Each choice runs the dry
+run again, and **Import** waits for it and sends the same `workspaces` and
+`leave_out`; the plan digest covers every planned item, with its workspace,
+and the `leave_out` names. Text from the file
+or the server shows as the CLI's `visible()` shows it: control characters as
+spaces, format characters as `\u` escapes. **Import** sends the same call
+without `dry_run` and with the preview's `plan`, and locks the selects and
+**Cancel** until it answers; a `-32003` refusal shows the server's message
+and **Preview again**, and **Import** stays off until the new dry run
+answers. A dry run the server answers with a 5xx, such as `member import
+capacity is busy; retry later`, with a 408 because the upload timed out,
+or that loses its connection offers **Preview again** too; a failed write
+shows its error as it is, and **Import** sends the same `plan` again, which
+the server refuses if the first write landed. A 408 on the write leaves
+**Import** on for the same `plan`: the gateway answers 408 only while it
+reads the upload, before the server sees the call. A refused file, or one with nothing new, shows only
+**Close**.
+Every import call sends `recipe: true`. A file's recipe is its own group,
+**Environment recipe**: `~/.aether/environment.sh` and its size, and, while
+it would be written, a line that import does not run it and that it runs
+as you, with sudo, when you run it. **Import** sends the previewed recipe's
+SHA-256 as `recipe_sha256`, and the server writes no other recipe. A
+recipe left out shows the server's reason, such as a control character;
+one the secret scanner flags shows only `recipe, text not shown` and its
+reason, without path or size. The dialog has no replace choice: a
+different text recipe already there stays left out with a line naming
+`cloudfield import` with `--overwrite`, which shows only for that reason,
+not for a binary file already there, which import never replaces. While
+the plan writes a recipe, a line beside the sticky **Import** says
+`Writes ~/.aether/environment.sh without running it. When you run it, it
+runs as you, with sudo.` A file with no items reads `The file holds no
+preferences or notes.` when the server left its recipe alone.
+After the write the dialog lists what was added, with **Pin for me** on an
+added note the file had pinned for its exporter, and the preferences
+reload. The file stays in the dialog's own state: never in the store, local
+storage or a log. An imported preference reads **Imported** in the list.
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
 the URL is `?page=settings&id=<id>`. A category id opens that category; a
@@ -7395,8 +8679,36 @@ Categories:
   quiet-hours save leaves `push` out so the server keeps its value; a
   refused change shows its error on that row. See
   [Watches](#watches).
-- **Assistant**, where the assistant is available (`useAssistantAvailable`):
-  **Let the assistant act without asking** reads and sets `assistant.settings`
+- **Assistant**, where the member may use the assistant (`useAssistantAllowed`),
+  with the switch on or off: **On or off** holds **Use the Assistant**, a
+  checkbox like its neighbours that reads and sets `assistant.settings`
+  `use_assistant`. Its help names what it hides (the Assistant button and
+  phone tab, the panel, the shortcut from `shortcutLabel('assistant')`, the
+  Ask Cloudfield and Fix this buttons); the On text says turning it off ends
+  a running turn and keeps the conversation. It shows the new position while it
+  saves, and a refusal shows under the row and re-reads the stored value, since
+  a turn-off that failed to stop the assistant is still stored. The page reads
+  the settings again when the window regains focus or becomes visible, so a
+  switch turned on another device shows here. Its saved
+  settings update `assistantStatus`, so every entry point appears or goes at
+  once. While it is off, **Sign-in** is hidden, and with no agent yet the
+  Model row reads **Turn on Use the Assistant above to choose its agent and
+  sign in.** With an agent, the Model row shows the stored model as muted `Model: …` text and
+  reads **Turn on Use the Assistant above to change the model.**, since listing
+  the models (`agent.models`) can start the member's environment; the picker
+  comes back once it is on. Approvals stay settable.
+  **Model the assistant uses** is the launch dialog's `ModelPicker` for the
+  assistant's agent (`assistantStatus.agent`), reading and setting
+  `assistant.settings` `model` with `model_agent`; a model stored for
+  another agent shows as Agent default, and Agent default reads plain
+  `Agent default` in normal text (`plainDefault`), since a conversation keeps
+  the default it started with. A stored model the loaded list
+  lacks shows as it is, with `Not in <agent>’s list now. The assistant still asks for it; pick another model or Agent default to change it.` The picker shows once the setting is read. On a phone
+  the picker sits under the text at full width. A pick shows at once while it saves
+  and goes back to the stored value when the server refuses it, with the
+  refusal under the row. With no agent yet the row says **Choose the
+  assistant's agent first: open the assistant and sign in.** and has no
+  control. **Let the assistant act without asking** reads and sets `assistant.settings`
   `auto_approve`. Under it, **What auto-approval covers** lists what sessions
   without a card, what always asks and that the assistant's shell and file
   tools are unaffected. Turning it on first asks **Let the assistant act
@@ -7428,7 +8740,8 @@ Categories:
   reason. When the saved account or a fallback member is invalid, **Remove
   unusable accounts** saves both repaired at once: your own account, and
   the order without them, or fallback off when none are left. **Account** and **Fallback** (any account, off, or the saved
-  ordered list) save on change; the order itself is set in the launch
+  ordered list, "Your logins only" when it names your own account alone)
+  save on change; the order itself is set in the launch
   dialog with **Save as my default**. **Clear** asks first, then clears
   them. Each change uses `launch.defaults.set` with the revision read and
   retries once on a conflict, as the launch dialog does. The section starts
@@ -7444,12 +8757,14 @@ Categories:
   `workspace.child_limits`, a read-only row gives the active workspace's limit.
 - **Usage**: the subscription usage of your account, or of an account
   shared with you. A provider that reports `unauthenticated` keeps the
-  server's error and adds **Sign in on Agents**.
+  server's error and adds **Sign in again** at the row's end, which opens the sign-in dialog
+  in place, where the gateway serves the terminal socket. Once that dialog
+  closes the section reads the usage again with `refresh`.
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the
-  default link, then named ones) with **Switch**, which calls `link.switch`
-  and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
+  same list as the sidebar footer menu's **Server** group) with **Switch**,
+  which calls `link.switch` and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
   **Mirror session files**, which starts and stops a live session's sync overlay
   (`sync.status`). Each row says in one sentence what it does and prefills
   its target read-only: the daemon the linked server and repository, the
@@ -7468,17 +8783,155 @@ Categories:
   and **Update…** when an update is waiting; **Tailnet dashboard**, only
   when `server.info` carries `tailnet_dashboard_error`, with that error
   verbatim and the restart command a config change needs, re-read every 30
-  seconds while the category is open because the server keeps retrying; and
+  seconds while the category is open because the server keeps retrying;
+  **Staging git**, only when `server.info` carries `staging_git_unconfined`
+  (`git-view` is off), with what a view needs, the server's start line in the
+  warning colour, and the commands that turn the view back on and restart
+  the server; if the server then does not start, its help names
+  `sudo journalctl -u aether-server`, whose log shows why and the command
+  that turns the view back off; and
   **Disk and performance**, a link to [Insights › System](#insights). For
   admins, **Free retained sandboxes…** opens the same confirmation as the
   board's Finished menu for the active workspace. It prevents reopening those
   sessions but does not delete all session data: checkouts, homes, repositories and
   history retain their existing lifecycle.
+- **Machines**, when the server answers `server.capacity`
+  (`machines.tsx`): one section per machine, today the one the server runs
+  on, with figures in GiB as `cloudfield-server status` prints them.
+  - **Can a session launch now?** says when the figures were read and
+    whether a launch would start or be refused, or `Not known` when a
+    memory stall could not be read, and why: what could not be
+    measured, memory or a disk under its launch line (what the server keeps
+    free plus the least a launch needs), or the server's memory stall at
+    its limit. A disk under its line only for what writes under way have
+    booked says so, and when nothing else refuses the launch the verdict
+    ends *Launch again once they end; what they write may still leave too
+    little free, and this page then says how much.*
+  - **Memory** and each **Disk** show free against total as a meter marked
+    at the launch line. A disk's line counts what is booked by the server's writes
+    under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
+    is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
+    kept free plus a launch says how much to free and how: delete sessions, or an admin frees retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
+    seconds against the limit that refuses launches and the host's over 10
+    seconds against the limit that saves session VMs, or `Not measured`
+    with the reason. Each carries a `Launch fits` or `Launch refused` badge;
+    a row that could not be measured reads `Launch refused`, a stall that
+    could not be measured `Not measured`. `memory_error`, `stall_error` and
+    `disk_error` show verbatim. With the disk check off (`disk_unchecked`)
+    **Disk** says so instead of listing none, and a runtime that could not
+    be asked still shows its error.
+  - **Session VMs** counts awake, frozen by the memory brake, asleep in
+    memory, asleep on disk and asleep with nothing kept, then how many VMs
+    of closed sessions still hold memory.
+  - **Last refusals** gives the last launch and wake refused in 14 days:
+    when, in local time with its zone; the cause in words; `A wake the
+    server tried by itself` for `wake-auto`; the server's text verbatim
+    with a copy button; and, for a super admin, the session: a link when
+    the dashboard holds it, its id otherwise.
+  - **Last 24 hours and 14 days**, in whole UTC hours: launches refused (a
+    waiting subsession's retries included), subsessions that waited for
+    room, the mean and the longest wait that ended in a start, the share of
+    the memory in use at memory and stall refusals that sessions idle over
+    an hour or closed held, wakes refused (`wake` and `wake-auto`) and how
+    many of those the server tried by itself. Then, unless the server
+    gives no awake time and counted no freeze or save (one whose sessions
+    are containers), the awake VM hours (`awake_vm_seconds_day` and
+    `awake_vm_seconds_fortnight` / 3600) and, per awake VM hour, to two
+    significant digits: the seconds frozen (`waited_seconds` of
+    `freeze thawed`), the saves of working VMs (`save working`), and the
+    saves with a background task the agent does not wait for, such as a
+    shell (`save background`, which only an Enhanced Claude Code session
+    reports), split by the idle sleep (`idle-sleep`) and by the memory
+    guard (`memory`). A column whose awake hours round to under one says
+    `rate from N h` under its first rate, and under the others for a screen
+    reader only. The fields are left out when zero, so beside a fortnight's
+    awake time a missing day reads `0 h` and plain zeros. Without the
+    fortnight's (a server before it, or no VM awake yet) both columns read
+    `–` for the hours and show totals marked `total`, and the labels drop
+    "per awake VM hour" and the frozen row's "3600 means frozen the whole
+    hour". **All N counters** opens the raw counters. Nothing counted
+    reads `Nothing counted in 14 days`.
+  - The page reads `server.capacity` again every 5 seconds while it is
+    open, the tab is visible and the connection is live, and has
+    **Refresh**. After a failed read it asks less often, up to once a
+    minute, and not again by itself after `method not found`. Not
+    connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
+    and keeps the last figures, saying they are from the last good read.
+
+  - **Hosts.** A host is a machine that joined the server with
+    `cloudfield-server host join` to run its session VMs. When the server
+    answers `host.list` (`hosts.tsx`), the page reads it on the same
+    schedule as `server.capacity`. With no host, and no failed read of
+    them, the page is exactly the one above; so is it when `host.list`
+    answers `method not found`. Above the hosts: `A host runs no sessions in this
+    release. Turning one on does not start sessions there yet.` With one, the first section is
+    titled **This server (primary)**, and each host follows it as its own
+    section, titled with its name, its mode as a badge (`Joined, not taking
+    sessions`, `Off`, `Only when named`, `On`):
+    - **Link**: `Connected` with the round trip, `Unreachable` since when,
+      or `Not connected` since the server started; the server's last
+      refusal of the host's key (`refusal`) verbatim; and, when
+      `second_connection_at` is set, that another machine connected with
+      the host's key while it was connected and the server closed it.
+    - **Release**, with `Needs update` when `needs_update` is set.
+    - **Fingerprint** of the host's key, with a copy button. A `joined`
+      host says a super admin compares it with the one the join command
+      printed, then turns the machine on; a super admin's card also
+      carries `Not checked yet`.
+    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
+      as pills, each with one line on what it means. A `joined` host has
+      none chosen; picking one opens **Is this the machine you joined?**
+      with the fingerprint, and **They match** saves it. Later picks save
+      at once (`host.set`).
+    - **Let this machine serve my home**, every member's own switch
+      (`host.member.set`): a machine that serves your home can read and
+      write all of it: your agent logins, your gh token, and files your
+      sessions on every machine use.
+    - **Session cap**: a number and **Save** for a super admin
+      (`host.set`), the number for anyone else.
+    - **Workspaces**, for a super admin: one checkbox per workspace,
+      saved on click (`host.workspace.set`). A workspace the super admin
+      does not reach shows by its id.
+    - **Memory** and **Disk** from the host's last report, as meters marked
+      at what the host keeps free, and **Session VMs** with
+      `vm_host_error` verbatim. With no current report the page says when
+      the last one arrived, or that none has, and shows no figure.
+    - **Remove this machine**, for a super admin, behind a confirmation
+      that says what removing does not erase (`host.remove`).
+
+    Not connected to the server, the page says the hosts are as last read.
+    A failed read of an empty list leaves the page hostless.
+    On a `joined` host the switch, the cap and the workspaces are disabled
+    until a super admin picks a mode. A failed change shows the server's
+    error under its control.
+  [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
+  defines the counters.
+- **Live sessions per member**, a row in **Server › Admin**, for super admins
+  when the server answers `server.live_session_limit`: a text field with a
+  numeric keyboard, empty for no limit, digits for a limit, and anything else
+  refused with Save disabled, **Save**, and **Use <n>** that fills in the suggested
+  value, the most live sessions any member owns now. The help line says the
+  saved limit and the suggestion. A failed read shows the error and **Try
+  again**; a failed save shows the server's error under the row.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
-  meaning the flag or automatic value shown in grey, and **Save**. The launch
+  meaning the flag or automatic value shown in grey, and **Save**. Memory is
+  shown to two decimals (two significant digits under 1 GiB): 12000000000
+  bytes reads `11.18`. Memory typed is the number typed times 2^30,
+  rounded to whole bytes. Saving another field while the memory field has not
+  been edited since it loaded sends the limit's exact bytes, so memory stays as it
+  was; an edit typed back to the same text counts as typed. The launch
   dialog reads the same method for the grey values and sends a
-  session's own `limits` under **Resource limits**.
+  session's own `limits` under **Resource limits**. A server whose
+  `server.info` lists `launch-limits` holds a non-super-admin's `limits` to
+  its own, field by field; on such a server, for a member a typed value above the grey one turns the help line into `This session gets
+  8 CPUs, not 64: that is the server limit. A super admin can raise it in
+  Settings → Server → Session limits.`, naming each such field, and the
+  section's header shows what the session gets; Launch stays enabled. A super admin's help line adds `As a super admin you may go
+  above it.` When the `run.launch` result carries `limits_asked`, the toast
+  reads `Session launched within the server limit: 8 CPUs, not 64.` (a
+  waiting launch appends the same clause), built from the result's `limits`
+  and `limits_asked`, not from the form.
 - **Docker inside sessions**, a row in **Server › Admin**, for admins when the
   server answers `server.sysbox.status` (`src/lib/use-sysbox.ts`). States:
   **On**, **Off** with **Install**, `Unavailable on this host` plus the
@@ -7498,7 +8951,7 @@ Categories:
   after an install the admin started from it; it never shows for a plain
   `on` or `unsupported`. Dismissal is persisted as `sysboxNudgeDismissed`.
   Non-admins and older servers see neither. An `off` reason is shown
-  verbatim; the not-root reason, which contains `sudo aether-server sysbox
+  verbatim; the not-root reason, which contains `sudo cloudfield-server sysbox
   install`, hides **Install** and offers that command with a copy button.
 - **Remote access**, when the server answers `server.edge` (the `edge`
   store slice, read at hydration): the **Edge** URL or `Off`, the copyable
@@ -7515,7 +8968,7 @@ Categories:
   another server than the one shown (`The gateway now reaches another
   server; reload and try again.`), and reads `server.edge` again. A
   `token-revoked` or `not-signed-in` refusal from the claim signs in again
-  and repeats it once. Without those verbs it shows `aether edge connect` to
+  and repeats it once. Without those verbs it shows `cloudfield edge connect` to
   copy ([edge.md](edge.md#server-id-and-claiming)).
 
 Repository settings, base freshness and the source mirror live on the
@@ -7576,7 +9029,9 @@ conditions are in [watches.md](watches.md). The dashboard's parts:
   server's clock), it toasts the notice's title and body with **Open**,
   which follows the notice's link: a dashboard link in place, a GitHub link
   in a new tab. A watch the assistant made (`source: assistant`) toasts
-  through its `assistant.notice` instead, here and in the desktop app.
+  through its `assistant.notice` instead, here and in the desktop app; one
+  you asked for too (`adopted`) notifies on its own, here and in the desktop
+  app, while the assistant is off, since no `assistant.notice` is sent then.
 - **Desktop app**: `desktop/notify.js` shows each new watch notice natively
   and opens its link on click. A session's needs-you or finished notice shares
   the session's five-second duplicate window with `run.status`, so one need or
@@ -7600,7 +9055,7 @@ first two:
 | off | no subscription, or one the server has dropped | unchecked |
 | blocked | `Notification.permission` is `denied` | how to allow notifications in the browser |
 | unsupported, `desktop` | the Electron shell | that the desktop app notifies by itself |
-| unsupported, `gateway` | any gateway but the server's own | that `aether gui` cannot be opened by a notification later |
+| unsupported, `gateway` | any gateway but the server's own | that `cfd gui` cannot be opened by a notification later |
 | unsupported, `home-screen` | no Web Push, on an iPhone or iPad outside a home-screen app | install steps in a dismissible callout (kept in `localStorage`) in place of the switch, and a link to [Add it to your home screen](networking.md#add-it-to-your-home-screen) |
 | unsupported, `browser` | no Web Push anywhere else, the Android app's WebView included | the same link |
 
@@ -7681,7 +9136,7 @@ desktop/CLI handoff. Each step's action row holds its filled button, so on a
 phone the top bar's **New session** is an icon throughout onboarding.
 
 Each step is a file: `connect-step.tsx` (with `edge-link.tsx`),
-`repository-step.tsx`, `agent-step.tsx` and `first-session-step.tsx`, all built on
+`repository-step.tsx`, `agent-step.tsx` and `first-run-step.tsx`, all built on
 `Step` from `layout.tsx`, which draws the step's `<section aria-label>`, its
 title and lead line, and the sticky action row. Git identity is
 `git-identity.tsx`, a form rather than a step. The shared
@@ -7749,7 +9204,7 @@ fills the field unless it was edited or the step moved on since (see the
 bridge paragraph above). On a shell built before that, leaving the step and
 coming back is the way out of a chooser that died without answering. Typing
 stays the fallback, because a browser tab has no dialog and a shell built by
-an older `cloudfield gui build` has no method.
+an older `cfd gui build` has no method.
 
 The step adds the `aether` remote (`link.repo`) and then seeds the workspace:
 where the local gateway serves `repo.push` it shows a **Push now** button.
@@ -7766,7 +9221,7 @@ status is unresolved or identifies a mirror. Configuring or fetching a source
 never silently authorizes its candidate.
 
 When `link.repo` answers an `origin`, the connected line adds `Sessions push to
-<origin>`: the upstream a session pushes to, the same one `cloudfield link --repo`
+<origin>`: the upstream a session pushes to, the same one `cfd link --repo`
 prints. That push destination is separate from the Source control read source.
 A link that recorded none says nothing about one.
 
@@ -7872,8 +9327,8 @@ claim then pass that edge to the gateway, as `--edge` does on the command
 line. A server picked from the list opens a **Confirm server** panel with its
 id and the host key fingerprint `edge.hostkey` read, and links only on **Link
 and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
-starts on this picker with a server already linked; linking an edge server makes it the default and keeps the
-previous edge default as a saved server named by its server id. **Claim
+starts on this picker with a server already linked; linking a server makes it the default and keeps the
+previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
 or invite link** takes the claim link or code `cloudfield-server setup` printed
 and refuses a claim link naming another edge than the one signed in; a join
 link pasted there opens the Join panel below. It shows below the server
@@ -7884,7 +9339,7 @@ code, and **Open link** opens it as a handed-over link, so a join or claim
 link can be given before signing in; anything else answers
 `That is not an invitation or claim link.` A join or claim link entered in
 the Tailscale or SSH address field opens the same way. A link whose member
-is pending says **Waiting for an admin to approve you** with the `aether
+is pending says **Waiting for an admin to approve you** with the `cloudfield
 member approve` command instead of **Connected**, and reconnects only on
 **Continue**, because a pending member's hydration fails. The relay panel
 stays mounted, hidden, while another card is shown, so a link in flight
@@ -7924,7 +9379,7 @@ else the first agent is the filled button, with **Skip for now** beside Back. A 
 a dash in the step list instead of a check. On a phone the setup
 sub-screen's Back row scrolls with the page rather than sticking over the
 cards. A gateway that cannot
-install agents says to run `aether agent add` from a terminal instead.
+install agents says to run `cloudfield agent add` from a terminal instead.
 
 First session is the launch form, not a copy of it: `RunFields` and
 `useAgentChoice` from `src/components/launch/run-fields.tsx` are what the
@@ -7955,7 +9410,7 @@ not on the step.
 ## Update prompts
 
 The dashboard tracks three update targets: the **server**, **this client**
-(the `aether` binary running `cloudfield gui`) and the **desktop shell**.
+(the `aether` binary running `cfd gui`) and the **desktop shell**.
 `src/store/updates.ts` derives each target's state from the store:
 `up_to_date`, `checking`, `check_failed`, `available`, `required`,
 `scheduled`, `channel_wait`, `applying`, `restarting`, `ready_to_restart`,
@@ -8003,6 +9458,57 @@ from a nightly is not older than that nightly.
   a **Promote** link to
   `https://github.com/3xDevOps/cloudfield/actions/workflows/promote.yml`. The
   link only opens that page; its Run button promotes.
+- **Automatic updates.** The same section has an **Automatic updates** row
+  (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
+  carries `auto_update`: **Off**, **When idle** and **As soon as released**
+  pills for a super admin, the current value as a badge for everyone else,
+  and under it what the current value does, including how often the server
+  looks for a release: every 6 hours under Off, every 5 minutes otherwise
+  ([install.md](install.md#automatic-updates)). Off and When idle save at
+  once with `server.auto_update_set`. As soon as released first asks
+  **Update as soon as a release is out?**, which lists what a person with a
+  running session meets during an update: agents keep working, except one
+  the server cannot reattach to (an Enhanced turn stops, a Background task
+  can be sent again to a new session); a message sent in the instant of
+  the stop can end *Turn interrupted* and is sent again; the server waits for sessions that
+  are starting, waking or reopening, looks again once the release has
+  downloaded, and puts the update back when one is starting then;
+  attached terminals disconnect and the dashboard reconnects its own; SSH
+  connections into sessions are cut, and what ran in them is gone;
+  `cfd sync` stops; from that look until the server is back, a
+  launch, wake or reopen that arrives is refused, and a launch that may
+  wait for room is kept once its base is captured and starts on the
+  updated server, while a caller whose connection the restart closes first
+  sends it again, and a session that reaches its usage limit in that window
+  is not moved to another account; every older app and CLI must update before it
+  connects again; a release that fails to start is rolled back, and when it
+  changed the database the rollback restores the copy taken as the update
+  began, so everything stored since, including what sessions reported, is
+  lost, and the rollback's error says how long that was; and how often:
+  on nightly, *at most about once an hour* published, and the server
+  *restarts about that often*, within 5 minutes of each nightly, more when a
+  nightly is built by hand or a release is rolled back. On a server that
+  follows nightly the dialog's first line adds *This server follows nightly,
+  so it restarts up to about once an hour*, and its last item that *each
+  restart cuts attached terminals and refuses launches for a moment*. Once saved,
+  the row keeps the same list under **What an update interrupts**. When
+  turning it off cancels the update the server had scheduled itself, the
+  row says so. A save applies the server's answer at once: the setting,
+  the retired update, and no prompt unless the setting is Off. When the
+  status read after it fails, the row says the setting was saved and shows
+  that read's error. From the save until that read answers the pills are
+  marked busy (`aria-busy`, `aria-disabled`) and keep focus. The arrow keys,
+  Home and End move between the pills without choosing; Space or a click chooses, so
+  passing a choice saves nothing. Cancelling
+  or closing the question returns focus to **As soon as released**.
+  Settings search offers the row under the same condition. A server that
+  updated itself before the setting existed
+  shows a super admin a note there, *Automatic updates are now off: this
+  server no longer updates itself when idle.*, with no pill selected
+  until one is chosen; choosing any, Off included, ends the note. In the
+  Updates dialog the note's choice stays after it, with the setting's
+  meaning and what the save said, until the dialog closes. To turn
+  automatic updates off, pick **Off**.
 - **Channel wait.** While `server.update_status` reports `channel_wait`, the
   server row says the server stays on its build, with both builds, until the
   channel reaches it, instead of "up to date" or an offer. An update the
@@ -8026,20 +9532,25 @@ that runs a newer release than a client refuses that client
   in flight (`preflight`, `applying`, `restarting`, `verifying`) re-reads
   the status every 3 seconds, up to 20 times, so a server that came back
   verifying is seen to reach `applied` instead of timing out. The timer and
-  focus reads skip the status while the stream is not live, or while a
-  status read is already out. Nothing is read while the window is hidden,
+  focus reads skip the status while the stream is not live, or while the
+  newest status read is still out. Nothing is read while the window is hidden,
   except in a desktop shell that can notify: there the reads run in the
   background too.
 
   The CLI and shell rows come from `update.check`, because the dashboard can
-  update only the machine running `cloudfield gui`. The server row comes from
+  update only the machine running `cfd gui`. The server row comes from
   the server's own background release check. Any member may read the
   server's status.
 
   Reads of each kind are numbered, and only the newest one's answer is
   written, so a click supersedes reads already out and an older status
-  cannot overwrite a newer one. The periodic read stands down while
-  an install runs, so it cannot rename the release the row names.
+  cannot overwrite a newer one. A status read also counts the
+  `server.update` frames applied while it was out; when one landed, it
+  asks again, since its answer may predate that frame. A frame that needs
+  the status starts a read unless the newest one is still out, since a
+  superseded read writes nothing. The periodic read
+  stands down while an install runs, so it cannot rename the release the
+  row names.
 
   A failed read is recorded, not swallowed. The last good answer stays on
   the store, so an offer already on screen does not vanish. The error shows
@@ -8066,16 +9577,45 @@ that runs a newer release than a client refuses that client
     itself failed.
 
   Settings › Server shows the same error under **Version**, and its button
-  reads **Check now**.
+  reads **Check now**. The **Version** row otherwise shows the notice
+  row's line below, without dismissals and without the automatic-updates
+  note, which has its own row; it names a newer server release to every
+  member whether or not the server prompts for it, and says *Up to date*
+  only when the server's own check says so, never from a current client.
 - **The notice row.** The sidebar shows one line, linked to the dialog by
   **Update**. In priority order:
-  1. *Server update in progress, terminals reconnect briefly*;
-  2. for admins, *Server update to X failed* or *The server update was
-     rolled back*;
-  3. *Server X is available* (members: *Server X is available, ask an
-     admin*);
-  4. *Update to Cloudfield X failed* or *Cloudfield X is available*;
-  5. *The desktop app is out of date*.
+  1. *Server update scheduled*, linked by **Details**, while an update
+     waits, then *Server update in progress, terminals reconnect briefly*
+     while it downloads and restarts;
+  2. for super admins, *Server update to X failed* or *The server update
+     was rolled back*;
+  3. for super admins, *Server update available*, with *Server X is
+     available* as its tooltip and as the text a screen reader reads. This is the prompt of a
+     server whose automatic updates are off: one line per release
+     (`status.prompt`), on every page, until that release is applied,
+     declined or replaced by a newer one, or the super admin dismisses it
+     in the dialog on this browser. A cancel of that release ends the line
+     at once, unless the cancel says why (turning the setting off, a
+     channel change, or a decline the server could not record), since
+     those decline nothing. A server that updates itself, has its checks off
+     (`AETHER_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
+     and gets no line; the dialog and Settings still show its release.
+     Members of a server with the setting get no line. Nothing prompts
+     while `server.update_status` is unread, or its read failed. A server
+     from before the setting (no `auto_update`), or one that answers the
+     method as unknown, gets the line whenever it is behind, and its
+     members get *Server X is available, ask an admin*. On a phone the line
+     is in **More**, whose tab carries a dot while there is one and adds
+     the line's whole sentence to its name, as in *More pages, Server 1.3.0
+     is available*;
+  4. for super admins, *Auto-updates are now off*, linked by **Choose**, on
+     a server that updated itself before the setting existed, until one
+     chooses. A release prompt outranks it; the dialog its **Update**
+     opens shows the note above the server's row;
+  5. *Update to Cloudfield X failed* or *Cloudfield X is available*, but
+     not while `update.check` reports `server_first`: the gateway refuses
+     that install until the server updates;
+  6. *The desktop app is out of date*.
 - **The dialog lists the server first.**
   - **Admins** get the server's version, the latest release and the
     release notes link. What else the row offers comes from
@@ -8089,9 +9629,22 @@ that runs a newer release than a client refuses that client
       confirm calls `server.update` with `when: "now"`. Update when idle
       sends `when: "idle"`, and the row becomes *Server X is scheduled.
       Scheduled by <member>, applies when no session is active.*, with a
-      **Cancel** that sends `when: "cancel"`. A scheduled row also names
+      **Cancel update** that sends `when: "cancel"`. A scheduled row also names
       what the update is still waiting for (`status.waiting`), because a
       live terminal attach holds it back the same way a working session does.
+      An update the server scheduled under As soon as released reads
+      *Scheduled by the server, applies as soon as no session is starting.*
+      and names only the sessions still starting. After the server took
+      an attempt back, for a session that was starting or for room that
+      writes under way have booked, a scheduled row under either rule
+      says the earliest the next attempt is (`waiting.retry_at`), after
+      any sessions still starting. Who
+      scheduled it and the rule are the status's `pending` record for that
+      release, ahead of the frame's, since the setting can change while an
+      update waits; a frame's take-back reason is kept only while the
+      pending update is for the same release under the same rule. Above the server's row, a
+      server that updated itself before the setting existed shows the
+      automatic-updates note with the three pills.
     - *not capable*: no buttons. The row shows the server's own reason,
       then the commands to run on the server host, each with a copy button.
       A server without `server.update_status` falls back to
@@ -8100,12 +9653,12 @@ that runs a newer release than a client refuses that client
     While the server is behind (its row says *available*, or
     `update.check` reports `server_behind` because the server's own
     release check failed), the client row adds *Update the server first,
-    from its row above or with aether server update; this client updates
+    from its row above or with cloudfield server update; this client updates
     after it.* When `update.check` reports `server_first`, `update.apply`
     would refuse, so the client row drops **Update now**; a member is told
-    to ask an admin to run `aether server update`.
+    to ask an admin to run `cloudfield server update`.
   - **Members** see *Server X is available.* and *Ask an admin to run
-    `aether server update`; this client updates after it.*, with no
+    `cloudfield server update`; this client updates after it.*, with no
     buttons. A failed update shows the server's error and says to ask an
     admin.
 - **Server phases.** `server.update` events land on the `server` slice
@@ -8121,8 +9674,14 @@ that runs a newer release than a client refuses that client
 
   Once one update is `applied`, `failed` or `rolled_back`, a late
   `applying`, `restarting` or `verifying` frame for the same version is
-  ignored; **Update now** and **Update when idle** clear the settled phase
-  before they ask. A **Cancel** result ends a schedule at once, ahead of
+  ignored. A *scheduled* frame with a `detail` is the server taking an
+  attempt back (a session was starting, the server became busy, or the
+  setting or channel changed during the download): it replaces any phase,
+  the row reads *scheduled* again with *The server took the last attempt
+  back: <detail>*, and the 10-minute timeout no longer runs. A *scheduled*
+  frame without one never moves an update backwards.
+  **Update now** and **Update when idle** clear the settled phase
+  before they ask. A **Cancel update** result ends a schedule at once, ahead of
   the status read before it that still lists `pending`.
 
   `server.update_status` carries the same `phase`, `error`, `from_version`
@@ -8131,11 +9690,24 @@ that runs a newer release than a client refuses that client
   `rolled_back`, `idle`) ends it, and so does, on an older server, a
   `server_version` at or past the version the phases were about.
   `failed` and `rolled_back` show only while the server is still behind
-  the latest release. A server whose phases stop for 10 minutes becomes
+  the latest release and its status prompts for no other release; a
+  prompt for a newer one is offered instead, and the row names the last
+  attempt under it: *The last update, to X, failed:* with its error. A server whose phases stop for 10 minutes becomes
   *failed*: *The server did not finish updating to X within 10 minutes.
   Last error: …*, with the last error the status, the last attempt or the
   status read reported. Every phase is also a row in the activity feed,
-  filterable as *Server updates*.
+  filterable as *Server updates*. A row the server caused itself ends with
+  its rule: *Server update to X is available (automatic updates are off)*,
+  *Server update to X scheduled for when no session is active (automatic
+  updates: when idle)*, *Server update to X scheduled for as soon as no
+  session is starting (automatic updates: as soon as released)*, *Server updated to X (automatic updates: as soon
+  as released)*. The `available` phase is a prompt, not an update in
+  progress, and never becomes the row's phase: it re-reads the status,
+  which alone carries the prompt, so a frame replayed on reconnect cannot
+  raise a line or a notification the status no longer has. A *scheduled*
+  frame with a `detail` re-reads it too, for the new `waiting.retry_at`.
+  The copies of one frame share a read, asked once more when a copy lands
+  while it is out.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
   release notes and a dismiss. Updating replaces the `aether` binary on
@@ -8151,12 +9723,12 @@ that runs a newer release than a client refuses that client
     password: {cli_path} is in a directory this account cannot write to.
     The dialog is labelled osascript, the tool Cloudfield asks
     through. Cloudfield never sees your password.*
-  - *manual*: no button. The row shows `sudo aether update` with a copy
-    button.
+  - *manual*: no button. The row shows `sudo` and the `update_command` the
+    gateway reports (`aether update` when it reports none), with a copy button.
 
   When `update.check`'s top-level `can_self_update` is not `true` (a packaged or a
   development build), there is no button and no
-  `aether update`. One line names `target_version`, such as *This aether cannot
+  `cloudfield update`. One line names `target_version`, such as *This cloudfield cannot
   update itself. Install vX from its release page.*, followed by a link to
   that tag's GitHub release page. The link appears only when the tag has
   the `vMAJOR.MINOR.PATCH[-PRERELEASE]` form.
@@ -8175,7 +9747,7 @@ that runs a newer release than a client refuses that client
   after the re-checks report this machine as current:
   - the paths replaced;
   - the `restart_command` for a co-located `cloudfield-server`;
-  - a rebuild still running, or its real error with `aether gui build`.
+  - a rebuild still running, or its real error with `cloudfield gui build`.
 
   A `403` answer means the macOS dialog was cancelled or the password
   refused: *Update cancelled, nothing was changed.*, muted, with the
@@ -8205,7 +9777,7 @@ that runs a newer release than a client refuses that client
   The reverse direction is `ServerTooOldBanner`: when the server release
   is older than this client's (release cores compared, so a source build of
   the same release does not count), `App` floats *This server is older than
-  this app*, the versions and `aether server update` over the mounted
+  this app*, the versions and `cloudfield server update` over the mounted
   shell. The check can answer while a form is half filled, so the warning
   never replaces the shell or takes focus. The server version is whichever
   was read last: `server.info` on a hydration, or the live server half of
@@ -8227,11 +9799,12 @@ that runs a newer release than a client refuses that client
   published release matches the server; the click then installs nothing
   and shows that error. Progress, the real error and a cancelled
   administrator prompt share one status live region. The manual command
-  (`aether update`, or `sudo aether update` for a *manual* install) is
+  (the gateway's `update_command`, with `sudo` before it for a *manual* install;
+  `aether update` when the gateway reports none) is
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
-  followed by what makes it take effect: *Then restart `aether gui` and
-  reload this page.*, or in the desktop shell *Then quit and reopen the
+  followed by what makes it take effect: *Then restart `cloudfield gui` and
+  reload this page.* (with the `useCommandName` name in place of `cloudfield`), or in the desktop shell *Then quit and reopen the
   desktop app.*, because the running gateway keeps the binary it started
   with. A client that cannot update itself gets neither button nor
   command, only the line and release link the client row shows; a
@@ -8241,7 +9814,7 @@ that runs a newer release than a client refuses that client
   - under the desktop shell, the gateway relaunches and the page comes
     back on the new version;
   - in a browser tab, the gate says *Cloudfield X is installed.*, says to
-    restart `aether gui`, and offers **Reload**.
+    restart `cloudfield gui` (by the same name), and offers **Reload**.
 
   A later `update.check` that reached the server (`server_version` set, no
   `server_error`) and reports `client_update_required: false` ends the
@@ -8254,8 +9827,8 @@ that runs a newer release than a client refuses that client
   - **Copy details** copies the versions, the message, the manual command
     and the last error;
   - **Reload**;
-  - **Switch to <name>** for every other server saved with `cloudfield link
-    --name`, through `link.switch`.
+  - **Switch to <name>** for every other saved server, through
+    `link.switch`.
 
   A dashboard served by the server itself is never gated. It reloads
   instead when the server comes back on a different version, since its
@@ -8267,8 +9840,12 @@ that runs a newer release than a client refuses that client
   scheduled, applying, failed or rolled-back server update still shows.
 - **Desktop notifications.** In the desktop shell, a newly available
   release raises one OS notification per target and version, through
-  `desktop/notify.js`. It names the server release for an admin whose
-  server is behind, and the client release otherwise. It fires only while
+  `desktop/notify.js`. It names the server release for an admin whom the
+  server prompts, as the notice row's line 3 decides (a server from before
+  the automatic-updates setting: whenever it is behind), so never before
+  the server's status is read, and the client release otherwise, unless
+  `update.check` reports `server_first`. It fires
+  only while
   no app window is focused; in front, the notice row is the notice. The
   shell owns the record of what it announced, keyed `server:<tag>` or
   `cli:<tag>`, in `announced-updates.json` under Electron's `userData`
@@ -8276,7 +9853,7 @@ that runs a newer release than a client refuses that client
   own storage would start empty each time. Clicking the notification opens
   the dialog and runs a check.
 - **The desktop shell has a prompt of its own.** The SPA ships inside the
-  CLI, but the Electron shell around it is whatever `cloudfield gui build`
+  CLI, but the Electron shell around it is whatever `cfd gui build`
   last installed. The shell's `package.json` carries the complete CLI
   version beside its npm-valid version, and the install records the CLI's
   executable path in `resources/aether-cli.json`.
@@ -8285,7 +9862,7 @@ that runs a newer release than a client refuses that client
   `desktop/preload.js` exposes it as `window.aetherDesktop.shellVersion`.
   On a local gateway, a shell whose version differs from the capabilities
   version by release precedence raises *The desktop app is out of date.*
-  with `cloudfield gui build`. Two builds of one tag do not count as
+  with `cfd gui build`. Two builds of one tag do not count as
   different. A browser tab and a server-hosted dashboard have no local
   shell to compare. The prompt is independent of `update_available`: the
   CLI is usually current *after* an update that left the shell old.
@@ -8293,7 +9870,7 @@ that runs a newer release than a client refuses that client
   The bridge also carries `onCheckForUpdates` (the menu item) and
   `notifyUpdate`. On Windows and Linux, `controls.showMenu` opens the
   title-bar menu. All three are optional, because a shell built by an older
-  `cloudfield gui build` lacks them.
+  `cfd gui build` lacks them.
 
 ## Keyboard and focus
 
@@ -8368,7 +9945,7 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `n` | global | New session |
 | `u` | global | Open the next session that needs you |
 | `j` / `k` | global | Focus the next or previous session in the sidebar |
-| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to the board, all workspaces, activity, files, agents, environment, settings |
+| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to Home, all workspaces, activity, files, agents, environment, settings |
 | `[` / `]` | run | Show the previous or next session view in the focused tile, Trace included on an Enhanced session; views another tab holds are skipped |
 | `⌘.` / `Ctrl+.` | run | Show or hide session details |
 | `c` | run | Message the agent: the session's Chat composer when Chat is on screen, else the focused tile's one-line field |
@@ -8743,7 +10320,7 @@ relevant confirmation. Preserve verbatim gateway errors in assertions when
 they are part of the contract.
 
 `web/e2e/` is the layout and browser-behavior layer. Playwright drives a real
-browser against the local `cloudfield gui` gateway and the server it proxies,
+browser against the local `cfd gui` gateway and the server it proxies,
 while the same static bundle is also usable through the server-hosted
 gateway. `keyboard-focus` checks Escape ordering across an open dialog, the
 footer menu and a session view, confirms that a focused control paints the app

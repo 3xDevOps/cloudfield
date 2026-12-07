@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -65,11 +66,24 @@ type fakeGitHub struct {
 	reviews  []fakeReview
 	required []string
 	suites   []map[string]any
+	// statuses are the commit statuses on the head.
+	statuses []map[string]any
 	gone     bool
 	// queued is the last merge queue event GraphQL answers, if any;
 	// queueErr, when set, is the GraphQL error it answers instead.
-	queued   map[string]any
-	queueErr string
+	queued map[string]any
+	// canMerge and inQueue are GitHub's own answers about the pull request.
+	canMerge, inQueue, computing bool
+	// draft is what the pull request's own read says; GitHub's answer
+	// about merging is read after it.
+	draft bool
+	// conflict is the REST answer for a head that conflicts with its base;
+	// computing answers mergeable null over REST too.
+	conflict bool
+	// queueHead, when set, is the head GraphQL answers about: a push
+	// between the two reads of one poll.
+	queueHead string
+	queueErr  string
 	// refuse answers paths with these prefixes with the status, and with
 	// X-GitHub-SSO when sso is set.
 	refuse      map[string]int
@@ -151,8 +165,16 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.closedAt != "" {
 			closed = f.closedAt
 		}
-		body = map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
-			"state": f.state, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"}}
+		pull := map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
+			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"},
+			"mergeable": true, "mergeable_state": "clean"}
+		switch {
+		case f.computing:
+			pull["mergeable"], pull["mergeable_state"] = nil, "unknown"
+		case f.conflict:
+			pull["mergeable"], pull["mergeable_state"] = false, "dirty"
+		}
+		body = pull
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-runs?"):
 		runs := []map[string]any{}
 		for _, c := range f.checks[f.head] {
@@ -171,7 +193,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-suites?"):
 		body = map[string]any{"total_count": len(f.suites), "check_suites": append([]map[string]any{}, f.suites...)}
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/status?"):
-		body = map[string]any{"state": "success", "statuses": []any{}}
+		body = map[string]any{"state": "success", "statuses": append([]map[string]any{}, f.statuses...)}
 	case path == "/repos/acme/app/branches/main":
 		checks := []map[string]any{}
 		for _, name := range f.required {
@@ -186,8 +208,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.queued != nil {
 			nodes = append(nodes, f.queued)
 		}
-		body = map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
-			"timelineItems": map[string]any{"nodes": nodes}}}}}
+		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeable": "MERGEABLE", "headRefOid": cmp.Or(f.queueHead, f.head),
+			"mergeStateStatus": "BLOCKED", "reviewDecision": nil, "timelineItems": map[string]any{"nodes": nodes}}
+		if f.canMerge {
+			pull["mergeStateStatus"] = "CLEAN"
+		}
+		if f.computing {
+			pull["mergeable"], pull["mergeStateStatus"] = "UNKNOWN", "UNKNOWN"
+		}
+		body = map[string]any{"data": map[string]any{"repository": map[string]any{"viewerPermission": "WRITE", "pullRequest": pull}}}
 		if f.queueErr != "" {
 			body = map[string]any{"data": nil, "errors": []any{map[string]any{"type": "FORBIDDEN", "message": f.queueErr}}}
 		}
@@ -533,7 +562,7 @@ func TestPRActionsRunsUnreadableCountsCancelledCheck(t *testing.T) {
 func TestPRWatchWithoutGitHubLoginSaysHowToFixIt(t *testing.T) {
 	p := newPRHarness(t)
 	res := p.watchOn(p.bob, prTarget7(), protocol.WatchCI)
-	if res.Watch.State != protocol.WatchError || !strings.Contains(res.Watch.Error, "run aether github connect") ||
+	if res.Watch.State != protocol.WatchError || !strings.Contains(res.Watch.Error, "run cloudfield github connect") ||
 		!strings.Contains(res.Watch.Error, "no native gh login found") {
 		t.Fatalf("watch = %s %q, want the error state with the fix and the real error", res.Watch.State, res.Watch.Error)
 	}
@@ -718,7 +747,7 @@ func TestPRLostAccessStopsTheWatch(t *testing.T) {
 	got := p.watchState(w.ID)
 	if got.State != protocol.WatchError || got.NextCheckAt != nil || !strings.Contains(got.Error, "acme/app#7 is not reachable with your GitHub login") ||
 		!strings.Contains(got.Error, "GitHub answers 404, so the pull request or repository is gone or your login lost access to it") ||
-		!strings.Contains(got.Error, "HTTP 404") || !strings.Contains(got.Error, "aether github connect") {
+		!strings.Contains(got.Error, "HTTP 404") || !strings.Contains(got.Error, "cloudfield github connect") {
 		t.Fatalf("state = %s %q, next_check_at = %v; want a final error with the fix", got.State, got.Error, got.NextCheckAt)
 	}
 	_, before, _ := p.gh.reads()
@@ -943,12 +972,15 @@ func TestPRFailureDoesNotHideAMissingRequiredCheck(t *testing.T) {
 
 func TestPRNewSuiteHoldsCIPastAnHourOnOneHead(t *testing.T) {
 	p := newPRHarness(t)
+	w := p.watchOn(p.ada, prTarget7(), protocol.WatchCI).Watch
+	p.eventually("the first read", func() bool { return p.watchState(w.ID).LastCheckAt != nil })
+	// Stamped after the watch began: a check that finished in an earlier
+	// second is not announced.
 	done := p.stamp()
 	p.gh.set(func(f *fakeGitHub) {
 		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "completed", Conclusion: "success", Completed: done}}
 	})
-	w := p.watchOn(p.ada, prTarget7(), protocol.WatchCI).Watch
-	p.eventually("the first read", func() bool { return p.watchState(w.ID).LastCheckAt != nil })
+	p.poll(w.ID)
 	p.clock.advance(2 * time.Hour)
 	p.gh.set(func(f *fakeGitHub) {
 		f.suites = []map[string]any{{"id": 10, "status": "queued", "conclusion": nil, "latest_check_runs_count": 0, "updated_at": p.stamp(),

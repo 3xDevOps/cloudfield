@@ -9,11 +9,12 @@ import { createAssistantSlice, clampAssistantWidth, onPhone, openedForACard, typ
 import { createBoardSlice, type BoardSlice } from '@/store/board'
 import { createCostSlice, type CostSlice } from '@/store/cost'
 import { createDevicesSlice, type DevicesSlice } from '@/store/devices'
+import { createWaitingLaunchesSlice, type WaitingLaunchesSlice } from '@/store/waiting-launches'
 import { createDiffSlice, type DiffSlice } from '@/store/diff'
 import { createEdgeSlice, type EdgeSlice, watchEdge } from '@/store/edge'
 import { createFilesSlice, type FilesSlice } from '@/store/files'
 import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-terminal'
-import { createLanesSlice, normalizeLaneHidden, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
+import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
 import { createLinearSlice, type LinearSlice } from '@/store/linear'
 import { createLocalSlice, type LocalSlice } from '@/store/local'
 import { createMembersSlice, type MembersSlice } from '@/store/members'
@@ -33,6 +34,7 @@ import { createMessagesSlice, messageListViewed, type MessagesSlice } from '@/st
 import { createViewContextSlice, type ViewContextSlice } from '@/store/view-context'
 import { createWatchesSlice, type WatchesSlice } from '@/store/watches'
 import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/workflow-signals'
+import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
 import {
   createUiSlice,
   maxLaunchWidth,
@@ -71,6 +73,7 @@ export type RootState = ServerSlice &
   RunsSlice &
   MembersSlice &
   DevicesSlice &
+  WaitingLaunchesSlice &
   WatchesSlice &
   EdgeSlice &
   TerminalSlice &
@@ -95,6 +98,7 @@ export type RootState = ServerSlice &
   AssistantSlice &
   ViewContextSlice &
   WorkflowSignalsSlice &
+  EndedItemsSlice &
   UiSlice
 
 /** Only view preferences survive a reload; server data is re-hydrated. */
@@ -125,6 +129,7 @@ const persistedUi = (s: RootState) => ({
   laneGroup: s.laneGroup,
   laneHidden: s.laneHidden,
   sessionsLanes: s.sessionsLanes,
+  laneScopes: s.laneScopes,
   savedLaunchDefaults: s.savedLaunchDefaults,
   savedRunViews: s.savedRunViews,
   savedTiles: s.savedTiles,
@@ -155,6 +160,7 @@ export function createRootStore() {
         ...createRunsSlice(...a),
         ...createMembersSlice(...a),
         ...createDevicesSlice(...a),
+        ...createWaitingLaunchesSlice(...a),
         ...createWatchesSlice(...a),
         ...createEdgeSlice(...a),
         ...createEnvTerminalSlice(...a),
@@ -179,6 +185,7 @@ export function createRootStore() {
         ...createAssistantSlice(...a),
         ...createViewContextSlice(...a),
         ...createWorkflowSignalsSlice(...a),
+        ...createEndedItemsSlice(...a),
         ...createUiSlice(...a),
       }),
       {
@@ -252,6 +259,7 @@ export function createRootStore() {
             laneGroup: stored.laneGroup === 'owner' ? 'owner' : 'status',
             laneHidden: normalizeLaneHidden(stored.laneHidden),
             sessionsLanes: stored.sessionsLanes === true,
+            laneScopes: normalizeLaneScopes(stored.laneScopes),
             savedTiles: normalizeSavedTiles(stored.savedTiles),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
             launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),

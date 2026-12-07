@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -105,6 +107,84 @@ func TestPublicProvisioningReasonPreservesImageFailureClassification(t *testing.
 	got := publicRunStatusReason("provisioning: create container: no such image")
 	if !strings.Contains(got, "create container") || !strings.Contains(got, "no such image") {
 		t.Fatalf("reason = %q, want non-sensitive image classification", got)
+	}
+}
+
+// The errors are the ones a real Docker daemon and the VM image store
+// returned against a local registry refusing both approved names.
+func TestPublicProvisioningReasonKeepsWhyTheNewImageNameFailed(t *testing.T) {
+	t.Parallel()
+	const (
+		newRef = "127.0.0.1:43313/x/cloudfield-standard:v0"
+		digest = "sha256:c3162659681204b11b91e261a17e5f5a7d812b681f1b1868f041df53ba12518f"
+		daemon = `Error response from daemon: unknown: failed to resolve reference "%s": unexpected status from HEAD request to http://127.0.0.1:43313/v2/x/%s: 403 Forbidden`
+		store  = "vmimage: pull %s: GET http://127.0.0.1:43313/v2/x/%s: DENIED: requested access to the resource is denied"
+	)
+	a := runtime.ImageAlias{Name: newRef, Legacy: "127.0.0.1:43313/x/aether-standard:v0", Digest: digest}
+	atDigest := "127.0.0.1:43313/x/aether-standard@" + digest
+	for _, tc := range []struct{ prefix, refused, first, second string }{
+		{"scheduler: resolve environment user: ", "403 Forbidden",
+			"runtime: pull image " + newRef + ": " + fmt.Sprintf(daemon, newRef, "cloudfield-standard/manifests/v0"),
+			"runtime: pull image " + atDigest + ": " + fmt.Sprintf(daemon, atDigest, "aether-standard/manifests/"+digest)},
+		{"scheduler: resolve environment user: vm runtime: image " + newRef + ": ", "requested access to the resource is denied",
+			fmt.Sprintf(store, newRef, "cloudfield-standard/manifests/v0"),
+			fmt.Sprintf(store, atDigest, "aether-standard/manifests/"+digest)},
+	} {
+		err := a.BothFailed(errors.New(tc.first), errors.New(tc.second))
+		got := publicRunStatusReason("provisioning: " + tc.prefix + err.Error())
+		for _, want := range []string{newRef, tc.refused, "aether-standard@sha256:c31626596812"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("reason = %q; want it to keep %q", got, want)
+			}
+		}
+		for _, want := range []string{tc.first, tc.second} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q; want the full %q for the server log", err, want)
+			}
+		}
+	}
+}
+
+func TestPublicRunStatusReasonKeepsTheRuntimeShortForm(t *testing.T) {
+	t.Parallel()
+	tail := strings.Repeat("t", runtime.ReasonTailRunes)
+	if got := publicRunStatusReason(strings.Repeat("h", 400) + tail); !strings.HasSuffix(got, tail) {
+		t.Fatalf("reason = %q; want its last %d runes kept whole", got, runtime.ReasonTailRunes)
+	}
+}
+
+func TestPublicProvisioningReasonFitsProductionImageRefs(t *testing.T) {
+	t.Parallel()
+	const digest = "sha256:c3162659681204b11b91e261a17e5f5a7d812b681f1b1868f041df53ba12518f"
+	timeout := (`Get "https://ghcr.io/v2/": ` + strings.Repeat("net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers); ", 3))[:300]
+	denied := func(ref string) string {
+		return "runtime: pull image " + ref + `: Error response from daemon: Head "https://ghcr.io/v2/3xdevops/cloudfield-standard/manifests/v0.11.0": denied`
+	}
+	twin := "runtime: pull image ghcr.io/3xdevops/aether-standard@" + digest + ": Error response from daemon: "
+	longHost := strings.Repeat("a", 108) + ".example.com"
+	for _, tc := range []struct{ name, host, first, second, keep string }{
+		{"short denial, long timeout", "ghcr.io", denied("ghcr.io/3xdevops/cloudfield-standard:v0.11.0"), twin + timeout, "; new: denied"},
+		{"same long error twice", "ghcr.io", "runtime: pull image ghcr.io/3xdevops/cloudfield-standard:v0.11.0: Error response from daemon: " + timeout, twin + timeout, `; new: Get "https://ghcr.io/v2/": net/http: req`},
+		{"long registry host", longHost, denied(longHost + "/3xdevops/cloudfield-standard:v0.11.0"), twin + "manifest unknown", "; new: denied"},
+		{"multi-byte at the cut", "ghcr.io", "runtime: pull image ghcr.io/3xdevops/cloudfield-standard:v0.11.0: Error response from daemon: Zugriff für dieses Paket verweigert – " + strings.Repeat("ü", 60), twin + "manifest unknown", "; new: Zugriff für dieses Paket verweigert – üüüüüüüü…"},
+	} {
+		newRef := tc.host + "/3xdevops/cloudfield-standard:v0.11.0"
+		a := runtime.ImageAlias{Name: newRef, Legacy: tc.host + "/3xdevops/aether-standard:v0.11.0", Digest: digest}
+		err := a.BothFailed(errors.New(tc.first), errors.New(tc.second))
+		for _, prefix := range []string{"scheduler: resolve environment user: ", "scheduler: resolve environment user: vm runtime: image " + newRef + ": "} {
+			got := publicRunStatusReason("provisioning: " + prefix + err.Error())
+			t.Logf("%s: %s", tc.name, got)
+			for _, want := range []string{"3xdevops/cloudfield-standard:v0.11.0, old aether-standard@sha256:c31626596812", tc.keep} {
+				if !strings.Contains(got, want) || !utf8.ValidString(got) {
+					t.Errorf("%s: reason = %q; want it to keep %q", tc.name, got, want)
+				}
+			}
+		}
+		for _, want := range []string{tc.first, tc.second} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error = %q; want the full %q for the server log", tc.name, err, want)
+			}
+		}
 	}
 }
 

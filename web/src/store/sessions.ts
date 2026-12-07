@@ -2,7 +2,7 @@ import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { inputTitle } from '@/lib/run-requests'
 import { needsInputPrefix, plainReason, stalledPrefix } from '@/lib/reasons'
-import { liveStateOf, stateLabel, stateTone } from '@/lib/status'
+import { liveStateOf, showsSummary, stateLabel, stateTone } from '@/lib/status'
 import type { StreamState } from '@/lib/acp-stream'
 import type { BackgroundTask, SessionFrame, SessionItem, SessionRequest, SessionState, SessionStreamAck } from '@/lib/session-types'
 import type { Event, RoomMessage, RoomMessageState } from '@/lib/types'
@@ -10,7 +10,7 @@ import type { ControlMetadata } from '@/routes/terminal/attach'
 import type { TakeoverSnapshot } from '@/routes/terminal/session'
 import type { RootStore } from '@/store'
 import { toolTenses, type AgentPayload } from '@/store/activity'
-import { isProvisional } from '@/store/collaboration'
+import { agentMailVia, isProvisional } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import {
   appendItems,
@@ -200,11 +200,11 @@ function patchSession(s: SessionsSlice, runID: string, patch: Partial<AcpSession
  * The live background tasks of an Enhanced run that waits on background work with no turn running,
  * or null when it does not. A wait the run stalled in or parked on a question in counts: Stop still ends it.
  */
-export function backgroundWait(run: Pick<RunRecord, 'status' | 'reason'>, session: AcpSession | undefined): BackgroundTask[] | null {
+export function backgroundWait(run: Pick<RunRecord, 'status' | 'state' | 'reason'>, session: AcpSession | undefined): BackgroundTask[] | null {
   const state = session?.stream === 'live' ? session.state : null
   if (!state?.background || state.turn_in_flight) return null
   const parked =
-    run.status === 'needs-attention' && (run.reason?.startsWith(stalledPrefix) || run.reason?.startsWith(needsInputPrefix)) === true
+    run.status === 'needs-attention' && !showsSummary(run) && (run.reason?.startsWith(stalledPrefix) || run.reason?.startsWith(needsInputPrefix)) === true
   return run.status === 'running' || parked ? state.tasks ?? [] : null
 }
 
@@ -390,10 +390,17 @@ const deliveryWord: Record<RoomMessageState, Delivery> = {
   cancelled: 'Cancelled',
 }
 
-export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'failure'> {
+/** Whether the agent's session holds the message queued behind its turn. */
+export function agentQueued(m: RoomMessage): boolean {
+  return m.state === 'sent' && m.agent_delivery === 'queued'
+}
+
+export function deliveryOf(m: RoomMessage): Pick<Extract<SessionRow, { kind: 'user' }>, 'delivery' | 'deliverAfter' | 'behindTurnSince' | 'failure'> {
+  const queued = agentQueued(m)
   return {
-    delivery: m.state === 'sent' && m.agent_delivery === 'queued' ? 'Queued' : deliveryWord[m.state],
+    delivery: queued ? 'Queued' : deliveryWord[m.state],
     deliverAfter: m.state === 'queued' ? m.deliver_after : undefined,
+    behindTurnSince: queued ? m.behind_turn_since : undefined,
     failure: m.failure?.message,
   }
 }
@@ -435,6 +442,7 @@ function workRow(calls: { id: string; at: string; tool: AgentPayload }[], result
 export interface TimelinePayload {
   kind?: string
   message?: string
+  via?: string
   outcome?: string
   summary?: string
 }
@@ -451,7 +459,7 @@ function timelineRow(event: Event, name: (id: string) => string): SessionRow | n
   const base = { id: event.id, at: event.time }
   switch (p.kind) {
     case 'steer':
-      return { ...base, kind: 'user', authorID: event.actor_id, body: p.message ?? '', delivery: 'Sent' }
+      return { ...base, kind: 'user', authorID: event.actor_id, via: p.via === agentMailVia ? undefined : p.via, body: p.message ?? '', delivery: 'Sent' }
     case 'pause':
       return { ...base, kind: 'event', text: `Paused by ${who}` }
     case 'resume':
@@ -553,8 +561,8 @@ export function rowsForRun({ run, events, room, memberName, paused }: SessionSou
     } else if (m.kind === 'question') {
       const reply = replies.get(m.id)
       items.push({ at: m.created_at, order, row: {
-        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, title: `${memberName(m.actor_id)} asked`, body: m.body,
-        reply: reply && { authorID: reply.actor_id, body: reply.body },
+        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, via: m.via, title: `${memberName(m.actor_id)} asked`, body: m.body,
+        reply: reply && { authorID: reply.actor_id, via: reply.via, body: reply.body },
       } })
     } else if (m.kind === 'system') {
       items.push({ at: m.created_at, order, row: { ...base, kind: 'event', text: m.body } })

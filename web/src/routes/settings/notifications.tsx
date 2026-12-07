@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -40,7 +41,7 @@ function help(state: PushState | null, gateway: string | undefined, hinted = fal
     case 'desktop':
       return <>The desktop app notifies you itself while it is open. To be notified on another device, open {hosted} there and turn this on.</>
     case 'gateway':
-      return <><Code>aether gui</Code> serves this dashboard from your computer, where a notification could not open it later. Open {hosted} on the device and turn this on there.</>
+      return <><Code>cloudfield gui</Code> serves this dashboard from your computer, where a notification could not open it later. Open {hosted} on the device and turn this on there.</>
     case 'home-screen':
       if (hinted) return 'On iPhone and iPad, only the home-screen app gets notifications.'
       return <>On iPhone and iPad, notifications reach Cloudfield only when it is opened from the home screen. <Guide to="add-it-to-your-home-screen">Add it to your home screen</Guide>, open it from there and turn this on.</>
@@ -82,12 +83,13 @@ export function SlackSection({ client }: { client: Api }) {
     work.catch((err: unknown) => setError(errorSentence(err))).finally(() => setBusy(false))
   }
   const link = () => act(client.slackLink().then(setCode))
-  const unlink = () => act(client.slackUnlink().then(() => {
+  const unlink = () => act(client.slackUnlink().then((r) => {
     setCode(null)
+    if (r.last_message_error) toast.warning(r.last_message_error)
     return read()
   }))
 
-  const bot = code?.bot || status?.bot || 'the Aether bot'
+  const bot = code?.bot || status?.bot || 'the bot'
   const team = code?.team || status?.team
   let help: ReactNode = error ? null : 'Reading Slack…'
   let control: ReactNode

@@ -14,6 +14,17 @@ proof of the private architecture of Claude Code on the web, Codex cloud or
 v0. The proposed architecture and acceptance checks below are not shipped
 features or completed isolation tests.
 
+Since 2026-11-27 Cloudfield protects the agent inside the one session VM
+instead, which this record did not consider: a killed Enhanced agent is
+restarted with its conversation
+([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)), and
+an Enhanced Claude Code agent ranks behind the session's processes at the
+default OOM score when the kernel picks one to kill at the session's memory
+limit, and in a session VM runs in a cgroup of its own, so that neither a
+command that fills the memory nor one that forks without end takes the
+agent's ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Neither keeps the
+agent's process alive through a guest kernel panic or a killed VM.
+
 ## What “brain” and “hands” mean
 
 The **brain** is the agent process: its conversation, model requests, planning,

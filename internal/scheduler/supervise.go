@@ -56,9 +56,12 @@ func waitForExit(ctx context.Context, wait func(context.Context) (runtime.ExitSt
 	}
 }
 
-// finalizeTimeout bounds post-exit work, which runs on a fresh context so
-// shutdown cannot orphan half-finalized runs.
+// finalizeTimeout bounds each step of post-exit work other than the final
+// commit and publish, which have their own budgets; each runs on a fresh
+// context so shutdown cannot orphan half-finalized runs.
 const finalizeTimeout = time.Minute
+
+const completedCommitPrefix = "cloudfield: "
 
 // superviseWait finalizes the run when its container exits. Cancelling the
 // supervision context ends supervision without touching the container or run.
@@ -95,22 +98,11 @@ func (s *Scheduler) superviseWait(entry *supervised) {
 	// A sleep stopped the container, or stopped and started it since this
 	// wait began: the exit is the sleep's, and a wake waits anew.
 	if entry.sleepGen != gen || entry.sleeping || !entry.asleepSince.IsZero() {
-		// A VM that stopped while paused in memory sleeps on its disks.
-		stopped := entry.sleepGen == gen && entry.asleepResident
 		if entry.sleepGen == gen {
 			entry.waitStarted = false
 		}
-		if stopped {
-			entry.asleepResident = false
-			if err := s.writeSidecar(entry.sidecar()); err != nil {
-				slog.Warn("scheduler: record that a paused VM stopped", "run", entry.runID, "error", err)
-			}
-		}
 		s.mu.Unlock()
 		entry.lifecycleMu.Unlock()
-		if stopped {
-			s.publishSleep(entry)
-		}
 		return
 	}
 	// A move to another account replaced the container this waited on. A
@@ -121,7 +113,7 @@ func (s *Scheduler) superviseWait(entry *supervised) {
 		entry.finalizing = true
 	}
 	if live && alreadyFinalizing && entry.moving {
-		entry.waitYielded = true
+		entry.waitYielded, entry.exitYielded = true, true
 	}
 	s.mu.Unlock()
 	if !live || alreadyFinalizing {
@@ -165,16 +157,15 @@ func (s *Scheduler) recordExitObserved(entry *supervised, code int) {
 	}
 }
 
-// finalize commits "aether:" on a clean exit or reported success and "wip:"
+// finalize commits "cloudfield:" on a clean exit or reported success and "wip:"
 // otherwise. The caller has already released entry.lifecycleMu; the
 // finalizing flag keeps other destructive operations from racing this work.
 func (s *Scheduler) finalize(entry *supervised, code int) {
 	if s.continueExitedRun(entry, code) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
-	defer cancel()
-
+	// Stopping the watch waits for a publish it is making, which ends only
+	// once its pack stops arriving: the post-exit work's budgets start after.
 	s.cfg.Git.StopDiffWatch(entry.runID)
 
 	s.mu.Lock()
@@ -186,25 +177,29 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		reported = ""
 	}
 	failReason := entry.failReason
+	spare := entry.spare != nil
 	s.mu.Unlock()
 
 	var detail string
 	if !killed && reported == "" && code != 0 && failReason == "" {
-		detail = s.exitDetail(ctx, entry)
+		detailCtx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+		detail = s.exitDetail(detailCtx, entry)
+		cancel()
 	}
 
 	msg := "wip: "
 	if !killed && (reported == domain.RunCompleted || (reported == "" && code == 0)) {
-		msg = "aether: "
+		msg = completedCommitPrefix
 	}
-	committed, commitErr := s.commitAll(ctx, entry.runID, msg+taskLine(entry.task))
-	if commitErr != nil {
-		slog.Warn("scheduler: commit results", "run", entry.runID, "error", commitErr)
+	// A spare no launch claimed goes as it is: nothing of it is committed
+	// or published.
+	var committed, published string
+	if !spare {
+		res := s.finalCommitPublish(context.Background(), entry.runID, msg+taskLine(entry.task))
+		committed, published = res.committed, res.published
 	}
-	published, publishErr := s.cfg.Git.PublishRunBranch(ctx, entry.runID)
-	if publishErr != nil {
-		slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", publishErr)
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+	defer cancel()
 
 	// Serialize the terminal ownership handoff with Kill. Retention keeps
 	// this admission through settlement; destructive finalization releases it
@@ -247,7 +242,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		slog.Warn("scheduler: record exit status", "run", entry.runID, "error", err)
 		// Without a durable terminal row, destruction would orphan the
 		// recoverable checkout and transcript.
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupStateError)
 		entry.lifecycleMu.Unlock()
 		return
@@ -270,20 +265,34 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		identity = finishCaptureIdentity("", published, committed, code)
 	}
 	entry.lifecycleMu.Unlock()
-	if captureErr := s.captureFinishEvidence(ctx, entry.runID, to, identity); captureErr != nil {
-		logEvidenceFailure(entry.runID, captureErr)
-		s.retainAfterEvidenceFailure(entry)
+	// Before anything below can keep the run from its driver's Stop.
+	s.acp.ended(entry.runID)
+	held, release, holdErr := s.holdRun(ctx, entry.runID)
+	if holdErr != nil {
+		logEvidenceFailure(entry.runID, holdErr)
+		s.retainAfterEvidenceFailure(entry, holdErr)
 		return
 	}
+	// Let go once the capture's outcome is recorded, and not later: the
+	// destroy and cache lock below can wait on another start's VM boot,
+	// and a close or relabel waits for the hold.
+	captureErr := s.captureFinishEvidence(held, entry.runID, to, identity)
+	if captureErr != nil {
+		logEvidenceFailure(entry.runID, captureErr)
+		s.retainAfterEvidenceFailure(entry, captureErr)
+		release()
+		return
+	}
+	release()
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: record development container exit", "run", entry.runID, "error", err)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupStateError)
 		return
 	}
 	if err := s.StopDevelopmentRun(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: stop development resources", "run", entry.runID, "error", err)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupRuntimeError)
 		return
 	}
@@ -306,6 +315,9 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if cid != "" {
 		destroyErr = s.cfg.Runtime.Destroy(ctx, cid)
 	}
+	// Before the cache lock below, which another start of the member's may
+	// hold through a VM boot.
+	s.spareVMEnded(entry.runID)
 	if destroyErr != nil && !errors.Is(destroyErr, runtime.ErrNotFound) {
 		// Keep every ownership reference when destruction is uncertain. The
 		// expiry sweep will retry without allowing checkout/home/coordination
@@ -355,6 +367,11 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 	now := time.Now().UTC()
 	for _, entry := range entries {
 		s.mu.Lock()
+		// A capture boot holds its run until it is done.
+		if s.captureWaitingLocked(entry) || s.captureJobRunningLocked(entry.runID) {
+			s.mu.Unlock()
+			continue
+		}
 		pending := s.runs[entry.runID] == entry && entry.destroyPending
 		due := s.runs[entry.runID] == entry && entry.retainedUntil != nil &&
 			!now.Before(*entry.retainedUntil)
@@ -373,18 +390,28 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 			s.finalize(entry, entry.exitCode)
 			continue
 		}
-		if settle && !due {
-			entry.lifecycleMu.Lock()
+		if !settle && !due {
+			continue
+		}
+		entry.lifecycleMu.Lock()
+		// A close a person acknowledged can give the capture up while this
+		// sweep waits for the lock.
+		s.mu.Lock()
+		waiting := s.captureWaitingLocked(entry)
+		s.mu.Unlock()
+		switch {
+		case waiting:
+		case due:
+			if err := s.expireRetainedLocked(ctx, entry, ""); err != nil {
+				slog.Warn("scheduler: retained expiry", "run", entry.runID, "error", err)
+				s.waitAfterDestroyFailure(ctx, entry)
+			}
+		default:
 			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				slog.Warn("scheduler: settle retained run", "run", entry.runID, "error", err)
 			}
-			entry.lifecycleMu.Unlock()
 		}
-		if due {
-			if err := s.expireRetained(ctx, entry); err != nil {
-				slog.Warn("scheduler: retained expiry", "run", entry.runID, "error", err)
-			}
-		}
+		entry.lifecycleMu.Unlock()
 	}
 }
 
@@ -408,6 +435,11 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 	if entry == nil {
 		return nil
 	}
+	ctx, release, err := s.holdRun(ctx, entry.runID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.destroyPending {
 		s.mu.Unlock()
@@ -474,21 +506,31 @@ func (s *Scheduler) expireRetained(ctx context.Context, entry *supervised) error
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
 	err := s.expireRetainedLocked(ctx, entry, "")
-	if err == nil {
-		return nil
+	if err != nil {
+		s.waitAfterDestroyFailure(ctx, entry)
 	}
+	return err
+}
+
+// waitAfterDestroyFailure waits on entry's container again after an expiry
+// whose destroy failed. Caller holds entry.lifecycleMu.
+func (s *Scheduler) waitAfterDestroyFailure(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
 	retry := s.runs[entry.runID] == entry && entry.retained && entry.destroyPending
 	s.mu.Unlock()
 	if retry {
 		s.startRetainedWaitAfterDestroyFailure(ctx, entry)
 	}
-	return err
 }
 
 // expireRetainedLocked is called with entry.lifecycleMu held. actor is the
 // member whose close or kill expires the container, if any.
 func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised, actor domain.MemberID) error {
+	ctx, release, err := s.holdRun(ctx, entry.runID)
+	if err != nil {
+		return &captureFailure{error: err}
+	}
+	defer release()
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.retained {
 		s.mu.Unlock()
@@ -500,7 +542,8 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 	if s.cfg.RunContainerTTL >= 0 && deadline != nil && time.Now().UTC().Before(*deadline) {
 		reason = retainedUnavailableReason
 	}
-	if entry.reclaimed {
+	reclaimed := entry.reclaimed
+	if reclaimed {
 		reason = retainedReclaimedReason
 	}
 	identity := entry.evidenceIdentity
@@ -516,19 +559,22 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 		// is not eligible for terminal cleanup.
 		return retainedTransitionError()
 	}
-	if identity == "" {
-		identity = evidenceCommitIdentity(run.LastCommit, "", -1)
-	}
-	if err = s.captureFinishEvidence(ctx, entry.runID, run.Status, identity); err != nil {
-		logEvidenceFailure(entry.runID, err)
-		s.retainAfterEvidenceFailure(entry)
-		return err
-	}
-	// The capture may have noted on the reason what it could not keep, which
-	// the released reason below carries.
-	if run, err = s.cfg.Store.GetRun(ctx, entry.runID); err != nil {
-		s.recordCleanupError(entry, cleanupLookupError)
-		return fmt.Errorf("scheduler: load retained session: %w", err)
+	// Disk reclaim takes only a sandbox whose capture is made, and frees
+	// space without making one again: a capture can boot the VM.
+	if !reclaimed {
+		if identity == "" {
+			identity = evidenceCommitIdentity(run.LastCommit, "", -1)
+		}
+		if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
+			s.retainAfterEvidenceFailure(entry, err)
+			return err
+		}
+		// The capture may have noted on the reason what it could not keep,
+		// which the released reason below carries.
+		if run, err = s.cfg.Store.GetRun(ctx, entry.runID); err != nil {
+			s.recordCleanupError(entry, cleanupLookupError)
+			return fmt.Errorf("scheduler: load retained session: %w", err)
+		}
 	}
 
 	if err := s.destroyDevelopmentContainer(ctx, entry.runID, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
@@ -591,7 +637,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 	now := time.Now().UTC()
 	for _, e := range entries {
 		s.mu.Lock()
-		live := s.runs[e.runID] == e && !e.finalizing && !e.sleeping && e.asleepSince.IsZero()
+		live := s.runs[e.runID] == e && !e.finalizing && !e.sleeping && e.asleepSince.IsZero() && e.spare == nil
 		paused, status, started, acp := e.paused, e.status, e.startedAt, e.acp
 		if e.quietFrom.After(started) {
 			started = e.quietFrom
@@ -795,7 +841,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			if r.Worktree != "" {
 				withCheckout[r.ID] = true
 			}
-			if !r.Status.Terminal() || r.Worktree == "" || r.FinishedAt == nil || r.FinishedAt.After(cutoff) {
+			if !r.Status.Terminal() || elsewhere(r) || r.Worktree == "" || r.FinishedAt == nil || r.FinishedAt.After(cutoff) {
 				continue
 			}
 			if inUse[r.Worktree] {
@@ -848,6 +894,15 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			if lifecycle == nil && s.RetainsContainer(ctx, r.ID) {
 				continue
 			}
+			// A run another path holds, as a capture boot does, waits for
+			// the next sweep.
+			held, release, ok := s.tryHoldRun(ctx, r.ID)
+			if !ok {
+				if lifecycle != nil {
+					lifecycle.lifecycleMu.Unlock()
+				}
+				continue
+			}
 
 			// Evidence capture must finish before the checkout is reclaimed.
 			// Recorded history remains owned by the run until explicit deletion.
@@ -873,16 +928,18 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				}
 				return nil
 			}
-			if gcErr := s.captureBeforeCleanupEvidence(ctx, r.ID, identity, cleanup); gcErr != nil {
+			if gcErr := s.captureBeforeCleanupEvidence(held, r.ID, identity, cleanup); gcErr != nil {
+				release()
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
-				s.cleanupFailed(r.ID, *fresh.FinishedAt, gcErr)
+				s.cleanupFailed(ctx, fresh, gcErr)
 				continue
 			}
 			s.mu.Lock()
 			delete(s.cleanupRetries, r.ID)
 			s.mu.Unlock()
+			s.recordKeptCheckouts(ctx, fresh, nil)
 			var clearErr error
 			if clearer, ok := s.cfg.Store.(store.RunWorktreeStore); ok {
 				clearErr = clearer.ClearRunWorktree(ctx, fresh.ID, fresh.Worktree, fresh.Status)
@@ -891,6 +948,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				clearErr = s.cfg.Store.UpdateRun(ctx, fresh)
 			}
 			if clearErr != nil {
+				release()
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
@@ -898,6 +956,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				continue
 			}
 			s.removeSidecar(r.ID)
+			release()
 			if lifecycle != nil {
 				lifecycle.lifecycleMu.Unlock()
 			}

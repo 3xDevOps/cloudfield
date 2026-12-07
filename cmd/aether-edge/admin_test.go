@@ -41,7 +41,7 @@ func TestOperatorCommands(t *testing.T) {
 	if _, err = s.SignIn(ctx, owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now()); err != nil {
+	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -73,7 +73,7 @@ func TestOperatorCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now()); err != nil {
+	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v1.0.0", At: time.Now()}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -114,6 +114,52 @@ func TestOperatorCommands(t *testing.T) {
 	}
 }
 
+// servers list shows since when a server signs its control messages, and
+// servers accept-unsigned clears that record.
+func TestAcceptUnsigned(t *testing.T) {
+	dir := t.TempDir()
+	s, err := edgestore.Open(filepath.Join(dir, "edge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "42", Login: "octo"}
+	if _, err = s.SignIn(ctx, owner, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordClaim(ctx, testServer, "workstation", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(owner), edgestore.Enrollment{}, time.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Date(2026, 12, 5, 9, 30, 0, 0, time.UTC)
+	if _, err = s.RecordSigning(ctx, testServer, since); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, dir, "servers", "list")
+	if err != nil || !strings.Contains(out, "  SIGNS\n") || !strings.Contains(out, "  since 2026-12-05T09:30:00Z\n") {
+		t.Fatalf("servers list:\n%s%v", out, err)
+	}
+	t.Logf("servers list:\n%s", out)
+	out, err = run(t, dir, "servers", "accept-unsigned", testServer)
+	if err != nil || out != "server "+testServer+": unsigned control messages are accepted from its next connection; it is recorded again once it signs them\n" {
+		t.Fatalf("accept-unsigned: %q %v", out, err)
+	}
+	t.Logf("servers accept-unsigned:\n%s", out)
+	if out, err = run(t, dir, "servers", "list"); err != nil || !strings.Contains(out, "  no\n") {
+		t.Fatalf("servers list after accept-unsigned:\n%s%v", out, err)
+	}
+	if _, err = run(t, dir, "servers", "accept-unsigned", testServer); err == nil ||
+		err.Error() != "server "+testServer+" is not recorded as signing its control messages at this edge" {
+		t.Fatalf("second accept-unsigned: %v", err)
+	}
+	if _, err = run(t, dir, "servers", "accept-unsigned", "not-an-id"); err == nil {
+		t.Fatal("accept-unsigned of a malformed id succeeded")
+	}
+}
+
 // TestGoogleAccountFromAnEarlierVersion lists and deletes an account a
 // build from the v0.5.2-alpha.3 tag created with Google.
 func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
@@ -148,7 +194,8 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 
 // TestOperatorCommandsOnlyRemoveAndBlock lists every aether-edge command.
 // An operator command may list, remove or block; unblock only lifts the
-// operator's own block. None may grant: approve a device, record an
+// operator's own block, and accept-unsigned the edge's refusal of a
+// server's unsigned control messages. None may grant: approve a device, record an
 // owner, or admit an account to a server. The edge is not a recovery path
 // (docs/plans/2026-09-28-edge-access-policies.md, rule 10). A command
 // added here needs that review.
@@ -158,8 +205,8 @@ func TestOperatorCommandsOnlyRemoveAndBlock(t *testing.T) {
 		got   []string
 		want  []string
 	}{
-		{"aether-edge", slices.Collect(maps.Keys(commands)), []string{"accounts", "backup", "healthcheck", "release-check", "restore", "retiring", "reviewer", "schema", "serve", "servers", "version"}},
-		{"aether-edge servers", slices.Collect(maps.Keys(serverCommands)), []string{"block", "list", "remove", "unblock"}},
+		{"aether-edge", slices.Collect(maps.Keys(commands)), []string{"accounts", "backup", "healthcheck", "relay", "relays", "release-check", "restore", "retiring", "reviewer", "schema", "serve", "servers", "version"}},
+		{"aether-edge servers", slices.Collect(maps.Keys(serverCommands)), []string{"accept-unsigned", "block", "list", "remove", "unblock"}},
 		{"aether-edge accounts", slices.Collect(maps.Keys(accountCommands)), []string{"block", "delete", "list", "unblock"}},
 	} {
 		slices.Sort(tt.got)

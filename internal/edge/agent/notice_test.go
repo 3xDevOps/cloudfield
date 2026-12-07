@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -22,6 +21,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
@@ -36,13 +36,13 @@ func TestNoticesAreVerifiedAndStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test", Date: "2027-03-01"}}
-	setNotices := func(f func(id string, nonce []byte) (edgeproto.Notices, []byte)) {
+	list := []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test", Date: "2027-03-01"}}
+	setNotices := func(f func(id string, nonce []byte) ([]edgeproto.Notice, []byte)) {
 		edge.mu.Lock()
 		defer edge.mu.Unlock()
 		edge.notices = f
 	}
-	setNotices(func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+	setNotices(func(id string, nonce []byte) ([]edgeproto.Notice, []byte) {
 		return list, edgeproto.SignNotices(edge.priv, id, edge.origin, nonce, list)
 	})
 	cfg := Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH(), HostKey: newHostKey(t)}
@@ -87,7 +87,7 @@ func TestNoticesAreVerifiedAndStored(t *testing.T) {
 	more := append(slices.Clone(list), edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: "https://edge0.example.test", Replacement: "https://edge2.example.test"})
 	for _, tc := range []struct {
 		name     string
-		sent     edgeproto.Notices
+		sent     []edgeproto.Notice
 		signed   []edgeproto.Notice
 		key      ed25519.PrivateKey
 		serverID string
@@ -104,12 +104,16 @@ func TestNoticesAreVerifiedAndStored(t *testing.T) {
 		{name: "none sent", unsigned: true},
 		{name: "a signed none"},
 	} {
-		setNotices(func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+		setNotices(func(id string, nonce []byte) ([]edgeproto.Notice, []byte) {
 			return list, edgeproto.SignNotices(edge.priv, id, edge.origin, nonce, list)
 		})
 		_, stop = start()
 		stop()
-		setNotices(func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+		// As after edge trust: an edge that has signed is refused otherwise.
+		if err := trustKey(OpenState(cfg.DataDir), edge.pub); err != nil {
+			t.Fatal(err)
+		}
+		setNotices(func(id string, nonce []byte) ([]edgeproto.Notice, []byte) {
 			if tc.unsigned {
 				return tc.sent, nil
 			}
@@ -140,7 +144,7 @@ func testStored() StoredNotices {
 // pinNow pins key and returns the pin a handshake would read.
 func pinNow(t *testing.T, s *State, key ed25519.PublicKey) pin {
 	t.Helper()
-	if err := s.Pin(key); err != nil {
+	if err := trustKey(s, key); err != nil {
 		t.Fatal(err)
 	}
 	return heldPin(t, s)
@@ -164,29 +168,26 @@ func noticesFileExists(t *testing.T, s *State, key ed25519.PublicKey) bool {
 	return err == nil
 }
 
-// TestNoticesDoNotSurviveAPin checks that pinning a key, the same one
-// again or another, deletes the notices of the key it replaces and of the
-// key it pins.
+// TestNoticesDoNotSurviveAPin checks that pinning another key deletes
+// the notices of the key it replaces and of the key it pins.
 func TestNoticesDoNotSurviveAPin(t *testing.T) {
 	s := OpenState(t.TempDir())
 	key, _, _ := ed25519.GenerateKey(rand.Reader)
 	other, _, _ := ed25519.GenerateKey(rand.Reader)
 	n := testStored()
-	for _, again := range []ed25519.PublicKey{key, other} {
-		if err := s.writeNotices(pinNow(t, s, key), n); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := s.Notices(noticeServerID); err != nil || !slices.Equal(got.Notices, n.Notices) {
-			t.Fatalf("stored notices %+v, %v", got, err)
-		}
-		pinNow(t, s, again)
-		if noticesFileExists(t, s, key) {
-			t.Fatalf("pinning %x left the notices of the key it replaced", again[:4])
-		}
-		pinNow(t, s, key)
-		if got, err := s.Notices(noticeServerID); err != nil || got.Notices != nil {
-			t.Fatalf("notices after pinning %x: %+v, %v", again[:4], got, err)
-		}
+	if err := s.writeNotices(pinNow(t, s, key), n); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Notices(noticeServerID); err != nil || !slices.Equal(got.Notices, n.Notices) {
+		t.Fatalf("stored notices %+v, %v", got, err)
+	}
+	pinNow(t, s, other)
+	if noticesFileExists(t, s, key) {
+		t.Fatal("pinning another key left the notices of the key it replaced")
+	}
+	pinNow(t, s, key)
+	if got, err := s.Notices(noticeServerID); err != nil || got.Notices != nil {
+		t.Fatalf("notices after pinning the key back: %+v, %v", got, err)
 	}
 }
 
@@ -669,34 +670,12 @@ func TestCrashLeftoversAreRemoved(t *testing.T) {
 	}
 }
 
-// TestDialErrorTextIsPrintable refuses a dial with text that would drive
-// a terminal or forge a log line, and with too much of it.
-func TestDialErrorTextIsPrintable(t *testing.T) {
-	for raw, want := range map[string]string{
-		"x\x1b[2J\r\nfake: connected": "x?[2J??fake: connected",
-	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusGone)
-			_ = json.NewEncoder(w).Encode(edgeproto.ErrorBody{Error: raw})
-		}))
-		_, _, err := dial(t.Context(), srv.URL+edgeproto.PathServerControl, nil, handshakeTimeout)
-		srv.Close()
-		var de *DialError
-		if !errors.As(err, &de) || de.Message != want {
-			t.Errorf("refusal %.20q: %v", raw, err)
-		}
+func TestTruncate(t *testing.T) {
+	if got := truncate(strings.Repeat("a", 5000), maxDialMessage); got != strings.Repeat("a", maxDialMessage-3)+"..." {
+		t.Errorf("truncate of 5000 bytes is %d bytes, want %d", len(got), maxDialMessage)
 	}
-}
-
-func TestPrintableText(t *testing.T) {
-	if got := printableText(strings.Repeat("a", 5000), maxDialMessage); got != strings.Repeat("a", maxDialMessage-3)+"..." {
-		t.Errorf("printableText of 5000 bytes is %d bytes, want %d", len(got), maxDialMessage)
-	}
-	if got := printableText(strings.Repeat("é", 600), 1023); !strings.HasSuffix(got, "é...") || len(got) > 1023 {
-		t.Errorf("printableText of 1200 bytes capped at 1023 is %d bytes ending %q", len(got), got[len(got)-8:])
-	}
-	if got := printableText("ok\u202egnp.exe\u2028fake: connected\u2029\u200b", 100); got != "ok?gnp.exe?fake: connected??" {
-		t.Errorf("printableText kept a format character or separator: %q", got)
+	if got := truncate(strings.Repeat("é", 600), 1023); !strings.HasSuffix(got, "é...") || len(got) > 1023 || !utf8.ValidString(got) {
+		t.Errorf("truncate of 1200 bytes capped at 1023 is %d bytes ending %q", len(got), got[len(got)-8:])
 	}
 }
 
@@ -764,8 +743,8 @@ func TestControlDialRefusalIsTyped(t *testing.T) {
 // fail: it pins, connects and stores no notices.
 func TestEnrollsWithoutHardLinks(t *testing.T) {
 	edge := newFakeEdge(t)
-	list := edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test"}}
-	edge.notices = func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+	list := []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test"}}
+	edge.notices = func(id string, nonce []byte) ([]edgeproto.Notice, []byte) {
 		return list, edgeproto.SignNotices(edge.priv, id, edge.origin, nonce, list)
 	}
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())

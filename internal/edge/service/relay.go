@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
@@ -41,10 +42,15 @@ func (d relayDirectory) Authenticate(ctx context.Context, token string) (edgepro
 // Admit and AdmitClaim record each admission, so that deleting the
 // account reaches every server that may hold its identity.
 func (d relayDirectory) Admit(ctx context.Context, serverID string, account edgeproto.Account) error {
-	if _, err := d.s.Admit(ctx, serverID, account); err != nil {
+	if err := d.Admitted(ctx, serverID, account); err != nil {
 		return err
 	}
 	return d.s.store.RecordReach(ctx, serverID, account)
+}
+
+func (d relayDirectory) Admitted(ctx context.Context, serverID string, account edgeproto.Account) error {
+	_, err := d.s.Admit(ctx, serverID, account)
+	return err
 }
 
 func (d relayDirectory) Known(ctx context.Context, serverID string) error {
@@ -62,9 +68,17 @@ func (d relayDirectory) AdmitClaim(ctx context.Context, serverID string, account
 	return d.s.store.RecordReach(ctx, serverID, account)
 }
 
-func (d relayDirectory) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
-	state, err := d.s.ServerConnected(ctx, serverID, name, policy, origin, agentVersion)
-	return state == edgeproto.StateClaimed, err
+func (d relayDirectory) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
+	state, signsSince, err := d.s.ServerConnected(ctx, serverID, name, policy, origin, agentVersion, verified)
+	return state == edgeproto.StateClaimed, signsSince, err
+}
+
+func (d relayDirectory) RecordSigning(ctx context.Context, serverID string) (claimed, written bool, err error) {
+	written, err = d.s.store.RecordSigning(ctx, serverID, d.s.now())
+	if errors.Is(err, edgestore.ErrNotFound) {
+		return false, false, nil
+	}
+	return err == nil, written, err
 }
 
 func (d relayDirectory) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
@@ -75,8 +89,16 @@ func (d relayDirectory) Unenroll(ctx context.Context, serverID string) error {
 	return d.s.RemoveServer(ctx, serverID)
 }
 
-func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
-	return d.s.RecordClaim(ctx, serverID, name, policy, owner, origin, agentVersion)
+func (d relayDirectory) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	return d.s.RemoveOwnedServer(ctx, serverID, owner)
+}
+
+func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error {
+	return d.s.RecordClaim(ctx, serverID, name, policy, owner, origin, agentVersion, signs)
+}
+
+func (d relayDirectory) ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error) {
+	return d.s.store.OwnedBy(ctx, serverID, owner)
 }
 
 func (d relayDirectory) ConnectorUsed(ctx context.Context, serverID, origin string) error {
@@ -96,6 +118,16 @@ func (d relayDirectory) DropOwner(ctx context.Context, serverID string) error {
 
 func (d relayDirectory) PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
 	return d.s.store.PendingDeletions(ctx, serverID)
+}
+
+// ReplaceRetriedDirectory skips ReplaceDirectory's checks of the entries:
+// a directory they refuse is never stored again.
+func (d relayDirectory) ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error {
+	err := d.s.store.ReplaceRetriedDirectory(ctx, serverID, entries, pushed)
+	if errors.Is(err, edgestore.ErrDeletionOwed) {
+		return relay.ErrDeletionOwed
+	}
+	return directoryStored(serverID, err)
 }
 
 func (d relayDirectory) DeletionApplied(ctx context.Context, serverID string, del edgeproto.AccountDeleted) error {

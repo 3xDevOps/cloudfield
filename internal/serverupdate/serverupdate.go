@@ -32,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -79,9 +80,31 @@ var ErrIdleDowngrade = errors.New(`allow_downgrade applies now only: use --when 
 // another user, so such a server names the replace-and-restart pair.
 func ManualCommands() []string {
 	if os.Geteuid() != 0 {
-		return []string{"sudo aether update", "sudo systemctl restart aether-server"}
+		return []string{"sudo " + cliUpdateName() + " update", "sudo systemctl restart aether-server"}
 	}
-	return []string{"sudo aether-server update"}
+	return []string{"sudo cloudfield-server update"}
+}
+
+// cliUpdateName is the name of the update command on this host: the aether
+// beside this binary, or cloudfield where that name runs it. It is never
+// cfd: the server's text, read on other machines, keeps cloudfield.
+func cliUpdateName() string {
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return "aether"
+	}
+	return cliUpdateNameFor(self)
+}
+
+func cliUpdateNameFor(self string) string {
+	cli, ok := selfupdate.Beside(self, "aether")
+	if !ok || !selfupdate.RunsAs(cli, "cloudfield") {
+		return "aether"
+	}
+	return "cloudfield"
 }
 
 // Config wires the service. Store, Bus, and StateDir are required;
@@ -96,6 +119,9 @@ type Config struct {
 	// Database is the store's file, snapshotted before a release that
 	// migrates it. Empty skips the snapshot.
 	Database string
+	// Ledger is the data filesystem's, in which the snapshot is booked
+	// before a binary is replaced. Nil books nothing.
+	Ledger *disk.Ledger
 	// Releases, when set, is a fixed signed release feed whose Latest is
 	// the newest release, in place of the channel pointers. Nil follows
 	// the release channel in Store through the signed pointers of the
@@ -111,6 +137,9 @@ type Config struct {
 	// cmd/aether-server closes every listener and the store before it
 	// executes argv (ExecAfterDrain). Nil re-executes in place.
 	Drain func(argv []string)
+	// NewHostNames is the start's Trial.NewHostNames. Nil means the start
+	// is not an update trial, which may write the new names at once.
+	NewHostNames func() bool
 	// Executable is the running aether-server binary. Empty resolves
 	// os.Executable.
 	Executable string
@@ -119,6 +148,11 @@ type Config struct {
 	// for. Nil reports an idle server: a deployment with no run engine has
 	// nothing to wait for.
 	Busy func(context.Context) domain.ServerBusy
+	// CloseStarts stops the server admitting launches and wakes as an
+	// update commits, so the restart cuts none, and returns Busy as it was
+	// then and what admits them again. Without force it closes nothing and
+	// returns no reopen while something is starting. Nil closes nothing.
+	CloseStarts func(ctx context.Context, force bool) (domain.ServerBusy, func())
 	// Hold returns why an update must not be applied right now, or "".
 	// Nil never holds.
 	Hold func() string
@@ -149,13 +183,32 @@ type Service struct {
 	committed bool
 	// unlock frees the update lock taken with applying.
 	unlock func()
-	// phase and target are the update in progress in this process.
-	phase  string
-	target string
+	// unbook gives back the room booked for the database snapshot of the
+	// update being applied.
+	unbook func()
+	// reopen admits starts again after an update that closed them and
+	// did not restart the server.
+	reopen func()
+	// closedAt is when the update being applied closed them.
+	closedAt time.Time
+	// phase and target are the update in progress in this process, and
+	// applyRule the automatic-updates setting it was decided under, "" for
+	// a member's.
+	phase     string
+	target    string
+	applyRule string
 	// retries counts consecutive retryable failures of retrying, the
 	// pending request they belong to.
 	retries  int
 	retrying store.PendingServerUpdate
+	// pausedUntil holds back the next scheduled attempt after one taken
+	// back for a starting session or for booked room, and pauses counts
+	// those since this process started.
+	pausedUntil time.Time
+	pauses      int
+	// pausedFor is the pending request those belong to: the next one
+	// starts over.
+	pausedFor store.PendingServerUpdate
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -186,9 +239,15 @@ type Service struct {
 	// while the server has not chosen a channel. Guarded by run.
 	stableMissing int
 	checkRuns     atomic.Uint64
-	kick          chan struct{}
-	stop          context.CancelFunc
-	loop          sync.WaitGroup
+	// reschedule asks the check loop, with a kick, to take the release the
+	// last check found again: the automatic-updates setting changed.
+	reschedule atomic.Bool
+	// nextLook is when the check loop next looks at the channel pointer.
+	// Only the loop reads and writes it.
+	nextLook time.Time
+	kick     chan struct{}
+	stop     context.CancelFunc
+	loop     sync.WaitGroup
 }
 
 // New builds the service. It never fails on a deployment fact: self-update
@@ -329,16 +388,42 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			RequestedAt: p.RequestedAt.UTC().Format(time.RFC3339),
 			ByServer:    p.RequestedBy == ServerActor,
 		}
+		rule := ""
+		if p.RequestedBy == ServerActor {
+			rule = state.AutoUpdate
+			out.Pending.Rule = rule
+		}
 		// Asked live rather than cached from the last poll: a status call
 		// an admin makes after killing the last run should say the update
 		// is about to land, not what was true 30 seconds ago. Nothing
 		// pending means this is never reached, so an idle deployment
 		// never pays for the run-table scan.
-		if busy := s.busyNow(ctx); !busy.Idle() {
+		if busy := s.busyNow(ctx); holds(busy, rule) {
 			out.Waiting = &protocol.ServerUpdateWaiting{
-				Runs: busy.Runs, Paused: busy.Paused, Shells: busy.Shells,
+				Runs: busy.Runs, Paused: busy.Paused, Shells: busy.Shells, Starting: busy.Starting,
 			}
 		}
+		s.mu.Lock()
+		retry, mine := s.pausedUntil, sameRequest(s.pausedFor, *p)
+		s.mu.Unlock()
+		if mine && s.cfg.Now().Before(retry) {
+			if out.Waiting == nil {
+				out.Waiting = &protocol.ServerUpdateWaiting{}
+			}
+			out.Waiting.RetryAt = retry.UTC().Format(time.RFC3339)
+		}
+	}
+	out.AutoUpdate = state.AutoUpdate
+	switch state.AutoUpdateNote {
+	case store.AutoUpdateNoteOff:
+		out.AutoUpdateNote = protocol.AutoUpdateNoteOff
+	case store.AutoUpdateNoteDropped:
+		out.AutoUpdateNote = protocol.AutoUpdateNoteDropped
+	}
+	failed := state.Last != nil && state.Last.Version == state.PromptedVersion && state.Last.Outcome != store.ServerUpdateApplied
+	if state.AutoUpdate == store.AutoUpdateOff && state.Pending == nil && out.UpdateAvailable && s.checks() && !failed && s.incapableReason() == "" &&
+		state.PromptedVersion == out.LatestVersion && !refuses(state.Declined, check.latest()) {
+		out.Prompt = state.PromptedVersion
 	}
 	out.Declined = wireDeclined(state.Declined)
 	s.checkMu.Lock()
@@ -349,6 +434,7 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			Version: l.Version,
 			Outcome: l.Outcome,
 			Detail:  l.Detail,
+			Rule:    l.Rule,
 			At:      l.At.UTC().Format(time.RFC3339),
 		}
 	}
@@ -459,7 +545,7 @@ func (s *Service) Update(ctx context.Context, actor domain.MemberID, p protocol.
 			return protocol.ServerUpdateResult{}, nil, err
 		}
 	}
-	restart, err := s.apply(ctx, pending, p.AllowDowngrade, false)
+	restart, err := s.apply(ctx, pending, p.AllowDowngrade, false, "")
 	if err != nil {
 		return protocol.ServerUpdateResult{}, nil, err
 	}

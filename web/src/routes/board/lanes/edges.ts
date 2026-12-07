@@ -1,4 +1,4 @@
-import type { CoordMessageAckedPayload, CoordMessagePayload, Event, OverlapPeer, RunMessageKind } from '@/lib/types'
+import { overlapFileCount, type CoordMessageAckedPayload, type CoordMessagePayload, type Event, type OverlapPeer, type RunMessageKind } from '@/lib/types'
 import type { TimeWindow } from '@/routes/board/lanes/axis'
 import type { LaneEdgeKind } from '@/store/lanes'
 
@@ -22,7 +22,9 @@ export interface LaneEdge {
   to: EdgeEnd
   /** Bundled mail: every message id, its sending runs, whether all were acknowledged, and the kind when they share one. */
   messages?: { ids: string[]; senders: string[]; acked: boolean; kind?: RunMessageKind; correlation?: string; items: MailItem[] }
+  /** An overlap's first shared files, and how many the two sessions share in all. */
   files?: string[]
+  fileCount?: number
   /** Mail with a session that has no lane in this view: that run's ID; its end's lane is empty. */
   outside?: string
 }
@@ -100,7 +102,7 @@ export function laneEdges(input: EdgesInput): LaneEdge[] {
 
   if (input.focus) {
     for (const peer of input.overlaps[input.focus] ?? []) {
-      add({ key: `overlap:${input.focus}:${peer.run_id}`, kind: 'overlap', files: peer.files }, end(input.focus, input.now), end(peer.run_id, input.now))
+      add({ key: `overlap:${input.focus}:${peer.run_id}`, kind: 'overlap', files: peer.files, fileCount: overlapFileCount(peer) }, end(input.focus, input.now), end(peer.run_id, input.now))
     }
   }
   return out

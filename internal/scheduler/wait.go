@@ -31,6 +31,10 @@ type WaitCondition struct {
 	ResolvedAt        time.Time
 	DeliveredAt       time.Time
 	LastDeliveryError string
+	// ReadySince is when a read first said a merged wait's pull request can
+	// merge and is not queued, unbroken since; zero when the last read did
+	// not say so. QueueCheckedAt is when the merge queue last answered.
+	ReadySince, QueueCheckedAt time.Time
 }
 
 // WaitConditions reads a run's live conditions and its latest resolved one.
@@ -53,6 +57,17 @@ const unreadBound = time.Hour
 // before the run needs a member: past it the agent will not move on its own.
 const wakeGrace = 5 * time.Minute
 
+// readyNotQueuedAfter is how long a pull request may stand able to merge
+// and not queued before the run that waits for its merge needs a member:
+// an agent or a person queues one within minutes of its checks passing.
+const readyNotQueuedAfter = 30 * time.Minute
+
+// readyNotQueued is what a run's reason says of such a condition. It names
+// no pull request: that it can merge was read with its owner's GitHub
+// login, and the reason reaches every member of the workspace, who read
+// which one it is under the run's wait conditions if they may.
+const readyNotQueued = "a pull request this session waits on can merge and is not queued" + domain.MergeOrQueueIt
+
 // waitBrokenReasonPrefix starts the reason of a run whose wait resolved and
 // whose wake was not delivered within wakeGrace.
 const waitBrokenReasonPrefix = domain.WaitBrokenReasonPrefix
@@ -69,19 +84,33 @@ const waitBrokenReasonPrefix = domain.WaitBrokenReasonPrefix
 // its place, started a later turn. Nor does one whose wake was delivered:
 // the agent has it, possibly in its own report, so the run waits on the
 // agent and no turn may ever start past it. Error is that of the
-// highest-ranked condition with one.
-func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.RunWait, stranded string) {
+// highest-ranked condition with one. stall names the fact when every
+// stranded condition is one whose pull request can merge and is not queued
+// (readyNotQueuedAfter): the source is read and healthy, and nothing moves.
+func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.RunWait, stranded string, stall domain.Stall) {
 	rank := map[domain.WaitEvidence]int{domain.WaitUnverified: 0, domain.WaitCondition: 1, domain.WaitSourceUnknown: 2, domain.WaitFault: 3}
 	wait.Kind = domain.WaitUnverified
 	var details, strandedBy []string
 	var oldest time.Time
-	neverRead, errRank, live := false, -1, false
+	neverRead, errRank, live, unqueued := false, -1, false, 0
 	for _, c := range conditions {
 		if c.State == waitCancelled || c.State == waitSuperseded || (c.State != waitPending && (c.ResolvedAt.Before(turn) || !c.DeliveredAt.IsZero())) {
 			continue
 		}
 		kind, detail, errText := domain.WaitCondition, c.Spec, ""
 		switch {
+		// It stands through reads that fail, which keep the last
+		// observation, until the source counts as unread.
+		case c.State == waitPending && !unreadable(c, now) && !c.ReadySince.IsZero() && now.Sub(c.ReadySince) >= readyNotQueuedAfter:
+			// Its source is read and healthy, so the wait is no fault;
+			// several such conditions make one reason.
+			if c.Summary != "" {
+				detail += ": " + c.Summary
+			}
+			if unqueued == 0 {
+				strandedBy = append(strandedBy, readyNotQueued)
+			}
+			unqueued++
 		case c.State == waitPending && fresh(c, now):
 			live = true
 			if c.Summary != "" {
@@ -134,11 +163,14 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 	if !live {
 		slices.Sort(strandedBy)
 		stranded = strings.Join(strandedBy, "; ")
+		if unqueued > 0 && len(strandedBy) == 1 {
+			stall = domain.StallReadyNotQueued
+		}
 	}
 	if !neverRead && !oldest.IsZero() {
 		wait.VerifiedAt = &oldest
 	}
-	return wait, stranded
+	return wait, stranded, stall
 }
 
 var ended = map[string]string{waitResolved: "resolved", "expired": "expired", "error": "errored"}
@@ -171,10 +203,13 @@ var conditionsUnread = "cannot read this session's wait conditions for over " + 
 // condition store that cannot be read leaves the wait unknown, never
 // unverified, so it does not go stale. Once its reads have failed for
 // unreadBound since the later of the first failure and the wait's report,
-// the wait is stranded like an unread source. Caller holds s.mu.
-func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domain.RunWait, string) {
+// the wait is stranded like an unread source. A run that waits on a
+// process of its own (ownProcess) has no pull request standing ready and
+// unqueued: the process may be what queues it, and its condition stays one
+// that can wake the agent. Caller holds s.mu.
+func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised, ownProcess bool) (domain.RunWait, string, domain.Stall) {
 	if s.cfg.WaitConditions == nil {
-		return domain.RunWait{Kind: domain.WaitUnverified}, ""
+		return domain.RunWait{Kind: domain.WaitUnverified}, "", ""
 	}
 	now := time.Now().UTC()
 	conditions, err := s.cfg.WaitConditions.RunWaits(ctx, entry.runID)
@@ -192,9 +227,30 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised) (domai
 		}
 		if now.Sub(since) > unreadBound {
 			wait.Kind, wait.Detail = domain.WaitFault, conditionsUnread
-			return wait, conditionsUnread
+			return wait, conditionsUnread, ""
 		}
-		return wait, ""
+		// A stall that stands is not ended by reads of the store that fail.
+		if entry.stalled == domain.StallReadyNotQueued && !ownProcess {
+			return wait, readyNotQueued, domain.StallReadyNotQueued
+		}
+		return wait, "", ""
+	}
+	// A stall begins on evidence as fresh as a healthy wait's: the pull
+	// request read, and its queue giving a definite answer, within twice
+	// the poll interval and no sooner than readyNotQueuedAfter after the
+	// first: it may have been queued since an earlier one. Once it stands, the last observation holds it
+	// through reads that fail, until the queue has given no definite answer
+	// for unreadBound.
+	for i, c := range conditions {
+		old := 2 * c.NextCheckAt.Sub(c.LastCheckedAt)
+		if entry.stalled == domain.StallReadyNotQueued {
+			old = unreadBound
+		} else if !fresh(c, now) {
+			conditions[i].ReadySince = time.Time{}
+		}
+		if ownProcess || now.Sub(c.QueueCheckedAt) > old || entry.stalled != domain.StallReadyNotQueued && c.QueueCheckedAt.Sub(c.ReadySince) < readyNotQueuedAfter {
+			conditions[i].ReadySince = time.Time{}
+		}
 	}
 	return classifyWait(conditions, entry.turnStartedAt, now)
 }

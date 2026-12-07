@@ -34,6 +34,7 @@ import { api, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { bareVersion, message } from '@/lib/format'
 import type {
+  AutoUpdate,
   ServerUpdateStatus,
   ServerUpdateWaiting,
   ServerUpdateWhen,
@@ -41,11 +42,12 @@ import type {
 import { memberName } from '@/lib/member-name'
 import { cn, focusRing } from '@/lib/utils'
 import { buildLabel, compareVersions } from '@/lib/version'
+import { AutoUpdateChoice, autoUpdateMeaning, AutoUpdateNoteText } from '@/routes/settings/auto-update'
 import { useStore } from '@/store'
-import { useCapability, useIsSuperAdmin } from '@/store/hooks'
+import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { UpdateKind } from '@/store/ui'
-import { checkForUpdates, clientTarget, serverTarget, type UpdateTarget } from '@/store/updates'
+import { checkForUpdates, clientTarget, serverPrompt, serverTarget, type UpdateTarget } from '@/store/updates'
 
 /** A shell built by another release than the CLI serving it, in either
  * direction; a dev shell's "0.1.0" counts, two builds of one tag do not. */
@@ -113,6 +115,7 @@ export function UpdateCenter({ client = api }: { client?: Api } = {}) {
           {line && <p role="status" className="text-ui text-muted">{line}</p>}
         </DialogHeader>
         <div className="min-w-0">
+          <AutoUpdateNotice client={client} />
           <ServerRow client={client} target={server} />
           {serves && !packaged && <ClientRow client={client} target={cli} serverBehind={server.state === 'available' || !!update?.server_behind} />}
           {serves && <ShellBanner />}
@@ -124,6 +127,30 @@ export function UpdateCenter({ client = api }: { client?: Api } = {}) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The one-time note of a server that updated itself before the setting existed, with the choice in place. */
+function AutoUpdateNotice({ client }: { client: Api }) {
+  const status = useStore((s) => s.serverUpdate)
+  const superAdmin = useIsSuperAdmin()
+  const offered = useCapability().hasMethod('server.auto_update_set')
+  // A choice clears the note; the choice stays while the dialog is open, with what the save said.
+  const [noted, setNoted] = useState(false)
+  const note = status?.auto_update_note
+  if (note && !noted) setNoted(true)
+  if (!superAdmin || !offered || !status?.auto_update || (!note && !noted)) return null
+  return (
+    <div className={banner}>
+      <div aria-hidden className={bannerIcon}>
+        <ServerCog className="size-4" />
+      </div>
+      <div className={bannerContent}>
+        <p className="font-medium">Automatic server updates are now a choice</p>
+        {note ? <AutoUpdateNoteText dropped={note === 'dropped'} /> : <p className="text-ui-sm text-muted">{autoUpdateMeaning[status.auto_update]}</p>}
+        <AutoUpdateChoice status={status} client={client} />
+      </div>
+    </div>
   )
 }
 
@@ -161,16 +188,36 @@ function ClientRow({ client, target, serverBehind }: { client: Api; target: Upda
 }
 
 /** A server update already moving is named even when dismissed: it is about to restart the server. */
-export function useUpdateNotice(includeDismissed = false): { text: string; action: boolean } | null {
+export type UpdateNoticeLine = {
+  text: string
+  action: boolean
+  /** The action's label when it is not an update: it opens a setting. */
+  label?: string
+  /** The whole sentence, where `text` is cut to fit the sidebar. */
+  title?: string
+}
+
+/**
+ * The sidebar's update line. `settings` is the Settings › Server › Version
+ * line instead: dismissals do not count, the automatic-updates note has its
+ * own row there, and a newer server release is named whether or not the
+ * server prompts for it.
+ */
+export function useUpdateNotice(settings = false): UpdateNoticeLine | null {
   const caps = useCapability()
   const superAdmin = useIsSuperAdmin()
   const update = useStore((s) => s.update)
   const stored = useStore((s) => s.dismissedUpdates)
-  const dismissed = includeDismissed ? noneDismissed : stored
+  const dismissed = settings ? noneDismissed : stored
   const cliVersion = useStore((s) => s.capabilities?.version)
+  const autoUpdateNote = useStore((s) => !settings && s.serverUpdate?.auto_update_note)
   const { server, client } = useUpdateTargets()
+  const prompt = useStore((s) => (settings ? 'everyone' : serverPrompt(s, server)))
   const serves = caps.hasLocal('update.check')
-  if (server.state === 'scheduled' || server.state === 'applying' || server.state === 'restarting') {
+  if (server.state === 'scheduled') {
+    return { text: 'Server update scheduled', action: superAdmin, label: 'Details' }
+  }
+  if (server.state === 'applying' || server.state === 'restarting') {
     return { text: 'Server update in progress, terminals reconnect briefly', action: superAdmin }
   }
   if (superAdmin && server.state === 'failed') {
@@ -179,15 +226,26 @@ export function useUpdateNotice(includeDismissed = false): { text: string; actio
   if (superAdmin && server.state === 'rolled_back') {
     return { text: 'The server update was rolled back', action: true }
   }
-  if (server.state === 'available' && dismissed.server !== server.latest) {
-    const text = `Server ${bareVersion(server.latest)} is available`
-    return { text: superAdmin ? text : `${text}, ask an admin`, action: true }
+  // A release prompt outranks the upgrade note, which the Updates dialog it opens also shows.
+  if (server.state === 'available' && prompt && dismissed.server !== server.latest) {
+    const sentence = `Server ${bareVersion(server.latest)} is available`
+    if (superAdmin) return settings ? { text: sentence, action: true } : { text: 'Server update available', action: true, title: sentence }
+    if (prompt === 'everyone') return { text: `${sentence}, ask an admin`, action: true }
+  }
+  if (superAdmin && autoUpdateNote) {
+    return {
+      text: 'Auto-updates are now off',
+      action: true,
+      label: 'Choose',
+      title: 'Automatic server updates are now a choice and start off. Choose off, when idle or as soon as released.',
+    }
   }
   // A packaged CLI's notice is its app's own, outside the dashboard.
   if (serves && !update?.cli.packaged && client.state === 'failed') {
     return { text: `Update to Cloudfield ${bareVersion(client.latest)} failed`, action: true }
   }
-  if (serves && !update?.cli.packaged && client.state === 'available' && dismissed.cli !== client.latest) {
+  // With server_first the gateway refuses to install it until the server updates.
+  if (serves && !update?.cli.packaged && !update?.server_first && client.state === 'available' && dismissed.cli !== client.latest) {
     return { text: `Cloudfield ${bareVersion(client.latest)} is available`, action: true }
   }
   if (serves && cliVersion && shellIsStale(cliVersion) && dismissed.shell !== cliVersion) {
@@ -199,6 +257,7 @@ export function useUpdateNotice(includeDismissed = false): { text: string; actio
 const noneDismissed: Record<UpdateKind, string> = { cli: '', server: '', shell: '' }
 
 function ShellBanner() {
+  const cli = useCommandName()
   const cliVersion = useStore((s) => s.capabilities?.version)
   const dismissed = useStore((s) => s.dismissedUpdates.shell)
   const buildError = useStore((s) => s.update?.shell_build_error)
@@ -213,7 +272,7 @@ function ShellBanner() {
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="font-medium">The desktop app is out of date.</p>
           <p className="text-ui-sm text-muted">
-            Built by aether {desktopBridge()?.shellVersion}; serving {cliVersion}.
+            Built by cloudfield {desktopBridge()?.shellVersion}; serving {cliVersion}.
           </p>
         </div>
         <p className="text-ui-sm text-muted">
@@ -231,7 +290,7 @@ function ShellBanner() {
             Rebuild instructions
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <CopyableCommand command="aether gui build" />
+            <CopyableCommand command={`${cli} gui build`} />
           </CollapsibleContent>
         </Collapsible>
       </div>
@@ -267,16 +326,21 @@ function noButtonsLine(
 }
 
 /** An open workspace shell holds an update back too: it has no container to reattach to. */
-function waitingLine(waiting: ServerUpdateWaiting | undefined): string {
+function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate, explained = false): string {
   if (!waiting) return ''
+  const starting = waiting.starting ?? 0
   const parts: string[] = []
-  if (waiting.runs > 0) {
+  if (rule !== 'available' && waiting.runs > 0) {
     parts.push(`${waiting.runs} ${waiting.runs === 1 ? 'session' : 'sessions'}`)
   }
-  if (waiting.shells > 0) {
+  if (rule !== 'available' && waiting.shells > 0) {
     parts.push(`${waiting.shells} open ${waiting.shells === 1 ? 'shell' : 'shells'}`)
   }
-  return parts.length ? `Waiting for ${parts.join(' and ')}.` : ''
+  const lines = parts.length ? [`Waiting for ${parts.join(' and ')}.`] : []
+  if (rule === 'available' && starting > 0) lines.push(`Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`)
+  const retry = waiting.retry_at ? checkedTime(waiting.retry_at) : ''
+  if (retry) lines.push(explained ? `The next attempt is no earlier than ${retry}.` : `The server took the last attempt back. The next attempt is no earlier than ${retry}.`)
+  return lines.join(' ')
 }
 
 function confirmLine(active: number): string {
@@ -370,8 +434,19 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
   const failedError = target.state === 'failed' || target.state === 'rolled_back' ? target.error : ''
   const NoticeIcon = failedError || error ? CircleAlert : ServerCog
   const scheduleError = target.state === 'available' ? status?.schedule_error : ''
+  // The server prompts for a newer release after an attempt at another one failed.
+  const lastAttempt =
+    target.state === 'available' && (status?.phase === 'failed' || status?.phase === 'rolled_back') && status.to_version && status.to_version !== latest
+      ? { version: status.to_version, outcome: status.phase === 'failed' ? 'failed' : 'was rolled back', error: status.error || status.last?.detail }
+      : null
   const notes = (
     <>
+      {lastAttempt && (
+        <div className="space-y-1">
+          <p className="text-muted">The last update, to {lastAttempt.version}, {lastAttempt.outcome}{lastAttempt.error ? ':' : '.'}</p>
+          {lastAttempt.error && <p className={cn(verbatim, 'text-state-failed')}>{lastAttempt.error}</p>}
+        </div>
+      )}
       {scheduleError && (
         <div className="space-y-1">
           <p className="text-muted">The server could not schedule it by itself:</p>
@@ -392,7 +467,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
           <p className="font-medium">{headline}</p>
           {target.state === 'available' ? (
             <p className="text-ui-sm text-muted">
-              The server runs {running}. Ask an admin to run <Code>aether server update</Code>; this client
+              The server runs {running}. Ask an admin to run <Code>cloudfield server update</Code>; this client
               updates after it.
             </p>
           ) : (
@@ -431,7 +506,9 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
 
   const capable = status?.capable ?? false
   const active = activeRunCount(runs, pausedRuns)
-  const waiting = waitingLine(status?.waiting)
+  const rule = target.state === 'scheduled' && target.byServer ? target.rule : undefined
+  const undone = target.state === 'scheduled' ? target.detail : undefined
+  const waiting = waitingLine(status?.waiting, rule, !!undone)
   const scheduledBy =
     target.state === 'scheduled' ? (target.byServer ? 'the server' : memberName({ members, mergedInto }, target.by)) : ''
   const offer = target.state === 'available' || target.state === 'failed' || target.state === 'rolled_back'
@@ -464,8 +541,9 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
         {target.state === 'scheduled' && (
           <>
             <p className="text-muted">
-              Scheduled by {scheduledBy}, applies when no session is active.
+              Scheduled by {scheduledBy}, applies {rule === 'available' ? 'as soon as no session is starting' : 'when no session is active'}.
             </p>
+            {undone && <p className="break-words text-muted [overflow-wrap:anywhere]">The server took the last attempt back: {undone}</p>}
             {waiting && <p className="text-muted">{waiting}</p>}
           </>
         )}
@@ -503,7 +581,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
         <div className={bannerActions}>
           {canUpdate && capable && target.state === 'scheduled' && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act('cancel')}>
-              Cancel
+              Cancel update
             </Button>
           )}
           {canUpdate && capable && offer && (

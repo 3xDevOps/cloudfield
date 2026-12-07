@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -87,22 +88,6 @@ func dialed(t *testing.T, srv *codexmock.Server, n int) {
 	waitFor(t, "the client to connect", func() bool { return len(srv.Requests("thread/loaded/list")) >= n })
 }
 
-// frozenCodexRuntime lists as frozen the VMs a test says the memory brake
-// froze.
-type frozenCodexRuntime struct {
-	*codexRuntime
-	frozen []runtime.ID
-}
-
-func (r *frozenCodexRuntime) Freeze(runtime.ID) (bool, error) { return false, nil }
-func (r *frozenCodexRuntime) Thaw(runtime.ID) error           { return nil }
-
-func (r *frozenCodexRuntime) Frozen() []runtime.ID {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.frozen)
-}
-
 func newCodexEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *codexRuntime, *fakeCoordinator) {
 	t.Helper()
 	rt := &codexRuntime{fakeRuntime: newFakeRuntime(), servers: make(map[runtime.ID]*codexmock.Server)}
@@ -123,8 +108,8 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 	e, rt, coord := newCodexEnv(t)
 	run, _ := e.launchOn(t, "codex")
 	srv, bridge := rt.bridge(t, 1)
-	if !slices.Equal(bridge.argv, codexapp.BridgeCommand) {
-		t.Fatalf("bridge argv = %v, want %v", bridge.argv, codexapp.BridgeCommand)
+	if want := codexapp.BridgeCommand(coordtransport.CloudfieldBinaryPath); !slices.Equal(bridge.argv, want) {
+		t.Fatalf("bridge argv = %v, want %v", bridge.argv, want)
 	}
 	dialed(t, srv, 1)
 
@@ -490,6 +475,29 @@ func TestStandardCodexReconnectsALostBridge(t *testing.T) {
 	}
 }
 
+// A container an older server created has the server binary only at the
+// old path, so a bridge started in it runs from there.
+func TestStandardCodexBridgeRunsFromTheContainersServerPath(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, bridge := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	waitFor(t, "the connected client", func() bool { return e.sched.Wakeable(run.ID) })
+	c := e.rt.byName(string(run.ID))
+	c.mu.Lock()
+	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
+		return m.ContainerPath == coordtransport.CloudfieldBinaryPath
+	})
+	c.mu.Unlock()
+	_ = bridge.agentOut.Close()
+	_, old := rt.bridge(t, 2)
+	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(old.argv, want) {
+		t.Fatalf("bridge argv in a container with only the old path = %v, want %v", old.argv, want)
+	}
+}
+
 // A connect that fails while the run is paused is retried when it resumes.
 func TestStandardCodexConnectsAfterAPause(t *testing.T) {
 	t.Parallel()
@@ -631,10 +639,12 @@ func TestInterruptOfAStandardCodexSessionItCannotReachGivesTheRealReason(t *test
 
 func TestInterruptOfAStandardCodexVMTheMemoryBrakeFrozeIsRefusedUnasked(t *testing.T) {
 	t.Parallel()
-	var fr *frozenCodexRuntime
+	fr := &frozenVMs{}
 	e, rt, _ := newCodexEnv(t, func(cfg *Config) {
-		fr = &frozenCodexRuntime{codexRuntime: cfg.Runtime.(*codexRuntime)}
-		cfg.Runtime = fr
+		cfg.Runtime = struct {
+			*codexRuntime
+			*frozenVMs
+		}{cfg.Runtime.(*codexRuntime), fr}
 		cfg.hostMemory = func() (total, available uint64, err error) { return 32 << 30, 24 << 30, nil }
 	})
 	run, c := e.launchOn(t, "codex")

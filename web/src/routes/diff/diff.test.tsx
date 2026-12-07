@@ -433,8 +433,35 @@ test('a failed refresh of a checkpoint comparison keeps its patch with the serve
   vi.mocked(api.runPatch).mockRejectedValue(new Error('patch store unavailable'))
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(11), files: [], tree: 'tree2' }))
 
-  expect((await screen.findByRole('alert')).textContent).toContain('patch store unavailable')
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('patch store unavailable')
+  expect(alert.textContent).toContain('The changes below are from the last diff that loaded.')
   expect(screen.getByRole('region', { name: 'newer.txt' })).toBeTruthy()
+})
+
+test('says beside the patch that the diff is not current, until a snapshot succeeds', async () => {
+  seed(ready)
+  vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'abcdef1234567890', patch, truncated: false })
+  renderDiff()
+  act(() => useStore.getState().noteDiffSnapshot(active.id, {
+    time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' },
+  }))
+  expect(screen.getByText(/^Diff not current since /).closest('[role=status]')?.textContent).toContain('git diff: exit status 128')
+  expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
+
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(12), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree2' }))
+  expect(screen.queryByText(/^Diff not current/)).toBeNull()
+})
+
+test('reads whether the diff is current when the view opens before any live snapshot', async () => {
+  seed(ready)
+  vi.mocked(api.workspaceTimeline).mockResolvedValue({
+    events: [{ seq: 1, time: hour(11), type: 'run.diff', payload: { files: null, not_current: { since: hour(11), error: 'git diff: exit status 128' } } }] as never,
+    next_seq: 2,
+    more: false,
+  })
+  renderDiff()
+  expect((await screen.findByText(/^Diff not current since /)).closest('[role=status]')?.textContent).toContain('git diff: exit status 128')
 })
 
 test('a large checkpoint patch waits for Refresh like a large cumulative one', async () => {
@@ -559,11 +586,13 @@ test('a conflict chip writes its file list out on a coarse pointer', () => {
   expect(screen.getByText('cmd/main.go go.mod - also being changed by Bob')).toBeTruthy()
 })
 
-it('sends an unknown run to the shared missing-run view', () => {
+it('sends an unknown run to the shared missing-run view', async () => {
   seed()
   useStore.setState({ hydrationError: null, streamDead: false })
+  vi.mocked(api.runGet).mockRejectedValueOnce(Object.assign(new Error('session not found'), { status: 404 }))
   render(<ChangesView runID="run_missing" agent={agent()} agentName="Claude Code" />, { wrapper: RouteParams })
-  expect(screen.getByRole('button', { name: 'Back to board' })).toBeDefined()
+  expect(await screen.findByRole('button', { name: 'Back to board' })).toBeDefined()
+  expect(api.runGet).toHaveBeenCalledWith('run_missing')
 })
 
 test('a coarse pointer wraps long lines until the toggle says otherwise, and the choice persists', async () => {

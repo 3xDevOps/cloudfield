@@ -23,9 +23,40 @@ service Home {
   rpc Open(HomeOpenRequest) returns (HomeEntryReply);
   rpc Read(HomeReadRequest) returns (HomeReadReply);
   rpc Write(HomeWriteRequest) returns (HomeWriteReply);
+  // WriteCut writes data at offset 0 of a handle's file, then cuts the file
+  // to the end of what it wrote: a truncate to zero and a first write the
+  // helper sent as one. It refuses EINVAL for an offset other than 0, no
+  // data, or an O_APPEND file. A service from before it answers
+  // Unimplemented, and the helper sends the truncate and the write.
+  rpc WriteCut(HomeWriteRequest) returns (HomeWriteReply);
   rpc Fsync(HomeHandleRequest) returns (HomeErrnoReply);
+  // Release closes the handle's open file, ends its flock, and unlinks it
+  // from each owner's byte-range record a lock was taken through it,
+  // ending the record when it was its last link. The lock boot's Release that the service has no room to
+  // keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
+  // closes nothing: the guest keeps the handle and sends a new operation
+  // after a pause.
   rpc Release(HomeHandleRequest) returns (HomeErrnoReply);
   rpc Statfs(HomeNodeRequest) returns (HomeStatfsReply);
+  rpc Lock(HomeLockRequest) returns (HomeErrnoReply);
+  rpc Getlk(HomeLockRequest) returns (HomeLockReply);
+  // LockRelease drops every byte-range lock of owner on the handle's file
+  // through its share, as a close does in Linux. A Release of a handle
+  // ends them only when no other handle a lock of theirs was taken through
+  // stays open, so after a lost LockRelease they outlive the first close.
+  rpc LockRelease(HomeLockRequest) returns (HomeErrnoReply);
+  // LockRenew tells the service the guest is alive. The service ends every
+  // lock of a VM it has heard no lock call from for home.LockLease, 30
+  // ticks it handles one a second: normally 29 to 30 seconds, later by the
+  // delay of a tick handled late by less than 3 seconds. A lock call
+  // counts only when it reaches its handler: not a repeat answered from a
+  // kept result or with EINPROGRESS, nor one refused before, so the guest
+  // never takes such an answer for a renewal. A guest that holds or waits
+  // for a lock sends a lock call at least every 10 seconds
+  // (home.LockRenewInterval), LockRenew when it has none other. After a
+  // stall of the service itself, it is left at least that long to send
+  // one. LockRenew answers lock_seq and lock_gen and is never kept.
+  rpc LockRenew(HomeLockRenewRequest) returns (HomeErrnoReply);
 }
 
 // A path names a file from the root of the service: "" is the root, which
@@ -38,9 +69,18 @@ service Home {
 message HomeHandle {
   uint64 id = 1;
   uint32 flags = 2;
-  // node is the file's when it was opened: a path that now names another
-  // file is stale.
+  // node is the file's when it was opened, and share the index of the
+  // share it was opened through. A path that now names another file is
+  // stale, and so is the handle while the service holds its id for another
+  // file or for one file through another share, which the guest sees as
+  // another file with its own locks: lock calls answer EBADFD, other calls
+  // ESTALE, and a repeat of the Open that bound the id EIO in place of its
+  // kept answer, which Linux does not run again as it would after ESTALE.
+  // Once a handle names its node, a path that now holds a symlink, a
+  // directory or a special file is stale too. A node of 0 and an unset
+  // share are compared with nothing.
   uint64 node = 3;
+  optional uint32 share = 4;
 }
 
 message HomeAttr {
@@ -72,6 +112,31 @@ message HomeEntryReply {
 
 message HomeErrnoReply {
   int32 errno = 1;
+  // lock_seq is set by Lock, LockRelease and Release: it counts up, from 1
+  // in each run of the service, in the order the service decided the calls'
+  // answers. An Open that replaces a handle id's file also ends the locks
+  // it was the last link of, and carries no number. The guest applies lock answers to its own
+  // lock table in this order, not in operation order. A replayed answer
+  // carries its first number. The numbers skip: a Getlk and each try of a
+  // wait use one, so a missing number is no lost answer, and the guest
+  // neither waits for gaps to fill nor drops an answer because a higher
+  // one arrived; where two outstanding operations of one owner overlap, the
+  // higher number's effect wins on the overlap. 0 is an answer given before
+  // the service looked at the locks (an invalid request, a handle it does
+  // not hold, holds for another file or whose file is no regular one,
+  // EINPROGRESS, an interceptor's refusal), which changed nothing. A new
+  // run of the service, under a new service id, counts from 1 again and
+  // holds no locks. A lapse of the lease takes a number of its own.
+  uint64 lock_seq = 2;
+  // lock_gen is set with lock_seq, and by Getlk: the generation of the
+  // VM's locks the answer was decided under. It counts from 1 in each run
+  // of the service and goes up at each lapse of the lease, which ends every
+  // lock of the VM and every wait. Every answer numbered below the lapse's
+  // lock_seq carries the old generation, every answer above it the new, so
+  // a lock an answer under an older generation than the newest the guest
+  // heard reports, even a replayed 0, is no longer held. 0 goes with
+  // lock_seq 0.
+  uint64 lock_gen = 3;
 }
 
 message HomeSetattrRequest {
@@ -181,3 +246,79 @@ message HomeStatfsReply {
   uint32 namelen = 8;
   uint32 frsize = 9;
 }
+
+// HomeLockRequest names a lock on the regular file a handle has open. The
+// service holds it as a host lock, so it conflicts with every other VM's
+// and every host process's lock on that file; on a read-only share it holds
+// only within this VM. Without wait, a conflict is errno EAGAIN. A
+// handle the service does not hold, as after it restarted, or holds for
+// another file than the handle names, is errno EBADFD and changes nothing.
+// The guest then reopens the handle with Getattr naming its path and the
+// handle. That opens the path again only for an id the service does not
+// hold, never replaces one, and answers ESTALE when the id is held for
+// another file or the path now names another file: the guest then fences
+// the file and does not set its locks again; otherwise it sets them again.
+// Never an Open: it replaces whatever the id names and ends those locks
+// without a lock_seq. A Lock or LockRelease, waiting or not, that the
+// service has no room to keep, past its 65,536 kept results, is errno
+// ENOLCK with lock_seq 0 and does not run; a Release then answers EBUSY.
+message HomeLockRequest {
+  HomeHandle handle = 1;
+  // owner is the guest kernel's lock owner. Byte ranges of one owner on one
+  // file through one share never conflict with each other; through two
+  // writable shares of one host file they do, as two VMs' do, and a
+  // LockRelease through one leaves those taken through the other.
+  uint64 owner = 2;
+  // flock asks for a flock(2) lock of the handle instead of a byte range.
+  bool flock = 3;
+  // type is F_RDLCK, F_WRLCK or F_UNLCK.
+  uint32 type = 4;
+  // start and end are the first and last byte; end 2^63-1 runs to the end
+  // of the file. A flock ignores them.
+  uint64 start = 5;
+  uint64 end = 6;
+  // pid is the guest process asking, which a Getlk this lock blocks reports.
+  uint32 pid = 7;
+  // wait asks Lock to poll up to 10 seconds for a conflicting lock to go.
+  // With type F_UNLCK it is EINVAL and changes no lock. Its outcome is kept
+  // as any mutating call's. A repeated answer is the first run's, with its
+  // lock_seq: 0 means that call took the lock, not that it is still held.
+  // Four answers never reach a program. After a lost reply or EINPROGRESS,
+  // an earlier attempt of this operation still running, the guest repeats
+  // the same operation. After EAGAIN, the slice ended with nothing taken,
+  // or EBUSY, 32 calls of the service already wait, it sends a new
+  // operation, after a pause for EBUSY: the same one would get the kept
+  // answer again for ever. A waiting flock never converts: while the
+  // handle's open file holds a flock of the other type, it answers EEXIST
+  // at once and changes nothing, and one of the type held answers 0. The
+  // guest converts with a Lock without wait first, which the kernel does in
+  // one step, and waits only if that answered EAGAIN. Any answer but 0 to a
+  // flock without wait of another type than the one held that carries a
+  // lock_seq means the open file holds no flock; one with lock_seq 0
+  // changed nothing. After EEXIST it starts the conversion again with the
+  // Lock without wait at once. Unlike Linux, whose sleeper waits for the
+  // conflicting holder to let go, that can drop a flock another user of
+  // the open file took during the wait while the holder is still there. A
+  // try that finds the wait's handle released or naming another file ends
+  // it with EBADFD; a release or rebind after the last try answers EAGAIN.
+  // A try after a lapse of the lease ends the wait with EAGAIN under the
+  // new lock_gen, nothing taken.
+  bool wait = 8;
+}
+
+// HomeLockReply is the first lock that conflicts with the one asked for,
+// type F_UNLCK for none. pid is the guest process of a lock this VM holds
+// with the same type and bytes, which blocks the asked lock too, and 0 when
+// none matches. It does not prove which lock the kernel reported: another
+// VM or a host process can hold an identical read lock.
+message HomeLockReply {
+  int32 errno = 1;
+  uint32 type = 2;
+  uint64 start = 3;
+  uint64 end = 4;
+  uint32 pid = 5;
+  // lock_gen is as in HomeErrnoReply.
+  uint64 lock_gen = 6;
+}
+
+message HomeLockRenewRequest {}

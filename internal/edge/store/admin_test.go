@@ -25,6 +25,8 @@ const (
 	testRelay  = "https://relay.example.test"
 )
 
+func testClock() time.Time { return testNow }
+
 var testEnrollment = Enrollment{RelayOrigin: testRelay, AgentVersion: "v1.0.0", At: testNow}
 
 func openStore(t *testing.T) *Store {
@@ -65,7 +67,7 @@ func claim(t *testing.T, s *Store, id, name string, a edgeproto.Account) {
 	if _, err := s.SignIn(ctx, a, testNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordClaim(ctx, id, name, edgeproto.PolicyAccount, edgeproto.AccountPrincipal(a), testEnrollment, testNow); err != nil {
+	if err := s.RecordClaim(ctx, id, name, edgeproto.PolicyAccount, edgeproto.AccountPrincipal(a), testEnrollment, testNow, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -74,7 +76,7 @@ func TestRecordClaim(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	o := edgeproto.AccountPrincipal(owner())
-	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow); !errors.Is(err, ErrNoAccount) {
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow, false); !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("claim naming an account the edge does not hold: %v", err)
 	}
 	if _, err := s.SignIn(ctx, owner(), testNow); err != nil {
@@ -83,7 +85,7 @@ func TestRecordClaim(t *testing.T) {
 	if err := s.BlockServer(ctx, serverA, testNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow); !errors.Is(err, ErrServerBlocked) {
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow, false); !errors.Is(err, ErrServerBlocked) {
 		t.Fatalf("claim of a blocked server: %v", err)
 	}
 	if _, err := s.Server(ctx, serverA); !errors.Is(err, ErrNotFound) {
@@ -92,7 +94,7 @@ func TestRecordClaim(t *testing.T) {
 	if err := s.UnblockServer(ctx, serverA); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow); err != nil {
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow, false); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := s.Server(ctx, serverA)
@@ -105,7 +107,7 @@ func TestRecordClaim(t *testing.T) {
 	if _, err = s.SignIn(ctx, other, testNow); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(other), testEnrollment, testNow); !errors.Is(err, ErrHasOwner) {
+	if err = s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(other), testEnrollment, testNow, false); !errors.Is(err, ErrHasOwner) {
 		t.Fatalf("second claim of an owned server: %v", err)
 	}
 	if err = s.DropOwner(ctx, serverA); err != nil {
@@ -114,7 +116,7 @@ func TestRecordClaim(t *testing.T) {
 	if owned, oerr := s.ServerOwned(ctx, serverA); oerr != nil || owned {
 		t.Fatalf("ownerless server owned = %v, %v", owned, oerr)
 	}
-	if err = s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyApprovedDevices, edgeproto.AccountPrincipal(other), testEnrollment, testNow); err != nil {
+	if err = s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyApprovedDevices, edgeproto.AccountPrincipal(other), testEnrollment, testNow, false); err != nil {
 		t.Fatalf("claim of an ownerless server: %v", err)
 	}
 	if srv, err = s.Server(ctx, serverA); err != nil || srv.Owner.Subject != "2" || srv.AccessPolicy != edgeproto.PolicyApprovedDevices {
@@ -148,6 +150,52 @@ func TestRecordClaim(t *testing.T) {
 	}
 }
 
+// A claim reported again, its answer lost, is a success that writes
+// nothing; a claim by another account still finds the server owned.
+func TestRecordClaimRepeated(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	later := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: "v2.0.0", At: testNow.Add(time.Hour)}
+	if err := s.RecordClaim(ctx, serverA, "renamed", edgeproto.PolicyApprovedDevices, edgeproto.AccountPrincipal(owner()), later, testNow.Add(time.Hour), false); err != nil {
+		t.Fatalf("repeated claim by the owner: %v", err)
+	}
+	if srv, err := s.Server(ctx, serverA); err != nil || srv.Owner == nil || srv.Owner.Subject != "1" ||
+		srv.Name != "alpha" || srv.AccessPolicy != edgeproto.PolicyAccount {
+		t.Fatalf("server after a repeated claim %+v, %v; want it as first claimed", srv, err)
+	}
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(other), testEnrollment, testNow, false); !errors.Is(err, ErrHasOwner) {
+		t.Fatalf("claim by another account of an owned server: %v", err)
+	}
+}
+
+func TestOwnedBy(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		server string
+		owner  edgeproto.Account
+		want   bool
+	}{
+		{serverA, owner(), true},
+		{serverA, other, false},
+		{serverB, owner(), false},
+	} {
+		if got, err := s.OwnedBy(ctx, c.server, edgeproto.AccountPrincipal(c.owner)); err != nil || got != c.want {
+			t.Errorf("OwnedBy(%s, %s) = %v, %v; want %v", c.server, c.owner.Subject, got, err, c.want)
+		}
+	}
+}
+
 func TestAccountIDIsAssignedOnce(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
@@ -171,7 +219,7 @@ func TestAccountIDIsAssignedOnce(t *testing.T) {
 		t.Fatalf("account %+v", sess.Account)
 	}
 	id := sess.Account.ID
-	if _, err = s.DeleteAccount(ctx, renamed.Provider, renamed.Subject, testNow); err != nil {
+	if _, err = s.DeleteAccount(ctx, renamed.Provider, renamed.Subject, testClock); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.SignIn(ctx, renamed, testNow)
@@ -308,7 +356,7 @@ func TestDeleteAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testNow)
+	got, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +424,7 @@ func TestDeleteAccount(t *testing.T) {
 	if len(accounts) != 2 || accounts[1].Account.Subject != "1" || !accounts[1].Blocked || accounts[1].Account.Login != "" {
 		t.Errorf("accounts after delete %+v", accounts)
 	}
-	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testNow); !errors.Is(err, ErrNotFound) {
+	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second delete: %v", err)
 	}
 }
@@ -440,7 +488,7 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[1].Account.Provider != "google" || rows[1].Account.Subject != "g-1" {
 		t.Fatalf("accounts %+v, %v", rows, err)
 	}
-	d, err := s.DeleteAccount(ctx, "google", "g-1", testNow)
+	d, err := s.DeleteAccount(ctx, "google", "g-1", testClock)
 	if err != nil || !slices.Equal(d.Reached, []string{serverA}) || len(d.Notify) != 0 {
 		t.Fatalf("delete: %+v, %v", d, err)
 	}
@@ -477,6 +525,159 @@ func TestExpiryPrunesUseAnIndex(t *testing.T) {
 		}
 		if got := strings.Join(plan, "; "); !strings.Contains(got, "USING") || !strings.Contains(got, "INDEX") {
 			t.Errorf("expiry delete on %s: plan %q scans the table", table, got)
+		}
+	}
+}
+
+// The record that a server signs its control messages: EnrollServer
+// reports it on either path and, until the connection verified, writes
+// nothing; the first time stays, AcceptUnsigned clears it, and removing
+// the server drops it with the row.
+func TestSigningRecord(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	enroll := func(name string, verified bool) time.Time {
+		t.Helper()
+		claimed, _, since, err := s.EnrollServer(ctx, serverA, name, edgeproto.PolicyAccount, testEnrollment, verified)
+		if err != nil || !claimed {
+			t.Fatalf("enroll as %s: %v %v", name, claimed, err)
+		}
+		return since
+	}
+	signs := func(name string) time.Time {
+		t.Helper()
+		return enroll(name, false)
+	}
+	named := func(want string, since time.Time) {
+		t.Helper()
+		if rows, err := s.ListServers(ctx); err != nil || len(rows) != 1 || rows[0].Name != want || !rows[0].SignsSince.Equal(since) {
+			t.Fatalf("servers %+v, %v; want %s signing since %s", rows, err, want, since)
+		}
+	}
+	if since := signs("alpha"); !since.IsZero() {
+		t.Fatalf("signs since %s before any record", since)
+	}
+	if written, err := s.RecordSigning(ctx, serverA, testNow); err != nil || !written {
+		t.Fatalf("first record: written %v, %v", written, err)
+	}
+	if written, err := s.RecordSigning(ctx, serverA, testNow.Add(time.Hour)); err != nil || written {
+		t.Fatalf("second record: written %v, %v", written, err)
+	}
+	if since := signs("alpha"); !since.Equal(testNow) {
+		t.Fatalf("read path: signs since %s, want %s", since, testNow)
+	}
+	if since := signs("renamed"); !since.Equal(testNow) {
+		t.Fatalf("unverified: signs since %s, want %s", since, testNow)
+	}
+	named("alpha", testNow)
+	if since := enroll("renamed", true); !since.Equal(testNow) {
+		t.Fatalf("write path: signs since %s, want %s", since, testNow)
+	}
+	named("renamed", testNow)
+	if _, err := s.RecordSigning(ctx, serverB, testNow); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("record of a server that is not claimed: %v", err)
+	}
+	if err := s.AcceptUnsigned(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcceptUnsigned(ctx, serverA); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second accept: %v", err)
+	}
+	if since := signs("renamed"); !since.IsZero() {
+		t.Fatalf("signs since %s after accept", since)
+	}
+	if _, err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteServer(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	claim(t, s, serverA, "alpha", owner())
+	if since := signs("alpha"); !since.IsZero() {
+		t.Fatalf("signs since %s after removal and a new claim", since)
+	}
+}
+
+// A claim with signs set writes the record with the owner: on a new row,
+// on a repeated claim by the owner, and on an ownerless row, where an
+// earlier record stays.
+func TestClaimRecordsSigning(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	if _, err := s.SignIn(ctx, owner(), testNow); err != nil {
+		t.Fatal(err)
+	}
+	o := edgeproto.AccountPrincipal(owner())
+	since := func(id string) time.Time {
+		t.Helper()
+		_, _, since, err := s.EnrollServer(ctx, id, "alpha", edgeproto.PolicyAccount, testEnrollment, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return since
+	}
+	later := testNow.Add(time.Hour)
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := since(serverA); !got.Equal(testNow) {
+		t.Fatalf("new claim: signs since %s, want %s", got, testNow)
+	}
+	if err := s.RecordClaim(ctx, serverB, "alpha", edgeproto.PolicyAccount, o, testEnrollment, testNow, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := since(serverB); !got.IsZero() {
+		t.Fatalf("claim without signing: signs since %s", got)
+	}
+	if err := s.RecordClaim(ctx, serverB, "alpha", edgeproto.PolicyAccount, o, testEnrollment, later, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := since(serverB); !got.Equal(later) {
+		t.Fatalf("repeated claim by the owner: signs since %s, want %s", got, later)
+	}
+	if err := s.DropOwner(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, o, testEnrollment, later, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := since(serverA); !got.Equal(testNow) {
+		t.Fatalf("claim of an ownerless row: signs since %s, want the earlier %s", got, testNow)
+	}
+}
+
+// With the read pool failing, an enrollment of a server recorded as
+// signing still writes nothing until its connection verified.
+func TestUnverifiedEnrollmentWritesNothingWhenTheReadFails(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	if _, err := s.RecordSigning(ctx, serverA, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() (name string, policy edgeproto.AccessPolicy) {
+		t.Helper()
+		if err := s.db.QueryRowContext(ctx, `SELECT name, access_policy FROM servers WHERE id = ?`, serverA).
+			Scan(&name, &policy); err != nil {
+			t.Fatal(err)
+		}
+		return name, policy
+	}
+	for _, verified := range []bool{false, true} {
+		claimed, _, since, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyApprovedDevices, testEnrollment, verified)
+		if err != nil || !claimed || !since.Equal(testNow) {
+			t.Fatalf("verified %v: claimed %v, signs since %s, %v", verified, claimed, since, err)
+		}
+		want := "alpha"
+		if verified {
+			want = "renamed"
+		}
+		if name, policy := stored(); name != want || (policy == edgeproto.PolicyApprovedDevices) != verified {
+			t.Fatalf("verified %v: stored %s, %s", verified, name, policy)
 		}
 	}
 }

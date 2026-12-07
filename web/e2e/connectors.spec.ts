@@ -1,6 +1,8 @@
 // A server with no edge cannot mint a connector code; Settings, reached from
-// the palette, links to the edge setup guide before offering connector setup.
+// the palette, says so before a code and then shows the server's own error,
+// as aether mcp prints it.
 
+import { openConnectorsDialogsAfterLoad } from './connectors-load'
 import { expect, test } from './fixtures'
 
 test('Settings shows why this server cannot connect ChatGPT or Claude', async ({ page, aether }) => {
@@ -13,10 +15,13 @@ test('Settings shows why this server cannot connect ChatGPT or Claude', async ({
   const section = page.locator('#connectors')
   await expect(section).toBeInViewport()
   await expect(section.getByText('No connectors yet')).toBeVisible()
-  const unavailable = section.locator('[data-slot=callout]').filter({ hasText: 'This server has no edge' })
-  await expect(unavailable.getByRole('link', { name: 'Edge guide' })).toBeVisible()
-  await expect(section.getByRole('button', { name: 'Get a code' })).toHaveCount(0)
-  await expect(section.getByRole('link', { name: 'ChatGPT Plugins' })).toHaveCount(0)
+  await expect(section.getByText('This server has no edge')).toBeVisible()
+  await section.getByRole('tab', { name: 'Claude' }).click()
+  await expect(section.getByRole('link', { name: 'Claude connectors' })).toBeVisible()
+  await section.getByRole('button', { name: 'Get a code' }).click()
+  const alert = section.getByRole('alert')
+  await expect(alert).toContainText('this server has no edge (edge-url is empty)')
+  await expect(alert.getByRole('link', { name: 'Edge guide' })).toBeVisible()
 })
 
 // Under edge-access account with a GitHub account linked, connector.list
@@ -42,15 +47,10 @@ test('Settings shows the universal URL without a code and offers to move an olde
     minted.push(route.request().url())
     return route.fallback()
   })
-  await page.goto(`${alice.url}&page=settings`)
-  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Connections' }).click()
+  await page.goto(`${alice.url}&page=settings&id=connectors`)
   const section = page.locator('#connectors')
-  await expect(section.getByRole('button', { name: `Copy ${universal}` })).toBeVisible()
-  await expect(section.getByText('Server URL', { exact: true })).toBeVisible()
-  await expect(section.getByText('Cloudfield', { exact: true }).first()).toBeVisible()
-  await expect(section.getByRole('link', { name: 'ChatGPT Plugins' })).toHaveAttribute('href', 'https://chatgpt.com/plugins')
-  await expect(section.getByText('Create as a plugin', { exact: true })).toBeVisible()
-  await expect(section.getByText('Work', { exact: true })).toBeVisible()
+  await expect(section.getByText(universal, { exact: true })).toBeVisible()
+  await expect(section.getByText(/Install Cloudfield from the ChatGPT directory where it is listed/)).toBeVisible()
   await expect(section.getByText(/No code is needed/)).toBeVisible()
   await expect(section.getByRole('button', { name: 'Get a code' })).toHaveCount(0)
   await expect(section.getByText(own)).toBeVisible()
@@ -60,4 +60,37 @@ test('Settings shows the universal URL without a code and offers to move an olde
   await dialog.getByRole('button', { name: 'Move' }).click()
   await expect(section.getByText('Waiting for ChatGPT to connect…')).toBeVisible()
   expect(minted).toEqual([])
+})
+
+test('Settings moves a Claude Code connector with the terminal steps', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  const universal = 'https://edge.example/mcp'
+  await page.route('**/api/v1/connector.list', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      url: universal,
+      universal_url: universal,
+      sign_in: true,
+      connectors: [{ id: 'con-7k2m9q4xbd', member_id: 'mem_1', client_id: 'https://claude.ai/oauth/claude-code-client-metadata', client_name: 'Claude Code', redirect_host: '127.0.0.1:53111', resource: 'https://edge.example/mcp/srv', scopes: ['read', 'write'], created_at: '2026-10-18T10:00:00Z' }],
+    }),
+  }))
+  await page.goto(`${alice.url}&page=settings&id=connectors`)
+  const section = page.locator('#connectors')
+  const dialog = page.getByRole('alertdialog')
+  await section.getByRole('button', { name: 'Move Claude Code (127.0.0.1:53111) to the universal URL' }).click()
+  await expect(dialog).toContainText(`Add Cloudfield again in Claude Code with ${universal} and sign in.`)
+  await dialog.getByRole('button', { name: 'Move' }).click()
+  await expect(section.getByText('Waiting for Claude Code to connect…')).toBeVisible()
+  const panel = section.getByRole('tabpanel', { name: 'Claude' })
+  await expect(panel.getByText(`claude mcp add --transport http cloudfield-con-7k2m9q4xbd ${universal}`)).toBeVisible()
+  await expect(panel.getByText(/Add custom connector/)).toHaveCount(0)
+})
+
+test('Settings waits for the signed-in identity, then Reconnect and Move dialogs stay open', async ({ page, aether }) => {
+  await openConnectorsDialogsAfterLoad(page, aether)
+})
+
+test('Settings keeps waiting while a saved state of another member is on screen', async ({ page, aether }) => {
+  await openConnectorsDialogsAfterLoad(page, aether, { saved: true })
 })

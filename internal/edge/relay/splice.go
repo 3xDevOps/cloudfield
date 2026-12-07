@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"sync"
 	"time"
@@ -125,6 +126,7 @@ type egressMeter struct {
 	changes uint64 // month changes so far
 	used    int64  // bytes of month, saved or not
 	pending int64  // bytes of month not saved; negative after saved bytes were given back
+	over    uint64 // bytes of month counted past the largest count the store holds
 }
 
 func (m *egressMeter) usage() int64 {
@@ -133,20 +135,29 @@ func (m *egressMeter) usage() int64 {
 	return m.used
 }
 
+// add counts n bytes in the month, which stops at the largest count the
+// store holds, and returns the month change they were counted in.
+func (m *egressMeter) add(n uint64) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	add := min(n, uint64(math.MaxInt64-m.used))
+	m.used += int64(add)
+	m.pending += int64(add)
+	m.over += min(n-add, math.MaxUint64-m.over)
+	return m.changes
+}
+
 // count adds n relayed bytes and returns the month change they were
 // counted in.
 func (r *Relay) count(n int) uint64 {
 	r.bytes.Add(uint64(n))
-	m := &r.egress
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.used += int64(n)
-	m.pending += int64(n)
-	return m.changes
+	return r.egress.add(uint64(n))
 }
 
 // giveBack takes back n bytes a failed write did not deliver, unless the
-// month changed since they were counted.
+// month changed since they were counted. Bytes past the largest count come
+// off first, so used stays the month's total up to that count whichever
+// writer's bytes went past it.
 func (r *Relay) giveBack(n int, counted uint64) {
 	r.bytes.Add(^uint64(n - 1))
 	m := &r.egress
@@ -155,8 +166,11 @@ func (r *Relay) giveBack(n int, counted uint64) {
 	if m.changes != counted {
 		return
 	}
-	m.used -= int64(n)
-	m.pending -= int64(n)
+	over := min(uint64(n), m.over)
+	m.over -= over
+	back := int64(uint64(n) - over)
+	m.used -= back
+	m.pending -= back
 }
 
 func (r *Relay) throttled() bool {
@@ -216,7 +230,7 @@ func (r *Relay) flushEgress(ctx context.Context, now time.Time) error {
 	}
 	m.mu.Lock()
 	rest := m.pending
-	m.month, m.used, m.pending = next, used, 0
+	m.month, m.used, m.pending, m.over = next, used, 0, 0
 	m.changes++
 	m.mu.Unlock()
 	// Bytes counted after the save above still belong to the month that ended.

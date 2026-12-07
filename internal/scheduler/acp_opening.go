@@ -2,18 +2,24 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// opening is a launch's first open running after the launch returned, so the
-// run takes prompts while its agent starts.
+// opening is a launch's first open, or a claimed spare's task on its way to
+// the agent, running after the launch returned, so the run takes prompts
+// meanwhile.
 type opening struct {
-	// done is closed once the open ended and everything held for it ran.
+	// done is closed once that ended and everything held for it ran.
 	done chan struct{}
 	held []func()
 }
@@ -32,7 +38,9 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 	}
 	// The move that started this container reports a failed restore as its
 	// own error, so it is recorded here rather than reported.
-	if err := d.openRestored(ctx, entry, openContinue); err != nil {
+	if err := d.openRestored(ctx, entry, openContinue); errors.Is(err, errHandoffInProgress) {
+		d.connectAfterOwnership(context.WithoutCancel(ctx), entry, openContinue)
+	} else if err != nil {
 		d.setRun(entry.runID, &acpRun{err: err})
 		d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
 	}
@@ -40,12 +48,35 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 }
 
 // openBehindLaunch opens entry's first session without holding the launch,
-// and reports whether it did: Close waits for the open, and cancels superCtx
-// under s.mu, so none starts once it waits. It takes the run's op lock before
-// the launch returns, so a stop, a mode switch or a resume right after it
-// runs behind the open, and keeps the memory brake off the run's VM, as the
-// launch did until it returned.
+// and reports whether it did. The launch's hold of the session's ownership
+// goes with the open, so the launch returning does not let go of it.
 func (d *acpDriver) openBehindLaunch(ctx context.Context, entry *supervised) bool {
+	d.s.mu.Lock()
+	cid := entry.containerID
+	d.s.mu.Unlock()
+	hold := d.s.takeLaunchHold(entry.runID)
+	opened := d.behindLaunch(entry, func() {
+		d.s.keepLaunchHold(entry.runID, hold)
+		timed := runtime.WithParts(ctx)
+		cpu := d.s.markCPU(timed, cid)
+		d.connectLocked(timed, entry, openNew)
+		runtime.Step(timed, "agent_start")
+		runtime.LogSteps(timed, "scheduler: agent start", append([]any{"run", entry.runID}, cpuAttrs(timed, cpu)...)...)
+	})
+	if !opened {
+		d.s.keepLaunchHold(entry.runID, hold)
+	}
+	return opened
+}
+
+// behindLaunch runs start, which opens entry's first session or sends a
+// claimed spare's its task, without holding the launch, and reports whether
+// it did: Close waits for start, and cancels superCtx under s.mu, so none
+// begins once it waits. It takes the run's op lock before the launch
+// returns, so a stop, a mode switch or a resume right after it runs behind
+// start, and keeps the memory brake off the run's VM, as the launch did
+// until it returned.
+func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 	d.s.mu.Lock()
 	if d.s.superCtx.Err() != nil {
 		d.s.mu.Unlock()
@@ -62,9 +93,7 @@ func (d *acpDriver) openBehindLaunch(ctx context.Context, entry *supervised) boo
 	go func() {
 		defer d.s.wg.Done()
 		defer needed()
-		d.connectLocked(ctx, entry, openNew)
-		runtime.Step(ctx, "agent_start")
-		runtime.LogSteps(ctx, "scheduler: agent start", "run", entry.runID)
+		start()
 		unlock()
 		for {
 			d.mu.Lock()
@@ -112,11 +141,18 @@ func (d *acpDriver) hold(ctx context.Context, run *domain.Run, prompt domain.Age
 	}
 	ctx = context.WithoutCancel(ctx)
 	o.held = append(o.held, func() {
+		d.s.mu.Lock()
+		entry := d.s.runs[run.ID]
+		moving := entry != nil && entry.moving
+		d.s.mu.Unlock()
 		sess, err, _ := d.liveNow(run.ID)
 		var outcome string
-		if err == nil {
+		switch {
+		case moving:
+			err = d.s.movingError(ctx, run.ID)
+		case err == nil:
 			outcome, err = d.prompt(ctx, sess, run, prompt, steer, delivered)
-		} else {
+		default:
 			err = fmt.Errorf("%w: %w", ptyhost.ErrNoSession, err)
 		}
 		// A prompt queued behind a turn reports through prompt's callback.
@@ -163,4 +199,51 @@ func (d *acpDriver) liveStarted(ctx context.Context, run domain.RunID) (*acphost
 		err = fmt.Errorf("%w: the agent is still starting", err)
 	}
 	return sess, err
+}
+
+// setModelAndEffort gives sess the model and effort run asks for, and
+// records a refusal as a notice on the session and, for the model, on the
+// run. A one-shot run's caller ends it on either error.
+func (d *acpDriver) setModelAndEffort(ctx context.Context, sess *acphost.Session, run *domain.Run, profile harness.Profile, oneShot bool) (error, error) {
+	var modelErr error
+	if run.Model != "" {
+		if modelErr = sess.SetModel(ctx, run.Model); modelErr != nil {
+			reason := modelErr.Error()
+			// A one-shot run ends on the error below; a refused live
+			// session keeps the model it reports.
+			refused := !oneShot && acphost.Refused(modelErr)
+			running := sess.Model()
+			// Claude Code's adapter reports its default as "default".
+			if running == "default" || running == run.Model || domain.ValidModel(running) != nil {
+				running = ""
+			}
+			if refused {
+				on := "the agent's default model"
+				if running != "" {
+					on = strconv.Quote(running)
+				}
+				reason = fmt.Sprintf("The agent refused %q, so the session runs on %s: %v", run.Model, on, modelErr)
+			}
+			if err := sess.Notice("error", "Model not set", reason); err != nil {
+				slog.Warn("scheduler: record the model notice", "run", run.ID, "error", err)
+			}
+			if refused {
+				if changed, err := d.s.cfg.Store.RefuseRunModel(ctx, run.ID, run.Model, running, reason); err != nil {
+					slog.Warn("scheduler: record the refused model", "run", run.ID, "error", err)
+				} else if changed {
+					d.s.publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID, Payload: events.RunModelPayload{Model: running}})
+				}
+			}
+		}
+	}
+	// After the model: the levels an agent offers can depend on it.
+	var effortErr error
+	if run.Effort != "" && !profile.ACPEffortArgs {
+		if effortErr = sess.SetEffort(ctx, run.Effort); effortErr != nil {
+			if err := sess.Notice("error", "Effort not set", effortErr.Error()); err != nil {
+				slog.Warn("scheduler: record the effort notice", "run", run.ID, "error", err)
+			}
+		}
+	}
+	return modelErr, effortErr
 }

@@ -17,6 +17,9 @@ func (r *Runtime) DiskUse(context.Context) (map[runtime.ID]int64, error) {
 }
 
 func (r *Runtime) HoldDisks(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("hold the disks of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return fmt.Errorf("vm runtime: %s is not a VM", id)

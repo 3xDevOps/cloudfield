@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -15,19 +17,69 @@ import (
 // account links of either member are revoked, and when demoted, so are
 // the open invitations either created, as member.role does; otherwise
 // the survivor becomes their creator, so a later demotion revokes them.
-func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool) error {
+func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool, now time.Time) error {
 	sur, abs := survivor.ID, absorbed.ID
+	// The merge hands the absorbed member's sessions to the survivor, whose
+	// setting would then cover those with no row of their own, though the
+	// survivor chose nothing there. Each gets an off: the end of a choice
+	// whose member may no longer steer it where the absorbed member's
+	// setting covered it, a handoff's elsewhere. The absorbed member's
+	// setting row stays on its tombstone and covers nothing: no session is
+	// the tombstone's after the move.
+	at, terr := encodeTime(now)
+	if terr != nil {
+		return fmt.Errorf("store: merge: %w", terr)
+	}
+	// Moving the absorbed member's member-scope rules to the survivor must
+	// not leave the survivor two equal active rules, one of which would
+	// stay active after the other is withdrawn.
+	rows, kerr := tx.QueryContext(ctx, `SELECT `+knowledgeCols+knowledgeFrom+`
+		WHERE i.type = 'rule' AND i.scope_kind = 'member' AND i.scope_ref = ? AND i.state = 'active'`, abs)
+	if kerr != nil {
+		return fmt.Errorf("store: merge: read the absorbed member's rules: %w", kerr)
+	}
+	var rules []*KnowledgeItem
+	for rows.Next() {
+		item, serr := scanKnowledge(rows)
+		if serr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("store: merge: read the absorbed member's rules: %w", serr)
+		}
+		rules = append(rules, item)
+	}
+	if kerr = errors.Join(rows.Err(), rows.Close()); kerr != nil {
+		return fmt.Errorf("store: merge: read the absorbed member's rules: %w", kerr)
+	}
+	for _, item := range rules {
+		if item.State != KnowledgeActive {
+			continue
+		}
+		item.ScopeRef = string(sur)
+		if kerr = refuseEqualActiveRule(ctx, tx, item); kerr != nil {
+			return fmt.Errorf("store: merge: rule %s: %w; withdraw one, then merge", item.ID, kerr)
+		}
+	}
+	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
+		SELECT r.id, 'off', CASE WHEN covered THEN ?1 ELSE '' END, ?2, CASE WHEN covered THEN 'steer-lost' ELSE 'handoff' END, ''
+		FROM (SELECT r.id, r.member_id = ?1 AND r.home_member_id = ?1 AND EXISTS (SELECT 1 FROM member_auto_allow WHERE member_id = ?1)
+				AND r.id NOT IN (SELECT run_id FROM run_children WHERE detached = 0 AND parent_run_id <> '') AS covered
+			FROM visible_runs r WHERE r.member_id = ?1 OR r.home_member_id = ?1) r
+		WHERE true
+		ON CONFLICT (run_id) DO NOTHING`, abs, at); ierr != nil {
+		return fmt.Errorf("store: merge: keep the absorbed member's sessions from following the survivor's Always allow setting: %w", ierr)
+	}
 	steps := []struct{ what, query string }{
 		{"account shares", `DELETE FROM account_shares WHERE owner_member_id = ?1 OR (owner_member_id = ?2 AND grantee_member_id = ?1)`},
 		{"account shares", `UPDATE OR IGNORE account_shares SET grantee_member_id = ?2 WHERE grantee_member_id = ?1`},
 		{"account shares", `DELETE FROM account_shares WHERE grantee_member_id = ?1`},
 		{"run steerers", `UPDATE OR IGNORE run_steerers SET member_id = ?2 WHERE member_id = ?1`},
 		{"run steerers", `DELETE FROM run_steerers WHERE member_id = ?1
-			OR (member_id = ?2 AND run_id IN (SELECT id FROM runs WHERE member_id IN (?1, ?2)))`},
+			OR (member_id = ?2 AND run_id IN (SELECT id FROM visible_runs WHERE member_id IN (?1, ?2)))`},
 		{"account links", `DELETE FROM identity_invitations WHERE consumed_at IS NULL AND member_id IN (?1, ?2)`},
 		{"identities", `UPDATE member_identities SET member_id = ?2 WHERE member_id = ?1`},
 		{"devices", `UPDATE member_devices SET member_id = ?2 WHERE member_id = ?1`},
 		{"runs", `UPDATE runs SET member_id = ?2 WHERE member_id = ?1`},
+		{"questions", `UPDATE questions SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"run accounts", `UPDATE runs SET account_member_id = ?2 WHERE account_member_id = ?1`},
 		{"run homes", `UPDATE runs SET home_member_id = ?2 WHERE home_member_id = ?1`},
 		{"run accounts", `UPDATE runs SET requested_account_member_id = ?2 WHERE requested_account_member_id = ?1`},
@@ -35,6 +87,20 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 			WHERE instr(fallback_order, '"' || ?1 || '"') > 0`},
 		{"run child settings", `UPDATE runs SET children_set_by = ?2 WHERE children_set_by = ?1`},
 		{"subsessions", `UPDATE run_children SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		// A key the survivor has used stays its own: a launch under it must
+		// not answer the survivor's request, so it moves without the key.
+		{"waiting launches' keys", `UPDATE launch_intents SET idempotency_key = ''
+			WHERE member_id = ?1 AND idempotency_key IN (
+				SELECT idempotency_key FROM run_launch_receipts WHERE member_id = ?2
+				UNION SELECT idempotency_key FROM launch_intents WHERE member_id = ?2)`},
+		// A retry of the absorbed member's launch is the survivor's now and
+		// must be answered with its session: its receipt moves, a reserved
+		// one too, except under a key the survivor holds, which stays the
+		// survivor's alone.
+		{"launch receipts", `UPDATE OR IGNORE run_launch_receipts SET member_id = ?2
+			WHERE member_id = ?1 AND idempotency_key NOT IN (SELECT idempotency_key FROM launch_intents WHERE member_id = ?2)`},
+		{"launch receipts", `DELETE FROM run_launch_receipts WHERE member_id = ?1`},
+		{"waiting launches", `UPDATE launch_intents SET member_id = ?2 WHERE member_id = ?1`},
 		{"subsessions", `UPDATE run_children SET account_member_id = ?2 WHERE account_member_id = ?1`},
 		{"subsession fallback order", `UPDATE run_children SET fallback_order = replace(fallback_order, '"' || ?1 || '"', '"' || ?2 || '"')
 			WHERE instr(fallback_order, '"' || ?1 || '"') > 0`},
@@ -59,12 +125,22 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 				l.source, l.updated_at
 			FROM launch_defaults l WHERE l.account_member_id = ?1 OR instr(l.fallback_order, '"' || ?1 || '"') > 0`},
 		{"memory pins", `UPDATE memory SET pinned_by = ?2 WHERE pinned_by = ?1`},
+		{"knowledge pins", `UPDATE knowledge_items SET pinned_by = ?2 WHERE pinned_by = ?1`},
+		{"knowledge owners", `UPDATE knowledge_items SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		{"knowledge member scopes", `UPDATE knowledge_items SET scope_ref = ?2 WHERE scope_kind = 'member' AND scope_ref = ?1`},
+		{"context packs given", `UPDATE knowledge_deliveries SET member_id = ?2 WHERE member_id = ?1`},
 		{"workspace grants", `UPDATE OR IGNORE workspace_grants SET member_id = ?2 WHERE member_id = ?1`},
 		{"workspace grants", `DELETE FROM workspace_grants WHERE member_id = ?1`},
+		// The absorbed member's home is not the survivor's: which hosts may
+		// serve the survivor's home stays the survivor's choice.
+		{"hosts serving the home", `DELETE FROM host_members WHERE member_id = ?1`},
 		{"workspace owners", `UPDATE workspaces SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"connectors", `UPDATE connectors SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `UPDATE OR IGNORE slack_links SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `DELETE FROM slack_links WHERE member_id = ?1`},
+		// A person who chose off for new logins on either side gets no
+		// login shared they did not choose.
+		{"share new logins", `UPDATE members SET share_new_logins = share_new_logins AND (SELECT share_new_logins FROM members WHERE id = ?1) WHERE id = ?2`},
 		{"merge records", `UPDATE member_merges SET survivor_id = ?2 WHERE survivor_id = ?1`},
 		{"tombstones", `UPDATE members SET merged_into = ?2 WHERE merged_into = ?1`},
 		{"tombstone", `UPDATE members SET merged_into = ?2, public_key = '', tailnet_login = '' WHERE id = ?1`},

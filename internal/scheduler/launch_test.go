@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -87,6 +88,44 @@ func TestKillAtAdmissionStopsTheLaunch(t *testing.T) {
 		t.Fatalf("abandoned reason = %q, want killed", r.Reason)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(admitted.ID)) == nil })
+}
+
+// A parent's stop that lands while its child is still being admitted asks
+// whether the child is still the parent's; a refusal records nothing and
+// the launch goes on.
+func TestRefusedStopForParentAtAdmissionLetsTheLaunchFinish(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+
+	detached := errors.New("handed off meanwhile")
+	var stopErr error
+	killed := true
+	stop := func() {
+		active, err := e.db.ListActiveRuns(ctx)
+		if err != nil || len(active) != 1 {
+			t.Errorf("active sessions at admission = %v, %v; want the admitted run", active, err)
+			return
+		}
+		stopErr = e.sched.StopForParent(ctx, active[0].ID, "run-parent", func() error { return detached })
+		e.sched.mu.Lock()
+		killed = e.sched.pending[active[0].ID].killRequested
+		e.sched.mu.Unlock()
+	}
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "child at admission", "fake", domain.LaunchTUI, domain.LaunchOptions{Admitted: stop})
+	if err != nil {
+		t.Fatalf("launch whose parent's stop was refused: %v", err)
+	}
+	if !errors.Is(stopErr, detached) {
+		t.Fatalf("stop of a child handed off meanwhile = %v, want %v", stopErr, detached)
+	}
+	if killed {
+		t.Fatal("a refused stop recorded a stop request")
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if got := e.git.commitsFor(run.ID); len(got) != 0 {
+		t.Fatalf("commits = %v, want none", got)
+	}
 }
 
 func TestLaunchStoresTheLinearIssue(t *testing.T) {

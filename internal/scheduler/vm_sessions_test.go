@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -29,7 +31,8 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	profile := harness.Profile{Name: "agent", VMState: []harness.VMState{{Dir: ".agent/db", Env: "AGENT_DB_HOME"}, {Dir: ".agent/index", Seed: []string{"login.json"}}}}
+	profile := harness.Profile{Name: "agent", VMState: []harness.VMState{{Dir: ".agent/db", Env: "AGENT_DB_HOME"}, {Dir: ".agent/index", Seed: []string{"login.json"}}},
+		VMCacheEnv: map[string]string{"AGENT_MODULES": "agent/modules"}}
 	run := &domain.Run{ID: "run-1"}
 	member := &domain.Member{ID: "member"}
 	for _, vm := range []bool{false, true} {
@@ -53,10 +56,13 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 			t.Errorf("VM %v: the index's login is seeded: %v", vm, seeded)
 		}
 		if !vm {
-			if len(state) != 0 || plan.Env["AGENT_DB_HOME"] != "" {
-				t.Errorf("a Docker session got VM state: %+v, %q", state, plan.Env["AGENT_DB_HOME"])
+			if len(state) != 0 || plan.Env["AGENT_DB_HOME"] != "" || plan.Env["AGENT_MODULES"] != "" {
+				t.Errorf("a Docker session got VM state: %+v, %q, %q", state, plan.Env["AGENT_DB_HOME"], plan.Env["AGENT_MODULES"])
 			}
 			continue
+		}
+		if got := plan.Env["AGENT_MODULES"]; got != "/aether-cache/agent/modules" {
+			t.Errorf("AGENT_MODULES %q, want a directory of the member's caches", got)
 		}
 		disk := filepath.Join(s.vmDatabasesRoot(), "run-1")
 		if len(state) != 2 || state[0].HostPath != disk || state[1].HostPath != disk || state[0].Subpath != "0" || state[1].Subpath != "1" ||
@@ -106,12 +112,133 @@ func TestAVMSessionSeedsALoginMountedInsideItsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	login := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == "" })
+	login := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool {
+		return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountPinned
+	})
 	state := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/root/.copilot" && m.Kind == runtime.MountState })
 	seed := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool {
 		return m.ContainerPath == "/root/.copilot/config.json" && m.Kind == runtime.MountSeed
 	})
 	if login < 0 || state < login || seed < state {
 		t.Fatalf("login %d, state %d, seed %d in %+v", login, state, seed, plan.Mounts)
+	}
+}
+
+// A login pinned over its own path is marked pinned only where sessions run
+// in VMs, whose file helper reads the mark.
+func TestPinnedLoginsAreMarkedOnlyOnVMServers(t *testing.T) {
+	t.Parallel()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), filepath.Join(t.TempDir(), "home-caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homePath, err := homes.Path("member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := []string{".claude/.credentials.json", ".claude/.claude.json", ".claude/.config.json", ".gemini/oauth_creds.json"}
+	for _, rel := range pinned {
+		if err = os.MkdirAll(filepath.Join(homePath, filepath.Dir(rel)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(homePath, rel), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, vm := range []bool{false, true} {
+		s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, StateDir: t.TempDir()}}
+		want := runtime.MountKind("")
+		if vm {
+			s.cfg.Runtime, want = vmRuntime{}, runtime.MountPinned
+		}
+		pins, err := s.pinnedLogins(t.Context(), "member", homePath, "/root", nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rel := range pinned {
+			i := slices.IndexFunc(pins, func(m runtime.Mount) bool { return m.Subpath == rel })
+			if i < 0 || pins[i].Kind != want {
+				t.Errorf("VM %v: pin of %s at %d in %+v, want kind %q", vm, rel, i, pins, want)
+			}
+		}
+	}
+}
+
+// A terminal VM kept from a server that did not mark pinned logins starts
+// again at its next open instead of being replaced; one made now carries
+// the mark.
+func TestAKeptTerminalOutlivesThePinnedMark(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)} })
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, home, ".claude/.credentials.json", `{"made":"up"}`)
+	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatalf("StopTerminal: %v", err)
+	}
+	c, err := e.rt.get(runtime.ID(first.ContainerID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	pin := slices.IndexFunc(c.spec.Mounts, func(m runtime.Mount) bool { return m.Subpath == ".claude/.credentials.json" })
+	marked := pin >= 0 && c.spec.Mounts[pin].Kind == runtime.MountPinned
+	// The spec the terminal's fingerprint was taken from, before
+	// createContainer added the CLOUDFIELD_ names.
+	spec := c.spec
+	spec.Mounts, spec.Env = slices.Clone(spec.Mounts), maps.Clone(spec.Env)
+	maps.DeleteFunc(spec.Env, func(k, _ string) bool { return strings.HasPrefix(k, "CLOUDFIELD_") })
+	standard := e.sched.legacyImageName(e.cfg.StandardImage)
+	same := terminalFingerprint(spec, standard) == c.spec.Fingerprint
+	for i := range spec.Mounts {
+		if spec.Mounts[i].Kind == runtime.MountPinned {
+			spec.Mounts[i].Kind = ""
+		}
+	}
+	c.spec.Mounts, c.spec.Fingerprint = spec.Mounts, terminalFingerprint(spec, standard)
+	e.rt.mu.Unlock()
+	if !marked || !same {
+		t.Fatalf("a terminal made now pins %+v (marked %v), its fingerprint taken again matches: %v", c.spec.Mounts, marked, same)
+	}
+	reopened, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+	if err != nil || reopened.ContainerID != first.ContainerID {
+		t.Fatalf("reopen = %+v, %v, want the kept terminal %q", reopened, err, first.ContainerID)
+	}
+}
+
+// A terminal VM's /tmp is on its own disk, not the file service, which shows
+// every file as the terminal user's; a Docker terminal's mounts, and so its
+// fingerprint, stay as they were.
+func TestATerminalVMKeepsTmpOnItsDisk(t *testing.T) {
+	t.Parallel()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), filepath.Join(t.TempDir(), "home-caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, vm := range []bool{false, true} {
+		s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, StateDir: t.TempDir()}}
+		want := runtime.MountKind("")
+		if vm {
+			s.cfg.Runtime, want = vmRuntime{}, runtime.MountScratch
+		}
+		plan, err := s.BuildEnvironmentPlan(t.Context(), nil, nil, &domain.Member{ID: "member"}, harness.Profile{}, EnvironmentPurposeTerminal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmp := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/tmp" })
+		if tmp < 0 || plan.Mounts[tmp].Kind != want {
+			t.Errorf("VM %v: /tmp mount %d in %+v, want kind %q", vm, tmp, plan.Mounts, want)
+		}
 	}
 }

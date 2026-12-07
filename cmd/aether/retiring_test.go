@@ -27,11 +27,11 @@ const (
 )
 
 func TestRetiringNotice(t *testing.T) {
-	const (
-		noDate   = "cloudfield: https://old.example.test says it is retiring and that its new address is https://new.example.test.\n"
-		withDate = "cloudfield: https://old.example.test says it is retiring on 2027-03-01 and that its new address is https://new.example.test.\n"
+	var (
+		noDate   = cli.SelfCommand() + ": https://old.example.test says it is retiring and that its new address is https://new.example.test.\n"
+		withDate = cli.SelfCommand() + ": https://old.example.test says it is retiring on 2027-03-01 and that its new address is https://new.example.test.\n"
 		confirm  = "Confirm that address with whoever runs the edge before you sign in there.\n"
-		login    = "Sign in there with: cloudfield login --edge https://new.example.test\n"
+		login    = named("Sign in there with: cloudfield login --edge https://new.example.test\n")
 		guide    = "Moving links and the sync daemon, and signing out of https://old.example.test: " + movingGuide + "\n"
 	)
 	at := func(links ...cli.NamedLink) cli.Config { return cli.Config{Links: links} }
@@ -65,7 +65,7 @@ func TestRetiringNotice(t *testing.T) {
 			)}, "", true,
 			noDate + login + "The link \"work box\" (server " + testServerID + ") still names https://old.example.test.\n" + guide},
 		{"the built-in default named by a self-hosted address", edgeclient.Retiring{Replacement: edgeclient.DefaultURL}, cli.EdgeHoldings{SignedIn: []string{oldEdge}}, "", true,
-			"cloudfield: https://old.example.test says it is retiring and that its new address is " + edgeclient.DefaultURL + ".\n" + confirm + guide},
+			cli.SelfCommand() + ": https://old.example.test says it is retiring and that its new address is " + edgeclient.DefaultURL + ".\n" + confirm + guide},
 		{"daemon unit at another address", edgeclient.Retiring{Replacement: newEdge}, cli.EdgeHoldings{SignedIn: []string{newEdge}}, "https://other.example.test", true,
 			noDate + guide},
 	} {
@@ -103,7 +103,7 @@ func TestRetiringNoticeForTheSameEdge(t *testing.T) {
 func TestRetiringNoticeQuotesTheReplacement(t *testing.T) {
 	const v6 = "https://[2001:db8::1]:8443"
 	got := retiringNotice(oldEdge, edgeclient.Retiring{Replacement: v6}, cli.EdgeHoldings{Config: cli.Config{Links: []cli.NamedLink{{Name: "v6", EdgeURL: v6}}}}, "", true)
-	if want := "Sign in there with: cloudfield login --edge 'https://[2001:db8::1]:8443'\n"; !strings.Contains(got, want) {
+	if want := named("Sign in there with: cloudfield login --edge 'https://[2001:db8::1]:8443'\n"); !strings.Contains(got, want) {
 		t.Fatalf("notice:\n%s\nwant it to contain %q", got, want)
 	}
 }
@@ -111,7 +111,7 @@ func TestRetiringNoticeQuotesTheReplacement(t *testing.T) {
 // The notice for a hosted address offers sign-in at the built-in edge.
 func TestRetiringNoticeFromAHostedAddress(t *testing.T) {
 	got := retiringNotice(edgeclient.FormerURL, edgeclient.Retiring{Replacement: edgeclient.DefaultURL}, cli.EdgeHoldings{SignedIn: []string{edgeclient.FormerURL}}, "", true)
-	if want := "Sign in there with: cloudfield login --edge " + edgeclient.DefaultURL + "\n"; !strings.Contains(got, want) {
+	if want := named("Sign in there with: cloudfield login --edge ") + edgeclient.DefaultURL + "\n"; !strings.Contains(got, want) {
 		t.Fatalf("notice:\n%s\nwant it to contain %q", got, want)
 	}
 }
@@ -234,7 +234,7 @@ func TestRetiringNoticeAfterACommand(t *testing.T) {
 				}
 				return
 			}
-			if !strings.HasPrefix(stderr.String(), "cloudfield: "+edge.URL+" ") || !strings.Contains(stderr.String(), tc.want) {
+			if !strings.HasPrefix(stderr.String(), cli.SelfCommand()+": "+edge.URL+" ") || !strings.Contains(stderr.String(), tc.want) {
 				t.Fatalf("stderr = %q, want it to contain %q", stderr.String(), tc.want)
 			}
 		})
@@ -292,21 +292,21 @@ func TestLogoutAtARetiredAddress(t *testing.T) {
 			notified + "Device dev-1 may still be signed in; ask whoever runs the edge for the address of its Devices page and revoke it there.\n", ""},
 		{"retired, signed in at the replacement", http.StatusGone, retired, map[string]string{newEdge: "https://auth.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://auth.new.example.test/devices.\n" +
-				"still signed in to new.example.test; sign out there with: aether logout --edge https://new.example.test\n", ""},
+				named("still signed in to new.example.test; sign out there with: cloudfield logout --edge https://new.example.test\n"), ""},
 		{"retired, signed in at two spellings of the replacement", http.StatusGone, retired,
 			map[string]string{newEdge + ":443": "https://other.new.example.test", newEdge: "https://auth.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://auth.new.example.test/devices.\n" +
-				"still signed in to new.example.test; sign out there with: aether logout --edge https://new.example.test\n" +
-				"still signed in to new.example.test:443; sign out there with: aether logout --edge https://new.example.test:443\n", ""},
+				named("still signed in to new.example.test; sign out there with: cloudfield logout --edge https://new.example.test\n") +
+				named("still signed in to new.example.test:443; sign out there with: cloudfield logout --edge https://new.example.test:443\n"), ""},
 		{"retired, a malformed record at the other spelling", http.StatusGone, retired,
 			map[string]string{newEdge + ":443": "not an origin", newEdge: "https://auth.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://auth.new.example.test/devices.\n" +
-				"still signed in to new.example.test; sign out there with: aether logout --edge https://new.example.test\n" +
-				"still signed in to new.example.test:443; sign out there with: aether logout --edge https://new.example.test:443\n", ""},
+				named("still signed in to new.example.test; sign out there with: cloudfield logout --edge https://new.example.test\n") +
+				named("still signed in to new.example.test:443; sign out there with: cloudfield logout --edge https://new.example.test:443\n"), ""},
 		{"retired, signed in at the replacement's other spelling", http.StatusGone, retired,
 			map[string]string{newEdge + ":443": "https://other.new.example.test"}, "dev-1",
 			notified + "Device dev-1 may still be signed in; revoke it on https://other.new.example.test/devices.\n" +
-				"still signed in to new.example.test:443; sign out there with: aether logout --edge https://new.example.test:443\n", ""},
+				named("still signed in to new.example.test:443; sign out there with: cloudfield logout --edge https://new.example.test:443\n"), ""},
 		{"retired, a device id an older release stored", http.StatusGone, retired, nil, "dev-1\u202e\x1b[2J",
 			notified + "Device dev-1??[2J may still be signed in; ask whoever runs the edge for the address of its Devices page and revoke it there.\n", ""},
 		{"gone without retired", http.StatusGone, `{"error":"gone"}`, nil, "dev-1", "", "sign out: SIGNIN refused: gone (HTTP 410); the token is still valid and kept in "},
@@ -361,7 +361,7 @@ func TestEdgeSSHPrintsTheNoticeOnce(t *testing.T) {
 	}
 	testhome.Isolate(t)
 	edge := retiringEdge(t, newEdge)
-	if _, err := captureStdout(t, func() error { return dispatch([]string{"login", "--edge", edge.URL, "--label", "laptop"}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return dispatch([]string{"login", "--edge", edge.URL, "--label", "laptop", "--json"}) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := cli.Save(cli.Config{EdgeURL: edge.URL, ServerID: testServerID, User: "aether", Repo: t.TempDir()}); err != nil {
@@ -377,8 +377,8 @@ func TestEdgeSSHPrintsTheNoticeOnce(t *testing.T) {
 		t.Fatalf("edge-ssh = %v, want exit status 255; stderr: %s", err, stderr.String())
 	}
 	out := stderr.String()
-	if strings.Count(out, "says it is retiring") != 1 || strings.Count(out, "aether edge-ssh: ") != 1 || strings.Contains(out, "aether: exit status") ||
-		strings.Index(out, "aether edge-ssh: ") > strings.Index(out, "says it is retiring") {
+	if strings.Count(out, "says it is retiring") != 1 || strings.Count(out, named("cloudfield edge-ssh: ")) != 1 || strings.Contains(out, cli.SelfCommand()+": exit status") ||
+		strings.Index(out, named("cloudfield edge-ssh: ")) > strings.Index(out, "says it is retiring") {
 		t.Fatalf("stderr = %q, want the refusal, then the notice once", out)
 	}
 }

@@ -39,7 +39,7 @@ func TestKVMHelperIsNoticedWhenItListens(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = c.Close() })
-			ctx, cancel := context.WithTimeout(t.Context(), bootTimeout)
+			ctx, cancel := context.WithTimeout(t.Context(), BootTimeout)
 			if redial {
 				go func() {
 					tick := time.NewTicker(helperRedial)

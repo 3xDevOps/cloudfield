@@ -238,6 +238,7 @@ func TestTemplateSaveRefusesModelTheAgentCannotTake(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 8, 13, 3, 0, 0, 0, time.UTC)}
 	e := templateEnv(t, clock, func(c *Config) {
 		c.Runs = validatingRuns{fakeRuns: c.Runs.(*fakeRuns)}
+		guardWithCosts(t, c)
 	})
 	control := controlAs(t, e, e.signer)
 	save := protocol.TemplateSaveParams{
@@ -267,6 +268,7 @@ func TestTemplateSaveRefusesAnEffortTheAgentHasNoFlagFor(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 8, 13, 3, 0, 0, 0, time.UTC)}
 	e := templateEnv(t, clock, func(c *Config) {
 		c.Runs = validatingRuns{fakeRuns: c.Runs.(*fakeRuns)}
+		guardWithCosts(t, c)
 	})
 	control := controlAs(t, e, e.signer)
 	save := protocol.TemplateSaveParams{

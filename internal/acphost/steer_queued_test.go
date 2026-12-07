@@ -1,0 +1,341 @@
+package acphost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+// steerQueuedAgent runs a first turn until release closes and records the
+// text of every prompt and steer the agent receives.
+type steerQueuedAgent struct {
+	*mockAgent
+	release chan struct{}
+	mu      sync.Mutex
+	took    []string
+}
+
+func newSteerQueuedAgent(t *testing.T, fix fixture, onSteer func(*mockAgent, json.RawMessage) (any, *acp.RequestError)) *steerQueuedAgent {
+	a := &steerQueuedAgent{mockAgent: newMockAgent(t, fix), release: make(chan struct{})}
+	a.onPrompt = func(_ *mockAgent, call promptCall) (any, *acp.RequestError) {
+		a.record("prompt", call.params.Prompt)
+		if strings.Contains(string(call.params.Prompt), "first") {
+			<-a.release
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	a.onSteer = func(m *mockAgent, params json.RawMessage) (any, *acp.RequestError) {
+		var p struct {
+			Prompt json.RawMessage `json:"prompt"`
+		}
+		_ = json.Unmarshal(params, &p)
+		a.record("steer", p.Prompt)
+		return onSteer(m, params)
+	}
+	return a
+}
+
+func (a *steerQueuedAgent) record(how string, prompt json.RawMessage) {
+	var blocks []acp.ContentBlock
+	_ = json.Unmarshal(prompt, &blocks)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.took = append(a.took, how+" "+blocksText(blocks))
+}
+
+func (a *steerQueuedAgent) received() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.took...)
+}
+
+func (a *steerQueuedAgent) await(t *testing.T, want ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		got := a.received()
+		if strings.Join(got, "|") == strings.Join(want, "|") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the agent received %q, want %q", got, want)
+		}
+	}
+}
+
+func injected(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+	return map[string]any{"outcome": OutcomeInjected}, nil
+}
+
+// queueBehindFirst starts the first turn and queues each text under its own
+// tag, returning their delivery reports.
+func queueBehindFirst(t *testing.T, s *Session, a *steerQueuedAgent, texts ...string) map[string]deliveries {
+	t.Helper()
+	if _, err := s.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.await(t, "prompt first")
+	reports := map[string]deliveries{}
+	for _, text := range texts {
+		reports[text] = make(deliveries, 2)
+		if r, err := s.Prompt(WithTag(context.Background(), text), textPrompt(text), false, reports[text].report); err != nil || r.Outcome != OutcomeQueued {
+			t.Fatalf("queue %s: %+v %v", text, r, err)
+		}
+	}
+	return reports
+}
+
+func TestSteerQueuedDeliversOnceAndKeepsTheRestInOrder(t *testing.T) {
+	t.Parallel()
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	s, rec := startMock(t, a.mockAgent, Config{})
+	reports := queueBehindFirst(t, s, a, "a", "b", "c")
+	if r, err := s.SteerQueued(context.Background(), "b"); err != nil || r.Outcome != OutcomeInjected {
+		t.Fatalf("SteerQueued = %+v, %v", r, err)
+	}
+	if err := reports["b"].next(t); err != nil {
+		t.Fatalf("b reported %v", err)
+	}
+	if _, err := s.SteerQueued(context.Background(), "b"); !errors.Is(err, ErrNotQueued) {
+		t.Fatalf("a second SteerQueued = %v, want ErrNotQueued", err)
+	}
+	if got := s.State().Queued; got != 2 {
+		t.Fatalf("queued = %d, want a and c", got)
+	}
+	close(a.release)
+	a.await(t, "prompt first", "steer b", "prompt a", "prompt c")
+	for _, text := range []string{"a", "c"} {
+		if err := reports[text].next(t); err != nil {
+			t.Fatalf("%s reported %v", text, err)
+		}
+	}
+	rec.waitIdle(t)
+	reports["b"].none(t)
+}
+
+func TestSteerQueuedSendsNothingForAPromptNotQueued(t *testing.T) {
+	t.Parallel()
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	s, _ := startMock(t, a.mockAgent, Config{})
+	reports := queueBehindFirst(t, s, a, "a")
+	for _, tag := range []string{"missing", ""} {
+		if _, err := s.SteerQueued(context.Background(), tag); !errors.Is(err, ErrNotQueued) {
+			t.Fatalf("SteerQueued(%q) = %v, want ErrNotQueued", tag, err)
+		}
+	}
+	if a.called(methodSteering) || s.State().Queued != 1 {
+		t.Fatalf("steered %v, queued %d; want nothing sent and a still queued", a.called(methodSteering), s.State().Queued)
+	}
+	close(a.release)
+	if err := reports["a"].next(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSteerQueuedLeavesThePromptQueuedForAnAgentWithoutSteering(t *testing.T) {
+	t.Parallel()
+	fix := loadFixture(t, "claude")
+	var init map[string]json.RawMessage
+	if err := json.Unmarshal(fix.Initialize, &init); err != nil {
+		t.Fatal(err)
+	}
+	delete(init, "_meta")
+	var err error
+	if fix.Initialize, err = json.Marshal(init); err != nil {
+		t.Fatal(err)
+	}
+	a := newSteerQueuedAgent(t, fix, injected)
+	s, _ := startMock(t, a.mockAgent, Config{})
+	if s.Info().Steering {
+		t.Fatal("the fixture still advertises steering")
+	}
+	reports := queueBehindFirst(t, s, a, "a")
+	if _, err := s.SteerQueued(context.Background(), "a"); !errors.Is(err, ErrNoSteering) {
+		t.Fatalf("SteerQueued = %v, want ErrNoSteering", err)
+	}
+	if s.State().Queued != 1 {
+		t.Fatal("the prompt left the queue")
+	}
+	close(a.release)
+	a.await(t, "prompt first", "prompt a")
+	if err := reports["a"].next(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The turn ends while the steer is on its way, so the agent answers
+// promptRequired: the prompt starts the next turn, once.
+func TestSteerQueuedStartsATurnWhenTheTurnEndedMeanwhile(t *testing.T) {
+	t.Parallel()
+	answer := make(chan struct{})
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+		<-answer
+		return map[string]any{"outcome": "promptRequired"}, nil
+	})
+	s, rec := startMock(t, a.mockAgent, Config{})
+	reports := queueBehindFirst(t, s, a, "a")
+	steered := make(chan error, 1)
+	go func() {
+		r, err := s.SteerQueued(context.Background(), "a")
+		if err == nil && r.Outcome != OutcomeSent {
+			err = errors.New("outcome " + r.Outcome)
+		}
+		steered <- err
+	}()
+	a.await(t, "prompt first", "steer a")
+	close(a.release)
+	rec.waitIdle(t)
+	close(answer)
+	if err := <-steered; err != nil {
+		t.Fatal(err)
+	}
+	if err := reports["a"].next(t); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	a.await(t, "prompt first", "steer a", "prompt a")
+	reports["a"].none(t)
+}
+
+// A steer the agent answered with an error may have reached it: the prompt
+// is not queued again, so the turn's end does not send it a second time.
+func TestSteerQueuedDoesNotQueueAgainAfterAFailedSteer(t *testing.T) {
+	t.Parallel()
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+		return nil, &acp.RequestError{Code: -32603, Message: "steer failed"}
+	})
+	s, rec := startMock(t, a.mockAgent, Config{})
+	reports := queueBehindFirst(t, s, a, "a", "b")
+	if _, err := s.SteerQueued(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), "steer failed") {
+		t.Fatalf("SteerQueued = %v, want the agent's error", err)
+	}
+	if s.State().Queued != 1 {
+		t.Fatalf("queued = %d, want b alone", s.State().Queued)
+	}
+	close(a.release)
+	if err := reports["b"].next(t); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	a.await(t, "prompt first", "steer a", "prompt b")
+	reports["a"].none(t)
+}
+
+// A detach while the steer is out hands on the queue without the prompt;
+// the agent then refuses the steer, so the prompt is reported unsent rather
+// than left with nobody to send or settle it.
+func TestSteerQueuedReportsThePromptUnsentWhenTheSessionDetachedMeanwhile(t *testing.T) {
+	t.Parallel()
+	answer := make(chan struct{})
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+		<-answer
+		return map[string]any{"outcome": "promptRequired"}, nil
+	})
+	s, _ := startMock(t, a.mockAgent, Config{})
+	defer close(a.release)
+	reports := queueBehindFirst(t, s, a, "a")
+	steered := make(chan error, 1)
+	go func() {
+		_, err := s.SteerQueued(context.Background(), "a")
+		steered <- err
+	}()
+	a.await(t, "prompt first", "steer a")
+	if handed := s.Detach(); len(handed) != 0 {
+		t.Fatalf("Detach handed on %d prompts, want none", len(handed))
+	}
+	close(answer)
+	if err := <-steered; !errors.Is(err, ErrPromptUnsent) {
+		t.Fatalf("SteerQueued = %v, want ErrPromptUnsent", err)
+	}
+	if err := reports["a"].next(t); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a reported %v, want ErrClosed", err)
+	}
+}
+
+// A queued prompt's notice is recorded once: its mark travels with it to
+// the session that adopts it, and a prompt no longer queued gets none.
+func TestNoticeQueuedRecordsOncePerPrompt(t *testing.T) {
+	t.Parallel()
+	detachedAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	adoptingAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	detached, _ := startMock(t, detachedAgent.mockAgent, Config{})
+	adopting, _ := startMock(t, adoptingAgent.mockAgent, Config{})
+	defer close(detachedAgent.release)
+	defer close(adoptingAgent.release)
+	queueBehindFirst(t, detached, detachedAgent, "a")
+	n := Notice{Severity: "info", Title: "Message queued behind the turn", Description: "a"}
+	if ok, err := detached.NoticeQueued("a", n); !ok || err != nil {
+		t.Fatalf("first notice = %v, %v; want recorded", ok, err)
+	}
+	if ok, err := detached.NoticeQueued("a", n); ok || err != nil {
+		t.Fatalf("second notice = %v, %v; want none", ok, err)
+	}
+	if ok, err := detached.NoticeQueued("gone", n); ok || err != nil {
+		t.Fatalf("notice of a prompt not queued = %v, %v; want none", ok, err)
+	}
+	queued := detached.Detach()
+	if _, err := adopting.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	adoptingAgent.await(t, "prompt first")
+	if !adopting.Requeue(queued) {
+		t.Fatal("the adopting session refused the prompts")
+	}
+	if b := adopting.QueuedBehind(); len(b) != 1 || !b[0].Noticed {
+		t.Fatalf("adopted queue = %+v, want a noticed", b)
+	}
+	if ok, err := adopting.NoticeQueued("a", n); ok || err != nil {
+		t.Fatalf("notice after adoption = %v, %v; want none", ok, err)
+	}
+	if got := ofKind(items(t, adopting), KindNotice); len(got) != 0 {
+		t.Fatalf("the adopting session recorded %d notices", len(got))
+	}
+}
+
+// A prompt that waited for a turn to end is built again by its sender as
+// it is sent: at a steer of it, and at the turn it starts in the session
+// that adopts it; each says once when the agent has it. A prompt that
+// started its turn at once is sent as given.
+func TestAQueuedPromptIsBuiltAgainWhenSent(t *testing.T) {
+	t.Parallel()
+	detachedAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	adoptingAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	detached, _ := startMock(t, detachedAgent.mockAgent, Config{})
+	adopting, _ := startMock(t, adoptingAgent.mockAgent, Config{})
+	defer close(detachedAgent.release)
+	var done atomic.Int32
+	rebuild := WithRebuild(context.Background(), func(_ context.Context, blocks []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		return append(slices.Clip(blocks), acp.TextBlock(" as it stands")), func() { done.Add(1) }
+	})
+	if _, err := detached.Prompt(rebuild, textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	detachedAgent.await(t, "prompt first")
+	for _, text := range []string{"a", "b"} {
+		if r, err := detached.Prompt(WithTag(rebuild, text), textPrompt(text), false, nil); err != nil || r.Outcome != OutcomeQueued {
+			t.Fatalf("queue %s: %+v %v", text, r, err)
+		}
+	}
+	if r, err := detached.SteerQueued(context.Background(), "b"); err != nil || r.Outcome != OutcomeInjected {
+		t.Fatalf("SteerQueued = %+v, %v", r, err)
+	}
+	detachedAgent.await(t, "prompt first", "steer b as it stands")
+	queued := detached.Detach()
+	if _, err := adopting.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	adoptingAgent.await(t, "prompt first")
+	if !adopting.Requeue(queued) {
+		t.Fatal("the adopting session refused the prompts")
+	}
+	close(adoptingAgent.release)
+	adoptingAgent.await(t, "prompt first", "prompt a as it stands")
+	waitFor(t, "each rebuilt prompt's end", func() bool { return done.Load() == 2 })
+}

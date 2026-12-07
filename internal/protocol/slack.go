@@ -48,4 +48,7 @@ type SlackLinkResult struct {
 // SlackUnlinkResult is the link as it was before its removal.
 type SlackUnlinkResult struct {
 	Link SlackLink `json:"link"`
+	// LastMessageError is why the link's last message, sent before it
+	// ended, did not reach Slack.
+	LastMessageError string `json:"last_message_error,omitempty"`
 }

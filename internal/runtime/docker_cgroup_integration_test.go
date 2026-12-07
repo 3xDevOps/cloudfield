@@ -86,16 +86,37 @@ func TestDockerSessionCgroupParent(t *testing.T) {
 			t.Fatalf("/proc/<pid>/cgroup = %q, want it under %s", cgroup, leaf)
 		}
 
-		if err = d.Pause(t.Context(), tc.id); err != nil {
-			t.Fatalf("Pause: %v", err)
-		}
-		if err = d.Resume(t.Context(), tc.id); err != nil {
-			t.Fatalf("Resume: %v", err)
-		}
 		code, stdout, stderr, execErr := d.Exec(t.Context(), tc.id, []string{"echo", "ok"}, "")
 		if execErr != nil || code != 0 || stdout != "ok\n" {
 			t.Fatalf("Exec = %d, %q, %q, %v", code, stdout, stderr, execErr)
 		}
+
+		// Whether the container froze and thawed is the kernel's to say. An
+		// exec after Resume asks the engine, which marks the container paused
+		// again when containerd's event for the pause arrives after the
+		// unpause. cgroup v1 has no cgroup.events; there only the calls count.
+		frozen := func(want bool) {
+			t.Helper()
+			path, v2 := strings.CutPrefix(strings.TrimSpace(string(cgroup)), "0::")
+			if !v2 {
+				return
+			}
+			events, readErr := os.ReadFile("/sys/fs/cgroup" + path + "/cgroup.events")
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if strings.Contains(string(events), "frozen 1") != want {
+				t.Fatalf("%s/cgroup.events = %q, want frozen %v", path, events, want)
+			}
+		}
+		if err = d.Pause(t.Context(), tc.id); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		frozen(true)
+		if err = d.Resume(t.Context(), tc.id); err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		frozen(false)
 	}
 
 	// Other tests' containers can go away mid-sample; only these two count.

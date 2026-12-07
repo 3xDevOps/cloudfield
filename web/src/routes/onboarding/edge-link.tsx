@@ -19,6 +19,7 @@ import { isApprovalCode, shellQuote } from '@/lib/shell'
 import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeStatus, EdgeStatusNotice, EdgeRefusal, EdgeServer } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
 import { useStore } from '@/store'
+import { useCommandName } from '@/store/hooks'
 import type { Capability } from '@/lib/capability'
 
 const pollMs = 2000
@@ -535,6 +536,7 @@ function retiringNotice(edge: string, notices: EdgeStatus | null) {
 /** What an edge address says of itself, as text: nothing authenticates
  * it, so nothing here fills in or signs in at the address it names. */
 export function RetiringNotice({ edge, notice, signedInThere }: { edge: string; notice: EdgeStatusNotice; signedInThere: boolean }) {
+  const cli = useCommandName()
   return (
     <Callout
       tone={notice.state === 'retired' ? 'failed' : 'needs-you'}
@@ -560,7 +562,7 @@ export function RetiringNotice({ edge, notice, signedInThere }: { edge: string; 
         ) : (
           <>
             Confirm that address with whoever runs the edge before you sign in there. Then run{' '}
-            <span className="whitespace-nowrap font-code">cloudfield login --edge &lt;new address&gt;</span>.
+            <span className="whitespace-nowrap font-code">{cli} login --edge &lt;new address&gt;</span>.
           </>
         )}
       </p>
@@ -693,7 +695,7 @@ function ServerPicker({
       <FormField
         className="self-stretch"
         label="Claim or invite link"
-        help={<>The <span className="font-code">aether://claim</span> link <span className="font-code">aether-server setup</span> printed, valid for 30 minutes (<span className="font-code">sudo aether-server edge claim-code</span> prints a new one), or an invite link from an admin. Claiming makes {accountName(account)} the server&apos;s admin.</>}
+        help={<>The <span className="font-code">aether://claim</span> link <span className="font-code">cloudfield-server setup</span> printed, valid for 30 minutes (<span className="font-code">sudo aether-server edge claim-code</span> prints a new one), or an invite link from an admin. Claiming makes {accountName(account)} the server&apos;s admin.</>}
       >
         <Input className="font-code" autoComplete="off" value={code} disabled={busy} onChange={(e) => setCode(e.target.value)} />
       </FormField>
@@ -723,7 +725,7 @@ function ServerPicker({
       {!retired && notice}
       {!retired && servers?.length === 0 && (
         <p className="text-muted">
-          Your account reaches no servers yet. Paste the claim link <span className="font-code">aether-server setup</span>{' '}
+          Your account reaches no servers yet. Paste the claim link <span className="font-code">cloudfield-server setup</span>{' '}
           printed, or the invite link an admin sent {account.login ?? account.email ?? 'your account'}.
         </p>
       )}

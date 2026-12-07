@@ -39,8 +39,25 @@ func (s *Service) Connect(ctx context.Context, member domain.MemberID, key strin
 	return status, nil
 }
 
+// SaveIfNone saves key without asking Linear, only while member has no
+// key, and returns ErrConnected when member has one.
+func (s *Service) SaveIfNone(member domain.MemberID, key string) error {
+	return s.Keys.PutIfNone(member, key)
+}
+
+// Key returns member's saved key, or ErrNotConnected.
+func (s *Service) Key(member domain.MemberID) (string, error) { return s.Keys.Get(member) }
+
 func (s *Service) Disconnect(member domain.MemberID) error {
 	if err := s.Keys.Delete(member); err != nil && !errors.Is(err, ErrNotConnected) {
+		return err
+	}
+	return nil
+}
+
+// DisconnectKey deletes member's key only while it is still key.
+func (s *Service) DisconnectKey(member domain.MemberID, key string) error {
+	if err := s.Keys.DeleteIfUnchanged(member, key); err != nil && !errors.Is(err, ErrNotConnected) {
 		return err
 	}
 	return nil

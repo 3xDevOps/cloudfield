@@ -27,6 +27,9 @@ var memberRefs = map[string]bool{
 	"member_identities.member_id":              true,
 	"member_merges.survivor_id":                true,
 	"members.merged_into":                      true,
+	"knowledge_items.owner_member_id":          true,
+	"knowledge_items.pinned_by":                true,
+	"knowledge_deliveries.member_id":           true,
 	"memory.pinned_by":                         true,
 	"push_subscriptions.member_id":             true,
 	"run_steerers.member_id":                   true,
@@ -36,6 +39,11 @@ var memberRefs = map[string]bool{
 	"runs.requested_account_member_id":         true,
 	"runs.children_set_by":                     true,
 	"run_children.owner_member_id":             true,
+	"questions.owner_member_id":                true,
+	"questions.answered_by":                    false,
+	"launch_intents.member_id":                 true,
+	"member_auto_allow.member_id":              false,
+	"run_auto_allow.set_by":                    false,
 	"run_children.account_member_id":           true,
 	"child_settings.member_id":                 false,
 	"agent_logins.member_id":                   true,
@@ -76,6 +84,10 @@ var memberRefs = map[string]bool{
 	"member_merge_codes.keep_settings_of":      false,
 	"member_merges.absorbed_id":                false,
 	"member_terminals.member_id":               false,
+	"knowledge_versions.author_member_id":      false,
+	"knowledge_versions.approved_by":           false,
+	"knowledge_items.state_by":                 false,
+	"knowledge_purges.removed_by":              false,
 	"memory.author_member_id":                  false,
 	"profile_heads.member_id":                  false,
 	"profile_snapshots.member_id":              false,
@@ -84,7 +96,7 @@ var memberRefs = map[string]bool{
 	"room_messages.resolved_by":                false,
 	"run_account_segments.account_member_id":   false,
 	"run_cost_deletions.member_id":             false,
-	"run_launch_receipts.member_id":            false,
+	"run_launch_receipts.member_id":            true,
 	"run_costs.member_id":                      false,
 	"server_update_state.pending_requested_by": false,
 	"workspace_budgets.updated_by":             false,
@@ -92,6 +104,18 @@ var memberRefs = map[string]bool{
 	"workspace_grants.member_id":               true,
 	"workspace_grants.granted_by":              false,
 	"workspaces.owner_member_id":               true,
+	"workspaces.questions_set_by":              false,
+	"host_members.member_id":                   false,
+	"host_workspaces.allowed_by":               false,
+	"hosts.enabled_by":                         false,
+	"delegate_grants.member_id":                false,
+	"delegate_grant_versions.written_by":       false,
+	"delegate_ceilings.written_by":             false,
+	"delegate_pauses.member_id":                false,
+	"delegate_actions.member_id":               false,
+	"delegate_pauses.paused_by":                false,
+	"member_events.member_id":                  false,
+	"wake_batches.member_id":                   false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches
@@ -99,6 +123,7 @@ var memberRefs = map[string]bool{
 var notMemberRefs = map[string]string{
 	"member_merges.confirmed_by":         "describes the accepting connection",
 	"evidence_packets.publication_owner": "an enum, not a member",
+	"knowledge_items.superseded_by":      "an item id, not a member",
 	"memory.superseded_by":               "a note id, not a member",
 	"watches.owner_run_id":               "a run id, not a member",
 }
@@ -470,6 +495,121 @@ func TestFailedMergeRestoresTheArchivedHome(t *testing.T) {
 	}
 }
 
+// A merged member's next added login starts off for shares when either
+// side chose off, whichever side's settings it keeps, and the plan shows
+// each side's choice.
+func TestMergeKeepsEitherSidesShareNewLoginsOff(t *testing.T) {
+	for _, offOnSurvivor := range []bool{false, true} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
+		for _, m := range []*domain.Member{a, b} {
+			if err := db.CreateMember(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		off := b.ID
+		if offOnSurvivor {
+			off = a.ID
+		}
+		if err := db.SetShareNewLogins(ctx, off, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Side(off).Settings.ShareNewLogins || !plan.Other(off).Settings.ShareNewLogins {
+			t.Fatalf("plan settings = %+v, %+v; want %s's share_new_logins off and the other's on", plan.Minted.Settings, plan.Proposer.Settings, off)
+		}
+		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now}); err != nil {
+			t.Fatal(err)
+		}
+		if on, err := db.ShareNewLogins(ctx, a.ID); err != nil || on {
+			t.Fatalf("off on the survivor %v: survivor's share_new_logins after the merge = %v, %v; want off", offOnSurvivor, on, err)
+		}
+	}
+}
+
+// A merge that would leave the survivor two equal active member rules of
+// equal reach is refused, naming both, and moves nothing. A survivor's rule
+// proposed from a session that also mounts lib reaches less than a rule
+// written in the workspace alone, so the merge goes ahead beside it.
+func TestMergeRefusesEqualMemberRules(t *testing.T) {
+	for _, fromTwoWorkspaces := range []bool{false, true} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleAdmin}
+		for _, m := range []*domain.Member{a, b} {
+			if err := db.CreateMember(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ws, lib := &domain.Workspace{Name: "api", BaseBranch: domain.DefaultBaseBranch}, &domain.Workspace{Name: "lib", BaseBranch: domain.DefaultBaseBranch}
+		for _, w := range []*domain.Workspace{ws, lib} {
+			if err := db.CreateWorkspace(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.db.ExecContext(ctx, `INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('r-both', ?1, ?2, ?2, 't', 'claude', 'acp', 'completed', 'b', 'w', 1);
+			INSERT INTO run_repos (run_id, position, workspace_id, name, mount_path, base_branch, base_commit) VALUES ('r-both', 1, ?3, 'lib', '/lib', 'main', 'c0')`,
+			ws.ID, a.ID, lib.ID); err != nil {
+			t.Fatal(err)
+		}
+		var rules []string
+		for _, m := range []*domain.Member{a, b} {
+			rule := &KnowledgeItem{WorkspaceID: ws.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeMember, ScopeRef: string(m.ID),
+				Current: KnowledgeVersion{Body: "Answer me in short lines", Source: MemoryFromMember, AuthorID: m.ID}}
+			if fromTwoWorkspaces && m == a {
+				rule.Current.Source, rule.Current.RunID = MemoryFromAgent, "r-both"
+			}
+			if err := db.CreateKnowledge(ctx, rule); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ActivateKnowledge(ctx, ws.ID, rule.ID, 1, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			rules = append(rules, rule.ID)
+		}
+		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now})
+		want := b.ID
+		if fromTwoWorkspaces {
+			want = a.ID
+			if err != nil {
+				t.Errorf("merging beside an equal rule of other reach = %v; want merged", err)
+			}
+		} else if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), rules[0]) || !strings.Contains(err.Error(), rules[1]) {
+			t.Fatalf("merging two members with equal active rules = %v; want a conflict naming %v", err, rules)
+		}
+		if got, _, err := db.GetKnowledge(ctx, ws.ID, rules[1], nil); err != nil || got.ScopeRef != string(want) {
+			t.Errorf("B's rule after the merge (from two workspaces %v) = %+v, %v; want it for %s", fromTwoWorkspaces, got, err, want)
+		}
+	}
+}
+
 // When the merged member stays an admin, the open invitations the absorbed
 // admin created become the survivor's, so demoting the survivor revokes
 // them.
@@ -600,4 +740,83 @@ func checkForeignKeysDB(db *DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	return checkForeignKeys(tx)
+}
+
+// A merge moves every launch receipt of the absorbed member to the survivor,
+// receipts still reserved included, except under a key the survivor holds:
+// there the survivor's receipt or launch stays, and the absorbed member's
+// receipt goes with its tombstone.
+func TestMergeMovesLaunchReceiptsTheSurvivorDoesNotHold(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	survivor := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+	absorbed := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
+	for _, m := range []*domain.Member{survivor, absorbed} {
+		if err := db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := mustCreateWorkspace(t, db)
+	receipts := []struct {
+		member           domain.MemberID
+		key, fingerprint string
+		run              domain.RunID
+	}{
+		{survivor.ID, "k-both", "f-survivor", "run-survivor"},
+		{absorbed.ID, "k-both", "f-absorbed", "run-absorbed"},
+		{absorbed.ID, "k-started", "f-started", "run-started"},
+		{absorbed.ID, "k-reserved", "f-reserved", ""},
+		{absorbed.ID, "k-survivor-waits", "f-absorbed-waits", "run-absorbed-waits"},
+	}
+	for _, r := range receipts {
+		if err := db.ReserveLaunchReceipt(ctx, r.member, r.key, r.fingerprint); err != nil {
+			t.Fatal(err)
+		}
+		if r.run != "" {
+			if err := db.CompleteLaunchReceipt(ctx, r.member, r.key, r.run); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, _, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{MemberID: survivor.ID, WorkspaceID: w.ID, IdempotencyKey: "k-survivor-waits",
+		Method: "run.launch", Params: []byte(`{}`)}, 8, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateMergeCode(ctx, survivor.ID, "code", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := db.PlanMerge(ctx, "code", absorbed.ID, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: absorbed.ID, Keep: survivor.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: survivor.ID, Digest: plan.Digest, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []struct {
+		key, fingerprint string
+		run              domain.RunID
+	}{
+		{"k-both", "f-survivor", "run-survivor"},
+		{"k-started", "f-started", "run-started"},
+		{"k-reserved", "f-reserved", ""},
+	} {
+		run, fingerprint, err := db.LaunchReceipt(ctx, survivor.ID, want.key)
+		if err != nil || run != want.run || fingerprint != want.fingerprint {
+			t.Errorf("the survivor's receipt under %q = %q %q, %v; want %q %q", want.key, run, fingerprint, err, want.run, want.fingerprint)
+		}
+	}
+	if run, fingerprint, err := db.LaunchReceipt(ctx, survivor.ID, "k-survivor-waits"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the survivor's receipt under the key of its waiting launch = %q %q, %v; want none", run, fingerprint, err)
+	}
+	var left int
+	mustScan(t, db, &left, `SELECT COUNT(*) FROM run_launch_receipts WHERE member_id = ?`, absorbed.ID)
+	if left != 0 {
+		t.Errorf("the tombstone keeps %d launch receipts, want none", left)
+	}
 }

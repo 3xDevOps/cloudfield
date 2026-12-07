@@ -25,6 +25,8 @@ type recordingCoordinator struct {
 
 	mu    sync.Mutex
 	files map[domain.RunID]map[string][]byte
+	// onProvision, when set, runs once a run's files are written.
+	onProvision func()
 }
 
 func (r *recordingCoordinator) Provision(ctx context.Context, run domain.RunID, files map[string][]byte) (string, error) {
@@ -39,6 +41,9 @@ func (r *recordingCoordinator) Provision(ctx context.Context, run domain.RunID, 
 		if err := os.WriteFile(filepath.Join(dir, name), body, 0o444); err != nil {
 			return "", err
 		}
+	}
+	if r.onProvision != nil {
+		r.onProvision()
 	}
 	return dir, nil
 }
@@ -93,7 +98,7 @@ func TestHarnessStatusReporterRegistration(t *testing.T) {
 		files:           make(map[domain.RunID]map[string][]byte),
 	}
 	e.sched.UseCoordination(coord, filepath.Join(dir, "runtime", "bin"))
-	settingsPath := path.Join(coordtransport.MountDir, agentstatus.ClaudeSettingsName)
+	settingsPath := path.Join(coordtransport.CloudfieldMountDir, agentstatus.ClaudeSettingsName)
 
 	tui, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add OAuth login", "claude", domain.LaunchTUI)
 	if err != nil {
@@ -200,7 +205,7 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	}
 	e.sched.UseCoordination(coord, filepath.Join(dir, "runtime", "bin"))
 	const workspaceConfig = `{"model":"anthropic/claude-sonnet-4-5"}`
-	const launchConfig = `{"instructions":["/run/aether/instructions.md"],"model":"anthropic/claude-sonnet-4-5","permission":"allow"}`
+	const launchConfig = `{"instructions":["/run/cloudfield/instructions.md"],"model":"anthropic/claude-sonnet-4-5","permission":"allow"}`
 	e.ws.Environment.Variables["OPENCODE_CONFIG_CONTENT"] = workspaceConfig
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
 		t.Fatalf("UpdateWorkspace: %v", err)
@@ -217,7 +222,7 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	if got := spec.Env["OPENCODE_CONFIG_CONTENT"]; got != launchConfig {
 		t.Fatalf("inline config before version selection = %q, want the workspace value with permissions allowed %q", got, launchConfig)
 	}
-	if got := string(coord.file(tui.ID, "opencode-native-v1.json")); !strings.Contains(got, `"permission":"allow"`) || !strings.Contains(got, `"/run/aether/instructions.md"`) {
+	if got := string(coord.file(tui.ID, "opencode-native-v1.json")); !strings.Contains(got, `"permission":"allow"`) || !strings.Contains(got, `"/run/cloudfield/instructions.md"`) {
 		t.Fatalf("V1 inline config %s lost the permission setting or the session instructions", got)
 	}
 	for id, file := range map[string]string{
@@ -280,7 +285,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 	}
 	argv := tuiHarnessCommand(t, e.rt.byName(string(codex.ID)).spec.Command)
 	split := slices.Index(argv, "--")
-	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(nil, nil)[:2]) ||
+	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, nil, nil)[:2]) ||
 		!slices.Equal(argv[split+1:], []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "review the diff"}) ||
 		!slices.ContainsFunc(argv[2:split], func(a string) bool { return strings.HasPrefix(a, "developer_instructions=") }) {
 		t.Fatalf("interactive codex argv = %v, want the terminal attached to an app-server that carries the instructions", argv)
@@ -289,7 +294,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 		t.Fatalf("interactive codex run recorded reporter %s, want %s", got, harness.ReporterFull)
 	}
 
-	extension := path.Join(coordtransport.MountDir, agentstatus.PiExtensionName)
+	extension := path.Join(coordtransport.CloudfieldMountDir, agentstatus.PiExtensionName)
 	for _, name := range []string{"pi", "omp"} {
 		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add a test", name, domain.LaunchTUI)
 		if err != nil {

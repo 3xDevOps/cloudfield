@@ -17,6 +17,7 @@ import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { buildLabel } from '@/lib/version'
 import type { ChannelPointer, ReleaseChannel, ServerReleaseChannelSet } from '@/lib/types'
+import { AutoUpdateRow } from '@/routes/settings/auto-update'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
@@ -29,7 +30,7 @@ const label: Record<ReleaseChannel, string> = { stable: 'Stable', beta: 'Beta', 
 const meaning: Record<ReleaseChannel, string> = {
   stable: 'Tested releases.',
   beta: 'Builds promoted from nightly.',
-  nightly: 'Built from main, at most every 4 hours.',
+  nightly: 'Built from main, at most about once an hour.',
 }
 
 /** The Promote workflow's page; its Run button is what promotes. */
@@ -147,6 +148,7 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
         {notice && <p role="status" className="text-ui-sm text-muted">{notice}</p>}
         {error && <p role="alert" className="max-h-28 overflow-auto min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text">{error}</p>}
       </SettingRow>
+      <AutoUpdateRow client={client} />
       {promotable &&
         (['beta', 'nightly'] as const).map((c) => {
           const pointer = status.channel_pointers?.[c]

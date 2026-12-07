@@ -21,11 +21,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { api, type Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
 import type { ChildLimits } from '@/lib/types'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 /** The permissive default's form value; see the Styleguide in docs/dashboard-frontend.md. */
@@ -47,11 +48,15 @@ export function WorkspaceSettingsDialog({
   const workspace = useStore((s) => s.workspaces[workspaceID])
   const upsertWorkspace = useStore((s) => s.upsertWorkspace)
   const [steerOthers, setSteerOthers] = useState(workspace?.steer_others ?? '')
+  const [questions, setQuestions] = useState(workspace?.questions)
+  // Compared against what the dialog opened with, so a save never re-sends a field another dashboard changed meanwhile.
+  const [opened] = useState({ steerOthers, questions })
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
   const returnFocus = useReturnFocus()
   const limitsOffered = useCapability().hasMethod('workspace.child_limits')
+  const cli = useCommandName()
   const [savedLimits, setSavedLimits] = useState<ChildLimits | null>(null)
   const [limits, setLimits] = useState<Record<keyof ChildLimits, string> | null>(null)
   const [limitsError, setLimitsError] = useState<string | null>(null)
@@ -75,11 +80,11 @@ export function WorkspaceSettingsDialog({
         ? Object.fromEntries(limitFields.filter(({ key }) => Number(limits[key]) !== savedLimits[key]).map(({ key }) => [key, Number(limits[key])]))
         : {}
       if (Object.keys(changed).length > 0) setSavedLimits(await client.workspaceChildLimits(workspaceID, changed))
-      const updated = await client.workspaceSettings({
-        workspace_id: workspaceID,
-        steer_others: steerOthers,
-      })
-      upsertWorkspace(updated)
+      const settings = {
+        ...(steerOthers !== opened.steerOthers && { steer_others: steerOthers }),
+        ...(questions !== opened.questions && { questions }),
+      }
+      if (Object.keys(settings).length > 0) upsertWorkspace(await client.workspaceSettings({ workspace_id: workspaceID, ...settings }))
       onClose()
       toast.success('Settings saved')
     } catch (err) {
@@ -132,6 +137,26 @@ export function WorkspaceSettingsDialog({
               Applies to runs started by another member.
             </p>
           </div>
+          {questions !== undefined && (
+            <div className="min-w-0 space-y-1 text-ui">
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="workspace-questions"
+                  checked={questions}
+                  onCheckedChange={setQuestions}
+                  aria-describedby="workspace-questions-help"
+                />
+                <Label htmlFor="workspace-questions">Questions</Label>
+              </div>
+              <p className="text-ui-sm text-muted">
+                Sessions ask you with options and a default, keep working, and take the default at its deadline if nobody answers. Off: they report that they need input and wait.
+              </p>
+              <p id="workspace-questions-help" className="text-ui-sm text-muted">
+                Questions is {questions ? 'on' : 'off'}. Turn it {questions ? 'off' : 'on'} here or with{' '}
+                <code className="whitespace-nowrap font-code">{cli} workspace settings --questions {questions ? 'off' : 'on'}</code>.
+              </p>
+            </div>
+          )}
           {limitsOffered && (
             <fieldset className="min-w-0 space-y-2 border-t pt-3 text-ui">
               <legend className="float-left mb-1 font-medium">Subsessions</legend>

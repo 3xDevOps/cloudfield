@@ -63,7 +63,7 @@ func retiredPage(old, address string, signin, join bool) string {
 		s += "<p>This link was made at the retired address and no longer works. Ask whoever sent it for a new one.</p>\n"
 	}
 	return s + `<p>Move a server with: <code>cloudfield-server edge move ` + testRelay + `</code></p>
-<p>Sign a device in with: <code>cloudfield login --edge ` + testRelay + `</code></p>
+<p>Sign a device in with: <code>cloudfield login --edge ` + testRelay + `</code> or <code>aether login --edge ` + testRelay + `</code></p>
 </main>
 </body>
 </html>
@@ -426,24 +426,6 @@ func TestDeviceAuthBoundToPair(t *testing.T) {
 	}
 }
 
-func TestCanonicalOrigin(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://Auth.Example.test":       "https://auth.example.test",
-		"https://auth.example.test:443":   "https://auth.example.test",
-		"https://auth.example.test:8443":  "https://auth.example.test:8443",
-		"http://127.0.0.1:443":            "http://127.0.0.1:443",
-		"http://localhost:80":             "http://localhost",
-		"https://[2001:DB8:0::1]:443":     "https://[2001:db8::1]",
-		"https://[2001:db8::1]:8443":      "https://[2001:db8::1]:8443",
-		"https://auth.example.test:0443":  "https://auth.example.test",
-		"https://auth.example.test:08443": "https://auth.example.test:8443",
-	} {
-		if got := CanonicalOrigin(in); got != want {
-			t.Errorf("CanonicalOrigin(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // TestNewRefusesOneHostTwice refuses two pairs whose hosts are one IPv6
 // address written two ways.
 func TestNewRefusesOneHostTwice(t *testing.T) {
@@ -486,7 +468,7 @@ func TestNoticeCap(t *testing.T) {
 	serverID, nonce := testServerID(t), bytes.Repeat([]byte{7}, edgeproto.NonceSize)
 	sig := edgeproto.SignNotices(h.svc.key, serverID, testRelay, nonce, cfg.Notices)
 	raw, err := edgeproto.EncodeControl(edgeproto.Ready{ServerID: serverID, State: edgeproto.StateClaimed,
-		EdgeKey: h.svc.EdgeKey(), Notices: cfg.Notices, NoticesSignature: sig})
+		EdgeKey: h.svc.EdgeKey(), Notices: edgeproto.Notices{Sent: cfg.Notices}, NoticesSignature: sig})
 	if err != nil {
 		t.Fatalf("encode a ready with %d notices: %v", len(cfg.Notices), err)
 	}
@@ -495,10 +477,10 @@ func TestNoticeCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := m.(edgeproto.Ready)
-	if len(ready.Notices) != edgeproto.MaxRelayOrigins ||
-		edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices, ready.NoticesSignature) != nil {
-		t.Errorf("decoded ready: %d notices, signature verifies: %v", len(ready.Notices),
-			edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices, ready.NoticesSignature))
+	if len(ready.Notices.Sent) != edgeproto.MaxRelayOrigins ||
+		edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices.Sent, ready.NoticesSignature) != nil {
+		t.Errorf("decoded ready: %d notices, signature verifies: %v", len(ready.Notices.Sent),
+			edgeproto.VerifyNotices(h.svc.EdgeKey(), serverID, testRelay, nonce, ready.Notices.Sent, ready.NoticesSignature))
 	}
 
 	h = newHarness(t, configure(edgeproto.MaxRelayOrigins))

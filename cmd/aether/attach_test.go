@@ -8,7 +8,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // term.GetSize on Windows is GetConsoleScreenBufferInfo, which only accepts a
@@ -66,7 +70,7 @@ func TestTermSizeDefaultsWhenNoConsole(t *testing.T) {
 }
 func TestAttachShellFlagUsage(t *testing.T) {
 	err := runAttach([]string{"--shell"})
-	if err == nil || err.Error() != "flag needs an argument: -shell\nusage: cloudfield attach [--read-only] [--shell <tab>] <session>" {
+	if err == nil || err.Error() != named("flag needs an argument: -shell\nusage: cloudfield attach [--read-only] [--shell <tab>] <session>") {
 		t.Fatalf("runAttach missing shell value error = %v", err)
 	}
 }
@@ -267,5 +271,68 @@ func TestCopyRawStreamsMutesTheAnnouncedReplay(t *testing.T) {
 	}
 	if got := output.String(); got != replay {
 		t.Errorf("output = %q, want the replay", got)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// When the server closes the channel, x/crypto fails the input side's Write
+// or CloseWrite with io.EOF, and the read side ends with the server's
+// result. synctest.Wait lets the input side report first, the order that
+// printed "cloudfield: EOF" after a normal end.
+func TestCopyRawStreamsEndsWithTheServersResultAfterItClosesTheChannel(t *testing.T) {
+	revoked := &cli.RemoteExitError{Status: protocol.AttachExitMembershipRevoked}
+	for _, tc := range []struct {
+		name       string
+		input      string
+		write      error
+		closeWrite error
+		end        error
+		want       string
+	}{
+		{name: "write after close", input: "ls\r", write: io.EOF},
+		{
+			name: "write after an attach is revoked", input: "ls\r", write: io.EOF, end: revoked,
+			want: "detached: your membership was removed or is pending approval again",
+		},
+		{name: "close write after close", closeWrite: io.EOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				serverClosed := make(chan struct{})
+				remote := io.Reader(strings.NewReader("bye\n"))
+				if tc.end != nil {
+					remote = io.MultiReader(remote, errorReader{err: tc.end})
+				}
+				stream := &rawTestStream{
+					Reader: &afterSignalReader{ready: serverClosed, Reader: remote},
+					Writer: writerFunc(func(p []byte) (int, error) {
+						if tc.write != nil {
+							return 0, tc.write
+						}
+						return len(p), nil
+					}),
+					closeWrite: func() error { return tc.closeWrite },
+				}
+				var output bytes.Buffer
+				done := make(chan error, 1)
+				go func() { done <- copyRawStreams(stream, strings.NewReader(tc.input), &output, 0) }()
+				synctest.Wait()
+				close(serverClosed)
+
+				got := ""
+				if err := describeAttachEnd(<-done); err != nil {
+					got = err.Error()
+				}
+				if got != tc.want {
+					t.Fatalf("copyRawStreams ended with %q, want %q", got, tc.want)
+				}
+				if got := output.String(); got != "bye\n" {
+					t.Errorf("output = %q, want the server's output", got)
+				}
+			})
+		})
 	}
 }

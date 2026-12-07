@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { MessageRow } from '@/components/messages/message-row'
 import type { Api } from '@/lib/api'
 import { eventLabel } from '@/lib/events'
 import type { Event, RunMessage, TimelinePage, TimelineQuery } from '@/lib/types'
 import { ActivityRoute } from '@/routes/activity'
 import { EventFeed } from '@/routes/activity/event-feed'
+import { RawEventsDialog } from '@/routes/run/raw-events'
 import { olderFeed, openFeed } from '@/routes/team/sync'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -77,13 +79,16 @@ function seed() {
     messageErrors: {},
     feed: [],
     feedFilters: emptyFilters,
+    feedReadFor: emptyFilters,
     feedFloor: 0,
     feedCursor: 0,
     feedOlder: false,
+    feedReached: 'nothing',
     feedRequest: 0,
     feedLoading: false,
     feedError: null,
     feedTruncated: false,
+    feedOlderError: null,
     lastSeq: 0,
     route: { name: 'timeline', params: {} },
   })
@@ -134,7 +139,67 @@ describe('activity feed', () => {
     useStore.setState({ feedLoading: true })
     render(<EventFeed client={feedApi()} raw={false} />)
 
-    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(32)
+    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(40)
+  })
+
+  it('reserves a session-link line in placeholders only for event types published with a run, or when a session is chosen', async () => {
+    const placeholders = async (type: string, raw: boolean, runID = '') => {
+      useStore.setState({ feedLoading: true, feedFilters: { ...emptyFilters, workspaceID: workspace.id, type, runID } })
+      const { unmount } = render(<EventFeed client={feedApi()} raw={raw} />)
+      const count = (await screen.findByRole('status', { name: 'Loading activity' }, { timeout: 3000 })).querySelectorAll('[data-slot="skeleton"]').length
+      unmount()
+      return count
+    }
+    seed()
+    expect(await placeholders('server.update', false)).toBe(32)
+    expect(await placeholders('server.update', true)).toBe(32)
+    expect(await placeholders('run.status', false)).toBe(40)
+    expect(await placeholders('run.status', true)).toBe(40)
+    expect(await placeholders('coord.message', false)).toBe(32)
+    expect(await placeholders('coord.message', true)).toBe(40)
+    expect(await placeholders('workspace.presence', false)).toBe(32)
+    expect(await placeholders('workspace.presence', false, 'run_1')).toBe(40)
+  }, 30_000)
+
+  it('claims no count before there is a workspace to read', () => {
+    seed()
+    useStore.setState({ workspaces: {}, activeWorkspace: '' })
+    render(<ActivityRoute params={{}} client={feedApi()} />)
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeDefined()
+    expect(screen.queryByText(/entries|Loading…/)).toBeNull()
+  })
+
+  it('counts entries in the header only once the read shows them', async () => {
+    let answer: (page: TimelinePage) => void = () => {}
+    const page = new Promise<TimelinePage>((resolve) => { answer = resolve })
+    const held = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) =>
+        (q.after_seq ?? 0) >= Number.MAX_SAFE_INTEGER ? { events: [], next_seq: head, more: false } : page),
+    })
+    seed()
+    const { unmount } = render(<ActivityRoute params={{}} client={held} />)
+    await vi.waitFor(() => expect(windowsAsked(held)).toEqual([head - window]))
+    expect(screen.getByText('Loading…')).toBeDefined()
+    expect(screen.queryByText(/entries/)).toBeNull()
+    await act(async () => answer({ events: [], next_seq: head, more: false }))
+    expect(await screen.findByText('0 entries')).toBeDefined()
+    unmount()
+
+    seed()
+    render(<ActivityRoute params={{}} client={fakeApi({ workspaceTimeline: vi.fn(async () => { throw new Error('timeline read failed: 502') }) })} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    expect(screen.queryByText(/entries|Loading…/)).toBeNull()
+  })
+
+  it('keeps the count of the rows on screen while the same filters are read again', async () => {
+    seed()
+    render(<ActivityRoute params={{}} client={feedApi()} />)
+    expect(await screen.findByText('2 entries')).toBeDefined()
+
+    const held = fakeApi({ workspaceTimeline: vi.fn(() => new Promise<TimelinePage>(() => {})) })
+    await act(async () => void openFeed(useStore, held))
+    expect(useStore.getState().feedLoading).toBe(true)
+    expect(screen.getByText('2 entries')).toBeDefined()
   })
 
   it('opens a window at the end of the log and lists it newest first', async () => {
@@ -406,6 +471,23 @@ describe('agent message history', () => {
     ])
   })
 
+  it('lays placeholders out in the message row\'s regions, in the same order', async () => {
+    seed()
+    render(<ActivityRoute params={{}} client={fakeApi({ ...feedApi(), coordMessagesList: vi.fn(() => new Promise<never>(() => {})) })} />)
+    await showMessages()
+    const placeholder = (await screen.findByRole('status', { name: 'Loading agent messages' }, { timeout: 3000 })).firstElementChild!
+    const { container } = render(<MessageRow message={mail[2]} />)
+    const row = container.querySelector('article')!
+
+    const classes = (element: Element) => element.className.split(' ')
+    const regions = (element: Element) => [element, element.children[1], ...element.children[1].children]
+    expect(placeholder.children).toHaveLength(row.children.length)
+    expect(regions(placeholder)).toHaveLength(regions(row).length)
+    regions(row).forEach((region, i) => expect(classes(regions(placeholder)[i])).toEqual(expect.arrayContaining(classes(region))))
+    expect(classes(placeholder.children[2])).toContain('col-start-2')
+    expect(classes(row.children[2])).toContain('col-start-2')
+  })
+
   it('searches the loaded bodies', async () => {
     seed()
     render(<ActivityRoute params={{}} client={mailApi()} />)
@@ -510,7 +592,8 @@ describe('activity reader', () => {
 
     // The stretch never loaded, so the floor must not move past it: leaving
     // it advanced would make the next click skip the gap forever.
-    expect(useStore.getState().feedError).toContain('502')
+    expect(useStore.getState().feedOlderError).toContain('502')
+    expect(useStore.getState().feedError).toBeNull()
     expect(useStore.getState().feedFloor).toBe(head - window)
 
     await olderFeed(useStore, client)
@@ -553,6 +636,361 @@ describe('activity reader', () => {
     await vi.waitFor(() => expect(useStore.getState().feedTruncated).toBe(false))
   })
 
+  // A log that grows from `head` while reads fail: probes answer its head,
+  // forward pages walk it 200 at a time, and Load older finds `olderHistory`.
+  function growingLogApi() {
+    const log = { head, failProbe: false, failPage: false }
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) {
+          if (log.failProbe) throw new Error('502 Bad Gateway')
+          return { events: [], next_seq: log.head, more: false }
+        }
+        if (log.failPage) throw new Error('connection reset')
+        if (after < head - window) return { events: olderHistory, next_seq: head - window, more: false }
+        const next = Math.min(after + 200, log.head)
+        return { events: [], next_seq: next, more: next < log.head }
+      }),
+    })
+    return { client, log }
+  }
+
+  function reconnect() {
+    act(() => useStore.setState({ connection: 'offline' }))
+    act(() => useStore.setState({ connection: 'live' }))
+  }
+
+  function openActivity(client: Api) {
+    seed()
+    useStore.setState({ connection: 'live' })
+    render(<ActivityRoute params={{}} client={client} />)
+  }
+
+  async function showType(label: string) {
+    if (!screen.queryByRole('dialog')) await openFilter()
+    await pickOption(screen.getByLabelText('Show'), label)
+  }
+
+  it('reads the new filter\'s window when a live event lands after its probe failed', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    log.failProbe = true
+    await showType('Session state')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    log.failProbe = false
+
+    const before = windowsAsked(client).length
+    act(() => {
+      useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 })
+      useStore.setState({ lastSeq: head + 5 })
+    })
+
+    await vi.waitFor(() => expect(windowsAsked(client).length).toBeGreaterThan(before))
+    expect(windowsAsked(client)[before]).toBe(head - window)
+  })
+
+  it('reads the head again on reconnect when a return to an empty filter failed its probe', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+    await showType('Session state')
+    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
+    expect(useStore.getState().feed).toHaveLength(0)
+
+    log.head = head + 1200
+    log.failProbe = true
+    await showType('Every event')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    log.failProbe = false
+
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(log.head - window)
+    expect(useStore.getState().feedTruncated).toBe(false)
+  })
+
+  it('reads the head again on reconnect when the first page after a good probe failed', async () => {
+    const { client, log } = growingLogApi()
+    log.failPage = true
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+    log.failPage = false
+
+    log.head = head + 1200
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(log.head - window)
+    expect(useStore.getState().feedTruncated).toBe(false)
+  })
+
+  it('offers Load older only once a forward page landed, so a reconnect reads the head again', async () => {
+    const { client, log } = growingLogApi()
+    log.failPage = true
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+    log.failPage = false
+
+    const older = screen.getByRole('button', { name: 'Load older' })
+    expect(older).toHaveProperty('disabled', true)
+    fireEvent.click(older)
+
+    log.head = head + 1200
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(log.head - window)
+    expect(useStore.getState().feed.map((e) => e.seq)).not.toContain(3400)
+  })
+
+  it('reads the window under a live event when the first page failed and Load older was clicked', async () => {
+    const { client, log } = growingLogApi()
+    log.failPage = true
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+    log.failPage = false
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    log.head = head + 1
+    act(() => {
+      useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: log.head })
+      useStore.setState({ lastSeq: log.head })
+    })
+
+    await vi.waitFor(() => expect(windowsAsked(client)).toContain(log.head - window))
+    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
+    expect(useStore.getState().feedCursor).toBe(log.head)
+  })
+
+  it('offers no Load older from a floor whose probe failed', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    log.failProbe = true
+    await showType('Session state')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    log.failProbe = false
+
+    const before = windowsAsked(client).length
+    const older = screen.getByRole('button', { name: 'Load older' })
+    expect(older).toHaveProperty('disabled', true)
+    fireEvent.click(older)
+    expect(windowsAsked(client)).toHaveLength(before)
+  })
+
+  it('keeps rows Load older showed and reads on from the head on reconnect', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400]))
+
+    log.head = head + 200
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(head)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
+  })
+
+  it('reads again from Retry after a failed first read', async () => {
+    let fail = true
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        if (fail) throw new Error('502 Bad Gateway')
+        if ((q.after_seq ?? 0) >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        return { events: history, next_seq: head, more: false }
+      }),
+    })
+    openActivity(client)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('502 Bad Gateway')
+
+    fail = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByText(/waiting on a question/)).toBeDefined()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(windowsAsked(client)).toEqual([head - window])
+  })
+
+  it('keeps a failed forward read standing through Load older, so Retry still reads the gap', async () => {
+    const floor = head - window
+    const firstRow = { ...history[0], seq: floor + 100 }
+    const gapRow = { ...history[1], id: 'evt_gap', seq: floor + 300 }
+    let failGap = true
+    let releaseOlder = () => {}
+    const olderAnswered = new Promise<void>((resolve) => {
+      releaseOlder = resolve
+    })
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        if (after < floor) {
+          await olderAnswered
+          return { events: olderHistory, next_seq: floor, more: true }
+        }
+        if (after === floor) return { events: [firstRow], next_seq: floor + 200, more: true }
+        if (failGap) throw new Error('connection reset')
+        return { events: [gapRow], next_seq: head, more: false }
+      }),
+    })
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('connection reset')
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toHaveProperty('disabled', true)
+
+    await act(async () => releaseOlder())
+    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
+    expect(useStore.getState().feed.map((e) => e.seq)).toContain(3400)
+    expect(screen.getByRole('alert').textContent).toContain('connection reset')
+
+    // A live event must not carry the cursor past the unread stretch.
+    act(() => useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 }))
+    expect(useStore.getState().feedCursor).toBe(floor + 200)
+
+    failGap = false
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }))
+
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400, floor + 100, floor + 300, head + 5]))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(windowsAsked(client).at(-1)).toBe(floor + 200)
+  })
+
+  it('keeps a cut-short forward read standing through Load older', async () => {
+    const floor = head - window
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        if (after < floor) return { events: olderHistory, next_seq: floor, more: true }
+        return { events: [], next_seq: after + 200, more: true }
+      }),
+    })
+    seed()
+    useStore.setState({ feedFilters: { ...emptyFilters, workspaceID: workspace.id }, feedViews: 1 })
+    await openFeed(useStore, client)
+    const cursor = useStore.getState().feedCursor
+    expect(useStore.getState().feedTruncated).toBe(true)
+
+    await olderFeed(useStore, client)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
+    expect(useStore.getState().feedTruncated).toBe(true)
+
+    useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: cursor + 5000 })
+    expect(useStore.getState().feedCursor).toBe(cursor)
+  })
+
+  // The window opens at `floor`: its first page lands, the next forward page
+  // fails while `failGap`, and Load older walks back 500 at a time, stopping
+  // at the previous floor unless `olderToHead` makes it a sparse read that
+  // runs through to the head.
+  function splitLogApi() {
+    const floor = head - window
+    const rows = { first: { ...history[0], seq: floor + 100 }, gap: { ...history[1], id: 'evt_gap', seq: floor + 300 } }
+    const log = { failGap: true, failOlder: false, olderToHead: false }
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: head, more: false }
+        if (after < floor) {
+          if (log.failOlder) throw new Error('503 Service Unavailable')
+          const older = after < 3400 ? olderHistory : []
+          if (log.olderToHead) return { events: [...older, rows.first, rows.gap], next_seq: head, more: false }
+          return { events: older, next_seq: after + window, more: true }
+        }
+        if (after === floor) return { events: [rows.first], next_seq: floor + 200, more: true }
+        if (log.failGap) throw new Error('502 Bad Gateway')
+        return { events: [rows.gap], next_seq: head, more: false }
+      }),
+    })
+    return { client, log, floor }
+  }
+
+  it('retries a failed Load older from Retry when the forward read reached the head', async () => {
+    const { client, log, floor } = splitLogApi()
+    log.failGap = false
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    log.failOlder = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Load older failed: 503 Service Unavailable')
+
+    log.failOlder = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toContain(3400))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(windowsAsked(client).at(-1)).toBe(floor - window)
+  })
+
+  it('keeps the forward failure apart from Load older\'s and retries the forward read first', async () => {
+    const { client, log, floor } = splitLogApi()
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('502 Bad Gateway')
+
+    log.failOlder = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await screen.findByText(/Load older failed: 503/)
+    expect(screen.getByRole('alert').textContent).toContain('502 Bad Gateway')
+
+    log.failOlder = false
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await vi.waitFor(() => expect(screen.queryByText(/Load older failed/)).toBeNull())
+    expect(screen.getByRole('alert').textContent).toContain('502 Bad Gateway')
+    expect(useStore.getState().feed.map((e) => e.seq)).toContain(3400)
+    act(() => useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 }))
+    expect(useStore.getState().feedCursor).toBe(floor + 200)
+
+    log.failOlder = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await screen.findByText(/Load older failed: 503/)
+    log.failOlder = false
+    log.failGap = false
+
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(screen.getByRole('alert').textContent).not.toContain('502'))
+    expect(screen.getByRole('alert').textContent).toContain('Load older failed: 503')
+    expect(windowsAsked(client).at(-1)).toBe(floor + 200)
+    expect(useStore.getState().feedCursor).toBe(head)
+
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(windowsAsked(client).at(-1)).toBe(floor - 2 * window)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400, floor + 100, floor + 300, head + 5])
+  })
+
+  it('clears the forward failure when a sparse Load older read runs through to the head', async () => {
+    const { client, log } = splitLogApi()
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('502 Bad Gateway')
+
+    log.olderToHead = true
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+
+    await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(useStore.getState().feedCursor).toBe(head)
+    expect(useStore.getState().feed.map((e) => e.seq)).toContain(head - window + 300)
+    act(() => useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 }))
+    expect(useStore.getState().feedCursor).toBe(head + 5)
+  })
+
   it('abandons a read the view has already moved on from', async () => {
     let release = (_: TimelinePage) => {}
     const inFlight = new Promise<TimelinePage>((resolve) => {
@@ -577,5 +1015,26 @@ describe('activity reader', () => {
 
     expect(useStore.getState().feed).toHaveLength(0)
     expect(useStore.getState().feedLoading).toBe(true)
+  })
+})
+
+describe('raw events', () => {
+  it('shows the read error and no empty-state line when the opening probe fails', async () => {
+    const client = feedApi()
+    seed()
+    useStore.setState({ feedFilters: { ...emptyFilters, workspaceID: workspace.id } })
+    await openFeed(useStore, client)
+    expect(useStore.getState().feed.length).toBeGreaterThan(0)
+
+    const failing = fakeApi({
+      workspaceTimeline: vi.fn(async () => {
+        throw new Error('502 Bad Gateway')
+      }),
+    })
+    render(<RawEventsDialog run={toRecord(run({ id: 'run_2' }))} open onOpenChange={() => {}} returnTo={null} client={failing} />)
+
+    expect(await screen.findByText(/502 Bad Gateway/)).toBeTruthy()
+    expect(screen.queryByText('Nothing recorded for this session yet.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Load older' })).toHaveProperty('disabled', true)
   })
 })

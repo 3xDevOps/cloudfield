@@ -44,7 +44,7 @@ func vmCmd(args []string) error {
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return prepareVMHost(ctx, os.Stdout, selfupdate.DefaultChecker().BaseURL(), *o.vmKernel)
+	return prepareVMHost(ctx, os.Stdout, selfupdate.DefaultChecker().BaseURL(), *o.vmKernel, *o.dataDir)
 }
 
 func vmHostSupported() error {
@@ -54,13 +54,17 @@ func vmHostSupported() error {
 	return nil
 }
 
-// prepareVMHost checks for KVM, then installs the tools, Cloud Hypervisor
-// and guest kernel session VMs need, printing one line per step.
-func prepareVMHost(ctx context.Context, w io.Writer, baseURL, kernel string) error {
+// prepareVMHost checks for KVM and that dataDir is on XFS with reflink,
+// then installs the tools, Cloud Hypervisor and guest kernel session VMs
+// need, printing one line per step.
+func prepareVMHost(ctx context.Context, w io.Writer, baseURL, kernel, dataDir string) error {
 	if err := vmHostSupported(); err != nil {
 		return err
 	}
 	if err := step(w, "checking "+kvmDevice, func() error { return serversetup.CheckKVM(kvmDevice) }); err != nil {
+		return err
+	}
+	if err := step(w, "checking that "+dataDir+" is on XFS with reflink", func() error { return serversetup.CheckReflink(dataDir) }); err != nil {
 		return err
 	}
 	if path, err := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); err != nil {
@@ -146,16 +150,20 @@ func splitInstalled(files []serversetup.Pinned) (installed, missing []serversetu
 	return installed, missing, nil
 }
 
-// ensureVMFiles puts the Cloud Hypervisor and guest kernel this binary was
-// released with in place before the server starts any VM, so an update
-// from a client or the dashboard, or the rollback of one, runs VMs on the
-// files the running server expects. It reaches the network only when the
+// ensureVMFiles checks for KVM, then puts the Cloud Hypervisor and guest
+// kernel this binary was released with in place before the server starts
+// any VM, so an update from a client or the dashboard, or the rollback of
+// one, runs VMs on the files the running server expects, and one this host
+// cannot run replaces nothing. It reaches the network only when the
 // kernel in place came from another release. The pinned omp downloads in
 // the background, outside an update's startup check: a broker refuses to
 // start until it is in place.
 func ensureVMFiles(ctx context.Context, kernel string) error {
 	if vmHostSupported() != nil || envname.Getenv(selfupdate.OptOutEnv) != "" {
 		return nil
+	}
+	if err := serversetup.CheckKVM(kvmDevice); err != nil {
+		return err
 	}
 	go installOMPBroker()
 	files := []serversetup.Pinned{serversetup.CloudHypervisor}
@@ -192,6 +200,6 @@ func installOMPBroker() {
 		}
 	}
 	if err != nil {
-		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `aether-server vm install` installs it", "path", f.Path, "error", err)
+		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `cloudfield-server vm install` installs it", "path", f.Path, "error", err)
 	}
 }

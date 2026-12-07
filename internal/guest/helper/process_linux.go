@@ -28,8 +28,8 @@ import (
 const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // startupTimeout bounds how long a process started through the helper
-// binary may take to execute its program.
-const startupTimeout = 10 * time.Second
+// binary may take to execute its program. Tests shorten it.
+var startupTimeout = 10 * time.Second
 
 // maxExited is how many exited processes keep their record and output for
 // a late reader, besides the main process, which always does. A record
@@ -48,6 +48,9 @@ var (
 	errExited  = errors.New("process exited")
 	errNoInput = errors.New("process input is closed")
 	errNoTerm  = errors.New("process has no terminal")
+	// errSlowStart is a program the helper stopped waiting for and killed
+	// before it ran, as in a guest short of CPU or still loading its memory.
+	errSlowStart = errors.New("the program did not start")
 )
 
 // execError is a program that could not be executed; code is 126 or 127.
@@ -71,6 +74,9 @@ type process struct {
 	// reported is set once a caller has been told the exit.
 	reported atomic.Bool
 	exit     uint64
+	// socket marks a connection to a Unix socket (connect): stdin is the
+	// connection, which its output also reads, and there is no PID.
+	socket bool
 }
 
 // settled reports that no caller has more to read of p: its exit was
@@ -81,13 +87,18 @@ func (p *process) settled() bool {
 
 // processes is the helper's process table. The helper reaps every child,
 // its own and orphans, so it never waits on one process: a spawn holds mu
-// from fork until the process is in byPID, and reap takes mu before it
+// from fork until the child is in forked, and reap takes mu before it
 // waits, so no exit is collected before its process is known.
 type processes struct {
-	mu     sync.Mutex
-	byID   map[string]*process
-	byPID  map[int]*process
-	exited []string
+	mu    sync.Mutex
+	byID  map[string]*process
+	byPID map[int]*process
+	// forked holds the children whose spawn waits, without mu, for them to
+	// execute their program: reap leaves the exit of one here.
+	forked map[int]*forked
+	// sessionStarts counts the forked children of the session.
+	sessionStarts int
+	exited        []string
 	// exits counts the exits retire saw; a process's exit is its count then.
 	exits uint64
 	// cgroup is the directory every spawned process starts in, nil for none.
@@ -99,19 +110,29 @@ type processes struct {
 	sessionFrozen bool
 }
 
-// refuseSessionSpawns sets sessionFrozen, waiting for a spawn in progress,
-// which can hold the table for its whole startup, only until ctx ends.
+// forked is a child between its fork and its program's start.
+type forked struct {
+	exited bool
+	status unix.WaitStatus
+}
+
+// refuseSessionSpawns sets sessionFrozen once no session process is still
+// starting, which it waits for only until ctx ends.
 func (t *processes) refuseSessionSpawns(ctx context.Context) error {
-	for !t.mu.TryLock() {
+	for {
+		t.mu.Lock()
+		if t.sessionStarts == 0 {
+			t.sessionFrozen = true
+			t.mu.Unlock()
+			return nil
+		}
+		t.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	defer t.mu.Unlock()
-	t.sessionFrozen = true
-	return nil
 }
 
 func (t *processes) allowSessionSpawns() {
@@ -121,7 +142,7 @@ func (t *processes) allowSessionSpawns() {
 }
 
 func newProcesses(cgroup *os.File) *processes {
-	return &processes{byID: map[string]*process{}, byPID: map[int]*process{}, cgroup: cgroup}
+	return &processes{byID: map[string]*process{}, byPID: map[int]*process{}, forked: map[int]*forked{}, cgroup: cgroup}
 }
 
 // spawnSpec is a guest.ProcessSpec with the helper's own options: log sends
@@ -181,8 +202,11 @@ func (t *processes) spawn(spec spawnSpec) (*process, error) {
 	if info, statErr := os.Stat(filepath.Join(spec.root, dir)); err == nil && (statErr != nil || !info.IsDir()) {
 		err = &execError{code: 126, err: fmt.Errorf("working directory %s: %w", dir, cmp.Or[error](statErr, syscall.ENOTDIR))}
 	}
+	var early *forked
 	if err == nil {
-		err = t.start(p, spec, program, dir, env, cred)
+		// Taken before start waits without mu.
+		t.byID[p.id] = p
+		early, err = t.start(p, spec, program, dir, env, cred)
 	}
 	if err != nil {
 		var failed *execError
@@ -202,15 +226,20 @@ func (t *processes) spawn(spec spawnSpec) (*process, error) {
 		t.retire(p)
 		return nil, failed
 	}
-	t.byID[p.id] = p
 	t.byPID[p.pid] = p
+	if early.exited {
+		t.collect(p, early.status)
+	}
 	return p, nil
 }
 
-// start forks p. Its ends of the pipes or terminal are the only ones the
-// helper keeps; the child's are closed once it runs. A log stays its
-// caller's: the git service's is PID 1's stderr (docs/vm-guest.md#boot).
-func (t *processes) start(p *process, spec spawnSpec, program, dir string, env []string, cred *syscall.Credential) error {
+// start forks p and waits for its program to start, without mu, so that a
+// slow start holds up no other process; the record it returns says whether
+// the program has exited since. p's ends of the pipes or terminal are the
+// only ones the helper keeps; the child's are closed once it runs. A log
+// stays its caller's: the git service's is PID 1's stderr
+// (docs/vm-guest.md#boot).
+func (t *processes) start(p *process, spec spawnSpec, program, dir string, env []string, cred *syscall.Credential) (*forked, error) {
 	attr := &syscall.SysProcAttr{Setsid: true, Credential: cred}
 	if cgroup := cmp.Or(spec.cgroup, t.cgroup); cgroup != nil {
 		attr.UseCgroupFD, attr.CgroupFD = true, int(cgroup.Fd())
@@ -231,25 +260,25 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 	case spec.log != nil:
 		null, err := os.Open(os.DevNull)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		child = []*os.File{null, spec.log, spec.log}
 	case spec.TTY != nil:
 		master, slave, err := acpkeeper.OpenPTY(cred)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		child = []*os.File{slave, slave, slave}
 		if err := resize(master, *spec.TTY); err != nil {
 			_ = master.Close()
-			return err
+			return nil, err
 		}
 		attr.Setctty = true
 		p.terminal, p.stdin, stdoutR = master, master, master
 	default:
 		stdinR, stdinW, err := os.Pipe()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		child = append(child, stdinR)
 		p.stdin = stdinW
@@ -266,10 +295,11 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 					_ = f.Close()
 				}
 			}
-			return err
+			return nil, err
 		}
 	}
 	var pid int
+	born := &forked{}
 	execStatus, statusW, err := os.Pipe()
 	if err == nil {
 		defer func() { _ = execStatus.Close() }()
@@ -292,14 +322,32 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 			if spec.passed != nil {
 				fds = append(fds, spec.passed.Fd())
 			}
-			pid, err = syscall.ForkExec("/proc/self/exe", argv, &syscall.ProcAttr{Dir: "/", Files: fds, Sys: attr})
+			// Go's exec is a raw system call, so the runtime's preemption
+			// signal cuts a trampoline's execve that waits on the file
+			// service for over 10 ms, and cuts every retry again.
+			pid, err = syscall.ForkExec("/proc/self/exe", argv, &syscall.ProcAttr{
+				Dir: "/", Env: []string{"GODEBUG=asyncpreemptoff=1"}, Files: fds, Sys: attr,
+			})
 			_ = environ.Close()
 		}
 		_ = statusW.Close()
 		if err == nil {
-			// The reaper needs t.mu, which spawn holds, so pid is still
-			// the child's: one that did not start in time must not start later.
-			if err = trampolineResult(execStatus); err != nil {
+			session := spec.inSession()
+			t.forked[pid] = born
+			if session {
+				t.sessionStarts++
+			}
+			t.mu.Unlock()
+			err = trampolineResult(execStatus)
+			t.mu.Lock()
+			delete(t.forked, pid)
+			if session {
+				t.sessionStarts--
+			}
+			// Only reap, under mu, releases the pid, so one it has not
+			// collected is still the child's: a program that did not start
+			// in time must not start later.
+			if err != nil && !born.exited {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}
@@ -311,7 +359,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 			}
 		}
 		p.stdin, p.terminal = nil, nil
-		return fmt.Errorf("start %s: %w", program, err)
+		return nil, fmt.Errorf("start %s: %w", program, err)
 	}
 	p.pid = pid
 	if stdoutR != nil {
@@ -324,7 +372,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 	} else {
 		p.stderr.close()
 	}
-	return nil
+	return born, nil
 }
 
 // startMarker is the first byte the helper binary writes to its status
@@ -340,7 +388,7 @@ func trampolineResult(status *os.File) error {
 	}
 	out, err := io.ReadAll(io.LimitReader(status, 32))
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return fmt.Errorf("the program did not start within %s", startupTimeout)
+		return fmt.Errorf("%w within %s", errSlowStart, startupTimeout)
 	}
 	if err != nil {
 		return fmt.Errorf("wait for the program to start: %w", err)
@@ -516,24 +564,31 @@ func (t *processes) reap() {
 		if err != nil || pid <= 0 {
 			return
 		}
-		p := t.byPID[pid]
-		if p == nil {
+		if born := t.forked[pid]; born != nil {
+			born.exited, born.status = true, ws
 			continue
 		}
-		delete(t.byPID, pid)
-		p.code = ws.ExitStatus()
-		if ws.Signaled() {
-			p.code = 128 + int(ws.Signal())
+		if p := t.byPID[pid]; p != nil {
+			t.collect(p, ws)
 		}
-		close(p.done)
-		t.retire(p)
-		if p.id == guest.MainID && t.mainExited != nil {
-			go t.mainExited()
-		}
-		// A write blocked on a pipe its descendants still hold keeps the
-		// lock until its deadline, so this must not wait for it.
-		go func() { _ = p.closeInput() }()
 	}
+}
+
+// collect records the exit of p, which is in byPID. Caller holds mu.
+func (t *processes) collect(p *process, ws unix.WaitStatus) {
+	delete(t.byPID, p.pid)
+	p.code = ws.ExitStatus()
+	if ws.Signaled() {
+		p.code = 128 + int(ws.Signal())
+	}
+	close(p.done)
+	t.retire(p)
+	if p.id == guest.MainID && t.mainExited != nil {
+		go t.mainExited()
+	}
+	// A write blocked on a pipe its descendants still hold keeps the
+	// lock until its deadline, so this must not wait for it.
+	go func() { _ = p.closeInput() }()
 }
 
 // retire lists p as exited and keeps the newest maxExited exited processes.
@@ -646,7 +701,12 @@ func (p *process) closeInput() error {
 	if p.stdin == nil {
 		return nil
 	}
-	err := p.stdin.Close()
+	var err error
+	if p.socket {
+		err = shutdownWrite(p.stdin)
+	} else {
+		err = p.stdin.Close()
+	}
 	p.stdin = nil
 	return err
 }

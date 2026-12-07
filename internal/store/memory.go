@@ -139,7 +139,11 @@ const runReached = `r.workspace_id IN (SELECT value FROM json_each(?)) AND NOT E
 // memoryReached keeps the notes no session wrote and those of a session
 // runReached keeps. A deleted session's note is left out: which extra
 // workspaces it had is no longer known.
-const memoryReached = `(m.run_id = '' OR EXISTS (SELECT 1 FROM runs r WHERE r.id = m.run_id AND ` + runReached + `))`
+const memoryReached = `(m.run_id = '' OR EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = m.run_id AND ` + runReached + `))`
+
+// noteReached is memoryReached for a note in the knowledge store, read
+// through its current version v.
+const noteReached = `(v.run_id = '' OR EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = v.run_id AND ` + runReached + `))`
 
 // unlinkHidden clears, for a reader limited to workspaces, the replacement
 // a note names when that replacement is a note the reader cannot see.
@@ -305,7 +309,7 @@ func (d *DB) SupersedeMemory(ctx context.Context, old string, m *Memory, agent b
 		return false, false, err
 	}
 	if duplicate && agent {
-		return false, false, fmt.Errorf("%w: memory note %s already holds this text; ask a member to replace %s with it (aether memory add --supersedes %s)",
+		return false, false, fmt.Errorf("%w: memory note %s already holds this text; ask a member to replace %s with it (cloudfield memory add --supersedes %s)",
 			ErrConflict, m.ID, old, old)
 	}
 	if duplicate && prior.PinnedAt != nil {
@@ -371,24 +375,8 @@ func insertMemory(ctx context.Context, tx *sql.Tx, m *Memory, workspaces []domai
 		return false, fmt.Errorf("store: insert memory: %w", err)
 	}
 	if inserted == 0 {
-		if err = tx.QueryRowContext(ctx,
-			`SELECT id FROM memory WHERE source IN ('agent', 'member') AND workspace_id = ? AND hash = ? AND invalid_at IS NULL`,
-			m.WorkspaceID, hash).Scan(&id); err != nil {
-			return false, fmt.Errorf("store: insert memory: read the note it duplicates: %w", err)
-		}
-		if workspaces != nil {
-			reach, reachErr := reachArgs(workspaces)
-			if reachErr != nil {
-				return false, fmt.Errorf("store: insert memory: %w", reachErr)
-			}
-			var reached bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM memory m WHERE m.id = ? AND `+memoryReached+`)`,
-				append([]any{id}, reach...)...).Scan(&reached); err != nil {
-				return false, fmt.Errorf("store: insert memory: check the note it duplicates: %w", err)
-			}
-			if !reached {
-				return false, fmt.Errorf("%w: a note of a session you cannot see already holds this text; reword it", ErrConflict)
-			}
+		if id, err = duplicateMemory(ctx, tx, m.WorkspaceID, hash, workspaces); err != nil {
+			return false, err
 		}
 	}
 	stored, err := readMemory(ctx, tx, m.WorkspaceID, id)
@@ -397,6 +385,42 @@ func insertMemory(ctx context.Context, tx *sql.Tx, m *Memory, workspaces []domai
 	}
 	*m = *stored
 	return inserted == 0, nil
+}
+
+// DuplicateMemory is the id of the live note in workspace that a note of
+// body would duplicate, empty when there is none, refused as InsertMemory
+// refuses one of a session outside workspaces.
+func (d *DB) DuplicateMemory(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error) {
+	id, err := duplicateMemory(ctx, d.db, workspace, MemoryHash(body), workspaces)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+func duplicateMemory(ctx context.Context, q memoryQuerier, workspace domain.WorkspaceID, hash string, workspaces []domain.WorkspaceID) (string, error) {
+	var id string
+	if err := q.QueryRowContext(ctx,
+		`SELECT id FROM memory WHERE source IN ('agent', 'member') AND workspace_id = ? AND hash = ? AND invalid_at IS NULL`,
+		workspace, hash).Scan(&id); err != nil {
+		return "", fmt.Errorf("store: read the note it duplicates: %w", err)
+	}
+	if workspaces == nil {
+		return id, nil
+	}
+	reach, err := reachArgs(workspaces)
+	if err != nil {
+		return "", fmt.Errorf("store: read the note it duplicates: %w", err)
+	}
+	var reached bool
+	if err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM memory m WHERE m.id = ? AND `+memoryReached+`)`,
+		append([]any{id}, reach...)...).Scan(&reached); err != nil {
+		return "", fmt.Errorf("store: check the note it duplicates: %w", err)
+	}
+	if !reached {
+		return "", fmt.Errorf("%w: a note of a session you cannot see already holds this text; reword it", ErrConflict)
+	}
+	return id, nil
 }
 
 // MemoryQuery selects notes. Words match any word in titles, bodies and
@@ -533,7 +557,7 @@ func (d *DB) GetMemory(ctx context.Context, workspace domain.WorkspaceID, id str
 			WHERE id <> ?2 GROUP BY id) chain
 		JOIN memory m ON m.id = chain.id`+memoryJoins+`
 		WHERE m.workspace_id = ?1 AND `+reached+`
-		ORDER BY chain.step, m.created_at, m.id`, args...)
+		ORDER BY chain.step, m.created_at, m.rowid`, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: read memory chain of %s: %w", id, err)
 	}
@@ -652,17 +676,23 @@ func (d *DB) UnpinMemory(ctx context.Context, workspace domain.WorkspaceID, id s
 	return m, nil
 }
 
-// DeleteMemory deletes one note. vet, when set, may refuse it as the
-// transaction reads it.
-func (d *DB) DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*Memory) error) error {
+// DeleteMemory deletes one note for member by, or the session outcome no
+// note made with that id. vet, when set, may refuse it as the transaction
+// reads it.
+func (d *DB) DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, vet func(*Memory) error) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: delete memory %s: begin: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ids, err := vetThenDeleteMemory(ctx, tx, vet, `workspace_id = ? AND id = ?`, workspace, id)
+	ids, err := vetThenDeleteMemory(ctx, tx, by, vet, `workspace_id = ? AND id = ?`, workspace, id)
 	if err != nil {
 		return fmt.Errorf("store: delete memory %s: %w", id, err)
+	}
+	if len(ids) == 0 {
+		if ids, err = removeSessionOutcomes(ctx, tx, by, vet, `i.workspace_id = ? AND i.id = ?`, workspace, id); err != nil {
+			return fmt.Errorf("store: delete memory %s: %w", id, err)
+		}
 	}
 	if len(ids) == 0 {
 		return fmt.Errorf("%w: memory note %s", ErrNotFound, id)
@@ -674,52 +704,67 @@ func (d *DB) DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id 
 }
 
 // DeleteMemoryByRun deletes every note attributed to run, pinned or not,
-// and returns their IDs in order. vet, when set, may refuse any of them,
-// which deletes none.
-func (d *DB) DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, vet func(*Memory) error) ([]string, error) {
+// and its session outcome no note made, for member by and returns their
+// IDs in order. vet, when set, may refuse any of them, which deletes none.
+func (d *DB) DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, by domain.MemberID, vet func(*Memory) error) ([]string, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: delete memory of session %s: begin: %w", run, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ids, err := vetThenDeleteMemory(ctx, tx, vet, `workspace_id = ? AND run_id = ? AND run_id <> ''`, workspace, run)
+	ids, err := vetThenDeleteMemory(ctx, tx, by, vet, `workspace_id = ? AND run_id = ? AND run_id <> ''`, workspace, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: delete memory of session %s: %w", run, err)
 	}
+	outcomes, err := removeSessionOutcomes(ctx, tx, by, vet, `i.workspace_id = ? AND v.run_id = ? AND v.run_id <> ''`, workspace, run)
+	if err != nil {
+		return nil, fmt.Errorf("store: delete memory of session %s: %w", run, err)
+	}
+	ids = append(ids, outcomes...)
+	slices.Sort(ids)
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("store: delete memory of session %s: commit: %w", run, err)
 	}
 	return ids, nil
 }
 
-// vetThenDeleteMemory deletes the notes where selects once vet, when set,
+// vetThenDeleteMemory removes the notes where selects once vet, when set,
 // passes every one of them. A note they replaced that vet refuses stays
-// replaced instead of coming back.
-func vetThenDeleteMemory(ctx context.Context, tx *sql.Tx, vet func(*Memory) error, where string, args ...any) ([]string, error) {
-	if vet == nil {
-		return deleteMemory(ctx, tx, where, args...)
-	}
+// replaced instead of coming back. Each removed note leaves a tombstone
+// with its stored reach, text hash and remover by, never its text.
+func vetThenDeleteMemory(ctx context.Context, tx *sql.Tx, by domain.MemberID, vet func(*Memory) error, where string, args ...any) ([]string, error) {
 	selected := `SELECT id FROM memory WHERE ` + where
-	doomed, err := readMemoryWhere(ctx, tx, `m.id IN (`+selected+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	for _, n := range doomed {
-		if err = vet(n); err != nil {
+	if vet != nil {
+		doomed, err := readMemoryWhere(ctx, tx, `m.id IN (`+selected+`)`, args...)
+		if err != nil {
 			return nil, err
 		}
+		for _, n := range doomed {
+			if err = vet(n); err != nil {
+				return nil, err
+			}
+		}
+		replaced, err := readMemoryWhere(ctx, tx, `m.superseded_by IN (`+selected+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range replaced {
+			if vet(n) == nil {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE memory SET superseded_by = '' WHERE id = ?`, n.ID); err != nil {
+				return nil, fmt.Errorf("keep %s replaced: %w", n.ID, err)
+			}
+		}
 	}
-	replaced, err := readMemoryWhere(ctx, tx, `m.superseded_by IN (`+selected+`)`, args...)
+	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range replaced {
-		if vet(n) == nil {
-			continue
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE memory SET superseded_by = '' WHERE id = ?`, n.ID); err != nil {
-			return nil, fmt.Errorf("keep %s replaced: %w", n.ID, err)
-		}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reason, run_id, purged_at, reach, hash, removed_by)
+		SELECT m.id, m.workspace_id, 'removed', m.run_id, ?, i.reach, m.hash, ? FROM memory m LEFT JOIN knowledge_items i ON i.id = m.id
+		WHERE m.id IN (`+selected+`)`, append([]any{now, by}, args...)...); err != nil {
+		return nil, fmt.Errorf("record the removed notes: %w", err)
 	}
 	return deleteMemory(ctx, tx, where, args...)
 }
@@ -736,7 +781,9 @@ func readMemoryWhere(ctx context.Context, tx *sql.Tx, where string, args ...any)
 // order. A note one of them replaced takes its place in the supersede
 // chain: the next surviving note replaces it, or with none it is live
 // again. OR IGNORE leaves it replaced when a live note already holds its
-// text or, for an outcome note, its run has a newer one.
+// text or, for an outcome note, its run has a newer one; an outcome note
+// also stays replaced once its run's outcome is a session outcome no note
+// made, which the memory index cannot see.
 func deleteMemory(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `DELETE FROM memory WHERE `+where+` RETURNING id, superseded_by`, args...)
 	if err != nil {
@@ -766,7 +813,9 @@ func deleteMemory(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 		for later, gone := replacedBy[next]; gone; later, gone = replacedBy[next] {
 			next = later
 		}
-		restore, restoreArgs := `UPDATE OR IGNORE memory SET invalid_at = NULL, superseded_by = '', updated_at = ? WHERE superseded_by = ?`, []any{now, id}
+		restore, restoreArgs := `UPDATE OR IGNORE memory SET invalid_at = NULL, superseded_by = '', updated_at = ? WHERE superseded_by = ?
+			AND NOT (source = 'report' AND EXISTS (SELECT 1 FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = 1
+				WHERE v.run_id = memory.run_id AND i.note_kind = 'outcome' AND NOT EXISTS (SELECT 1 FROM memory n WHERE n.id = i.id)))`, []any{now, id}
 		if next != "" {
 			restore, restoreArgs = `UPDATE memory SET superseded_by = ?, updated_at = ? WHERE superseded_by = ?`, []any{next, now, id}
 		}
@@ -777,12 +826,12 @@ func deleteMemory(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 	return ids, nil
 }
 
-// CountAgentNotesByRun counts every note run's agent wrote, replaced or
-// not.
+// CountAgentNotesByRun counts every note and knowledge version run's
+// agent wrote, replaced or not: each note's copy is one such version.
 func (d *DB) CountAgentNotesByRun(ctx context.Context, run domain.RunID) (int, error) {
 	var n int
 	if err := d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM memory WHERE run_id = ? AND source = 'agent'`, run).Scan(&n); err != nil {
+		`SELECT COUNT(*) FROM knowledge_versions WHERE run_id = ? AND source = 'agent'`, run).Scan(&n); err != nil {
 		return 0, fmt.Errorf("store: count agent notes of session %s: %w", run, err)
 	}
 	return n, nil
@@ -800,15 +849,27 @@ type MemoryBriefQuery struct {
 	Runs       int
 }
 
-// MemoryBrief is what a launch brief is built from. Pinned holds the
-// workspace pins, then the member's own; Notes counts live notes and
-// AgentNotes the unpinned ones agents wrote.
+// MemoryBrief is what a launch brief is built from, read from the
+// knowledge store's notes. Pinned holds the workspace pins, then the
+// member's own; Notes counts live notes and AgentNotes the unpinned ones
+// agents wrote.
 type MemoryBrief struct {
-	Pinned     []*Memory
+	Pinned     []*MemoryPin
 	Runs       []*MemoryBriefRun
 	LiveRuns   int
 	Notes      int
 	AgentNotes int
+}
+
+// MemoryPin is a pinned note as a brief names it, at its current version.
+type MemoryPin struct {
+	ID           string
+	Version      int
+	Kind         MemoryKind
+	Scope        MemoryScope
+	Title        string
+	PinnedBy     domain.MemberID
+	PinnedByName string
 }
 
 // MemoryBriefRun is a run that finished since the query's Since. Outcome
@@ -842,17 +903,23 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 		if reach, err = reachArgs(q.Workspaces); err != nil {
 			return nil, fmt.Errorf("store: read memory brief: %w", err)
 		}
-		notesReached, runsReached = memoryReached, runReached
+		notesReached, runsReached = noteReached, runReached
 	}
 	var brief MemoryBrief
-	rows, err := tx.QueryContext(ctx, `SELECT `+memoryCols+` FROM memory m`+memoryJoins+`
-		WHERE m.workspace_id = ? AND m.pinned_at IS NOT NULL AND `+memoryLive+`
-		  AND (m.scope = 'workspace' OR m.pinned_by = ?) AND `+notesReached+`
-		ORDER BY m.scope = 'member', m.pinned_at, m.rowid`, append([]any{q.Workspace, q.Member}, reach...)...)
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.version, i.note_kind, i.scope_kind, v.title, i.pinned_by, COALESCE(pinner.display_name, '')
+		FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+		LEFT JOIN members pinner ON pinner.id = i.pinned_by
+		WHERE i.workspace_id = ? AND i.note_kind <> '' AND i.pinned_at IS NOT NULL AND i.state = 'active'
+		  AND (i.scope_kind = 'workspace' OR i.pinned_by = ?) AND `+notesReached+`
+		ORDER BY i.scope_kind = 'member', i.pinned_at, i.rowid`, append([]any{q.Workspace, q.Member}, reach...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read memory brief: pins: %w", err)
 	}
-	if brief.Pinned, err = collect(rows, scanMemory); err != nil {
+	brief.Pinned, err = collect(rows, func(row interface{ Scan(...any) error }) (*MemoryPin, error) {
+		var p MemoryPin
+		return &p, row.Scan(&p.ID, &p.Version, &p.Kind, &p.Scope, &p.Title, &p.PinnedBy, &p.PinnedByName)
+	})
+	if err != nil {
 		return nil, err
 	}
 	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE(member.display_name, ''), r.harness, r.status,
@@ -860,7 +927,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 				AND outcome IN ('success', 'failure') AND superseded_at IS NULL ORDER BY created_at DESC LIMIT 1), ''),
 			r.branch, COALESCE(pr.number, 0), COALESCE(pr.state, ''), r.finished_at,
 			r.task
-		FROM runs r
+		FROM visible_runs r
 		LEFT JOIN members member ON member.id = r.member_id
 		LEFT JOIN run_pull_requests pr ON pr.rowid = (
 			SELECT rowid FROM run_pull_requests WHERE run_id = r.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
@@ -886,12 +953,14 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	}
 	placeholders, statuses := liveStatusArgs()
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM runs r WHERE r.workspace_id = ? AND r.id <> ? AND r.status IN (`+placeholders+`) AND `+runsReached,
+		`SELECT COUNT(*) FROM visible_runs r WHERE r.workspace_id = ? AND r.id <> ? AND r.status IN (`+placeholders+`) AND `+runsReached,
 		append(append([]any{q.Workspace, q.Self}, statuses...), reach...)...).Scan(&brief.LiveRuns); err != nil {
 		return nil, fmt.Errorf("store: read memory brief: live sessions: %w", err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE m.source = 'agent' AND m.pinned_at IS NULL)
-		FROM memory m WHERE m.workspace_id = ? AND `+memoryLive+` AND `+notesReached, append([]any{q.Workspace}, reach...)...).Scan(&brief.Notes, &brief.AgentNotes); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE v.source = 'agent' AND i.pinned_at IS NULL)
+		FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+		WHERE i.workspace_id = ? AND EXISTS (SELECT 1 FROM memory n WHERE n.id = i.id) AND i.state = 'active' AND `+notesReached,
+		append([]any{q.Workspace}, reach...)...).Scan(&brief.Notes, &brief.AgentNotes); err != nil {
 		return nil, fmt.Errorf("store: read memory brief: notes: %w", err)
 	}
 	return &brief, nil
@@ -913,6 +982,7 @@ func withholdSecret(text string, files []string) (string, []string) {
 // in the workspace.
 const latestRunDiffQuery = `SELECT payload FROM events INDEXED BY idx_events_run_type
 	WHERE workspace_id = ? AND run_id = ? AND type = 'run.diff' AND json_extract(payload, '$.repo') IS NULL
+	AND json_extract(payload, '$.not_current') IS NULL
 	ORDER BY seq DESC LIMIT 1`
 
 // latestRunDiff reads the files and HEAD of the run's newest run.diff
@@ -955,7 +1025,7 @@ func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, er
 	var ownerPending bool
 	if err := d.db.QueryRowContext(ctx, `
 		SELECT r.permission, COALESCE(m.role, ''), COALESCE(m.pending, 0)
-		FROM runs r LEFT JOIN members m ON m.id = r.member_id AND m.merged_into = ''
+		FROM visible_runs r LEFT JOIN members m ON m.id = r.member_id AND m.merged_into = ''
 		WHERE r.id = ?`, report.RunID).Scan(&permission, &ownerRole, &ownerPending); err != nil {
 		return nil, fmt.Errorf("read the permission of session %s: %w", report.RunID, err)
 	}
@@ -1009,7 +1079,7 @@ func upsertReportMemory(ctx context.Context, tx *sql.Tx, m *Memory) (OutcomeNote
 	var note string
 	if err = tx.QueryRowContext(ctx, `INSERT INTO memory (id, workspace_id, kind, scope, source, source_ref, title, body, files,
 			author_member_id, run_id, harness, commit_sha, hash, created_at, updated_at)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, r.member_id, r.id, r.harness, ?, ?, ?, ? FROM runs r WHERE r.id = ?
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, r.member_id, r.id, r.harness, ?, ?, ?, ? FROM visible_runs r WHERE r.id = ?
 		ON CONFLICT (run_id) WHERE source = 'report' AND invalid_at IS NULL DO UPDATE SET
 			source_ref = excluded.source_ref, title = excluded.title, body = excluded.body, files = excluded.files,
 			author_member_id = excluded.author_member_id, harness = excluded.harness,

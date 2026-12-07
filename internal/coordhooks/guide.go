@@ -27,14 +27,21 @@ type Guide struct {
 	Background bool
 	// Wake is set where Aether resumes an idle session when mail arrives:
 	// Enhanced runs, managed Claude Code launches, Standard Codex on its
-	// app-server and loaded native pi/omp/OpenCode integrations.
-	Wake  bool
-	Repos string
+	// app-server, loaded native pi/omp/OpenCode integrations and Standard
+	// Copilot, Gemini and Cursor runs, which the server types into.
+	Wake bool
+	// Questions is set where the workspace has questions on: a run mail
+	// wakes is then told to ask its owner and keep working.
+	Questions bool
+	Repos     string
 	// Parent is the run that started this child run.
 	Parent string
 	// CLI is the name the text gives the in-container command; empty
 	// means OldCLI.
 	CLI string
+	// Dir is the container path of the session directory the text names;
+	// empty means coordtransport.MountDir.
+	Dir string
 	// LinearIssue is the identifier, and LinearIssueURL the URL, of the
 	// Linear issue the run is linked to; empty for none.
 	LinearIssue    string
@@ -59,6 +66,9 @@ func Named(text, cli string) string {
 	}
 	return strings.ReplaceAll(text, OldCLI, NewCLI)
 }
+
+// AsksOwner reports a run told to ask its owner with coord.ask to owner.
+func (g Guide) AsksOwner() bool { return g.Wake && g.Questions }
 
 func (g Guide) cli() string {
 	if g.CLI == NewCLI {
@@ -117,6 +127,12 @@ const (
 		"Mail or your next prompt resumes you. Waiting on a PR, its checks or another session? Add --until (until in aether_report; conditions in report --help) and the server wakes you when one resolves. " +
 		"Nothing else wakes you when CI or a process finishes; never ask people to message you when it lands. " +
 		"Not while aether_status shows protected: mail never wakes a protected session, so wait in your turn."
+	// AskOwnerRule is for a run mail wakes, the only runs coord.ask to
+	// owner serves.
+	AskOwnerRule = "Need your owner's decision? Ask with a default and keep working: aether_ask to owner, or `aether-internal ask --owner`. " +
+		"The default is the option cheapest to undo; skipping a gate, such as merging without a review or pictures, is never one. " +
+		"Set in_person for releases, tags, credentials, repository settings or security disclosure; an Assistant's reply is not consent for those. " +
+		"Never ask in prose and stop; use needs-input only when nothing can proceed."
 	BlockedUse = "a human must act, such as missing access or a broken environment; not a way to wait."
 	ReviewRule = "Success shows the session as Finished: review until the user marks it complete or later."
 	neverRule  = "Never report while still working, and report only what you verified."
@@ -175,6 +191,7 @@ func Brief(g Guide) string {
 func StatusGuide(status protocol.CoordStatusResult) Guide {
 	g := Guide{RunID: status.RunID, Parent: status.ParentRunID, Background: envname.Getenv(coordtransport.BackgroundEnv) == "1"}
 	g.Wake = !g.Background && !status.Protected && (envname.Getenv(coordtransport.EnhancedEnv) == "1" || envname.Getenv(coordtransport.WakeEnv) == "1")
+	g.Questions = slices.Contains(status.Capabilities, protocol.CapabilityAskOwner)
 	switch {
 	case !slices.Contains(status.Capabilities, protocol.MethodCoordReport):
 	case g.Background:
@@ -253,7 +270,10 @@ func ReportGuide(g Guide) string {
 	if rule := WaitRule(g); rule != "" {
 		b.WriteString(rule + "\n")
 	}
-	if !g.Background {
+	switch {
+	case g.AsksOwner():
+		b.WriteString("Never ask in prose; ask --owner and keep working.\n")
+	case !g.Background:
 		b.WriteString("Never ask the human in prose and stop; use needs-input.\n")
 	}
 	b.WriteString(neverRule + "\n" + SubagentRule + "\n")
@@ -297,6 +317,9 @@ func RoleCard(g Guide) string {
 	}
 	if g.Role != "" {
 		b.WriteString(ReportGuide(g))
+		if g.AsksOwner() {
+			write(AskOwnerRule + "\n")
+		}
 		write(PeerRule + "\n" + ReceiptRule + "\n" + UntrustedRule + "\n" + MemoryLine + "\n")
 	}
 	return strings.TrimSuffix(b.String(), "\n")

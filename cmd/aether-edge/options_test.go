@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 )
@@ -110,12 +111,14 @@ func TestClientSecrets(t *testing.T) {
 	if err != nil || o.github.ClientSecret != "fake-secret-from-env" {
 		t.Fatalf("secret from the environment: %+v %v", o.github, err)
 	}
-	if _, err := parseOptions(base, envOf(nil)); err == nil {
-		t.Error("client id without a secret accepted")
+	if _, err := parseOptions(base, envOf(nil)); err == nil || !strings.Contains(err.Error(), "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE") {
+		t.Errorf("client id without a secret: %v", err)
 	}
-	if _, err := parseOptions(append(base, "--github-client-secret-file", file),
-		envOf(map[string]string{"AETHER_EDGE_GITHUB_CLIENT_SECRET": "fake"})); err == nil {
-		t.Error("secret from both the environment and a file accepted")
+	for _, name := range []string{"AETHER_EDGE_GITHUB_CLIENT_SECRET", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"} {
+		if _, err := parseOptions(append(base, "--github-client-secret-file", file),
+			envOf(map[string]string{name: "fake"})); err == nil || !strings.Contains(err.Error(), "both "+name+" and") {
+			t.Errorf("secret from both %s and a file: %v", name, err)
+		}
 	}
 	// A secret is never a flag: its value would show in the process list.
 	if _, err := parseOptions(append(base, "--github-client-secret", "fake"), envOf(nil)); err == nil {
@@ -253,7 +256,7 @@ func TestEnvExampleListsEveryVariable(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range variable.FindAllSubmatch(src, -1) {
-			if !regexp.MustCompile(`(?m)^#?` + string(m[1]) + `=`).Match(example) {
+			if !regexp.MustCompile(`(?m)^#?` + envname.New(string(m[1])) + `=`).Match(example) {
 				t.Errorf("%s reads %s, which packaging/edge/aether-edge.env.example does not list", name, m[1])
 			}
 		}
@@ -388,7 +391,7 @@ func TestRetiringPairs(t *testing.T) {
 		t.Errorf("plain HTTP origin on port 443: %+v, %v", o.retiring, err)
 	}
 	_, err = parseOptions(append(slices.Clone(origins), "--retiring-pairs", "https://edge.example.test https://edge2.example.net"), envOf(nil))
-	if err == nil || err.Error() != "--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (AETHER_EDGE_ORIGIN_PAIRS)" {
+	if err == nil || err.Error() != "--retiring-pairs: this edge serves one address pair, which cannot retire; serve its replacement first with --origin-pairs (CLOUDFIELD_EDGE_ORIGIN_PAIRS)" {
 		t.Errorf("one pair: %v", err)
 	}
 }
@@ -478,9 +481,57 @@ func TestRetiredPairs(t *testing.T) {
 	}
 }
 
+// TestRegionalRelaysOption checks --regional-relays at start: canonical
+// origins, the default port dropped, and refusals of a plain-HTTP or
+// malformed origin, a duplicate under either spelling, a host of a served
+// or retired pair, and more than MaxRegionalRelays.
+func TestRegionalRelaysOption(t *testing.T) {
+	parse := func(list string, more ...string) (options, error) {
+		return parseOptions(append(append(slices.Clone(origins), "--regional-relays", list), more...), envOf(nil))
+	}
+	o, err := parse("https://relay-eu.example.net:443, https://RELAY-us.example.net:8443")
+	if want := []string{"https://relay-eu.example.net", "https://relay-us.example.net:8443"}; err != nil || !slices.Equal(o.regionalRelays, want) {
+		t.Fatalf("two relays: %v %v, want %v", o.regionalRelays, err, want)
+	}
+	if o, err = parseOptions(origins, envOf(map[string]string{"AETHER_EDGE_REGIONAL_RELAYS": "https://relay-eu.example.net"})); err != nil ||
+		!slices.Equal(o.regionalRelays, []string{"https://relay-eu.example.net"}) {
+		t.Fatalf("AETHER_EDGE_REGIONAL_RELAYS: %v %v", o.regionalRelays, err)
+	}
+	if o, err = parseOptions(origins, envOf(nil)); err != nil || o.regionalRelays != nil {
+		t.Fatalf("unset: %v %v", o.regionalRelays, err)
+	}
+	if o, err = parseOptions(append(slices.Clone(devOrigins), "--dev-listen", "127.0.0.1:8080", "--regional-relays", "http://[::1]:9000"), envOf(nil)); err != nil ||
+		!slices.Equal(o.regionalRelays, []string{"http://[::1]:9000"}) {
+		t.Fatalf("a loopback relay in development mode: %v %v", o.regionalRelays, err)
+	}
+	for _, tt := range []struct{ list, want string }{
+		{"http://relay-eu.example.net", `--regional-relays must be https://host[:port], not "http://relay-eu.example.net"`},
+		{"https://relay-eu.example.net/v1", "--regional-relays: edgeproto: edge url"},
+		{"https://<regional-relay-host>", "--regional-relays: edgeproto: edge url"},
+		{"https://relay-eu.example.net,", `--regional-relays "https://relay-eu.example.net," has an empty entry: remove the extra comma`},
+		{"https://relay-eu.example.net, https://RELAY-EU.example.net:443", "--regional-relays names https://relay-eu.example.net twice; keep one entry for it"},
+		{"https://edge.example.test:8443", "--regional-relays: https://edge.example.test:8443 is on edge.example.test, a host of this edge's address pairs; a regional relay runs on a host of its own"},
+		{"https://AUTH.example.test", "is on auth.example.test, a host of this edge's address pairs"},
+		{"https://edge9.example.org", "is on edge9.example.org, a host of this edge's address pairs"},
+	} {
+		if _, err = parse(tt.list, "--retired-pairs", "https://auth9.example.org https://edge9.example.org https://edge.example.test"); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("--regional-relays %q: %v, want %q", tt.list, err, tt.want)
+		}
+	}
+	var many []string
+	for i := range edgeproto.MaxRegionalRelays + 1 {
+		many = append(many, fmt.Sprintf("https://relay%d.example.net", i))
+	}
+	if _, err = parse(strings.Join(many[:edgeproto.MaxRegionalRelays], ",")); err != nil {
+		t.Errorf("%d relays: %v", edgeproto.MaxRegionalRelays, err)
+	}
+	if _, err = parse(strings.Join(many, ",")); err == nil || err.Error() != "--regional-relays names 17 regional relays; an edge lists at most 16" {
+		t.Errorf("17 relays: %v", err)
+	}
+}
+
 // Every AETHER_EDGE_ variable is also read as CLOUDFIELD_EDGE_, which wins
-// when both are set and falls back when it is empty, as serve reads them
-// through envname.Getenv.
+// when both are set and falls back when it is empty.
 func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 	dir := t.TempDir()
 	secretFile := filepath.Join(dir, "secret")
@@ -532,6 +583,12 @@ func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 	}, {
 		"AETHER_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "AETHER_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"AETHER_EDGE_REVIEWER_ACCOUNT_FILE": filepath.Join(dir, "reviewer-b.json"),
+	}}, {{
+		"AETHER_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "AETHER_EDGE_RELAY_ORIGIN": "https://edge.example.test",
+		"AETHER_EDGE_REGIONAL_RELAYS": "https://relay-eu.example.net",
+	}, {
+		"AETHER_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "AETHER_EDGE_RELAY_ORIGIN": "https://edge.example.test",
+		"AETHER_EDGE_REGIONAL_RELAYS": "https://relay-us.example.net",
 	}}}
 	source, err := os.ReadFile("options.go")
 	if err != nil {
@@ -547,7 +604,7 @@ func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 		err string
 	}
 	parse := func(env map[string]string) parsed {
-		o, err := parseOptions(nil, func(name string) string { return envname.Get(func(k string) string { return env[k] }, name) })
+		o, err := parseOptions(nil, envOf(env))
 		return parsed{o, fmt.Sprint(err)}
 	}
 	for i, c := range configs {
@@ -723,7 +780,7 @@ func TestOlderImageServes(t *testing.T) {
 		env := maps.Clone(newer)
 		maps.Copy(env, tt.env)
 		raw := func(k string) string { return env[k] }
-		o, err := parseOptions(tt.args, func(name string) string { return envname.Get(raw, name) })
+		o, err := parseOptions(tt.args, raw)
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}

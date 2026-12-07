@@ -15,8 +15,10 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -28,7 +30,7 @@ import (
 )
 
 const (
-	defaultNamePrefix = "aether-run-"
+	defaultNamePrefix = "cloudfield-run-"
 
 	labelManaged       = "aether.managed"
 	labelSetupScript   = "aether.setup-script"
@@ -81,6 +83,8 @@ type Docker struct {
 	cgroupKnown      bool
 	cgroupParentName string
 
+	aliases []ImageAlias
+
 	cpuLimits sync.Map // container ID to float64 CPU limit in cores
 	settingUp sync.Map // IDs of containers whose setup script runs
 }
@@ -93,7 +97,7 @@ var _ Runtime = (*Docker)(nil)
 
 type DockerOption func(*Docker)
 
-// WithNamePrefix defaults to "aether-run-".
+// WithNamePrefix defaults to "cloudfield-run-".
 func WithNamePrefix(prefix string) DockerOption {
 	return func(d *Docker) { d.namePrefix = prefix }
 }
@@ -113,6 +117,13 @@ func WithNetworkMode(mode string) DockerOption {
 // default.
 func WithContainerRuntime(name string) DockerOption {
 	return func(d *Docker) { d.containerRuntime = name }
+}
+
+// WithImageAliases has the runtime keep each alias's Legacy name beside its
+// Name, and take a missing Name from a local Legacy image at the alias's
+// digest instead of pulling it.
+func WithImageAliases(aliases []ImageAlias) DockerOption {
+	return func(d *Docker) { d.aliases = slices.Clone(aliases) }
 }
 
 // NewDocker connects lazily: daemon reachability surfaces on first use.
@@ -189,13 +200,30 @@ func (d *Docker) pull(ctx context.Context, ref string) error {
 	if LocalOnlyImage(ref) {
 		return fmt.Errorf("runtime: image %s is built locally and is missing from the daemon", ref)
 	}
+	a, aliased := ImageAliasOf(d.aliases, ref)
+	if aliased {
+		if tagged, err := d.tagAtDigest(ctx, a.Legacy, ref, a.Digest); tagged || err != nil {
+			return err
+		}
+	}
+	err := d.pullRef(ctx, ref)
+	if err != nil && aliased {
+		return d.pullLegacyAtDigest(ctx, a, err)
+	}
+	if err != nil {
+		return err
+	}
+	return d.keepLegacyName(ctx, ref)
+}
+
+func (d *Docker) pullRef(ctx context.Context, ref string) error {
 	rc, err := d.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
 	}
-	defer func() { _ = rc.Close() }()
-	// The pull only completes once the progress stream is drained.
-	if _, err := io.Copy(io.Discard, rc); err != nil {
+	// The daemon reports a failure after its first progress line, such as a
+	// refused layer, inside the stream with HTTP 200.
+	if err := rc.Wait(ctx); err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
 	}
 	return nil
@@ -813,6 +841,14 @@ func (d *Docker) Pause(ctx context.Context, id ID) error {
 	return nil
 }
 
+// Signal signals the container's init, which passes it to the main process.
+func (d *Docker) Signal(ctx context.Context, id ID, sig syscall.Signal) error {
+	if _, err := d.cli.ContainerKill(ctx, string(id), client.ContainerKillOptions{Signal: strconv.Itoa(int(sig))}); err != nil {
+		return fmt.Errorf("runtime: signal container: %w", err)
+	}
+	return nil
+}
+
 func (d *Docker) Resume(ctx context.Context, id ID) error {
 	if _, err := d.cli.ContainerUnpause(ctx, string(id), client.ContainerUnpauseOptions{}); err != nil {
 		return fmt.Errorf("runtime: resume container: %w", err)
@@ -981,15 +1017,21 @@ func (d *Docker) Inspect(ctx context.Context, id ID) (ContainerInfo, error) {
 		return ContainerInfo{}, fmt.Errorf("runtime: inspect container %q: missing config", id)
 	}
 	targets := make([]string, len(info.Container.Mounts))
+	binds := make(map[string]string)
 	for i, m := range info.Container.Mounts {
 		targets[i] = m.Destination
+		if m.Type == mount.TypeBind && !m.RW {
+			binds[m.Destination] = m.Source
+		}
 	}
 	out := ContainerInfo{
-		Image:        info.Container.Config.Image,
-		User:         info.Container.Config.User,
-		Env:          append([]string(nil), info.Container.Config.Env...),
-		MountTargets: targets,
-		Fingerprint:  info.Container.Config.Labels[labelFingerprint],
+		Image:         info.Container.Config.Image,
+		ImageID:       info.Container.Image,
+		User:          info.Container.Config.User,
+		Env:           append([]string(nil), info.Container.Config.Env...),
+		MountTargets:  targets,
+		ReadOnlyBinds: binds,
+		Fingerprint:   info.Container.Config.Labels[labelFingerprint],
 	}
 	if st := info.Container.State; st != nil && (st.Status == container.StateExited || st.Status == container.StateDead) {
 		out.Exited, out.ExitCode = true, st.ExitCode
@@ -1059,6 +1101,9 @@ func (d *Docker) ImageUser(ctx context.Context, ref string) (string, error) {
 	}
 	if err != nil {
 		return "", fmt.Errorf("runtime: inspect image %s: %w", ref, err)
+	}
+	if err = d.keepLegacyName(ctx, ref); err != nil {
+		return "", err
 	}
 	if info.Config == nil {
 		return "", nil

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +27,95 @@ func (s contextStore) TransitionRoomMessage(ctx context.Context, id string, stat
 		return err
 	}
 	return s.collabStore.TransitionRoomMessage(ctx, id, state, deliveredAt, failure)
+}
+
+// sweepOnInsertStore runs the overdue sweep as soon as Post's steer row
+// exists, before Post can take it for delivery.
+type sweepOnInsertStore struct {
+	*collabStore
+	once    sync.Once
+	sweep   func()
+	swept   chan struct{}
+	claimed chan struct{}
+}
+
+func (s *sweepOnInsertStore) CreateRoomMessage(ctx context.Context, m *store.RoomMessage) error {
+	err := s.collabStore.CreateRoomMessage(ctx, m)
+	s.sweepNow()
+	return err
+}
+
+func (s *sweepOnInsertStore) CreateClaimedRoomMessage(ctx context.Context, m *store.RoomMessage) (bool, error) {
+	created, err := s.collabStore.CreateClaimedRoomMessage(ctx, m)
+	s.sweepNow()
+	return created, err
+}
+
+func (s *sweepOnInsertStore) ClaimRoomMessage(ctx context.Context, id string, now time.Time, force bool, by string) (bool, error) {
+	ok, err := s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
+	if ok {
+		select {
+		case s.claimed <- struct{}{}:
+		default:
+		}
+	}
+	return ok, err
+}
+
+// sweepNow cannot wait for the sweep to finish: a sweep that claimed the row
+// then waits for the run admission that Post holds.
+func (s *sweepOnInsertStore) sweepNow() {
+	s.once.Do(func() {
+		go func() {
+			defer close(s.swept)
+			s.sweep()
+		}()
+		select {
+		case <-s.claimed:
+		case <-s.swept:
+		}
+	})
+}
+
+func TestImmediateSteerIsNeverClaimedByTheOverdueSweep(t *testing.T) {
+	st, clock, ws, owner, _, run := setupCollab(t)
+	controlService := control.New(control.Config{Now: clock.Now})
+	lease, _, err := controlService.Acquire(string(run.ID), string(owner.ID), "tab", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raced := &sweepOnInsertStore{collabStore: st, swept: make(chan struct{}), claimed: make(chan struct{}, 1)}
+	var injects, steers atomic.Int32
+	service, err := New(Config{
+		Store: raced, Runs: st, Workspaces: st, Control: controlService, Now: clock.Now,
+		Inject: func(_ context.Context, _ domain.RunID, _ domain.MemberID, _ domain.AgentPrompt, steer bool, _ func(error)) (string, error) {
+			injects.Add(1)
+			if steer {
+				steers.Add(1)
+			}
+			return "", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raced.sweep = func() {
+		if _, sweepErr := service.DeliverDue(context.Background(), 0); sweepErr != nil {
+			t.Errorf("DeliverDue: %v", sweepErr)
+		}
+	}
+	result, err := service.Post(context.Background(), MessageInput{
+		WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, Kind: store.RoomMessageSteerRequest,
+		Body: "ship it", IdempotencyKey: "immediate", Steer: true,
+		ControllerSessionID: lease.SessionID, ControllerGeneration: lease.Generation,
+	})
+	if err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	<-raced.swept
+	if result.Receipt != ReceiptSent || result.Message.State != store.RoomMessageSent || injects.Load() != 1 || steers.Load() != 1 {
+		t.Fatalf("receipt %q state %q, %d injects of which %d as steer; want sent, delivered once as a steer", result.Receipt, result.Message.State, injects.Load(), steers.Load())
+	}
 }
 
 func TestDeliveredMessageSettlesAfterTheCallerGoesAway(t *testing.T) {
@@ -198,6 +290,70 @@ func TestDelayedSteerRecordsWhyItWasNotSent(t *testing.T) {
 		}
 		if got.State != store.RoomMessageNotSent || got.Failure == nil || got.Failure.Code != tc.code || got.Failure.Message == "" || pty.Calls() != 0 {
 			t.Fatalf("%s: state %s failure %+v, %d injects; want not_sent with the reason and nothing sent", tc.code, got.State, got.Failure, pty.Calls())
+		}
+	}
+}
+
+// lostAfterClaim fails every read of the run once a message is claimed, as
+// a deadline does that passes between the claim and the delivery.
+type lostAfterClaim struct {
+	*collabStore
+	lost atomic.Bool
+}
+
+func (s *lostAfterClaim) ClaimRoomMessage(ctx context.Context, id string, now time.Time, force bool, by string) (bool, error) {
+	claimed, err := s.collabStore.ClaimRoomMessage(ctx, id, now, force, by)
+	s.lost.Store(true)
+	return claimed, err
+}
+
+func (s *lostAfterClaim) CreateClaimedRoomMessage(ctx context.Context, m *store.RoomMessage) (bool, error) {
+	created, err := s.collabStore.CreateClaimedRoomMessage(ctx, m)
+	s.lost.Store(true)
+	return created, err
+}
+
+func (s *lostAfterClaim) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if s.lost.Load() {
+		return nil, context.DeadlineExceeded
+	}
+	return s.collabStore.GetRun(ctx, id)
+}
+
+// A message is claimed, which stores it uncertain, before the server checks
+// once more that it may be delivered. A failure there reached no agent, and
+// nothing settles an uncertain message later, so it is stored not sent with
+// the reason: for one sent at once and for one delivered after its delay.
+func TestClaimedMessageTheServerNeverDeliveredIsNotSent(t *testing.T) {
+	for _, delayed := range []bool{false, true} {
+		st, clock, ws, owner, other, run := setupCollab(t)
+		lost := &lostAfterClaim{collabStore: st}
+		pty := &collabPTY{}
+		service, err := New(Config{Store: lost, Runs: lost, Workspaces: st, Inject: pty.Inject, Control: control.New(control.Config{Now: clock.Now}), Now: clock.Now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor := owner
+		if delayed {
+			actor = other
+		}
+		posted, err := service.Post(context.Background(), MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: actor.ID, Kind: store.RoomMessageSteerRequest, Body: "hello", IdempotencyKey: "k"})
+		if err != nil {
+			t.Fatalf("delayed %t: post: %v", delayed, err)
+		}
+		if delayed {
+			clock.Add(SteeringDelay + time.Second)
+			if _, dueErr := service.DeliverDue(context.Background(), 0); dueErr != nil {
+				t.Fatalf("deliver due: %v", dueErr)
+			}
+		}
+		got, err := st.GetRoomMessage(context.Background(), posted.Message.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != store.RoomMessageNotSent || got.Failure == nil || got.Failure.Code != "prompt_not_sent" ||
+			!strings.Contains(got.Failure.Message, context.DeadlineExceeded.Error()) || pty.Calls() != 0 {
+			t.Fatalf("delayed %t: state %s failure %+v, %d injects; want not_sent with the error and nothing sent", delayed, got.State, got.Failure, pty.Calls())
 		}
 	}
 }

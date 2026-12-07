@@ -8,7 +8,7 @@ import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
 import { useStore } from '@/store'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
-import { alice, run, serverInfo, workspace } from '@/test/fixtures'
+import { alice, assistantOn, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -366,7 +366,7 @@ describe('subagents in the session view', () => {
     atViewport(1500)
     SizedObserver.width = 1180
     useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
-    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', agent: 'a1' } } })
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', agent: 'a1' } }, assistantStatus: assistantOn })
     render(<main id="main"><CenterView /></main>)
     acpSocket().open({}, transcript())
     expect(await screen.findByRole('complementary', { name: 'Subagent' })).toBeDefined()

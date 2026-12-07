@@ -77,7 +77,7 @@ func (s *Service) newRetired(retired []Retired) ([]Retired, error) {
 			host := edgeproto.OriginHost(origin)
 			served := false
 			for _, p := range s.pairs {
-				served = served || canonicalHost(host) == canonicalHost(p.signinHost) || canonicalHost(host) == canonicalHost(p.relayHost)
+				served = served || edgeproto.CanonicalHost(host) == edgeproto.CanonicalHost(p.signinHost) || edgeproto.CanonicalHost(host) == edgeproto.CanonicalHost(p.relayHost)
 			}
 			if served || s.retired[host] != nil {
 				return nil, fmt.Errorf("edge: the retired origin %s has the host name %s of another origin; each host name is served or retired once", origin, host)
@@ -207,7 +207,7 @@ func (s *Service) retiredSignIns(ctx context.Context, retired []Retired, pairing
 	}
 	servedSignin := map[string]bool{}
 	for _, p := range s.pairs {
-		servedSignin[canonicalHost(p.signinHost)] = true
+		servedSignin[edgeproto.CanonicalHost(p.signinHost)] = true
 	}
 	for _, p := range pairings {
 		if !retiredRelays[originHost(p.RelayOrigin)] {
@@ -235,14 +235,14 @@ func (s *Service) retiredSignIns(ctx context.Context, retired []Retired, pairing
 	return origins, nil
 }
 
-// originHost is the host name of origin as canonicalHost writes it, ""
-// when origin does not parse.
+// originHost is the host name of origin as edgeproto.CanonicalHost
+// writes it, "" when origin does not parse.
 func originHost(origin string) string {
 	u, err := url.Parse(origin)
 	if err != nil {
 		return ""
 	}
-	return canonicalHost(u.Hostname())
+	return edgeproto.CanonicalHost(u.Hostname())
 }
 
 // retiredKind is the kind of request path is, for the retired request

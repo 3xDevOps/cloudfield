@@ -1,0 +1,436 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
+import { api, ApiError } from '@/lib/api'
+import type { CloseWarning, Run } from '@/lib/types'
+import { FinishBox } from '@/routes/run/finish-box'
+import { useStore } from '@/store'
+import { toRecord } from '@/store/runs'
+import { alice, bob, run, serverInfo } from '@/test/fixtures'
+
+vi.mock('@/lib/api', async () => {
+  const { fakeApi } = await import('@/test/fixtures')
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
+  return { ...actual, api: fakeApi() }
+})
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() } }))
+
+const reported = (over: Partial<Run> = {}) =>
+  run({ status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', status_seq: 4, branch: 'cloudfield/run_1', ...over })
+
+function seed(over: Partial<Run> = {}, more: Run[] = []) {
+  const records = [reported(over), ...more].map((r) => toRecord(r))
+  useStore.setState({
+    info: { ...serverInfo, member: alice },
+    capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    members: { [alice.id]: alice, [bob.id]: bob },
+    runs: Object.fromEntries(records.map((record) => [record.id, record])),
+    predicting: {},
+    closeConfirmation: null,
+    route: { name: 'run', params: { runId: 'run_1' } },
+  })
+}
+
+function Box() {
+  const record = useStore((s) => s.runs.run_1)
+  return record ? <FinishBox run={record} /> : null
+}
+
+const box = () => screen.queryByRole('region', { name: 'Finish' })
+const button = (name: string) => screen.getByRole('button', { name })
+
+const unmerged: CloseWarning = { kind: 'unmerged_work', detail: 'Commits on cloudfield/run_1 may not be merged: no merged pull request includes its last commit' }
+const openPR: CloseWarning = { kind: 'pull_request', url: 'https://github.com/acme/shop/pull/412', number: 412, observed_at: '2026-08-14T10:00:00Z', detail: 'Pull request acme/shop#412 was open, not merged, when Cloudfield last checked 2026-08-14T10:00:00Z' }
+
+function checks(...answers: { warnings?: CloseWarning[]; merged?: boolean; error?: string }[]) {
+  const mock = vi.mocked(api.runCloseCheck)
+  mock.mockReset()
+  const answer = ({ warnings = [], merged = false, error }: (typeof answers)[number]) => async (ids: string[]) =>
+    ids.map((run_id) => ({ run_id, warnings, merged_pull_request: merged, ...(error && { error: { code: -32000, message: error } }) }))
+  answers.slice(0, -1).forEach((a) => mock.mockImplementationOnce(answer(a)))
+  mock.mockImplementation(answer(answers.at(-1) ?? {}))
+}
+
+beforeEach(() => {
+  vi.mocked(api.runReview).mockClear()
+  vi.mocked(api.runClose).mockClear()
+  vi.mocked(api.runArchive).mockClear()
+  vi.mocked(toast.error).mockClear()
+  vi.mocked(toast.info).mockClear()
+  checks({})
+})
+
+describe('FinishBox', () => {
+  it('shows nothing on a working session', () => {
+    seed({ status: 'running', state: 'working', review: '' })
+    render(<Box />)
+    expect(box()).toBeNull()
+  })
+
+  it('leads with the fact and marks complete when nothing is unmerged', async () => {
+    seed()
+    vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({
+      events: [{ id: 'ev_1', seq: 1, time: '2026-08-14T10:00:00Z', workspace_id: 'wsp_1', run_id: 'run_1', actor_id: '', type: 'workspace.timeline', payload: { kind: 'report', outcome: 'success', summary: 'checkout rewritten and tested' } }],
+      next_seq: 2,
+      more: false,
+    })
+    render(<Box />)
+    expect(button('Checking…')).toHaveProperty('disabled', true)
+    const complete = await screen.findByRole('button', { name: 'Mark complete' })
+    expect(box()?.textContent).toContain('Finished · no open pull request or unmerged commits')
+    await waitFor(() => expect(box()?.textContent).toContain('checkout rewritten and tested'))
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Mark complete commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays; Relaunch can reopen it while its sandbox is kept.')
+    expect(document.activeElement).not.toBe(complete)
+    fireEvent.click(complete)
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+    expect(useStore.getState().runs.run_1).toMatchObject({ review: 'accepted', status: 'completed' })
+  })
+
+  it('shows a session with no recorded review, which the sidebar lists as Finished: review, without a Review later that would do nothing', async () => {
+    seed({ review: undefined })
+    render(<Box />)
+    expect(await screen.findByRole('button', { name: 'Mark complete' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Review later' })).toBeNull()
+  })
+
+  it('still warns of a subsession’s unmerged work when the session’s own pull request merged', async () => {
+    checks({ merged: true, warnings: [unmerged, { kind: 'subsessions', detail: '1 subsession closes with it: run_2', run_ids: ['run_2'], count: 1 }, { ...unmerged, subsession: 'run_2' }] })
+    seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'running', state: 'working' })])
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }))
+    expect(box()?.textContent).toContain('Write the backoff testCommits on cloudfield/run_1 may not be merged')
+    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', ''))
+  })
+
+  it('does not record a merged close while another pull request of the session is open', async () => {
+    checks({ merged: true, warnings: [openPR] })
+    seed()
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }))
+    expect(box()?.textContent).toContain('Finished · pull request #412 open')
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+    expect(api.runClose).not.toHaveBeenCalled()
+  })
+
+  it('locks every close on a painted snapshot', async () => {
+    checks({ merged: true })
+    seed()
+    useStore.setState({ staleSince: 1 })
+    render(<Box />)
+    await waitFor(() => expect(button('Close as merged')).toHaveProperty('disabled', true))
+    expect(box()?.textContent).toContain('Reconnect to act')
+    useStore.setState({ staleSince: null })
+  })
+
+  it('reads the check again when a pull request of the session changes', async () => {
+    checks({ warnings: [openPR] }, { merged: true })
+    seed()
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Close anyway' })
+    useStore.getState().bumpWorkflowSignal('prSeq', 'run_1')
+    expect(await screen.findByRole('button', { name: 'Close as merged' })).toBeDefined()
+  })
+
+  it('closes as merged when a merged pull request holds the work', async () => {
+    checks({ merged: true, warnings: [unmerged] })
+    seed()
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close as merged' }))
+    expect(box()?.textContent).toContain('Finished · pull request merged')
+    expect(box()?.textContent).not.toContain('may not be merged')
+    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', ''))
+    expect(api.runReview).not.toHaveBeenCalled()
+  })
+
+  it('lists what closing affects in the box and closes on Close anyway without a second dialog', async () => {
+    checks({ warnings: [unmerged, { kind: 'subsessions', detail: '1 subsession closes with it: run_2', run_ids: ['run_2'], count: 1 }] })
+    seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'running', state: 'working' })])
+    render(<Box />)
+    const close = await screen.findByRole('button', { name: 'Close anyway' })
+    expect(box()?.textContent).toContain('Finished · commits not in a merged pull request')
+    expect(box()?.textContent).toContain('Commits on cloudfield/run_1 may not be merged')
+    expect(box()?.textContent).toContain('Unfinished subsessions close with it:Write the backoff test')
+    fireEvent.click(close)
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+    expect(useStore.getState().closeConfirmation).toBeNull()
+  })
+
+  it('names an open pull request', async () => {
+    checks({ warnings: [openPR] })
+    seed()
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Close anyway' })
+    expect(box()?.textContent).toContain('Finished · pull request #412 open')
+    expect(screen.getByRole('link', { name: 'acme/shop#412' }).getAttribute('href')).toBe(openPR.url)
+  })
+
+  it('does not close when the check changed since it was shown', async () => {
+    checks({}, { warnings: [unmerged] })
+    seed()
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark complete' }))
+    await screen.findByRole('button', { name: 'Close anyway' })
+    expect(box()?.textContent).toContain('This changed since it was shown. Read it again, then close.')
+    expect(api.runReview).not.toHaveBeenCalled()
+    fireEvent.click(button('Close anyway'))
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+  })
+
+  it('does not close a session that changed while the check was read again', async () => {
+    seed()
+    render(<Box />)
+    const complete = await screen.findByRole('button', { name: 'Mark complete' })
+    vi.mocked(api.runCloseCheck).mockImplementationOnce(async (ids) => {
+      useStore.setState({ runs: { run_1: toRecord(reported({ status: 'running', state: 'working', review: '', status_seq: 5 })) } })
+      return ids.map((run_id) => ({ run_id, warnings: [] }))
+    })
+    fireEvent.click(complete)
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('The session changed while its close was being checked, so it was not closed'))
+    expect(api.runReview).not.toHaveBeenCalled()
+  })
+
+  it('shows the server’s error when the check fails, and reads it again on Check again', async () => {
+    checks({ error: 'store: database is locked' }, {})
+    seed()
+    render(<Box />)
+    expect((await screen.findByRole('alert')).textContent).toContain('store: database is locked')
+    expect(box()?.textContent).toContain('Finished · could not check what closing affects')
+    expect(button('Close anyway')).toBeDefined()
+    fireEvent.click(button('Check again'))
+    expect(await screen.findByRole('button', { name: 'Mark complete' })).toBeDefined()
+  })
+
+  it('puts the box back and shows the server’s error when the close is refused', async () => {
+    seed()
+    const answer = Promise.withResolvers<never>()
+    vi.mocked(api.runReview).mockReturnValueOnce(answer.promise)
+    vi.mocked(api.runGet).mockResolvedValueOnce(reported())
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark complete' }))
+    await waitFor(() => expect(box()).toBeNull())
+    answer.reject(new ApiError(400, 'session is protected', -32602))
+    await screen.findByRole('button', { name: 'Mark complete' })
+    expect(useStore.getState().runs.run_1).toMatchObject({ review: 'ready', status: 'needs-attention' })
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('session is protected'))
+  })
+
+  it('says a sleeping saved session is woken to close', async () => {
+    seed({ asleep_since: '2026-08-14T10:00:00Z', asleep_saved: true })
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Mark complete' })
+    expect(box()?.textContent).toContain('Asleep: closing tries to wake it to commit its files; its processes end either way.')
+  })
+
+  it('offers a teammate’s session to a member who may close it, under the owner’s name', async () => {
+    seed({ member_id: bob.id })
+    render(<Box />)
+    const complete = await screen.findByRole('button', { name: 'Mark complete' })
+    expect(box()?.textContent).toContain('Bob’s session · no open pull request or unmerged commits')
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toContain('The close is recorded in your name.')
+  })
+
+  it('gives a member who may not close it one line and no button', () => {
+    seed({ protected: true })
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    render(<Box />)
+    expect(box()?.textContent).toBe('The agent reports this task is finished. Alice owns this session and is asked to mark it complete.')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(api.runCloseCheck).not.toHaveBeenCalled()
+  })
+
+  it('says an attached subsession closes with its parent, and treats a detached one like any session', async () => {
+    seed({ parent_run_id: 'run_0' }, [run({ id: 'run_0', title: 'Lead the rewrite' })])
+    const { unmount } = render(<Box />)
+    expect(box()?.textContent).toBe('This subsession reported to its parent and closes with it: Lead the rewrite')
+    fireEvent.click(button('Lead the rewrite'))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_0' } })
+    unmount()
+    seed({ parent_run_id: 'run_0', detached: true })
+    render(<Box />)
+    expect(await screen.findByRole('button', { name: 'Mark complete' })).toBeDefined()
+  })
+
+  it('stays away after Not yet and while a verb is pending', () => {
+    seed({ review: '', review_changed_at: '2026-08-14T10:11:00Z' })
+    const { rerender } = render(<Box />)
+    expect(box()).toBeNull()
+    seed({ member_id: bob.id })
+    useStore.setState({ predicting: { run_1: {} } })
+    rerender(<Box />)
+    expect(box()).toBeNull()
+  })
+
+  it('records the acceptance of a completed session without offering Not yet or a close', async () => {
+    checks({ merged: true })
+    seed({ status: 'completed', state: '', finished_at: '2026-08-14T10:20:00Z' })
+    render(<Box />)
+    const complete = await screen.findByRole('button', { name: 'Mark complete' })
+    expect(screen.queryByRole('button', { name: 'Not yet' })).toBeNull()
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('The session has already ended; Mark complete records that its result is accepted.')
+    fireEvent.click(complete)
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+    expect(api.runClose).not.toHaveBeenCalled()
+  })
+
+  it('withdraws the review on Not yet, then opens Chat with the composer focused', async () => {
+    seed()
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'changes' } } })
+    render(<Box />)
+    fireEvent.click(button('Not yet'))
+    expect(box()).toBeNull()
+    expect(useStore.getState().runs.run_1.review).toBe('')
+    await waitFor(() => expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'session', focus: 'composer' } }))
+    expect(api.runReview).toHaveBeenCalledWith('run_1', 'not-yet')
+  })
+
+  it('shows the refusal when someone closed the session before Not yet arrived', async () => {
+    seed()
+    vi.mocked(api.runReview).mockRejectedValueOnce(new ApiError(400, 'session run_1 is abandoned', -32002))
+    vi.mocked(api.runGet).mockResolvedValueOnce(reported({ status: 'abandoned', review: '', status_seq: 6 }))
+    render(<Box />)
+    fireEvent.click(button('Not yet'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('session run_1 is abandoned')))
+  })
+
+  it('keeps a row with the fact on Review later, and Review now opens the box again', async () => {
+    checks({ merged: true })
+    seed()
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Close as merged' })
+    fireEvent.click(button('Review later'))
+    expect(useStore.getState().runs.run_1.review).toBe('later')
+    await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'later'))
+    await waitFor(() => expect(box()?.textContent).toBe('Kept for later · Finished · pull request mergedReview now'))
+    expect(screen.queryByRole('button', { name: 'Close as merged' })).toBeNull()
+    fireEvent.click(button('Review now'))
+    expect(button('Close as merged')).toBeDefined()
+    fireEvent.click(button('Review later'))
+    expect(box()?.textContent).toContain('Kept for later')
+    expect(api.runReview).toHaveBeenCalledOnce()
+  })
+
+  describe('after the session ended', () => {
+    const ended = { status: 'completed', state: '', review: 'accepted', finished_at: '2026-08-14T10:20:00Z' } as const
+
+    it('archives, then opens the next session to review', async () => {
+      seed(ended, [reported({ id: 'run_2', title: 'Rename the billing webhooks' })])
+      render(<Box />)
+      expect(box()?.textContent).toContain('Marked complete')
+      expect(button('Next to review: Rename the billing webhooks')).toBeDefined()
+      await waitFor(() => expect(button('Archive')).toHaveProperty('disabled', false))
+      expect(api.runCloseCheck).toHaveBeenCalledWith(['run_1'], 'completed')
+      fireEvent.click(button('Archive'))
+      await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith('run_1', true))
+      await waitFor(() => expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_2' } }))
+    })
+
+    it('goes back to the board after Archive when nothing else waits for review', async () => {
+      seed({ ...ended, status: 'merged', review: undefined })
+      render(<Box />)
+      expect(box()?.textContent).toContain('Merged')
+      fireEvent.click(button('Archive'))
+      await waitFor(() => expect(useStore.getState().route.name).toBe('board'))
+      expect(api.runCloseCheck).not.toHaveBeenCalled()
+    })
+
+    it('stays, with the server’s error, when the archive is refused', async () => {
+      seed({ ...ended, status: 'merged', review: undefined })
+      vi.mocked(api.runArchive).mockRejectedValueOnce(new ApiError(400, 'completed session run_1 still holds work', -32002))
+      vi.mocked(api.runGet).mockResolvedValueOnce(reported({ ...ended, status: 'merged', review: undefined }))
+      render(<Box />)
+      fireEvent.click(button('Archive'))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('still holds work')))
+      expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1' } })
+      expect(await screen.findByRole('button', { name: 'Archive' })).toBeDefined()
+    })
+
+    it('says why the server would refuse to archive, in place of the button', async () => {
+      checks({ warnings: [openPR, unmerged] })
+      seed(ended)
+      render(<Box />)
+      await waitFor(() => expect(box()?.textContent).toContain('The server refuses to archive it while:'))
+      expect(screen.getByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(box()?.textContent).not.toContain('may not be merged')
+      expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+    })
+
+    it('keeps Archive and shows the error when the hold could not be checked', async () => {
+      checks({ error: 'store: database is locked' }, {})
+      seed(ended)
+      render(<Box />)
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not check what holds it from the archive: store: database is locked')
+      expect(button('Archive')).toHaveProperty('disabled', false)
+      fireEvent.click(button('Check again'))
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    })
+
+    it('shows how a failed session ended', () => {
+      seed({ status: 'failed', state: '', review: undefined, reason: 'agent exited with status 1', finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect(box()?.textContent).toMatch(/^Failed .* · agent exited with status 1Archive$/)
+      expect(button('Archive')).toBeDefined()
+    })
+
+    it.each(['interrupted', 'failed'] as const)('shows an %s session’s open pull request and unmerged commits, and still archives it', async (status) => {
+      checks({ warnings: [openPR, unmerged, { kind: 'messages', count: 2, detail: '2 messages are queued' }] })
+      seed({ status, state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect(await screen.findByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(box()?.textContent).toContain('may not be merged')
+      expect(box()?.textContent).not.toContain('messages are queued')
+      expect(box()?.textContent).not.toContain('refuses')
+      expect(api.runCloseCheck).toHaveBeenCalledWith(['run_1'], undefined)
+      expect(button('Archive')).toHaveProperty('disabled', false)
+    })
+
+    it('offers Pull branch for an ended session’s work through a local gateway', async () => {
+      checks({ warnings: [unmerged] })
+      seed({ status: 'interrupted', state: '', review: undefined, last_commit: 'abc123', finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] } })
+      render(<Box />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Pull branch' }))
+      await waitFor(() => expect(api.localPull).toHaveBeenCalledWith('run_1'))
+    })
+
+    it('offers no Pull branch when only another repository’s pull request is open and the branch has no commit', async () => {
+      checks({ warnings: [openPR] })
+      seed({ status: 'interrupted', state: '', review: undefined, last_commit: 'abc123', base_commit: 'abc123', finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] } })
+      render(<Box />)
+      expect(await screen.findByRole('link', { name: 'acme/shop#412' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Pull branch' })).toBeNull()
+    })
+
+    it('restores an archived session from its own page', async () => {
+      seed({ ...ended, status: 'merged', review: undefined, archived_at: '2026-08-14T10:30:00Z' })
+      render(<Box />)
+      expect(box()?.textContent).toContain('Archived')
+      fireEvent.click(button('Restore'))
+      await waitFor(() => expect(api.runArchive).toHaveBeenCalledWith('run_1', false))
+    })
+
+    it('shows an interrupted session’s work to a member who may not archive it', async () => {
+      checks({ warnings: [unmerged] })
+      seed({ status: 'interrupted', state: '', review: undefined, protected: true, finished_at: '2026-08-14T10:20:00Z' })
+      useStore.setState({ info: { ...serverInfo, member: bob } })
+      render(<Box />)
+      await waitFor(() => expect(box()?.textContent).toContain('may not be merged'))
+      expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+    })
+
+    it('shows why an ended session’s work could not be checked, and checks again', async () => {
+      checks({ error: 'store: database is locked' }, { warnings: [unmerged] })
+      seed({ status: 'failed', state: '', review: undefined, finished_at: '2026-08-14T10:20:00Z' })
+      render(<Box />)
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not check its pull requests and commits: store: database is locked')
+      fireEvent.click(button('Check again'))
+      await waitFor(() => expect(box()?.textContent).toContain('may not be merged'))
+    })
+
+    it('offers nothing to a member who may not archive it', () => {
+      seed({ ...ended, protected: true })
+      useStore.setState({ info: { ...serverInfo, member: bob } })
+      render(<Box />)
+      expect(box()).toBeNull()
+    })
+  })
+})

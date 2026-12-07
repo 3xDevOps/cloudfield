@@ -35,17 +35,23 @@ const (
 	ServerUpdateRolledBack ServerUpdatePhase = "rolled_back"
 	// ServerUpdateCancelled: a pending update was cleared.
 	ServerUpdateCancelled ServerUpdatePhase = "cancelled"
+	// ServerUpdateAvailable: a server whose automatic updates are off found
+	// the release and prompts its admins, once per release.
+	ServerUpdateAvailable ServerUpdatePhase = "available"
 )
 
 // ServerUpdatePayload is one moment of a server self-update. ActorID
 // repeats the envelope's actor so a client reading only the payload can
-// still attribute the act; Detail explains a failed phase.
+// still attribute the act; Detail explains a failed phase. Rule is the
+// automatic-updates setting behind a phase the server caused itself: "off"
+// on a prompt, "idle" or "available" on an update it scheduled.
 type ServerUpdatePayload struct {
 	Phase       ServerUpdatePhase `json:"phase"`
 	Version     string            `json:"version,omitempty"`
 	FromVersion string            `json:"from_version,omitempty"`
 	ActorID     domain.MemberID   `json:"actor_id,omitempty"`
 	Detail      string            `json:"detail,omitempty"`
+	Rule        string            `json:"rule,omitempty"`
 }
 
 func (ServerUpdatePayload) EventType() Type { return TypeServerUpdate }

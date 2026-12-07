@@ -4,7 +4,7 @@ Cloudfield is self-hosted software. Nothing about you reaches the people who
 publish it unless you sign in to the edge they run, at `auth.cloudfield.ai`
 and `edge.cloudfield.ai`, or at that edge's older addresses
 ([What an edge stores](#what-an-edge-stores)). This page is the privacy
-policy for the Cloudfield Android app (package `io.aether.android`), whether it
+policy for the Cloudfield Android app (package `ai.cloudfield.android`, or `io.aether.android` for the older app that tells you to move), whether it
 came from a GitHub release or from Google Play, for the dashboard the app
 shows, and for that edge. Effective 2026-10-16.
 
@@ -23,11 +23,11 @@ request ([What an edge stores](#what-an-edge-stores)).
 - **In Cloudfield Edge mode, the CLI's state**, under the app's private files
   directory in `.config/aether/`: `config.json` (the servers you linked),
   `edge-device-key` (this phone's SSH private key, mode `0600`),
-  `edge-tokens.json` (the edge's sign-in token for this device, mode `0600`)
-  and `edge.lock`. Beside them, `resolv.conf` holds the DNS servers of the
-  phone's current network, which the app reads (permission
-  `ACCESS_NETWORK_STATE`) and rewrites when the network changes. Nothing else
-  the app writes is its own.
+  `edge-tokens.json` (the edge's sign-in token for this device and when a
+  regional relay last failed, mode `0600`) and `edge.lock`. Beside them,
+  `resolv.conf` holds the DNS servers of the phone's current network, which
+  the app reads (permission `ACCESS_NETWORK_STATE`) and rewrites when the
+  network changes. Nothing else the app writes is its own.
 - **With notifications on, the push registration**, in the app's private
   storage: the distributor's address for this phone, the two Web Push keys,
   and the last error registering. The UnifiedPush connector library keeps
@@ -72,9 +72,12 @@ request ([What an edge stores](#what-an-edge-stores)).
   - the server info: version, your member (without git name or email) and
     the tailnet host name;
   - the workspace list (name, base branch, id; not the git origin URL);
-  - every session the server listed, as the server sent it: task text,
-    title, branch, status, pending question ids and wait conditions, but not
-    the last tool the agent used;
+  - every session the dashboard held, as the server sent it: task text
+    (the first 512 bytes of one the list sent), title, branch, status,
+    pending question ids and wait conditions, but not the last tool the
+    agent used;
+  - how many finished sessions the server counted past those, per workspace
+    and under each session;
   - the member list without git names and emails;
   - the gateway's capability list.
 
@@ -193,7 +196,8 @@ authorizing member and numeric GitHub account binding with its source
 metadata, not a copy of the token. Cloudfield does not send that token to the
 dashboard, the edge, or other members, or put it in workspace database
 records, on-disk Git configuration, URLs, or command arguments. It is used
-in server memory and the fetch child's temporary environment.
+in server memory and the fetch child's temporary environment. No call returns
+it but a sign-ins export you make, encrypted ([Sign-ins](#sign-ins)).
 
 This is fetch-only source access, **not a read-only token scope**: native gh
 permissions can include broad repository access. Your own agents already
@@ -307,9 +311,9 @@ addresses too.
 | What | Why | Kept |
 | --- | --- | --- |
 | Your GitHub account: an account id the edge assigns, GitHub's user id, your login, verified primary email and display name, and when you last signed in with GitHub | To sign you in and to match invitations | Until you delete it on the edge's Account page, or its operator deletes it with `aether-edge accounts delete` |
-| Each signed-in device: its label (the machine's host name unless you chose one), its public key, a hash of its token, when it signed in and was last used | To let that device connect | Until you revoke it with `cloudfield logout` or the edge's Devices page |
+| Each signed-in device: its label (the machine's host name unless you chose one), its public key, a hash of its token, when it signed in and was last used | To let that device connect | Until you revoke it with `cfd logout` or the edge's Devices page |
 | Browser sign-ins at the edge: a hash of the cookie | To keep you signed in there | 30 days after last use |
-| A pending sign-in from `cloudfield login`: the device label, public key and the IP address it started from | To show you on the confirmation page where the sign-in came from | Until the device collects its token or is denied; an expired one (after 10 minutes) until the next sign-in starts |
+| A pending sign-in from `cfd login`: the device label, public key and the IP address it started from | To show you on the confirmation page where the sign-in came from | Until the device collects its token or is denied; an expired one (after 10 minutes) until the next sign-in starts |
 | Each server you claim: its id, its host name, the access policy it announces, you as its owner | To route connections and show you your servers | Until the owner removes it, or the edge's operator removes or blocks it. Deleting your account removes you as its owner |
 | Each server the edge let your account connect to: its id and your GitHub user id | To tell every server that may hold your identity when you delete your account | Until you delete your account |
 | A deletion owed to a server that was offline when you deleted your account: that server's id and your GitHub user id | To tell that server to remove your identity | Until it is sent, when the server next connects; at most 1000 per server |
@@ -337,7 +341,7 @@ accepted connections only at debug level, which the server does not emit.
 Revoking your devices removes them from the edge; the account record stays.
 To delete it yourself, open the edge's Account page,
 `https://auth.cloudfield.ai/account` for the project's edge;
-`cloudfield logout --delete-account` prints the page's address. The page asks
+`cfd logout --delete-account` prints the page's address. The page asks
 you to sign in with GitHub in that browser within the last 5 minutes and to
 type your login ([edge.md](edge.md#deleting-an-account)). The edge then deletes the
 account, its devices and sessions, and tells each server it reached to
@@ -350,7 +354,9 @@ project's edge, who runs `aether-edge accounts delete`.
 An [enhanced session](enhanced-sessions.md), and a background session over ACP, records its agent session on your server
 in `<data-dir>/transcripts/<run_id>.items.jsonl`: the prompts members send, the
 agent's messages and thoughts, tool call inputs, command output and diffs,
-permission requests and their answers. Whatever the agent or a tool prints,
+permission requests and their answers. The run instructions that go with a
+prompt (the role card with the context pack or the team memory brief) reach
+the agent but are not part of the transcript. Whatever the agent or a tool prints,
 a secret included, can land there. Anyone with **View** on the session can read
 it through the dashboard; answering or messaging the agent needs the `steer`
 permission and the session's control lease. The log and terminal recordings persist
@@ -499,21 +505,100 @@ delete it.
 
 Team memory is a store of short notes per workspace, kept in
 `<data-dir>/aether.db` (tables `memory` and its full-text index
-`memory_fts`). A note holds its text, its kind (decision, convention,
+`memory_fts`). The server keeps a copy of every note, with the same id,
+in the knowledge store (`knowledge_items`, `knowledge_versions` and the
+index `knowledge_fts`). Removing the note removes its copy and every
+version of it; a change to the note's text adds a version and keeps the
+earlier text. After each start the server also records, for each cited
+file, the git blob it had at the note's commit, or none where the commit
+or file is missing. A note holds its text, its kind (decision, convention,
 gotcha, preference or outcome), up to 20 file paths it cites, the member it
 is attributed to, the session, agent and commit it came from, and who pinned
-it and when. Notes reach the store three ways:
+it and when. Notes reach the store two ways:
 
 - An agent writes one with `cloudfield-internal memory add`, or a member with
-  `cloudfield memory add`: at most 1024 bytes of text.
+  `cfd memory add`: at most 1024 bytes of text.
 - When a session's agent reports success or failure, the server writes one
   outcome note for that session: the report's summary and next action, with the
   files and HEAD commit of the session's latest snapshot. A later report
-  rewrites it and clears its pin. Nothing is written while the session's
+  rewrites it and clears its pin; the copy in `knowledge_versions` keeps
+  each earlier report's text until the note is removed or its session is
+  deleted. Nothing is written while the session's
   owner is a viewer.
 
-Every member of the server, viewers included, can read every note, and
-every session in the workspace can search them. The first line of each pinned
+The knowledge store also holds rules ([knowledge.md](knowledge.md)):
+each version's text, who wrote it, from
+which session and agent, who approved it, and who withdrew it and why.
+Withdrawing, rejecting or superseding a rule keeps every version of its
+text. A rule stays when the session that proposed it is deleted, and is
+deleted only with its workspace.
+
+In a workspace whose knowledge switch is on, the server keeps every
+[context pack](knowledge.md#the-context-pack) a session's launch, or an
+Enhanced session's later open, gives it (`knowledge_deliveries`,
+`knowledge_packs` and `knowledge_delivery_items`): the pack's full text
+whole and as the agent's route carries it, which quotes rules
+in full and pinned notes, proposals, decision notes and recent sessions
+by title; each item version and session it names and why; the route;
+the member it was resolved for; and, for a pack that goes with the
+first message, whether it was given and why not. It also keeps, per session, the last error of a pack
+that could not be built (`knowledge_resolves`). A pack is a record and is
+never given again. Deleting a session deletes its packs and the packs of
+other sessions that name it; removing or purging a note or rule version
+deletes every pack holding it, keeping the list of what the pack named.
+A live session also holds its last pack in its coordination directory,
+in `/run/aether/context.md`, in `/run/aether/instruction-arg` for
+Claude Code, Codex, Pi and omp, and, for Copilot and opencode, in its
+instructions file. Removing or purging a note or rule version, deleting
+a session, or turning the workspace's knowledge switch off clears those
+copies in every live session concerned
+([how a session gets it](knowledge.md#how-a-session-gets-it)).
+The rest goes with the session or its workspace. A member who may view
+the session reads what its newest pack named, each item and session only
+if they may read it, in its
+[Context section](knowledge.md#the-context-section). A member's own
+rules, pins and decisions are listed there only for the member the pack
+was resolved for; they stay searchable by everyone who reaches the
+workspace, as team memory is. `knowledge_packs` records are readable by the member they
+were made for, and by a workspace admin only when the pack holds none of
+another member's own items. The member it was resolved for reads its
+text also after the session changed hands; a pack recorded without its member goes
+to the session's owner only if the session was never handed off. Either
+reads it only when they may read everything it named.
+
+Removing a note takes it out of everything the server holds and out of
+every session's files and unsent messages; it cannot take it out of what
+an agent has already read. A handoff, a switch-off or a removed note
+does not make a running agent forget what it received: what was given
+to a session stays with that session, in its agent's context, its launch
+command and its recordings, until the session is deleted with
+`cfd delete <session-id>`. A pack's record stays after a switch-off or a
+handoff, readable as above. What an agent was given, such as an
+Enhanced Claude Code session's system prompt or a session VM's saved
+memory, is the agent's own state, like its conversation. For an agent
+whose instructions ride the task (Gemini, Cursor, Antigravity or a
+custom command), the pack is part of the command that starts the agent
+and is not stored in the session's task. A Standard
+session's terminal recording, which every member with View on the
+session reads, can show a pack that rode the task or that the agent's
+interface printed. Transcripts and terminal recordings of sessions that
+already received a note keep it until the session is deleted with
+`cfd delete <session-id>`
+([what removing a note reaches](knowledge.md#what-removing-a-note-reaches)).
+
+Every member who reaches the workspace, viewers included, can read its
+notes, and every session in the workspace can search them
+([workspace access](teams.md#workspace-access)). A note of a session with an
+extra repository in a workspace the member does not reach is left out, and
+the notes of a deleted session reach only super admins
+([team memory](memory.md)). The team memory brief reads its pinned notes
+and note counts from the knowledge copies, with the same session-reach
+rule as before, and so does the context pack in a workspace whose
+knowledge switch is on. The store answers for a copy only to a reader who reaches every
+workspace the note's session reached when it was written, so the copy of
+a deleted session's pinned note stays readable to those members; the copy of a
+note whose session was already gone when the copy was made reaches only
+super admins. The first line of each pinned
 note also goes into the brief each new session in the workspace receives at
 launch; a note a member pinned for themselves goes only into their own sessions'
 briefs. That limits whose briefs carry the note, not who reads it: team
@@ -527,18 +612,25 @@ server: there is no embedding service and no model call.
 
 Notes are scanned with gitleaks. A note an agent or member writes is refused
 when gitleaks finds a secret, with the rule and the line:col it matched. A
-report or answer with a secret is still recorded, with its text replaced by
+report with a secret is still recorded, with its text replaced by
 `(withheld: gitleaks rule <rule> at <line:col>)`. gitleaks only finds the
-secrets it has rules for, so keep credentials out of reports and answers.
+secrets it has rules for, so keep credentials out of reports.
 
 Notes do not expire. A collaborator or admin deletes one with
-`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes; pinned notes stay until
-removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
+`cfd memory rm <id>`, or every note attributed to a session with `cfd memory rm --run <session>`. Deleting a session deletes its unpinned notes and their copies, and the
+earlier reports of its outcome note when that note is pinned. For each
+deleted note, `knowledge_purges` keeps the note's id, the deleted session's
+id, the workspace, the workspaces the note reached, the reason and the
+time, never its text, until the workspace is deleted. Removing a note
+keeps the same, with the note's own session, the member who removed it,
+and a SHA-256 of its lowercased, whitespace-collapsed text, so an import
+can skip a note a member removed; the hash can confirm a guess of a short note's text. Pinned notes stay
+until removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
 
 Before a release migrates the schema, `cloudfield-server update` and **Update
-now** copy the database to `<data-dir>/aether.db.pre-update` and delete
+now** copy the database to `<data-dir>/server-update/cloudfield.db.pre-update` and delete
 that copy once the new release has started. A note deleted while the copy
 exists is still in it, and a rollback restores it.
 
@@ -568,7 +660,7 @@ written, the next server start still deletes the preference. The file gains
 one short line per forget or edit and is never compacted. Forgetting does
 not remove:
 
-- the `aether.db.pre-update` copy an update keeps until the new release
+- the `cloudfield.db.pre-update` copy an update keeps until the new release
   starts;
 - backups an operator made of the data directory;
 - sessions already launched with the text in their task;
@@ -576,7 +668,8 @@ not remove:
   and the agent's session files in `home/` until you start a **New
   conversation**, which deletes both but the sign-in, as it does for a
   temporary conversation;
-- copies a connected app or an agent made elsewhere.
+- copies a connected app or an agent made elsewhere;
+- files you wrote with `cfd export` ([Portable export](#portable-export)).
 
 The dashboard keeps, in the browser's `localStorage` under
 `aether.preferences.undone.<member>`, the ids and versions of the last 200
@@ -588,14 +681,665 @@ records each as deleted in the same file before it commits. Merging two members 
 remains, even past the 200 limit; new saves are then refused until enough
 are forgotten.
 
+## Portable export
+
+`cfd export` writes a portable file of your preferences, the
+team-memory notes you typed and your environment recipe:
+`cloudfield-export-<YYYY-MM-DD>.json` in the
+current directory, or the file `--out` names, with mode 0600. It never
+replaces an existing file. It is not a full copy of your data: it holds no
+transcripts, sessions, messages or logins, and no file from your home but
+the recipe and the agent files you ask for. Your sign-ins go only to a
+second, encrypted file, and only with `--logins` ([Sign-ins](#sign-ins)).
+A full copy
+is the server administrator's, who owns the data directory.
+
+The file is JSON. It holds each preference's text, whether it is on, and the
+name of the workspace it applies to (empty for all), and each live note you
+wrote yourself in a workspace you still reach: the workspace's name, the
+note's kind, text, cited files and scope, and whether you pinned it for
+yourself. It holds no ids, member names, sessions or commits, and never a
+note another member wrote, even one you pinned. Notes are read from the
+knowledge store ([knowledge.md](knowledge.md)): a rule is written as a
+`convention`, knowledge and a lesson as a `gotcha`. An item of yours the
+file cannot hold, a directive, a scope other than workspace or member, a
+member scope naming another member, or text over 1024 bytes, is left out and listed under `left_out` with why. A
+preference for a workspace you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
+`gitleaks:allow` marker in it;
+an item it flags is left out and listed under `left_out` with the rule and
+line:col it matched, never its text. `--only` with a comma-separated list
+of `preferences`, `notes` and `recipe` narrows the file; give a teammate
+only what they may read. `--dry-run` prints what the file would hold and
+writes nothing.
+
+When `~/.aether/environment.sh`, your [environment
+recipe](environments.md#recipe), exists, the file holds it as its SHA-256
+and its lines, and the output reads `environment recipe   1 script, N
+bytes`; without one it reads `environment recipe   none: no
+~/.aether/environment.sh; cloudfield env draft writes one`. The recipe is
+read by the rules agent files follow below: a symlink is never followed,
+and a recipe over 256 KiB, not text, holding a control character other
+than tab or a Unicode bidirectional control, or one the secret scanner
+flags is left out and listed under `left_out`. A carriage return, a
+terminal escape or a reordering can hide a line from whoever reads the
+recipe, so the reason names it by line and column, as in `control
+character at 2:17` or `bidirectional control at 1:11`, and never quotes
+it. Without the right to launch
+sessions, or on a server without persistent homes, the default export has
+no recipe section, and `--only recipe` lists the recipe under `left_out`
+with the reason.
+
+`--agent-files` and `--agent-memory` add files from your agents'
+directories in your home, from this allow list and nothing else:
+
+| Flag | Agent | Files |
+| --- | --- | --- |
+| `--agent-files` | Claude Code | `~/.claude/CLAUDE.md`, `~/.claude/rules/*.md`, `~/.claude/commands/*.md`, `~/.claude/agents/*.md`, `~/.claude/skills/<name>/*.md` |
+| `--agent-files` | Codex | `~/.codex/AGENTS.md`, `~/.codex/AGENTS.override.md` |
+| `--agent-memory` | Claude Code | `~/.claude/projects/<project>/memory/*.md` |
+
+No name may start with a dot. No settings, MCP, hook, workflow, login or
+transcript file is on the list, and no other agent has files on it yet.
+A subagent, command or skill (`SKILL.md`) file can carry those settings in
+its YAML frontmatter, the block between `---` lines that starts on its
+first line: `hooks` runs shell commands, `mcpServers` starts MCP servers,
+`permissionMode` can skip permission prompts, `allowed-tools` lets tools
+run without asking, and `initialPrompt` sends a prompt as you when the
+subagent starts a session
+([sub-agents](https://code.claude.com/docs/en/sub-agents),
+[skills](https://code.claude.com/docs/en/skills)). Such a file is left out
+and listed under `left_out` with the key, never its value, and so is one
+whose frontmatter does not end or has a line that is not a plain key at
+column 0 or a value under one (indented, or a `- ` list item). A carriage
+return ends a line, with or without a newline after it. Keys are matched
+ignoring case, `-` and `_`. Codex's `AGENTS.md` has no frontmatter.
+A symlink is never followed, and a file over 256 KiB or not text is not
+taken; each is listed under `left_out`. A file the secret scanner flags is
+left out by its path, never its content. The file stores each as the
+agent, its path inside the agent's directory, its SHA-256 and its lines;
+the dry run lists each file and its size. Agent memory is what Claude Code
+wrote down in your sessions: it can quote repositories, teammates and
+their notes, from workspaces you no longer reach too, so a file holding it
+no longer lists "notes other members wrote" as never included. Both flags
+need the right to launch sessions, as **Files** does.
+
+The server builds the file in memory and does not keep it: nothing of it
+is written to the data directory or your home. Only you can export your data: teammates, admins,
+the assistant and connected apps cannot. A session cannot either, unless
+its agent finds a `cloudfield` CLI login in your home: the server cannot
+tell that call from one you made, so keep CLI logins out of the homes your
+sessions mount ([security.md](security.md#always-allow)). Each export is
+recorded in the audit history (`cfd audit`), which you and super
+admins read, with the file's SHA-256 as its target and none of its content. A dry run
+and a refused export are recorded too, with no target.
+
+Once written, the file is outside Cloudfield: forgetting a preference or
+removing a note later does not reach it. Delete it yourself.
+
+The dashboard has the same two actions under **Settings → Memory → Export
+and import**. **Export…** shows what the file would hold before **Download**,
+which checks the file's SHA-256 in the browser before saving it.
+**Import…** shows the preview item by item, lets you map each workspace name
+that matches none, or several, of yours, and writes only on **Import**, and only
+what the preview showed: if the server would now do something else, it
+writes nothing and offers **Preview again**. Once the write starts, an item
+can still be skipped or refused on its own; the result lists each. The
+dashboard writes each value from the file as `cfd import` does
+below, quoted and with the same escapes, so no two items look alike,
+keeps right-to-left letters in their stored order, and shows the id
+beside a workspace name that two workspaces you reach share. Export has a
+box for the recipe beside preferences and notes, and its row shows what
+the file would hold: its size, none, or left out with the reason. Import
+shows a file's recipe by where it is written and its size, writes it only
+on **Import**, and never runs it; beside **Import** it says it writes
+`~/.aether/environment.sh`, not run. A recipe the secret scanner flags
+shows only its reason, without path or size. Import never replaces a
+different recipe already there: that row reads left out, and when the one
+there is text, `cfd import FILE --overwrite` replaces it. If what
+the file holds changed between the dry run shown and **Download** (its
+size, sections, counts, the recipe's size or what is left out), export saves
+nothing and shows what it holds now. An edit that changes none of these
+is saved as it is at **Download**.
+
+`cfd import FILE` adds a file's preferences and notes as yours, and writes its recipe. It
+first prints every item and what would happen to it, then asks before it
+writes; `--yes` imports without asking (required without a terminal) and
+`--dry-run` stops after the preview. `--only` narrows it as on export.
+`--leave-out NAME` (repeatable) leaves out every item the file has in
+workspace `NAME`, spelled exactly as in the file, whatever it would match
+on this server; a name no imported item has is refused. The
+write is checked against the preview: if what the server would do changed
+in between, such as a note removed or a workspace renamed, it is refused,
+nothing is written, and the command asks you to run it again. Past that
+check each item is written on its own, so a duplicate or lost access that
+arrives during the write leaves that item skipped or left out after others
+were added; the result lists each item as added, skipped or left out.
+Each item is one line. Each text, cited file, agent file path and
+workspace name, from the file or the one it would go to, is shown in
+double quotes, so no text can pass for another part of the line: a
+preference reads `"Use tabs" in "api"`, a note `would add to "backend"`
+then `convention: "Use bun" files "web/package.json" "web/bun.lock"`, with
+`(scope member)` after the kind when it is `member`, and an agent file
+`would write` then `"~/.claude/CLAUDE.md" (22 bytes)`. A kind `cfd memory add` takes and `(scope
+member)` come from fixed sets and are shown bare; any other kind is
+quoted. When `--workspace OLD=<id>` picked the workspace by id, the id
+follows its name, `would add to "dup" (<id>)` or `"Use tabs" in "dup"
+(<id>)`, since two workspaces may share a name. A note shows the text it
+would store, without leading or trailing whitespace; a preference shows
+its stored form. Inside the quotes each text has exactly one written
+form, so two different texts never print the same: a backslash is
+written `\\`, a quote `\"`, and every character other than a visible one
+or the ASCII space is written as an escape such as `\u000a`. Escaped
+characters include control characters, spaces other than ASCII's such as
+`\u00a0`, format characters such as the bidi override `\u202e`, variation
+selectors (`\ufe0f`, even after an emoji), other default-ignorables,
+U+2028, U+2029 and U+2800. Letters drawn alike still look alike: a letter
+with a combining accent beside the precomposed letter, or another
+script's lookalike letter. Why an item is skipped or left out is the
+server's text, not quoted; each value from the file in it is in Go's
+quoted form, such as `"a\\b"`, and its invisible characters are escaped
+as above.
+
+- A preference is saved as yours, on or off as in the file; one you
+  already keep for the same workspace is skipped.
+- A note is added as a note you typed, now, with a new id and its scope,
+  and never pinned: one you had pinned for yourself is listed with the
+  `cfd memory pin --workspace <id> --me` command that pins it
+  again. Everyone in its
+  workspace can read it. A note whose text is already in the workspace,
+  as a note or as a knowledge item, ignoring case and spacing, is
+  skipped. So is one whose text matches, among what you can see in that
+  workspace, a removed note (`removed by <member> on <date>`), or any
+  version of a replaced item (`superseded on <date> by <member>`) or a
+  withdrawn one (`invalidated on <date> (<reason>)`). The member is named,
+  as the member a merge made them, only when it was recorded and you can
+  see them; otherwise the label ends at the date. A replaced note is dated
+  by when it was replaced. Adding one needs the right to push
+  there, as `cfd memory add` does.
+- A workspace is matched by name among the workspaces you reach.
+  `--workspace OLD=NEW` (repeatable) puts what the file has in `OLD` into
+  `NEW`, a name or, when two workspaces you reach share a name, an id from
+  `cfd workspace list`. An item with no single match is left out;
+  the reason reads the same whether or not such a workspace exists. A
+  preference for all workspaces needs no match.
+- An agent file is written only when you pass its flag again,
+  `--agent-files` or `--agent-memory`; without it the file is listed as
+  left out. An entry names only the agent and a path the allow list above
+  matches; any other, such as `settings.json`, a path with `..` or a login
+  file, refuses the whole file. A subagent, command or skill whose
+  frontmatter the export would have left out is left out here too, even
+  with `--overwrite`. Each goes to that path in your own home,
+  never through a symlink; a new file gets mode 0644 and the home's owner.
+  The preview lists where, the size, and `would write` or `would replace`.
+  The same content already there is skipped; different content is left
+  out unless `--overwrite`, and so is a file already there that is not
+  valid UTF-8. `--overwrite` replaces a file only if it still holds what
+  the preview showed when checked just before the write; an edit saved
+  after that check, in the same instant as the write, is lost. By default
+  Claude Code loads `CLAUDE.md` and every rule without `paths` frontmatter into
+  every session, and the first 200 lines or 25KB of `MEMORY.md` into
+  every session for its project while auto memory is on; it reads other
+  memory files only when it needs them
+  ([Claude Code: memory](https://code.claude.com/docs/en/memory)). Codex
+  loads the first non-empty of `AGENTS.override.md` and `AGENTS.md` at the
+  start of every run
+  ([Codex: AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)).
+  Every Claude Code session holds each skill's description, and by
+  default Claude can invoke a skill on its own when it is relevant; the
+  skill's full content loads when invoked, and a skill or command can run
+  shell commands then
+  ([Claude Code: skills](https://code.claude.com/docs/en/skills)). Claude
+  delegates to a subagent in `agents/` on its own, from its `description`
+  ([Claude Code: subagents](https://code.claude.com/docs/en/sub-agents)). Import
+  runs nothing, but agent memory can be another person's agent's notes:
+  read the files in the export file before you import.
+- The recipe needs no flag; `--only` without `recipe` leaves it out. The
+  preview reads `recipe   would write ~/.aether/environment.sh (N bytes);
+  not run`. It is written as `cfd env draft` writes one, mode 0755
+  and owned like your home, never through a symlink, and by the agent-file
+  rules above: the same script already there is skipped, a different one
+  is left out unless `--overwrite`, which keeps its mode. Nothing runs it:
+  the result reads `wrote ~/.aether/environment.sh; read it, then run it
+  in cloudfield terminal and cloudfield env save`. A recipe is a script
+  that runs as you with passwordless `sudo` once you run it, so read one
+  someone gave you first; your own sessions can write it too
+  ([environments.md](environments.md#recipe)). A file whose recipe lines
+  do not match its SHA-256 is refused whole, and so is a file that holds
+  any top-level key twice. A client that did not show the recipe in its
+  preview cannot have it written: the write names the recipe it showed
+  by its SHA-256, and without that the recipe is left out. A recipe
+  holding a control character other than tab or a bidirectional
+  control is left out, as on export.
+- Every text is scanned with gitleaks again, with the workspace name,
+  kind and scope the reply would show, and a preference's text once more
+  with invisible characters removed, before any other check; an item it
+  flags is left out and
+  named by its place in the file (`note 2`), never its text. The limits
+  of `preference add` and `memory add` hold (200 preferences of 500
+  characters; a note of 1024 bytes), and each item over one is left out
+  with the store's own reason.
+- A file over 4 MiB, not valid UTF-8 or escaping half of a UTF-16
+  surrogate pair, of another format or version, with
+  more items than an export of that size can hold (53,773 preferences,
+  27,413 notes or 22,795 files), or with a key a preference, note, file or
+  the recipe does not have, such as an id, is refused whole and nothing is
+  written;
+  the message never quotes the file. A section this server does not know
+  is listed as left alone, by its name in quotes, or as `a section whose
+  name the secret scanner flags`, unquoted and without the name. Import
+  never deletes or pins anything, replaces an agent file or the recipe only with
+  `--overwrite`, and never runs anything from the file.
+
+Only you can import, into your own preferences, notes and home; the same callers
+that cannot export cannot import. Each import the server dispatches,
+preview and refused file included, is in the audit history with none of
+its content, and with the file's SHA-256 when the file's bytes decode.
+
+### Sign-ins
+
+`cfd export --logins` also writes your sign-ins to a second file,
+`cloudfield-logins-<YYYY-MM-DD>.age` beside the export file, encrypted
+with a passphrase. On Linux and macOS it gets mode 0600; on Windows it takes
+its folder's permissions, so keep it in a folder only you can read. The export file is the same, byte for byte, as
+without `--logins`. Before it asks for the passphrase, the CLI lists each
+sign-in the file would hold, what it leaves out and why, and the
+consequences below; with `--dry-run` it stops there and writes nothing.
+
+| Sign-in | Read from | In the file | Kind |
+| --- | --- | --- | --- |
+| Claude Code subscription login in your home | `~/.claude/.credentials.json` | `claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt`, `refreshTokenExpiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`, `clientId`; the plan, email and organisation Claude Code cached | Moves |
+| Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, the plan from those fields' `subscriptionType`, and the email and organisation in its `identity.json` | Moves |
+| Codex | `~/.codex/auth.json` | The login Codex uses, never both: `OPENAI_API_KEY`, or `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`) and `last_refresh`; with `auth_mode` (`chatgpt` or `apikey`) | A ChatGPT sign-in moves; an API key is a copy |
+| GitHub | `~/.config/gh/hosts.yml` | The `github.com` entry's `oauth_token`, `user` and `git_protocol` | Copy |
+| Linear | `<data-dir>/linear/<member-id>.key` | The key | Copy |
+
+Every other field of those files is left out and counted, never copied:
+Claude Code also reads a gateway URL, MCP tokens and plugin secrets from its
+file, and `hosts.yml` can hold other hosts. A named field is carried only as
+a string, number, boolean or null (`scopes` as a list of strings); one
+holding anything else is left out and counted the same way. Codex's login
+is the one Codex itself picks from the whole file: `auth_mode` when set,
+else the first present of a personal access token, Bedrock keys and
+`OPENAI_API_KEY`, else the ChatGPT sign-in. Only that login's fields are
+carried; the other's are left out and counted. A personal access token,
+Bedrock or any other mode is left out whole, to sign in again, and a login
+with no key or token is skipped. A file that does not parse is
+left out and listed. An empty login file holds no sign-in and is skipped,
+such as the placeholder a teammate's shared account is mounted over.
+
+Left out, to sign in again on the other server: a Claude Code Console
+sign-in, in the home or as an added login; every other agent's login, since
+no list of its fields exists yet, including each agent you added with
+`cfd agent add --login`, named without reading its files; your
+assistant's sign-in. Your commit
+signing key is left out too: `cfd github connect` makes a new one
+there. Never included: accounts teammates share with you, workspace secrets
+and the server's keys.
+
+A login that moves works on one server at a time. Claude Code and Codex
+replace the refresh token at each refresh, so the same login alive on two
+servers signs one of them out, and Cloudfield cannot say which. The file is
+a handover, not a backup: once a session here refreshes the login, the copy
+in the file no longer works. An API key, a GitHub token and a Linear key
+are copies; ending one at the vendor ends every copy. Cloudfield cannot
+check whose account a subscription login is: the file holds no account, and
+`/login` typed in a teammate's session on your shared account writes their
+login into yours. The account shown is what Claude Code cached.
+
+Press Enter at the passphrase prompt and the CLI makes one, ten random words
+as the `age` tool makes them, and shows it once on the terminal. A
+passphrase you type is asked twice and needs at least 15 characters, a floor
+that does not stop guessing on a stolen file. The CLI reads it only from a
+terminal and shows a made one only on one: with stdin or stderr redirected,
+`--logins` refuses at the prompt, and a failed write of the passphrase stops
+the export before anything is written. `--dry-run`, and the list printed
+before the prompt, work with output redirected. `--out` cannot be the
+sign-ins file's own name, compared without case. When, between the list
+and the passphrase, a sign-in's kind, the fields it carries or the account
+details the list shows change (a refreshed token does not count), the
+server refuses with `your sign-ins changed since the list; run the export
+again`. A login swapped for another whose details are the same is not
+caught.
+It travels to the server in the request, over your own
+authenticated connection; the server encrypts the file in memory, writes
+nothing to the data directory or your home, and does not store, log or
+return the passphrase. The server's operator could still see it. Encrypting
+takes about 256 MiB, so the server encrypts one sign-ins file at a time;
+another export waits its turn.
+
+The file is [age](https://github.com/C2SP/C2SP/blob/main/age.md) v1 with a
+passphrase (scrypt at work factor 18), ASCII-armored, written by
+`filippo.io/age` v1.4.0, so
+`age -d cloudfield-logins-<YYYY-MM-DD>.age` opens it without Cloudfield. It
+decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
+`agent` (`claude`, `codex`, `github` or `linear`), `slot` (`default`, or
+an added login's name), `account` and `fields`. `cfd import --logins`
+adds its Claude Code logins on another server ([Import sign-ins](#import-sign-ins)).
+
+Only you export your sign-ins, from the `cloudfield` CLI or the dashboard, and only with the
+right to launch sessions; viewers, teammates, admins, the assistant and
+connected apps cannot, and no session tool offers it. The server cannot
+tell you from anything it takes for you, and that can export with a
+passphrase it picks and so gain what it cannot read today, your Linear key
+and every added Claude Code login:
+
+- A session that holds your `cloudfield` CLI login, which it finds in your
+  home. Keep CLI logins out of the homes your sessions mount
+  ([security.md](security.md#always-allow)).
+- Any program on a tailnet device the server knows as yours, including
+  another OS user's or a background program on a shared machine
+  ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)). Tag a
+  machine you share, or do not share the device you sign in from.
+- A device admitted as you through an edge under `edge-access account`,
+  where signing in with your GitHub account is enough
+  ([edge.md](edge.md#access-policies)).
+
+To recover from a lost device, revoke it (`cfd device revoke <id>`,
+and on the edge too: [edge.md](edge.md#revoking-access)), then rotate your
+Linear key in Linear and the API keys and GitHub token an export carries.
+
+Before the file is returned, the server tells you on every device you turned
+notifications on for, and in Slack when you linked it, regardless of quiet
+hours: "Your sign-ins were exported", the time, whether the call came
+through a `cloudfield` client or the server's dashboard, and what to do if
+it was not you: revoke the API keys and GitHub token at their providers and
+sign out of the agents, since signing in again does not end a copied key.
+When you have an assistant conversation, the dashboard's assistant panel
+shows the same text as a toast that stays until closed, with an
+**Open Agents** button where each login has Remove
+(`assistant.notice` with no `run_id`; an import is told the same way).
+It is tried only when you have an assistant conversation and the assistant
+on, and never holds
+the file back: when it cannot be published, `cfd export --logins` and
+`cfd import --logins` print `assistant panel notice failed: <error>`, and the
+dashboard shows it where it shows a Slack failure.
+The client's release is named only when it is a release tag such as
+`v1.2.3`, not a local build's, since the client itself reports it.
+When the server cannot look up your devices in its own store, no file is
+returned. When Slack refuses the notice, the file is still returned and
+`cfd export --logins` prints `slack notice failed: <error>` after it.
+Delivery to a device is attempted, not guaranteed: a push provider that
+rejects it is only logged on the server. The audit entry is the record you
+can count on: it is written before the file is returned, and when it cannot
+be written no file is returned. With no device turned on and no Slack link,
+nobody is told. Whatever ends or replaces your Slack link first sends the
+linked Slack user a last message saying so, how, from where, and that these
+notices no longer arrive there
+([slack.md](slack.md#link-your-slack-account)). `cfd audit`, your own
+audit history, is where you can always look. Each sign-ins
+export is in the audit history as a security entry with the encrypted file's
+SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
+the release the client gives when that is a release tag of at most 40
+bytes, and none of its content; a dry run and a refused
+export are recorded with no target. **Settings → Memory** shows the
+newest such entry of an export and of an import as one line each:
+`Last sign-ins export: <time>, from a Cloudfield client at release <tag>`,
+or `from the dashboard this server hosts`. The dashboard of `cfd
+gui` and the desktop app is a `cloudfield` client here. It reads the lines
+when **Settings → Memory** opens, when an export or import dialog there
+closes, and on **Refresh** beside them; they are evidence of what the
+server recorded, not of what a given attempt did.
+
+In the dashboard, **Settings → Memory → Export…** has a **Sign-ins** box,
+off by default. Ticking it lists what the second file would hold, as
+`--logins` does, and asks for a passphrase: type one twice, or select
+**Make one for me**, which makes ten words in the browser and shows them
+until the dialog closes; its **Copy** never puts them in a notification.
+**Download both files** starts the readable export's download, then has
+the server make `cloudfield-logins-<YYYY-MM-DD>.age`, and **Save the
+sign-ins file** starts its download; a browser can refuse a second
+download from one click, so it has its own button, and saves again from
+the copy the dialog keeps until it closes. Each file's SHA-256 is checked
+first. With no readable section ticked, or nothing in them, **Make the
+sign-ins file** makes the sign-ins file alone. While the server makes the
+file, and once it is made, only **Done** closes the dialog: not Escape,
+the close button or a click outside it, and the browser asks before the
+page is closed or reloaded. Moving elsewhere in the dashboard meanwhile,
+Back included, closes the dialog and drops a file not yet saved. Whether
+that export went ahead, and so whether a notice was sent and an audit
+entry written, is then unknown: select **Refresh** beside the **Last
+sign-ins export** line once the server has answered, and export again
+for a new file.
+When the sign-ins file fails after the
+readable one, the dialog says so in the server's words and **Make the
+sign-ins file** asks for that file alone; when your sign-ins changed
+since the list, it lists them again first, and **List again** retries a
+list that failed; that refusal comes before any notice or audit entry. When no answer arrives, because the connection to the
+server failed or `cfd gui` stopped waiting, it says the server may
+have made the file and points to the **Last sign-ins export** line, whose
+time and caller are evidence, not proof that this attempt made it. A
+refusal after the server made the file, such as a failed audit write,
+says no file was returned. A file that arrives with the wrong SHA-256 is
+not saved. **Import…** takes
+the `.age` file too: it asks for the passphrase, shows the server's
+preview row by row, and adds only on **Import**. **Cancel** stops a
+preview; an import, once confirmed, stays until it answers, and the
+browser asks before the page is closed or reloaded. Moving elsewhere in
+the dashboard meanwhile closes the dialog without its result, and what
+the import did is then unknown: check **Settings → Agents**, and select
+**Refresh** beside the **Last sign-ins import** line. When no answer arrives, the outcome is reported as unknown, to
+check under **Settings → Agents** before importing again; a refusal,
+such as busy import slots, can be retried or previewed again. On a page that
+is not a secure context, plain HTTP other than localhost, the dashboard
+asks for no passphrase. Through `cfd gui`, each dialog is bound to the server the gateway
+reached when it opened: after a relink saved in a terminal, the gateway
+sends neither the file nor the passphrase and the dialog says to open it
+again, and a gateway that cannot name the server it reaches gets no
+passphrase. The passphrase stays in the dialog's own state,
+out of the address, browser storage and logs, and is gone when the dialog
+closes.
+
+#### Import sign-ins
+
+`cfd import --logins cloudfield-logins-<YYYY-MM-DD>.age` adds each
+Claude Code sign-in of a file `cfd export --logins` made as an added
+login on this server ([agents.md](agents.md#several-logins)). It writes
+nothing in your home: no session, terminal or teammate's session that
+mounts a home login file sees an imported sign-in. It asks for the file's
+passphrase on the terminal, under the same rule as the export (stdin and
+stderr must both be terminals), and prints what it would do before it
+asks:
+
+```console
+$ cfd import --logins cloudfield-logins-2026-12-03.age
+Passphrase (input hidden): 
+from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
+claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
+claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
+codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin
+github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
+linear   default    API key  would save as your Linear key
+sign in again here: codex, github
+Import only a file you made: a sign-in from someone else runs your sessions on their account.
+Import 3 sign-ins? [y/N]: 
+```
+
+`--dry-run` stops after the preview and `--yes` skips the question;
+`--overwrite` does not apply. A plan, email and organisation are what the file
+says; nothing proves whose account a subscription login is.
+
+The server reads a file of at most 1 MiB, encrypted at scrypt work factor
+18 and no other, and opens one file at a time, sharing that turn with
+exports. A wrong passphrase and a damaged file give the same error,
+`the passphrase is wrong or the file is damaged`. A file that names an
+agent, slot or field outside the table above, holds a field of another
+type, a sign-in with no key or token, one sign-in twice, or more than 64
+sign-ins (remove logins you no longer use on the server it came from with `cfd agent logins remove <login>`, then export again), is refused whole
+before anything is added; the error names the field, never a value. So
+is a file in which one JSON object names a member twice, at any depth, or
+that holds anything after its sign-ins. Each login file is built from the
+named fields alone, encoded anew.
+
+What happens to each sign-in:
+
+- **Claude Code**, the file's default login included, is only ever added,
+  as a sign-in adds one: its kind is read from its bytes and must be a
+  subscription, it records the account the file says, it is off for shares
+  and last in the order, and the audit history records `agent.login.added`
+  with its id. The file's default login is added as `imported`; an added
+  login keeps its name. A login you have with that name keeps it out
+  (`you have a login named "imported": ...`): rename an added login of
+  yours with `cfd agent logins rename` and import again (the
+  default login cannot be renamed). A login you have of the email and
+  organisation the file gives it keeps it out too (`your login "work" is
+  the account the file says this one is: ...`): that account is already
+  here, so use the login you have. Within the file, the first sign-in
+  takes a name and an account, and a later one under that name or of that
+  account previews as a skip. A login whose plan, email or organisation in
+  the file is over 256 bytes or holds a control character is skipped too,
+  without showing it. No home is needed.
+- **Codex and GitHub** are left out, to be signed in again here: a Codex
+  ChatGPT sign-in with `cfd agent login codex`, a Codex API key with
+  `codex login --with-api-key` in `cfd terminal`
+  ([harnesses.md](harnesses.md#codex)), and GitHub with
+  `cfd github connect`.
+- **Linear**: the file's key is saved as your Linear key
+  ([linear.md](linear.md#save-your-api-key)) when you have none here,
+  without asking Linear first; **Settings**, **Connections**, **Linear**
+  shows whether Linear accepts it. A key you have here is kept and the
+  file's skipped (`you have a Linear key saved here, which is kept; to use
+  the file's instead, disconnect Linear in Settings, Connections, Linear
+  and import again`). A key you save between the preview and the start of
+  the import changes the plan, so the import is refused with `-32003` and
+  adds nothing; preview again. A key saved after the import's plan check
+  is kept, and the file's row is then skipped while the logins are added.
+
+An added login is never your default login, the one in your home. To have
+it tried first, put it first in your order, naming every login once, as in
+`cfd agent logins order imported default work`
+([agents.md](agents.md#manage-logins)); a launch then starts on it when it
+can serve that launch, while a workspace or server variable, or
+`~/.claude/settings.json`, that signs Claude Code in starts it on the
+default login
+([Which login a session starts on](agents.md#which-login-a-session-starts-on)).
+To move the default login
+itself to that account, sign it in again with `cfd agent login
+claude` ([agents.md](agents.md#switch-the-default-logins-account)).
+
+The import does what its preview showed: the confirming call carries the
+preview's plan, which holds the file's SHA-256 and what would be done with
+each sign-in. When that has changed meanwhile it adds nothing and says
+`what this server would do changed since the preview, so nothing was
+imported; run the import again to see the new preview`. When the import
+starts, before adding anything, the server tells you on your devices and
+in Slack, as it does of an export: "Your sign-ins were imported", the
+time, how the call came, and what to do if it was not you; then it writes
+the security entry. Both mark the import starting, not finished. When it
+cannot look up your devices, or cannot write the audit entry, nothing is
+imported; when Slack refuses the notice the import goes on and
+`cfd import --logins` prints `slack notice failed: <error>`. Then,
+under the lock a role change and a removal take, the server checks again
+that you may launch sessions; when you no longer may it adds nothing, and
+that refusal is in the audit history too, after the security entry. Then
+each login is added or fails alone, and a failure undoes none before it.
+`cfd import --logins` prints each, then the logins it added
+(`added as logins: imported (claude), work (claude)`), those that move
+(`moved here: ...`, stop using them on the old server), and the agents to
+sign in again (`sign in again here: codex, github`), and fails naming how
+many failed, were added and were skipped.
+
+Only you import your sign-ins, as only you export them, from the
+`cloudfield` CLI or the dashboard, with the right to launch sessions; viewers, the assistant and connected apps cannot, and no
+session tool offers it. Whatever the server takes for you, as listed above,
+can also import a login of its own as one of your added logins, which can
+then run your sessions on its account. Each
+import is in the audit history with the file's SHA-256 as its target and
+none of its content. A confirmed import is a security entry, written after
+its notice and before any login is added, so it does not prove a login
+was added: a member made a viewer meanwhile is then refused with nothing
+added. A preview, or an import the server refused before its notice, is
+a plain entry. An import `cfd gui` refused because its import
+slots were busy never reached the server and has no entry.
+
+## Agent logins
+
+A Claude Code login added with `cfd agent login claude --as <name>`
+([agents.md](agents.md#several-logins)) is kept on your server, in
+`<data-dir>/logins/<member-id>/claude/<login-id>/`:
+
+| File | Holds |
+| --- | --- |
+| `credentials.json` | A subscription login's sign-in, with its tokens; empty for a Console login |
+| `anthropic/` | A Console login's Anthropic profile, with its token |
+| `identity.json` | The kind, plan, email and organisation Claude Code recorded at sign-in, as the sign-in's container left them: Cloudfield drops a field over 256 bytes or with a control character, and checks nothing else |
+
+Signing a login in again moves its old `anthropic/` beside it, into
+`<login-id>.replaced/`, until no session or kept container is on the login
+([security.md](security.md#several-logins)). On a server that runs sessions
+as VMs (`session-runtime vm`), it moves the new sign-in, with these files,
+to `<login-id>.gen-<sign-in-id>/` beside the login, and `<login-id>.current`
+holds the sign-in id that names it; the old directory stays until no session
+or kept VM is on the login.
+
+While the sign-in runs, its scratch copy of Claude Code's configuration is
+kept there and the server records its terminal in a transcript; both are
+removed once its container is. When the container cannot be removed, the
+sign-in ends with `its container could not be removed, so nothing was added;
+the server removes it at its next start: <error>`, and the login's directory
+and the transcript stay until then. A transcript that cannot be removed
+stays, with a warning in the server's log. The database keeps each login's
+name, place in the order and switches, and which login each session ran on. Whoever can
+read the data directory, such as the server's operator, can read the logins,
+and backups of the data directory hold them. No call returns a login's
+content, except a sign-ins export you make, encrypted
+([Sign-ins](#sign-ins)).
+
+The server reads a login's files:
+
+- to read its usage, for a subscription login: when you list your logins on
+  the CLI or the **Agents** page, when a launch or a move weighs it, and before
+  a teammate's session on it moves;
+- to learn its kind and whether it holds a sign-in: when a launch or a move
+  considers it, and when a session's container is built on it;
+- `identity.json`: when it lists the login to you, checks that a new sign-in
+  is another account, places a new login in your order, and labels a session
+  billed per use.
+
+A usage read reuses the last answer while it is under 60 seconds old and no
+usage window in it has reset, unless the read must be fresh, as before a
+teammate's session moves; otherwise it
+sends the login's access token to Anthropic's usage endpoint,
+`https://api.anthropic.com/api/oauth/usage`, at most once every 10 seconds per
+login. After a failed request it serves the last answer, marked stale, until
+it may try again, at least 60 seconds later. A Console login's usage is never
+read. A session on the login sends its token with each request to Anthropic, or to `ANTHROPIC_BASE_URL` when a
+workspace or server variable sets it; with none set, the session runs with
+`ANTHROPIC_BASE_URL` empty. Only your own listing of your logins shows their
+email and organisation; the login's name reaches everyone who sees a session
+on it, and a session on the login can learn whose it is
+([security.md](security.md#several-logins)). `cfd agent logins remove
+<login>` deletes its files and its row, removing a member deletes theirs, and
+merging a member moves theirs to the survivor
+([teams.md](teams.md#link-or-merge-sign-ins)), except a login signed in
+again on a server that runs sessions as VMs, whose files stay with the
+absorbed member until the survivor removes it; if the survivor is removed
+instead, the next server start deletes them. When a member removal or a
+merge fails to delete or move the files, it still succeeds: the server logs a
+warning, and the next server start deletes or moves them.
+None of these signs the login out at Anthropic.
+
+A default login's sign-in, from the **Agents** page or
+`cfd agent login <name>`, runs in a new tab of your Environment
+terminal named `login-<agent>-<6 characters>`. The server records every
+terminal tab in `<data-dir>/transcripts/terminal-<member-id>-<tab>.cast` and
+files beside it with the same name. For a tab whose name starts with
+`login-`, including one you named that way yourself, it deletes them, and
+drops the tab's last screen from memory, when the tab's process exits or the
+tab is stopped. A recording that cannot be deleted stays, with a warning in
+the server's log. Recordings of sign-in tabs that ended on a server without
+this behaviour, or while the server stopped without shutting down (killed or
+without power), stay until you delete them; the server does not look for them.
+
 ## Dictation
 
-With [dictation](dictation.md) installed, the dashboard sends each clip you
-record to your server, never to the publisher or another service. The clip
-lives only in the server's memory while it is transcribed: the server does not
-write it to disk, log it, put it in audit entries or error messages, or keep
-it after the request, and the speech-to-text engine runs on the server with
-its log file set to `/dev/null` and no Docker logs. The server does not keep the transcript
+With [dictation](dictation.md) installed, the dashboard sends your speech to
+your server, never to the publisher or another service. A dictation's audio,
+at most 120 s, and the text so far live only in the server's memory for the
+length of the dictation, and are dropped when you stop or cancel, 30 s after
+the browser stops sending, and when the server stops. The server does not
+write audio to disk, log it, or put it in audit entries or error messages, and
+the speech-to-text engine runs on the server with its log file set to
+`/dev/null` and no Docker logs. The server does not keep the transcript
 either; it returns to your browser, which puts it in the box you were typing
 in. Nothing is stored that you would need to delete.
 
@@ -620,7 +1364,7 @@ which no other app can hold and which grants nothing.
 - At an edge: see [What an edge stores](#what-an-edge-stores).
 - On the server: the server's administrator owns the data directory and can
   delete a session, a member home, or the whole directory
-  ([install.md](install.md#uninstalling)). `cloudfield member remove` removes
+  ([install.md](install.md#uninstalling)). `cfd member remove` removes
   your environment, deletes your member record and erases your
   member home. It refuses while anything still points at you - a session you
   launched, a schedule you own, or an agent profile you pushed - so an
@@ -630,9 +1374,15 @@ which no other app can hold and which grants nothing.
 - Evidence: deleting a session, or the packet's 30-day expiry, removes its
   evidence packets at once. The Git objects they retained stay in the
   workspace repository until one background `git gc` runs there, 30 seconds
-  after the last such removal in that workspace. A gc that fails or sessions
-  past 5 minutes logs `gitengine: evidence prune failed` and is retried at
-  the next hourly evidence sweep or server start.
+  after the last such removal in that workspace. The gc waits up to 2.5
+  minutes for the pushes into that workspace in flight, then runs anyway:
+  a push still in flight may then fail with git's `unpacker error` or
+  `missing necessary objects`, and is pushed again. A push that starts
+  while the gc runs waits for it. So the objects are gone within 30
+  seconds plus 5 minutes of the last removal, unless the gc fails or runs
+  past 5 minutes, its waits included: then it logs `gitengine: evidence
+  prune failed` and is retried at the next hourly evidence sweep or server
+  start.
 
 ## Children
 

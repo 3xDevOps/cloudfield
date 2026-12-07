@@ -810,7 +810,7 @@ func (d *DB) ReserveCoordReport(ctx context.Context, report *CoordReport) (bool,
 		   AND NOT EXISTS (
 		       SELECT 1 FROM coord_reports WHERE run_id = ? AND idempotency_key = ?)
 		   AND EXISTS (
-		       SELECT 1 FROM runs WHERE id = ? AND mode IN ('tui', 'acp')
+		       SELECT 1 FROM visible_runs WHERE id = ? AND mode IN ('tui', 'acp')
 		         AND status IN ('queued', 'provisioning', 'running', 'needs-attention'))`,
 		createdAt, report.RunID, report.RunID, report.IdempotencyKey, report.RunID); err != nil {
 		return false, fmt.Errorf("store: reserve coord report: supersede previous: %w", err)
@@ -956,7 +956,7 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 		}
 		var outcome OutcomeNote
 		if note != nil {
-			if outcome, err = upsertReportMemory(ctx, tx, note); err != nil {
+			if outcome, err = upsertReportOutcome(ctx, tx, note); err != nil {
 				return false, err
 			}
 		}
@@ -1169,6 +1169,22 @@ func (d *DB) GetCoordReport(ctx context.Context, id string) (*CoordReport, error
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store: get coord report %s: %w", id, err)
+	}
+	return report, nil
+}
+
+// GetRunCoordReport is the finalized report id of run. A report of another
+// run, and a reservation that never became an accepted outcome, are not
+// found, by the query itself, so that each costs what a missing one does.
+func (d *DB) GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*CoordReport, error) {
+	row := d.db.QueryRowContext(ctx, `SELECT `+coordReportCols+` FROM coord_reports WHERE id = ? AND run_id = ? AND state = ?`,
+		id, string(run), string(CoordReportFinalized))
+	report, err := scanCoordReport(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get report %s of run %s: %w", id, run, err)
 	}
 	return report, nil
 }

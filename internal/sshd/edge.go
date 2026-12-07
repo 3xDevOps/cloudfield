@@ -52,6 +52,9 @@ type connIdentity struct {
 // its grant.
 type connIdentityKey struct{}
 
+// ownConnKey carries the transport a request arrived on.
+type ownConnKey struct{}
+
 func (s *Server) identityStore() (store.IdentityStore, error) {
 	ids, ok := s.cfg.Store.(store.IdentityStore)
 	if !ok {
@@ -83,13 +86,14 @@ func (s *Server) ServeEdgeConn(ctx context.Context, nc net.Conn, grant edgeproto
 // the form edgeproto.ClaimUser gives, and authenticates with the grant's
 // device key. attempt spends one attempt of the server's claim code on
 // code; when code is the claim code it runs claim with the admin member
-// the code names, empty for none, and on claim's success destroys the
-// code. Its refusals are the edgeproto claim refusals. On success the
+// the code names, empty for none, and with admit, which claim calls right
+// before it binds or admits the account; on claim's success it destroys
+// the code. Its refusals are the edgeproto claim refusals. On success the
 // grant's account is an admin's identity and the device key is approved,
 // under either access policy, because the code came from this machine's
 // console or from server.edge.claimcode, which answers only an approved
 // admin. The connection then continues as that member's.
-func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error) {
+func (s *Server) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error) {
 	if grant.Kind != edgeproto.KindClaim {
 		slog.Warn("sshd: relayed claim refused: grant is not for a claim", "kind", grant.Kind)
 		_ = nc.Close()
@@ -139,6 +143,8 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 				user = "join:…"
 			} else if strings.HasPrefix(user, "claim:") {
 				user = "claim:…"
+			} else if strings.HasPrefix(user, "host-join:") {
+				user = "host-join:…"
 			}
 			if user != want {
 				return nil, refusal(fmt.Errorf("sshd: relayed connection as %q with a grant for %s", user, want),
@@ -154,7 +160,11 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 			invitation, secret, _, _ := edgeproto.ParseJoinUser(conn.User())
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
-			return s.admitEdge(authCtx, grant, key, invitation, secret)
+			perms, err := s.admitEdge(authCtx, grant, key, invitation, secret)
+			if err != nil {
+				return nil, admitRefusal(err, grant.Account)
+			}
+			return perms, nil
 		},
 	}
 	cfg.AddHostKey(s.hostKey)
@@ -167,7 +177,7 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 // own signature: a grant naming any other account is refused before an
 // attempt is spent, so an edge cannot make the claim for an account of its
 // choosing.
-func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string) error) error) *ssh.ServerConfig {
+func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt func(string, func(string, func() error) error) error) *ssh.ServerConfig {
 	keyOK := grantKeyCallback(grant)
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -190,9 +200,9 @@ func (s *Server) claimConfig(ctx context.Context, grant edgeproto.Grant, attempt
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
 			var perms *ssh.Permissions
-			err := attempt(code, func(admin string) error {
+			err := attempt(code, func(admin string, admit func() error) error {
 				var cerr error
-				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin))
+				perms, cerr = s.claimServer(authCtx, grant, key, domain.MemberID(admin), admit)
 				return cerr
 			})
 			if err != nil {
@@ -221,6 +231,18 @@ func claimRefusal(err error) error {
 		return refusal(fmt.Errorf("sshd: claim refused: %w", err), edgeproto.RefusedBy(refused))
 	}
 	return refusal(fmt.Errorf("sshd: claim: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: err.Error()})
+}
+
+// admitRefusal shows the client an error admitEdge reached no refusal
+// for, such as a store error after an invitation was accepted, as
+// RefusedAdmitFailed. The banner carries no part of err; the log does.
+func admitRefusal(err error, account edgeproto.Account) error {
+	var banner *ssh.BannerError
+	if errors.As(err, &banner) {
+		return err
+	}
+	slog.Warn("sshd: edge admission failed", "provider", account.Provider, "subject", account.Subject, "error", err)
+	return refusal(fmt.Errorf("sshd: edge admission: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedAdmitFailed, Refusal: edgeproto.RefusalAdmitFailed})
 }
 
 func edgeConnIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
@@ -424,7 +446,19 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 	// approves the device first, under either policy, after the person
 	// joining was told whose member they would act as.
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount || inv.Member != "" {
-		return nil, s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		err = s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		// Since joinedInvitation read it, the invitation closed or the
+		// account became a member.
+		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); !errors.Is(lookupErr, store.ErrNotFound) {
+			return m, lookupErr
+		}
+		if _, joinErr := s.joinedInvitation(ctx, ids, account, invitation, secret); joinErr != nil {
+			return nil, joinErr
+		}
+		return nil, err
 	}
 	m, err := s.acceptInvitation(ctx, ids, inv, account)
 	if errors.Is(err, store.ErrNotFound) {
@@ -475,6 +509,8 @@ func (s *Server) invitationDevice(ctx context.Context, ids store.IdentityStore, 
 	switch {
 	case errors.Is(err, store.ErrLimit):
 		return tooManyWaiting(err, account)
+	case errors.Is(err, store.ErrKeyHeld):
+		return errKeyOfAnotherAccount
 	case errors.Is(err, store.ErrConflict):
 		dev, err = ids.GetDeviceByCredential(ctx, keyLine)
 	case err == nil:
@@ -582,6 +618,8 @@ func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member
 		switch {
 		case errors.Is(err, store.ErrLimit):
 			return nil, tooManyWaiting(err, account)
+		case errors.Is(err, store.ErrKeyHeld):
+			return nil, errKeyOfAnotherAccount
 		case errors.Is(err, store.ErrConflict):
 			// A concurrent first contact of the same device registered it.
 			dev, err = ids.GetDeviceByCredential(ctx, keyLine)
@@ -637,8 +675,10 @@ func displayNameOf(a edgeproto.Account) string {
 // existing admin binds the account to that admin instead (recoverAdmin).
 // Anything else is refused with edgeproto.RefusalClaimed. It runs under
 // registerMu, which member.role and member.remove also hold, so the admin
-// checked here stays an admin until the claim is done.
-func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID) (*ssh.Permissions, error) {
+// checked here stays an admin until the claim is done. Under registerMu
+// and before anything changes it calls admit, and stops with admit's
+// error.
+func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh.PublicKey, admin domain.MemberID, admit func() error) (*ssh.Permissions, error) {
 	ids, err := s.identityStore()
 	if err != nil {
 		return nil, err
@@ -648,8 +688,8 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	defer s.registerMu.Unlock()
 	var m *domain.Member
 	if admin != "" {
-		m, err = s.recoverAdmin(ctx, ids, admin, account)
-	} else {
+		m, err = s.recoverAdmin(ctx, ids, admin, account, admit)
+	} else if err = admit(); err == nil {
 		m, err = s.claimMember(ctx, ids, account)
 	}
 	if err != nil {
@@ -672,8 +712,9 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 // code from `aether-server edge claim-code --admin` names: the machine's
 // administrator restores an admin who can no longer reach the server. It
 // creates no member and changes no role. An account bound to another
-// member is refused.
-func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account) (*domain.Member, error) {
+// member is refused. It calls admit once the checks pass and before it
+// binds the account.
+func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admin domain.MemberID, account edgeproto.Account, admit func() error) (*domain.Member, error) {
 	m, err := s.cfg.Store.GetMember(ctx, admin)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, refusal(fmt.Errorf("sshd: claim for member %s: %w", admin, err),
@@ -689,6 +730,9 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 	bound, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
 	switch {
 	case err == nil && bound.ID == m.ID:
+		if err = admit(); err != nil {
+			return nil, err
+		}
 		return m, nil
 	case err == nil:
 		return nil, refusal(fmt.Errorf("sshd: claim for member %s by an account of member %s", admin, bound.ID),
@@ -696,6 +740,9 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 				MemberID: string(admin), BoundMember: string(bound.ID)})
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, fmt.Errorf("sshd: claim: %w", err)
+	}
+	if err = admit(); err != nil {
+		return nil, err
 	}
 	identity := identityOf(account)
 	identity.Member = m.ID
@@ -791,6 +838,24 @@ func (s *Server) EdgeAccountDeleted(ctx context.Context, provider, subject strin
 	ids, err := s.identityStore()
 	if err != nil {
 		return err
+	}
+	// The edge cannot show the last message's error and would resend the
+	// deletion for it, so the error is the server's log line.
+	if owner, gerr := ids.GetMemberByIdentity(ctx, provider, subject); gerr == nil {
+		devs, lerr := ids.ListDevices(ctx, owner.ID)
+		if lerr != nil {
+			return fmt.Errorf("sshd: edge account deleted: %w", lerr)
+		}
+		signedIn := []domain.DeviceID{}
+		for _, d := range devs {
+			if d.Provider == provider && d.Subject == subject {
+				signedIn = append(signedIn, d.ID)
+			}
+		}
+		if serr := s.endSlackLink(ctx, owner.ID, signedIn, fmt.Sprintf("the %s account it was linked through was deleted at the edge", provider),
+			"the edge"); serr != nil {
+			slog.Warn("sshd: edge account deleted", "member", owner.ID, "error", serr)
+		}
 	}
 	member, devices, err := ids.RemoveIdentity(ctx, provider, subject)
 	if errors.Is(err, store.ErrNotFound) {
@@ -912,6 +977,33 @@ func (s *Server) closeConns(match func(connIdentity) bool) {
 	}
 }
 
+// closeConnsAfterReply closes the connections match picks, except the
+// caller's own, which closes once the caller has the reply. watchDevice
+// closes a revoked device's connection within revalidateInterval even if
+// that reply's write never returns.
+func (s *Server) closeConnsAfterReply(ctx context.Context, match func(connIdentity) bool) {
+	own, _ := ctx.Value(ownConnKey{}).(net.Conn)
+	var doomed []net.Conn
+	closeOwn := false
+	s.mu.Lock()
+	for c, id := range s.connIdentities {
+		switch {
+		case !match(id):
+		case c == own:
+			closeOwn = true
+		default:
+			doomed = append(doomed, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range doomed {
+		_ = c.Close()
+	}
+	if closeOwn && !deferUntilResponded(ctx, func() { _ = own.Close() }) {
+		_ = own.Close()
+	}
+}
+
 func (s *Server) closeMemberConns(member domain.MemberID) {
 	s.closeConns(func(id connIdentity) bool { return id.member == member })
 }
@@ -921,7 +1013,9 @@ func (s *Server) closeMemberConns(member domain.MemberID) {
 // it. Only relayed connections ever hold a device awaiting approval, so
 // it is admitted as a relayed one.
 func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
-	if _, err := s.memberFor(ctx, id.member); err != nil {
+	if _, err := s.memberFor(ctx, id.member); errors.Is(err, errMemberRemoved) {
+		return GrantRefused{Err: err}
+	} else if err != nil {
 		return err
 	}
 	if id.device == "" {
@@ -932,11 +1026,14 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 		return err
 	}
 	dev, err := ids.GetDevice(ctx, id.device)
+	if errors.Is(err, store.ErrNotFound) {
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s: %w", id.device, err)}
+	}
 	if err != nil {
 		return fmt.Errorf("sshd: device %s: %w", id.device, err)
 	}
 	if !s.deviceAdmitted(dev, true) {
-		return fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)}
 	}
 	return nil
 }

@@ -60,10 +60,11 @@ const runs = new Map()
 let readFails = false
 const watches = new Map()
 let cards = []
+let useAssistant = true
 const decided = []
 globalThis.fetch = async (url, init) => {
   if (url.endsWith('/server.info')) return { ok: true, json: async () => ({ member: { id: 'me' } }) }
-  if (url.endsWith('/assistant.status')) return { ok: true, json: async () => ({ confirmations: cards }) }
+  if (url.endsWith('/assistant.status')) return { ok: true, json: async () => ({ confirmations: cards, use_assistant: useAssistant }) }
   if (url.endsWith('/assistant.confirm')) {
     const params = JSON.parse(init.body)
     decided.push(params)
@@ -111,6 +112,7 @@ let linked = []
 beforeEach(() => {
   linked = []
   cards = []
+  useAssistant = true
   decided.length = 0
   watches.clear()
   shown.length = 0
@@ -174,6 +176,8 @@ test('an interrupted or stopped turn asks for a message; a cancelled one stays q
   await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens' })
   const stranded = lead('r13')
   await status(stranded, { status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason: 'wait broken: run:run-1:finished resolved, but the agent was not woken' })
+  // A message behind a turn is shown in Needs you and not announced.
+  await status(lead('r14'), { status: 'needs-attention', state: 'needs-you', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })
   assert.deepEqual(shown.map((n) => n.options.body), [
     'Turn interrupted, send a message to continue',
     'Turn ended (max_tokens), send a message to continue',
@@ -433,6 +437,19 @@ test("an assistant-made watch's notice is left to its assistant.notice", async (
   })
   await watchChanged({ watch_id: 'wat-9', member_id: 'me', notification_id: 'not-1' })
   assert.equal(shown.length, 0)
+})
+
+test('an assistant watch the member asked for too shows natively while the assistant is off', async () => {
+  const notifications = [{ id: 'not-1', watch_id: 'wat-9', condition: 'ci', title: 'CI failed', body: '', link: '/?run=r19' }]
+  watches.set('wat-9', { watch: { id: 'wat-9', source: 'assistant', adopted: true, target: { kind: 'run', run_id: 'r19' }, link: '/?run=r19' }, notifications })
+  await watchChanged({ watch_id: 'wat-9', member_id: 'me', notification_id: 'not-1' })
+  assert.equal(shown.length, 0)
+  useAssistant = false
+  await watchChanged({ watch_id: 'wat-9', member_id: 'me', notification_id: 'not-1' })
+  assert.equal(shown.length, 1)
+  watches.set('wat-9', { watch: { id: 'wat-9', source: 'assistant', target: { kind: 'run', run_id: 'r19' }, link: '/?run=r19' }, notifications })
+  await watchChanged({ watch_id: 'wat-9', member_id: 'me', notification_id: 'not-1' })
+  assert.equal(shown.length, 1)
 })
 
 test('a lost connection or a stop closes the watch notices it can no longer end', async () => {

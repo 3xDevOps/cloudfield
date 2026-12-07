@@ -22,6 +22,8 @@ type AgentPrompt struct {
 	Text        string
 	Attachments []string
 	MessageID   string
+	// Via is the room message's, which the steer's timeline entry carries.
+	Via string
 }
 
 // TextWithAttachments renders references for terminal delivery. ACP delivery
@@ -31,8 +33,8 @@ func (p AgentPrompt) TextWithAttachments() string {
 	if len(p.Attachments) == 0 {
 		return p.Text
 	}
-	const prefix = "\n\n--- AETHER ATTACHMENTS ---\n"
-	const suffix = "--- END AETHER ATTACHMENTS ---"
+	const prefix = "\n\n--- CLOUDFIELD ATTACHMENTS ---\n"
+	const suffix = "--- END CLOUDFIELD ATTACHMENTS ---"
 	size := len(p.Text) + len(prefix) + len(suffix)
 	for _, ref := range p.Attachments {
 		size += len(ref) + 3

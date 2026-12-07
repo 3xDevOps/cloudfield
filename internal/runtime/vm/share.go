@@ -43,8 +43,8 @@ type plan struct {
 // either, so sockets at the top of a shared directory are forwarded, and a
 // directory holding nothing but sockets is not shared at all: the helper
 // makes it on the guest's /run. Only a directory only root can write is
-// trusted: Cloud Hypervisor connects by path as root, so a socket a guest
-// could replace with a symlink would reach any host socket.
+// trusted: Cloud Hypervisor connects by path with CAP_DAC_OVERRIDE, so a
+// socket a guest could replace with a symlink would reach any host socket.
 func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string, trusted func(dir string) bool) (plan, error) {
 	p := plan{links: map[string]string{}}
 	vsock := filepath.Join(dir, vsockSocket)
@@ -106,7 +106,8 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 			}
 		}
 		overlay := m.Overlay != ""
-		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(len(p.home)), Target: m.ContainerPath, ReadOnly: m.ReadOnly, Overlay: overlay})
+		pinned := m.Kind == runtime.MountPinned && m.Subpath != "" && !m.ReadOnly && !overlay
+		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(len(p.home)), Target: m.ContainerPath, ReadOnly: m.ReadOnly, Overlay: overlay, Pinned: pinned})
 		p.home = append(p.home, home.Share{Source: m.HostPath, Subpath: m.Subpath, ReadOnly: m.ReadOnly || overlay})
 	}
 	if len(p.home) > 0 {

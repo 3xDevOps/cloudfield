@@ -11,9 +11,7 @@
 
 [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Docs](docs/) · [Contributing](CONTRIBUTING.md)
 
-<!-- Goes live once docs/media/demo.gif exists. Shot list and recording recipe: docs/media/README.md.
-![Cloudfield demo](docs/media/demo.gif)
--->
+![Cloudfield demo: launch a session from the Board, watch the agent read and edit a file, allow it to run npm test, read the result](https://raw.githubusercontent.com/3xDevOps/cloudfield/313d7c52c62cce17f5a4878886fd7449c82a5506/demo.gif)
 
 </div>
 
@@ -49,8 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 
 To install the client app on **Windows**, run the Windows installer instead. 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\aether-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\aether-install.ps1"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
 ```
 > See the [Windows install guide](docs/install.md#windows-install-script) for supported releases and script-policy requirements.
 
@@ -64,7 +61,7 @@ For manual installation or uninstallation, see [install.md](docs/install.md#manu
 
 
 >[!TIP]
->We also ship an Android APK. On **Android**, every release carries `aether-android.apk`, a phone app for
+>We also ship an Android APK. On **Android**, releases from `v0.11.0-nightly.15` on carry `cloudfield-android.apk` (`v0.10.0` and older: `aether-android.apk`), a phone app for
 >the server-hosted dashboard; install it from the release page as described in
 >the [Android app guide](docs/install.md#android-app). It is not on Google Play
 >yet; the Play link replaces this sentence the day the listing goes live. What
@@ -115,7 +112,7 @@ flowchart LR
 terms.  
 
 Common documentation:
-- [Quickstart](docs/quickstart.md): from install to your first reviewed run.
+- [Quickstart](docs/quickstart.md): from install to your first reviewed session.
 - [Install](docs/install.md): every platform, upgrades and removal.
 - [Agents](docs/harnesses.md): which agent CLIs work, how to sign in, and their
   limits.

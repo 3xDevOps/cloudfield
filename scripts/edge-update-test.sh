@@ -49,9 +49,11 @@ D=sha256:$(printf '%064d' 0 | tr 0 d)
 # $WORLD/unrouted (how many /v1/edge requests the proxy answers 404
 # first), $WORLD/extra-digest (a second repository digest), $WORLD/reasons
 # (the JSON reasons of a min_upgrade_from hold), $WORLD/environment (the
-# JSON environment docker compose config shows for the edge), $WORLD/clock (the seconds
-# date +%s prints and sleep advances), and the switches backup-fails,
-# restore-fails, schema-fails, gone (no container until the next up),
+# JSON environment docker compose config shows for the edge),
+# $WORLD/command (the JSON command it shows, none by default),
+# $WORLD/clock (the seconds date +%s prints and sleep advances), and the
+# switches backup-fails, restore-fails, schema-fails, config-fails,
+# gone (no container until the next up),
 # hang (a refused /v1/edge request takes curl's 10 s timeout),
 # write-on-stop (the edge writes "last" as it stops), and the one-shot
 # restore-fails-after (restore fails after replacing the database) and
@@ -212,8 +214,9 @@ exec)
 		fi
 		status=ready db=ok
 		[ ! -f "$w/unready/$running" ] || status=unready db="database is locked"
-		printf '{"status":"%s","version":"%s","protocol":{"version":1,"min_version":1},"checks":{"db":"%s","listener":"ok","draining":false},"servers":{"claimed":%s,"unclaimed":0}}\n' \
-			"$status" "$(get version "$running")" "$db" "$claimed"
+		[ "${6:-}" != --json ] ||
+			printf '{"status":"%s","version":"%s","protocol":{"version":1,"min_version":1},"checks":{"db":"%s","listener":"ok","draining":false},"servers":{"claimed":%s,"unclaimed":0}}\n' \
+				"$status" "$(get version "$running")" "$db" "$claimed"
 		[ "$status" = ready ] || { echo "aether-edge: healthcheck: edge is not ready (unready): db: $db" >&2; exit 1; }
 		;;
 	esac
@@ -223,8 +226,9 @@ compose)
 	env_file="$3"
 	case "$4" in
 	config)
-		printf '{"name":"edge","services":{"aether-edge":{"environment":%s,"volumes":[{"type":"bind","source":"%s","target":"/var/lib/aether-edge","bind":{}}]}}}\n' \
-			"$(cat "$w/environment" 2>/dev/null || echo '{}')" "$w/data"
+		[ ! -f "$w/config-fails" ] || { echo "no configuration file provided: not found" >&2; exit 1; }
+		printf '{"name":"edge","services":{"aether-edge":{"command":%s,"environment":%s,"volumes":[{"type":"bind","source":"%s","target":"/var/lib/aether-edge","bind":{}}]}}}\n' \
+			"$(cat "$w/command" 2>/dev/null || echo null)" "$(cat "$w/environment" 2>/dev/null || echo '{}')" "$w/data"
 		;;
 	stop)
 		if [ -f "$w/write-on-stop" ]; then
@@ -974,7 +978,8 @@ reset
 touch "$world/backup-fails"
 run 1
 assert_out "nothing changed"
-refute "compose"
+refute " up -d"
+refute " stop aether-edge"
 assert_digest "$A"
 [ ! -e "$state/state" ] || fail "state written before the backup succeeded"
 
@@ -1348,6 +1353,142 @@ assert_out "the next run retries $B"
 assert_digest "$A"
 assert_state idle
 
+# A regional relay, whose service runs relay, needs no relay URL and has
+# no database, edge key or servers: the update keeps the verification,
+# the switch, the readiness check and the rollback by digest, and skips
+# the rest.
+export AETHER_EDGE_UPDATE_RELAY_URL=
+reset
+echo '["relay"]' >"$world/command"
+run 0
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/aether/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
+assert_before "cosign verify-attestation" "$image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json"
+assert_before "release-check" "up -d --wait --wait-timeout 180 aether-edge"
+assert "docker exec aether-edge aether-edge healthcheck --ready"
+refute "healthcheck --ready --json"
+refute "curl"
+refute "aether-edge backup"
+refute "schema --json"
+assert_out "checks passed: v1.1.0 ready as a regional relay"
+assert_digest "$B"
+assert_state idle
+grep -qx "$A v1.0.0 " "$state/previous" || fail "previous not recorded"
+: >"$log"
+run 0 --rollback
+refute "aether-edge backup"
+refute "schema --json"
+assert_out "now running v1.0.0"
+assert_digest "$A"
+assert_denied "$B"
+
+reset
+echo '["relay"]' >"$world/command"
+run 0 --check
+assert_out "verified the running v1.0.0 ($A)"
+assert_out "would update v1.0.0 ($A) to v1.1.0 ($B)"
+refute "curl"
+refute " up -d"
+assert_digest "$A"
+
+reset
+echo '["relay"]' >"$world/command"
+touch "$world/unready/$B"
+run 1
+assert_out "rolled back to v1.0.0 after v1.1.0 failed"
+refute "schema --json"
+refute "restore"
+assert_denied "$B"
+assert_digest "$A"
+assert_state idle
+
+reset
+echo '["relay"]' >"$world/command"
+touch "$world/term-on-up/$B"
+run 1
+assert_state rolling-back
+run 1 --recover
+assert_out "the next run retries $B"
+assert_digest "$A"
+assert_state idle
+export AETHER_EDGE_UPDATE_RELAY_URL=https://edge.example.com
+
+# A relay URL left set on a relay's host changes nothing.
+reset
+echo '["relay"]' >"$world/command"
+run 0
+assert_out "checks passed: v1.1.0 ready as a regional relay"
+run 0 --rollback
+assert_out "now running v1.0.0"
+refute "curl"
+refute "aether-edge backup"
+refute "schema --json"
+
+# A host that ran the edge before it ran a relay keeps the edge's backup
+# in previous; a rollback of the relay restores nothing into its data.
+reset
+run 0
+echo '["relay"]' >"$world/command"
+touch "$world/schema-fails"
+: >"$log"
+run 0 --rollback
+assert_out "now running v1.0.0"
+refute "schema --json"
+refute "restore"
+assert_digest "$A"
+
+# Its state file names the edge's backup too; a relay update that fails,
+# or a signal interrupts, rolls back without restoring it.
+for how in unready term-on-up; do
+	reset
+	run 0
+	echo '["relay"]' >"$world/command"
+	echo "$D" >"$world/channel"
+	touch "$world/$how/$D" "$world/schema-fails" "$world/restore-fails"
+	: >"$log"
+	run 1
+	[ "$how" = unready ] || run 1 --recover
+	assert_out "rolled back to v1.1.0 after v1.2.0 failed"
+	refute "schema --json"
+	refute "restore"
+	[ "$(cat "$world/running")" = "$B" ] || fail "the relay does not run $B"
+	assert_digest "$B"
+	assert_state idle
+done
+
+# A relay update records no backup in previous, so on a host that runs the
+# edge again a rollback to a release that cannot run the database has
+# nothing to restore and stops, with --restore-backup too.
+reset
+echo '["relay"]' >"$world/command"
+echo 2 >"$world/supports/$B"
+echo 2 >"$world/floor/$B"
+run 0
+rm "$world/command"
+write_db new
+for restore in "" --restore-backup; do
+	: >"$log"
+	# shellcheck disable=SC2086
+	run 1 --rollback $restore
+	assert_out "v1.0.0 cannot run the database, and $state/previous names no pre-update backup (a regional relay recorded it); nothing changed"
+	refute " stop aether-edge"
+	refute " up -d"
+	refute "restore"
+	refute_denied "$A"
+	[ "$(cat "$world/running")" = "$B" ] || fail "the edge does not run $B"
+	assert_digest "$B"
+	assert_db "2 2 new"
+	assert_state idle
+done
+
+# Without a relay URL the Compose file decides, so an unreadable one
+# stops the run before anything changes.
+reset
+touch "$world/config-fails"
+AETHER_EDGE_UPDATE_RELAY_URL="" run 1
+assert_out "docker compose config failed in $compose_dir"
+refute "docker pull"
+assert_digest "$A"
+
 # CLOUDFIELD_X wins over AETHER_X, from the environment or the file
 # CLOUDFIELD_EDGE_UPDATE_CONFIG names; an empty one counts as unset.
 reset
@@ -1391,7 +1532,7 @@ assert_out "AETHER_EDGE_UPDATE_SERVER_WAIT and AETHER_EDGE_UPDATE_PUBLIC_WAIT ta
 reset
 echo 'CLOUDFIELD_EDGE_UPDATE_RELAY_URL=' >"$tmp/order.env"
 AETHER_EDGE_UPDATE_RELAY_URL="" CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 1
-assert_out "AETHER_EDGE_UPDATE_RELAY_URL is not set; set it in $tmp/order.env"
+assert_out "CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set; set it in $tmp/order.env"
 
 # Bad settings are refused before anything runs.
 for bad in x 10%% %; do

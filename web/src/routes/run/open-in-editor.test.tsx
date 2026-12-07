@@ -49,7 +49,7 @@ describe('Open in editor', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Open in editor' }))
     for (const name of ['VS Code', 'Cursor', 'Zed']) expect(dialog.getByRole('button', { name })).toBeDefined()
     expect(dialog.getByText('ssh run-gejd5cbk74.aether')).toBeDefined()
-    expect(dialog.getByText('aether ssh-config')).toBeDefined()
+    expect(dialog.getByText('cloudfield ssh-config')).toBeDefined()
     expect(editors.map((editor) => editor.link(runHost(runID)!))).toEqual([
       'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace',
       'cursor://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace',
@@ -67,9 +67,9 @@ describe('Open in editor', () => {
   // The desktop app lets a link out of its window only when its own pattern
   // matches, and links in agent output reach the same pattern.
   it('builds links the desktop app lets out, and the desktop app lets out nothing else', () => {
-    const main = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../desktop/main.js'), 'utf8')
-    const source = /const editorLink = \/(.+)\/$/m.exec(main)
-    expect(source, 'the editorLink pattern in desktop/main.js').not.toBeNull()
+    const main = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../desktop/editor-link.js'), 'utf8')
+    const source = /const EDITOR_LINK = \/(.+)\/$/m.exec(main)
+    expect(source, 'the EDITOR_LINK pattern in desktop/editor-link.js').not.toBeNull()
     const editorLink = new RegExp(source![1]!)
     for (const editor of editors) expect(editorLink.test(editor.link(runHost(runID)!)), editor.name).toBe(true)
     for (const link of [

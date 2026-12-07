@@ -167,6 +167,9 @@ var ErrDenied = errors.New("watch: access denied")
 
 // Create starts watching a target for member.
 func (s *Service) Create(ctx context.Context, memberID domain.MemberID, p protocol.WatchCreateParams) (protocol.WatchResult, error) {
+	if strings.HasPrefix(p.IdempotencyKey, followKeyPrefix) {
+		return protocol.WatchResult{}, invalid("idempotency_key %q: keys starting %q are the server's own", p.IdempotencyKey, followKeyPrefix)
+	}
 	return s.create(ctx, memberID, p, false)
 }
 
@@ -290,7 +293,9 @@ func (s *Service) insert(ctx context.Context, w *store.Watch) (bool, error) {
 // existing is member's live watch on target with conditions and relay, resumed if it
 // was paused, or nil. A request from the assistant makes the watch an
 // assistant watch, since only those write their notices into the assistant
-// conversation; push delivery is unchanged.
+// conversation; push delivery is unchanged. Either way round, a watch both
+// the member and the assistant asked for is marked adopted, so it keeps
+// notifying while the member has the assistant off.
 func (s *Service) existing(ctx context.Context, member domain.MemberID, t protocol.WatchTarget, conditions []string, relay []domain.RunID, source string) (*store.Watch, error) {
 	for range 4 {
 		watches, err := s.store.ListWatches(ctx, store.WatchFilter{MemberID: member, TargetKind: t.Kind, RunID: domain.RunID(t.RunID)})
@@ -306,12 +311,16 @@ func (s *Service) existing(ctx context.Context, member domain.MemberID, t protoc
 		}
 		w := watches[i]
 		adopt := source == protocol.WatchSourceAssistant && w.Source != source
-		if w.State != protocol.WatchPaused && !adopt {
+		claim := source != protocol.WatchSourceAssistant && w.Source == protocol.WatchSourceAssistant && !w.Adopted
+		if w.State != protocol.WatchPaused && !adopt && !claim {
 			return w, nil
 		}
 		now := s.now()
 		if adopt {
-			w.Source, w.UpdatedAt = source, now
+			w.Source, w.Adopted, w.UpdatedAt = source, true, now
+		}
+		if claim {
+			w.Adopted, w.UpdatedAt = true, now
 		}
 		if w.State == protocol.WatchPaused {
 			w.State, w.UpdatedAt, w.NextCheckAt = protocol.WatchActive, now, &now
@@ -464,7 +473,7 @@ func (s *Service) readProto(ctx context.Context, w *store.Watch) (protocol.Watch
 	out := protocol.Watch{
 		ID: w.ID, MemberID: string(w.MemberID), WorkspaceID: string(w.WorkspaceID), Target: targetOf(w),
 		TargetTitle: w.TargetTitle, Conditions: w.Conditions, State: w.State, Error: w.Error, Label: w.Label,
-		Source: w.Source, CreatedAt: stamp(&w.CreatedAt), UpdatedAt: stamp(&w.UpdatedAt), ExpiresAt: stamp(&w.ExpiresAt),
+		Source: w.Source, Adopted: w.Adopted, CreatedAt: stamp(&w.CreatedAt), UpdatedAt: stamp(&w.UpdatedAt), ExpiresAt: stamp(&w.ExpiresAt),
 		LastCheckAt: stamp(w.LastCheckAt), NextCheckAt: stamp(w.NextCheckAt), Link: WatchLink(w.ID),
 	}
 	for _, run := range w.RelayTo {
@@ -489,7 +498,7 @@ func (s *Service) readProto(ctx context.Context, w *store.Watch) (protocol.Watch
 func revokedProto(w *store.Watch, err error) protocol.Watch {
 	return protocol.Watch{
 		ID: w.ID, MemberID: string(w.MemberID), Target: protocol.WatchTarget{Kind: w.TargetKind},
-		Conditions: w.Conditions, State: protocol.WatchError, Error: err.Error(), Label: w.Label, Source: w.Source,
+		Conditions: w.Conditions, State: protocol.WatchError, Error: err.Error(), Label: w.Label, Source: w.Source, Adopted: w.Adopted,
 		CreatedAt: stamp(&w.CreatedAt), UpdatedAt: stamp(&w.UpdatedAt), ExpiresAt: stamp(&w.ExpiresAt), Link: WatchLink(w.ID),
 	}
 }
@@ -568,6 +577,18 @@ func (s *Service) Get(ctx context.Context, member domain.MemberID, id string) (p
 
 // Update pauses, resumes or changes one of member's watches.
 func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams) (protocol.WatchResult, error) {
+	return s.update(ctx, member, p, false)
+}
+
+// AssistantUpdate is Update made by member's assistant. One that sets
+// relay_to, or makes a watch that relays active again, makes the watch an
+// assistant watch, adopted if the member made it, so its relays get the
+// assistant's checks.
+func (s *Service) AssistantUpdate(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams) (protocol.WatchResult, error) {
+	return s.update(ctx, member, p, true)
+}
+
+func (s *Service) update(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams, assistant bool) (protocol.WatchResult, error) {
 	for range 4 {
 		w, err := s.owned(ctx, member, p.WatchID)
 		if err != nil {
@@ -576,7 +597,11 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 		if w.State == protocol.WatchDone {
 			return protocol.WatchResult{}, invalid("watch %s is done: its target reached its final state", w.ID)
 		}
+		if w.Held && p.ExpiresAt != "" {
+			return protocol.WatchResult{}, s.heldRefusal(ctx, w, "take an end date")
+		}
 		now := s.now()
+		was, relayed := w.State, w.RelayTo
 		if len(p.Conditions) > 0 {
 			if w.Conditions, err = s.normalize(w.TargetKind, p.Conditions); err != nil {
 				return protocol.WatchResult{}, err
@@ -614,6 +639,11 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 				w.State = protocol.WatchActive
 			}
 		}
+		resumed := w.State == protocol.WatchActive && was != protocol.WatchActive
+		added := slices.ContainsFunc(w.RelayTo, func(run domain.RunID) bool { return !slices.Contains(relayed, run) })
+		if assistant && len(w.RelayTo) > 0 && (added || resumed) && w.Source != protocol.WatchSourceAssistant {
+			w.Source, w.Adopted = protocol.WatchSourceAssistant, true
+		}
 		w.UpdatedAt = now
 		if w.State == protocol.WatchActive {
 			// Due now, so the background loop checks it should the
@@ -634,7 +664,7 @@ func (s *Service) Update(ctx context.Context, member domain.MemberID, p protocol
 			if err := s.store.DropWatchNeedPushes(ctx, w.ID, now, stoppedNeeds); err != nil {
 				return protocol.WatchResult{}, err
 			}
-			if err := s.withdrawEnded(ctx, w); err != nil {
+			if err := s.withdrawEnded(ctx, w, false); err != nil {
 				return protocol.WatchResult{}, err
 			}
 		}
@@ -649,11 +679,25 @@ func (s *Service) Delete(ctx context.Context, member domain.MemberID, id string)
 	if err != nil {
 		return err
 	}
+	if w.Held && w.State != protocol.WatchDone && w.State != protocol.WatchExpired {
+		return s.heldRefusal(ctx, w, "be deleted")
+	}
 	if err := s.store.DeleteWatch(ctx, id); err != nil {
 		return err
 	}
 	s.changed(ctx, w, "")
 	return nil
+}
+
+// heldRefusal refuses a change to held watch w that its grant would undo,
+// naming the way out.
+func (s *Service) heldRefusal(ctx context.Context, w *store.Watch, change string) error {
+	ws, err := s.store.GetWorkspace(ctx, w.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	return invalid("watch %s follows session %s while your grant observes in workspace %s, so it cannot %s; pause the watch, "+
+		"or stop the grant with cloudfield grant pause or cloudfield grant revoke --workspace %s", w.ID, w.RunID, ws.Name, change, ws.Name)
 }
 
 // Prefs is member's notification preferences.

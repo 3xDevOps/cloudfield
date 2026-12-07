@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Aether Windows client and, by default, its desktop app.
+  Installs the Cloudfield Windows client and, by default, its desktop app.
 
 .DESCRIPTION
   PowerShell 5.1 and PowerShell 7 are supported.  There is no elevation,
@@ -13,23 +13,34 @@
   in a console that is not elevated or redirected.
 
 .EXAMPLE
+  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+
+.EXAMPLE
   powershell -NoProfile -File .\scripts\install.ps1
 
 .EXAMPLE
   pwsh -NoProfile -File .\scripts\install.ps1 -Version v0.4.0-alpha.6 -Role none
 
 .PARAMETER Version
-  Release tag.  AETHER_VERSION is used when omitted; otherwise the newest
+  Release tag.  CLOUDFIELD_VERSION is used when omitted; otherwise the newest
   complete GitHub release is installed.  A pinned tag is installed exactly or
   not at all.
 
 .PARAMETER BinDir
-  CLI installation directory.  AETHER_BIN_DIR is used when omitted; otherwise
-  %LOCALAPPDATA%\Programs\Aether is used.
+  CLI installation directory.  CLOUDFIELD_BIN_DIR is used when omitted;
+  otherwise %LOCALAPPDATA%\Programs\Aether is used.
 
 .PARAMETER Role
   client (the default) installs the CLI and the desktop app.  none installs
-  only the CLI.  AETHER_ROLE supplies the default.
+  only the CLI.  CLOUDFIELD_ROLE supplies the default.
+
+.NOTES
+  CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
+  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  the release assets (default https://github.com/<repo>/releases/download).
+  The AETHER_ form of each variable (AETHER_VERSION, AETHER_BIN_DIR,
+  AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL) is still read when the
+  CLOUDFIELD_ one is empty.
 #>
 [CmdletBinding()]
 param(
@@ -760,7 +771,7 @@ function Format-AetherRunningMessage {
     $lines = @($Problem)
     $Processes = @($Processes)
     if ($Processes.Count -gt 0) {
-        $lines += 'Aether is running from the install directories:'
+        $lines += 'Cloudfield is running from the install directories:'
         foreach ($process in $Processes) {
             $lines += ('  {0} (pid {1}) {2}' -f $process.ProcessName, $process.Id, $process.Path)
         }
@@ -775,7 +786,7 @@ function Format-AetherRunningMessage {
         $lines += '  schtasks /End /TN aether-daemon'
     }
     if ($Processes.Count -gt 0) {
-        $lines += 'Close Aether, or stop it with:'
+        $lines += 'Close Cloudfield, or stop it with:'
         $lines += ('  Stop-Process -Id {0}' -f (($Processes | ForEach-Object { $_.Id }) -join ','))
     }
     $lines += ('Then rerun: {0}' -f $script:AetherRerun)
@@ -838,21 +849,32 @@ function Install-AetherCli {
     return $destination
 }
 
-# Byte for byte the cloudfield.cmd internal/selfupdate's writeShim writes.
+# Byte for byte the shim internal/selfupdate's writeShim writes. Returns
+# 'ours' when Name holds that shim afterwards, 'taken' when it holds
+# anything else, which is left as it is, and 'failed' after a warning.
 function Add-AetherShim {
-    param([Parameter(Mandatory = $true)][string] $Directory)
-    $shim = Join-Path $Directory 'cloudfield.cmd'
-    $stage = Join-Path $Directory ('.cloudfield.cmd.{0}.tmp' -f ([Guid]::NewGuid().ToString('N')))
+    param(
+        [Parameter(Mandatory = $true)][string] $Directory,
+        [Parameter(Mandatory = $true)][string] $Name
+    )
+    $shim = Join-Path $Directory $Name
+    $stage = Join-Path $Directory ('.{0}.{1}.tmp' -f $Name, ([Guid]::NewGuid().ToString('N')))
+    $text = '@"%~dp0aether.exe" %*' + "`r`n"
     try {
         # Test-Path follows a link, so it misses one that dangles.
-        if ([System.IO.Directory]::GetFileSystemEntries($Directory, 'cloudfield.cmd').Length -gt 0) { return }
-        [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes('@"%~dp0aether.exe" %*' + "`r`n"))
+        if ([System.IO.Directory]::GetFileSystemEntries($Directory, $Name).Length -gt 0) {
+            if ((Test-Path -LiteralPath $shim -PathType Leaf) -and [System.IO.File]::ReadAllText($shim) -ceq $text) { return 'ours' }
+            return 'taken'
+        }
+        [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes($text))
         # File.Move refuses an existing destination, so a file that appeared
         # since the check is not replaced.
         [System.IO.File]::Move($stage, $shim)
+        return 'ours'
     }
     catch {
         Write-Warning ("could not write {0}: {1}; aether works as before" -f $shim, $_.Exception.GetBaseException().Message.TrimEnd('.'))
+        return 'failed'
     }
     finally {
         if (Test-Path -LiteralPath $stage) {
@@ -1216,7 +1238,7 @@ function Invoke-AetherInstall {
     $script:AetherStep = 0
     $script:AetherSteps = if ($role -eq 'client') { 3 } else { 2 }
     $scope = if ($role -eq 'client') { 'CLI and desktop app' } else { 'CLI only' }
-    Write-Host ('aether install: windows/{0}, {1}' -f $architecture, $scope)
+    Write-Host ('cloudfield install: windows/{0}, {1}' -f $architecture, $scope)
     $tempRoot = $null
     try {
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('.aether-install-{0}' -f ([Guid]::NewGuid().ToString('N')))
@@ -1243,7 +1265,7 @@ function Invoke-AetherInstall {
         if ($runningPaths.Count -gt 0) {
             $running = @(Get-AetherRunningProcess $runningPaths)
             if ($running.Count -gt 0) {
-                throw (Format-AetherRunningMessage 'Aether must be closed to replace it.' $running)
+                throw (Format-AetherRunningMessage 'Cloudfield must be closed to replace it.' $running)
             }
         }
         if ($release.Unchanged) {
@@ -1260,7 +1282,10 @@ function Invoke-AetherInstall {
             $destination = Install-AetherCli $release.Path $binDir $release.Expected (@($destination) + $desktopPaths)
         }
         Write-AetherDetail $destination
-        Add-AetherShim $binDir
+        $cliName = if ((Add-AetherShim $binDir 'cloudfield.cmd') -eq 'ours') { 'cloudfield' } else { 'aether' }
+        if ((Add-AetherShim $binDir 'cfd.cmd') -eq 'taken') {
+            Write-AetherDetail ("{0} is not Cloudfield's, so it was left as it is; type {1}" -f (Join-Path $binDir 'cfd.cmd'), $cliName)
+        }
         try {
             $pathChanged = Update-AetherPath $binDir
         } catch {
@@ -1294,9 +1319,9 @@ function Invoke-AetherInstall {
         Write-Host '  aether link --claim <code>     # with the claim link server setup printed'
         Write-Host '  aether link ''<invite link>''    # or with an invite link from an admin'
         if ($null -ne $openFailure) {
-            Write-Host ('aether install: the desktop app is installed but did not open: {0}' -f $openFailure)
+            Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }
-        Write-AetherStatus 'done:' Green ('Aether {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
+        Write-AetherStatus 'done:' Green ('Cloudfield {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
     }
     finally {
         if ($null -ne $tempRoot -and (Test-Path -LiteralPath $tempRoot)) {
@@ -1320,7 +1345,7 @@ try {
     Invoke-AetherInstall $Version $BinDir $Role
 }
 catch {
-    [Console]::Error.WriteLine(("aether install: error: {0}" -f $_.Exception.Message))
+    [Console]::Error.WriteLine(("cloudfield install: error: {0}" -f $_.Exception.Message))
     # Run with -File or from a prompt, exit sets $LASTEXITCODE without a
     # second error record. From another script, rethrow so its catch runs;
     # under Invoke-Expression, exit would close the user's session.

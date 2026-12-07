@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -26,6 +27,7 @@ func init() {
 	registerMethod(protocol.MethodTerminalExec, (*Server).terminalExec)
 	registerMethod(protocol.MethodEnvSave, (*Server).environmentSave)
 	registerMethod(protocol.MethodEnvReset, (*Server).environmentReset)
+	registerGuarded(protocol.MethodEnvDraft, permissions.Launch, nil, (*Server).environmentDraft)
 }
 
 func terminalHistoryTarget(s *Server, ctx context.Context, params json.RawMessage) (permissions.Target, *protocol.Error) {
@@ -229,7 +231,9 @@ func (s *Server) serveTerminal(ctx context.Context, member domain.MemberID, st *
 		admissionErr = s.startAssistantLogin(ctx, member, req.AssistantLogin, cols, rows, &key)
 	}
 	if admissionErr == nil && req.AgentLogin != "" {
-		if signIns, perr := s.loginSignIns(); perr != nil {
+		if perr := signInInPerson(ctx, "agent sign-in terminal"); perr != nil {
+			admissionErr = perr
+		} else if signIns, perr := s.loginSignIns(); perr != nil {
 			admissionErr = perr
 		} else if perr = s.mayLaunch(ctx, member, "agent sign-in"); perr != nil {
 			admissionErr = perr
@@ -372,4 +376,21 @@ func (s *Server) environmentReset(ctx context.Context, member domain.MemberID, _
 		return nil, rpcError(err)
 	}
 	return struct{}{}, nil
+}
+
+func (s *Server) environmentDraft(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if _, perr := decodeParams[protocol.EnvDraftParams](params); perr != nil {
+		return nil, perr
+	}
+	draft, err := s.cfg.Runs.DraftEnvironment(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return homeCall(s, params, func(homes *memberhome.Manager, p protocol.EnvDraftParams) (protocol.EnvDraftResult, error) {
+		err := homes.HomeUpload(member, protocol.EnvRecipePath, []byte(draft), p.Overwrite, 0o755)
+		if !p.Overwrite && errors.Is(err, memberhome.ErrConfigConflict) {
+			return protocol.EnvDraftResult{Draft: draft}, nil
+		}
+		return protocol.EnvDraftResult{Draft: draft, Written: err == nil}, err
+	})
 }

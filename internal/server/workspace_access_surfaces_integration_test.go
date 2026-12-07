@@ -64,7 +64,7 @@ func (w *wsaEnv) wsWrites() []probe {
 		{protocol.MethodWorkspaceMirrorRefresh, func(ws string) any { return protocol.WorkspaceMirrorParams{WorkspaceID: ws} }},
 		{protocol.MethodWorkspaceMirrorDisable, func(ws string) any { return protocol.WorkspaceMirrorParams{WorkspaceID: ws} }},
 		{protocol.MethodWorkspaceSettings, func(ws string) any {
-			return protocol.WorkspaceSettingsParams{WorkspaceID: ws, SteerOthers: "admins_only"}
+			return protocol.WorkspaceSettingsParams{WorkspaceID: ws, SteerOthers: new("admins_only")}
 		}},
 		{protocol.MethodWorkspaceEnvironmentGet, func(ws string) any { return protocol.WorkspaceEnvironmentGetParams{WorkspaceID: ws} }},
 		{protocol.MethodWorkspaceEnvironmentSet, func(ws string) any {

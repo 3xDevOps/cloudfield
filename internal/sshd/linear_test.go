@@ -166,6 +166,74 @@ func TestLinearConnectLeavesNoKeyForARemovedMember(t *testing.T) {
 	}
 }
 
+type cancelAfterConnect struct {
+	*api.Service
+	afterSave func()
+}
+
+func (c cancelAfterConnect) Connect(ctx context.Context, member domain.MemberID, key string) (api.Status, error) {
+	status, err := c.Service.Connect(ctx, member, key)
+	c.afterSave()
+	return status, err
+}
+
+// A connection that drops once the key is saved leaves the key saved.
+func TestLinearConnectKeepsTheKeyWhenTheCallerDrops(t *testing.T) {
+	t.Parallel()
+	linearAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"name":"Target","organization":{"name":"Acme","urlKey":"acme"},"assignedIssues":{"nodes":[]}}}}`))
+	}))
+	t.Cleanup(linearAPI.Close)
+	keys := api.NewKeys(t.TempDir())
+	ctx, drop := context.WithCancel(context.Background())
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.Linear = cancelAfterConnect{
+			Service:   &api.Service{Keys: keys, Client: &api.Client{URL: linearAPI.URL, HTTP: linearAPI.Client()}},
+			afterSave: drop,
+		}
+	})
+	params, _ := json.Marshal(protocol.LinearConnectParams{APIKey: "key-target"})
+	if _, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodLinearConnect, params); perr != nil {
+		t.Fatalf("linear.connect with the caller gone after the save: %v", perr)
+	}
+	if key, err := keys.Get(e.member.ID); err != nil || key != "key-target" {
+		t.Errorf("Linear key after the caller dropped = %q, %v; want key-target", key, err)
+	}
+}
+
+// A connect that cannot confirm its member deletes only the key it saved,
+// not one a later connect saved over it.
+func TestLinearConnectKeepsALaterKeyItCannotConfirm(t *testing.T) {
+	t.Parallel()
+	var e *testEnv
+	linearAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"name":"Target","organization":{"name":"Acme","urlKey":"acme"},"assignedIssues":{"nodes":[]}}}}`))
+	}))
+	t.Cleanup(linearAPI.Close)
+	keys := api.NewKeys(t.TempDir())
+	e = newTestEnv(t, func(c *Config) {
+		c.Services.Linear = cancelAfterConnect{
+			Service: &api.Service{Keys: keys, Client: &api.Client{URL: linearAPI.URL, HTTP: linearAPI.Client()}},
+			afterSave: func() {
+				if err := keys.Put(e.member.ID, "key-later"); err != nil {
+					t.Errorf("later connect: %v", err)
+				}
+				if err := e.store.Close(); err != nil {
+					t.Errorf("close store mid-connect: %v", err)
+				}
+			},
+		}
+	})
+	params, _ := json.Marshal(protocol.LinearConnectParams{APIKey: "key-first"})
+	_, perr := e.srv.dispatch(context.Background(), e.member.ID, protocol.MethodLinearConnect, params)
+	if perr == nil || !strings.Contains(perr.Message, "linear.connect: could not confirm the member still exists:") {
+		t.Fatalf("linear.connect = %v, want the unconfirmed member refusal", perr)
+	}
+	if key, err := keys.Get(e.member.ID); err != nil || key != "key-later" {
+		t.Errorf("Linear key after an unconfirmed connect = %q, %v; want key-later kept", key, err)
+	}
+}
+
 // When the member lookup after a connect fails for any reason but the member
 // being gone, the key is deleted and the error says the member is unconfirmed.
 func TestLinearConnectDeletesTheKeyItCannotConfirm(t *testing.T) {
