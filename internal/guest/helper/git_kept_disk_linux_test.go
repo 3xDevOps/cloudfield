@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -46,6 +47,32 @@ func TestARemovalKeepsTheDiskOfAVMThatIsGoneBeforeItsFinalCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.gone.Store(true)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) {
+		t.Fatalf("RemoveRunCheckout = %v, want the disk kept", err)
+	}
+	if _, err := os.Stat(p.hostDisk()); err != nil {
+		t.Fatalf("the checkout disk is gone: %v", err)
+	}
+}
+
+func TestARemovalKeepsTheDiskOfAGoneVMWatchedBeforeTheWatchWasRecorded(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
+	store := p.hostDisk() + ".diffsnap"
+	for _, err := os.Stat(filepath.Join(store, "reported-head")); err != nil; _, err = os.Stat(filepath.Join(store, "reported-head")) {
+		if ctx.Err() != nil {
+			t.Fatalf("the watch never recorded the VM's HEAD: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.host.StopDiffWatch(testRun)
+	if err := os.Remove(filepath.Join(store, "watched")); err != nil {
 		t.Fatal(err)
 	}
 	p.gone.Store(true)

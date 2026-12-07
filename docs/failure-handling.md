@@ -2489,7 +2489,9 @@ session's kept VM these tries end after the sixth failure, as above. Only once t
 so that no boot can make the commit, the reason gains `work could not be
 captured: the session VM stopped before its final commit and is gone`.
 Cleanup then keeps the disk of a session whose diff watch started, which
-`checkouts/<run-id>.diffsnap/watched` records, with `its VM is gone and
+`checkouts/<run-id>.diffsnap/watched` records, or, for a watch an older
+server started, whose `reported-head` or staged branch is in that
+directory, with `its VM is gone and
 stopped before the session's final commit, so the changes it made after its
 last publish are on its disk alone`, as below. The checkout of a session
 whose diff watch never started, such as a launch that failed before it, is
