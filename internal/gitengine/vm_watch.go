@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -54,6 +55,9 @@ type vmWatch struct {
 	lastFiles  []events.FileDiffStat
 	historyGap bool
 	lastWarn   time.Time
+	// notCurrent is the not-current state last published, kept in the
+	// store's notCurrentFile; nil while the published diff is current.
+	notCurrent *events.DiffNotCurrent
 	// held answers the VM's held events of one count; the next count's
 	// first event starts a new budget of ids. heldIDs and heldAt bound them
 	// all to the watch's snapshot rate: one count's ids per snapshot.
@@ -123,6 +127,10 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 		lastTree: lastTree, historyGap: !errors.Is(gapErr, os.ErrNotExist), held: e.vmHeld(meta),
 		tokens: vmWatchBurst, tokensAt: time.Now(), heldIDs: vmWatchBurst * maxHeldIDs, heldAt: time.Now(),
 		headTokens: vmWatchBurst, headTokensAt: time.Now(),
+	}
+	if data, readErr := os.ReadFile(filepath.Join(store, notCurrentFile)); readErr == nil {
+		w.notCurrent = new(events.DiffNotCurrent)
+		_ = json.Unmarshal(data, w.notCurrent)
 	}
 	e.mu.Lock()
 	if e.closed || e.watches[run] != nil {
@@ -264,25 +272,66 @@ func (w *vmWatch) answerHeld(ids []string, start bool) ([]string, error) {
 }
 
 // record checks one snapshot the VM reports, copies its objects and records
-// it as an interval of the run's history. Each step has its own limit; the
-// copy of the objects ends once they stop arriving.
+// it as an interval of the run's history. A snapshot the VM could not take,
+// or one the server could not record, leaves the last recorded interval's
+// server-verified files as they were and marks the diff not current.
 func (w *vmWatch) record(data []byte) error {
-	step := w.e.vmRecordStep
-	next, end := recordSteps(w.ctx, step)
+	payload, reported, err := decodeVMDiff(data)
+	if err == nil && payload.Tree == "" {
+		w.historyGap = true
+		return w.markNotCurrent(errVMSnapshotFailed, reported)
+	}
+	if err == nil {
+		err = w.recordTree(payload)
+	}
+	if err != nil {
+		return errors.Join(err, w.markNotCurrent(err, ""))
+	}
+	return nil
+}
+
+// errVMSnapshotFailed is the server's own error for a snapshot the VM
+// reports it could not take.
+var errVMSnapshotFailed = errors.New("gitengine: the session's VM could not take a snapshot of its checkout")
+
+// markNotCurrent publishes that the diff stopped being current, as
+// publishNotCurrent does for a checkout on the server's disk: since is the
+// server's time of the first failure, which a restarted watch reads back.
+// reported, the VM's own error, is only shown and logged.
+func (w *vmWatch) markNotCurrent(cause error, reported string) error {
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: sessionText(cause.Error()), Reported: reported}
+	if w.notCurrent != nil {
+		if w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported {
+			return nil
+		}
+		if !w.notCurrent.Since.IsZero() {
+			state.Since = w.notCurrent.Since
+		}
+	}
+	slog.Warn("gitengine: diff of a session VM is not current", "run", string(w.run), "error", cause, "reported", fmt.Sprintf("%q", reported))
+	next, end := recordSteps(w.ctx, w.e.vmRecordStep)
 	defer end()
-	payload, err := decodeVMDiff(data)
+	if err := w.e.publishRunDiff(next(), w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
+		return err
+	}
+	w.notCurrent = state
+	store, err := w.e.snapshotStorePath(w.run)
 	if err != nil {
 		return err
 	}
-	if payload.Tree == "" {
-		w.historyGap = true
-		// No snapshot tree to verify a file set against, so show the last
-		// recorded interval's server-verified files rather than the guest's
-		// claimed list; an honest session that hit a gap keeps its overlap.
-		payload.HistoryGap, payload.ParentTree = true, ""
-		payload.Files, payload.Truncated = w.lastFiles, false
-		return w.e.publishRunDiff(next(), w.run, payload)
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
 	}
+	return os.WriteFile(filepath.Join(store, notCurrentFile), data, 0o600)
+}
+
+// recordTree records a snapshot with a tree. Each step has its own limit;
+// the copy of the objects ends once they stop arriving.
+func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
+	step := w.e.vmRecordStep
+	next, end := recordSteps(w.ctx, step)
+	defer end()
 	store, err := w.e.snapshotStorePath(w.run)
 	if err != nil {
 		return err
@@ -298,7 +347,7 @@ func (w *vmWatch) record(data []byte) error {
 		}
 		return payload.Tree, fresh, nil
 	}, func(tree string) error {
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap {
+		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil {
 			return nil
 		}
 		files, complete, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
@@ -317,6 +366,12 @@ func (w *vmWatch) record(data []byte) error {
 			return publishErr
 		}
 		w.lastFiles = files
+		if w.notCurrent != nil {
+			w.notCurrent = nil
+			if rmErr := os.Remove(filepath.Join(store, notCurrentFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				slog.Warn("gitengine: forget that a session VM's diff was not current", "run", string(w.run), "error", rmErr)
+			}
+		}
 		return nil
 	})
 	if tree != "" {
@@ -400,26 +455,31 @@ var vmSnapshotErrors = map[string]bool{
 }
 
 // decodeVMDiff reads the run.diff payload a VM sent, refusing anything a
-// diffWatch could not have produced.
-func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
+// diffWatch could not have produced, and the error it reports for a failed
+// snapshot as sessionText.
+func decodeVMDiff(data []byte) (events.RunDiffPayload, string, error) {
 	var p events.RunDiffPayload
 	if len(data) > guest.MaxDiffEventBytes {
-		return p, fmt.Errorf("gitengine: diff snapshot of %d bytes exceeds %d", len(data), guest.MaxDiffEventBytes)
+		return p, "", fmt.Errorf("gitengine: diff snapshot of %d bytes exceeds %d", len(data), guest.MaxDiffEventBytes)
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return p, fmt.Errorf("gitengine: decode diff snapshot: %w", err)
+		return p, "", fmt.Errorf("gitengine: decode diff snapshot: %w", err)
 	}
 	for _, id := range []string{p.Base, p.Head, p.Tree} {
 		if id != "" && !validObjectID(id) {
-			return p, fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
+			return p, "", fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
+	}
+	if p.SnapshotError != "" && !vmSnapshotErrors[p.SnapshotError] {
+		p.SnapshotError = "Snapshot history unavailable; current change statistics remain live."
+	}
+	reported := p.SnapshotError
+	if p.NotCurrent != nil {
+		reported = p.NotCurrent.Error
 	}
 	// The server computes the file set itself from the snapshot tree, so the
 	// guest's claimed list is dropped rather than validated and trusted.
 	p.Files, p.NotCurrent = nil, nil
-	if p.SnapshotError != "" && !vmSnapshotErrors[p.SnapshotError] {
-		p.SnapshotError = "Snapshot history unavailable; current change statistics remain live."
-	}
 	p.HeadSubject = strings.ToValidUTF8(p.HeadSubject, "")
 	if len(p.HeadSubject) > maxHeadSubjectBytes {
 		cut := maxHeadSubjectBytes
@@ -429,7 +489,41 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
 		p.HeadSubject = p.HeadSubject[:cut]
 	}
 	p.Repo = ""
-	return p, nil
+	return p, sessionText(reported), nil
+}
+
+// maxSessionTextBytes bounds what sessionText keeps.
+const maxSessionTextBytes = 1024
+
+// sessionText is text a session reports, made plain: valid UTF-8 with no
+// control, format (invisible and direction), private-use or other
+// default-ignorable characters, each run of white space one space, cut to
+// maxSessionTextBytes at a character boundary.
+func sessionText(s string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range strings.ToValidUTF8(s, "") {
+		switch {
+		case unicode.IsSpace(r):
+			space = b.Len() > 0
+			continue
+		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Co, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
+			continue
+		}
+		n := utf8.RuneLen(r)
+		if space {
+			n++
+		}
+		if b.Len()+n > maxSessionTextBytes {
+			break
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // publishVMHead publishes the run branch at head, a commit the VM reports

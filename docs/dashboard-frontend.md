@@ -4257,7 +4257,10 @@ the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
 A snapshot with `not_current` replaces the bar with one `state-failed` line,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
-until a snapshot succeeds; the phone header's Changes tab says "not current"
+until a snapshot succeeds; under it, `not_current.reported`, the error a
+session's VM gave for its failed snapshot, follows "Reported by the
+session:" as plain text in its own element (`SessionReported`). The phone
+header's Changes tab says "not current"
 in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout; a
 failed read shows the server's error with **Retry**. Conversation rows carry no file lists: each edit's diff stays in its edit step.
@@ -5658,8 +5661,9 @@ both what it renders and the overlap set the conflict chips read.
   server's error and "The changes below are from the last diff that
   loaded."; the next snapshot or **Refresh** asks again. While the newest
   `run.diff` carries `not_current`, a `failed` `Callout` above the patch
-  says "Diff not current since 14:02: " and the server's error; the next
-  snapshot that succeeds removes it. The view learns of one from before the
+  says "Diff not current since 14:02: " and the server's error, then the
+  session's own report as in the changes bar; the next snapshot that
+  succeeds removes it. The view learns of one from before the
   page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never

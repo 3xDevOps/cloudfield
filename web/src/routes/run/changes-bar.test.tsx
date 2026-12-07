@@ -109,6 +109,19 @@ describe('ChangesBar', () => {
     expect(screen.getByText('3 files changed')).not.toBeNull()
   })
 
+  it("shows a session's own report of its failed snapshot as plain text, labelled as the session's", () => {
+    render(<ChangesBar run={seed({ files })} />)
+    act(() => {
+      useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
+        files: [],
+        not_current: { since: '2026-08-14T10:06:00Z', error: "the session's VM could not take a snapshot", reported: '<a href="https://example.com">disk full</a>' },
+      }))
+    })
+    const reported = document.querySelector('[data-slot="session-reported"]')
+    expect(reported?.textContent).toBe('Reported by the session: <a href="https://example.com">disk full</a>')
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
   it('says the diff is not current in place of the last counts, and clears once a snapshot succeeds', () => {
     render(<ChangesBar run={seed({ files })} />)
     act(() => {

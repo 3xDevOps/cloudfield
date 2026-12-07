@@ -659,10 +659,11 @@ func TestServerComputesDiffFilesFromTheTree(t *testing.T) {
 }
 
 // TestServerKeepsVerifiedFilesAcrossAGap proves that when a VM reports a
-// history gap (no snapshot tree), the server republishes the last recorded
-// interval's verified files and ignores the list the guest claims in the gap
-// payload, so an honest session keeps its overlap and a hostile one cannot
-// fake a path where it has no tree to verify.
+// history gap (no snapshot tree), the server publishes the diff as not
+// current with no files and ignores the list the guest claims in the gap
+// payload, so the last recorded interval's verified files stay the
+// session's and a hostile one cannot fake a path where it has no tree to
+// verify.
 func TestServerKeepsVerifiedFilesAcrossAGap(t *testing.T) {
 	liar := &lyingGit{files: []events.FileDiffStat{{Path: "fabricated.txt", Status: "modified", Additions: 50}}}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
@@ -679,18 +680,9 @@ func TestServerKeepsVerifiedFilesAcrossAGap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.checkout, "later.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.HistoryGap })
-	real, fabricated := false, false
-	for _, f := range gap.Files {
-		switch f.Path {
-		case "real.txt":
-			real = true
-		case "fabricated.txt":
-			fabricated = true
-		}
-	}
-	if !real || fabricated {
-		t.Fatalf("history-gap diff = %+v, want the last verified files and no fabricated path", gap.Files)
+	gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
+	if len(gap.Files) != 0 || gap.NotCurrent.Reported == "" {
+		t.Fatalf("history-gap diff = %+v, want it not current, with no files and the session's text", gap)
 	}
 }
 

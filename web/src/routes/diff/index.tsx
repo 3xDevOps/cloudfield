@@ -20,6 +20,7 @@ import { PublishHosts } from '@/routes/diff/publish-dialog'
 import { ReviewBar } from '@/routes/diff/review-bar'
 import { allRepos, AllRepos, RepoChanges, RepoTabs, useSelectedRepo } from '@/routes/diff/repo-changes'
 import { useRepoRuns } from '@/routes/diff/repos'
+import { SessionReported } from '@/routes/diff/session-reported'
 import { SummaryStrip } from '@/routes/diff/strip'
 import { Unplaced } from '@/routes/diff/unplaced'
 import { openInFiles } from '@/routes/files/open'
@@ -208,7 +209,10 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
             </Callout>
           )}
           {notCurrent && (
-            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>{notCurrent.error}</Callout>
+            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>
+              <p>{notCurrent.error}</p>
+              <SessionReported text={notCurrent.reported} />
+            </Callout>
           )}
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">
