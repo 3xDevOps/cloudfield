@@ -92,7 +92,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.dismissFinished(ctx, run, actor)
 	}
 	if !entry.killRequested || entry.killAllowed != nil {
-		entry.killAllowed = allowed
+		entry.killAllowed, entry.killActor, entry.killBy = allowed, actor, by
 	}
 	entry.killRequested = true
 	entry.stopping = true
@@ -101,8 +101,6 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		entry.stopping = false
 		s.mu.Unlock()
 	}()
-	entry.killActor = actor
-	entry.killBy = by
 	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
@@ -147,24 +145,23 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 		}
 	}
 	if !pending.killRequested || pending.killAllowed != nil {
-		pending.killAllowed = allowed
+		pending.killAllowed, pending.killActor, pending.killBy = allowed, actor, by
 	}
 	pending.killRequested = true
-	pending.killActor = actor
-	pending.killBy = by
 	return nil
 }
 
 // killStandsLocked reports whether the stop recorded on e still ends its
 // launch: a parent's stop is asked again, and one it now denies, as for a
-// detached child, is forgotten. Any other error leaves the stop standing:
-// the parent was told it stopped. The caller holds Scheduler.mu.
+// detached child, is forgotten. Any other error, or a stop still acting on
+// the container, leaves the stop standing: the parent was told it stopped.
+// The caller holds Scheduler.mu.
 func (e *supervised) killStandsLocked() bool {
 	if !e.killRequested {
 		return false
 	}
 	var denied *protocol.Error
-	if e.killAllowed == nil || !errors.As(e.killAllowed(), &denied) || denied.Code != protocol.CodeDenied {
+	if e.killAllowed == nil || e.stopping || !errors.As(e.killAllowed(), &denied) || denied.Code != protocol.CodeDenied {
 		return true
 	}
 	e.killRequested, e.killActor, e.killBy, e.killAllowed = false, "", "", nil
