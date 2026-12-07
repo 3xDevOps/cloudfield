@@ -1467,24 +1467,47 @@ describe('the Enhanced composer draft', () => {
 })
 
 describe('Enhanced multiplayer controls', () => {
+  const watchedRoom = { ...occupiedRoom, controller: undefined, watchers: [alice.id, bob.id] }
+
   it('keeps the controller identity tied to the acknowledged lease while presence catches up', async () => {
-    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id] })
     open()
     const session = acpSocket().open({ has_control: true, control_generation: 4 })
     const controls = within(await screen.findByRole('group', { name: 'Multiplayer controls' }))
-    const mine = within(await controls.findByRole('button', { name: 'You control' }))
+    const mine = within(controls.getByRole('group', { name: 'Session controller' }))
+    expect(await mine.findByText('You control')).toBeDefined()
     expect(mine.getByRole('img', { name: alice.display_name })).toBeDefined()
-    expect(mine.getByText('You control')).toBeDefined()
-    expect(controls.queryByRole('group', { name: 'Session controller' })).toBeNull()
+    expect(controls.getByRole('button', { name: 'Release' })).toBeDefined()
     session.send({ type: 'control', has_control: false, control_generation: 4, revocation_reason: 'takeover' })
-    const controller = within(await controls.findByRole('group', { name: 'Session controller' }))
-    expect(controller.getByRole('img', { name: bob.display_name })).toBeDefined()
-    expect(controller.queryByRole('img', { name: alice.display_name })).toBeNull()
-    expect(controls.queryByRole('button', { name: 'You control' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Take control' })).toBeDefined()
+    await waitFor(() => expect(mine.getByRole('img', { name: bob.display_name })).toBeDefined())
+    expect(mine.getByText('Bob controls')).toBeDefined()
+    expect(mine.queryByRole('img', { name: alice.display_name })).toBeNull()
+    expect(controls.queryByRole('button', { name: 'Release' })).toBeNull()
+    expect(controls.getByRole('button', { name: 'Request control' })).toBeDefined()
   })
 
-  it('names a hold in another session', async () => {
+  it('lets an owner alone release control from More', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...watchedRoom, watchers: [alice.id] })
+    open()
+    const session = acpSocket().open({ has_control: true, control_generation: 4 })
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    await userEvent.click(await screen.findByRole('button', { name: 'More' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Release control' }))
+    expect(session.socket.frames().at(-1)).toMatchObject({ type: 'control', write: false, control_generation: 4 })
+  })
+
+  it('hides the controls from an owner alone in the session', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...watchedRoom, watchers: [alice.id] })
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4 })
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    await screen.findByRole('combobox', { name: 'Message the agent' })
+    expect(screen.queryByRole('group', { name: 'Multiplayer controls' })).toBeNull()
+    act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
+    expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('Reconnecting')).toBeDefined()
+  })
+
+  it('names a hold in another session, and asks it with one click', async () => {
     const acquired = '2026-10-08T11:00:00Z'
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({
       ...occupiedRoom, controller: { member_id: alice.id, control_session_id: 'acp-session-other', connected: true, acquired_at: acquired },
@@ -1492,20 +1515,81 @@ describe('Enhanced multiplayer controls', () => {
     open()
     acpSocket().open({ has_control: false })
     const controls = within(await screen.findByRole('group', { name: 'Multiplayer controls' }))
-    expect(await controls.findByText(`You control in another tab since ${clockTime(acquired)}`)).toBeDefined()
-    expect(within(controls.getByRole('group', { name: 'Session controller' })).getByRole('img', { name: alice.display_name })).toBeDefined()
+    expect(await controls.findByText('Your other tab controls')).toBeDefined()
+    const mine = controls.getByRole('group', { name: 'Session controller' })
+    expect(mine.title).toBe(`Your other tab controls since ${clockTime(acquired)}`)
+    expect(within(mine).getByRole('img', { name: alice.display_name })).toBeDefined()
+    expect(controls.getByRole('button', { name: 'Request control' })).toBeDefined()
+  })
+
+  it('offers Take control as soon as the run says the lease is free, before presence catches up', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false })
+    const controls = within(await screen.findByRole('group', { name: 'Multiplayer controls' }))
+    expect(await controls.findByRole('button', { name: 'Request control' })).toBeDefined()
+    act(() => useStore.getState().applyRunController('run_1', '', bob.id))
+    expect(controls.getByRole('button', { name: 'Take control' })).toBeDefined()
+    expect(controls.getByText('Nobody controls')).toBeDefined()
+    expect(useStore.getState().roomStatus.run_1?.controller?.member_id).toBe(bob.id)
+  })
+
+  it('lets the connection word stand in for "(last known)" and the watchers while the stream is down', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false })
+    const controls = within(await screen.findByRole('group', { name: 'Multiplayer controls' }))
+    expect(await controls.findByRole('button', { name: /^Watching: / })).toBeDefined()
+    act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
+    expect(controls.getByText('Bob controls')).toBeDefined()
+    expect(controls.getByRole('group', { name: 'Session controller' }).title).toBe('Bob controls (last known)')
+    expect(controls.getByText('Reconnecting')).toBeDefined()
+    expect(controls.queryByRole('button', { name: /^Watching: / })).toBeNull()
+  })
+
+  it('folds the words to the controller\'s name on a row too tight for them, keeping the sentence for screen readers', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(120)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(60)
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false })
+    const mine = await screen.findByRole('group', { name: 'Session controller' })
+    await waitFor(() => expect(mine.querySelector('[aria-hidden]')?.textContent).toBe('Bob'))
+    expect(within(mine).getByText('Bob controls').className).toContain('sr-only')
+    expect(within(mine).queryByRole('img')).toBeNull()
+  })
+
+  it('keeps the verb in the folded words beside View only, so the controller never reads as the one who is view only', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(120)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(60)
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, member_id: alice.id } })
+    open({ protected: true, controller_member_id: alice.id })
+    acpSocket().open({ has_control: false })
+    const mine = await screen.findByRole('group', { name: 'Session controller' })
+    await waitFor(() => expect(within(mine).queryByRole('img')).toBeNull())
+    expect(mine.querySelector('[aria-hidden]')?.textContent).toBe('Alice controls')
+    expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('View only')).toBeDefined()
+  })
+
+  it('shows nothing for a finished session nobody else watches', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...watchedRoom, watchers: [alice.id] })
+    open({ member_id: bob.id, status: 'completed' })
+    await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
+    expect(screen.queryByRole('group', { name: 'Multiplayer controls' })).toBeNull()
   })
 
   it('releases the acknowledged lease without closing the session and remains reachable on Terminal', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(watchedRoom)
     const view = open()
     const session = acpSocket().open({ has_control: true, control_generation: 4 })
     const controls = await screen.findByRole('group', { name: 'Multiplayer controls' })
-    await userEvent.click(within(controls).getByRole('button', { name: 'You control' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Release' }))
+    await userEvent.click(await within(controls).findByRole('button', { name: 'Release' }))
     const request = session.socket.frames().at(-1) as { request_id: number }
     expect(request).toMatchObject({ type: 'control', write: false, control_generation: 4 })
     session.send({ type: 'control', request_id: request.request_id, ok: true, has_control: false, control_generation: 4 })
     expect(await within(controls).findByRole('button', { name: 'Take control' })).toBeDefined()
+    expect(within(controls).getByText('Nobody controls')).toBeDefined()
     const View = lookupRoute('run')!
     view.rerender(<View params={{ runId: 'run_1', view: 'terminal' }} />)
     expect(screen.getByText('No agent terminal')).toBeDefined()
@@ -1513,15 +1597,27 @@ describe('Enhanced multiplayer controls', () => {
     expect(session.socket.closed).toBe(false)
   })
 
-  it('shows the holder a teammate holding to request control, until the request is up for review', async () => {
+  it('opens Details at the people card from the watching pile', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol', 'mem_dan', 'mem_erin', 'mem_fay'] })
+    open({ member_id: bob.id, controller_member_id: bob.id })
+    acpSocket().open({ has_control: false })
+    const pile = await screen.findByRole('button', { name: /^Watching: / })
+    expect(pile.textContent).toContain('+1')
+    await userEvent.click(pile)
+    await waitFor(() => expect(document.activeElement?.closest('#details-people')).not.toBeNull())
+  })
+
+  it('names the teammate asking for control on the holder progress line and dialog', async () => {
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue(watchedRoom)
     open()
     const session = acpSocket().open({ has_control: true, control_generation: 4 })
-    await screen.findByRole('button', { name: 'You control' })
+    await screen.findByRole('button', { name: 'Release' })
     receiveTakeover(session, 'holding')
-    expect(await screen.findByRole('progressbar', { name: 'A teammate is holding to request control' })).toBeDefined()
+    expect(await screen.findByRole('progressbar', { name: 'Bob asks for control' })).toBeDefined()
+    expect(within(screen.getByRole('group', { name: 'Session controller' })).getByText('Bob asks for control')).toBeDefined()
     receiveTakeover(session, 'review')
-    await screen.findByRole('alertdialog', { name: 'Session control requested' })
-    expect(screen.queryByRole('progressbar', { name: 'A teammate is holding to request control' })).toBeNull()
+    await screen.findByRole('alertdialog', { name: 'Bob asks for control' })
+    expect(screen.queryByRole('progressbar', { name: 'Bob asks for control' })).toBeNull()
   })
 
   it.each([false, true])('lets a collaborator send without taking the lease (pending request: %s)', async (pending) => {
@@ -1554,36 +1650,37 @@ describe('Enhanced multiplayer controls', () => {
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Interrupt the agent' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Take control' })).toBeNull()
+    expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('View only')).toBeDefined()
   })
 
-  it('requires the full hold and server grant even while the Enhanced session rerenders', async () => {
+  it('requests an occupied session with one click and waits for the server grant while the session rerenders', async () => {
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     open({ member_id: bob.id, controller_member_id: bob.id })
     const session = acpSocket().open({ has_control: false })
     await waitFor(() => expect(screen.getByText('Bob controls')).toBeDefined())
-    const button = screen.getByRole('button', { name: 'Take control' })
+    const button = screen.getByRole('button', { name: 'Request control' })
     vi.useFakeTimers()
     try {
-      fireEvent.keyDown(button, { key: ' ' })
-      await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+      fireEvent.click(button)
       const start = session.socket.frames().at(-1) as { takeover_id: string }
       expect(start).toMatchObject({ type: 'takeover', action: 'start' })
       const request = { id: start.takeover_id, requester_member_id: alice.id, requester_session_id: String(session.header().control_session_id), holder_session_id: 'holder-session' }
       receiveTakeover(session, 'holding', request)
-      session.items(say(1, 'assistant', 'Still working during the hold'))
+      expect(button.getAttribute('aria-label')).toBe('Cancel request')
+      expect(screen.getByText('Asking Bob for control')).toBeDefined()
+      session.items(say(1, 'assistant', 'Still working during the request'))
       await act(async () => { await vi.advanceTimersByTimeAsync(2999) })
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'confirm' }))
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'cancel' }))
-      expect(screen.queryByRole('button', { name: 'You control' })).toBeNull()
       await act(async () => { await vi.advanceTimersByTimeAsync(41) })
       expect(session.socket.frames().at(-1)).toMatchObject({ type: 'takeover', action: 'confirm', takeover_id: start.takeover_id })
-      fireEvent.keyUp(button, { key: ' ' })
       receiveTakeover(session, 'review', request)
-      expect(button.getAttribute('aria-disabled')).toBe('true')
+      expect(screen.getByText('Bob has 7s to answer')).toBeDefined()
+      expect(button.getAttribute('aria-disabled')).toBe('false')
       expect(useStore.getState().acpSessions.run_1?.control?.has_control).toBe(false)
       session.send({ type: 'control', ok: true, has_control: true, control_generation: 5 })
       receiveTakeover(session, 'granted', request)
-      expect(screen.getByRole('button', { name: 'You control' })).toBeDefined()
+      expect(button.getAttribute('aria-label')).toBe('Release')
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'cancel' }))
       expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ type: 'control', write: true }))
     } finally {
@@ -1592,24 +1689,28 @@ describe('Enhanced multiplayer controls', () => {
     }
   })
 
-  it('cancels an early release instead of confirming a partial hold', async () => {
+  it.each(['holding', 'review'] as const)('cancels a request from its button while %s', async (phase) => {
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue(occupiedRoom)
     open({ member_id: bob.id, controller_member_id: bob.id })
     const session = acpSocket().open({ has_control: false })
     await waitFor(() => expect(screen.getByText('Bob controls')).toBeDefined())
-    const button = screen.getByRole('button', { name: 'Take control' })
+    const button = screen.getByRole('button', { name: 'Request control' })
     vi.useFakeTimers()
     try {
-      fireEvent.keyDown(button, { key: ' ' })
-      await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+      fireEvent.click(button)
       const start = session.socket.frames().at(-1) as { takeover_id: string }
-      receiveTakeover(session, 'holding', { id: start.takeover_id, requester_member_id: alice.id, requester_session_id: String(session.header().control_session_id), holder_session_id: 'holder-session' })
-      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      fireEvent.keyUp(button, { key: ' ' })
+      expect(start).toMatchObject({ type: 'takeover', action: 'start' })
+      const request = { id: start.takeover_id, requester_member_id: alice.id, requester_session_id: String(session.header().control_session_id), holder_session_id: 'holder-session' }
+      receiveTakeover(session, 'holding', request)
+      // The second press of a double click.
+      fireEvent.click(button)
+      expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'cancel' }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(phase === 'holding' ? 1000 : 3040) })
+      if (phase === 'review') receiveTakeover(session, 'review', request)
+      fireEvent.click(button)
+      expect(session.socket.frames().at(-1)).toMatchObject({ type: 'takeover', action: 'cancel', takeover_id: start.takeover_id })
       await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-      expect(session.socket.frames()).toContainEqual(expect.objectContaining({ type: 'takeover', action: 'cancel', takeover_id: start.takeover_id }))
-      expect(session.socket.frames()).not.toContainEqual(expect.objectContaining({ action: 'confirm' }))
-      expect(screen.queryByRole('button', { name: 'You control' })).toBeNull()
+      expect(session.socket.frames().filter((frame) => (frame as { action?: string }).action === 'confirm')).toHaveLength(phase === 'review' ? 1 : 0)
     } finally {
       await cleanupSessionView()
       vi.useRealTimers()
@@ -1622,14 +1723,14 @@ describe('Enhanced multiplayer controls', () => {
     const box = await screen.findByRole('combobox', { name: 'Message the agent' })
     box.focus()
     receiveTakeover(session, 'review')
-    const dialog = await screen.findByRole('alertdialog', { name: 'Session control requested' })
+    const dialog = await screen.findByRole('alertdialog', { name: 'Bob asks for control' })
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Deny' }))
     await userEvent.click(within(dialog).getByRole('button', { name: decision === 'accept' ? 'Accept' : 'Deny' }))
     expect(session.socket.frames().at(-1)).toMatchObject({ type: 'takeover', action: decision, takeover_id: 'takeover-request', control_generation: 4 })
     receiveTakeover(session, decision === 'accept' ? 'granted' : 'denied')
     if (decision === 'accept') session.send({ type: 'control', has_control: false, control_generation: 4, revocation_reason: 'takeover' })
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(Boolean(screen.queryByRole('button', { name: 'You control' }))).toBe(decision === 'deny')
+    expect(useStore.getState().acpSessions.run_1?.control?.has_control).toBe(decision === 'deny')
     expect(screen.queryByRole('alert')).toBeNull()
     if (decision === 'deny') await waitFor(() => expect(document.activeElement).toBe(box))
   })

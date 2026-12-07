@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useState } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, ChevronDown, Eye, MessageSquarePlus, Network, PanelRight, ScrollText } from '@/components/icons'
+import { ArrowUpRight, Camera, ChevronDown, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -33,7 +33,7 @@ import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
-import { PresenceControls, PresenceErrors } from '@/routes/run/multiplayer-controls'
+import { PresenceControls, PresenceErrors, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import { useRunPullRequest } from '@/routes/run/pull-request'
@@ -387,12 +387,15 @@ export function RunHeader({
   const childRunsItems = useChildRunsItems(run)
   const focused = useContext(FrameFocusContext)
   const reducedMotion = useReducedMotion()
+  const shared = useSharedPresence(run, agent)
+  const { asker } = useTakeoverParty(agent)
   useHeaderPrimary(focused && Boolean(primary))
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
     ...(modeSwitch.item ? [modeSwitch.item] : []),
     ...(editor.item ? [editor.item] : []),
     ...childRunsItems,
+    ...(run.mode === 'acp' && !shared && agent.localControl ? [{ id: 'release-control', label: 'Release control', Icon: Users, onSelect: agent.session.releaseControl }] : []),
     { id: 'captures', label: 'Captures…', Icon: Camera, onSelect: onCaptures },
     { id: 'events', label: 'Raw events…', Icon: ScrollText, onSelect: onEvents },
   ]
@@ -446,7 +449,7 @@ export function RunHeader({
     <>
       <header ref={rowRef} data-slot="pane-header" className="@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam px-2 coarse:h-11">
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
-        {controls && run.mode === 'acp' && <PresenceControls run={run} agent={agent} wide={!narrow} />}
+        {controls && run.mode === 'acp' && shared && <PresenceControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
         <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} arrows={arrows} />
         <StateLine run={run} agentName={agentName} narrow={narrow} compact={icons} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
         {controls ? (
@@ -478,7 +481,7 @@ export function RunHeader({
         {controls && agent.takeover.holderProgress !== undefined && !agent.takeover.review && (
           <ProgressBar
             role="progressbar"
-            aria-label="A teammate is holding to request control"
+            aria-label={`${asker} asks for control`}
             value={reducedMotion ? 1 : agent.takeover.holderProgress}
             max={1}
             className="absolute inset-x-0 bottom-0 h-0.5 rounded-none bg-transparent"

@@ -14,7 +14,7 @@ function agent(release: () => void, holderProgress?: number): AgentTerminal {
     steerable: true,
     starting: false,
     controlUnavailable: false,
-    takeover: { interaction: undefined, holderProgress },
+    takeover: { interaction: {}, holderProgress },
     session: { takeControl: vi.fn(), releaseControl: release, state: { connection: 'live' } },
   } as unknown as AgentTerminal
 }

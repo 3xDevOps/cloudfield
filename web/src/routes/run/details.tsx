@@ -35,6 +35,7 @@ import { ChildRuns } from '@/routes/run/child-runs'
 import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
+import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { NoteComposer } from '@/routes/run/note-composer'
 import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
@@ -558,7 +559,8 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
 function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
-  const controllerID = agent.localControl ? selfID : status?.controller?.member_id
+  const controllerID = agent.localControl ? selfID : agent.leaseHolder
+  const presence = usePresenceSummary(run, agent)
   const watching = status?.watchers.filter((id) => id !== controllerID) ?? []
   const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
   const login = runLoginName(run)
@@ -585,7 +587,10 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         {run.last_commit && run.last_commit_at && (
           <Row label="Last commit"><Code title={run.last_commit}>{run.last_commit.slice(0, 8)}</Code> <span className="text-muted"><RelativeTime at={run.last_commit_at} /></span></Row>
         )}
-        <Row label="In control">{controllerID ? <Person id={controllerID} /> : 'Nobody'}</Row>
+        <Row label="In control">
+          {controllerID ? <Person id={controllerID} /> : presence.unknown ? presence.short.name : 'Nobody'}
+          {presence.stale && <span className="text-muted"> (last known)</span>}
+        </Row>
         <Row label="Watching">
           {watching.length > 0
             ? <span className="flex flex-wrap gap-2">{watching.map((id) => <Person key={id} id={id} />)}</span>

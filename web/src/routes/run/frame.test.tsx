@@ -501,13 +501,13 @@ describe('the Files view', () => {
     expect(editor.closest('[inert]')).not.toBeNull()
   })
 
-  it('keeps the session’s presence in the header row, which takes no room of its own', () => {
-    const view = open({ mode: 'acp' }, 'session')
-    const row = screen.getByRole('toolbar', { name: 'Session actions' })
-    expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
+  it('leads the session’s header row with its presence, which takes no room of its own', () => {
+    const view = open({ mode: 'acp', member_id: bob.id }, 'session')
+    const row = screen.getByRole('toolbar', { name: 'Session actions' }).closest('header')!
+    expect(row.querySelector('[role=group]')?.getAttribute('aria-label')).toBe('Multiplayer controls')
     view.rerender(rerouted('files'))
     expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
-    expect(row.closest('header')!.className).toContain('h-8')
+    expect(row.className).toContain('h-8')
   })
 })
 
@@ -530,8 +530,8 @@ describe('the Browser view', () => {
   })
 
   it('keeps the session’s presence in the header row beside the Browser’s own toolbar', async () => {
-    const view = open({ mode: 'acp' }, 'session')
-    const row = within(screen.getByRole('toolbar', { name: 'Session actions' }))
+    const view = open({ mode: 'acp', member_id: bob.id }, 'session')
+    const row = within(screen.getByRole('toolbar', { name: 'Session actions' }).closest('header')!)
     expect(await row.findByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     view.rerender(rerouted('browser'))
     expect(row.getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()

@@ -122,13 +122,18 @@ test('a phone opens Run details as a sheet without resizing the run PTY', async 
     await expect(details).toBeHidden()
     await expect(opener).toBeFocused()
 
-    // A tap cannot displace the same member's desktop session or open a
-    // requester-side confirmation. A takeover requires a continuous hold.
+    // A tap asks the same member's desktop session rather than displacing it,
+    // opens no requester-side confirmation, and Cancel withdraws the ask.
     const presence = page.getByRole('group', { name: 'Session presence' })
-    await expect(presence.getByText(/^You control in another tab since /)).toBeVisible()
-    await presence.getByRole('button', { name: 'Take control' }).tap()
+    await expect(presence.getByText(/^Your other tab controls/)).toBeVisible()
+    await presence.getByRole('button', { name: 'Request control', exact: true }).tap()
+    const cancel = presence.getByRole('button', { name: 'Cancel request', exact: true })
+    await expect(cancel).toBeVisible()
     await expect(page.getByRole('alertdialog')).toBeHidden()
-    await expect(presence.getByRole('button', { name: 'Take control' })).toBeVisible()
+    // A second press within 500 ms of the first is ignored.
+    await page.waitForTimeout(500)
+    await cancel.tap()
+    await expect(presence.getByRole('button', { name: 'Request control', exact: true })).toBeVisible()
     await expect(rows).toHaveCount(desktopRows)
     expect(await sessionGeometry()).toEqual(beforeOpen)
   } finally {
@@ -217,9 +222,9 @@ test('incoming control decisions stay usable over Run details and Captures', asy
   try {
     await requester.goto(`${alice.url}&run=${run.id}`)
     const requestPresence = requester.getByRole('group', { name: 'Session presence' })
-    await expect(requestPresence.getByText(/^You control in another tab/)).toBeVisible()
-    const takeControl = requestPresence.getByRole('button', { name: 'Take control', exact: true })
-    const takeover = page.getByRole('alertdialog', { name: 'Session control requested' })
+    await expect(requestPresence.getByText(/^Your other tab controls/)).toBeVisible()
+    const requestControl = requestPresence.getByRole('button', { name: 'Request control', exact: true })
+    const takeover = page.getByRole('alertdialog', { name: 'Your other tab asks for control' })
     const deny = takeover.getByRole('button', { name: 'Deny', exact: true })
 
     for (const { surface, width } of [
@@ -237,14 +242,9 @@ test('incoming control decisions stay usable over Run details and Captures', asy
       if (room) await panel.getByRole('textbox', { name: 'Add a note' }).fill('Keep this interrupted draft')
       else await panel.getByRole('button', { name: 'Close', exact: true }).focus()
 
-      await expect(takeControl).toHaveAttribute('aria-disabled', 'false')
-      await takeControl.focus()
-      await requester.keyboard.down('Space')
-      try {
-        await expect(takeover).toBeVisible({ timeout: 15_000 })
-      } finally {
-        await requester.keyboard.up('Space')
-      }
+      await expect(requestControl).toHaveAttribute('aria-disabled', 'false')
+      await requestControl.click()
+      await expect(takeover).toBeVisible({ timeout: 15_000 })
       await expect(deny).toBeFocused()
       expect(await takeover.evaluate((dialog) => {
         const layer = Number(getComputedStyle(dialog).zIndex)
@@ -269,7 +269,7 @@ test('incoming control decisions stay usable over Run details and Captures', asy
       })).toBe(true)
       await deny.click()
       await expect(takeover).toBeHidden()
-      await expect(takeControl).toBeVisible()
+      await expect(requestControl).toBeVisible()
       await expect(requestPresence.getByRole('button', { name: 'Release', exact: true })).toBeHidden()
 
       if (room) {

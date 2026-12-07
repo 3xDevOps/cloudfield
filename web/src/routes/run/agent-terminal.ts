@@ -133,16 +133,18 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const controlMetadata = acp ? acpControl : session.controlMetadata
   const roomControl = live && steerable && !state.steerDenied ? controlMetadata : undefined
   const localControl = live && (acp || state.write) && controlMetadata?.has_control === true && steerable && !state.steerDenied
-  const requestAcpTakeover = useCallback(
-    (action: TakeoverAction, id: string, generation?: number) => requestSessionTakeover(runID, action, id, generation),
-    [runID],
-  )
+  // The run.controller event names a new holder at once; presence is polled every 10 seconds.
+  const leaseHolder = run.controller_member_id !== undefined ? run.controller_member_id || undefined : roomStatus?.controller?.member_id
+  const requestAcpTakeover = useCallback((action: TakeoverAction, id: string, generation?: number) => {
+    if (action === 'start') useStore.getState().acpTakeover(runID, useStore.getState().acpSessions[runID]?.takeover)
+    return requestSessionTakeover(runID, action, id, generation)
+  }, [runID])
   const takeover = useTakeover({
     state: acp ? acpTakeover : session.takeover,
     error: acp ? acpTakeoverError : session.takeoverError,
     control: controlMetadata,
     enabled: live && steerable && !state.steerDenied,
-    occupied: Boolean(roomStatus?.controller),
+    occupied: Boolean(leaseHolder),
     request: acp ? requestAcpTakeover : session.requestTakeover,
   })
   const control = useMemo(() => acp ? {
@@ -166,6 +168,7 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
     setReadingHistory,
     roomControl,
     controlSessionID: controlMetadata?.control_session_id,
+    leaseHolder,
     localControl,
     liveWritable: localControl && !replaying && !readingHistory,
     controlUnavailable: !live || state.steerDenied || !steerable,

@@ -235,8 +235,7 @@ their touch target to 44px. An `icon`, `icon-sm` or `round` button requires
 `label`, which becomes its accessible name and tooltip; `hint` puts a tooltip
 on any button. Colour, fill, border and shadow fade on the hover tokens. Under
 a fine pointer every variant but `link` and `quiet` presses in to
-`--scale-press` (0.97); a finger darkens it instead. Joined buttons and the
-terminal's hold-to-take control never scale.
+`--scale-press` (0.97); a finger darkens it instead. Joined buttons never scale.
 
 The other primitives with motion or a fixed size:
 
@@ -664,10 +663,11 @@ on screen has a 2px accent bar down its left edge and square left corners.
 A drag shows a 1px accent border over an `--accent-soft` fill where the drop
 lands, and a raised chip by the pointer that names the action in accent.
 
-The session header row leads with the view switch (Chat, Trace on an
+The session header row leads with presence on an Enhanced session that
+someone else watches or controls, then the view switch (Chat, Trace on an
 Enhanced session, Terminal, Changes, Files, Browser), a segmented tab list,
 then the state and its reason, then one primary action for the session's
-state, presence, a **Details**
+state, a **Details**
 toggle and **More**; destructive verbs stay last in **More**, behind their
 existing gates and confirmations. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
@@ -678,8 +678,12 @@ side panel, 320px to 560px wide, in a tile that is alone on screen and wide
 enough, a side sheet otherwise and a bottom sheet on phones; it
 never overlays the terminal on wide screens. Standard sessions keep control in
 the terminal toolbar, or on a line under a terminal this tab does not
-control. On a desktop an Enhanced session shows watchers as avatars in the
-header row and rings the controller's in accent; on a phone it keeps a
+control. On a desktop an Enhanced session's presence reads as a sentence:
+the controller's avatar ringed in accent, who controls in muted text, one
+secondary button with the action as its label, then the watchers as a ghost
+button of up to three overlapping avatars and **+N** (an eye and a count
+on a tight row, so the words keep their room), and a 1px `--seam`
+line before the view switch; on a phone it keeps a
 compact **Multiplayer** strip
 below the view switch. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
@@ -880,8 +884,9 @@ session and startup timing.
 
 The bar that holds **Take control** and **Release** shows who steers: a
 phone's Enhanced Multiplayer strip, or the agent terminal's toolbar in a
-Standard session. A desktop Enhanced session has no such bar: a teammate's
-hold is a 2px `state-failed` line along the header row's bottom edge. The
+Standard session. A desktop Enhanced session has no such bar: while a
+teammate asks for control, a 2px `state-failed` line fills along the header
+row's bottom edge and the sentence turns `--text`. The
 bar's background is a grid of 2px round dots on a 6px pitch, behind the
 bar's text and controls. The dots are neutral, `--text` at 24%, until this
 tab has live, acknowledged writable control; then they turn
@@ -893,22 +898,26 @@ the strength dims to half over 1.2s, then breathes between 42% and 60% on
 an 8-second cycle. The dots fade out around each group of text and
 buttons on the bar, to 10% under them over about 20px, and the bar's text
 uses `--text`, not `--text-muted`. `src/design-system.test.ts` checks text
-over the faded `--control-light` and red dots at full strength. **Release**,
-shown while you control, is a primary button; **Take control** is a secondary
-button. The matrix is pointer-transparent and does not change
+over the faded `--control-light` and red dots at full strength. The control
+button (**Take control**, **Request control**, **Cancel**, **Release**) is
+always secondary, so the focused tile keeps its one filled button; the dots
+mark that you control. The matrix is pointer-transparent and does not change
 layout. Terminal replay and history reading return it to neutral; reading
 earlier Enhanced items does not disable the composer or clear its color.
 The right end, under **Take control** and **Release**, is the color's
 source: acquisition pours it leftward across the bar and voluntary release
 drains it back to the right, each over 720ms and decelerating toward the
 endpoint. A control-lost takeover turns the dots red over 540ms and drains
-them to the right over 1440ms. An occupied three-second hold fills **Take
-control** and the holder's **Release** diagonally in red and spreads red
-dots leftward from the right end of the holder's bar, blending into
-`--control-light` over 4rem; text on either side of the fill edge keeps its own contrast.
-The fill decelerates (logarithmic) while the countdown stays linear. A
-seven-second holder decision follows. Under
+them to the right over 1440ms. The first three seconds of a request fill
+the holder's **Release** diagonally in red and spread red dots leftward from
+the right end of the holder's bar, blending into `--control-light` over 4rem;
+the requester's **Cancel** fills the same way in `--accent-mark` with
+`--on-accent` text, since its request is progress, not a loss. Text on either
+side of the fill edge keeps its own contrast. The fill decelerates
+(logarithmic) while the countdown stays linear. **Cancel** drops its fill
+for the seven-second holder decision that follows, which the requester's
+sentence counts down. Under
 `prefers-reduced-motion: reduce`, ownership changes are instant, settled
 dots hold at half without breathing, and takeover fills and dots become
-static red indicators with countdowns; labels keep the state meaning.
+static indicators with countdowns; labels keep the state meaning.
 Loading spinners and delayed skeletons remain functional feedback.
