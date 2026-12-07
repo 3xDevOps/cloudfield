@@ -62,7 +62,7 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 	seen := map[string]bool{}
 	var missing []domain.RunID
 	for _, q := range slices.Concat(owned, more, defaulted) {
-		if seen[q.ID] {
+		if seen[q.ID] || q.State == protocol.QuestionWithdrawn {
 			continue
 		}
 		seen[q.ID] = true

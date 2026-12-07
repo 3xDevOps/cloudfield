@@ -630,8 +630,8 @@ func (d *DB) DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceI
 }
 
 // RunQuestions lists the open questions of runs, and those that took
-// their default at or after defaultedSince, oldest first, from
-// idx_questions_run.
+// their default or were withdrawn at or after defaultedSince, oldest
+// first, from idx_questions_run.
 func (d *DB) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*Question, error) {
 	if len(runs) == 0 {
 		return nil, nil
@@ -645,7 +645,7 @@ func (d *DB) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSin
 		return nil, fmt.Errorf("store: questions of sessions: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT `+questionCols+` FROM questions
-		WHERE run_id IN (SELECT value FROM json_each(?)) AND state IN ('open', 'defaulted')
+		WHERE run_id IN (SELECT value FROM json_each(?)) AND state IN ('open', 'defaulted', 'withdrawn')
 		  AND (state = 'open' OR closed_at >= ?)
 		ORDER BY created_at, id`, string(ids), since)
 	if err != nil {
