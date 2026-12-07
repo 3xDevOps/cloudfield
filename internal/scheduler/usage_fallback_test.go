@@ -1280,6 +1280,41 @@ func TestMoveDecidesOnTheRunAsItIsWhenItRecords(t *testing.T) {
 	}
 }
 
+// A stop made after a move removed the old container, before it records the
+// new account, ends the session with one stop entry on its timeline.
+func TestStopBetweenAMovesContainersShowsOnce(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	sub := e.subscribe(t)
+	authMu := &ctxlock.Mutex{}
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: authMu, Note: notes.post})
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	var held sync.Once
+	e.rt.mu.Lock()
+	e.rt.destroyHook = func(runtime.ID) { held.Do(authMu.Lock) }
+	e.rt.mu.Unlock()
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	waitFor(t, "the old container removed", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && entry.moving && entry.containerID == ""
+	})
+	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	authMu.Unlock()
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if n := killEntries(t, e.testEnv, sub, run.ID); n != 1 {
+		t.Fatalf("stop entries = %d, want 1", n)
+	}
+}
+
 // A server that stops while a move reads quota leaves the run as it was:
 // not failed, its usage limit kept, so the next server moves it. That holds
 // for the agent's own exit and for a host shutdown's SIGTERM alike.

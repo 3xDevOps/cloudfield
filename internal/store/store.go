@@ -186,6 +186,9 @@ type Store interface {
 	// FinishRunByMember is UpdateRunStatus that also clears finish_unopened
 	// in the same write, for the close or kill a member asked for.
 	FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
+	// FinishRunForParent is FinishRunByMember for a child still attached to
+	// its parent; for a detached one, or a missing run, it is ErrConflict.
+	FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
@@ -244,6 +247,9 @@ type Store interface {
 	// SetRunReview moves the run's review to review when it is one of
 	// from, and reports whether this call changed it.
 	SetRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error)
+	// SetAttachedRunReview is SetRunReview that changes nothing for a child
+	// detached from its parent.
+	SetAttachedRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error)
 	DeleteRun(ctx context.Context, id domain.RunID) error
 	// AddRunSteerer records a member other than the run's owner steering
 	// it, and reports whether this call was the one that added them.

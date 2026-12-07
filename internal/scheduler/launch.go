@@ -811,8 +811,15 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
 	}
-	killed := entry.killStandsLocked()
+	killed, killActor := entry.killStandsLocked(), entry.killActor
+	unshown := killed && !entry.killShown
+	if killed {
+		entry.killShown = true
+	}
 	s.mu.Unlock()
+	if unshown {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
+	}
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
@@ -914,10 +921,16 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
 	var killBy domain.RunID
+	unshown := false
 	if killed {
 		killActor, killBy = entry.killActor, entry.killBy
+		unshown = !entry.killShown
+		entry.killShown = true
 	}
 	s.mu.Unlock()
+	if unshown {
+		s.publishTimeline(context.Background(), run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
+	}
 	if killed && run.Worktree != "" {
 		s.finalCommitPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
 	}

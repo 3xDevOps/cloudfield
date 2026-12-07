@@ -325,6 +325,176 @@ func TestCloseForParentRefusedWhereItCommits(t *testing.T) {
 	}
 }
 
+// attachedChild launches a running child attached to a running parent.
+func attachedChild(t *testing.T, e *testEnv) domain.RunID {
+	t.Helper()
+	return attachedChildIn(t, e, domain.LaunchTUI)
+}
+
+func attachedChildIn(t *testing.T, e *testEnv, mode domain.LaunchMode) domain.RunID {
+	t.Helper()
+	parent, _ := e.launchFake(t, "parent")
+	reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
+		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: mode,
+		Purpose: "child", Task: "child", IdempotencyKey: "child", RequestHash: "child",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", mode,
+		domain.LaunchOptions{ReservedRunID: reserved.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, child.ID, domain.RunRunning)
+	return child.ID
+}
+
+// handedOffAt is a parent's check that child is attached, which reads the
+// relation and, after passing the nth time it is asked, hands the child to
+// another member, as a handoff landing right after that check.
+func handedOffAt(t *testing.T, e *testEnv, child domain.RunID, n int) func() error {
+	other := newSteerer(t, e, "Bea", "Bea", "bea@example.com")
+	asked := 0
+	return func() error {
+		asked++
+		c, err := e.db.GetChild(t.Context(), child)
+		if err != nil {
+			return err
+		}
+		if c.Detached {
+			return detachedMeanwhile
+		}
+		if asked == n {
+			if err := e.db.TransferRun(t.Context(), child, other.ID); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	}
+}
+
+// A live child handed off after its parent's close passed its checks is
+// not closed: before its commit the close is refused with nothing
+// committed, and during it the close's row write is refused. The child is
+// put back as it was.
+func TestCloseForParentHandedOffWhileItCloses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		at      int
+		commits bool
+	}{{"before the commit", 2, false}, {"during the commit", 3, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			child := attachedChild(t, e)
+			if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, tc.at)); !errors.Is(err, detachedMeanwhile) {
+				t.Fatalf("close of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
+			}
+			if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunRunning {
+				t.Fatalf("child handed off meanwhile = %s, %v; want still running", row.Status, err)
+			}
+			if got := e.git.commitsFor(child); (len(got) != 0) != tc.commits {
+				t.Fatalf("commits = %v, want some: %v", got, tc.commits)
+			}
+		})
+	}
+}
+
+// A live child whose pause fails as its parent closes it, handed off before
+// the close's row write, is put back: its driver and diff watch run again.
+func TestCloseForParentRefusedAfterAFailedPause(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChild(t, e)
+	e.rt.mu.Lock()
+	e.rt.pauseErr = errors.New("pause unavailable")
+	e.rt.mu.Unlock()
+	attaches := e.rt.attachCount()
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, 2)); !errors.Is(err, detachedMeanwhile) {
+		t.Fatalf("close of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
+	}
+	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunRunning {
+		t.Fatalf("child handed off meanwhile = %s, %v; want still running", row.Status, err)
+	}
+	e.git.mu.Lock()
+	_, watching := e.git.watching[child]
+	e.git.mu.Unlock()
+	if got := e.rt.attachCount(); got == attaches || !watching {
+		t.Fatalf("attaches %d -> %d, diff watch %v; want the session reattached and watched", attaches, got, watching)
+	}
+}
+
+// A completed child handed off after its parent's acceptance passed its
+// check is not accepted.
+func TestAcceptanceForParentHandedOffBeforeItIsWritten(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChild(t, e)
+	if err := e.sched.closeRun(t.Context(), child, humanClose(domain.RunCompleted, e.member.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.SetRunReview(t.Context(), child, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, handedOffAt(t, e, child, 1)); !errors.Is(err, detachedMeanwhile) {
+		t.Fatalf("acceptance of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
+	}
+	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Review == domain.ReviewAccepted {
+		t.Fatalf("child handed off meanwhile review = %q, %v; want not accepted", row.Review, err)
+	}
+}
+
+// A live child its parent's acceptance closed while attached, then handed
+// off before the acceptance is written, stays closed and unaccepted, and
+// the parent is not told the close was refused.
+func TestAcceptanceForParentHandedOffAfterItsClose(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChild(t, e)
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, handedOffAt(t, e, child, 4)); err != nil {
+		t.Fatalf("acceptance whose close committed = %v, want nil", err)
+	}
+	row, err := e.db.GetRun(t.Context(), child)
+	if err != nil || row.Status != domain.RunCompleted || row.Review == domain.ReviewAccepted {
+		t.Fatalf("child = %s review %q, %v; want completed, not accepted", row.Status, row.Review, err)
+	}
+	if c, err := e.db.GetChild(t.Context(), child); err != nil || !c.Detached {
+		t.Fatalf("child detached = %v, %v; want handed off after the close", c != nil && c.Detached, err)
+	}
+}
+
+// A live child that completes on its own as its parent accepts it, and is
+// handed off before the acceptance is written, was neither closed nor
+// accepted by the parent, which gets the refusal.
+func TestAcceptanceForParentOfAChildThatCompletedOnItsOwn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChildIn(t, e, domain.LaunchHeadless)
+	handOff := handedOffAt(t, e, child, 2)
+	asked := 0
+	attached := func() error {
+		asked++
+		if asked == 1 {
+			e.container(t, child).exitNow(0)
+			e.waitStoreStatus(t, child, domain.RunCompleted)
+			deadline := time.Now().Add(waitTimeout)
+			for e.entryOf(child) != nil && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		return handOff()
+	}
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, attached); !errors.Is(err, detachedMeanwhile) {
+		t.Fatalf("acceptance of a child that completed on its own, then handed off = %v, want %v", err, detachedMeanwhile)
+	}
+	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Review == domain.ReviewAccepted {
+		t.Fatalf("child review = %q, %v; want not accepted", row.Review, err)
+	}
+}
+
 // TestFailedRelaunchKeepsTheReview:a relaunch that fails puts the retained
 // row back with the review it had, so a success still awaits its owner.
 func TestFailedRelaunchKeepsTheReview(t *testing.T) {

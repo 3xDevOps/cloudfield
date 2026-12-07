@@ -102,12 +102,23 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		s.mu.Unlock()
 	}()
 	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
+	// A move between containers fails on the stop without a launch step
+	// that shows it, so the stop shows now and stands.
+	moveShows := cid == "" && entry.moving && !entry.killShown
+	if moveShows {
+		entry.killAllowed = nil
+		entry.killShown = true
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
 	}
 	s.mu.Unlock()
+	if moveShows {
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	}
 	// No container yet (still provisioning): the provisioning checkpoints
-	// see killRequested and abort. Not-found means the desired state is gone.
+	// see killRequested and abort, and the one that ends the launch shows
+	// the stop. Not-found means the desired state is gone.
 	if cid != "" {
 		// Nothing of a spare is kept, so its sandbox ends without a word
 		// from its guest, whose vCPUs are stopped while it waits.
@@ -128,10 +139,14 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		// The stop has acted on the container; a later handoff cannot take it back.
 		s.mu.Lock()
 		entry.killAllowed = nil
+		shown := entry.killShown
+		entry.killShown = true
 		s.mu.Unlock()
+		if !shown {
+			s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+		}
 	}
 	s.finalizeAsleep(entry, 137)
-	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	return nil
 }
 
@@ -1034,6 +1049,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			if err != nil {
 				return err
 			}
+			spec.written()
 			identity := r.LastCommit
 			if sc.EvidenceIdentity != "" {
 				identity = sc.EvidenceIdentity
@@ -1131,6 +1147,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		if err != nil {
 			return err
 		}
+		spec.written()
 		if identity == "" {
 			identity = "none"
 		}
@@ -1178,6 +1195,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
 		s.mu.Unlock()
+		if err == nil {
+			spec.written()
+		}
 		return err
 	}
 
@@ -1219,6 +1239,11 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			}
 		}
 		if paused {
+			if spec.allowed != nil {
+				if err := spec.allowed(); err != nil {
+					return errors.Join(err, s.restoreAfterCloseFailure(ctx, entry, alreadyPaused))
+				}
+			}
 			msg := "wip: "
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
 				msg = completedCommitPrefix
@@ -1297,6 +1322,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				}
 				return transitionErr
 			}
+			spec.written()
 			if spec.note != "" {
 				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
 			}
@@ -1332,8 +1358,14 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 	}
 	s.mu.Unlock()
 	if err != nil {
+		// A refused write after a failed pause puts back what the
+		// preparation above stopped; the container is still running.
+		if mode.Interactive() && !status.Terminal() && spec.allowed != nil && spec.allowed() != nil {
+			return errors.Join(err, s.reattachAfterClose(ctx, entry, false))
+		}
 		return err
 	}
+	spec.written()
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
 		logEvidenceFailure(run, captureErr)
 		if entry != nil {
@@ -1424,15 +1456,19 @@ func (s *Scheduler) restoreAfterCloseFailure(ctx context.Context, entry *supervi
 	// confirms that the container is running again.
 	s.setPaused(entry, true)
 
-	resumed := false
 	if !alreadyPaused {
 		if err := s.cfg.Runtime.Resume(ctx, entry.containerID); err != nil {
 			return fmt.Errorf("scheduler: restore closed session: resume: %w", err)
 		}
-		resumed = true
 		s.setPaused(entry, false)
 	}
+	return s.reattachAfterClose(ctx, entry, alreadyPaused)
+}
 
+// reattachAfterClose is restoreAfterCloseFailure once the container is back
+// in its pre-close state, running unless alreadyPaused.
+func (s *Scheduler) reattachAfterClose(ctx context.Context, entry *supervised, alreadyPaused bool) error {
+	resumed := !alreadyPaused
 	att, err := s.cfg.Runtime.Attach(ctx, entry.containerID)
 	if err != nil {
 		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed,

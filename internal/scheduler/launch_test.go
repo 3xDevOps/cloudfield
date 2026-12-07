@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -413,11 +414,14 @@ func TestStopOutcomes(t *testing.T) {
 		cell{"parent", "running", "before", refused},
 		cell{"parent", "running", "between", parentStands},
 		cell{"parent", "running", "after", parentStands},
+		cell{"member", "create fails", "any", memberStands},
+		cell{"parent", "create fails", "after", parentStands},
 	)
 	for _, c := range cells {
 		t.Run(c.who+"/"+c.stage+"/"+c.handoff, func(t *testing.T) {
 			t.Parallel()
 			e := newTestEnv(t, nil)
+			sub := e.subscribe(t)
 			ctx := t.Context()
 			var detached, armed atomic.Bool
 			// A pending launch's stop is asked once as it is recorded, a
@@ -507,6 +511,13 @@ func TestStopOutcomes(t *testing.T) {
 			case "creating":
 				var once sync.Once
 				e.rt.createHook = func() { once.Do(func() { stop(activeRun()) }) }
+			case "create fails":
+				e.rt.createHook = func() {
+					stop(activeRun())
+					e.rt.mu.Lock()
+					e.rt.createErr = errors.New("create failed")
+					e.rt.mu.Unlock()
+				}
 			case "created", "stopped":
 				e.git.watchHook = stop
 			case "in flight":
@@ -552,8 +563,17 @@ func TestStopOutcomes(t *testing.T) {
 				if got := e.git.commitsFor(run.ID); len(got) != 0 {
 					t.Fatalf("commits = %v, want none", got)
 				}
+				for ev := range sub.Events() {
+					if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineKill {
+						t.Fatal("a refused stop shows on the timeline")
+					}
+					if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == run.ID && p.To == domain.RunRunning {
+						break
+					}
+				}
 				return
 			}
+			waitTimelineEvent(t, sub, id, events.TimelineKill)
 			if c.stage != "running" && launchErr == nil {
 				t.Fatal("a launch whose stop stands succeeded")
 			}
@@ -573,7 +593,79 @@ func TestStopOutcomes(t *testing.T) {
 			if r.Status != wantStatus || r.Reason != wantReason {
 				t.Fatalf("session = %s (%q), want %s (%q)", r.Status, r.Reason, wantStatus, wantReason)
 			}
+			if n := killEntries(t, e, sub, id); n != 0 {
+				t.Fatalf("stop entries after the first = %d, want none", n)
+			}
 		})
+	}
+}
+
+// killEntries counts run's stop entries sub has seen and sees up to a note
+// published now, after every publish that came before it.
+func killEntries(t *testing.T, e *testEnv, sub events.Subscription, run domain.RunID) int {
+	t.Helper()
+	const end = "end of the count"
+	if _, err := e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, RunID: run, Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: end}}); err != nil {
+		t.Fatal(err)
+	}
+	kills := 0
+	deadline := time.After(waitTimeout)
+	for {
+		select {
+		case ev, ok := <-sub.Events():
+			if !ok {
+				t.Fatal("event stream closed while counting stop entries")
+			}
+			p, isTL := ev.Payload.(events.TimelinePayload)
+			switch {
+			case !isTL || ev.RunID != run:
+			case p.Kind == events.TimelineKill:
+				kills++
+			case p.Kind == events.TimelineNote && p.Message == end:
+				return kills
+			}
+		case <-deadline:
+			t.Fatalf("timed out counting stop entries on run %s", run)
+		}
+	}
+}
+
+// A stop made while a launch retries with an older image, after the
+// container it first created would not start, shows once.
+func TestStopWhileALaunchRetriesAnOlderImage(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage = "standard:latest" })
+	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	saved := e.saveTimes(t, 2)
+	e.failImageStarts(map[string]string{saved[1]: eoverflowErr})
+	sub := e.subscribe(t)
+	var run domain.RunID
+	creates := 0
+	e.rt.createHook = func() {
+		if creates++; creates != 2 {
+			return
+		}
+		active, err := e.db.ListActiveRuns(t.Context())
+		if err != nil || len(active) != 1 {
+			t.Errorf("active sessions = %v, %v; want the launching run", active, err)
+			return
+		}
+		run = active[0].ID
+		if err := e.sched.Kill(t.Context(), run, e.member.ID); err != nil {
+			t.Errorf("stop: %v", err)
+		}
+	}
+	if _, _, err := e.launchFromSaved(t); err == nil {
+		t.Fatal("a launch whose stop stands succeeded")
+	}
+	waitFor(t, "the session ends", func() bool {
+		r, err := e.db.GetRun(t.Context(), run)
+		return err == nil && r.Status.Terminal()
+	})
+	if n := killEntries(t, e, sub, run); n != 1 {
+		t.Fatalf("stop entries = %d, want 1", n)
 	}
 }
 
