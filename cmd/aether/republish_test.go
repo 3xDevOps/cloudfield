@@ -34,8 +34,8 @@ func TestRepublishCommand(t *testing.T) {
 	}
 
 	republish.answer(protocol.RunRepublishResult{PublishRefusals: []protocol.PublishRefusal{}})
-	if out, err = captureStdout(t, func() error { return runRepublish([]string{"run-1"}) }); err != nil || out != "session run-1: every branch is published\n" {
-		t.Fatalf("republish once published = %q, %v", out, err)
+	if out, err = captureStdout(t, func() error { return runRepublish([]string{"run-1"}) }); err != nil || out != "session run-1: no branch is left to publish; its timeline says what became of each\n" {
+		t.Fatalf("republish with nothing left = %q, %v", out, err)
 	}
 
 	republish.mu.Lock()

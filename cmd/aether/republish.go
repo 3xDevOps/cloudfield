@@ -37,7 +37,7 @@ func runRepublish(args []string) error {
 // fails when it left any.
 func printRepublished(w io.Writer, runID string, refusals []protocol.PublishRefusal) error {
 	if len(refusals) == 0 {
-		_, err := fmt.Fprintf(w, "session %s: every branch is published\n", runID)
+		_, err := fmt.Fprintf(w, "session %s: no branch is left to publish; its timeline says what became of each\n", runID)
 		return err
 	}
 	for _, r := range refusals {

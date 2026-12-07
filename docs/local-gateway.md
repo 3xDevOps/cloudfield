@@ -877,7 +877,9 @@ starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
 `run.republish` accepts `{"run_id":"..."}` and tries every such branch of
 the session with `retry` again now, as the server's hourly try does, then answers
 `{"publish_refusals":[...]}` with what is still unpublished, `[]` once
-every branch is published. It uses the `Kill` capability, as `run.close`
+none is left: each was published, or the session's checkout or workspace
+repository it would be published from is gone; the session's timeline
+notes which. It uses the `Kill` capability, as `run.close`
 does, and only a person calls it: a connector and the assistant are
 refused with `-32001`, and a session's agent cannot reach it. A session
 that has not ended, or one on another machine, is refused with `-32002`,
