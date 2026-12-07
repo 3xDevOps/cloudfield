@@ -294,6 +294,15 @@ func TestAPersonsRetryPublishesAFailedFinalPublishNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := runGit(t, run.Worktree, "rev-parse", "HEAD")
+	// An older error in the row, so the answer shows the try's own.
+	rows := e.refusals(t, run.ID)
+	if len(rows) != 1 {
+		t.Fatalf("rows %+v, want the failed publish", rows)
+	}
+	rows[0].Failure = "an older error"
+	if err = e.db.SetPublishRefusal(t.Context(), rows[0]); err != nil {
+		t.Fatal(err)
+	}
 	shown, err := e.sched.RetryPublish(t.Context(), ended)
 	if err != nil || len(shown) != 1 || shown[0].Outcome != string(domain.PublishFailed) || shown[0].Head != head || !strings.Contains(shown[0].Error, ".lock") {
 		t.Fatalf("RetryPublish with the ref locked = %+v, %v; want the failed publish of %s with git's error", shown, err, head)
