@@ -907,8 +907,6 @@ func (s *Scheduler) lockRunCaches(home, account domain.MemberID) func() {
 // a consistent state.
 func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cause error) {
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	s.mu.Lock()
 	entry := s.runs[run.ID]
 	killed := entry != nil && entry.killRequested
@@ -919,13 +917,10 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	}
 	s.mu.Unlock()
 	if killed && run.Worktree != "" {
-		if _, cerr := s.commitAll(ctx, run.ID, "wip: "+taskLine(run.Task)); cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", run.ID, "error", cerr)
-		}
-		if _, perr := s.cfg.Git.PublishRunBranch(ctx, run.ID); perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", run.ID, "error", perr)
-		}
+		_, _ = s.commitAndPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	s.mu.Lock()
 	var err error
 	if killed {

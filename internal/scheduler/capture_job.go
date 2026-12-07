@@ -150,7 +150,7 @@ func (s *Scheduler) startCaptureJobLocked(h *runHold, booter runtime.CaptureRunt
 
 // runCaptureJob's boot, from its wait for another capture boot to its
 // helper's answer, ends at CaptureBootLimit, the commit and publication
-// after it at finalizeTimeout, and the stop after them at
+// after it each at their own budget, and the stop after them at
 // terminalCleanupTimeout.
 func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID) error {
 	ctx := s.superCtx
@@ -201,10 +201,8 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 	}
 	// A guest can stop answering after its boot; the commit and publication
 	// get what a finishing session's do.
-	commitCtx, cancel := context.WithTimeout(runtime.ForCapture(ctx), finalizeTimeout)
-	defer cancel()
 	s.mu.Lock()
-	job.booting, job.booted, job.bootErr, job.deadline = false, bootErr == nil, bootErr, s.cfg.Now().Add(finalizeTimeout)
+	job.booting, job.booted, job.bootErr, job.deadline = false, bootErr == nil, bootErr, s.cfg.Now().Add(finalCommitTimeout+finalPublishTimeout)
 	s.mu.Unlock()
 	if bootErr != nil {
 		if ctx.Err() != nil {
@@ -212,11 +210,12 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 		}
 		return &captureBootFailure{bootErr}
 	}
-	if _, commitErr := s.commitAll(commitCtx, r.ID, msg+taskLine(r.Task)); commitErr != nil {
-		return fmt.Errorf("scheduler: commit the stopped VM's work: %w", commitErr)
+	res := s.finalCommitPublish(runtime.ForCapture(ctx), r.ID, msg+taskLine(r.Task))
+	if res.commitErr != nil {
+		return fmt.Errorf("scheduler: commit the stopped VM's work: %w", res.commitErr)
 	}
-	if _, publishErr := s.cfg.Git.PublishRunBranch(commitCtx, r.ID); publishErr != nil {
-		return fmt.Errorf("scheduler: publish the stopped VM's work: %w", publishErr)
+	if res.publishErr != nil {
+		return fmt.Errorf("scheduler: publish the stopped VM's work: %w", res.publishErr)
 	}
 	return nil
 }

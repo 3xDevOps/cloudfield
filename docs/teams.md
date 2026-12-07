@@ -471,6 +471,31 @@ nothing and the box says so instead:
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it to a commit that does not hold the session's HEAD <commit>. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.
 ```
 
+A session's final commit, as it ends, is killed or closed, during
+recovery after a restart, or when a kill stops its launch, has 1 minute,
+and the publish after it has 1 minute of its own; neither ends when the
+request that started them does. A close, or a kill of a session the
+server has not yet taken back after a restart, that has waited 20 seconds
+for them answers that they are still running, and leaves the session as it
+was; the same request made again once they end finishes it. When the commit,
+or the publish for a reason other than the bound, fails, the session keeps
+git's error, cut to 2 KiB, in `publish_refusals` of `run.get`
+(`outcome` `commit-failed` or `publish-failed`, with `error`), and its
+timeline gets the same words:
+
+```
+Cloudfield could not publish commit <commit> to branch cloudfield/run-<task>-<id>:
+<git's error>
+The commit stays with the session's checkout; the server publishes it again within the hour, or when it next starts.
+```
+
+The hourly try, and the one at start, publish exactly that commit, never
+a later HEAD of the checkout, under the same bound and the same rules for
+a branch a member moved or deleted. A failed commit is tried again, commit
+then publish, only while the session's checkout is a directory on the
+server; a VM's is committed by the boot that captures its work. The next
+commit or publish of the session that succeeds removes the error.
+
 A parent's `aether-internal subsession fetch` of an ended subsession
 publishes the checkout of the branch it fetches as cleanup does, without
 waiting for the next try, and fails with that publish's error while it

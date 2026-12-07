@@ -408,6 +408,9 @@ type Scheduler struct {
 	holds          map[domain.RunID]*runHold
 	captureFailed  map[domain.RunID]error
 	captureBooting *captureJob
+	// finalJobs holds each run's final commit and publish under way.
+	// Guarded by mu.
+	finalJobs map[domain.RunID]*finalJob
 	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
 	// is retried before its backoff is recorded. A waiter can leave on its
 	// context.

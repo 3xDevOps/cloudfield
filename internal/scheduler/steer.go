@@ -254,15 +254,11 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 
 	identity := "none"
 	if r.Worktree != "" && !r.Spare {
-		committed, cerr := s.commitAll(ctx, id, "wip: "+taskLine(r.Task))
-		if cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", id, "error", cerr)
+		res, finalErr := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
+		if finalErr != nil {
+			return finalErr
 		}
-		published, perr := s.cfg.Git.PublishRunBranch(ctx, id)
-		if perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", id, "error", perr)
-		}
-		identity = evidenceCommitIdentity(published, committed, 137)
+		identity = evidenceCommitIdentity(res.published, res.committed, 137)
 	}
 
 	ctx, release, err := s.holdRun(ctx, id)
@@ -1170,15 +1166,16 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
 				msg = completedCommitPrefix
 			}
-			committed, cerr := s.commitAll(ctx, run, msg+taskLine(entry.task))
-			if cerr != nil {
-				slog.Warn("scheduler: commit closed TUI run", "run", run, "error", cerr)
+			res, err := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
+			if err != nil {
+				restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
+				defer cancel()
+				if restoreErr := s.restoreAfterCloseFailure(restoreCtx, entry, alreadyPaused); restoreErr != nil {
+					return errors.Join(err, restoreErr)
+				}
+				return err
 			}
-			published, perr := s.cfg.Git.PublishRunBranch(ctx, run)
-			if perr != nil {
-				slog.Warn("scheduler: publish closed TUI run", "run", run, "error", perr)
-			}
-			identity := finishCaptureIdentity(entry.evidenceIdentity, published, committed, 0)
+			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			s.mu.Lock()
 			if s.runs[run] == entry {
 				entry.evidenceIdentity = identity

@@ -154,9 +154,12 @@ func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 	})
 }
 
-// retryRefusedPublish publishes again each of rows, the refused branches
-// of run, while it stays ended. A branch a member moved or deleted gets its
-// own outcome, logged when it is first found.
+// retryRefusedPublish publishes again each of rows, the unpublished
+// branches of run, while it stays ended: a failed publish's at the commit
+// it recorded, and a failed final commit's after committing again
+// (retryFailedCommit). A branch a member moved or deleted gets its own
+// outcome, logged when it is first found; a failed one that fails again
+// keeps the new error.
 func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, rows []domain.PublishRefusal) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -169,6 +172,10 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 		return
 	}
 	for _, row := range rows {
+		if row.Outcome == domain.PublishCommitFailed {
+			s.retryFailedCommit(ctx, r)
+			continue
+		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
 		if ctx.Err() != nil {
 			return
@@ -186,6 +193,10 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 					"run", run, "repo", row.Key, "branch", row.Branch, "outcome", found[0].Outcome)
 			}
 			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, found[0])
+		case row.Outcome.Failed() && len(found) == 0:
+			row.Failure = boundedError(err)
+			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, row)
+			slog.Warn("scheduler: retry a failed publish", "run", run, "repo", row.Key, "error", err)
 		default:
 			slog.Warn("scheduler: retry a refused publish", "run", run, "repo", row.Key, "error", err)
 		}
@@ -207,7 +218,7 @@ func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []prot
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
 		shown := protocol.PublishRefusal{
-			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound,
+			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound, Error: r.Failure,
 			Note: s.cfg.Git.PublishRefusalNote(r),
 		}
 		if r.Outcome == domain.PublishRefused {

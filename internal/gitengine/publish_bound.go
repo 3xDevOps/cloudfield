@@ -207,6 +207,12 @@ func (e *Engine) PublishRefusalNote(r domain.PublishRefusal) string {
 	case domain.PublishBranchDeleted:
 		return fmt.Sprintf("Cloudfield did not publish branch %s: a member deleted it, and no ref of the workspace holds the session's HEAD %s. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.",
 			r.Branch, r.Head)
+	case domain.PublishCommitFailed:
+		return fmt.Sprintf("Cloudfield could not commit the session's changes to branch %s:\n%s\nThe changes stay in the session's checkout; while it is on the server, the server commits and publishes them again within the hour, or when it next starts.",
+			r.Branch, r.Failure)
+	case domain.PublishFailed:
+		return fmt.Sprintf("Cloudfield could not publish commit %s to branch %s:\n%s\nThe commit stays with the session's checkout; the server publishes it again within the hour, or when it next starts.",
+			r.Head, r.Branch, r.Failure)
 	}
 	size, setting := fmt.Sprintf("%s (%d bytes)", readableSize(r.Size), r.Size), fmt.Sprintf("to at least %d bytes", r.Size)
 	if !r.Whole {
@@ -781,8 +787,16 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 	if err != nil || head == "" {
 		return err
 	}
+	if r.Outcome == domain.PublishFailed && r.Head != "" {
+		head = r.Head
+	}
 	unpublished := &RefusedPublish{r}
-	unpublished.Head = head
+	unpublished.Head, unpublished.Failure = head, ""
+	if unpublished.Bound == 0 {
+		if unpublished.Bound, err = e.workspaceBound(ctx, repo, defaultPublishBound); err != nil {
+			return err
+		}
+	}
 	if r.Outcome == domain.PublishRefused && head == r.Head && tip == r.Tip {
 		bound, boundErr := e.workspaceBound(ctx, repo, defaultPublishBound)
 		if boundErr != nil {

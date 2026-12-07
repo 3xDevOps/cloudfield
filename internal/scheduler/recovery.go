@@ -1370,16 +1370,11 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 	}
 	var committed, published string
 	if r.Worktree != "" && !r.Spare {
-		var commitErr error
-		committed, commitErr = s.commitAll(ctx, run, "wip: "+taskLine(task))
-		if commitErr != nil {
-			slog.Warn("scheduler: wip commit during recovery", "run", run, "error", commitErr)
+		res, finalErr := s.commitAndPublish(ctx, run, "wip: "+taskLine(task))
+		if finalErr != nil {
+			return finalErr
 		}
-		var publishErr error
-		published, publishErr = s.cfg.Git.PublishRunBranch(ctx, run)
-		if publishErr != nil {
-			slog.Warn("scheduler: publish branch during recovery", "run", run, "error", publishErr)
-		}
+		committed, published = res.committed, res.published
 	}
 	// PublishRunBranch returns the authoritative bare-branch tip. If that
 	// boundary failed, the local commit is the strongest durable identity;
