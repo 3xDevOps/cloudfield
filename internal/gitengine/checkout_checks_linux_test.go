@@ -988,6 +988,26 @@ func TestAGuestCheckoutWithNoWorkspaceRepositoryReads(t *testing.T) {
 	}
 }
 
+// TestACheckoutWithoutItsRecordIsStillChecked reads a checkout whose
+// identity record is gone, which still commits: its objects are checked
+// with git's own severities, so an unsorted tree fails reads.
+func TestACheckoutWithoutItsRecordIsStillChecked(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	if err := os.Remove(filepath.Join(e.cfg.CheckoutsDir, string(readerRun)+".json")); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := hex.DecodeString(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(name string) string { return "100644 " + name + "\x00" + string(blob) }
+	bad := rawObject(t, checkout, "tree", entry("b.txt")+entry("a.txt"))
+	packLoose(t, checkout, bad)
+	if _, err = checkedGit(t, e, checkout, "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "treeNotSorted") {
+		t.Fatalf("cat-file -t %s = %v, want the check's treeNotSorted", bad, err)
+	}
+}
+
 // TestAFilteredPackMissingItsAttributesIsTaken clones, without blobs, a
 // main whose tree holds .gitattributes and puts the clone's pack into the
 // checkout: its commits read.

@@ -200,11 +200,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 	if err != nil {
 		return err
 	}
-	meta, err := e.readRunMeta(run)
-	if err != nil {
-		return err
-	}
-	repo, err := e.repoPath(meta.Workspace)
+	repo, err := e.checkRepo(run)
 	if err != nil {
 		return err
 	}
@@ -258,7 +254,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		}
 		limit := checkLimit(p.info.Size())
 		packCtx, cancel := context.WithTimeout(ctx, limit)
-		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), meta.Base, repo, store)
+		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), checkout, repo, store)
 		cancel()
 		e.checkTurns.release(c)
 		if checkErr != nil && errors.Is(packCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
@@ -274,30 +270,52 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 	return nil
 }
 
+// checkRepo is the workspace repository of run's check, or "" in a
+// session VM's guest or for a checkout without its identity record, which
+// commits all the same (commitAll).
+func (e *Engine) checkRepo(run domain.RunID) (string, error) {
+	if e.cfg.Relay != nil {
+		return "", nil
+	}
+	meta, err := e.readRunMeta(run)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return e.repoPath(meta.Workspace)
+}
+
 // checkPack takes a pack holding the same bytes as one of repo's from repo;
 // any other is indexed in a quarantine and checked there (fsckAlone).
-func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, size int64, base, repo, store string) ([]string, error) {
+func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, size int64, checkout, repo, store string) ([]string, error) {
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects", "pack")
 	sum, err := fileSum(ctx, in, size)
 	if err != nil {
 		return nil, err
 	}
-	if names, linkErr := linkRepoPack(ctx, sum, size, repo, dst); linkErr != nil || names != nil {
-		return names, linkErr
+	if repo != "" {
+		if names, linkErr := linkRepoPack(ctx, sum, size, repo, dst); linkErr != nil || names != nil {
+			return names, linkErr
+		}
 	}
 	release, err := e.reserveCopy(dst)(size)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	// The guest has no workspace repository; its base commit, from the
-	// server, names the format.
-	format := map[int]string{40: "sha1", 64: "sha256"}[len(base)]
-	if e.cfg.Relay == nil {
-		if format, err = e.git(ctx, repo, "rev-parse", "--show-object-format"); err != nil {
-			return nil, err
-		}
+	var format string
+	if repo != "" {
+		format, err = e.git(ctx, repo, "rev-parse", "--show-object-format")
+	} else {
+		format, err = e.checkoutObjectFormat(checkout)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if format == "" {
+		format = "sha1"
 	}
 	quarantine, err := e.newQuarantine(ctx, format, reader)
 	if err != nil {
@@ -357,17 +375,15 @@ func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, wh
 	if e.cfg.Relay != nil {
 		return nil
 	}
-	meta, err := e.readRunMeta(run)
+	repo, err := e.checkRepo(run)
 	if err != nil {
 		return err
 	}
-	repo, err := e.repoPath(meta.Workspace)
-	if err != nil {
-		return err
-	}
-	workspace, err := e.fetchFsckArgs(ctx, repo)
-	if err != nil {
-		return err
+	var workspace []string
+	if repo != "" {
+		if workspace, err = e.fetchFsckArgs(ctx, repo); err != nil {
+			return err
+		}
 	}
 	var fsck []string
 	for _, flag := range workspace {
