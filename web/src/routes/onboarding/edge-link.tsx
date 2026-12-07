@@ -33,7 +33,7 @@ type Phase =
 type SignedInEdge = { edge: string; account: EdgeAccount }
 
 // Pre-wrapped: a server's refusal lists the commands that fix it, one per line.
-function ErrorLine({ children }: { children: string }) {
+export function ErrorLine({ children }: { children: string }) {
   return <Callout tone="failed" role="alert" className="self-stretch whitespace-pre-wrap">{children}</Callout>
 }
 
@@ -51,14 +51,6 @@ function signedInPhase(status: EdgeStatus, edge: string | undefined, chosen?: st
   const edges = status.edges.flatMap((e) => (e.account && (!edge || e.edge === edge) ? [{ edge: e.edge, account: e.account }] : []))
   if (edges.length === 0) return null
   return { name: 'signed-in', edges, chosen: chosen ?? (edges.length === 1 ? edges[0].edge : null) }
-}
-
-/** edge as the gateway spells an edge's relay origin, as edgeproto.Origin
- * does: scheme and host in lower case, no trailing slash, an explicit port
- * kept. Anything else is returned unchanged. */
-function edgeOrigin(edge: string): string {
-  const m = /^(https?):\/\/([^/?#@\s]+)\/?$/i.exec(edge)
-  return m ? `${m[1].toLowerCase()}://${m[2].toLowerCase()}` : edge
 }
 
 /** edge.status with each edge's retiring notice, for the screen that shows
@@ -296,8 +288,7 @@ export function EdgeSignIn({
   onLinked: (result: EdgeLinkResult) => void
   onSignedOut: (signedOut: boolean) => void
 }) {
-  const handed = claim === undefined ? undefined : parseClaim(claim)?.edge
-  const claimEdge = handed === undefined ? undefined : edgeOrigin(handed)
+  const claimEdge = claim === undefined ? undefined : parseClaim(claim)?.edge
   const signIn = useEdgeSignIn(client, claimEdge)
   const { phase, setPhase } = signIn
   const notices = useEdgeNotices(client, phase.name === 'signed-in', visible)
@@ -385,7 +376,7 @@ export function JoinLink({
   if (!join) return <ErrorLine>{`${link} is not a join link`}</ErrorLine>
   if (!caps.hasLocal('edge.join')) {
     // The https form: cmd.exe splits an aether://join link at & through cloudfield.cmd.
-    const https = `${join.edge}/join/${join.server}/${join.invitation}${new URL(link.trim()).hash}`
+    const https = `${join.edge}/join/${join.server}/${join.invitation}#${join.secret}`
     return <LinkByCommand link={link} command={`cloudfield link ${shellQuote(https)}`} />
   }
   return <JoinPanel client={client} link={link} join={join} onLinked={onLinked} />

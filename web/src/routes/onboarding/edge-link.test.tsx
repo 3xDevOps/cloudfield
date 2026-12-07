@@ -479,17 +479,18 @@ describe('onboarding link through an edge', () => {
 
   it('treats a claim link for the same host on another scheme as a different edge', async () => {
     seed()
+    const secure = 'https://localhost:8443'
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => unlinked),
-      localEdgeStatus: vi.fn(async () => signedIn),
-      localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
+      localEdgeStatus: vi.fn(async () => ({ edges: [{ edge: secure, account }] })),
+      localEdgeServers: vi.fn(async () => ({ edge: secure, servers: [] })),
       localEdgeClaim: vi.fn(async () => linkResult),
     })
     render(<OnboardingRoute params={{}} client={client} />)
     await chooseRelay()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Other ways to link' }))
-    const plain = edge.replace('https://', 'http://')
+    const plain = secure.replace('https://', 'http://')
     fireEvent.change(screen.getByLabelText('Claim or invite link'), {
       target: { value: `aether://claim?edge=${encodeURIComponent(plain)}&server=${serverID}#abcdefghijk23456` },
     })
@@ -822,6 +823,23 @@ describe('a join link handed to the dashboard', () => {
     expect(client.localLinkStatus).not.toHaveBeenCalled()
     expect(client.localEdgeJoin).not.toHaveBeenCalled()
   })
+
+  // cmd.exe, which runs cloudfield.cmd on Windows, runs whatever follows an &.
+  it('prints no command for a link with an & in its secret or invitation', async () => {
+    for (const crafted of [
+      `${edge}/join/${serverID}/inv-1#a&calc&rem`,
+      `aether://join?edge=${encodeURIComponent(edge)}&server=${serverID}&invitation=x%26calc%26rem#abcdefghijk23456`,
+    ]) {
+      window.history.replaceState(null, '', `/?token=t#join=${encodeURIComponent(crafted)}`)
+      seed()
+      useStore.setState({ capabilities: { ...localCaps, local: [] } })
+      const { unmount } = render(<OnboardingRoute params={{}} client={fakeApi()} />)
+
+      expect(await screen.findByText(`${crafted} is not a join link`)).toBeDefined()
+      expect(screen.queryByRole('region', { name: 'Link from a terminal' })).toBeNull()
+      unmount()
+    }
+  })
 })
 
 describe('a claim link handed to the dashboard', () => {
@@ -835,6 +853,17 @@ describe('a claim link handed to the dashboard', () => {
 
     const command = await screen.findByRole('region', { name: 'Link from a terminal' })
     expect(within(command).getByText(`cloudfield link --claim ${serverID}-abcdefghijk23456 --edge ${custom}`)).toBeDefined()
+  })
+
+  it('prints no command for a link with an & in its edge', async () => {
+    const claimLink = `aether://claim?edge=${encodeURIComponent('https://x.test&calc&rem')}&server=${serverID}#abcdefghijk23456`
+    window.history.replaceState(null, '', `/?token=t#claim=${encodeURIComponent(claimLink)}`)
+    seed()
+    useStore.setState({ capabilities: { ...localCaps, local: [] } })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+
+    expect(await screen.findByText(`${claimLink} is not a claim link`)).toBeDefined()
+    expect(screen.queryByRole('region', { name: 'Link from a terminal' })).toBeNull()
   })
 
   it('keeps the later edge when status reads resolve out of order', async () => {
