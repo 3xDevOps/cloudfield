@@ -93,6 +93,9 @@ func (c closeSpec) cause() finishCause {
 	if c.reported {
 		return causeReported
 	}
+	if c.allowed != nil {
+		return causeParent
+	}
 	return memberCause(c.actor)
 }
 

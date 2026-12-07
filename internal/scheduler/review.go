@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Review records what actor did with a run's outcome. complete accepts it:
@@ -35,7 +37,18 @@ func (s *Scheduler) CloseForParent(ctx context.Context, run domain.RunID, actor 
 	}
 	spec := humanClose(outcome, actor)
 	spec.allowed = attached
-	return s.closeByMember(ctx, run, spec)
+	return refusedAs(s.closeByMember(ctx, run, spec), attached)
+}
+
+// refusedAs is allowed's refusal when err is a write that found the child
+// detached, and err otherwise.
+func refusedAs(err error, allowed func() error) error {
+	if allowed != nil && errors.Is(err, store.ErrConflict) {
+		if refusal := allowed(); refusal != nil {
+			return refusal
+		}
+	}
+	return err
 }
 
 func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool, allowed func() error) (*domain.Run, error) {
@@ -69,7 +82,7 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 		spec.reportedOnly = reportedOnly
 		spec.allowed = allowed
 		if err := s.closeRun(ctx, run, spec); err != nil {
-			return nil, err
+			return nil, refusedAs(err, allowed)
 		}
 		if err := s.dismissFinished(ctx, run, actor); err != nil {
 			return nil, err
@@ -106,9 +119,18 @@ func (s *Scheduler) setReview(ctx context.Context, run domain.RunID, actor domai
 			return nil, fmt.Errorf("%w: session %s is %s; relaunch it to keep working", ErrInvalidTransition, run, current.Status)
 		}
 	}
-	stamp, changed, err := s.cfg.Store.SetRunReview(ctx, run, review, from...)
+	write := s.cfg.Store.SetRunReview
+	if allowed != nil {
+		write = s.cfg.Store.SetAttachedRunReview
+	}
+	stamp, changed, err := write(ctx, run, review, from...)
 	if err != nil {
 		return nil, err
+	}
+	if !changed && allowed != nil {
+		if err := allowed(); err != nil {
+			return nil, err
+		}
 	}
 	fresh, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {

@@ -594,21 +594,32 @@ func (d *DB) SetRunCheckout(ctx context.Context, id domain.RunID, worktree, bran
 }
 
 func (d *DB) UpdateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false)
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, "")
 }
 
 // FinishRunReported records an agent's success/failure outcome, either
 // parking an interactive run or finishing a background run, and marks it
 // unseen and unopened.
 func (d *DB) FinishRunReported(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, true, false)
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, true, false, "")
 }
 
 // FinishRunByMember records a close or kill a member asked for. The member
 // has dealt with the run, so it ends opened whatever it was before.
 func (d *DB) FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true)
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, "")
 }
+
+func (d *DB) FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
+	stamp, err := d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, attachedRun)
+	if errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: finish session %s: %w", id, ErrConflict)
+	}
+	return stamp, err
+}
+
+// attachedRun narrows a write on runs to a run that is no detached child.
+const attachedRun = ` AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = runs.id AND detached = 1)`
 
 // updateRunStatus sets outcome_unseen when reported, keeps it for the same
 // outcome, and clears it when status or an idle reason changes. Terminal
@@ -617,7 +628,7 @@ func (d *DB) FinishRunByMember(ctx context.Context, id domain.RunID, status doma
 // it. status_changed_at moves to now on the changes that do not keep the
 // flags. Every write increases status_seq, since each is published. SET
 // expressions see the row before the update.
-func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember bool) (RunStatusStamp, error) {
+func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember bool, attached string) (RunStatusStamp, error) {
 	if !status.Valid() {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: invalid status %q", status)
 	}
@@ -663,7 +674,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     status_changed_at = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
 		     review_changed_at = CASE WHEN `+review+` = review THEN review_changed_at ELSE ? END,
 		     review = `+review+`
-		 WHERE id = ? RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
+		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
 		status, reason, changed,
@@ -699,6 +710,14 @@ type RunStatusStamp struct {
 // reported bool is whether this call changed it; false with a nil error also
 // covers a run that does not exist.
 func (d *DB) SetRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error) {
+	return d.setRunReview(ctx, id, review, "", from...)
+}
+
+func (d *DB) SetAttachedRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, from ...domain.RunReview) (RunStatusStamp, bool, error) {
+	return d.setRunReview(ctx, id, review, attachedRun, from...)
+}
+
+func (d *DB) setRunReview(ctx context.Context, id domain.RunID, review domain.RunReview, attached string, from ...domain.RunReview) (RunStatusStamp, bool, error) {
 	changed, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return RunStatusStamp{}, false, fmt.Errorf("store: set session review: %w", err)
@@ -715,7 +734,7 @@ func (d *DB) SetRunReview(ctx context.Context, id domain.RunID, review domain.Ru
 	)
 	err = d.db.QueryRowContext(ctx,
 		`UPDATE runs SET review = ?, review_changed_at = ?, status_seq = status_seq + 1
-		 WHERE id = ? AND review IN (`+strings.Join(marks, ", ")+`)
+		 WHERE id = ?`+attached+` AND review IN (`+strings.Join(marks, ", ")+`)
 		 RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`, args...,
 	).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &at)
 	if errors.Is(err, sql.ErrNoRows) {

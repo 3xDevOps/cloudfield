@@ -223,15 +223,24 @@ func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID
 }
 
 // fakeGit publishes every branch at head; keptErr is what publishing an
-// ended session's kept checkout fails with.
+// ended session's kept checkout fails with. published, when set, runs as a
+// live branch is published, and fetches counts the parent's fetches.
 type fakeGit struct {
-	head    string
-	keptErr error
+	head      string
+	keptErr   error
+	published func()
+	fetches   int
 }
 
-func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) { return g.head, nil }
-func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error          { return g.keptErr }
+func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) {
+	if g.published != nil {
+		g.published()
+	}
+	return g.head, nil
+}
+func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error { return g.keptErr }
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
+	g.fetches++
 	return g.head, nil
 }
 
@@ -1971,6 +1980,26 @@ func TestSubsessionWaitingForRoomShowsTheLimitItReached(t *testing.T) {
 	}
 	if got := h.runs.tried(); got != tried {
 		t.Fatalf("launch attempts = %d, want %d: none while its owner is at the limit", got, tried)
+	}
+}
+
+// A subsession handed off while its parent's fetch publishes its branch is
+// not fetched into the parent's checkout: the parent gets the refusal.
+func TestFetchOfASubsessionHandedOffMeanwhileIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	h.git.published = func() {
+		if err := h.db.TransferRun(h.ctx, domain.RunID(child.RunID), h.bob.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	_, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`))
+	var pe *protocol.Error
+	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || h.git.fetches != 0 {
+		t.Fatalf("fetch of a subsession handed off meanwhile = %v with %d fetches, want denied with none", err, h.git.fetches)
 	}
 }
 

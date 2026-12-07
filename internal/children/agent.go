@@ -420,6 +420,9 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	} else if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the ended subsession's kept commits: %w", err))
 	}
+	if _, err = s.attached(ctx, c.RunID); err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
+	}
 	ref := "refs/remotes/children/" + string(c.RunID)
 	commit, err := s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
 	if err != nil {

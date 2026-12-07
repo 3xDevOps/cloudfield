@@ -2,12 +2,14 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -236,6 +238,47 @@ func TestStopForParentHandedOffBeforeItEndsTheLaunch(t *testing.T) {
 			e.waitStoreStatus(t, run.ID, domain.RunRunning)
 			if got := e.git.commitsFor(run.ID); len(got) != 0 {
 				t.Fatalf("commits = %v, want none", got)
+			}
+		})
+	}
+}
+
+// A parent's stop recorded while its child's container is created shows on
+// the timeline where it ends the launch, and not at all when a handoff
+// took it back first.
+func TestStopForParentDuringCreateShowsWhereItEndsTheLaunch(t *testing.T) {
+	t.Parallel()
+	for _, later := range []error{nil, detachedMeanwhile} {
+		t.Run(fmt.Sprint("later check ", later), func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			sub := e.subscribe(t)
+			var id domain.RunID
+			stop := stopThenAnswer(t, e, later)
+			e.rt.createHook = func() {
+				if active, err := e.db.ListActiveRuns(t.Context()); err == nil && len(active) == 1 {
+					id = active[0].ID
+				}
+				stop()
+			}
+			_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+			if later == nil {
+				if err == nil {
+					t.Fatal("a launch its parent stopped succeeded")
+				}
+				waitTimelineEvent(t, sub, id, events.TimelineKill)
+				return
+			}
+			if err != nil {
+				t.Fatalf("launch of a child handed off after its parent's stop: %v", err)
+			}
+			for ev := range sub.Events() {
+				if p, ok := ev.Payload.(events.TimelinePayload); ok && p.Kind == events.TimelineKill {
+					t.Fatal("a stop a handoff took back shows on the timeline")
+				}
+				if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == id && p.To == domain.RunRunning {
+					break
+				}
 			}
 		})
 	}

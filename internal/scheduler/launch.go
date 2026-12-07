@@ -811,9 +811,10 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
 	}
-	killed := entry.killStandsLocked()
+	killed, killActor := entry.killStandsLocked(), entry.killActor
 	s.mu.Unlock()
 	if killed {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
 	if serr := s.cfg.Runtime.Start(ctx, cid); serr != nil {

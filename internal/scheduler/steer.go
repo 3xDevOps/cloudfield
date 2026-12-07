@@ -107,7 +107,8 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	s.mu.Unlock()
 	// No container yet (still provisioning): the provisioning checkpoints
-	// see killRequested and abort. Not-found means the desired state is gone.
+	// see killRequested and abort, and the one that ends the launch shows
+	// the stop. Not-found means the desired state is gone.
 	if cid != "" {
 		// Nothing of a spare is kept, so its sandbox ends without a word
 		// from its guest, whose vCPUs are stopped while it waits.
@@ -125,9 +126,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	}
 	s.finalizeAsleep(entry, 137)
-	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	return nil
 }
 
@@ -1207,6 +1208,11 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			}
 		}
 		if paused {
+			if spec.allowed != nil {
+				if err := spec.allowed(); err != nil {
+					return errors.Join(err, s.restoreAfterCloseFailure(ctx, entry, alreadyPaused))
+				}
+			}
 			msg := "wip: "
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
 				msg = completedCommitPrefix
