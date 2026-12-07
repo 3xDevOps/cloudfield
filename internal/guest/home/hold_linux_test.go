@@ -239,7 +239,6 @@ func (v *guestVM) open(id uint64, flags int, p string) (*file, syscall.Errno) {
 	f := &file{handle: h, fsys: v.fsys, share: uint32(shareOf(p))}
 	h.Share = &f.share
 	if errno = v.fsys.opened(v.t.Context(), f); errno != 0 {
-		_ = v.release(f)
 		return nil, errno
 	}
 	return f, 0

@@ -568,11 +568,7 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	child := n.newChild(ctx, name, r.GetAttr(), out)
 	f := &file{handle: h, inode: child, fsys: n.fsys, share: uint32(n.childShare(name))}
 	h.Share = &f.share
-	if errno = f.opened(ctx); errno != 0 {
-		return nil, nil, 0, errno
-	}
 	if errno = n.fsys.opened(ctx, f); errno != 0 {
-		_ = f.Release(ctx)
 		return nil, nil, 0, errno
 	}
 	return child, f, fuse.FOPEN_KEEP_CACHE, 0
@@ -602,11 +598,7 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	h.Node = r.GetAttr().GetNode()
 	f := &file{handle: h, inode: n.EmbeddedInode(), fsys: n.fsys, share: uint32(n.share)}
 	h.Share = &f.share
-	if errno = f.opened(ctx); errno != 0 {
-		return nil, 0, errno
-	}
 	if errno = n.fsys.opened(ctx, f); errno != 0 {
-		_ = f.Release(ctx)
 		return nil, 0, errno
 	}
 	n.mu.Lock()
@@ -650,6 +642,9 @@ type file struct {
 	// its path; the handle names it to the service, as the Open reply
 	// carries none.
 	share uint32
+	// spent is set once the handle wrote or a truncate it held was sent:
+	// it holds none again.
+	spent atomic.Bool
 }
 
 var (

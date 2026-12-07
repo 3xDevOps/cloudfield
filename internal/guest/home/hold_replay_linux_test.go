@@ -2,6 +2,7 @@ package home
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,12 +24,14 @@ import (
 // first mention, "1" for the pinned file, and what it sets. "= ERRNO" is
 // the answer the request must get, else 0; "=> SIZE" the size the kernel
 // must be answered. The service's calls are "; "-separated, Lookups left
-// out. The host file is "old" (300 bytes), "old[k:]", "empty", or "x*n",
-// n bytes x, "nul" for a zero byte, joined by spaces. The k-th Write
-// writes its len bytes of the k-th letter. A step "restore" stands for a
-// save and restore of the VM, "restore old" onto a service without
-// WriteCut; "reserve low" and "reserve high" move the data filesystem's
-// free space below and above its reserve.
+// out. The host file is "old" (300 bytes), "old[k:]", "empty", "new" (the
+// file a step "replace" put there), or "x*n", n bytes x, "nul" for a zero
+// byte, joined by spaces. The k-th Write writes its len bytes of the k-th
+// letter. A step "restore" stands for a save and restore of the VM,
+// "restore old" onto a service without WriteCut; "reserve low" and
+// "reserve high" move the data filesystem's free space below and above its
+// reserve; "replace" renames another file of 300 bytes over the host file
+// from outside the VM.
 type holdCase struct {
 	name, record string
 	steps        []string
@@ -87,7 +90,7 @@ var holdCases = []holdCase{{
 	steps: []string{
 		"Open h9 0o100001 1 -> Open h9 | old",
 		"Setattr h9 1 size=0 => 0 -> Getattr h9 | old",
-		"Write h9 1 off=5 len=10 -> Setattr h9 size=0; Write h9 off=5 len=10 | nul*5 a*10",
+		"Write h9 1 off=5 len=10 -> Getattr h9; Setattr h9 size=0; Write h9 off=5 len=10 | nul*5 a*10",
 		"Release h9 -> Release h9 | nul*5 a*10",
 	},
 }, {
@@ -104,15 +107,50 @@ var holdCases = []holdCase{{
 	steps: []string{
 		"Open h9 0o100001 1 -> Open h9 | old",
 		"Setattr h9 1 size=0 => 0 -> Getattr h9 | old",
-		"Setattr h9 1 size=10 => 10 -> Setattr h9 size=0; Setattr h9 size=10 | nul*10",
+		"Setattr h9 1 size=10 => 10 -> Getattr h9; Setattr h9 size=0; Setattr h9 size=10 | nul*10",
 		"Release h9 -> Release h9 | nul*10",
+	},
+}, {
+	name: "a truncate to 0 again after a size other than 0", record: "b-ftrunc-pinned-r1, then two more ftruncates",
+	steps: []string{
+		"Open h9 0o100001 1 -> Open h9 | old",
+		"Setattr h9 1 size=0 => 0 -> Getattr h9 | old",
+		"Setattr h9 1 size=10 => 10 -> Getattr h9; Setattr h9 size=0; Setattr h9 size=10 | nul*10",
+		"Setattr h9 1 size=0 => 0 -> Setattr h9 size=0 | empty",
+		"Release h9 -> Release h9 | empty",
+	},
+}, {
+	name: "a truncate to 0 after the handle wrote", record: "b-ftrunc-pinned-r1, written before its ftruncate",
+	steps: []string{
+		"Open h9 0o100001 1 -> Open h9 | old",
+		"Write h9 1 len=10 -> Write h9 len=10 | a*10 old[10:]",
+		"Setattr h9 1 size=0 => 0 -> Setattr h9 size=0 | empty",
+		"Release h9 -> Release h9 | empty",
+	},
+}, {
+	name: "a truncate to 0 again after the first write", record: "b-ftrunc-pinned-r1, then a second ftruncate",
+	steps: []string{
+		"Open h9 0o100001 1 -> Open h9 | old",
+		"Setattr h9 1 size=0 => 0 -> Getattr h9 | old",
+		"Write h9 1 len=10 -> WriteCut h9 len=10 | a*10",
+		"Setattr h9 1 size=0 => 0 -> Setattr h9 size=0 | empty",
+		"Release h9 -> Release h9 | empty",
+	},
+}, {
+	name: "open(O_WRONLY|O_TRUNC), then ftruncate to 0", record: "b-trunc-pinned-r1, then b-ftrunc-pinned-r1's ftruncate",
+	steps: []string{
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Setattr NONE 1 size=0 => 0 -> Getattr NONE | old",
+		"Setattr h3 1 size=0 => 0 -> Getattr h3 | old",
+		"Write h3 1 len=33 -> WriteCut h3 len=33 | a*33",
+		"Release h3 -> Release h3 | a*33",
 	},
 }, {
 	name: "a sync with no write", record: "b-ftrunc-pinned-r1, b-fsync-pinned-r1 without the write",
 	steps: []string{
 		"Open h9 0o100001 1 -> Open h9 | old",
 		"Setattr h9 1 size=0 => 0 -> Getattr h9 | old",
-		"Fsync h9 1 -> Setattr h9 size=0; Fsync h9 | empty",
+		"Fsync h9 1 -> Getattr h9; Setattr h9 size=0; Fsync h9 | empty",
 		"Release h9 -> Release h9 | empty",
 	},
 }, {
@@ -128,7 +166,7 @@ var holdCases = []holdCase{{
 	steps: []string{
 		"Open h3 0o100001 1 -> Open h3 | old",
 		"Setattr NONE 1 size=0 => 0 -> Getattr NONE | old",
-		"Open h4 0o100001 1 -> Open h4; Setattr NONE size=0 | empty",
+		"Open h4 0o100001 1 -> Open h4; Getattr h3; Setattr h3 size=0 | empty",
 		"Write h4 1 off=2 len=3 -> Write h4 off=2 len=3 | nul*2 a*3",
 		"Write h3 1 len=2 -> Write h3 len=2 | b*2 a*3",
 		"Release h3 -> Release h3 | b*2 a*3",
@@ -140,10 +178,21 @@ var holdCases = []holdCase{{
 		"Open h3 0o100001 1 -> Open h3 | old",
 		"Open h4 0o100001 1 -> Open h4 | old",
 		"Setattr h3 1 size=0 => 0 -> Getattr h3 | old",
-		"Write h4 1 len=3 -> Setattr h3 size=0; Write h4 len=3 | a*3",
+		"Write h4 1 len=3 -> Getattr h3; Setattr h3 size=0; Write h4 len=3 | a*3",
 		"Write h3 1 len=2 -> Write h3 len=2 | b*2 a*1",
 		"Release h3 -> Release h3 | b*2 a*1",
 		"Release h4 -> Release h4 | b*2 a*1",
+	},
+}, {
+	name: "another writer truncates to 0 while one holds", record: "b-ftrunc-pinned-r1 with another writer",
+	steps: []string{
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Open h4 0o100001 1 -> Open h4 | old",
+		"Setattr h3 1 size=0 => 0 -> Getattr h3 | old",
+		"Setattr h4 1 size=0 => 0 -> Getattr h3; Setattr h3 size=0; Setattr h4 size=0 | empty",
+		"Write h3 1 len=2 -> Write h3 len=2 | a*2",
+		"Release h3 -> Release h3 | a*2",
+		"Release h4 -> Release h4 | a*2",
 	},
 }, {
 	name: "a holder closes with no write while another writer is open", record: "b-ftrunc-pinned-r1 with another writer",
@@ -222,7 +271,37 @@ var holdCases = []holdCase{{
 		"Open h9 0o100001 1 -> Open h9 | old",
 		"Setattr h9 1 size=0 => 0 -> Getattr h9 | old",
 		"Write h9 1 len=70000 = ENOSPC -> WriteCut h9 len=70000 | old",
-		"Release h9 -> Release h9 | old",
+		"Write h9 1 len=40 -> WriteCut h9 len=40 | b*40",
+		"Release h9 -> Release h9 | b*40",
+	},
+}, {
+	name: "a truncate by path held, the file replaced on the host, a sync", record: "b-trunc-pinned-r1, b-fsync-pinned-r1 without the write",
+	steps: []string{
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Setattr NONE 1 size=0 => 0 -> Getattr NONE | old",
+		"replace",
+		"Fsync h3 1 -> Getattr h3; Setattr h3 size=0; Fsync h3 | new",
+		"Release h3 -> Release h3 | new",
+	},
+}, {
+	name: "a truncate by path held, a restore, the file replaced on the host, a sync", record: "b-pause-pinned-1, b-fsync-pinned-r1 without the write",
+	steps: []string{
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Setattr NONE 1 size=0 => 0 -> Getattr NONE | old",
+		"restore",
+		"replace",
+		"Fsync h3 1 = ESTALE -> Getattr h3; Fsync h3 | new",
+		"Release h3 -> Release h3 | new",
+	},
+}, {
+	name: "a service without WriteCut, the file replaced on the host while held", record: "b-trunc-pinned-r1, restored onto an older service",
+	steps: []string{
+		"restore old",
+		"Open h3 0o100001 1 -> Open h3 | old",
+		"Setattr NONE 1 size=0 => 0 -> Getattr NONE | old",
+		"replace",
+		"Write h3 1 len=33 -> Getattr h3; Setattr h3 size=0; Write h3 len=33 | new",
+		"Release h3 -> Release h3 | new",
 	},
 }, {
 	name: "a service without WriteCut", record: "b-trunc-pinned-r1, restored onto an older service",
@@ -230,7 +309,7 @@ var holdCases = []holdCase{{
 		"restore old",
 		"Open h3 0o100001 1 -> Open h3 | old",
 		"Setattr NONE 1 size=0 => 0 -> Getattr NONE | old",
-		"Write h3 1 len=33 -> Setattr NONE size=0; Write h3 len=33 | a*33",
+		"Write h3 1 len=33 -> Getattr h3; Setattr h3 size=0; Write h3 len=33 | a*33",
 		"Release h3 -> Release h3 | a*33",
 		"Open h4 0o100001 1 -> Open h4 | a*33",
 		"Setattr NONE 1 size=0 => 0 -> Setattr NONE size=0 | empty",
@@ -253,7 +332,6 @@ func holdReplay(t *testing.T, steps []string, rel, p string, pinned, check bool)
 	t.Helper()
 	home := pinnedHome(t)
 	host := filepath.Join(home, rel)
-	old := madeUp(rel, "old", 300)
 	v := newGuestVM(t, home, pinned)
 	before := inode(t, host)
 	files := map[string]*file{}
@@ -265,6 +343,15 @@ func holdReplay(t *testing.T, steps []string, rel, p string, pinned, check bool)
 			continue
 		case "reserve low", "reserve high":
 			v.reserve(step == "reserve low")
+			continue
+		case "replace":
+			if err := os.WriteFile(host+".new", []byte(madeUp(rel, "new", 300)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(host+".new", host); err != nil {
+				t.Fatal(err)
+			}
+			before = inode(t, host)
 			continue
 		}
 		request, rest, _ := strings.Cut(step, "->")
@@ -356,7 +443,7 @@ func holdReplay(t *testing.T, steps []string, rel, p string, pinned, check bool)
 		if s := summary(calls); s != want {
 			t.Errorf("%s: the service received %q, want %q", request, s, want)
 		}
-		if h, w := readHost(t, host), hostContent(t, wantHost, old); h != w {
+		if h, w := readHost(t, host), hostContent(t, wantHost, rel); h != w {
 			t.Errorf("after %s the host file is %d bytes %.40q, want %d bytes %.40q", request, len(h), h, len(w), w)
 		}
 		if after := inode(t, host); after != before {
@@ -404,13 +491,16 @@ func summary(calls []sent) string {
 	return strings.Join(out, "; ")
 }
 
-func hostContent(t *testing.T, spec, old string) string {
+func hostContent(t *testing.T, spec, rel string) string {
 	t.Helper()
+	old := madeUp(rel, "old", 300)
 	var b strings.Builder
 	for _, part := range strings.Fields(spec) {
 		switch {
 		case part == "old":
 			b.WriteString(old)
+		case part == "new":
+			b.WriteString(madeUp(rel, "new", 300))
 		case part == "empty":
 		case strings.HasPrefix(part, "old["):
 			k, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(part, "old["), ":]"))

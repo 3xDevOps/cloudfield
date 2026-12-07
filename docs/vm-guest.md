@@ -385,6 +385,8 @@ mounted. It is package `internal/guest/home`, API
     has the file open (the kernel sends an `open` with `O_TRUNC` that
     way), is held on that handle and not sent. Until it is sent, the
     helper answers the file's size as 0 and a read as the end of the file.
+    A handle that has written, or whose held truncate was sent, holds
+    none again.
   - That handle's first write at offset 0 goes as `WriteCut`: the service
     writes the data at 0, then cuts the file to the end of what it wrote.
     The host file goes from the old content to the new and keeps its
@@ -393,10 +395,18 @@ mounted. It is package `internal/guest/home`, API
   - A first write at another offset, a size other than 0, a sync with no
     write, and a write, a size change or a write open through another
     handle of the file send the held truncate first, then the request.
+    The held truncate goes through its handle after a `Getattr` through
+    it, so a service that no longer knows the handle, as after a restore,
+    answers `ESTALE` when the host file was replaced, and the replacement
+    is left as it is.
   - A handle closed with nothing written drops the truncate, so a writer
-    killed between its truncate and its write leaves the old file. So does
-    `: > file`, and so does a `truncate(path, 0)` that was held on another
-    program's write handle that then closes without writing.
+    killed between its truncate and its write leaves the old file. So
+    does `: > file`: the file keeps its old content, so a following
+    `echo x >> file` lands after the old content, and a following write
+    at offset 0 without a truncate leaves the old tail after it. A program
+    that empties the file by a truncate and a close, with no write and no
+    sync, does not empty it. So does a `truncate(path, 0)` that was held
+    on another program's write handle that then closes without writing.
   - A service without `WriteCut` answers `Unimplemented`; the helper sends
     the truncate and the write, and holds nothing more until it hears from
     another run of the service, as after a restore.
