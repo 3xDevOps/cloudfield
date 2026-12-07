@@ -133,7 +133,7 @@ function WaitLine({ run }: { run: RunRecord }) {
 /**
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
  * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
- * `squeeze` is a run that names a login or is billed per use, whose row folds the label and keeps the mode to make room for it.
+ * `squeeze` is a run that names a login or is billed per use, whose reason keeps the mode under its 96px floor.
  * `accountFolded` lets the account line truncate, which the row does only once every other part has folded.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode }) {
@@ -176,20 +176,6 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const short = reason.width > 0 && reason.width < 96
   const bare = narrow || (short && !squeeze)
   const name = stateName(presentation)
-  const [label, setLabelNode] = useState<HTMLSpanElement | null>(null)
-  const [labelRef, labelBox] = useElementSize<HTMLSpanElement>()
-  const setLabel = useCallback((node: HTMLSpanElement | null) => {
-    setLabelNode(node)
-    labelRef(node)
-  }, [labelRef])
-  // The label is the first part a full row squeezes, and folds to its dot; it returns once the reason's room holds it.
-  const [folded, setFolded] = useState<{ name: string; width: number } | null>(null)
-  useLayoutEffect(() => {
-    if (!label) return
-    if (folded === null) {
-      if (label.scrollWidth > label.clientWidth) setFolded({ name, width: label.scrollWidth })
-    } else if (folded.name !== name || reason.width >= folded.width + 6) setFolded(null)
-  }, [label, folded, name, labelBox.width, reason.width])
   return (
     <>
       {chip ? (
@@ -198,9 +184,9 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
           {chip}
         </>
       ) : (
-        <span className={squeeze ? 'flex min-w-0 items-center gap-1.5 text-ui-sm' : 'flex shrink-0 items-center gap-1.5 text-ui-sm'} title={stateTitle(presentation, since)}>
+        <span className="flex shrink-0 items-center gap-1.5 text-ui-sm" title={stateTitle(presentation, since)}>
           <StatusDot tone={toneOf(presentation)} pulse={state === 'working'} />
-          <span ref={squeeze ? setLabel : undefined} data-fold={squeeze ? undefined : 'text'} role={controls ? 'status' : undefined} className={!squeeze ? 'font-medium' : folded ? 'sr-only' : 'min-w-0 overflow-hidden font-medium whitespace-nowrap'}>{name}</span>
+          <span data-fold="text" role={controls ? 'status' : undefined} className="font-medium">{name}</span>
         </span>
       )}
       {/* One line of a wrapping row: a part that does not fit whole wraps out of sight with its separator, and the reason, first, is the one that truncates. */}

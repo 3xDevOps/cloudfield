@@ -4043,10 +4043,7 @@ protected session. The row holds, from the left:
   Standard.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
-  [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
-  per-use badge, when the row is still full the label folds to its dot,
-  first of anything, and stays the accessible state; it returns once the
-  reason's room holds it.
+  [Session tree panel](#session-tree-panel)'s chip.
 - From 560px of row width, the reason, then `repo +N` on a
   [multi-repo session](#multi-repo-sessions), the mode ("Standard"; the
   tooltip adds the `agent.list` display name, `run.model` and `run.effort`,
