@@ -4877,8 +4877,11 @@ Details sheet and focuses the card; on other views it lists the cards. `routes/r
 session when the switch is refused with `session_not_reported`, and a sign-in failure with the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
 since signing in does not start it. Each is one row above the message box
-(`CalloutRow` in `components/ui/callout.tsx`): the title, the first two lines
-of the real error, then the buttons. A sign-in failure's row quotes the
+(`CalloutRow` in `components/ui/callout.tsx`): the title, the start of the
+real error cut at two lines, then the buttons, which on a pane too narrow to
+hold them beside the title come last, under the opened steps. An adapter
+failure's row quotes the error's first line that starts with an error name
+(`Error:`, `TypeError:`) when it has one. A sign-in failure's row quotes the
 first it has of: the error, a login problem that blocks launches, the
 `added_refused` reason, the auth status. The row's arrow opens the steps, the auth methods and the
 whole error. **Open in Standard** that starts a replacement keeps,

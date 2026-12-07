@@ -197,6 +197,17 @@ describe('a launched session whose agent failed to start', () => {
     expect(panel(row).textContent).toContain('This session keeps its old sign-in until it ends.')
   })
 
+  it("quotes the error's Error: line on the row, else its start, and keeps the whole error behind the arrow", () => {
+    const error = `start the agent: the agent's ACP server exited with code 1; stderr: node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '/usr/local/lib/node_modules/@zed-industries/claude-code-acp/dist/index.js'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)`
+    const view = renderCallout(failed(error))
+    const row = screen.getByRole('button', { name: "Enhanced agent failed · Error: Cannot find module '/usr/local/lib/node_modules/@zed-industries/claude-code-acp/dist/index.js'" })
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.querySelector('pre')!.textContent).toBe(error)
+    view.unmount()
+
+    renderCallout(failed('start the agent: exec: "claude-agent-acp": executable file not found in $PATH'))
+    expect(screen.getByRole('button', { name: 'Enhanced agent failed · start the agent: exec: "claude-agent-acp": executable file not found in $PATH' })).toBeDefined()
+  })
+
   it('keeps "send your message again" for a refused turn on an agent that is asleep', () => {
     useStore.setState({ acpSessions: {}, agentList: null, info: serverInfo })
     const store = useStore.getState()

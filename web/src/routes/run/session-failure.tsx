@@ -261,7 +261,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     <CalloutRow
       tone="failed"
       title={failure.title}
-      inline={failure.detail}
+      inline={failure.detail?.match(/^\w*Error: .*/m)?.[0] ?? failure.detail}
       actions={
         <>
           {retryButton()}

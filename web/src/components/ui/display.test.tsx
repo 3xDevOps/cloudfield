@@ -85,7 +85,7 @@ test('callouts and badges share one tone palette', () => {
   expect(screen.getByText('3 sessions').className).toContain(toneClasses('neutral').soft)
 })
 
-test('a callout row shows its text folded, opens its panel from the arrow, and has no arrow without a panel', () => {
+test('a callout row shows its text folded, opens its panel from the arrow, titles a colourless tone in the text colour, and has no arrow without a panel', () => {
   const view = render(
     <CalloutRow tone="failed" title="Wake failed" inline="disk full" actions={<Button>Wake</Button>}>
       <p>disk full: 0 B left on /var/lib/cloudfield</p>
@@ -101,9 +101,9 @@ test('a callout row shows its text folded, opens its panel from the arrow, and h
   expect(row.textContent).toBe('Wake failed')
   view.unmount()
 
-  render(<CalloutRow tone="failed" title="Enhanced agent failed" actions={<Button>Retry Enhanced</Button>} />)
-  expect(screen.getByText('Enhanced agent failed')).toBeDefined()
-  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Retry Enhanced'])
+  render(<CalloutRow tone="waiting" title="Possibly stalled" actions={<Button>Stop turn</Button>} />)
+  expect(screen.getByText('Possibly stalled').className).toContain('text-text')
+  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Stop turn'])
 })
 
 test('a pane header holds the view heading, its toolbar and the sidebar button', () => {
