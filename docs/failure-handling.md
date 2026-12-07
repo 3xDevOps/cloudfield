@@ -2628,7 +2628,8 @@ cannot read. It ignores the rest: the lookups of objects another names
 (`gitmodulesMissing`, `gitattributesMissing`), so packs from a shallow
 fetch, a partial clone or `git fetch --filter` are taken, and the checks of
 dates, time zones, names, emails, file modes, `.gitmodules` and
-`.gitattributes`, unless the workspace sets them ([teams.md](teams.md)). A
+`.gitattributes`, unless the workspace sets them ([teams.md](teams.md)); a
+git that lacks some, as 2.34 lacks the `.gitattributes` ones, skips them. A
 read that needs an object no store holds fails with git's error. A refused
 object fails that session's reads with `the server refused an object of the
 checkout: <git's error>` until its file changes or goes. Checks run apart

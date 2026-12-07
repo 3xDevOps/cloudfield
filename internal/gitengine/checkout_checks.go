@@ -26,13 +26,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
-// maxObjectChecks is how many checks of checkout objects the server runs at
-// once, each with one thread (guestReceiveConfig).
+// maxObjectChecks checks run at once, each with one thread (guestReceiveConfig).
 var maxObjectChecks = max(1, runtime.NumCPU()/4)
 
-// checkWait bounds how long reads wait for one run of a session's pack
-// check, counted from its start, before they fail with ErrObjectsChecking;
-// the check goes on.
+// checkWait bounds how long reads wait for a session's pack check, from its
+// start, before they fail with ErrObjectsChecking; the check goes on.
 const checkWait = 5 * time.Second
 
 // A pack's check ends after checkFloor, a variable for tests, plus a second
@@ -81,10 +79,8 @@ type packResult struct {
 	err   error
 }
 
-// objectCheck is one session's record of the checkout packs it checked, by
-// the copyKey of the checkout's pack file, and its check that runs, if any,
-// which closes done when it ends with err. turn holds the session's one
-// check at a time.
+// objectCheck records a session's checked packs by copyKey and its running
+// check, if any, which closes done with err; turn holds its one check.
 type objectCheck struct {
 	mu      sync.Mutex
 	checked map[string]packResult
@@ -349,36 +345,44 @@ func (e *Engine) quarantineGit(ctx context.Context, quarantine string, args ...s
 	return cmd
 }
 
-// fsckAlone checks quarantine's objects without checkoutFsck, then with the
-// workspace's fetch.fsck severities; reading no ref, it needs no others.
+// fsckAlone checks quarantine's objects without checkoutFsck, or the ids git
+// does not know, then with the workspace's fetch.fsck severities.
 func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, what string) error {
 	meta, err := e.readRunMeta(run)
-	var repo string
-	if err == nil {
-		repo, err = e.repoPath(meta.Workspace)
-	}
-	var workspace []string
-	if err == nil {
-		workspace, err = e.fetchFsckArgs(ctx, repo)
-	}
 	if err != nil {
 		return err
 	}
-	var args []string
-	for _, id := range checkoutFsck {
-		args = append(args, "-c", "fsck."+id+"=ignore")
+	repo, err := e.repoPath(meta.Workspace)
+	if err != nil {
+		return err
 	}
+	workspace, err := e.fetchFsckArgs(ctx, repo)
+	if err != nil {
+		return err
+	}
+	var fsck []string
 	for _, flag := range workspace {
 		_, severities, _ := strings.Cut(flag, "=")
 		for _, severity := range strings.FieldsFunc(severities, func(r rune) bool { return r == ',' }) {
-			args = append(args, "-c", "fsck."+severity)
+			fsck = append(fsck, "-c", "fsck."+severity)
 		}
 	}
-	out, err := e.quarantineGit(ctx, quarantine, append(args, "fsck", "--strict", "--no-dangling", "--no-progress")...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("gitengine: %w: git fsck of %s: %w: %s", ErrObjectsRefused, what, err, strings.TrimSpace(string(out)))
+	fsck = append(fsck, "fsck", "--strict", "--no-dangling", "--no-progress")
+	for ignore := checkoutFsck; ; {
+		var args []string
+		for _, id := range ignore {
+			args = append(args, "-c", "fsck."+id+"=ignore")
+		}
+		out, fsckErr := e.quarantineGit(ctx, quarantine, append(args, fsck...)...).CombinedOutput()
+		_, id, _ := strings.Cut(strings.TrimSpace(string(out)), "Unhandled message id: ")
+		if known := slices.DeleteFunc(slices.Clone(ignore), func(s string) bool { return strings.ToLower(s) == id }); fsckErr != nil && len(known) < len(ignore) {
+			ignore = known
+			continue
+		} else if fsckErr != nil {
+			return fmt.Errorf("gitengine: %w: git fsck of %s: %w: %s", ErrObjectsRefused, what, fsckErr, strings.TrimSpace(string(out)))
+		}
+		return nil
 	}
-	return nil
 }
 
 // checkAside moves the loose objects copied aside into dst once they pass.
@@ -564,9 +568,8 @@ type checkTurns struct {
 	waiting []chan struct{}
 }
 
-// take gives c's session one of the server's turns, in the order asked,
-// once it holds none. So a session asking again is behind each session
-// waiting already.
+// take gives c's session a turn once it holds none, in the order asked, so
+// a session asking again is behind each session waiting already.
 func (t *checkTurns) take(ctx context.Context, c *objectCheck) error {
 	select {
 	case c.turn <- struct{}{}:

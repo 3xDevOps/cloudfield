@@ -980,6 +980,24 @@ func TestAFilteredPackMissingItsAttributesIsTaken(t *testing.T) {
 	}
 }
 
+// TestAGitWithoutAnIgnoredCheckStillChecks runs the check with a git that
+// stops on gitattributesMissing as an unknown message id, as git 2.34 does.
+func TestAGitWithoutAnIgnoredCheckStillChecks(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	dir := t.TempDir()
+	useGitWrapper(t, e, filepath.Join(dir, "git"), `case "$*" in *gitattributesMissing=ignore*" fsck "*) echo "fatal: Unhandled message id: gitattributesmissing" >&2; exit 128;; esac`)
+	newPack(t, checkout, 1<<10)
+	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
+		t.Fatalf("refresh with a git that lacks gitattributesMissing = %v", err)
+	}
+	bad := plantLoose(t, checkout, dotGitTree(t, runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+	packLoose(t, checkout, bad)
+	if _, err := refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "hasDotgit") {
+		t.Fatalf("refresh with a .git tree entry and a git that lacks gitattributesMissing = %v", err)
+	}
+}
+
 // TestARefusedCheckoutIsKeptAtRemoval removes the checkout of a session
 // holding a refused pack, and of one holding a loose file that is no
 // object: each removal keeps the checkout with the refusal as its reason.
