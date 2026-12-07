@@ -257,7 +257,7 @@ func TestFetchChecksTheCheckoutAsItIsAfterTheInstall(t *testing.T) {
 	for _, c := range []struct{ name, pattern, action, want string }{
 		{
 			name:    "objects removed",
-			pattern: "*' index-pack '*",
+			pattern: "*'/pack -c safe.directory=* index-pack '*",
 			action:  "rm -f <objects>/pack/pack-*",
 			want:    "cannot read",
 		},

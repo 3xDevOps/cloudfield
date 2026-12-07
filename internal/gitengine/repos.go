@@ -268,8 +268,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &copies); err != nil {
+	if _, err = e.scratchObjects(ctx, reader, checkout, into); err != nil {
 		return "", err
 	}
 	shallow, err := checkoutShallow(gitDir)
@@ -313,7 +312,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = same(); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(check, "objects"), &copies); err != nil {
+	if _, err = e.scratchObjects(ctx, check, checkout, into); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	if _, err = e.git(ctx, check, "cat-file", "-e", commit+"^{tree}"); err != nil {

@@ -332,8 +332,10 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 //
 // The checkout - .git included - is agent-writable, so git never runs with
 // it as its repository and never writes to it: no config, hook or attribute
-// of its own applies. A private scratch repository, reader, holds links to
-// the checkout's object files; source borrows the workspace repository and
+// of its own applies. A private scratch repository, reader, borrows the
+// run's checkout reader (checkoutReader), so a refused object, or one still
+// being checked, fails the commit before git reads the checkout's objects
+// and nothing is written; source borrows the workspace repository and
 // receives as a pack the commits the checkout names. work stages and writes
 // the tree under the fork point's attributes, as a diff snapshot does. In a
 // view, work borrows only reader, which the view holds read-only, the tree
@@ -433,7 +435,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	// Taken after the index and the refs are read, so the objects they name,
 	// which git writes first, are there.
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &objectCopies{dir: filepath.Join(scratch, "copies")}); err != nil {
+	if _, err = e.scratchObjects(ctx, reader, checkout, run); err != nil {
 		return "", err
 	}
 	commits, err := e.fetchCheckoutCommits(ctx, reader, source, repo, wanted)
