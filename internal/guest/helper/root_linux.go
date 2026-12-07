@@ -184,12 +184,7 @@ func diskBySerial(serial string) (string, uint64, error) {
 func mountVolumes(mounts []guest.Mount) error {
 	roots := map[guest.Volume]string{guest.VolumeHelper: selfExe}
 	var errs []error
-	var pinned []int
-	for _, m := range mounts {
-		if i, err := strconv.Atoi(m.Source); err == nil && m.Volume == guest.VolumeHome && m.Pinned {
-			pinned = append(pinned, i)
-		}
-	}
+	pinned := pinnedShares(mounts)
 	for v, root := range map[guest.Volume]string{
 		guest.VolumeShare: shareRoot, guest.VolumeData: dataRoot, guest.VolumeHome: homeRoot, guest.VolumeCache: cacheRoot,
 		guest.VolumeState: stateRoot,
@@ -213,6 +208,17 @@ func mountVolumes(mounts []guest.Mount) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// pinnedShares are the indexes of the home's shares marked pinned.
+func pinnedShares(mounts []guest.Mount) []int {
+	var pinned []int
+	for _, m := range mounts {
+		if i, err := strconv.Atoi(m.Source); err == nil && m.Volume == guest.VolumeHome && m.Pinned {
+			pinned = append(pinned, i)
+		}
+	}
+	return pinned
 }
 
 func mountVolume(v guest.Volume, root string, pinned []int) error {
