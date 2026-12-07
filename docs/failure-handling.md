@@ -2703,7 +2703,8 @@ kept with that error until the VM reports another HEAD. The first time after a s
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. The server also keeps that error, cut to 2 KiB,
 with the session, one per repository whose checkout it keeps, until a
-removal succeeds or the session is deleted. The session's page shows it in
+removal succeeds, noted `Cloudfield removed the checkout it kept for
+branch <branch>.`, or the session is deleted. The session's page shows it in
 a **Branch not published** box, and `cloudfield sessions <session-id>` on an
 `unpublished` line, without **Publish again**: only cleanup tries it
 again. Deleting the session frees such a disk.

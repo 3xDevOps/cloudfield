@@ -1677,6 +1677,9 @@ describe('applyEvent', () => {
     vi.mocked(client.runGet).mockResolvedValue(run({ publish_refusals: [kept] }))
     await applyEvent(store, note(10, 'Cloudfield keeps this session\'s checkout and tries again later: gitengine: keep the checkout: disk full'), client)
     expect(store.getState().runs.run_1.publish_refusals).toEqual([kept])
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(11, 'Cloudfield removed the checkout it kept for branch b.'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
   })
   it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
     const store = createRootStore()

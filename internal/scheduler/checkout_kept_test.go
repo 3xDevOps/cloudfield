@@ -80,11 +80,15 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 		t.Fatalf("rows after a retry pass = %+v, want the kept checkout's row untouched", again)
 	}
 
+	sub := e.subscribe(t)
 	e.failRemoval(nil)
 	advance(2 * cleanupRetryBase)
 	sweep()
 	if rows, err = e.db.ListPublishRefusals(t.Context(), row.ID); err != nil || len(rows) != 0 {
 		t.Fatalf("rows after the checkout was published and removed = %+v, %v; want none", rows, err)
+	}
+	if note := timelineNote(t, sub, row.ID, "Cloudfield removed the checkout it kept"); !strings.Contains(note, row.Branch) {
+		t.Fatalf("the removal noted %q, want it to name branch %s", note, row.Branch)
 	}
 }
 

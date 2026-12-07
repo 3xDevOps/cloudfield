@@ -127,8 +127,9 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 // recordKeptCheckouts makes kept, the repositories of ended r whose
 // checkouts its last cleanup kept for their unpublished commits, r's
 // checkout-kept rows; with none, as once cleanup removed the checkouts,
-// every such row goes. A repository with a row of another outcome keeps
-// it, and its retry. The timeline note is cleanupFailed's.
+// every such row goes, with keptRemovedNote. A repository with a row of
+// another outcome keeps it, and its retry. The note of a kept checkout is
+// cleanupFailed's.
 func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept []domain.PublishRefusal) {
 	s.publishRefusedMu.Lock()
 	defer s.publishRefusedMu.Unlock()
@@ -141,9 +142,7 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 		if h.Outcome != domain.PublishCheckoutKept || slices.ContainsFunc(kept, func(k domain.PublishRefusal) bool { return k.Key == h.Key }) {
 			continue
 		}
-		if err := s.cfg.Store.DeletePublishRefusal(ctx, r.ID, h.Key); err != nil {
-			slog.Warn("scheduler: drop a kept checkout", "run", r.ID, "repo", h.Key, "error", err)
-		}
+		s.dropPublishRefusalLocked(ctx, r.WorkspaceID, h, keptRemovedNote)
 	}
 	for _, k := range kept {
 		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == k.Key }); i >= 0 &&
@@ -159,10 +158,12 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 }
 
 // publishedNote is the timeline's note once a refused branch is published,
-// and goneNote once nothing of the session is kept to publish it from.
+// goneNote once nothing of the session is kept to publish it from, and
+// keptRemovedNote once cleanup removed a checkout it had kept.
 const (
-	publishedNote = "Cloudfield published branch %s, which it did not publish when the session ended."
-	goneNote      = "Cloudfield no longer tries to publish branch %s: the session's checkout or its workspace repository is gone."
+	publishedNote   = "Cloudfield published branch %s, which it did not publish when the session ended."
+	goneNote        = "Cloudfield no longer tries to publish branch %s: the session's checkout or its workspace repository is gone."
+	keptRemovedNote = "Cloudfield removed the checkout it kept for branch %s."
 )
 
 // goRetryRefusedPublishes retries, off the supervisor's loop, the refused

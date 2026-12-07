@@ -871,8 +871,9 @@ kept checkout. A `workspace.timeline` note
 starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
 `Cloudfield no longer tries to publish branch `,
 `Cloudfield could not commit the session's changes `,
-`Cloudfield could not publish commit ` or
-`Cloudfield keeps this session's checkout ` marks a change to it.
+`Cloudfield could not publish commit `,
+`Cloudfield keeps this session's checkout ` or
+`Cloudfield removed the checkout it kept ` marks a change to it.
 
 `run.republish` accepts `{"run_id":"..."}` and tries every such branch of
 the session with `retry` again now, as the server's hourly try does, then answers

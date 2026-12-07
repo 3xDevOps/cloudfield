@@ -774,6 +774,7 @@ export async function applyEvent(
       const publishNote = kind === 'note' && [
         'Cloudfield did not publish branch ', 'Cloudfield published branch ', 'Cloudfield no longer tries to publish branch ',
         'Cloudfield could not commit the session\'s changes ', 'Cloudfield could not publish commit ', 'Cloudfield keeps this session\'s checkout ',
+        'Cloudfield removed the checkout it kept ',
       ].some((start) => message?.startsWith(start))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
