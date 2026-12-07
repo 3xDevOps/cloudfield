@@ -1338,6 +1338,11 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 	}
 	s.mu.Unlock()
 	if err != nil {
+		// A refused write after a failed pause puts back what the
+		// preparation above stopped; the container is still running.
+		if mode.Interactive() && !status.Terminal() && spec.allowed != nil && spec.allowed() != nil {
+			return errors.Join(err, s.reattachAfterClose(ctx, entry, false))
+		}
 		return err
 	}
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
@@ -1430,15 +1435,19 @@ func (s *Scheduler) restoreAfterCloseFailure(ctx context.Context, entry *supervi
 	// confirms that the container is running again.
 	s.setPaused(entry, true)
 
-	resumed := false
 	if !alreadyPaused {
 		if err := s.cfg.Runtime.Resume(ctx, entry.containerID); err != nil {
 			return fmt.Errorf("scheduler: restore closed session: resume: %w", err)
 		}
-		resumed = true
 		s.setPaused(entry, false)
 	}
+	return s.reattachAfterClose(ctx, entry, alreadyPaused)
+}
 
+// reattachAfterClose is restoreAfterCloseFailure once the container is back
+// in its pre-close state, running unless alreadyPaused.
+func (s *Scheduler) reattachAfterClose(ctx context.Context, entry *supervised, alreadyPaused bool) error {
+	resumed := !alreadyPaused
 	att, err := s.cfg.Runtime.Attach(ctx, entry.containerID)
 	if err != nil {
 		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed,

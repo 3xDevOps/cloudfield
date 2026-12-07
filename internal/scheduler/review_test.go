@@ -398,6 +398,30 @@ func TestCloseForParentHandedOffWhileItCloses(t *testing.T) {
 	}
 }
 
+// A live child whose pause fails as its parent closes it, handed off before
+// the close's row write, is put back: its driver and diff watch run again.
+func TestCloseForParentRefusedAfterAFailedPause(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChild(t, e)
+	e.rt.mu.Lock()
+	e.rt.pauseErr = errors.New("pause unavailable")
+	e.rt.mu.Unlock()
+	attaches := e.rt.attachCount()
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunMerged, handedOffAt(t, e, child, 2)); !errors.Is(err, detachedMeanwhile) {
+		t.Fatalf("close of a child handed off meanwhile = %v, want %v", err, detachedMeanwhile)
+	}
+	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunRunning {
+		t.Fatalf("child handed off meanwhile = %s, %v; want still running", row.Status, err)
+	}
+	e.git.mu.Lock()
+	_, watching := e.git.watching[child]
+	e.git.mu.Unlock()
+	if got := e.rt.attachCount(); got == attaches || !watching {
+		t.Fatalf("attaches %d -> %d, diff watch %v; want the session reattached and watched", attaches, got, watching)
+	}
+}
+
 // A completed child handed off after its parent's acceptance passed its
 // check is not accepted.
 func TestAcceptanceForParentHandedOffBeforeItIsWritten(t *testing.T) {
