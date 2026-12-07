@@ -189,6 +189,7 @@ async function liveCompanion(t, html) {
   const watch = (page, phase) => {
     const records = [];
     let received = 0;
+    let bytes = 0;
     let stream;
     const first = new Promise((resolve, reject) => {
       stream = http.request({ socketPath, path: '/stream', method: 'POST' }, (response) => {
@@ -205,6 +206,7 @@ async function liveCompanion(t, html) {
             buffered = buffered.subarray(8 + metadataSize + imageSize);
             records.push(record);
             received++;
+            bytes += 8 + metadataSize + imageSize;
             if (records.length > 32) records.shift();
             resolve(record);
           }
@@ -215,7 +217,7 @@ async function liveCompanion(t, html) {
       stream.end(JSON.stringify(page));
     });
     t.after(() => stream.destroy());
-    return { first, records, received: () => received, close: () => stream.destroy() };
+    return { first, records, received: () => received, bytes: () => bytes, close: () => stream.destroy() };
   };
   return { session, call, watch, origin: `http://127.0.0.1:${app.address().port}` };
 }
@@ -333,13 +335,38 @@ test('a page whose dense frame exceeds the transport limit streams at page-size 
     for (let i = 0; i < pixels.length; i++) pixels[i] = Math.random() * 0x1000000 | 0xff000000;
     context.putImageData(image, 0, 0);
   </script>`);
-  const { page } = await call('/command', { operation: 'open', url: origin, width: 1600, height: 1000 });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 1280, height: 800 });
   const frame = await Promise.race([watch(page, 'noise page').first, delay(15000, null, { ref: false }).then(() => assert.fail('no frame reached the viewer'))]);
   const size = await session.pages.get(page.page_id).page.evaluate(async (data) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: 'image/jpeg' }));
     return [image.width, image.height];
   }, frame.bytes.toString('base64'));
-  assert.deepEqual([frame.metadata.width, frame.metadata.height, ...size], [1600, 1000, 1600, 1000]);
+  assert.deepEqual([frame.metadata.width, frame.metadata.height, ...size], [1280, 800, 1280, 800]);
+});
+
+test('a large page streams at most 2560x1600 image pixels and 3 MiB a second to a viewer', { timeout: 120000 }, async (t) => {
+  const { session, call, watch, origin } = await liveCompanion(t, `<!doctype html><title>Moving noise</title><style>body{margin:0}canvas{display:block;width:40vw;height:40vh}</style><canvas id="noise"></canvas><script>
+    noise.width = innerWidth * 0.4 * devicePixelRatio;
+    noise.height = innerHeight * 0.4 * devicePixelRatio;
+    const context = noise.getContext('2d'), image = context.createImageData(noise.width, noise.height), pixels = new Uint32Array(image.data.buffer);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = Math.random() * 0x1000000 | 0xff000000;
+    context.putImageData(image, 0, 0);
+    let tick = 0;
+    (function move() { noise.style.transform = 'translateX(' + tick++ % 400 + 'px)'; requestAnimationFrame(move); })();
+  </script>`);
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 1600, height: 1000 });
+  const viewer = watch(page, 'large page');
+  const first = await viewer.first;
+  const size = await session.pages.get(page.page_id).page.evaluate(async (data) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: 'image/jpeg' }));
+    return [image.width, image.height];
+  }, first.bytes.toString('base64'));
+  assert.deepEqual([first.metadata.width, first.metadata.height, ...size], [1600, 1000, 2560, 1600]);
+  const [frames, bytes, started] = [viewer.received(), viewer.bytes(), Date.now()];
+  await delay(3000);
+  const seconds = (Date.now() - started) / 1000;
+  assert.ok(viewer.received() - frames >= 3, `viewer got ${viewer.received() - frames} frames`);
+  assert.ok(viewer.bytes() - bytes <= limits.viewerBytesPerSecond * seconds + limits.frame, `viewer got ${Math.round((viewer.bytes() - bytes) / seconds / 1024)} KiB a second`);
 });
 
 test('a scrolling page of large canvases keeps rendering at density 2', { timeout: 120000 }, async (t) => {

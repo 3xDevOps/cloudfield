@@ -66,8 +66,8 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   await fixture.waitText('Signed in as test@example.invalid')
   await expectLive(page)
   await expect(remotePage(page)).toHaveCSS('--frame-width', phone ? '390px' : '1280px')
-  // The companion sends twice the page's CSS pixels, so the page is sharp on a dense screen.
-  await expect(remotePage(page)).toHaveAttribute('width', phone ? '780' : '2560')
+  // A frame has up to twice the page's CSS pixels, shrunk to fit 2560x1600, so the page is sharp on a dense screen.
+  await expect(remotePage(page)).toHaveAttribute('width', phone ? '739' : '2560')
 }
 
 /** A person marks up the page the agent is driving. Nothing here presses the

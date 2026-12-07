@@ -6146,9 +6146,9 @@ pane shows at its true size.
 **Stream.** The page arrives as frames on `/ws/dev/browser/{run_id}`
 (`surface.tsx`), one bounded binary frame per WebSocket message (16 KiB
 metadata and 2 MiB image maximum). The page renders at pixel ratio 2, so an
-image has twice the page's width and height; the canvas keeps every image
-pixel and shows the frame at the page size the metadata gives. An older
-companion's page-size images show the same way.
+image has up to twice the page's width and height, at most 2560x1600 pixels;
+the canvas keeps every image pixel and shows the frame at the page size the
+metadata gives. An older companion's page-size images show the same way.
 The view keeps one pending compressed image
 and one decode, closes decoded bitmaps after painting, and never builds an
 image history. A stream that closes or is refused reconnects by itself after
@@ -6253,7 +6253,7 @@ way. A refused send leaves everything in place under the server's reason.
 Sending first uploads each annotated element's picture through
 `terminal.image`, which returns a path inside the session. The picture is cut in
 the dashboard from the frame that was on the canvas when the element was
-picked, with 12 page pixels around it, at the frame's own density. A gateway
+picked, with 12 page pixels around it, at the frame's own density, or at page size when that picture would pass the 8 MiB upload limit. A gateway
 without `terminal.image` sends the
 notes without pictures. The message (`feedbackMessage` in `feedback.ts`)
 gives the page URL and viewport, then for each note what the person wrote

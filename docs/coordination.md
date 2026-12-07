@@ -1119,13 +1119,15 @@ current one.
 
 Browser observers receive the latest complete frame when joining an active
 stream, even when the page is static; slow viewers do not queue an image
-history. The companion renders at device pixel ratio 2: a frame's JPEG has
-twice the page's width and height, while its metadata `width` and `height`
-stay CSS pixels. A frame that would pass the 2 MiB frame limit switches that
-page's stream to CSS-size images until its last viewer leaves. PNGs from
-`browser screenshot` stay at CSS size. Chromium encodes about 20 frames a second:
-the companion acknowledges frames 50 ms apart and sends each viewer at most
-one frame per 50 ms, never waiting on a slow viewer.
+history. The companion renders at device pixel ratio 2: a frame's JPEG has up
+to twice the page's width and height, scaled down to fit 2560x1600 pixels,
+while its metadata `width` and `height` stay CSS pixels. A frame that would
+pass the 2 MiB frame limit switches that page's stream to CSS-size images
+until its last viewer leaves. PNGs from `browser screenshot` stay at CSS size.
+Chromium encodes up to 20 frames a second: the companion acknowledges frames
+50 ms apart, never waiting on a slow viewer. Each viewer gets the newest frame
+at most once per 50 ms and at most 3 MiB a second, so large frames come less
+often.
 Resizing to the current width and height preserves the viewport
 identity and cached frame. A changed viewport fences out old-geometry frames
 before Chromium renders its replacement, then restarts an active screencast so

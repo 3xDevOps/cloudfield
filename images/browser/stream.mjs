@@ -27,16 +27,18 @@ export async function streamPage(session, request, response) {
   let ended = false;
   let ready = false;
   let lastSent = 0;
+  let lastBytes = 0;
   state.frameSequence ||= 0;
   let timer;
   const flush = () => {
     if (ended || !ready || blocked || !latest) return;
-    const wait = lastSent + 50 - Date.now();
+    const wait = lastSent + Math.max(50, lastBytes * 1000 / limits.viewerBytesPerSecond) - Date.now();
     if (wait > 0) { timer ??= setTimeout(() => { timer = undefined; flush(); }, wait); return; }
     const frame = latest;
     latest = null;
     blocked = !response.write(frame);
     lastSent = Date.now();
+    lastBytes = frame.length;
   };
   const drained = () => { blocked = false; flush(); };
   const cleanup = () => {

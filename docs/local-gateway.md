@@ -426,7 +426,8 @@ and attachment headers; they do not return base64 in a control response.
 binary message is one complete frame: two big-endian 32-bit lengths, JSON
 metadata (at most 16 KiB), then image bytes (at most 2 MiB). Metadata carries
 session/page/revision/viewport identity and the page's CSS width and height;
-the image may have more pixels (twice each way from a current companion).
+the image may have more pixels (from a current companion, up to twice each
+way and at most 2560x1600).
 Clients must honor these fences. Input goes through `dev.browser.action`,
 never this stream.
 Late subscribers receive the latest complete frame of the active stream;
