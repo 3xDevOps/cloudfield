@@ -5,13 +5,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
 // unackedRelay is a server that never acknowledges a snapshot with a tree.
@@ -336,5 +342,142 @@ func TestAPollingWatchReportsHeadBesideASlowSnapshot(t *testing.T) {
 				t.Fatal("the watch reported no HEAD within 20 s")
 			}
 		})
+	}
+}
+
+// expiringContext reports its deadline passed once the file expire exists.
+// Its Done never closes, so no git it started is killed.
+type expiringContext struct {
+	context.Context
+	expire string
+}
+
+func (c expiringContext) Err() error {
+	if _, err := os.Stat(c.expire); err == nil {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// A watch outside a VM whose stats step ends while it counts the lines of
+// untracked files says the diff is not current rather than publish the
+// files it counted as current, and the retry publishes them all.
+func TestAStatsStepCutShortMarksANonVMDiffNotCurrent(t *testing.T) {
+	run := domain.RunID("run-stats-cut")
+	e, checkout := gitFilesCheckout(t, "ws-stats-cut", run)
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e.cfg.Bus = bus
+	e.mu.Lock()
+	e.registry[run] = runInfo{workspace: "ws-stats-cut", branch: "main"}
+	e.mu.Unlock()
+	sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunDiff}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := exec.LookPath(e.cfg.GitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`case " $* " in *" ls-files --others --exclude-standard -z "*) [ -e %[1]s/arm ] && /bin/rm %[1]s/arm && {
+	if [ "$1" = %[2]s ]; then %[3]q "$@"; else %[4]q "$@"; fi
+	rc=$?
+	: > %[1]s/expire
+	exit $rc
+} ;; esac`, dir, gitview.Command, self, real))
+	e.snapshotStep = 0
+	w := &diffWatch{e: e, run: run, checkout: checkout, base: meta.Base, baseBranch: "main", ctx: expiringContext{Context: t.Context(), expire: filepath.Join(dir, "expire")}}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	writeGitFile(t, filepath.Join(dir, "arm"), "")
+	w.snapshot()
+	if _, err = os.Stat(filepath.Join(dir, "expire")); err != nil {
+		t.Fatalf("the stats step never listed the untracked files: %v", err)
+	}
+	next := func() events.RunDiffPayload {
+		t.Helper()
+		select {
+		case ev := <-sub.Events():
+			return ev.Payload.(events.RunDiffPayload)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the snapshot published nothing")
+			return events.RunDiffPayload{}
+		}
+	}
+	if payload := next(); payload.Tree != "" || payload.NotCurrent == nil || !strings.Contains(payload.NotCurrent.Error, context.DeadlineExceeded.Error()) {
+		t.Fatalf("published %+v, want no tree and not_current naming the deadline", payload)
+	}
+	if !w.dirty {
+		t.Fatal("after the cut-short stats step the watch is not dirty; want it to retry")
+	}
+	w.ctx = t.Context()
+	w.snapshot()
+	payload := next()
+	if payload.Tree == "" || payload.NotCurrent != nil || !slices.ContainsFunc(payload.Files, func(f events.FileDiffStat) bool { return f.Path == "new.txt" }) {
+		t.Fatalf("the retry published %+v, want a tree whose files hold new.txt", payload)
+	}
+}
+
+// askingGuest answers Counted by calling call, then asking once whether the
+// workspace repository holds blob.
+type askingGuest struct {
+	packingGuest
+	blob string
+	call func()
+}
+
+func (g askingGuest) Counted(stream grpc.BidiStreamingServer[guestpb.CountedIn, guestpb.CountedOut]) error {
+	if _, err := stream.Recv(); err != nil {
+		return err
+	}
+	g.call()
+	if err := stream.Send(&guestpb.CountedOut{Kind: &guestpb.CountedOut_Query{Query: &guestpb.HeldQuery{Ids: []string{g.blob}, Start: true}}}); err != nil {
+		return err
+	}
+	_, err := stream.Recv()
+	return err
+}
+
+// The server's answer to a VM's question about what it holds ends with its
+// step when it waits for repository maintenance.
+func TestAHeldAnswerEndsWithItsStep(t *testing.T) {
+	var r *baseReceive
+	r = newBaseReceiveServing(t, func(checkout string) guestpb.GitServer {
+		return askingGuest{packingGuest: packingGuest{checkout: checkout}, blob: gitOutput(t, checkout, "rev-parse", "HEAD:notes.txt"), call: func() {
+			release, err := r.e.fenceRepo(context.Background(), r.repo)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			t.Cleanup(release)
+		}}
+	})
+	r.e.snapshotStep = time.Second
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.e.checkVMSnapshot(r.e.steps(context.Background()), baseRun, r.meta, r.store(t), events.RunDiffPayload{Tree: tree, Head: head}, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "wait for the maintenance") {
+			t.Fatalf("checkVMSnapshot = %v, want the held answer's wait for the maintenance to end", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("a held answer still waits for the maintenance 20 s into 1 s steps")
 	}
 }

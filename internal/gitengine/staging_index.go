@@ -112,8 +112,12 @@ func (e *Engine) keptIndex(ctx context.Context, store, checkout string, run doma
 	if _, statErr := os.Lstat(base); statErr == nil {
 		return index, base, nil
 	}
-	if err = os.Link(index, base); errors.Is(err, os.ErrNotExist) {
-		_, _, err = e.gitBareBoundedEnv(ctx, store, append(e.gitEnv(), "GIT_INDEX_FILE="+base), 0, "read-tree", "--empty")
+	// A checkout without an index seeds none.
+	if _, statErr := os.Lstat(index); errors.Is(statErr, os.ErrNotExist) {
+		_, _, err = e.gitBareBoundedEnv(ctx, store, append(e.gitEnv(), "GIT_INDEX_FILE="+index), 0, "read-tree", "--empty")
+	}
+	if err == nil {
+		err = os.Link(index, base)
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: keep the staging index of session %s: %w", run, err)
@@ -197,16 +201,24 @@ func (e *Engine) stagedSince(ctx context.Context, store, base, index string) ([]
 // dropIgnored takes out of index each path that base did not stage and an
 // ignore rule now leaves out, such as a file a failed attempt staged before
 // .gitignore named it: git add -A keeps a path once it is staged, and would
-// not have added it to base.
+// not have added it to base. A path under what is no longer a directory,
+// which check-ignore refuses, is left to git add -A, which removes it.
 func (e *Engine) dropIgnored(ctx context.Context, checkout, store, base, index string) error {
 	was, now, err := e.changedSince(ctx, store, base, index)
 	if err != nil {
 		return err
 	}
+	root, err := e.openCheckoutRoot(checkout)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	var added []byte
 	for path := range now {
-		if _, ok := was[path]; !ok {
-			added = append(append(added, path...), 0)
+		// check-ignore reads each path as a pathspec; ./ keeps a name such
+		// as :(literal)x from parsing as magic.
+		if _, ok := was[path]; !ok && !underNonDirectory(root, path) {
+			added = append(append(added, "./"+path...), 0)
 		}
 	}
 	if len(added) == 0 {
@@ -223,7 +235,11 @@ func (e *Engine) dropIgnored(ctx context.Context, checkout, store, base, index s
 	if err != nil || ignored == "" {
 		return err
 	}
-	_, _, err = e.runGitWith(ctx, call, []byte(ignored), 0, "update-index", "--force-remove", "-z", "--stdin")
+	var remove []byte
+	for path := range strings.SplitSeq(strings.TrimSuffix(ignored, "\x00"), "\x00") {
+		remove = append(append(remove, strings.TrimPrefix(path, "./")...), 0)
+	}
+	_, _, err = e.runGitWith(ctx, call, remove, 0, "update-index", "--force-remove", "-z", "--stdin")
 	return err
 }
 

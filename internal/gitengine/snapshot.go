@@ -188,7 +188,11 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		if formatErr != nil {
 			return nil, formatErr
 		}
-		listed, listedFound, ids, listErr := e.newFileBytes(ctx, root, held, format, files, limit-need, known)
+		counted := make(map[string]bool, len(found))
+		for _, entry := range found {
+			counted[entry.id] = true
+		}
+		listed, listedFound, ids, listErr := e.newFileBytes(ctx, root, held, format, files, limit-need, known, counted)
 		if listErr != nil {
 			return nil, unanswered(listErr, limitErr, limit)
 		}

@@ -157,7 +157,7 @@ func TestOnlyBytesKeepAReceiveAlive(t *testing.T) {
 	}
 	var steps []string
 	w = &idleResetWriter{w: io.Discard, reset: func() { steps = append(steps, "reset") }, stop: func() { steps = append(steps, "stop") }}
-	_, _ = w.answering(func(context.Context, []string) ([]string, error) {
+	_, _ = w.answering(sameContext(context.Background()), func(context.Context, []string) ([]string, error) {
 		steps = append(steps, "answer")
 		return nil, nil
 	})(context.Background(), []string{"a"})

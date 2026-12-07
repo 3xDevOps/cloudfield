@@ -679,3 +679,118 @@ func TestFailedAttemptsCountWhatTheyStaged(t *testing.T) {
 	}
 	t.Fatalf("no refusal for size after 4 failed attempts of 700 KiB each over a %d-byte limit", limit)
 }
+
+// The first capture of a checkout with no index of its own completes, with
+// the tree git add -A alone writes.
+func TestAFirstCaptureOfACheckoutWithoutAnIndexCompletes(t *testing.T) {
+	run := domain.RunID("run-no-index")
+	e, checkout := gitFilesCheckout(t, "ws-no-index", run)
+	if err := os.Remove(filepath.Join(checkout, ".git", "index")); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "new.txt"), []byte("new\n"))
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatalf("the first capture of a checkout without .git/index: %v", err)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, filepath.Join(store, "plain-index")); tree != want {
+		t.Fatalf("tree = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+}
+
+// A new name that reads as pathspec magic, and a path a failed attempt
+// staged under a directory since replaced by a symlink, give the tree git
+// add -A alone writes.
+func TestStagingSettlesPathsCheckIgnoreWouldRefuse(t *testing.T) {
+	t.Run("pathspec magic", func(t *testing.T) {
+		run := domain.RunID("run-magic")
+		e, checkout := gitFilesCheckout(t, "ws-magic", run)
+		if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+			t.Fatal(err)
+		}
+		writeOld(t, filepath.Join(checkout, ":(literal)x"), []byte("magic\n"))
+		plain := copyIndex(t, e, run)
+		tree, err := snapshotOnce(t, e, run, checkout)
+		if err != nil {
+			t.Fatalf("staging a top-level :(literal)x: %v", err)
+		}
+		if want := plainTree(t, e, checkout, plain); tree != want || !treeHolds(t, e, run, tree, ":(literal)x") {
+			t.Fatalf("tree = %s, want %s, the tree of git add -A alone", tree, want)
+		}
+	})
+	t.Run("parent became a symlink", func(t *testing.T) {
+		run := domain.RunID("run-parent-link")
+		e, checkout := gitFilesCheckout(t, "ws-parent-link", run)
+		if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+			t.Fatal(err)
+		}
+		writeOld(t, filepath.Join(checkout, "dir", "a.txt"), []byte("a\n"))
+		writeOld(t, filepath.Join(checkout, "other", "a.txt"), []byte("other\n"))
+		plain := copyIndex(t, e, run)
+		dir := batchWrapper(t, e)
+		writeGitFile(t, filepath.Join(dir, "hold"), "")
+		e.snapshotStep = 3 * time.Second
+		if _, err := snapshotOnce(t, e, run, checkout); err == nil {
+			t.Fatal("an attempt whose git add -A was cut short succeeded")
+		}
+		if !slices.ContainsFunc(batchesRun(t, dir), func(b batch) bool { return slices.Contains(batchPaths(t, dir, b.n), "dir/a.txt") }) {
+			t.Fatal("no batch of the failed attempt staged dir/a.txt")
+		}
+		if err := os.Remove(filepath.Join(dir, "hold")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(checkout, "dir")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("other", filepath.Join(checkout, "dir")); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := snapshotOnce(t, e, run, checkout)
+		if err != nil {
+			t.Fatalf("staging after dir became a symlink: %v", err)
+		}
+		if want := plainTree(t, e, checkout, plain); tree != want || treeHolds(t, e, run, tree, "dir/a.txt") {
+			t.Fatalf("tree = %s, want %s, the tree of git add -A alone", tree, want)
+		}
+	})
+}
+
+// A new blob under two paths, one staged by a failed attempt and one left
+// for the next, counts once against the limit.
+func TestABlobStagedAcrossAFailedAttemptCountsOnce(t *testing.T) {
+	run := domain.RunID("run-dup-blob")
+	e, checkout := gitFilesCheckout(t, "ws-dup-blob", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	const limit = 1 << 20
+	data := make([]byte, 700<<10)
+	if _, err := rand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "a.bin"), data)
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	e.snapshotStep = 3 * time.Second
+	stage := func() error {
+		lock := e.snapshotLock(run)
+		lock.Lock()
+		defer lock.Unlock()
+		_, _, err := e.stageSnapshotTreeLocked(e.steps(t.Context()), run, checkout, limit, ErrEvidenceStorageLimit)
+		return err
+	}
+	if err := stage(); err == nil || errors.Is(err, ErrEvidenceStorageLimit) {
+		t.Fatalf("the attempt with git add -A held = %v, want it cut short", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "b.bin"), data)
+	if err := stage(); err != nil {
+		t.Fatalf("staging %d new bytes under two paths over a %d-byte limit: %v", len(data), limit, err)
+	}
+}

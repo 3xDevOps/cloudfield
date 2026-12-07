@@ -125,13 +125,14 @@ func (e *Engine) lacked(ctx context.Context, held heldContent, ids []string) (ma
 // It stops as soon as that sum passes limit, so the sum is then a lower
 // bound. A file that changes while it is read counts as new. A file whose
 // stat matches its entry in known is not read again. The ids of files of at
-// least hashChunk it read or reused are returned for the next call.
-func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, held heldContent, format string, files []treeEntry, limit uint64, known map[string]treeEntry) (uint64, []treeEntry, map[string]treeEntry, error) {
+// least hashChunk it read or reused are returned for the next call. A blob
+// whose id counted holds is not counted again; counted takes each one this
+// call counts.
+func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, held heldContent, format string, files []treeEntry, limit uint64, known map[string]treeEntry, counted map[string]bool) (uint64, []treeEntry, map[string]treeEntry, error) {
 	var err error
 	slices.SortStableFunc(files, func(a, b treeEntry) int { return cmp.Compare(b.size, a.size) })
 	var need uint64
 	var found []treeEntry
-	counted := make(map[string]bool)
 	hashed := make(map[string]treeEntry)
 	for start := 0; start < len(files) && need <= limit; {
 		end, read := start, uint64(0)

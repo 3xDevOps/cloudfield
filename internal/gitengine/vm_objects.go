@@ -77,11 +77,14 @@ func (w *idleResetWriter) Write(p []byte) (int, error) {
 }
 
 // answering stops the timer while held answers: the server's own answer,
-// which may wait for a prune, is not the guest's silence.
-func (w *idleResetWriter) answering(held guest.Held) guest.Held {
+// which may wait for a prune, is not the guest's silence. Each answer is a
+// step of step instead.
+func (w *idleResetWriter) answering(step stepContext, held guest.Held) guest.Held {
 	return func(ctx context.Context, ids []string) ([]string, error) {
 		w.stop()
 		defer w.reset()
+		ctx, cancel := stepContext{ctx: ctx, limit: step.limit}.start()
+		defer cancel()
 		return held(ctx, ids)
 	}
 }
@@ -537,7 +540,7 @@ func (e *Engine) receiveVMObjects(step stepContext, run domain.RunID, store stri
 	progress := &idleResetWriter{w: stdin, reset: func() { idle.Reset(guestReceiveIdleTimeout) }, stop: func() { idle.Stop() }}
 	var sendErr error
 	if held != nil {
-		if sendErr = vmErr(g.CountedObjects(copyCtx, string(run), missing, present, progress.answering(held), progress, limit)); errors.Is(sendErr, guest.ErrPackTooLarge) {
+		if sendErr = vmErr(g.CountedObjects(copyCtx, string(run), missing, present, progress.answering(step, held), progress, limit)); errors.Is(sendErr, guest.ErrPackTooLarge) {
 			sendErr = fmt.Errorf("%w: %w", limitErr, sendErr)
 		}
 	} else {
