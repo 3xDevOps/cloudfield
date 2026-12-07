@@ -167,7 +167,7 @@ ignores it, so copy it and fill in the copy:
   past that goal. Keep pull requests small, and split a task where a part
   ships and is reviewed on its own, such as a refactor or a migration the
   change builds on. Never split one per file, per commit type or per review
-  finding. Most tasks are one to three pull requests; more needs the
+  finding. Most tasks are one or a few pull requests; more needs the
   go-ahead of the person who gave the task, and a plan they approved is
   that go-ahead for the cut it names. A brief that names two unrelated
   changes is two tasks.

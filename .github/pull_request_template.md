@@ -1,4 +1,4 @@
-<!-- First line: the goal, in one sentence. Most tasks are one to three pull requests. -->
+<!-- First line: the goal, in one sentence. Most tasks are one or a few pull requests. -->
 
 ## What it looks like
 
