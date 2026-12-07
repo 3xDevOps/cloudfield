@@ -472,6 +472,24 @@ test('says beside the patch that the diff is not current, until a snapshot succe
   expect(screen.queryByText(/^Diff not current/)).toBeNull()
 })
 
+test('dates the file count with the last verified snapshot while the diff is not current', async () => {
+  seed(ready)
+  vi.mocked(api.runPatch).mockResolvedValue({ run_id: active.id, base: 'abcdef1234567890', patch, truncated: false })
+  renderDiff()
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(10), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree1' }))
+  expect(await screen.findByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
+  const strip = screen.getByRole('group', { name: 'Changes' })
+  expect(strip.textContent).not.toContain('as of')
+
+  act(() => useStore.getState().noteDiffSnapshot(active.id, {
+    time: hour(11), files: [], notCurrent: { since: hour(11), error: 'git diff: exit status 128' },
+  }))
+  expect(strip.textContent).toContain(`as of ${clockTime(hour(10))}`)
+
+  act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(12), files: [{ path: 'cmd/main.go', additions: 1, deletions: 1 }], tree: 'tree2' }))
+  expect(strip.textContent).not.toContain('as of')
+})
+
 test('reads whether the diff is current when the view opens before any live snapshot', async () => {
   seed(ready)
   vi.mocked(api.workspaceTimeline).mockResolvedValue({

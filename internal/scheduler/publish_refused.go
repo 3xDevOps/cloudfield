@@ -127,8 +127,9 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 // recordKeptCheckouts makes kept, the repositories of ended r whose
 // checkouts its last cleanup kept for their unpublished commits, r's
 // checkout-kept rows; with none, as once cleanup removed the checkouts,
-// every such row goes. A repository with a row of another outcome keeps
-// it, and its retry. The timeline note is cleanupFailed's.
+// every such row goes, with keptRemovedNote. A repository with a row of
+// another outcome keeps it, and its retry. The note of a kept checkout is
+// cleanupFailed's.
 func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept []domain.PublishRefusal) {
 	s.publishRefusedMu.Lock()
 	defer s.publishRefusedMu.Unlock()
@@ -141,9 +142,7 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 		if h.Outcome != domain.PublishCheckoutKept || slices.ContainsFunc(kept, func(k domain.PublishRefusal) bool { return k.Key == h.Key }) {
 			continue
 		}
-		if err := s.cfg.Store.DeletePublishRefusal(ctx, r.ID, h.Key); err != nil {
-			slog.Warn("scheduler: drop a kept checkout", "run", r.ID, "repo", h.Key, "error", err)
-		}
+		s.dropPublishRefusalLocked(ctx, r.WorkspaceID, h, keptRemovedNote)
 	}
 	for _, k := range kept {
 		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == k.Key }); i >= 0 &&
@@ -159,10 +158,12 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 }
 
 // publishedNote is the timeline's note once a refused branch is published,
-// and goneNote once nothing of the session is kept to publish it from.
+// goneNote once nothing of the session is kept to publish it from, and
+// keptRemovedNote once cleanup removed a checkout it had kept.
 const (
-	publishedNote = "Cloudfield published branch %s, which it did not publish when the session ended."
-	goneNote      = "Cloudfield no longer tries to publish branch %s: the session's checkout or its workspace repository is gone."
+	publishedNote   = "Cloudfield published branch %s, which it did not publish when the session ended."
+	goneNote        = "Cloudfield no longer tries to publish branch %s: the session's checkout or its workspace repository is gone."
+	keptRemovedNote = "Cloudfield removed the checkout it kept for branch %s."
 )
 
 // goRetryRefusedPublishes retries, off the supervisor's loop, the refused
@@ -192,10 +193,93 @@ func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 			for n < len(rows) && rows[n].Run == rows[0].Run {
 				n++
 			}
-			s.retryRefusedPublish(s.superCtx, rows[0].Run, rows[:n:n])
+			if err := s.retryHeldPublishes(s.superCtx, rows[0].Run, rows[:n:n]); err != nil {
+				slog.Warn("scheduler: retry a refused publish", "run", rows[0].Run, "error", err)
+			}
 			rows = rows[n:]
 		}
 	})
+}
+
+// retryHeldPublishes retries those of rows, run's unpublished branches,
+// that it still holds unchanged, or all it holds when rows is nil. One
+// retry of run runs at a time, so a person's and the hourly pass's never
+// publish the same branch together nor act on a row the other changed.
+func (s *Scheduler) retryHeldPublishes(ctx context.Context, run domain.RunID, rows []domain.PublishRefusal) error {
+	unlock, err := s.lockPublishRetry(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	held, err := s.cfg.Store.ListPublishRefusals(ctx, run)
+	if err != nil {
+		return fmt.Errorf("read session %s's unpublished branches: %w", run, err)
+	}
+	if rows != nil {
+		held = slices.DeleteFunc(held, func(h domain.PublishRefusal) bool {
+			return !slices.ContainsFunc(rows, func(r domain.PublishRefusal) bool { return r.Key == h.Key && r.UpdatedAt.Equal(h.UpdatedAt) })
+		})
+	}
+	if len(held) > 0 {
+		s.retryRefusedPublish(ctx, run, held)
+	}
+	return nil
+}
+
+// lockPublishRetry waits, until ctx ends, for the retry of run's
+// unpublished branches under way to end, and makes the caller's the one
+// under way until unlock.
+func (s *Scheduler) lockPublishRetry(ctx context.Context, run domain.RunID) (unlock func(), err error) {
+	for {
+		s.publishRefusedMu.Lock()
+		busy, ok := s.publishRetries[run]
+		if !ok {
+			done := make(chan struct{})
+			if s.publishRetries == nil {
+				s.publishRetries = make(map[domain.RunID]chan struct{})
+			}
+			s.publishRetries[run] = done
+			s.publishRefusedMu.Unlock()
+			return func() {
+				s.publishRefusedMu.Lock()
+				delete(s.publishRetries, run)
+				s.publishRefusedMu.Unlock()
+				close(done)
+			}, nil
+		}
+		s.publishRefusedMu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for the other try to publish session %s's branches: %w", run, ctx.Err())
+		}
+	}
+}
+
+// RetryPublish retries now, as the hourly pass does, every unpublished
+// branch of run, which has ended on this server, and answers them as its
+// page shows them after the try. The try runs to its end, for at most
+// protocol.RunRepublishTimeout or until shutdown, whether or not the caller
+// waits.
+func (s *Scheduler) RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), protocol.RunRepublishTimeout)
+	defer cancel()
+	defer context.AfterFunc(s.superCtx, cancel)()
+	err := s.retryHeldPublishes(ctx, run.ID, nil)
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("publish session %s's branches again: the try did not end within %s; the server tries again within the hour", run.ID, protocol.RunRepublishTimeout)
+	}
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read session %s after publishing its branches again: %w", run.ID, err)
+	}
+	if !r.Status.Terminal() {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is %s again; Cloudfield publishes its branch as it ends", r.ID, r.Status)}
+	}
+	return s.publishRefusals(ctx, r)
 }
 
 // retryRefusedPublish publishes again each of rows, the unpublished
@@ -235,8 +319,7 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 		})
 	}
 	for _, row := range rows {
-		// Checkout cleanup publishes a kept checkout, and records it.
-		if row.Outcome == domain.PublishCheckoutKept || row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID) {
+		if s.retryReason(r, row) != "" {
 			continue
 		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
@@ -269,33 +352,50 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	}
 }
 
+// retryReason is why neither the hourly pass nor a person's retry tries
+// row of ended r again, or "" when they do.
+func (s *Scheduler) retryReason(r *domain.Run, row domain.PublishRefusal) string {
+	switch {
+	case row.Outcome == domain.PublishCheckoutKept:
+		return "Cloudfield keeps the session's checkout, since its commits are not published, and tries again when it next cleans up checkouts, not when asked to publish again."
+	case row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID):
+		return "The changes are on the session VM's disk, which the server keeps until a commit of them succeeds or the session is deleted; publishing again does not commit a VM's changes. Relaunch, or cfd reopen <session-id>, starts its VM from that disk."
+	}
+	return ""
+}
+
 // PublishRefusals are the branches of an ended session Cloudfield has not
-// published, as its page shows them; none while it runs. Only the outcomes
-// the dashboard can tell apart go out; the timeline gives the others.
+// published, as its page shows them; none while it runs, or when they
+// cannot be read.
 func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
 	if !run.Status.Terminal() {
 		return nil
 	}
-	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run.ID)
+	out, err := s.publishRefusals(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: read a session's refused publishes", "run", run.ID, "error", err)
-		return nil
+	}
+	return out
+}
+
+// publishRefusals are the branches of ended run Cloudfield has not
+// published, as its page shows them.
+func (s *Scheduler) publishRefusals(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read session %s's unpublished branches: %w", run.ID, err)
 	}
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
-		switch r.Outcome {
-		case domain.PublishRefused, domain.PublishBranchMoved, domain.PublishBranchDeleted:
-		default:
-			continue
-		}
 		shown := protocol.PublishRefusal{
 			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound, Error: r.Failure,
-			Note: s.cfg.Git.PublishRefusalNote(r),
+			Note: s.cfg.Git.PublishRefusalNote(r), RetryReason: s.retryReason(run, r),
 		}
+		shown.Retry = shown.RetryReason == ""
 		if r.Outcome == domain.PublishRefused {
 			shown.Command = s.cfg.Git.PublishRefusalCommand(r)
 		}
 		out = append(out, shown)
 	}
-	return out
+	return out, nil
 }

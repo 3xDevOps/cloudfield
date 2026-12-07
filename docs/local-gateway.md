@@ -860,12 +860,34 @@ another `run.status` completion.
 
 An ended session's snapshot also carries `publish_refusals` while Cloudfield
 has not published one of its branches, apart from `reason`: one entry per
-repository with `branch`, `outcome` (`refused`, `branch-moved` or
-`branch-deleted`), `head`, `size` (a lower bound unless `whole`), `bound`,
-`command`, which raises the bound enough, for a refusal, and `note`, the
-words of [Teams](teams.md). A `workspace.timeline` note starting
-`Cloudfield did not publish branch `, `Cloudfield published branch ` or
-`Cloudfield no longer tries to publish branch ` marks a change to it.
+repository with `branch`, `outcome` (`refused`, `branch-moved`,
+`branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
+`head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
+raises the bound enough, for a refusal, `error`, git's error of a failed
+commit or publish or the server's for a kept checkout, `note`, the words
+of [Teams](teams.md), and `retry`, true when `run.republish` tries it;
+when false, `retry_reason` says why, as for a VM's failed commit and a
+kept checkout. A `workspace.timeline` note
+starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
+`Cloudfield no longer tries to publish branch `,
+`Cloudfield could not commit the session's changes `,
+`Cloudfield could not publish commit `,
+`Cloudfield keeps this session's checkout ` or
+`Cloudfield removed the checkout it kept ` marks a change to it.
+
+`run.republish` accepts `{"run_id":"..."}` and tries every such branch of
+the session with `retry` again now, as the server's hourly try does, then answers
+`{"publish_refusals":[...]}` with what is still unpublished, `[]` once
+none is left: each was published, or the session's checkout or workspace
+repository it would be published from is gone; the session's timeline
+notes which. It uses the `Kill` capability, as `run.close`
+does, and only a person calls it: a connector and the assistant are
+refused with `-32001`, and a session's agent cannot reach it. A session
+that has not ended, or one on another machine, is refused with `-32002`,
+as is one reopened while the try ran. The try waits for another try of the
+same session, never of another one, and runs for at most 5 minutes,
+whether or not the caller waits; past that the call fails and the hourly
+try goes on.
 
 #### Independent execution and input state
 
@@ -2318,15 +2340,20 @@ counted the same way); in a VM session both bound every file. These limits do
 not evict history.
 A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
 minutes, which include waiting for the server to record it, and the VM
-computes no file stats: the server computes them from the tree. The server
-records a VM's snapshot within one 30-second limit. On an Azure D4s_v4,
-40,000 changed files and a 100 MiB file were recorded; 80,000 were recorded
-in one of two runs; 120,000 were staged in the VM but never recorded. A
-change set the server cannot record in 30 seconds can fail that record on
-every retry, so no snapshot of it is recorded; a retry after an earlier
-attempt already sent its objects can still record it. The 4 minutes are a margin of
+computes no file stats: the server computes them from the tree. The
+server's record of a VM's snapshot has no limit of its own: the copy of its
+objects ends after 2 minutes without a byte, and every other step has 30
+seconds: the setup with the wait for the workspace repository's
+maintenance, index-pack once the pack has arrived, each check of the
+received objects, the ancestry check, the file list, the publish, each ref
+update and each answer to the VM's question of which content the server
+already holds. Before these limits, one 30-second limit bounded the whole
+record, and on an Azure D4s_v4 40,000 changed files and a 100 MiB file were
+recorded, 80,000 were recorded in one of two runs, and 120,000 were staged
+in the VM but never recorded. A record that fails marks the diff not
+current (below). The 4 minutes are a margin of
 about twice the estimated 115 seconds of one attempt at 120,000 files (85
-seconds of staging and the server's 30), not a measured fit; a polling
+seconds of staging and the 30 the server's record then had), not a measured fit; a polling
 watch can spend up to 30 more seconds reporting HEAD before the attempt.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
@@ -2365,10 +2392,31 @@ no longer shows the checkout. It publishes once when snapshots start failing
 and again only when the error text changes, keeping `since`, and retries on
 the watch's timer. The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
-session's snapshot store carries that across a server restart. Only the server's watch of
-a checkout on its own disk sets the field: a session in a VM publishes none,
-and the server drops one a VM sends. Memory notes, session context and file
-overlaps read the newest `run.diff` without `not_current`.
+session's snapshot store carries that across a server restart. Only the
+server sets the field. For a session in a VM it does so when the VM reports
+a snapshot without a tree, when the server cannot record one, and when the
+changed files of a recorded tree are too many to list within 16 MiB of
+`git diff --raw --numstat` output. The server still records and
+acknowledges such a tree; only its list is not current, until a tree whose
+files are listed is acknowledged, and the same tree sent again publishes
+nothing. `since` is the server's time of the first such failure, kept until
+a tree whose files are listed is acknowledged, and `error`
+is one of the server's own sentences, such as `120000 files changed: too
+many to list.` with the count from the server's own git; the failure itself
+goes only to the server log, quoted with `%q`. The `not-current` file is
+written before the state is published and removed before a current list
+is, and a server that starts over one publishes it again. A VM's snapshot
+without a tree may carry `not_current.error`, its own error; the server
+takes only that text from it and publishes it as `not_current.reported`:
+valid UTF-8 with control and format characters (invisible, direction and
+joiner characters among them) removed, each run of white space one space,
+at most 1 KiB. The
+dashboard shows it as plain text after "Reported by the session:", the CLI
+quotes it, and the server log quotes it with `%q`; nothing on the server
+acts on it. An older VM that sends no error has its `snapshot_error` shown
+there instead. Memory notes, session context and file overlaps read the
+newest `run.diff` without `not_current`, so a VM session keeps its last
+verified file list while its diff is not current.
 
 ```json
 {"run_id":"run_01H...","base":"9f2c1e...","patch":"diff --git a/main.go b/main.go\n...","truncated":false,"fork_tree":"4b825d..."}
@@ -2390,8 +2438,10 @@ overlaps read the newest `run.diff` without `not_current`.
   when a requested tree has expired from retained snapshot history (possibly
   before checkout cleanup), or when rendering ran past the engine's 30s
   ceiling (`run.patch: rendering the diff took longer than 30s: ...`) - the
-  same bound a diff snapshot's git work gets on the server's disk, because staging re-hashes every
-  untracked file and a worktree holding a large un-ignored tree would
+  same bound a diff snapshot's git work gets on the server's disk, because
+  staging re-hashes every untracked file, and every tracked one once each
+  time the checkout's git index changes, and a worktree holding a large
+  un-ignored tree would
   otherwise be unbounded. Any other failure returns `run.patch:` followed by
   the engine's error, including the Git command and its output.
 

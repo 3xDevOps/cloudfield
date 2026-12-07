@@ -568,7 +568,8 @@ func TestKVMHelperOutlivesConnectionsHungUpAtBirth(t *testing.T) {
 // recorded it, holds all of big.bin's 100 MiB and the line "changed" added
 // to each of the files under src, as the tests' edit writes them. It
 // returns when that run.diff arrived, and when the run.diff of key with a
-// tree before it did, or the zero time.
+// tree before it did, or the zero time. It logs each run.diff of key that
+// says the diff is not current.
 func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, within time.Duration) (arrived, previous time.Time) {
 	t.Helper()
 	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
@@ -581,7 +582,11 @@ func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, with
 		select {
 		case ev := <-h.diffs:
 			at := time.Now()
-			tree := ev.Payload.(events.RunDiffPayload).Tree
+			p := ev.Payload.(events.RunDiffPayload)
+			if ev.RunID == domain.RunID(key) && p.NotCurrent != nil {
+				t.Logf("diff not current since %s: %s; reported by the session: %q", p.NotCurrent.Since.Format(time.RFC3339), p.NotCurrent.Error, p.NotCurrent.Reported)
+			}
+			tree := p.Tree
 			if ev.RunID != domain.RunID(key) || tree == "" {
 				continue
 			}

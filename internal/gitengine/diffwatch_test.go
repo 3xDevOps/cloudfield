@@ -29,9 +29,9 @@ func TestDiffWatchRefreshDoesNotSpinWhenTreeIdle(t *testing.T) {
 }
 
 func TestVMDiffCannotSayNotCurrent(t *testing.T) {
-	p, err := decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up"}}`))
-	if err != nil || p.NotCurrent != nil {
-		t.Fatalf("decoded = %+v, %v; want no not_current", p, err)
+	p, reported, err := decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up"}}`))
+	if err != nil || p.NotCurrent != nil || reported != "made up" {
+		t.Fatalf("decoded = %+v, %q, %v; want no not_current and only its error as the session's text", p, reported, err)
 	}
 }
 

@@ -1869,7 +1869,7 @@ a copy of the database taken while it runs can miss committed transactions.
 Each `<run-id>.diffsnap/` of an ended session reads its fork point from
 `repos/`, so back up and restore the two together. While a session's
 checkout still exists, its `.diffsnap/` reads objects from
-`checkout-reader/`, which the server keeps level with the object files of
+`checked-objects/`, which the server keeps level with the object files of
 `checkouts/<run-id>/.git`, so back up that checkout with it. With `session-runtime vm`, also back
 up `vm/images/tags.json` and `vm/images/bases/local-*/`, the environments
 members saved; they are sparse disks, so copy them with `tar --sparse` or

@@ -3985,6 +3985,20 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
+An ended session with a branch Cloudfield has not published
+(`publish_refusals`) gets a **Branch not published** box per branch under
+the header (`components/unpublished-branches.tsx`). It names what happened:
+a failed commit, a failed publish of a named commit, the bound's refusal with
+the command that raises it, a member who moved or deleted the branch, or a
+checkout the server keeps. Git's error of a failed one, and the server's
+for a kept checkout, is plain text in a wrapped monospace block. A box whose
+entry has `retry` has **Publish again** for whoever may close the session
+(`allowed('kill', …)`); one without says the entry's `retry_reason`
+instead. **Publish again** calls `run.republish`: while it runs every box's button is disabled
+and the pressed one reads **Publishing…**; its answer replaces the boxes, and
+a refusal shows under the pressed button as `Publish again failed: <error>`.
+A timeline note that a branch's outcome changed re-reads the session.
+
 The actions, in order:
 
 1. The state's one primary action, filled in the focused tile and secondary
@@ -4371,7 +4385,10 @@ the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
 A snapshot with `not_current` replaces the bar with one `state-failed` line,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
-until a snapshot succeeds; the phone header's Changes tab says "not current"
+until a snapshot succeeds; under it, `not_current.reported`, the error a
+session's VM gave for its failed snapshot, follows "Reported by the
+session:" as plain text in muted monospace in its own element (`SessionReported`). The phone
+header's Changes tab says "not current"
 in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout, and while the Changes
 [panel](#panels) is open beside Chat in the same tile; a
@@ -5776,8 +5793,11 @@ both what it renders and the overlap set the conflict chips read.
   server's error and "The changes below are from the last diff that
   loaded."; the next snapshot or **Refresh** asks again. While the newest
   `run.diff` carries `not_current`, a `failed` `Callout` above the patch
-  says "Diff not current since 14:02: " and the server's error; the next
-  snapshot that succeeds removes it. The view learns of one from before the
+  says "Diff not current since 14:02: " and the server's error, then the
+  session's own report as in the changes bar; the next snapshot that
+  succeeds removes it. Meanwhile the toolbar's file count ends in "as of
+  13:58", the server's time on the newest `run.diff` that was current.
+  The view learns of one from before the
   page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never

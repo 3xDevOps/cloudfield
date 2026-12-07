@@ -500,7 +500,7 @@ export function RunHeader({
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
-        <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
+        <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
         {dialogs}
       </>
     )
@@ -582,7 +582,7 @@ export function RunHeader({
       </div>
       <RunLineage run={run} />
       <RunRetention run={run} className="border-b border-seam px-4 py-2" />
-      <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
+      <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>

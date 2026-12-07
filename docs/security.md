@@ -271,11 +271,17 @@ folders they borrow read-only (the checkout reader, and the workspace
 repository's for evidence, for the session-end commit and for a history
 whose checkout is removed), git with its loader and libraries, `/dev/null`
 and `/dev/urandom`. Git reads the checkout's objects only through the
-checkout reader, `checkouts/<run-id>.diffsnap/checkout-reader/objects/`:
-before each read the server brings it up to date with hard links to the
-checkout's loose objects and complete packs (`.pack` with its `.idx`, and
-that pack's `.rev` and `.bitmap`), each opened without following a link
-and only when it is a regular file, or with a copy where a link is refused.
+checkout reader, `checkouts/<run-id>.diffsnap/checked-objects/objects/`:
+before each read the server brings it up to date with the checkout's loose
+objects and complete packs, each opened without following a link and only
+when it is a regular file. No object from the checkout is visible to git
+until it is named by its content: a loose object is copied once its
+content hashes to its name, and a pack is linked from the workspace
+repository when that holds a pack of the same bytes, or else indexed again
+with `git index-pack` from the open file into a quarantine; the checkout's
+own `.idx`, `.rev` and `.bitmap` are never read. `git fsck` then checks
+each object's format, not that the objects it names exist
+([failure-handling.md](failure-handling.md)).
 A git that reads the checkout's work tree borrows only
 the checkout reader and the command's scratch folders: the
 session-end commit stages there and moves the tree it wrote, as a pack, to

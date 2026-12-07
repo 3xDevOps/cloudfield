@@ -50,6 +50,8 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		{events.TimelinePayload{Kind: events.TimelineReport, Outcome: "waiting", WaitingFor: "ci", Summary: "CI on PR 12"}, "waiting for ci: CI on PR 12"},
 		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "git diff: exit status 128"}},
 			"diff not current since 2026-12-06 14:02:00: git diff: exit status 128"},
+		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "gitengine: the session's VM could not take a snapshot of its checkout", Reported: "git add: disk full"}},
+			`diff not current since 2026-12-06 14:02:00: gitengine: the session's VM could not take a snapshot of its checkout; reported by the session: "git add: disk full"`},
 	} {
 		raw, err := json.Marshal(tc.payload)
 		if err != nil {
