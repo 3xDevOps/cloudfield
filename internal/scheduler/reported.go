@@ -78,17 +78,31 @@ type closeSpec struct {
 	// reportedOnly closes only a live run whose reported success awaits
 	// review, checked under the locks Relaunch and setReview take.
 	reportedOnly bool
+	// allowed, when set, is asked under the same locks, and its error
+	// refuses the close.
+	allowed func() error
 	// note is written on the timeline of a live session this close ends
 	// with its work committed and its sandbox kept, and of no other.
 	note string
 	// acknowledged is the boot error a person was shown before closing
 	// (CloseRunAnyway).
 	acknowledged string
+	// wrote, when set, is set once this close writes its outcome.
+	wrote *bool
+}
+
+func (c closeSpec) written() {
+	if c.wrote != nil {
+		*c.wrote = true
+	}
 }
 
 func (c closeSpec) cause() finishCause {
 	if c.reported {
 		return causeReported
+	}
+	if c.allowed != nil {
+		return causeParent
 	}
 	return memberCause(c.actor)
 }

@@ -9,7 +9,7 @@ const original = globalThis.ResizeObserver
 const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent')
 
 /** Returns a resize: every observed element reports its size again. */
-export function sizedViewport(height = 600, row = 32): () => void {
+export function sizedViewport(height = 600, row = 32, width = 800): () => void {
   Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
     configurable: true,
     get(this: HTMLElement) {
@@ -23,7 +23,7 @@ export function sizedViewport(height = 600, row = 32): () => void {
       const size = target.tagName === 'LI' ? row : height
       const report = () =>
         this.callback(
-          [{ target, contentRect: { width: 800, height: size } } as unknown as ResizeObserverEntry],
+          [{ target, contentRect: { width, height: size } } as unknown as ResizeObserverEntry],
           this as unknown as ResizeObserver,
         )
       reports.push(report)

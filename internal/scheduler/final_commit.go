@@ -13,7 +13,8 @@ import (
 )
 
 // A session's final commit and the publish after it each get their own
-// budget, so a slow commit leaves the publish all of its own.
+// budget, so a slow commit leaves the publish all of its own. The commit
+// before a cleanup removes a checkout gets the commit's.
 const (
 	finalCommitTimeout  = time.Minute
 	finalPublishTimeout = time.Minute

@@ -404,6 +404,24 @@ func TestCaptureBeforeCleanupRemovesRefusedCheckoutOnlyWhenSaved(t *testing.T) {
 	}
 }
 
+// TestCaptureBeforeCleanupKeepsACheckoutWithRefusedObjects has the capture
+// fail on checkout objects the server refused: cleanup still runs, and its
+// keeping of the checkout is the error.
+func TestCaptureBeforeCleanupKeepsACheckoutWithRefusedObjects(t *testing.T) {
+	svc, _, git := newEvidenceTestService(t, &evidenceTestTranscript{}, time.Now)
+	git.captureErr = fmt.Errorf("gitengine: capture evidence tree for session run-1: %w: made-up", gitengine.ErrObjectsRefused)
+	kept := fmt.Errorf("gitengine: keep the checkout of session run-1: %w", gitengine.ErrCheckoutKept)
+	cleaned := false
+	cleanup := func(context.Context) error {
+		cleaned = true
+		return kept
+	}
+	req := Request{RunID: "run-1", Trigger: store.EvidenceFinish, IdempotencyKey: "idem-1"}
+	if _, err := svc.CaptureBeforeCleanup(context.Background(), req, cleanup); !cleaned || !errors.Is(err, gitengine.ErrCheckoutKept) {
+		t.Fatalf("capture of refused objects: cleaned = %v, err = %v", cleaned, err)
+	}
+}
+
 func TestCaptureRetainsTranscriptBeforeCleanup(t *testing.T) {
 	transcript := &evidenceTestTranscript{data: []byte("cast header\noutput\n")}
 	svc, _, git := newEvidenceTestService(t, transcript, func() time.Time { return time.Date(2026, 9, 13, 0, 0, 0, 0, time.UTC) })

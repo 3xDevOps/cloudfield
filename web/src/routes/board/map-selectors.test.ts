@@ -12,14 +12,14 @@ it('exposes each run of a family while Board retains one triage card', () => {
       run({ id: 'missing-parent-child', parent_run_id: 'hidden' }),
     ),
   })
-  const input = { workspace: workspace.id, mineOnly: false, ctx }
+  const input = { workspace: workspace.id, owner: '', ctx }
   const cards = mapRuns(input).cards
   expect(cards.map((card) => card.run.id).sort()).toEqual(['child', 'missing-parent-child', 'run_parent'])
   expect(cards.every((card) => !card.childRuns && card.children.length === 0)).toBe(true)
   expect(board(input).columns.flatMap((column) => column.cards).map((card) => card.run.id).sort()).toEqual(['missing-parent-child', 'run_parent'])
 })
 
-it('keeps Needs you global while workspace and Mine filter individual working and finished runs', () => {
+it('keeps Needs you global while workspace and the owner filter narrow individual working and finished runs', () => {
   const ctx = stateContext({ runs: runRecords(
     run({ id: 'mine' }),
     run({ id: 'teammate', member_id: bob.id }),
@@ -29,12 +29,12 @@ it('keeps Needs you global while workspace and Mine filter individual working an
     run({ id: 'archived-teammate', member_id: bob.id, status: 'merged', archived_at: '2026-10-01T00:00:00Z' }),
     run({ id: 'live-with-archive', archived_at: '2026-10-01T00:00:00Z' }),
   ) })
-  const filtered = mapRuns({ workspace: workspace.id, mineOnly: true, ctx })
-  expect(filtered.cards.map((card) => card.run.id).sort()).toEqual(['live-with-archive', 'mine', 'needs-you-elsewhere'])
+  const filtered = mapRuns({ workspace: workspace.id, owner: bob.id, ctx })
+  expect(filtered.cards.map((card) => card.run.id).sort()).toEqual(['needs-you-elsewhere', 'teammate'])
   expect(filtered.cards.find((card) => card.run.id === 'needs-you-elsewhere')?.workspaceName).toBe(otherWorkspace.name)
   expect(filtered.cards.filter((card) => card.visiting).map((card) => card.run.id)).toEqual(['needs-you-elsewhere'])
-  expect(filtered.archivedCards.map((card) => card.run.id)).toEqual(['archived'])
-  const all = mapRuns({ workspace: '', mineOnly: false, ctx })
+  expect(filtered.archivedCards.map((card) => card.run.id)).toEqual(['archived-teammate'])
+  const all = mapRuns({ workspace: '', owner: '', ctx })
   expect(all.cards.map((card) => card.run.id).sort()).toEqual(['elsewhere', 'live-with-archive', 'mine', 'needs-you-elsewhere', 'teammate'])
   expect(all.cards.find((card) => card.run.member_id === alice.id)?.workspaceName).toBe(workspace.name)
   expect(all.archivedCards.map((card) => card.run.id).sort()).toEqual(['archived', 'archived-teammate'])

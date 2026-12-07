@@ -512,9 +512,9 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		if err := os.Rename(filepath.Join(p.guestDir, "snapshot.part"), filepath.Join(p.checkout, "snapshot.bin")); err != nil {
 			t.Fatal(err)
 		}
-		gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.SnapshotError != "" })
-		if !strings.Contains(gap.SnapshotError, "exceeds 128 MiB") {
-			t.Fatalf("snapshot past the limit for an old server = %q, want the size gap", gap.SnapshotError)
+		gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
+		if !strings.Contains(gap.NotCurrent.Reported, "exceeds storage limit") {
+			t.Fatalf("snapshot past the limit for an old server = %+v, want the diff not current for its size", gap.NotCurrent)
 		}
 		if n := liar.heldSent.Load(); n != 0 {
 			t.Fatalf("the guest sent %d held events to a server that cannot answer them", n)

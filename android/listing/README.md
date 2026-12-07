@@ -17,7 +17,7 @@ So before the first submission there must be:
 1. A Tailscale account created for the review, whose sign-in details go in the
    App access form.
 2. A tailnet with that account on it and an always-on machine running
-   `aether-server` with `web-port` set, so the dashboard is served over HTTPS
+   `cloudfield-server` with `web-port` set, so the dashboard is served over HTTPS
    at the machine's MagicDNS name
    ([docs/install.md](../../docs/install.md#first-boot)).
 3. A member on that server for the review account, approved, with a role that

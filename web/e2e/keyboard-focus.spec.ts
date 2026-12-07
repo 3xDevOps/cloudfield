@@ -265,7 +265,7 @@ test('resizing the sidebar follows the pointer delta and keeps minimum controls 
   for (const control of [
     sidebar.getByRole('button', { name: 'Search', exact: true }),
     sidebar.getByRole('button', { name: 'New session', exact: true }),
-    sidebar.getByRole('button', { name: 'Mine', exact: true }),
+    sidebar.getByRole('combobox', { name: 'Session owner' }),
   ]) {
     const box = await control.boundingBox()
     if (!box) throw new Error('a minimum-width sidebar control did not render')

@@ -42,8 +42,10 @@ reported done is not announced; the next one is.
 
 A `pr` target is `{"kind": "pr", "repo": "owner/name", "number": 7}`, with
 an optional `run_id` for the session that opened it. A session target's `pr_merged`
-and `ci` follow every pull request the session recorded (`run.pr.create`), and
-start the moment it records one.
+and `ci` follow every pull request recorded for the session, through
+`run.pr.create` or found as one its agent opened with `gh`
+([coordination.md](coordination.md#native-git-and-pull-requests)), and start the
+moment one is recorded.
 
 The server reads GitHub with the watch owner's own `gh` login in their
 Cloudfield home, the one `cfd github connect` sets up (see

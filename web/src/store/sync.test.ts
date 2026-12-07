@@ -585,7 +585,7 @@ describe('hydrate', () => {
     expect(s.pausedRuns).toEqual({ run_1: true, run_2: false })
     expect(s.pausedRuns.run_3).toBeUndefined()
 
-    const { columns } = board({ workspace: s.activeWorkspace, mineOnly: false, ctx: stateContextOf(s, Date.now()) })
+    const { columns } = board({ workspace: s.activeWorkspace, owner: '', ctx: stateContextOf(s, Date.now()) })
     const working = columns.find((c) => c.key === 'working')
     expect(working?.cards.find((c) => c.run.id === 'run_1')?.state).toBe('paused')
     expect(working?.cards.find((c) => c.run.id === 'run_2')?.state).toBe('working')
@@ -1492,7 +1492,7 @@ describe('applyEvent', () => {
   // the ones the store has not read now sit. The connection reads the lists again once its queue has drained.
   it('marks the lists stale when a session it does not hold, or holds without its subsessions, is archived or deleted', async () => {
     const store = createRootStore()
-    const history = [runHistory({ finished: 4, finished_mine: 4 })]
+    const history = [runHistory({ finished: 4 })]
     const lead = run({ id: 'run_lead', status: 'merged', subsessions: { finished: 2, failed: 0 } })
     const listed = { runs: [run(), lead], history }
     await hydrate(store, fakeApi({ runList: vi.fn(async () => listed) }))
@@ -1665,6 +1665,20 @@ describe('applyEvent', () => {
     expect(store.getState().runs.run_1.publish_refusals).toEqual([deleted])
     vi.mocked(client.runGet).mockResolvedValue(run())
     await applyEvent(store, note(7, 'Cloudfield published branch b, which it did not publish when the session ended.'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+    const failed = { ...deleted, outcome: 'publish-failed' as const, error: 'fatal: cannot lock ref', note: 'Cloudfield could not publish commit h to branch b' }
+    vi.mocked(client.runGet).mockResolvedValue(run({ publish_refusals: [failed] }))
+    await applyEvent(store, note(8, 'Cloudfield could not publish commit h to branch b:\nfatal: cannot lock ref'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([failed])
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(9, 'Cloudfield no longer tries to publish branch b: the session\'s checkout or its workspace repository is gone.'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
+    const kept = { ...deleted, outcome: 'checkout-kept' as const, error: 'gitengine: keep the checkout: disk full', retry: false, retry_reason: 'kept' }
+    vi.mocked(client.runGet).mockResolvedValue(run({ publish_refusals: [kept] }))
+    await applyEvent(store, note(10, 'Cloudfield keeps this session\'s checkout and tries again later: gitengine: keep the checkout: disk full'), client)
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([kept])
+    vi.mocked(client.runGet).mockResolvedValue(run())
+    await applyEvent(store, note(11, 'Cloudfield removed the checkout it kept for branch b.'), client)
     expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
   })
   it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
@@ -2484,7 +2498,7 @@ describe('connect', () => {
 
   // A load answers the newest finished sessions of every workspace together, so the one on screen may hold none of its own.
   it('reads the active workspace\'s own finished sessions after a load left them behind', async () => {
-    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 1, finished_mine: 1 })
+    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 1 })
     const runList = vi.fn(async (params: { workspace_id?: string; before?: string } = {}) => params.before
       ? { runs: [run({ id: 'run_old', workspace_id: params.workspace_id, status: 'merged' })], history: [left(params.workspace_id!)] }
       : { runs: [run()], history: [left(workspace.id, '9.run_x'), left(otherWorkspace.id, '9.run_x')] })
@@ -2507,20 +2521,21 @@ describe('connect', () => {
     }
   })
 
-  // Mine is kept across reloads, and only a click on Show older reads on past other members' rows.
-  it('reads one page of the active workspace on a load while Mine is on, however far back the viewer\'s own sessions sit', async () => {
-    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 500, finished_mine: 1 })
+  // The owner filter is kept across reloads, and only a click on Show older reads on past other members' rows.
+  it('reads one page of the active workspace on a load while an owner is chosen, however far back their sessions sit', async () => {
+    const owners = [{ member_id: alice.id, finished: 499, archived: 0, failed: 0, archived_failed: 0 }, { member_id: bob.id, finished: 1, archived: 0, failed: 0, archived_failed: 0 }]
+    const left = (id: string, next?: string) => runHistory({ workspace_id: id, next_before: next, finished: 500, owners })
     let pages = 0
     const runList = vi.fn(async (params: { workspace_id?: string; before?: string } = {}) => {
       if (!params.before) return { runs: [run()], history: [left(workspace.id, '9.run_x'), left(otherWorkspace.id, '9.run_x')] }
       const id = `run_b${++pages}`
       return {
-        runs: [run({ id, workspace_id: params.workspace_id, member_id: bob.id, status: 'merged' })],
+        runs: [run({ id, workspace_id: params.workspace_id, status: 'merged' })],
         history: [left(params.workspace_id!, pages < 5 ? `${pages}.${id}` : undefined)],
       }
     })
     const store = createRootStore()
-    store.setState({ mineOnly: true })
+    store.setState({ ownerFilter: bob.id })
     const stop = connect(store, fakeApi({ runList, workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
     try {
       await subscribe()
@@ -2535,7 +2550,7 @@ describe('connect', () => {
   // A list re-read answers what the server held when it started and replaces every session, so the events behind it wait
   // for it as they do for a load: applied meanwhile, an archive would be undone and a new session dropped.
   it('holds the events that follow a list re-read until its answer is in the store', async () => {
-    const history = [runHistory({ finished: 3, finished_mine: 3, next_before: '9.run_x' })]
+    const history = [runHistory({ finished: 3, next_before: '9.run_x' })]
     const held = run({ id: 'run_held', status: 'merged' })
     const reread = Promise.withResolvers<RunListResult>()
     let lists = 0
@@ -2572,7 +2587,7 @@ describe('connect', () => {
   })
 
   it('loads again when a list re-read fails, so the lists do not stay stale', async () => {
-    const history = [runHistory({ finished: 3, finished_mine: 3 })]
+    const history = [runHistory({ finished: 3 })]
     let lists = 0
     const runList = vi.fn(async () => {
       if (++lists === 2) throw new ApiError(500, 'run.list: store busy')

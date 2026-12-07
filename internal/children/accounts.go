@@ -258,7 +258,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 		if err != nil {
 			return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
 		}
-		return launchSpec{}, denied("%s; aether-internal subsession options lists the agents and accounts that are on", offDetail(p.settings.Off, req.Harness, account, name))
+		return launchSpec{}, denied("%s; %s subsession options lists the agents and accounts that are on", offDetail(p.settings.Off, req.Harness, account, name), s.cfg.Runs.RunCLI(ctx, p.parent.ID))
 	}
 	choices, err := s.agentChoices(ctx, p.owner, account)
 	if err != nil {
@@ -277,7 +277,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	spec := launchSpec{harness: req.Harness, account: account, login: login, mode: mode, model: req.Model, fallback: p.parent.Fallback}
 	defaultMode, err := s.cfg.Runs.DefaultMode(ctx, p.owner, spec.account, spec.harness)
 	if err != nil {
-		return launchSpec{}, invalid("agent %q: %s; aether-internal subsession options lists the agents", req.Harness, err.Error())
+		return launchSpec{}, invalid("agent %q: %s; %s subsession options lists the agents", req.Harness, err.Error(), s.cfg.Runs.RunCLI(ctx, p.parent.ID))
 	}
 	if spec.mode == "" {
 		spec.mode = defaultMode

@@ -675,6 +675,11 @@ func fileRevision(content []byte) string {
 	sum := sha256.Sum256(content)
 	return fmt.Sprintf("%x", sum[:])
 }
+
+// stagedFilePrefix names the file a save writes beside its target before
+// the rename; earlier releases wrote .aether-file-.
+const stagedFilePrefix = ".cloudfield-file-"
+
 func writeCheckoutFile(e *Engine, checkout, name string, content io.Reader, revision string) (FileRead, error) {
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
@@ -705,7 +710,7 @@ func writeCheckoutFile(e *Engine, checkout, name string, content io.Reader, revi
 		}
 		mode = oldInfo.Mode().Perm()
 	}
-	tmp := ".aether-file-" + rand.Text()
+	tmp := stagedFilePrefix + rand.Text()
 	file, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return FileRead{}, fmt.Errorf("gitengine: stage checkout file: %w", err)
@@ -789,7 +794,7 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 	if err != nil {
 		return FileRead{}, err
 	}
-	scratch, err := os.MkdirTemp("", "aether-file-index-")
+	scratch, err := os.MkdirTemp("", "cloudfield-file-index-")
 	if err != nil {
 		return FileRead{}, fmt.Errorf("gitengine: create file index: %w", err)
 	}
@@ -892,7 +897,7 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
 
-	dir, err := os.MkdirTemp("", "aether-file-diff-")
+	dir, err := os.MkdirTemp("", "cloudfield-file-diff-")
 	if err != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch index for session %s: %w", run, err)
 	}

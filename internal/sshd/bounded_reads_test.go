@@ -890,3 +890,63 @@ func TestRunListPagesInTheOrderListsShow(t *testing.T) {
 		t.Errorf("run.list without top_level starts with %s, history %+v; want the newest finished session and the same failed count", every.Runs[1].ID, every.History[0])
 	}
 }
+
+// TestRunListCountsEachOwnersSessions: history splits its counts by the
+// member who owns each session, so a dashboard filters its lists by anyone,
+// and the _mine counts stay the caller's share for older dashboards. A
+// member whose only finished session counts toward nothing has no entry.
+func TestRunListCountsEachOwnersSessions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newTestEnv(t, nil)
+	_, bob := addMember(t, e, "bob", domain.RoleCollaborator, false)
+	_, cy := addMember(t, e, "cy", domain.RoleCollaborator, false)
+	at := time.Now().UTC()
+	finish := func(owner domain.MemberID, status domain.RunStatus, child string) domain.RunID {
+		t.Helper()
+		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: owner, Task: "port the ledger", Harness: "claude", Mode: domain.LaunchTUI, Status: status, FinishedAt: &at}
+		if child == "" {
+			if err := e.store.CreateRun(ctx, r); err != nil {
+				t.Fatalf("create session: %v", err)
+			}
+			return r.ID
+		}
+		reserved, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{
+			ParentRunID: e.run.ID, RootRunID: e.run.ID, TreeKey: string(e.run.ID), WorkspaceID: e.ws.ID,
+			OwnerID: owner, AccountID: owner, Harness: "claude", Mode: domain.LaunchTUI, Task: "subtask",
+			IdempotencyKey: child, RequestHash: child,
+		})
+		if err != nil {
+			t.Fatalf("reserve subsession: %v", err)
+		}
+		r.ID = reserved.RunID
+		if err = e.db.CreateRunWithID(ctx, r); err != nil {
+			t.Fatalf("create subsession: %v", err)
+		}
+		return r.ID
+	}
+	finish(e.member.ID, domain.RunMerged, "")
+	finish(e.member.ID, domain.RunFailed, "")
+	finish(bob.ID, domain.RunMerged, "")
+	if _, err := e.store.SetRunArchived(ctx, finish(bob.ID, domain.RunInterrupted, ""), &at); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	finish(bob.ID, domain.RunFailed, "bob-child")
+	finish(cy.ID, domain.RunMerged, "cy-child")
+
+	var res protocol.RunListResult
+	if err := controlClient(t, e).Call(protocol.MethodRunList, protocol.RunListParams{TopLevel: true}, &res); err != nil || len(res.History) != 1 {
+		t.Fatalf("run.list history = %+v, %v; want the one workspace", res.History, err)
+	}
+	h := res.History[0]
+	own := protocol.RunOwnerCounts{MemberID: string(e.member.ID), Finished: 2, Failed: 1}
+	want := []protocol.RunOwnerCounts{own, {MemberID: string(bob.ID), Finished: 1, Archived: 1, Failed: 1, ArchivedFailed: 1}}
+	slices.SortFunc(want, func(a, b protocol.RunOwnerCounts) int { return strings.Compare(a.MemberID, b.MemberID) })
+	if !slices.Equal(h.Owners, want) || h.Finished != 3 || h.Archived != 1 || h.Failed != 2 || h.ArchivedFailed != 1 {
+		t.Errorf("history = %+v; want 3 finished rows, 1 archived, 2 failed with bob's subsession, 1 archived failed, owners %+v", h, want)
+	}
+	mine := protocol.RunOwnerCounts{MemberID: string(e.member.ID), Finished: h.FinishedMine, Archived: h.ArchivedMine, Failed: h.FailedMine, ArchivedFailed: h.ArchivedFailedMine}
+	if mine != own {
+		t.Errorf("history _mine counts = %+v, want the caller's owners entry %+v", mine, own)
+	}
+}

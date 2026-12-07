@@ -15,6 +15,7 @@ import type {
   LinearTeam,
   AttentionItem,
   QuestionAnswerResult,
+  QuestionHistoryItem,
   BudgetReport,
   ChildLimits,
   ChildSettings,
@@ -75,6 +76,7 @@ import type {
   MergeProposal,
   Overlap,
   PresenceEntry,
+  PublishRefusal,
   PullResult,
   PullSwitchResult,
   RecordedPullRequest,
@@ -788,6 +790,8 @@ export const api = {
   questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
   questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
+  /** `before` is the `next` of the page before. */
+  questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
@@ -1170,6 +1174,9 @@ export const api = {
     call<{ run: Run }>('run.archive', { run_id: runID, archived }).then((r) => r.run),
   runRelaunch: (runID: string) =>
     call<{ run: Run }>('run.relaunch', { run_id: runID }).then((r) => r.run),
+  /** Publishes an ended session's unpublished branches again now; answers those still unpublished. */
+  runRepublish: (runID: string) =>
+    call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),
   runSeen: (runID: string) =>
     call<{ run: Run }>('run.seen', { run_id: runID }).then((r) => r.run),
   /** The server's push key, and whether the browser behind `endpoint` is subscribed. */

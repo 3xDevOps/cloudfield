@@ -185,7 +185,7 @@ func TestARecordGivesUpOnAHeldSnapshotLock(t *testing.T) {
 	defer cancel()
 	recorded := make(chan error, 1)
 	go func() {
-		_, err := e.recordWatchSnapshot(ctx, run, "",
+		_, err := e.recordWatchSnapshot(ctx, 0, run, "",
 			func() (string, bool, error) { return "", false, errors.New("staged while another held the lock") },
 			func(string) error { return nil })
 		recorded <- err

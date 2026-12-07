@@ -39,10 +39,10 @@ E2E_ARGS ?=
 # admission and internal/runtime/docker_browser.go.
 BROWSER_IMAGE ?= aether/browser:test
 BROWSER_RUN = docker run --rm --init --user 1000:1000 \
-	--network none --ipc private --shm-size 256m --read-only \
+	--network none --ipc private --shm-size 512m --read-only \
 	--cap-drop ALL --security-opt no-new-privileges=true \
 	--security-opt 'seccomp=$(CURDIR)/internal/runtime/browser_seccomp.json' \
-	--cpus 1 --memory 1g --memory-swap 1g --pids-limit 256 \
+	--cpus 1 --memory 1536m --memory-swap 1536m --pids-limit 256 \
 	--tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777 \
 	--entrypoint node '$(BROWSER_IMAGE)'
 

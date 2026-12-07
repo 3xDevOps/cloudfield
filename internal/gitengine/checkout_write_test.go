@@ -855,10 +855,11 @@ func TestUnchangedFetchLeavesTheRefAlone(t *testing.T) {
 	}
 }
 
-// TestCommitKeepsTheIndexTime commits a checkout with nothing to stage whose
-// index is older than now: the index git sees afterwards keeps that time,
-// through the scratch copy and back.
-func TestCommitKeepsTheIndexTime(t *testing.T) {
+// TestCommitGivesTheIndexTheTimeItsEntriesWereChecked commits a checkout
+// with nothing to stage whose index is older than now: the server checks
+// every entry against its file, so the index git sees afterwards has the
+// time of that check, through the scratch copy and back.
+func TestCommitGivesTheIndexTheTimeItsEntriesWereChecked(t *testing.T) {
 	e, checkout := writeCheckout(t, "ws-index-time", "run-index-time")
 	entries := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := os.Chtimes(filepath.Join(checkout, "file.txt"), entries, entries); err != nil {
@@ -870,6 +871,7 @@ func TestCommitKeepsTheIndexTime(t *testing.T) {
 	if err := os.Chtimes(index, old, old); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now().Truncate(time.Second)
 	if commit, err := e.CommitAll(t.Context(), "run-index-time", "wip", domain.GitIdentity{}, nil); err != nil || commit != "" {
 		t.Fatalf("CommitAll = %q, %v; want nothing to commit", commit, err)
 	}
@@ -877,8 +879,8 @@ func TestCommitKeepsTheIndexTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.ModTime().Equal(old) {
-		t.Fatalf("index time = %v, want %v", info.ModTime(), old)
+	if info.ModTime().Before(start) {
+		t.Fatalf("index time = %v, want the commit's check at %v or later", info.ModTime(), start)
 	}
 }
 

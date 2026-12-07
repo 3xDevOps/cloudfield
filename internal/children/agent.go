@@ -246,7 +246,7 @@ func (s *Service) receipt(ctx context.Context, c *domain.ChildReservation, err e
 	case child.State == protocol.ChildQueued && child.Error != "":
 		next = "Waiting to start, which it does by itself when the server has room. " + next + " The server's refusal: " + child.Error
 	case child.State == protocol.ChildQueued:
-		next = "Queued until one of this session's subsessions finishes (aether-internal subsession options shows the limits). " + next
+		next = "Queued until one of this session's subsessions finishes (" + s.cfg.Runs.RunCLI(ctx, c.ParentRunID) + " subsession options shows the limits). " + next
 	}
 	return protocol.ChildReceipt{Child: child, Next: next}, nil
 }
@@ -351,11 +351,26 @@ func (s *Service) attached(ctx context.Context, id domain.RunID) (*domain.ChildR
 	return c, nil
 }
 
+// stillAttached is attached's refusal, for the scheduler to ask where it
+// acts on the child, which can be after the parent's call has ended.
+func (s *Service) stillAttached(ctx context.Context, id domain.RunID) func() error {
+	ctx = context.WithoutCancel(ctx)
+	return func() error {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_, err := s.attached(checkCtx, id)
+		return err
+	}
+}
+
 // stop cancels a queued child or stops a started one on its parent's say-so.
 func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 	switch c.State {
 	case domain.ChildQueued:
-		err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
+		if _, err := s.attached(ctx, c.RunID); err != nil {
+			return err
+		}
+		err := s.cfg.Store.SetAttachedChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
 		if err == nil {
 			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
 			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
@@ -380,10 +395,7 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 		if err != nil {
 			return err
 		}
-		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, func() error {
-			_, err := s.attached(ctx, c.RunID)
-			return err
-		})
+		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
 	}
 	return nil
 }
@@ -401,12 +413,18 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	// ended. One still kept may hold commits that publish refused, such as
 	// at the workspace's bound: those are published now, or the fetch fails
 	// saying why, rather than return the branch without them.
+	if _, err = s.attached(ctx, c.RunID); err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
+	}
 	if !r.Status.Terminal() {
 		if _, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
 		}
 	} else if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the ended subsession's kept commits: %w", err))
+	}
+	if _, err = s.attached(ctx, c.RunID); err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
 	commit, err := s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)

@@ -1,6 +1,6 @@
 [Unit]
-Description=Aether edge: finish an update a reboot interrupted
-Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/edge.md#automatic-updates
+Description=Cloudfield edge: finish an update a reboot interrupted
+Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#automatic-updates
 Wants=network-online.target
 After=network-online.target docker.service
 

@@ -89,7 +89,7 @@ func prompt(s Scenario) string {
 		p = s.History + "\n\n" + p
 	}
 	if len(s.ViewContext) > 0 {
-		p = "<aether-view-context>" + string(s.ViewContext) + "</aether-view-context>\n" + p
+		p = "<cloudfield-view-context>" + string(s.ViewContext) + "</cloudfield-view-context>\n" + p
 	}
 	return p
 }

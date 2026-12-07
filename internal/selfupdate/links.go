@@ -28,6 +28,7 @@ var newNames = []struct {
 	{"aether", "cloudfield", true},
 	{"aether-server", "cloudfield-server", true},
 	{"aether", "cfd", false},
+	{"aether-server", "cfd-server", false},
 }
 
 // Beside returns the file named name in self's directory with its

@@ -97,7 +97,7 @@ func TestDictationTranscribe(t *testing.T) {
 	}
 	perr := call(e.member.ID, clip, nil)
 	if perr == nil || perr.Code != protocol.CodeUnavailable ||
-		!strings.Contains(perr.Message, filepath.Join(dir, "install.json")) || !strings.Contains(perr.Message, dictation.InstallCommand) {
+		!strings.Contains(perr.Message, filepath.Join(dir, "install.json")) || !strings.Contains(perr.Message, dictation.InstallCommand()) {
 		t.Fatalf("not installed = %v; want unavailable naming the manifest and the install command", perr)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
@@ -212,7 +212,7 @@ func TestDictationStream(t *testing.T) {
 	chunk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat(audioMarker, dictation.MaxChunkBytes/len(audioMarker))))
 
 	perr := call(protocol.DictationStreamParams{Session: "dict-0001", AudioBase64: chunk})
-	if perr == nil || perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, dictation.InstallCommand) {
+	if perr == nil || perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, dictation.InstallCommand()) {
 		t.Fatalf("not installed = %v; want unavailable naming the install command", perr)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {

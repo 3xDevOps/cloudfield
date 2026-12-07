@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 )
 
 // CommandName is the name a message gives for the command that runs the
@@ -20,6 +21,30 @@ func CommandName(self string) string {
 	}
 	return "aether"
 }
+
+// ServerCommandName is the name a message gives for the server command
+// that runs the binary at self, a path with its symlinks resolved:
+// "cfd-server" where RunsAs proves it, else "cloudfield-server", which
+// the installer, every update and every start under systemd link.
+func ServerCommandName(self string) string {
+	if RunsAs(self, "cfd-server") {
+		return "cfd-server"
+	}
+	return "cloudfield-server"
+}
+
+// ServerCommand is ServerCommandName of the running binary, as the first
+// call in the process finds it.
+var ServerCommand = sync.OnceValue(func() string {
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return "cloudfield-server"
+	}
+	return ServerCommandName(self)
+})
 
 // RunsAs reports whether name, as a shell finds it, runs the binary at
 // self through the name Link made beside it. Another program of that

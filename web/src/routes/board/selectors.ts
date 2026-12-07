@@ -7,9 +7,9 @@ import { extraRepoCount, repoLabel } from '@/lib/repos'
 import { groupLabel, groupOf, presentRun, type RunGroup } from '@/lib/status'
 import type { Workspace } from '@/lib/types'
 import { useStore } from '@/store'
-import { useStateContext } from '@/store/hooks'
+import { useOwnerFilter, useStateContext } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { hiddenByMine, listedRuns, runGroups, runRows, runTrees, type RunRow, type RunTree, type RunsInput } from '@/store/selectors'
+import { hiddenByOwner, listedRuns, ownedBy, runGroups, runRows, runTrees, type RunRow, type RunTree, type RunsInput } from '@/store/selectors'
 
 export type BoardCard = RunTree
 
@@ -23,7 +23,7 @@ interface BoardData {
   columns: BoardColumn[]
   /** Finished, archived runs in scope - hidden from Finished, shown behind its toggle. */
   archivedCards: BoardCard[]
-  hiddenByMine: boolean
+  hiddenByOwner: boolean
 }
 
 const at = (iso: string) => Date.parse(iso)
@@ -32,7 +32,7 @@ function archivedRows(s: RunsInput): RunRow[] {
   const rows: RunRow[] = []
   for (const run of Object.values(s.ctx.runs)) {
     if (s.workspace && run.workspace_id !== s.workspace) continue
-    if (s.mineOnly && run.member_id !== s.ctx.viewerID) continue
+    if (!ownedBy(s.ctx, run, s.owner)) continue
     if (!run.archived_at || !isTerminal(run.status)) continue
     const shown = presentRun(run, s.ctx)
     rows.push({
@@ -61,18 +61,18 @@ export function board(s: RunsInput): BoardData {
     archivedCards: runTrees(archivedRows(s)).sort(
       (a, b) => at(b.run.archived_at ?? '') - at(a.run.archived_at ?? ''),
     ),
-    hiddenByMine: hiddenByMine(s),
+    hiddenByOwner: hiddenByOwner(s),
   }
 }
 
-/** A map card; `visiting` marks a Needs you run shown only because Needs you ignores scope and Mine. */
+/** A map card; `visiting` marks a Needs you run shown only because Needs you ignores scope and the owner filter. */
 export interface MapCard extends BoardCard {
   visiting: boolean
 }
 
 export function mapRuns(s: RunsInput): { cards: MapCard[]; archivedCards: MapCard[] } {
   const inScope = (run: RunRecord) =>
-    (!s.workspace || run.workspace_id === s.workspace) && (!s.mineOnly || run.member_id === s.ctx.viewerID)
+    (!s.workspace || run.workspace_id === s.workspace) && ownedBy(s.ctx, run, s.owner)
   const individual = (row: RunRow): MapCard => ({
     ...row,
     children: [],
@@ -101,29 +101,29 @@ function reuseCards(previous: Map<string, BoardCard>) {
 
 export function useMapRuns(workspace: string) {
   const ctx = useStateContext()
-  const mineOnly = useStore((s) => s.mineOnly)
+  const owner = useOwnerFilter()
   const cards = useRef(new Map<string, BoardCard>())
   return useMemo(() => {
-    const data = mapRuns({ workspace, mineOnly, ctx })
+    const data = mapRuns({ workspace, owner, ctx })
     const { next, keep } = reuseCards(cards.current)
     cards.current = next
     return { cards: data.cards.map(keep), archivedCards: data.archivedCards.map(keep) }
-  }, [workspace, mineOnly, ctx])
+  }, [workspace, owner, ctx])
 }
 
 export function useBoard(): BoardData {
   const ctx = useStateContext()
   const workspace = useStore((s) => s.activeWorkspace)
-  const mineOnly = useStore((s) => s.mineOnly)
+  const owner = useOwnerFilter()
   const cards = useRef(new Map<string, BoardCard>())
   return useMemo(() => {
-    const data = board({ workspace, mineOnly, ctx })
+    const data = board({ workspace, owner, ctx })
     const { next, keep } = reuseCards(cards.current)
     for (const column of data.columns) column.cards = column.cards.map(keep)
     data.archivedCards = data.archivedCards.map(keep)
     cards.current = next
     return data
-  }, [workspace, mineOnly, ctx])
+  }, [workspace, owner, ctx])
 }
 
 function candidates(runs: RunRecord[], workspaces: Record<string, Workspace>): RunActionCandidate[] {
@@ -131,7 +131,7 @@ function candidates(runs: RunRecord[], workspaces: Record<string, Workspace>): R
 }
 
 // The bulk actions sweep the whole workspace whoever owns the run: Needs you
-// spans workspaces and Mine hides teammates' runs, so the columns cannot be used.
+// spans workspaces and the owner filter hides others' runs, so the columns cannot be used.
 export function finishedRuns(workspace: string, ctx: StateContext): RunActionCandidate[] {
   const rows = listedRuns(workspace, ctx).filter((row) => row.group === 'finished')
   return candidates(rows.map((row) => row.run), ctx.workspaces)

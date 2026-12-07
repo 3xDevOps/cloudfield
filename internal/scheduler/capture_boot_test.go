@@ -181,11 +181,20 @@ func (g *vmCheckoutGit) CommitAll(ctx context.Context, run domain.RunID, message
 
 func (g *vmCheckoutGit) HostCheckout(domain.RunID) bool { return false }
 
+func (g *vmCheckoutGit) IsVMCheckout(domain.RunID) bool { return true }
+
 func (g *vmCheckoutGit) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
 	g.mu.Lock()
 	delete(g.final, run)
 	g.mu.Unlock()
 	return g.fakeGit.StartDiffWatch(ctx, workspace, run)
+}
+
+func (g *vmCheckoutGit) ForgetFinalTrees(run domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.final, run)
+	return nil
 }
 
 func (g *vmCheckoutGit) evidenceErr(run domain.RunID) error {
@@ -321,6 +330,39 @@ func TestAFailedCloseCommitIsMadeByBootingTheVM(t *testing.T) {
 	}
 	if e.rt.byName(string(run.ID)) != nil {
 		t.Fatal("Release kept the closed VM")
+	}
+}
+
+// A stop of a session no scheduler supervises commits before it stops the
+// session; when the stop then fails, the session runs on, so a capture of
+// its VM once it is down boots it instead of taking that commit.
+func TestAFailedStopAfterItsCommitLeavesTheStoppedVMToBoot(t *testing.T) {
+	t.Parallel()
+	e, vr, vg, _ := newVMEnv(t, nil)
+	run, c := e.launchFake(t, "child before recovery")
+	waitFor(t, "the VM running", func() bool { return containerState(c) == "running" })
+	if err := e.sched.Close(); err != nil {
+		t.Fatalf("Close scheduler: %v", err)
+	}
+	recovered := e.newScheduler(t, vr, newFakePTY())
+	detached := errors.New("handed off meanwhile")
+	// The first check, before the commit, passes; the re-check after it fails.
+	var checks atomic.Int32
+	allowed := func() error {
+		if checks.Add(1) == 1 {
+			return nil
+		}
+		return detached
+	}
+	if err := recovered.StopForParent(t.Context(), run.ID, "run-parent", allowed); !errors.Is(err, detached) {
+		t.Fatalf("stop of a child handed off meanwhile = %v, want %v", err, detached)
+	}
+	if got := e.git.commitsFor(run.ID); len(got) != 1 {
+		t.Fatalf("the stop committed %q, want one commit before it failed", got)
+	}
+	vr.setDown(c.id, true)
+	if err := vg.evidenceErr(run.ID); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("evidence of the stopped VM = %v, want a boot of it asked for", err)
 	}
 }
 

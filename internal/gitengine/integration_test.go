@@ -280,7 +280,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	}
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
 	if got, _ := e.git(ctx, checkout, "config", cfgBase); got != base {
-		t.Errorf("aether.base = %q, want %q", got, base)
+		t.Errorf("%s = %q, want %q", cfgBase, got, base)
 	}
 
 	// Duplicate create and bad base branch both fail.
@@ -436,8 +436,9 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 
 // TestAgentCannotRedirectPublish is the SBP-001 attack: the run checkout is
 // bind-mounted into the container, so the agent owns its .git/config. It
-// rewrites aether.branch/aether.workspace to point at another workspace's
-// main and commits hostile content. Publication must follow the server's
+// rewrites the branch and workspace keys, under both the cloudfield and the
+// earlier aether names, to point at another workspace's main and commits
+// hostile content. Publication must follow the server's
 // own identity record, leaving both mains untouched.
 func TestAgentCannotRedirectPublish(t *testing.T) {
 	e := newTestEngine(t, nil)
@@ -457,7 +458,7 @@ func TestAgentCannotRedirectPublish(t *testing.T) {
 	victim2 := bareRevParse(t, e, "ws2", "refs/heads/main")
 
 	// The agent rewrites the checkout's own config and commits.
-	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD"} {
+	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD", "aether.branch": "main", "aether.workspace": "ws2", "aether.base": "HEAD"} {
 		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
 			t.Fatal(err)
 		}

@@ -117,6 +117,7 @@ type QuestionStore interface {
 	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*Question, error)
 	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*Question, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*Question, error)
+	ClosedQuestionsOwnedBy(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID, before *QuestionCursor, limit int) ([]*Question, error)
 	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error)
 	SupersedeNeedsInputPostedBy(ctx context.Context, run domain.RunID, posted time.Time) ([]*Question, error)
 }
@@ -605,6 +606,55 @@ func (d *DB) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSin
 		return nil, fmt.Errorf("store: questions of sessions: %w", err)
 	}
 	return out, nil
+}
+
+// QuestionCursor is the last question of a page of closed questions.
+type QuestionCursor struct {
+	ClosedAt time.Time
+	ID       string
+}
+
+// ClosedQuestionsOwnedBy lists up to limit closed questions of member's
+// sessions in workspaces, the last closed first, after before unless it is
+// nil.
+func (d *DB) ClosedQuestionsOwnedBy(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID, before *QuestionCursor, limit int) ([]*Question, error) {
+	if len(workspaces) == 0 {
+		return nil, nil
+	}
+	query, args, err := closedQuestionsQuery(member, workspaces, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: closed questions of %s: %w", member, err)
+	}
+	rows, err := d.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: closed questions of %s: %w", member, err)
+	}
+	out, err := scanQuestions(rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: closed questions of %s: %w", member, err)
+	}
+	return out, nil
+}
+
+// closedQuestionsQuery names its index for the reason endedUnopenedQuery
+// does.
+func closedQuestionsQuery(member domain.MemberID, workspaces []domain.WorkspaceID, before *QuestionCursor, limit int) (string, []any, error) {
+	ids, err := json.Marshal(workspaces)
+	if err != nil {
+		return "", nil, err
+	}
+	query := `SELECT ` + questionCols + ` FROM questions INDEXED BY idx_questions_closed
+		WHERE owner_member_id = ? AND state <> 'open' AND workspace_id IN (SELECT value FROM json_each(?))`
+	args := []any{member, string(ids)}
+	if before != nil {
+		var at int64
+		if at, err = encodeTime(before.ClosedAt); err != nil {
+			return "", nil, err
+		}
+		query += ` AND (closed_at, id) < (?, ?)`
+		args = append(args, at, before.ID)
+	}
+	return query + ` ORDER BY closed_at DESC, id DESC LIMIT ?`, append(args, limit), nil
 }
 
 func scanQuestions(rows *sql.Rows) ([]*Question, error) {

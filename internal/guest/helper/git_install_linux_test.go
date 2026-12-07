@@ -81,6 +81,9 @@ func TestOnlyASparesSwitchStoresItsObjectsLooseThenSyncsItsCheckout(t *testing.T
 	if got := runGit(t, spareCheckout, "rev-parse", "HEAD"); got != base || !loose(spareCheckout, base) {
 		t.Errorf("the spare's new base %s: HEAD is %s, loose %v; want it loose", base, got, loose(spareCheckout, base))
 	}
+	if got := runGit(t, spareCheckout, "config", "cloudfield.base"); got != base {
+		t.Errorf("the spare's cloudfield.base = %q, want its new base %q", got, base)
+	}
 	select {
 	case dir := <-synced:
 		if dir != spareCheckout || len(synced) != 0 {

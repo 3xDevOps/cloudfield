@@ -107,7 +107,7 @@ ok "release-check through the entrypoint still starts aether-edge: $(head -n 1 "
 # 2. Without configuration it refuses to start and says why.
 status=0
 rt run --rm "$image" >"$work/out" 2>&1 || status=$?
-if [ "$status" -ne 1 ] || ! grep -q -- '^aether-edge: --signin-origin must be https://host\[:port\], not ""; set it or CLOUDFIELD_EDGE_SIGNIN_ORIGIN' "$work/out"; then
+if [ "$status" -ne 1 ] || ! grep -q -- '^cloudfield-edge: --signin-origin must be https://host\[:port\], not ""; set it or CLOUDFIELD_EDGE_SIGNIN_ORIGIN' "$work/out"; then
 	fail "with no configuration: exit $status, want 1 naming --signin-origin: $(cat "$work/out")"
 fi
 ok "no configuration: $(cat "$work/out")"
