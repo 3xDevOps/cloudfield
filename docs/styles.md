@@ -568,7 +568,7 @@ Use compact workbench geometry rather than landing-page ornament:
   with no fill; identity colour stays on the shared avatars. The **N needs
   you** and **N failed** chips are small buttons on their state's soft fill,
   a 20% mix of the state colour on hover and while open. The Sessions toolbar
-  wraps its counts, scope, Mine, archive and camera controls on phones. Live
+  wraps its counts, scope, archive and camera controls on phones. Live
   presentation updates do not move nodes or reset the camera.
 
 At 390px every operation remains available through compact navigation or
@@ -606,7 +606,9 @@ available width rather than assuming every label fits a breakpoint, and
 keep Home outside the overflow menu. The header and sidebar use
 `bg-chrome` with seams against the content; navigation rows have muted icons
 and the open page in `bg-selection`. **New session** at the sidebar's top is the
-only filled button in the shell.
+only filled button in the shell. Under it one row holds **Search**, a button
+drawn with `field` so it reads as a search field, and the owner filter's
+`SelectTrigger`, the same height and border beside it.
 Session rows carry a shaped `StatusDot`, a 6×7px owner mark (a right-pointing
 triangle in the owner's colour, 4px from the dot and from the title), the
 agent's title, a compact age ("15m") in `text-ui-sm` muted tabular figures

@@ -26,11 +26,14 @@ import { Legend } from '@/routes/board/lanes/legend'
 import { buildLanes, coarseMetrics, fineMetrics, reuseLanes, type LanesModel, type RunLane } from '@/routes/board/lanes/model'
 import { statusChanges } from '@/routes/board/lanes/segments'
 import { useLaneAgents, useLaneHistory } from '@/routes/board/lanes/use-lane-data'
+import { OwnerHidden } from '@/routes/board/empty-board'
 import { useMapRuns, type BoardCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { useStateContext } from '@/store/hooks'
+import { useOwnerFilter, useStateContext } from '@/store/hooks'
 import { historyBudgetFor, laneEdgeKinds, laneWindows, type LaneEdgeKind, type LaneWindow } from '@/store/lanes'
 import { readFinishedSince, useOlderRuns } from '@/store/run-history'
+import { leftFor } from '@/store/runs'
+import { hiddenByOwner } from '@/store/selectors'
 
 const phone = '(max-width: 767px)'
 const minute = 60_000
@@ -100,8 +103,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   const workspaceName = useStore((s) => s.workspaces[s.activeWorkspace]?.name ?? s.activeWorkspace)
   const allWorkspaces = useStore((s) => s.boardMapAllWorkspaces)
   const setAllWorkspaces = useStore((s) => s.setBoardMapAllWorkspaces)
-  const mineOnly = useStore((s) => s.mineOnly)
-  const setMineOnly = useStore((s) => s.setMineOnly)
+  const owner = useOwnerFilter()
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const dead = useStore((s) => s.streamDead)
@@ -171,14 +173,16 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   }, [history.byWorkspace])
   // The finished rows the server holds past the pages read: all older than the window, so each section counts them as ended before it.
   const unread = useStore(useShallow((s) => {
+    const viewer = s.info?.member.id
+    const key = showArchived ? 'archived' : 'finished'
     let rows = 0
     let mine = 0
     for (const [id, left] of Object.entries(s.runsLeft)) {
       if (scope && id !== scope) continue
-      rows += showArchived ? left.archived : left.finished
-      mine += showArchived ? left.archivedMine : left.finishedMine
+      rows += leftFor(left, owner, s)[key]
+      if (viewer && (!owner || owner === viewer)) mine += leftFor(left, viewer, s)[key]
     }
-    return { rows: s.mineOnly ? mine : rows, mine }
+    return { rows, mine }
   }))
   const previousModel = useRef<LanesModel | null>(null)
   const model = useMemo(() => {
@@ -227,7 +231,6 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
     setLaneWindow(key)
     setCustom(null)
   }
-  const hiddenByMine = mineOnly && Object.values(ctx.runs).some((run) => (!scope || run.workspace_id === scope) && run.member_id !== ctx.viewerID)
 
   let body
   if (error !== null && total === 0) {
@@ -240,12 +243,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
       </div>
     )
   } else if (visible.length === 0) {
-    body = (
-      <div className="flex flex-col items-start gap-2 p-4 text-ui-sm text-muted">
-        <p>No sessions in this view.</p>
-        {hiddenByMine && <Button variant="link" size="sm" onClick={() => setMineOnly(false)}>Show everyone&apos;s sessions</Button>}
-      </div>
-    )
+    body = hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : <p className="p-4 text-ui-sm text-muted">No sessions in this view.</p>
   } else {
     body = (
       <>
@@ -296,7 +294,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
     )
   }
 
-  const filtersOn = Number(allWorkspaces && workspace !== '') + Number(mineOnly) + Number(showArchived) + prefs.hidden.length + Number(prefs.group === 'owner') + Number(hideFinished)
+  const filtersOn = Number(allWorkspaces && workspace !== '') + Number(showArchived) + prefs.hidden.length + Number(prefs.group === 'owner') + Number(hideFinished)
   const scopeControl = (
     <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>
       <SelectTrigger id="lanes-scope" aria-label={compact ? undefined : 'Lanes workspace scope'} className={compact ? 'w-full' : 'w-40'}><SelectValue /></SelectTrigger>
@@ -306,7 +304,6 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
       </SelectContent>
     </Select>
   )
-  const mineControl = <Button variant={mineOnly ? 'secondary' : 'ghost'} size="sm" aria-pressed={mineOnly} onClick={() => setMineOnly(!mineOnly)} hint="Mine filters Working and Finished. Needs you always includes every workspace.">Mine</Button>
   const archivedControl = (archivedCount > 0 || showArchived) && (
     <Button variant="ghost" size="sm" aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>
       {showArchived ? 'Back to Finished' : `Archived (${archivedCount})`}
@@ -360,7 +357,6 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
                 setLaneFinishedHidden(scope, false)
                 setLaneFinishedHidden(workspace, false)
                 setAllWorkspaces(false)
-                setMineOnly(false)
                 setShowArchived(false)
                 setLaneHidden([])
                 setLaneGroup('status')
@@ -373,10 +369,6 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
               <div className="flex flex-col gap-1">
                 <Label htmlFor="lanes-group">Group</Label>
                 {groupControl}
-              </div>
-              <div className="flex flex-col">
-                <SwitchRow id="lanes-mine" label="Only mine" checked={mineOnly} onChange={setMineOnly} />
-                <p className="text-ui-sm text-muted">Mine filters Working and Finished. Needs you always includes every workspace.</p>
               </div>
               {(archivedCount > 0 || showArchived) && (
                 <SwitchRow id="lanes-archived" label={`Archived (${archivedCount})`} checked={showArchived} onChange={setShowArchived} />
@@ -396,7 +388,6 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
         ) : (
           <>
             {scopeControl}
-            {mineControl}
             {archivedControl}
             <WindowControl value={preset} custom={custom !== null} onChange={choose} />
             {showControl}

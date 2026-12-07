@@ -5,13 +5,17 @@ import type { RunHistory, RunListParams, RunListResult } from '@/lib/types'
 import { createRootStore, useStore } from '@/store'
 import { readFinishedSince, readOlderRuns, readRunsByID, readSubsessions, useHeldRuns } from '@/store/run-history'
 import { hydrate } from '@/store/sync'
-import { alice, bob, fakeApi, run, runHistory, workspace } from '@/test/fixtures'
+import { leftFor } from '@/store/runs'
+import { alice, bob, fakeApi, ownerCounts, run, runHistory, runsLeft, workspace } from '@/test/fixtures'
 
 const done = (id: string, over = {}) => run({ id, status: 'merged', state: undefined, finished_at: '2026-08-14T11:00:00Z', ...over })
 
-/** A server holding 10 finished sessions, 4 of them the viewer's, and 3 archived ones, 1 the viewer's. */
+/** A server holding 10 finished sessions, 4 of them Alice's, and 3 archived ones, 1 Alice's; the rest are Bob's. */
 function history(next?: string): RunHistory {
-  return runHistory({ next_before: next, finished: 10, finished_mine: 4, archived: 3, archived_mine: 1 })
+  return runHistory({
+    next_before: next, finished: 10, archived: 3,
+    owners: [ownerCounts(alice, { finished: 4, archived: 1 }), ownerCounts(bob, { finished: 6, archived: 2 })],
+  })
 }
 
 function server(answer: (params: RunListParams) => RunListResult) {
@@ -19,7 +23,7 @@ function server(answer: (params: RunListParams) => RunListResult) {
 }
 
 describe('finished sessions arrive a page at a time', () => {
-  it('counts what the server holds past the first page, in all and the viewer\'s own', async () => {
+  it('counts what the server holds past the first page, in all and by owner', async () => {
     const store = createRootStore()
     const runList = server(() => ({
       runs: [run(), done('run_a'), done('run_b', { member_id: bob.id })],
@@ -29,7 +33,8 @@ describe('finished sessions arrive a page at a time', () => {
 
     expect(Object.keys(store.getState().runs)).toEqual(['run_1', 'run_a', 'run_b'])
     expect(store.getState().runsLeft[workspace.id]).toEqual({
-      finished: 8, finishedMine: 3, archived: 3, archivedMine: 1, failed: 0, failedMine: 0, archivedFailed: 0, archivedFailedMine: 0,
+      finished: 8, archived: 3, failed: 0, archivedFailed: 0,
+      owners: { [alice.id]: { finished: 3, archived: 1, failed: 0, archivedFailed: 0 }, [bob.id]: { finished: 5, archived: 2, failed: 0, archivedFailed: 0 } },
       before: '1786705200000000000.run_b', read: false, archivedRead: false,
     })
     expect(runList).toHaveBeenCalledExactlyOnceWith({ top_level: true, ancestors: true })
@@ -48,14 +53,14 @@ describe('finished sessions arrive a page at a time', () => {
     await readOlderRuns(store, workspace.id, false, client)
     expect(runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: false, top_level: true, ancestors: true, before: '1.run_a' })
     expect(store.getState().runs.run_c?.status).toBe('merged')
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finished: 8, finishedMine: 2, before: undefined, archivedRead: false })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finished: 8, owners: { [alice.id]: { finished: 2 } }, before: undefined, archivedRead: false })
     // Nothing older is left to ask for.
     await readOlderRuns(store, workspace.id, false, client)
     expect(runList).toHaveBeenCalledTimes(2)
 
     await readOlderRuns(store, workspace.id, true, client)
     expect(runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: true, top_level: true, ancestors: true })
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ archived: 2, archivedMine: 0, archivedRead: true })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ archived: 2, owners: { [alice.id]: { archived: 0 } }, archivedRead: true })
 
     // A re-read keeps the archived list a view had open.
     await hydrate(store, client)
@@ -63,25 +68,25 @@ describe('finished sessions arrive a page at a time', () => {
     expect(store.getState().runsLeft[workspace.id]).toMatchObject({ archived: 2, archivedRead: true, before: '1.run_a' })
   })
 
-  it('reads on past pages of other members\' rows while Mine is on', async () => {
+  it('reads on past pages of other members\' rows until one brings a row of the chosen owner', async () => {
     const store = createRootStore()
-    const left = (mine: number, next?: string) => runHistory({ next_before: next, finished: 10, finished_mine: mine })
+    const left = (next: string) => runHistory({ next_before: next, finished: 10, owners: [ownerCounts(alice, { finished: 9 }), ownerCounts(bob, { finished: 1 })] })
     const runList = server((params) => {
-      if (params.before === '1.run_a') return { runs: [done('run_b', { member_id: bob.id })], history: [left(1, '2.run_b')] }
-      if (params.before === '2.run_b') return { runs: [done('run_c', { member_id: bob.id })], history: [left(1, '3.run_c')] }
-      if (params.before === '3.run_c') return { runs: [done('run_d')], history: [left(1, '4.run_d')] }
-      return { runs: [run(), done('run_a', { member_id: bob.id })], history: [left(1, '1.run_a')] }
+      if (params.before === '1.run_a') return { runs: [done('run_b')], history: [left('2.run_b')] }
+      if (params.before === '2.run_b') return { runs: [done('run_c')], history: [left('3.run_c')] }
+      if (params.before === '3.run_c') return { runs: [done('run_d', { member_id: bob.id })], history: [left('4.run_d')] }
+      return { runs: [run(), done('run_a')], history: [left('1.run_a')] }
     })
     const client = fakeApi({ runList })
     await hydrate(store, client)
-    store.setState({ mineOnly: true })
+    store.setState({ ownerFilter: bob.id })
 
     await readOlderRuns(store, workspace.id, false, client)
     expect(store.getState().runs.run_d?.status).toBe('merged')
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finishedMine: 0, before: '4.run_d' })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ owners: { [bob.id]: { finished: 0 } }, before: '4.run_d' })
     expect(runList).toHaveBeenCalledTimes(4)
 
-    // None of the viewer's is left, so one more click reads one page.
+    // None of Bob's is left, so one more click reads one page.
     await readOlderRuns(store, workspace.id, false, client)
     expect(runList).toHaveBeenCalledTimes(5)
   })
@@ -185,7 +190,25 @@ describe('finished sessions arrive a page at a time', () => {
     expect(store.getState().runs.run_a.task_bytes).toBeUndefined()
 
     store.getState().upsertRun(done('run_old', { archived_at: '2026-08-01T00:00:00Z' }))
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finished: 9, archived: 2, archivedMine: 0 })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finished: 9, archived: 2, owners: { [alice.id]: { archived: 0 } } })
+  })
+})
+
+describe('leftFor', () => {
+  const names = { members: { [alice.id]: alice, [bob.id]: bob }, mergedInto: { mem_bob_old: bob.id } }
+  const left = runsLeft({
+    finished: 9, failed: 2,
+    owners: { [alice.id]: { finished: 4, archived: 0, failed: 1, archivedFailed: 0 }, [bob.id]: { finished: 3, archived: 0, failed: 0, archivedFailed: 0 }, mem_bob_old: { finished: 2, archived: 0, failed: 1, archivedFailed: 0 } },
+  })
+
+  it('counts a member\'s sessions with those of every id merged into them', () => {
+    expect(leftFor(left, bob.id, names)).toEqual({ finished: 5, archived: 0, failed: 1, archivedFailed: 0 })
+    expect(leftFor(left, 'mem_gone', names)).toEqual({ finished: 0, archived: 0, failed: 0, archivedFailed: 0 })
+    expect(leftFor(left, '', names)).toMatchObject({ finished: 9, failed: 2 })
+  })
+
+  it('counts everyone\'s for an older server, which counts no owners', () => {
+    expect(leftFor(runsLeft({ finished: 9, failed: 2 }), bob.id, names)).toMatchObject({ finished: 9, failed: 2 })
   })
 })
 
@@ -241,7 +264,10 @@ describe('a session with more finished subsessions than the store holds', () => 
   // A view that draws subsessions as cards counts failures of every depth: the server's count less each one read, by any read.
   it('counts the failed sessions of every depth it has not read', async () => {
     const store = createRootStore()
-    const counted = { ...history('1.run_f'), failed: 5, failed_mine: 2, archived_failed: 2, archived_failed_mine: 1 }
+    const counted = {
+      ...history('1.run_f'), failed: 5, archived_failed: 2,
+      owners: [ownerCounts(alice, { finished: 4, archived: 1, failed: 2, archived_failed: 1 }), ownerCounts(bob, { finished: 6, archived: 2, failed: 3, archived_failed: 1 })],
+    }
     const runList = server((params) => {
       if (params.parents) return { runs: [lead(3, 2, '7.run_b'), child('run_a', { status: 'failed', member_id: bob.id }), child('run_b')] }
       if (params.ids) return { runs: [done('run_old', { status: 'interrupted', archived_at: '2026-08-01T00:00:00Z' })] }
@@ -249,13 +275,13 @@ describe('a session with more finished subsessions than the store holds', () => 
     })
     const client = fakeApi({ runList })
     await hydrate(store, client)
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ failed: 4, failedMine: 1, archivedFailed: 2, archivedFailedMine: 1 })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ failed: 4, archivedFailed: 2, owners: { [alice.id]: { failed: 1, archivedFailed: 1 } } })
 
     // A failed subsession is no row, and one failure fewer to read.
     await readSubsessions(store, ['run_1'], client)
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finished: 9, failed: 3, failedMine: 1 })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ finished: 9, failed: 3, owners: { [alice.id]: { failed: 1 }, [bob.id]: { failed: 2 } } })
     await readRunsByID(store, ['run_old'], client)
-    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ failed: 3, archived: 2, archivedFailed: 1, archivedFailedMine: 0 })
+    expect(store.getState().runsLeft[workspace.id]).toMatchObject({ failed: 3, archived: 2, archivedFailed: 1, owners: { [alice.id]: { archivedFailed: 0 } } })
   })
 
   it('lists an archived subsession on its own, as the server does', async () => {

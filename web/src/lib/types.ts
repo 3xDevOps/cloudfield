@@ -1514,13 +1514,19 @@ export interface RunHistory {
   /** Continues past the page answered; absent when nothing older is left. */
   next_before?: string
   finished: number
-  finished_mine: number
   archived: number
-  archived_mine: number
   failed: number
-  failed_mine: number
   archived_failed: number
-  archived_failed_mine: number
+  /** The same counts per member that owns any; absent from an older server. */
+  owners?: RunOwnerCounts[]
+}
+
+export interface RunOwnerCounts {
+  member_id: string
+  finished: number
+  archived: number
+  failed: number
+  archived_failed: number
 }
 
 /** `history` is absent from a server that answers every session. */

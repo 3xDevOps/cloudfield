@@ -33,16 +33,21 @@ type SubsessionCounts struct {
 	Finished, Failed int
 }
 
-// FinishedRunCounts counts one workspace's finished runs a filter keeps:
-// the rows still listed and those archived, and among the finished runs of
-// any depth that are not archived, and those that are, the ones that ended
-// failed or interrupted. The Mine counts are those of each that mine owns.
+// RunCounts counts finished runs: the rows still listed and those archived,
+// and among the finished runs of any depth that are not archived, and those
+// that are, the ones that ended failed or interrupted.
+type RunCounts struct {
+	Finished, Archived, Failed, ArchivedFailed int
+}
+
+// FinishedRunCounts counts one workspace's finished runs a filter keeps,
+// all of them and, in Owners, those of each member who owns any it counts.
 // Older says the list a page was read from holds rows of the workspace
 // past that page.
 type FinishedRunCounts struct {
-	Finished, FinishedMine, Archived, ArchivedMine         int
-	Failed, FailedMine, ArchivedFailed, ArchivedFailedMine int
-	Older                                                  bool
+	RunCounts
+	Owners map[domain.MemberID]RunCounts
+	Older  bool
 }
 
 // FinishedRuns is one page of a list of finished runs and what the list
@@ -389,8 +394,8 @@ func currentRunsQuery(f RunFilter, liveOnly bool, kept []domain.RunID) (string, 
 // its workspaces: those archived, or those not, the last to change status
 // first unless f is TopLevel. before is where a previous page ended, nil
 // for the first page. With the page come the counts of every terminal run
-// f keeps, of which mine are one member's.
-func (d *DB) ListFinishedRuns(ctx context.Context, f RunFilter, mine domain.MemberID, archived bool, before *RunCursor, limit int) (*FinishedRuns, error) {
+// f keeps.
+func (d *DB) ListFinishedRuns(ctx context.Context, f RunFilter, archived bool, before *RunCursor, limit int) (*FinishedRuns, error) {
 	where, args, err := f.finished()
 	if err != nil {
 		return nil, fmt.Errorf("store: list finished sessions: %w", err)
@@ -404,7 +409,7 @@ func (d *DB) ListFinishedRuns(ctx context.Context, f RunFilter, mine domain.Memb
 	if err != nil {
 		return nil, err
 	}
-	counts, err := d.countFinishedRuns(ctx, f, mine, archived, order, next)
+	counts, err := d.countFinishedRuns(ctx, f, archived, order, next)
 	if err != nil {
 		return nil, err
 	}
@@ -481,12 +486,12 @@ func (d *DB) CountSubsessions(ctx context.Context, runs []domain.RunID, reach []
 // is where a page of the archived rows, or of those not, ended in order:
 // one statement counts the rows and those past the page, so no workspace
 // with rows left is ever told that none are.
-func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, member domain.MemberID, archived bool, order runOrder, next *RunCursor) (map[domain.WorkspaceID]FinishedRunCounts, error) {
+func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, archived bool, order runOrder, next *RunCursor) (map[domain.WorkspaceID]FinishedRunCounts, error) {
 	where, kept, err := f.where()
 	if err != nil {
 		return nil, fmt.Errorf("store: count finished sessions: %w", err)
 	}
-	args := []any{member}
+	var args []any
 	listed := `0`
 	if f.TopLevel {
 		reach, rerr := f.reach()
@@ -505,7 +510,7 @@ func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, member domain.M
 		args = append(args, bound...)
 	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT r.workspace_id, r.archived_at IS NOT NULL, r.member_id = ?, `+endedBadly+`, `+listed+`, COUNT(*), COALESCE(SUM(`+past+`), 0)
+		`SELECT r.workspace_id, r.archived_at IS NOT NULL, r.member_id, `+endedBadly+`, `+listed+`, COUNT(*), COALESCE(SUM(`+past+`), 0)
 		 FROM visible_runs r WHERE `+where+` AND r.status IN (`+terminalStatuses+`) GROUP BY 1, 2, 3, 4, 5`,
 		append(args, kept...)...)
 	if err != nil {
@@ -515,31 +520,35 @@ func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, member domain.M
 	out := make(map[domain.WorkspaceID]FinishedRunCounts)
 	for rows.Next() {
 		var (
-			ws                        domain.WorkspaceID
-			shelved, own, bad, nested bool
-			n, older                  int
+			ws                   domain.WorkspaceID
+			owner                domain.MemberID
+			shelved, bad, nested bool
+			n, older             int
 		)
-		if err := rows.Scan(&ws, &shelved, &own, &bad, &nested, &n, &older); err != nil {
+		if err := rows.Scan(&ws, &shelved, &owner, &bad, &nested, &n, &older); err != nil {
 			return nil, fmt.Errorf("store: count finished sessions: %w", err)
 		}
 		c := out[ws]
-		mine := 0
-		if own {
-			mine = n
+		if c.Owners == nil {
+			c.Owners = make(map[domain.MemberID]RunCounts)
 		}
+		own := c.Owners[owner]
 		switch {
 		case nested:
 		case shelved:
-			c.Archived, c.ArchivedMine = c.Archived+n, c.ArchivedMine+mine
+			c.Archived, own.Archived = c.Archived+n, own.Archived+n
 		default:
-			c.Finished, c.FinishedMine = c.Finished+n, c.FinishedMine+mine
+			c.Finished, own.Finished = c.Finished+n, own.Finished+n
 		}
 		switch {
 		case !bad:
 		case shelved:
-			c.ArchivedFailed, c.ArchivedFailedMine = c.ArchivedFailed+n, c.ArchivedFailedMine+mine
+			c.ArchivedFailed, own.ArchivedFailed = c.ArchivedFailed+n, own.ArchivedFailed+n
 		default:
-			c.Failed, c.FailedMine = c.Failed+n, c.FailedMine+mine
+			c.Failed, own.Failed = c.Failed+n, own.Failed+n
+		}
+		if own != (RunCounts{}) {
+			c.Owners[owner] = own
 		}
 		c.Older = c.Older || !nested && shelved == archived && older > 0
 		out[ws] = c

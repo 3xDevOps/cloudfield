@@ -1048,15 +1048,17 @@ finished, unarchived sessions that changed status last, across every
 workspace, newest first. A row's `task` is at most the first 512 bytes of
 the task, and `task_bytes` is then its whole length; `run.get` returns the
 whole task. `history` has one entry per workspace with finished sessions:
-`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12}`.
-The counts are of every finished session the params keep, the `_mine` ones
-the caller's own: `finished` and `archived` count the rows of each list,
-`failed` and `archived_failed` the sessions of each that ended `failed` or
-`interrupted`, subsessions included even when `top_level` leaves them out of
-the rows. `next_before` names the last session on the page, absent when that
-workspace has nothing past it; pass it back unchanged as `before` with
-`workspace_id` for the workspace's next page. An answer that pages always
-has `history`, `[]` when no session has finished.
+`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12,"owners":[{"member_id":"...","finished":80,"archived":310,"failed":9,"archived_failed":12}]}`.
+The counts are of every finished session the params keep: `finished` and
+`archived` count the rows of each list, `failed` and `archived_failed` the
+sessions of each that ended `failed` or `interrupted`, subsessions included
+even when `top_level` leaves them out of the rows. `owners` splits them by
+the member who owns each session, one entry per member who owns any,
+sorted by `member_id`; the `_mine` counts are the caller's entry, kept for
+clients that predate `owners`. `next_before` names the last session on the
+page, absent when that workspace has nothing past it; pass it back
+unchanged as `before` with `workspace_id` for the workspace's next page. An
+answer that pages always has `history`, `[]` when no session has finished.
 
 A session is listed under another when it is that session's subsession, not
 detached, both are archived or both are not, and the caller reaches the

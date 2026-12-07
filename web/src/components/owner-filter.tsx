@@ -1,0 +1,61 @@
+import type * as React from 'react'
+import { Users } from '@/components/icons'
+import { Avatar } from '@/components/ui/avatar'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tooltip } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
+import { useStore } from '@/store'
+import { useOwnerFilter } from '@/store/hooks'
+
+// Radix Select cannot hold '' as a value.
+const everyone = 'everyone'
+
+function Choice({ icon, label }: { icon: React.ReactNode; label: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span aria-hidden className="flex shrink-0">{icon}</span>
+      <span data-slot="owner-name" className="truncate">{label}</span>
+    </span>
+  )
+}
+
+export function OwnerFilter({ className }: { className?: string }) {
+  const owner = useOwnerFilter()
+  const setOwnerFilter = useStore((s) => s.setOwnerFilter)
+  const members = useStore((s) => s.members)
+  const self = useStore((s) => s.info?.member.id)
+  const viewer = self ? members[self] : undefined
+  const others = Object.values(members)
+    .filter((member) => member.id !== self && (!member.pending || member.id === owner))
+    .sort((a, b) => a.display_name.localeCompare(b.display_name))
+  const chosen = members[owner]
+
+  return (
+    <Select value={owner || everyone} onValueChange={(value) => setOwnerFilter(value === everyone ? '' : value)}>
+      <Tooltip content="Show one person's sessions. Needs you always lists what needs you.">
+        <SelectTrigger aria-label="Session owner" className={cn('w-auto min-w-0', className)}>
+          <SelectValue>
+            {owner ? (
+              <Choice icon={<Avatar name={chosen?.display_name ?? owner} color={chosen?.color} />} label={chosen?.display_name ?? owner} />
+            ) : (
+              <Choice icon={<Users className="size-4 text-muted" />} label="Everyone" />
+            )}
+          </SelectValue>
+        </SelectTrigger>
+      </Tooltip>
+      <SelectContent align="end">
+        <SelectItem value={everyone} textValue="Everyone">
+          <Choice icon={<Users className="size-4 text-muted" />} label="Everyone" />
+        </SelectItem>
+        {[viewer, ...others].filter((member) => member !== undefined).map((member) => {
+          const label = member === viewer ? `${member.display_name} (you)` : member.display_name
+          return (
+            <SelectItem key={member.id} value={member.id} textValue={label}>
+              <Choice icon={<Avatar name={member.display_name} color={member.color} />} label={label} />
+            </SelectItem>
+          )
+        })}
+      </SelectContent>
+    </Select>
+  )
+}

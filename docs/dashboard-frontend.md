@@ -271,7 +271,7 @@ one file each (`server`, `agent-models`, `workspaces`, `runs`, `members`, `env-t
 may read another's data. Only view preferences and local progress (theme,
 text size, sidebar width and collapse state, dock height, Details open,
 terminal zoom, single-key shortcuts, diff wrap, `activeWorkspace`, the
-**Mine** toggle, each member's launch defaults and
+owner filter (`ownerFilter`), each member's launch defaults and
 [tile layout](#session-tiles) (how the session page is split into panes),
 dismissed update versions, onboarding
 progress) are persisted under the `aether.ui` key; `persistedUi` in
@@ -396,13 +396,13 @@ edge, and on a session page the first tile's strip does
 ([Session tiles](#session-tiles)). Hiding or showing it hands focus to the control that reverses it. From
 top to bottom:
 
-1. **Workspace switcher and search.** The switcher
+1. **Workspace switcher.** The switcher
    (`workspace-switcher.tsx`) shows the active workspace's name and base
    branch, and the total Needs you count across every workspace. Its menu
    lists each workspace with its own count, **All workspaces** (the
    `overview` route), **Manage workspaces** and **Workspace settings** (the
    workspace page). With one workspace and no `workspace.list` method it is a
-   plain label. The search button opens the command palette.
+   plain label.
 2. **New session**, the only filled button in the shell, for a member who may
    launch. A slanted cut splits it in two. The left half, **New session** (`n`),
    slides the launch panel out of the sidebar's right edge over the view, with
@@ -443,12 +443,25 @@ top to bottom:
    and is current there (`aria-current="page"`, selection fill), where
    pressing it again does nothing. While the sidebar is hidden it sits in the
    top bar's first row, before the **Assistant** button.
-3. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
+3. **Search and the owner filter**, one row for every member. **Search**
+   is a button drawn as a field that opens the command palette and shows
+   its shortcut when the row has room. The **owner filter**
+   (`owner-filter.tsx`, a select named **Session owner**) lists
+   **Everyone**, you as "<name> (you)", then the other members by name, each
+   with their avatar; a member awaiting admin approval is listed only while
+   chosen. Choosing a person shows only their sessions under Working and
+   Finished, here, on [Home](#home-page) and on the phone's Sessions tab,
+   which carry the same control in their headers. Needs you still lists
+   everything that needs you. The choice is a member ID (`ownerFilter`,
+   persisted); a session whose owner merged into that member counts as
+   theirs (`ownedBy` in `src/store/selectors.ts`), and once `member.list`
+   has loaded, an ID that names no member reads as Everyone
+   (`ownerFilterOf` in `src/store/hooks.ts`).
+4. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
    **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
    quarter and the count in a `CountBadge`; the count stays in the button's
-   name. **Mine** matches the count badge's height on fine pointers and keeps a
-   44px touch target on coarse pointers. Every group starts expanded and lists all
+   name. Every group starts expanded and lists all
    of its sessions; a group
    closes only when its header is pressed, and the list fades back in when
    the viewer reopens it (rows never glide their height, and a group that
@@ -456,15 +469,14 @@ top to bottom:
    row-shaped skeletons stand in for them after ~200ms, announced as
    "Loading sessions". Needs you lists every workspace; a row outside the
    selected workspace leads with that workspace's name. Working and Finished
-   list the selected workspace, and only the viewer's own sessions while **Mine**
-   (`mineOnly`, persisted) in the Working header is pressed. When Mine is on and
-   no Working sessions are visible, the same toggle stays at the top of the
-   region so it can be turned off. When Mine hides a teammate's session and
-   leaves the list empty, it reads "No sessions of yours." The region
+   list the selected workspace, narrowed by the owner filter. When the filter
+   leaves the list empty while the workspace holds someone else's session,
+   it reads "No sessions of Bob here." ("No sessions of yours here." for
+   you) and **Show everyone** clears the filter. The region
    scrolls on its own, and while more rows sit below the fold its bottom edge
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
-4. **Manage workspaces**, **Members** and **Settings**, for every member.
+5. **Manage workspaces**, **Members** and **Settings**, for every member.
    Home through Activity live in the header instead, leaving the sidebar's
    height for sessions. The current destination carries
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
@@ -473,10 +485,10 @@ top to bottom:
    reached from the palette only, and its `link` entry
    (Onboarding, opened from **Settings › General › Setup guide**) only from
    a link.
-5. **One update notice row** when a server, CLI or desktop update exists, for
+6. **One update notice row** when a server, CLI or desktop update exists, for
    example "Server 0.5.3 is available · Update"; see
    [Update prompts](#update-prompts).
-6. **Footer**: the member's avatar (a neutral glyph before the computer is
+7. **Footer**: the member's avatar (a neutral glyph before the computer is
    linked) and name and a connection dot, whose word
    ("Live", "Reconnecting", "Offline") is in the button's name and tooltip.
    Its menu holds **Profile** (a dialog: display name, colour, git identity
@@ -608,12 +620,13 @@ has not read, whatever their outcome. Opening the list reads 100 of them,
 the failed ones first and then the newest, and **Show older (n)** under it
 reads the next 100; a failed one moves up among the listed subsessions once
 read.
-Under **Finished**, whose badge counts every finished row of the workspace,
-**Show older (n)** reads the next 100 rows. The group stays while rows are
-left to read, even when Mine hides every row held.
+Under **Finished**, whose badge counts every finished row of the workspace
+(the chosen person's under the owner filter), **Show older (n)** reads the
+next 100 rows. The group stays while rows are left to read, even when the
+owner filter hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or
 needs you stays listed, and a finished one returns while it works again. The
-session stays open either way (`settled` in `src/store/selectors.ts`). **Mine** also filters
+session stays open either way (`settled` in `src/store/selectors.ts`). The owner filter also filters
 these subsessions under Working and Finished; Needs you keeps the whole tree
 visible. Selecting a session row opens that session, from anywhere on the row
 outside its buttons. The whole tree sits in
@@ -1560,7 +1573,8 @@ subsession is no row: a list shows it under its parent (`listedUnder` in
 `src/store/runs.ts`, which mirrors the server's rule), so the server counts
 it on that parent's row (`subsessions`) and leaves it off the page. The
 answer's `history` counts, per workspace, the finished and archived rows,
-and the sessions of any depth among each that ended failed or interrupted.
+and the sessions of any depth among each that ended failed or interrupted,
+in total and per owner (`owners`).
 
 The store keeps what is left to read: `runsLeft` per workspace, and
 `subsessionsLeft` on each session with finished subsessions it does not
@@ -1568,14 +1582,19 @@ hold. Both are the server's count less what the store holds, set again from
 every answer, so a count on screen is exact whatever is loaded: a Finished
 or Archived header, a parent's **N subsessions** and its working, failed and
 done counts, **n finished**, the Map's captions and its **N failed** chip.
+Under the owner filter a workspace's count is the chosen person's, summed
+over the members merged into them (`leftFor` in `src/store/runs.ts`). A
+server that predates `owners` sends no split, so the count is then
+everyone's.
 `src/store/run-history.ts` reads further only for these:
 
 - A load, a list re-read or a workspace switch reads the active
-  workspace's own next page when one is left: one page, with Mine on too.
+  workspace's own next page when one is left: one page, whatever the owner
+  filter.
 - **Show older (n)** reads a workspace's next page; opening **Archived
-  (n)** reads the archived rows. A page holds every member's rows, so with
-  Mine on the read continues page by page until one brings a row of the
-  viewer's or none of theirs is left.
+  (n)** reads the archived rows. A page holds every member's rows, so under
+  the owner filter the read continues page by page until one brings a row
+  of the chosen person's or none of theirs is left.
 - Opening a parent's **n finished**, the Map, a session's Session tree or
   its Trace reads 100 finished subsessions (`parents`), the failed ones
   first and then the newest; **Show older (n)** beside them reads the next
@@ -2021,8 +2040,10 @@ sessions. **Board** shows three columns, **Needs you**, **Working** and
 scrolls on its own under that header. **List** stacks the same three groups
 full width in one scroll, with Finished collapsed until opened. `board()` in
 `src/routes/board/selectors.ts` reads `runGroups`, so the board has the
-sidebar's scoping, ordering and Mine filter: Needs you spans every workspace
-and sorts oldest wait first. The board measures its own width, so the
+sidebar's scoping, ordering and [owner filter](#sidebar): Needs you spans
+every workspace and sorts oldest wait first. The filter sits in the view
+header's actions for all four views; under 768px it shows only the chosen
+person's avatar, or the Everyone icon. The board measures its own width, so the
 sidebar and the assistant panel count: under 648px, where three 200px
 columns do not fit, **Board** renders the list layout and the **List** tab
 is hidden. A group of more than 60 cards renders only the cards its scroll
@@ -2112,7 +2133,7 @@ server drops the reply.
 scope, read or not. **Show older (n)** reads the next 100 of the n rows the
 dashboard has not read, or of the archived ones while they are shown.
 **Archived (n)** swaps Finished for archived sessions in
-scope (Mine applies); **Back to Finished** returns. Archived sessions have no
+scope (the owner filter applies); **Back to Finished** returns. Archived sessions have no
 automatic deletion countdown. **More finished-session actions** (`…`, in the Finished
 heading, only when it has an item) holds **Archive finished sessions…** and, for
 admins, **Free retained sandboxes…**. Both open the
@@ -2173,7 +2194,9 @@ requirement, with one sentence and one button:
    other failure shows as an error instead. The check repeats when the window
    regains focus;
 3. `agent.list` reports nothing installed: **Set up an agent** (Agents);
-4. Mine hides every session in scope: **Show everyone's sessions**;
+4. the owner filter hides every session in scope: "No sessions of Bob"
+   ("No sessions of yours") and **Show everyone's sessions**, which clears
+   it. Map and Lanes say the same when the filter empties them;
 5. otherwise: "A session is one agent working on its own branch in its own
    sandbox, a container or virtual machine on the server." and **New session**, for members who may launch.
 
@@ -2188,7 +2211,7 @@ update that moves one to eight cards to another column glides them and the
 cards they displace. Each Board column clips its own scroll, so a card that
 lands in another column glides only vertically there and fades in.
 Hydration, a reconnect's snapshot,
-a change of workspace, Mine or archive view, and reorders within a column
+a change of workspace, owner filter or archive view, and reorders within a column
 change at once, and virtualized groups never glide. Under reduced motion
 every change is instant. A polite live region reads "N need you" when the
 Needs you count changes.
@@ -2216,12 +2239,13 @@ width; when the row runs out of room, the rest is clipped from the
 
 The **Map workspace scope** picker selects the active workspace or **All
 workspaces**, without changing the sidebar's selected workspace or Board's
-triage scope. **Mine** filters individual Working and Finished sessions by their
-owner. As in Board, Needs you stays visible across workspaces and Mine.
+triage scope. The owner filter narrows individual Working and Finished
+sessions to the chosen person's. As in Board, Needs you stays visible
+across workspaces and owners.
 Cards from another workspace, and all cards in All workspaces, name their
 workspace. **Archived (n)** replaces Finished sessions with individual archived
 sessions while keeping Needs you and Working visible; **Back to Finished**
-returns. Archived sessions obey workspace and Mine, and an all-archived scope
+returns. Archived sessions obey workspace and owner filter, and an all-archived scope
 keeps the toggle available. **Show older (n)** reads the next page of the
 list shown, as in Board.
 
@@ -2255,7 +2279,7 @@ newest sit top left and older units fill the room under short neighbours.
 Subsessions keep spawn order. Sections stack the
 viewer's sessions, then other owners by their newest unit, then **Needs you
 elsewhere**: Needs you runs present only because Needs you ignores scope and
-Mine, last so their churn never reflows the rest: the band width and framing
+the owner filter, last so their churn never reflows the rest: the band width and framing
 come from owner sections alone. With two or more owner sections each is
 framed and headed by its owner and count; Needs you elsewhere is always
 framed. A teammate's subsession under your session shows its owner's avatar.
@@ -2290,7 +2314,7 @@ never moves cards on a state change. Folds persist in `aether.ui`
   view.
 
 `aether.ui` stores Board/List/Map/Lanes per active workspace and the map camera per
-workspace/all-workspaces, Mine and archive scope. These origin-local
+workspace/all-workspaces, owner filter and archive scope. These origin-local
 preferences survive view switches, navigation and reloads. A new camera
 fits all sessions once, unless that would zoom below 50%: then it opens at 100%
 on the top left, where the newest sessions are, panned just enough to show the
@@ -2304,8 +2328,8 @@ dropped once.
 
 **Lanes** (`src/routes/board/lanes/`) draws every session in scope as a lane on
 one time axis, so you can see what ran when and how the sessions relate. It shares
-Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
-**Archived (n)**, and Map's merge-proposal and device strips. The toolbar adds:
+Map's scope picker (labelled **Lanes workspace scope**), **Archived (n)**, and
+Map's merge-proposal and device strips, and follows the owner filter. The toolbar adds:
 
 - **Time window**: 1h, 6h, 24h or 7d. Without a choice it opens on 1h while
   any session is working, else 6h. Ctrl/Cmd-scroll zooms around the pointer and
@@ -2327,10 +2351,9 @@ column is 36% of the width, between 112px and 160px, and holds each session's
 title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
-popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
-button counts the filters changed from their defaults (this workspace, not
-only mine, finished shown, not archived, every relationship shown, by status) and turns
+popover: **Workspace** and **Group** selects, an **Archived (n)** switch, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
+button counts the filters changed from their defaults (this workspace,
+finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
 dropped. The track keeps the room the live mail arrow needs left of now.
 
@@ -2397,7 +2420,7 @@ sender's bar and a ring on the recipient's, at the send time, on the bar
 edge facing the other lane, and a thin line between them under the bars.
 The hairlines are fainter below 768px. Marks within 8px on one edge merge
 and show their message count. Mail into a folded family or a summary lane marks that lane. Mail with a session that
-has no lane in this view (another workspace, hidden by **Mine** or **Show finished**) keeps its
+has no lane in this view (another workspace, hidden by the owner filter or **Show finished**) keeps its
 drawn end, marked on the top edge. A mark's or link's tooltip names sender,
 recipient, time and how many messages are not yet acknowledged; a session
 folded into a family or Finished keeps its own name and counts.
@@ -3181,6 +3204,14 @@ server finds by the words typed (`run.list` with `query`), which stay rows of
 the palette until one is opened. A
 session matches on its label, branch, agent, workspace name and session ID, never the
 full task text. Opening a workspace also makes it the active scope.
+
+A query of two characters or more that a member's display name contains,
+in any case, adds a group per such member above **Sessions**: three at
+most, you first, members awaiting approval left out. The group is headed by
+the name ("<name> (you)" for you) and starts with **Show only <name>'s
+sessions** (**Show only your sessions**), which sets the
+[owner filter](#sidebar) and opens Home, followed by up to 8 of that
+member's sessions from the rows **Sessions** lists.
 
 Nothing important is reachable only by a shortcut: **New session** is in the
 sidebar and on an empty board, destinations are sidebar rows, and every session

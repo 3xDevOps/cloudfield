@@ -4,18 +4,21 @@ import { Callout } from '@/components/ui/callout'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useDelayed } from '@/lib/hooks'
 import { runKey, runParents, unreadUnder } from '@/routes/board/map-layout'
+import { OwnerHidden } from '@/routes/board/empty-board'
 import { RunMap } from '@/routes/board/run-map'
 import { useMapRuns } from '@/routes/board/selectors'
 import { useStore } from '@/store'
+import { useOwnerFilter, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
+import { hiddenByOwner } from '@/store/selectors'
 
 export function BoardMap({ agentNames }: { agentNames: Record<string, string> }) {
   const workspace = useStore((s) => s.activeWorkspace)
   const workspaceName = useStore((s) => s.workspaces[s.activeWorkspace]?.name ?? s.activeWorkspace)
   const allWorkspaces = useStore((s) => s.boardMapAllWorkspaces)
   const setAllWorkspaces = useStore((s) => s.setBoardMapAllWorkspaces)
-  const mineOnly = useStore((s) => s.mineOnly)
-  const setMineOnly = useStore((s) => s.setMineOnly)
+  const owner = useOwnerFilter()
+  const ctx = useStateContext()
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const dead = useStore((s) => s.streamDead)
@@ -46,11 +49,11 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
       cards={visible}
       partial={older.left + unread > 0}
       failedLeft={older.failed}
-      scope={JSON.stringify([scope, mineOnly, showArchived])}
+      scope={JSON.stringify([scope, owner, showArchived])}
       agentNames={agentNames}
       empty={error !== null && total === 0 ? (
         <div className="p-4"><Callout role="alert" tone="failed" title="Cannot reach the server">{dead ? error : 'Retrying.'}</Callout></div>
-      ) : loading ? <p role="status" className="p-4 text-ui-sm text-muted">Loading sessions…</p> : undefined}
+      ) : loading ? <p role="status" className="p-4 text-ui-sm text-muted">Loading sessions…</p> : hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : undefined}
       actions={
         <>
           <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>
@@ -60,7 +63,6 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
               <SelectItem value="all">All workspaces</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant={mineOnly ? 'secondary' : 'ghost'} size="sm" aria-pressed={mineOnly} onClick={() => setMineOnly(!mineOnly)} hint="Mine filters Working and Finished. Needs you always includes every workspace.">Mine</Button>
           {older.left > 0 && (
             <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>Show older ({older.left})</Button>
           )}
