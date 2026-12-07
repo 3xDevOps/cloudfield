@@ -340,7 +340,7 @@ describe('memory page', () => {
   it('is in navigation only where the server serves memory.search', () => {
     const names = (methods: string[]) => surfaces(capability({ gateway: 'remote', methods, ws: [] })).filter((s) => s.place === 'nav').map((s) => s.name)
     expect(names(['insights.get'])).not.toContain('memory')
-    expect(names(['insights.get', 'memory.search'])).toEqual(['board', 'insights', 'memory'])
+    expect(names(['insights.get', 'memory.search'])).toEqual(['board', 'memory', 'insights'])
   })
 })
 

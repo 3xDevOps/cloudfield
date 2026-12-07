@@ -67,7 +67,7 @@ describe('shell landmarks', () => {
     await userEvent.tab()
     expect(document.activeElement?.textContent).toBe('Skip to content')
     fireEvent.click(document.activeElement!)
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Board' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Home' }))
 
     expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(within(screen.getByRole('main')).getAllByRole('heading', { level: 1 })).toHaveLength(1)
@@ -721,7 +721,7 @@ describe('navigation rows', () => {
     fireEvent.click(navigation.getByRole('button', { name: 'Environment' }))
     expect(useStore.getState().route.name).toBe('environment')
     expect(navigation.getByRole('button', { name: 'Environment' }).getAttribute('aria-current')).toBe('page')
-    expect(navigation.getByRole('button', { name: 'Board' }).getAttribute('aria-current')).toBeNull()
+    expect(navigation.getByRole('button', { name: 'Home' }).getAttribute('aria-current')).toBeNull()
     const foot = ['Manage workspaces', 'Members', 'Settings']
     expect(foot.map((name) => nav().getByRole('button', { name }).textContent)).toEqual(foot)
 

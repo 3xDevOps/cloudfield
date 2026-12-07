@@ -87,14 +87,14 @@ test('leaves a maximized window its size', () => {
   assert.deepEqual(win.bounds, { x: 0, y: 0, width: 1920, height: 1080 })
 })
 
-test('keeps the macOS traffic lights centred and clear of the logo', () => {
+test('keeps the macOS traffic lights centred and clear of Home', () => {
   on('darwin')
   workArea = { x: 0, y: 25, width: 1920, height: 1055 }
   const win = fakeWindow({ x: 0, y: 25, width: 1280, height: 840 })
   zoomWindow(win, 'in')
-  assert.deepEqual(win.buttons, { x: 12, y: Math.round((44 * 1.2 ** 0.5 - 12) / 2) })
+  assert.deepEqual(win.buttons, { x: 12, y: Math.round((40 * 1.2 ** 0.5 - 12) / 2) })
   zoomWindow(win, 'reset')
-  assert.deepEqual(win.buttons, { x: 12, y: 16 })
+  assert.deepEqual(win.buttons, { x: 12, y: 14 })
   zoomWindow(win, 'out')
   zoomWindow(win, 'out')
   assert.equal(win.level(), -0.5)

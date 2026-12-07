@@ -23,9 +23,9 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await wizard.repository.continue().click()
   await wizard.agent.skip().click()
   const nav = (target: Page) => target.getByRole('navigation', { name: 'Main navigation' })
-  await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Home', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Environment terminal' })
-  await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
   await expect(dock).toHaveCount(0)
 
   await nav(page).getByRole('button', { name: 'Environment', exact: true }).click()
@@ -77,7 +77,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   // has gone: the banner leaving resizes a mounted terminal, and xterm drops
   // its selection on a row change. The workspace's name paints together
   // with the banner, so once it shows, no banner means the state is fresh.
-  await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(dock).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('button', { name: /^Workspace: project/ })).toBeVisible()
@@ -155,7 +155,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
     await touchContext.close()
   }
 
-  await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(dock).toHaveCount(0)
   await nav(page).getByRole('button', { name: 'Environment', exact: true }).click()
   await expect(dock.locator('.xterm-rows')).toBeVisible({ timeout: 60_000 })

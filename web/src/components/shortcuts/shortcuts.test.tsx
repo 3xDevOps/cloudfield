@@ -48,7 +48,7 @@ describe('shortcut reference', () => {
     expect(screen.getByText('Open this reference')).toBeDefined()
     expect(screen.queryByLabelText('g then b')).toBeNull()
     expect(screen.getByRole('heading', { name: 'In a session' })).toBeDefined()
-    expect(screen.getByText('Leave a session for the board')).toBeDefined()
+    expect(screen.getByText('Leave a session for Home')).toBeDefined()
     expect(screen.getByLabelText('Ctrl+\\')).toBeDefined()
     expect(screen.getByLabelText('Ctrl+1 to 9')).toBeDefined()
     expect(screen.queryByLabelText('Ctrl+2')).toBeNull()
