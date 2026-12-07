@@ -2447,7 +2447,9 @@ the reason gains `evidence unavailable: session checkout missing`.
 A session VM's checkout is on the VM's disk, which only the VM reads. When
 the VM stopped before the session's final commit - it died, its saved state
 was gone when a close or kill woke it, its close commit failed, or
-the session ended after the VM's 10-minute linger - Cloudfield boots the VM
+the session ended after the VM's 10-minute linger - or stopped with a HEAD
+that never reached the server, as after a final commit whose publish failed,
+Cloudfield boots the VM
 without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
@@ -2668,6 +2670,29 @@ alone: <error>`. A HEAD over the 4 GiB one copy from a VM may bring is not waite
 goes. The first time after a server start that a removal keeps the
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. Deleting the session frees such a disk.
+
+A kept disk whose VM is gone, so that no boot can publish it, holds the
+only copy of the work that never reached the server. Cleanup tries it again
+and keeps it until the session is deleted; showing it in the dashboard and
+retrying it from there follows in #2377. The disk is
+`<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
+prepared disk, with the checkout in `checkout/`
+([vm-guest.md](vm-guest.md#checkouts)). An admin reads it on the server as
+root with `qemu-nbd` from `qemu-utils`, which the server's VM setup
+installs, and copies its commits out as a bundle:
+
+```sh
+sudo modprobe nbd
+sudo qemu-nbd --read-only --connect=/dev/nbd0 /var/lib/aether/checkouts/<run-id>/disk.qcow2
+sudo mount -o ro,noload /dev/nbd0 /mnt
+sudo git -c safe.directory='*' -C /mnt/checkout log --oneline -5
+sudo git -c safe.directory='*' -C /mnt/checkout bundle create /tmp/<run-id>.bundle --all
+sudo umount /mnt
+sudo qemu-nbd --disconnect /dev/nbd0
+```
+
+`git fetch /tmp/<run-id>.bundle` in any clone then brings the commits in.
+`cloudfield delete <session-id>` discards the disk with the session.
 To give up the history instead, delete the session with **Delete run** or
 `cloudfield delete <session-id>`, which removes the checkout with its
 recorded history.

@@ -277,7 +277,8 @@ func (e *Engine) vmFetchBranch(ctx context.Context, repo, branch string, into do
 // vmEvidenceTree is the tree evidence of a checkout in a VM retains: staged
 // now while the VM runs, or the tree the session's last commit recorded
 // while it does not, which nothing can have changed since. Without such a
-// commit it fails, so cleanup keeps the checkout. The VM counts the tree's
+// commit, or while the VM's HEAD is not staged on the server, it fails, so
+// cleanup keeps the checkout and boots the VM to commit and publish it. The VM counts the tree's
 // new content, asking the server what the workspace repository holds, and
 // refuses before it sends anything; the server counts it again before the
 // objects leave quarantine. A guest older than that question would count
@@ -295,6 +296,13 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	if errors.Is(err, guest.ErrVMNotRunning) {
 		if meta.FinalTree == "" {
 			return "", fmt.Errorf("gitengine: session %s has uncommitted work its VM holds: %w", run, err)
+		}
+		_, staged, reported, stagedErr := e.stagedHead(ctx, run, meta)
+		if stagedErr != nil {
+			return "", stagedErr
+		}
+		if reported != "" && reported != staged {
+			return "", fmt.Errorf("gitengine: session %s has commits its VM holds that never reached the server: %w", run, err)
 		}
 		held, heldErr := e.heldBy(meta)
 		if heldErr != nil {
