@@ -385,3 +385,53 @@ func TestQuestionsOffKeepsTodaysBehaviour(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A session withdraws its own open question once its owner answered in
+// chat, through its socket: Needs you no longer lists it, its deadline
+// takes no default and mails nothing, and a person's answer after it is
+// refused. Another session cannot withdraw it, and a second withdraw is
+// refused naming the state.
+func TestWithdrawClosesOwnOpenQuestion(t *testing.T) {
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }))
+	h.questionsOn(true)
+	ctx := context.Background()
+	h.start()
+	run := h.run(0)
+	if _, err := h.svc.Provision(ctx, run, nil); err != nil {
+		t.Fatal(err)
+	}
+	client := h.dial(t, run)
+	var asked protocol.CoordAskResult
+	if err := client.Call(protocol.MethodCoordAsk, askOwnerParams("ask-1", "Build the tier switch?"), &asked); err != nil {
+		t.Fatalf("ask --owner: %v", err)
+	}
+
+	if _, err := h.svc.Withdraw(ctx, h.run(1), protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}); err == nil || err.Code != protocol.CodeNotFound {
+		t.Fatalf("another session's withdraw = %v, want not found", err)
+	}
+	var withdrawn protocol.CoordWithdrawResult
+	if err := client.Call(protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}, &withdrawn); err != nil ||
+		withdrawn.State != protocol.QuestionWithdrawn || withdrawn.QuestionID != asked.QuestionID {
+		t.Fatalf("withdraw = %+v, %v; want withdrawn", withdrawn, err)
+	}
+	open, err := h.db.OpenQuestionsOwnedBy(ctx, h.workspace, h.runs[0].MemberID)
+	if err != nil || len(open) != 0 {
+		t.Fatalf("open questions after withdraw = %+v, %v; want none", open, err)
+	}
+	if _, err := h.svc.Withdraw(ctx, run, protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}); err == nil ||
+		err.Code != protocol.CodeConflict || !strings.Contains(err.Message, "already withdrawn") {
+		t.Fatalf("second withdraw = %v, want a conflict naming withdrawn", err)
+	}
+	if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, OptionID: "merge", By: h.runs[0].MemberID, ByName: "Ada"}); !errors.Is(err, store.ErrQuestionClosed) {
+		t.Fatalf("answer after withdraw = %v, want closed", err)
+	}
+
+	h.advance(protocol.CoordMinQuestionDeadline*time.Minute + time.Second)
+	var inbox protocol.CoordInboxResult
+	if err := client.Call(protocol.MethodCoordInbox, protocol.CoordInboxParams{WaitSeconds: 1}, &inbox); err != nil || len(inbox.Messages) != 0 {
+		t.Fatalf("inbox after the deadline = %+v, %v; want no default mail", inbox, err)
+	}
+	if q, err := h.db.QuestionByID(ctx, asked.QuestionID); err != nil || q.State != protocol.QuestionWithdrawn || q.ClosedAt == nil {
+		t.Fatalf("question = %+v, %v; want withdrawn with closed_at", q, err)
+	}
+}

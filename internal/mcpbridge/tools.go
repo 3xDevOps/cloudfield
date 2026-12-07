@@ -19,12 +19,13 @@ import (
 // The MCP tools mirror the complete v3 coordination surface. The status
 // reporter remains a wire-only run.report hook; it is not exposed as a tool.
 const (
-	toolStatus = "aether_status"
-	toolSend   = "aether_send"
-	toolInbox  = "aether_inbox"
-	toolAsk    = "aether_ask"
-	toolReply  = "aether_reply"
-	toolReport = "aether_report"
+	toolStatus   = "aether_status"
+	toolSend     = "aether_send"
+	toolInbox    = "aether_inbox"
+	toolAsk      = "aether_ask"
+	toolReply    = "aether_reply"
+	toolWithdraw = "aether_withdraw"
+	toolReport   = "aether_report"
 )
 
 // metaCallID is the request-metadata key the transport stamps an inbox
@@ -224,6 +225,20 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 		}
 		return nil, out, nil
 	})
+
+	if questions {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name: toolWithdraw,
+			Description: "Withdraw one of your open questions to your owner, from aether_ask to owner or aether_report, once they answered it another way, such as in chat: Needs you drops it and its default is never taken. " +
+				"A question already answered or defaulted is refused; its answer is in aether_inbox.",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordWithdrawParams) (*mcp.CallToolResult, protocol.CoordWithdrawResult, error) {
+			var out protocol.CoordWithdrawResult
+			if err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, in, &out); err != nil {
+				return failed(err), out, nil
+			}
+			return nil, out, nil
+		})
+	}
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolReply,

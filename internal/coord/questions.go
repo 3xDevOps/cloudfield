@@ -71,6 +71,39 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 	return protocol.CoordAskResult{QuestionID: q.ID}, nil
 }
 
+// Withdraw is coord.withdraw: it closes one of from's own open questions
+// to its owner, which the owner answered some other way, so Needs you drops
+// it and its default is never taken.
+func (s *Service) Withdraw(ctx context.Context, from domain.RunID, p protocol.CoordWithdrawParams) (protocol.CoordWithdrawResult, *protocol.Error) {
+	const method = protocol.MethodCoordWithdraw
+	if s.cfg.Disabled || s.cfg.Questions == nil {
+		return protocol.CoordWithdrawResult{}, unavailable(method)
+	}
+	if !s.enterRun(from) {
+		return protocol.CoordWithdrawResult{}, runClosing(method)
+	}
+	defer s.leaveRun(from)
+	if p.QuestionID == "" {
+		return protocol.CoordWithdrawResult{}, invalidParams(method, "question_id is required")
+	}
+	q, err := s.cfg.Questions.WithdrawQuestion(ctx, p.QuestionID, from, s.now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
+			"%s: session %s asked no question %s", method, from, p.QuestionID)}
+	case errors.Is(err, store.ErrQuestionsOff):
+		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+			"%s: workspace %s has the questions setting off", method, q.WorkspaceID)}
+	case errors.Is(err, store.ErrQuestionClosed):
+		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: question %s is already %s; read your inbox for what closed it", method, q.ID, q.State)}
+	case err != nil:
+		return protocol.CoordWithdrawResult{}, internalError(method, err)
+	}
+	s.questionChanged(ctx, q)
+	return protocol.CoordWithdrawResult{QuestionID: q.ID, State: q.State}, nil
+}
+
 // mailWakes reports whether mail starts a turn in run, which coord.ask to
 // owner needs.
 func (s *Service) mailWakes(run *domain.Run) bool {

@@ -113,6 +113,7 @@ type QuestionStore interface {
 	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
+	WithdrawQuestion(ctx context.Context, id string, run domain.RunID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
 	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*Question, error)
 	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*Question, error)
@@ -502,6 +503,47 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 	})
 	if err != nil {
 		return q, fmt.Errorf("store: dismiss question %s: %w", id, err)
+	}
+	return q, nil
+}
+
+// WithdrawQuestion closes run's own open question as withdrawn. It fails
+// ErrNotFound when run did not ask it, ErrQuestionsOff while the workspace
+// has the questions setting off and ErrQuestionClosed once the question
+// left open, returning it as it stands.
+func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, at time.Time) (*Question, error) {
+	ts, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: withdraw question %s: %w", id, err)
+	}
+	var q *Question
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'withdrawn', closed_at = ?
+			WHERE id = ? AND run_id = ? AND `+questionsOn+` AND state = 'open'`, ts, id, run)
+		if txErr != nil {
+			return txErr
+		}
+		n, txErr := res.RowsAffected()
+		if txErr != nil {
+			return txErr
+		}
+		if q, txErr = scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ? AND run_id = ?`, id, run)); txErr != nil {
+			return mapNoRows(txErr)
+		}
+		if n > 0 {
+			return nil
+		}
+		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
+		switch {
+		case txErr != nil:
+			return txErr
+		case !on:
+			return ErrQuestionsOff
+		}
+		return ErrQuestionClosed
+	})
+	if err != nil {
+		return q, fmt.Errorf("store: withdraw question %s: %w", id, err)
 	}
 	return q, nil
 }

@@ -352,6 +352,8 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 		}
 	case protocol.QuestionSuperseded:
 		msg += ": the session reported again, or a prompt sent to it took its place"
+	case protocol.QuestionWithdrawn:
+		msg += ": the session withdrew it"
 	}
 	return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
 }
