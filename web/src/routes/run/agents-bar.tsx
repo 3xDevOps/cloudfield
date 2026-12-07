@@ -53,7 +53,7 @@ export function AgentsBar({ runID }: { runID: string }) {
   return (
     <section aria-label="Subagents and workflows" data-slot="agents-bar" className={cn(sessionColumn, 'flex shrink-0 flex-col pb-2')}>
       <div className="flex flex-col rounded-control border border-seam bg-chrome px-2">
-      <ul id={listID} hidden={!open} className="max-h-48 overflow-y-auto pt-1 max-md:max-h-[30dvh]">
+      <ul id={listID} hidden={!open} className="max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
         {open && kinds.map((kind) => {
           const id = kind.slice(kind.indexOf(':', 2) + 1)
           return <BarRow key={id} runID={runID} id={id} />

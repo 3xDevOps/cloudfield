@@ -63,7 +63,7 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
       className={cn(sessionColumn, 'flex shrink-0 flex-col pb-2')}
     >
       <div className="flex flex-col rounded-control border border-seam bg-chrome px-2">
-        <ul id={listID} hidden={!expanded} className="max-h-48 overflow-y-auto pt-1 max-md:max-h-[30dvh]">
+        <ul id={listID} hidden={!expanded} className="max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
           {expanded && files.map((file) => (
             <li key={file.path}>
               <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => open({ file: path })} />
