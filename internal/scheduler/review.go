@@ -87,6 +87,12 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 		if err := s.dismissFinished(ctx, run, actor); err != nil {
 			return nil, err
 		}
+		fresh, err := s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
+		if err != nil && allowed != nil && allowed() != nil {
+			// The close took effect while attached; only the acceptance is refused.
+			return s.cfg.Store.GetRun(ctx, run)
+		}
+		return fresh, err
 	case r.Status != domain.RunCompleted:
 		return nil, fmt.Errorf("%w: a %s session cannot be marked complete", ErrInvalidTransition, r.Status)
 	}

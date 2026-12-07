@@ -418,6 +418,25 @@ func TestAcceptanceForParentHandedOffBeforeItIsWritten(t *testing.T) {
 	}
 }
 
+// A live child its parent's acceptance closed while attached, then handed
+// off before the acceptance is written, stays closed and unaccepted, and
+// the parent is not told the close was refused.
+func TestAcceptanceForParentHandedOffAfterItsClose(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChild(t, e)
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, handedOffAt(t, e, child, 4)); err != nil {
+		t.Fatalf("acceptance whose close committed = %v, want nil", err)
+	}
+	row, err := e.db.GetRun(t.Context(), child)
+	if err != nil || row.Status != domain.RunCompleted || row.Review == domain.ReviewAccepted {
+		t.Fatalf("child = %s review %q, %v; want completed, not accepted", row.Status, row.Review, err)
+	}
+	if c, err := e.db.GetChild(t.Context(), child); err != nil || !c.Detached {
+		t.Fatalf("child detached = %v, %v; want handed off after the close", c != nil && c.Detached, err)
+	}
+}
+
 // TestFailedRelaunchKeepsTheReview:a relaunch that fails puts the retained
 // row back with the review it had, so a success still awaits its owner.
 func TestFailedRelaunchKeepsTheReview(t *testing.T) {
