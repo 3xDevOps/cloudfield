@@ -645,9 +645,6 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		if err == nil && reported != "" && reported != head {
 			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
 		}
-		if _, statErr := os.Stat(store); err == nil && statErr == nil && gone && meta.FinalTree == "" {
-			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
-		}
 		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
 			err = errors.New(string(refused))
 		}
@@ -656,6 +653,9 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			if len(failed) > 0 {
 				err = fmt.Errorf("the server's commit of its VM's changes failed, so they are on the VM's disk alone: %s", failed)
 			}
+		}
+		if _, statErr := os.Stat(store); err == nil && statErr == nil && gone && meta.FinalTree == "" {
+			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
 		}
 	} else if err == nil {
 		if head, err = e.checkoutHead(ctx, run, checkout); err == nil {

@@ -130,17 +130,20 @@ func TestARemovalKeepsARunningVMsDiskWhoseHeadItCannotCopy(t *testing.T) {
 	p.assertKept(t, p.host.RemoveRunCheckout(ctx, testRun), head)
 }
 
-func TestARemovalKeepsAStoppedVMsDiskWhoseFinalCommitFailed(t *testing.T) {
+func TestARemovalKeepsTheDiskOfAGoneVMWhoseFinalCommitFailed(t *testing.T) {
 	liar := &lyingGit{objects: func(func([]byte) error) error { return errors.New("the copy failed") }}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
 	ctx := testContext(t)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if commit, err := p.host.CommitAll(ctx, testRun, "wip", removalAuthor, nil); err == nil || !strings.Contains(err.Error(), "the copy failed") {
 		t.Fatalf("CommitAll with a failing copy = %q, %v; want its error", commit, err)
 	}
-	p.down.Store(true)
+	p.gone.Store(true)
 	err := p.host.RemoveRunCheckout(ctx, testRun)
 	if !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "the copy failed") {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept with the commit's error", err)
