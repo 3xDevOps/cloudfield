@@ -2322,8 +2322,9 @@ computes no file stats: the server computes them from the tree. The server
 records a VM's snapshot within one 30-second limit. On an Azure D4s_v4,
 40,000 changed files and a 100 MiB file were recorded; 80,000 were recorded
 in one of two runs; 120,000 were staged in the VM but never recorded. A
-change set the server cannot record in 30 seconds fails that record on every
-retry, so no snapshot of it is recorded. The 4 minutes are a margin of
+change set the server cannot record in 30 seconds can fail that record on
+every retry, so no snapshot of it is recorded; a retry after an earlier
+attempt already sent its objects can still record it. The 4 minutes are a margin of
 about twice the estimated 115 seconds of one attempt at 120,000 files (85
 seconds of staging and the server's 30), not a measured fit; a polling
 watch can spend up to 30 more seconds reporting HEAD before the attempt.
