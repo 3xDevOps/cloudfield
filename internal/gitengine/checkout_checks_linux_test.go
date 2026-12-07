@@ -1571,6 +1571,36 @@ func TestAStoreAnOlderServerLeftIsChecked(t *testing.T) {
 	}
 }
 
+// TestTheHeldCheckReadsTheCheckedReader asks which objects the session
+// holds: a commit of a pack that passed the check is held, and once the
+// checkout holds a refused pack the question fails with the check's error.
+func TestTheHeldCheckReadsTheCheckedReader(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	store, err := e.snapshotStorePath(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holds := func(id string) (map[string]bool, error) {
+		for {
+			held, holdErr := e.sessionHolds(t.Context(), readerRun, store, checkout, []string{id})
+			if !errors.Is(holdErr, ErrObjectsChecking) {
+				return held, holdErr
+			}
+		}
+	}
+	newPack(t, checkout, 1<<10)
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	held, err := holds(head)
+	if err != nil || !held[head] {
+		t.Fatalf("sessionHolds(%s) = %v, %v; want it held", head, held, err)
+	}
+	bad := unsortedTreePack(t, checkout)
+	if _, err = holds(bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "treeNotSorted") {
+		t.Fatalf("sessionHolds(%s) = %v, want the check's treeNotSorted", bad, err)
+	}
+}
+
 // TestAPackCheckThatCannotRunFailsOnlyThatRead fails the git init of a
 // pack check's quarantine once: that read fails with the error, refusing
 // nothing, and the next read checks the pack again and reads it.
