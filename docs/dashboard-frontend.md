@@ -5022,7 +5022,7 @@ steps through a ladder of round lengths, as does a zoom to a running span; a
 line and dot mark now, moving each second on the server's clock
 (`serverOffset`). While the list is scrolled to its end it stays there
 as rows arrive, also those that land inside a running subagent or above
-the subsessions; scrolling up, or opening a row that pushes the end out
+the subsessions, and as the stats or notices above it grow; scrolling up, or opening a row that pushes the end out
 of view, stops that, and **Jump to now** returns. Bars are placed through CSS variables on
 the list (`--trace-origin`, `--trace-scale`, `--trace-now`), so a zoom or a
 scale step glides; the first layout after opening does not. A tool call's bar is accent; running, failed, stopped and waiting bars

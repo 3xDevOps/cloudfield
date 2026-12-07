@@ -133,8 +133,9 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
     const node = scroller.current
     if (node) node.scrollTop = node.scrollHeight
   }
-  // New rows also land mid-list, inside a running subagent or above the subsessions. Only a new count matters: rows
-  // keep their height, and following every in-place update would pull back a person starting to scroll up.
+  // New rows also land mid-list, inside a running subagent or above the subsessions, and the list shrinks when the
+  // stats or a notice above it grow. Rows keep their height, so only a new count or list height needs following;
+  // following every in-place update would pull back a person starting to scroll up.
   const folded = useRef(false)
   useLayoutEffect(() => {
     const node = scroller.current
@@ -144,7 +145,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
       pinned.current = atEnd(node)
       setFollowing(pinned.current)
     }
-  }, [rows.length, frame.height])
+  }, [rows.length, list.height])
   useLayoutEffect(() => {
     folded.current = false
   }, [rows])
