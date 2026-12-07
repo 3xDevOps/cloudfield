@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,14 +21,14 @@ import (
 	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -35,9 +36,10 @@ const (
 	realAgentCommand = "echo aether-$((40+2))"
 	realAgentOutput  = "aether-42"
 	realAgentAnswer  = "aether-turn-done"
-	// realAgentContract starts the reporting rules every launch route
-	// carries.
-	realAgentContract = "END EVERY TURN WITH EXACTLY ONE REPORT"
+	// realAgentContract starts the reporting rules an interactive launch
+	// carries, and backgroundAgentContract those of a Background one.
+	realAgentContract       = "REPORT ONCE A TURN"
+	backgroundAgentContract = "END EVERY TURN WITH EXACTLY ONE REPORT"
 	// codexCompactLimit is the token count past which the test's Codex
 	// compacts; a compaction step claims more than any model's context.
 	codexCompactLimit = 100000
@@ -47,19 +49,32 @@ const (
 var realAgentModes = map[domain.LaunchMode]string{domain.LaunchTUI: "standard", domain.LaunchHeadless: "background", domain.LaunchACP: "enhanced"}
 
 // realAgents is a server whose run containers reach a mock model, with
-// Claude Code and Codex signed in to it in Ada's home, and a fake run that
-// sends mail.
+// Claude Code, Codex and OpenCode 1 signed in to it in Ada's home, OpenCode
+// 2 in Bo's, and a fake run that sends mail.
 type realAgents struct {
 	e            *coordEnv
 	srv          *coordServer
 	ctrl         *protocol.Client
 	sshClient    *ssh.Client
+	boCtrl       *protocol.Client
+	boSSH        *ssh.Client
 	model        *mockModel
 	docker       *runtime.Docker
 	senderSocket string
 }
 
+// openCode2 is where the agents image installs OpenCode 2; both majors'
+// executables are named opencode, so Bo's ~/.local/bin, first on a run's
+// PATH, links it there.
+const openCode2 = "/opt/opencode-2/bin/opencode"
+
 func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *realAgents {
+	t.Helper()
+	return startRealAgentsWith(ctx, t, tune, nil)
+}
+
+// startRealAgentsWith also lets prepare set the built server up before it runs.
+func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), prepare func(*Server)) *realAgents {
 	t.Helper()
 	image := os.Getenv("AETHER_AGENTS_IMAGE")
 	if image == "" {
@@ -70,15 +85,33 @@ func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *rea
 	}
 
 	// dockerRuntime's containers have no network, and these must reach the
-	// mock model.
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}))
+	// mock model. The network is internal, so the agents reach the host,
+	// where the mock listens on its gateway, and nothing else: an agent that
+	// picks a model the test did not configure fails instead of reaching it.
+	cli := newDockerCLI(t)
+	label := "aether.test=" + t.Name()
+	// A run that was killed left its containers and network; Docker's
+	// address pools run out after a few dozen such networks.
+	removeLabeledContainers(t, cli, label)
+	removeLabeledNetworks(ctx, t, cli, label)
+	agentNet := fmt.Sprintf("aether-test-agents-%d", time.Now().UnixNano())
+	if _, err := cli.NetworkCreate(ctx, agentNet, client.NetworkCreateOptions{
+		Driver: "bridge", Internal: true,
+		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
+		Labels:  map[string]string{"aether.test": t.Name()},
+	}); err != nil {
+		t.Fatalf("create %s: %v", agentNet, err)
+	}
+	t.Cleanup(func() {
+		if _, err := cli.NetworkRemove(context.WithoutCancel(ctx), agentNet, client.NetworkRemoveOptions{}); err != nil {
+			t.Logf("remove %s: %v", agentNet, err)
+		}
+	})
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode(agentNet))
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	cli := newDockerCLI(t)
-	label := "aether.test=" + t.Name()
-	removeLabeledContainers(t, cli, label)
 	t.Cleanup(func() { removeLabeledContainers(t, cli, label) })
 
 	t.Setenv("AETHER_FAKE_AGENT", "sleep 600")
@@ -88,20 +121,20 @@ func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *rea
 		serverBinary: buildServerBinary(t),
 		dataDir:      filepath.Join(shortTempDir(t), "data"),
 		tune:         tune,
+		prepare:      prepare,
 	}
 	srv := e.seed(ctx, t, false)
 	ctrl, sshClient := srv.control(t, e.ada.key)
 	sender := e.launch(t, ctrl, "send mail to the agents under test", "fake")
 	senderSocket := waitCoordSocket(t, e.coordDir(sender.ID))
 
-	// The sender's launch created the agent network, whose gateway is the
-	// host as run containers reach it.
-	network, err := cli.NetworkInspect(ctx, runtime.AgentNetwork, client.NetworkInspectOptions{})
+	// The network's gateway is the host as run containers reach it.
+	network, err := cli.NetworkInspect(ctx, agentNet, client.NetworkInspectOptions{})
 	if err != nil {
-		t.Fatalf("inspect %s: %v", runtime.AgentNetwork, err)
+		t.Fatalf("inspect %s: %v", agentNet, err)
 	}
 	if len(network.Network.IPAM.Config) == 0 {
-		t.Fatalf("%s has no IPAM config", runtime.AgentNetwork)
+		t.Fatalf("%s has no IPAM config", agentNet)
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(network.Network.IPAM.Config[0].Gateway.String(), "0"))
 	if err != nil {
@@ -122,36 +155,104 @@ func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *rea
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{
-		".claude.json":          string(claudeState),
-		".claude/settings.json": `{"skipDangerousModePermissionPrompt": true}`,
-		".codex/auth.json":      `{"auth_mode": "apikey", "OPENAI_API_KEY": "` + realAgentKey + `"}`,
-		".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
-			modelServer.URL+"/v1", codexCompactLimit, domain.PrimaryRepoPath),
+	for member, files := range map[domain.MemberID]map[string]string{
+		e.ada.id: {
+			".claude.json":          string(claudeState),
+			".claude/settings.json": `{"skipDangerousModePermissionPrompt": true}`,
+			".codex/auth.json":      `{"auth_mode": "apikey", "OPENAI_API_KEY": "` + realAgentKey + `"}`,
+			".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
+				modelServer.URL+"/v1", codexCompactLimit, domain.PrimaryRepoPath),
+			".config/opencode/opencode.json": openCodeConfig(t, modelServer.URL, nil),
+		},
+		e.bo.id: {
+			// OpenCode 2 summarizes in the background by default, so the
+			// request after a compacting step could still miss the summary, and
+			// it keeps recent turns out of the summary, which would then name
+			// the turn before the compacting one.
+			".config/opencode/opencode.json": openCodeConfig(t, modelServer.URL, map[string]any{"compaction": map[string]any{"background": false, "keep": map[string]int{"tokens": 0}}}),
+		},
 	} {
-		path := filepath.Join(e.dataDir, "homes", string(e.ada.id), name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
+		for name, body := range files {
+			path := filepath.Join(e.dataDir, "homes", string(member), name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	link := filepath.Join(e.dataDir, "homes", string(e.bo.id), ".local", "bin", "opencode")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(openCode2, link); err != nil {
+		t.Fatal(err)
+	}
+	boCtrl, boSSH := srv.control(t, e.bo.key)
 
-	return &realAgents{e: e, srv: srv, ctrl: ctrl, sshClient: sshClient, model: model, docker: docker, senderSocket: senderSocket}
+	return &realAgents{e: e, srv: srv, ctrl: ctrl, sshClient: sshClient, boCtrl: boCtrl, boSSH: boSSH, model: model, docker: docker, senderSocket: senderSocket}
+}
+
+// openCodeConfig points OpenCode's Anthropic provider at the mock, with a
+// context small enough that a compacting step's usage overflows it.
+func openCodeConfig(t *testing.T, modelURL string, extra map[string]any) string {
+	t.Helper()
+	config := map[string]any{
+		"model":       "anthropic/mock-model",
+		"small_model": "anthropic/mock-model",
+		"autoupdate":  false,
+		"share":       "disabled",
+		"provider": map[string]any{"anthropic": map[string]any{
+			"options": map[string]any{"baseURL": modelURL + "/v1", "apiKey": realAgentKey},
+			"models": map[string]any{"mock-model": map[string]any{
+				"name": "mock-model", "limit": map[string]int{"context": codexCompactLimit, "output": 8192},
+			}},
+		}},
+	}
+	maps.Copy(config, extra)
+	body, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// realAgent is one agent the suite runs: a harness, and for OpenCode a
+// major, with the member whose home holds that major.
+type realAgent struct {
+	name    string
+	harness string
+	ctrl    *protocol.Client
+	ssh     *ssh.Client
+	// home is the host path of the member home the agent runs in.
+	home string
+}
+
+func (r *realAgents) agents() []realAgent {
+	return []realAgent{
+		{name: "claude", harness: "claude", ctrl: r.ctrl, ssh: r.sshClient},
+		{name: "codex", harness: "codex", ctrl: r.ctrl, ssh: r.sshClient},
+		{name: "opencode-1", harness: "opencode", ctrl: r.ctrl, ssh: r.sshClient},
+		{name: "opencode-2", harness: "opencode", ctrl: r.boCtrl, ssh: r.boSSH, home: filepath.Join(r.e.dataDir, "homes", string(r.e.bo.id))},
+	}
 }
 
 func (r *realAgents) launch(t *testing.T, a *realAgentRun, task string) {
 	t.Helper()
 	var launched protocol.RunLaunchResult
-	if err := r.ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+	if err := a.ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(r.e.ws.ID), Task: task, Harness: a.agent, Mode: string(a.mode),
 	}, &launched); err != nil {
 		t.Fatalf("run.launch %s %s: %v", a.agent, a.mode, err)
 	}
 	a.run = launched.Run
 	if a.mode == domain.LaunchTUI {
-		a.observer = openObserver(t, r.sshClient, a.run.ID)
+		client := r.sshClient
+		if a.ssh != nil {
+			client = a.ssh
+		}
+		a.observer = openObserver(t, client, a.run.ID)
 	}
 }
 
@@ -159,36 +260,57 @@ func TestIntegrationRealAgents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	r := startRealAgents(ctx, t, nil)
-	e, srv, ctrl, model, senderSocket, launch := r.e, r.srv, r.ctrl, r.model, r.senderSocket, r.launch
+	e, srv, model, senderSocket, launch := r.e, r.srv, r.model, r.senderSocket, r.launch
 
 	t.Run("agents", func(t *testing.T) {
-		for _, agent := range []string{"claude", "codex"} {
+		for _, ag := range r.agents() {
 			for mode, modeName := range realAgentModes {
 				if mode == domain.LaunchHeadless {
 					continue
 				}
-				t.Run(agent+"-"+modeName, func(t *testing.T) {
+				t.Run(ag.name+"-"+modeName, func(t *testing.T) {
 					t.Parallel()
-					a := &realAgentRun{srv: srv, ctrl: ctrl, model: model, workspace: string(e.ws.ID), agent: agent, mode: mode, marker: "real-agent-" + agent + "-" + modeName}
+					agent := ag.harness
+					a := &realAgentRun{srv: srv, ctrl: ag.ctrl, ssh: ag.ssh, model: model, workspace: string(e.ws.ID), agent: agent, mode: mode, marker: "real-agent-" + ag.name + "-" + modeName}
 					// Aether asks a turn that ended without a report for one: a
-					// Standard Claude Code stop is held, an Enhanced session is
-					// prompted. Standard Codex is not asked: Aether loads no
-					// hooks into it, so its silent turn parks as waiting.
-					gated := agent != "codex" || mode != domain.LaunchTUI
+					// Standard Claude Code stop is held, and an Enhanced session
+					// and a Standard Codex one are prompted. A Standard OpenCode
+					// session is not asked (docs/harnesses.md), so its turn ends
+					// waiting.
+					asked := agent != "opencode" || mode != domain.LaunchTUI
+					unreported := func(turn string) turnWant {
+						if asked {
+							return turnWant{activity: domain.ActivityAnswered, cause: events.CauseReport, outcome: protocol.CoordOutcomeAnswered, summary: remindedPrefix + turn, reminders: 1}
+						}
+						return turnWant{activity: domain.ActivityWaiting, cause: events.CauseTurnEnd}
+					}
 					gate := a.marker + "/gate"
 					model.script(gate, step{command: realAgentCommand})
+					refused := openCodeFirstModelRefusals(ag.home)
 					launch(t, a, tagged(gate)+" run the command, then stop.")
+					if ag.name == "opencode-2" && mode == domain.LaunchTUI && a.firstTurnRefused(ctx, ag.home, refused) {
+						t.Logf("known gap (#2120): OpenCode 2 started the first turn on one of its own models before the configured one was listed, and the provider pin refused it with ModelUnavailableError; launching the session again")
+						launch(t, a, tagged(gate)+" run the command, then stop.")
+					}
+
+					if ag.name == "opencode-1" && mode == domain.LaunchTUI && !a.started(ctx, 2*time.Minute) {
+						// The case still requires what Cloudfield controls: the
+						// launch recorded its instructions, and the session is
+						// live and working, not exited or parked.
+						if r := a.get(t); !stillStarting(r) {
+							t.Fatalf("OpenCode 1 sent the model no request in 2m and the session is %s/%s (%q), not running and working: not the #2097 slow start", r.Status, r.Activity, r.Reason)
+						}
+						t.Logf("known gap: OpenCode 1 takes minutes to start while any plugin is configured, and a Standard launch loads two; the model got no request in 2m (#2097)")
+						a.noted(t)
+						return
+					}
 
 					if !t.Run("turn", func(t *testing.T) {
 						a.waitFor(ctx, t, "the tool call's output", func() bool { return model.saw(tagged(gate), realAgentOutput) })
 						a.instructed(t)
 						a.waitIdle(ctx, t, 0)
 						a.waitFor(ctx, t, "the model's answer in the run", func() bool { return strings.Contains(a.transcript(), realAgentAnswer) })
-						want := turnWant{activity: domain.ActivityAnswered, cause: events.CauseReport, outcome: protocol.CoordOutcomeAnswered, summary: remindedPrefix + gate, reminders: 1}
-						if !gated {
-							want = turnWant{activity: domain.ActivityWaiting, cause: events.CauseTurnEnd}
-						}
-						a.check(ctx, t, gate, 0, want)
+						a.check(ctx, t, gate, 0, unreported(gate))
 					}) {
 						return
 					}
@@ -198,9 +320,11 @@ func TestIntegrationRealAgents(t *testing.T) {
 							t.Skipf("Aether cannot wake this run: %v", err)
 						}
 						seq := a.get(t).StatusSeq
-						if err := pacedCall(ctx, senderSocket, protocol.MethodCoordSend, protocol.CoordSendParams{
+						// One sender wakes every case at once, more than its
+						// send burst.
+						if err := sendAsLead(ctx, t, senderSocket, protocol.CoordSendParams{
 							ToRunID: a.run.ID, Body: "this mail only has to wake you", IdempotencyKey: "wake-" + a.marker,
-						}, nil); err != nil {
+						}); err != nil {
 							t.Fatalf("coord.send to %s: %v", a.run.ID, err)
 						}
 						prompt, _, _ := strings.Cut(protocol.CoordInboxContext(1), ".")
@@ -237,7 +361,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 							// Codex kills a command's process group once it exits,
 							// so the command waits for the report's line, printed
 							// only after setsid has left that group.
-							return []step{{command: "{ setsid sh -c \"echo; exec >/dev/null 2>&1; sleep 5; " + reportCommand("waiting --for process", turn) + "\" & } | read -r _"}}
+							return []step{{command: "{ setsid sh -c \"echo; exec >/dev/null 2>&1; sleep 15; " + reportCommand("waiting --for process", turn) + "\" & } | read -r _"}}
 						},
 						want: func(turn string) turnWant {
 							return turnWant{activity: domain.ActivityWaitingTools, cause: events.CauseReport, outcome: protocol.CoordOutcomeWaiting, waitingFor: protocol.CoordWaitingForProcess, summary: turn, reminders: -1, late: true}
@@ -260,10 +384,12 @@ func TestIntegrationRealAgents(t *testing.T) {
 							return []step{{subagent: subagentTagged(turn+"/sub") + " run the subagent's step."}}
 						},
 						want: func(turn string) turnWant {
-							if !gated {
-								return turnWant{activity: domain.ActivityWaiting, cause: events.CauseTurnEnd, subagent: turn + "/sub"}
-							}
-							return turnWant{activity: domain.ActivityAnswered, cause: events.CauseReport, outcome: protocol.CoordOutcomeAnswered, summary: remindedPrefix + turn, reminders: 1, subagent: turn + "/sub"}
+							want := unreported(turn)
+							want.subagent = turn + "/sub"
+							// Enhanced OpenCode 2 answers the subagent's result in a
+							// turn of its own and sends nothing when it ends.
+							want.quietEnd = ag.name == "opencode-2" && mode == domain.LaunchACP
+							return want
 						},
 					}, {
 						name:  "needs-input",
@@ -272,16 +398,27 @@ func TestIntegrationRealAgents(t *testing.T) {
 							return turnWant{activity: domain.ActivityNeedsYou, cause: events.CauseHuman, outcome: protocol.CoordOutcomeNeedsInput, summary: turn, needsYou: true}
 						},
 					}}
+					compacted := false
 					for i, tc := range turns {
+						stalled := false
 						if !t.Run(tc.name, func(t *testing.T) {
 							turn := a.marker + "/" + tc.name
-							model.script(turn, tc.steps(turn)...)
+							steps := tc.steps(turn)
+							model.script(turn, steps...)
 							want := tc.want(turn)
 							seq := a.get(t).StatusSeq
-							if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+							if err := a.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 								RunID: a.run.ID, Message: tagged(turn) + " do the scripted step.", IdempotencyKey: fmt.Sprintf("%s-%d", a.marker, i),
 							}, nil); err != nil {
 								t.Fatalf("run.inject: %v", err)
+							}
+							compacted = compacted || want.compacted
+							if ag.name == "opencode-1" && mode == domain.LaunchACP && compacted && !a.settles(ctx, seq, 2*time.Minute) {
+								if r := a.get(t); stoppedAfterCompacting(r, a.askedToCompact(), a.sawFinalRequest(turn, steps, want)) {
+									t.Logf("known gap: Enhanced OpenCode 1 stops working after it compacts; the run stayed %s/%s for 2m (#2092)", r.Status, r.Activity)
+									stalled = true
+									return
+								}
 							}
 							if want.subagent != "" {
 								// Its answer is its last request. Standard Claude Code
@@ -319,7 +456,10 @@ func TestIntegrationRealAgents(t *testing.T) {
 								}
 							}
 							a.check(ctx, t, turn, seq, want)
-						}) {
+							if want.subagent != "" && mode == domain.LaunchACP {
+								a.subagentPrompt(ctx, t, subagentTagged(want.subagent), subagentTagged(want.subagent)+" run the subagent's step."+stepMark(turn, 0))
+							}
+						}) || stalled {
 							return
 						}
 					}
@@ -329,8 +469,9 @@ func TestIntegrationRealAgents(t *testing.T) {
 
 		// A Background run ends with its turn: it is never reminded, cannot
 		// ask its user, and finishes on its report.
-		for _, agent := range []string{"claude", "codex"} {
-			t.Run(agent+"-background", func(t *testing.T) {
+		for _, ag := range r.agents() {
+			agent := ag.harness
+			t.Run(ag.name+"-background", func(t *testing.T) {
 				t.Parallel()
 				for _, tc := range []struct {
 					name    string
@@ -348,7 +489,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 				}} {
 					t.Run(tc.name, func(t *testing.T) {
 						t.Parallel()
-						a := &realAgentRun{srv: srv, ctrl: ctrl, model: model, workspace: string(e.ws.ID), agent: agent, mode: domain.LaunchHeadless, marker: "real-agent-" + agent + "-background-" + tc.name}
+						a := &realAgentRun{srv: srv, ctrl: ag.ctrl, model: model, workspace: string(e.ws.ID), agent: agent, mode: domain.LaunchHeadless, marker: "real-agent-" + ag.name + "-background-" + tc.name}
 						turn := a.marker + "/turn"
 						model.script(turn, tc.steps(turn)...)
 						launch(t, a, tagged(turn)+" do the scripted steps.")
@@ -401,6 +542,10 @@ type turnWant struct {
 	reminders  int
 	compacted  bool
 	subagent   string
+	// quietEnd is set when the turn the agent starts on its own ends only
+	// after the two minutes of quiet acphost waits for an agent that sends
+	// no end for it (autonomousQuiet), so the reminder comes after them.
+	quietEnd bool
 	// late is set when the turn's report lands after the turn ended.
 	late bool
 }
@@ -413,6 +558,8 @@ type realAgentRun struct {
 	agent     string
 	mode      domain.LaunchMode
 	marker    string
+	// ssh attaches to a Standard run; nil is the suite's first member's.
+	ssh *ssh.Client
 
 	run      protocol.Run
 	observer *attachConn
@@ -439,9 +586,8 @@ func domainRun(r protocol.Run) *domain.Run {
 	}
 }
 
-// instructed fails unless the launch recorded where the run instructions
-// went and the agent's first request carries the reporting rules.
-func (a *realAgentRun) instructed(t *testing.T) {
+// noted fails unless the launch recorded where the run instructions went.
+func (a *realAgentRun) noted(t *testing.T) {
 	t.Helper()
 	noted := false
 	a.events(t, func(_ protocol.Event, p events.TimelinePayload) {
@@ -450,9 +596,142 @@ func (a *realAgentRun) instructed(t *testing.T) {
 	if !noted {
 		t.Errorf("instruction missing: no run instructions note on the timeline")
 	}
+}
+
+// started reports whether the model got a request of the run's within limit.
+func (a *realAgentRun) started(ctx context.Context, limit time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for len(a.model.bodies(a.marker)) == 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// removeLabeledNetworks removes the Docker networks carrying label, which a
+// killed run of the test leaves behind.
+func removeLabeledNetworks(ctx context.Context, t *testing.T, cli *client.Client, label string) {
+	t.Helper()
+	list, err := cli.NetworkList(ctx, client.NetworkListOptions{Filters: make(client.Filters).Add("label", label)})
+	if err != nil {
+		t.Fatalf("list networks labelled %s: %v", label, err)
+	}
+	for _, n := range list.Items {
+		t.Logf("removing leaked network %s (label %s)", n.Name, label)
+		if _, err := cli.NetworkRemove(ctx, n.ID, client.NetworkRemoveOptions{}); err != nil {
+			t.Fatalf("remove leaked network %s: %v", n.Name, err)
+		}
+	}
+}
+
+// stillStarting is whether a run the #2097 gap may excuse is still live and
+// working: an agent that exited or parked is a failure, not a slow start.
+func stillStarting(r protocol.Run) bool {
+	return r.Status == string(domain.RunRunning) && domain.RunActivity(r.Activity) == domain.ActivityWorking
+}
+
+// stoppedAfterCompacting is whether a run the #2092 gap may excuse is the
+// stall it names: still live and working, after the model was asked for a
+// compaction summary, and the turn's final request never reached the model.
+// A crash, a run that never compacted, or a turn the agent finished but
+// Cloudfield did not settle is a failure.
+func stoppedAfterCompacting(r protocol.Run, compacted, finished bool) bool {
+	return compacted && !finished && stillStarting(r)
+}
+
+// sawFinalRequest is whether the model got turn's final request: the one
+// carrying its report, or its last step's output when the turn reports
+// nothing.
+func (a *realAgentRun) sawFinalRequest(turn string, steps []step, want turnWant) bool {
+	if want.outcome != "" {
+		return a.model.saw(a.marker, `\"summary\":\"`+want.summary+`\"`)
+	}
+	return a.model.saw(tagged(turn), stepMark(turn, len(steps)-1))
+}
+
+// askedToCompact is whether the model got a compaction summary request in
+// the run's conversation.
+func (a *realAgentRun) askedToCompact() bool {
+	return slices.ContainsFunc(messagesCompactPrompts, func(prompt string) bool { return a.model.saw(a.marker, prompt) })
+}
+
+// openCodeFirstModelRefusal is the error OpenCode 2 logs when Cloudfield's
+// provider pin refuses a turn its terminal started on one of OpenCode's own
+// models (#2120).
+var openCodeFirstModelRefusal = regexp.MustCompile(`ModelUnavailableError: Model unavailable: opencode/`)
+
+// openCodeFirstModelRefusals counts that error in the OpenCode logs of home,
+// 0 for no home.
+func openCodeFirstModelRefusals(home string) int {
+	if home == "" {
+		return 0
+	}
+	logs, _ := filepath.Glob(filepath.Join(home, ".local", "share", "opencode", "log", "*.log"))
+	n := 0
+	for _, file := range logs {
+		if data, err := os.ReadFile(file); err == nil {
+			n += len(openCodeFirstModelRefusal.FindAll(data, -1))
+		}
+	}
+	return n
+}
+
+// firstTurnRefused reports whether the run's first turn ended as "agent
+// failed" before any agent request reached the model, with a new
+// openCodeFirstModelRefusal in home's OpenCode logs since there were
+// before. Any other end of the first turn is not this gap.
+func (a *realAgentRun) firstTurnRefused(ctx context.Context, home string, before int) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	for len(a.model.bodies(a.marker)) == 0 {
+		var res protocol.RunResult
+		if err := a.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: a.run.ID}, &res); err == nil &&
+			res.Run.Status == string(domain.RunNeedsAttention) && domain.RunActivity(res.Run.Activity) == domain.ActivityFailed && res.Run.Reason == "agent failed" {
+			return openCodeFirstModelRefusals(home) > before
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return false
+}
+
+// settles reports whether the run parks after status seq after within limit.
+func (a *realAgentRun) settles(ctx context.Context, after int64, limit time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for {
+		var res protocol.RunResult
+		if err := a.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: a.run.ID}, &res); err == nil &&
+			res.Run.StatusSeq > after && res.Run.Status == string(domain.RunNeedsAttention) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// instructed fails unless the launch recorded where the run instructions
+// went and the agent's first request carries the reporting rules.
+func (a *realAgentRun) instructed(t *testing.T) {
+	t.Helper()
+	a.noted(t)
+	contract := realAgentContract
+	if a.mode == domain.LaunchHeadless {
+		contract = backgroundAgentContract
+	}
 	bodies := a.model.bodies(a.marker)
-	if len(bodies) == 0 || !strings.Contains(bodies[0], realAgentContract) {
-		t.Errorf("instruction missing: the first request does not carry %q", realAgentContract)
+	if len(bodies) == 0 || !strings.Contains(bodies[0], contract) {
+		t.Errorf("instruction missing: the first request does not carry %q", contract)
 	}
 }
 
@@ -468,11 +747,20 @@ func (a *realAgentRun) check(ctx context.Context, t *testing.T, turn string, aft
 		return want.summary == "" || strings.Contains(r.Reason, want.summary) &&
 			(strings.HasPrefix(want.summary, remindedPrefix) || want.reminders < 0 || !strings.Contains(r.Reason, remindedPrefix))
 	}
+	// A report settles the run as its command returns, which can be before
+	// the agent sends the command's output to the model.
+	accepted := func() bool {
+		return want.outcome == "" || want.late || a.model.saw(a.marker, `\"summary\":\"`+want.summary+`\"`)
+	}
 	settled := func(r protocol.Run) bool {
 		return r.StatusSeq > after && r.Status == string(domain.RunNeedsAttention) && domain.RunActivity(r.Activity) == want.activity &&
-			events.RunStatusCause(r.Cause) == want.cause && reason(r) && (!want.late || len(a.receipts(t, want.summary)) > 0)
+			events.RunStatusCause(r.Cause) == want.cause && reason(r) && (!want.late || len(a.receipts(t, want.summary)) > 0) && accepted()
 	}
-	deadline, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	limit := 2 * time.Minute
+	if want.quietEnd {
+		limit += 2 * time.Minute
+	}
+	deadline, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	r := a.get(t)
 	for !settled(r) && deadline.Err() == nil {
@@ -519,13 +807,13 @@ func (a *realAgentRun) check(ctx context.Context, t *testing.T, turn string, aft
 	if want.outcome != "" {
 		// The report's output, as a tool output inside a request. A late
 		// report's output goes nowhere.
-		accepted := want.late || a.model.saw(a.marker, `\"summary\":\"`+want.summary+`\"`)
+		reached := accepted()
 		switch {
-		case len(receipts) == 0 && !accepted:
+		case len(receipts) == 0 && !reached:
 			problems = append(problems, "report never made: no report output reached the model")
 		case len(receipts) == 0:
 			problems = append(problems, "report lost: no timeline receipt for the report")
-		case !accepted:
+		case !reached:
 			problems = append(problems, "report lost: the timeline has the report but its output never reached the model")
 		case len(receipts) != 1:
 			problems = append(problems, fmt.Sprintf("%d report receipts, want 1", len(receipts)))
@@ -559,6 +847,41 @@ func (a *realAgentRun) turnBodies(turn string) []string {
 		}
 	}
 	return out
+}
+
+// subagentPrompt waits for the call that launched the subagent, the one call
+// whose input ever carried tag, to hold the whole prompt that started it in its
+// newest snapshot: Claude Code's subagent launch call, and for Codex, which
+// Cloudfield does not ask for subagent sessions
+// (harness.Capabilities.HiddenSubagents), the spawnAgent tool call codex-acp
+// renders through CollabAgentReporter.
+func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, tag, prompt string) {
+	t.Helper()
+	a.waitFor(ctx, t, "the subagent's prompt on the call that launched it", func() bool {
+		page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
+		if err != nil {
+			t.Fatalf("ACP history: %v", err)
+		}
+		last := map[string]json.RawMessage{}
+		var tagged []string
+		for _, it := range page.Items {
+			tc := it.ToolCall
+			if tc == nil {
+				continue
+			}
+			last[tc.ID] = tc.RawInput
+			if strings.Contains(string(tc.RawInput), tag) && !slices.Contains(tagged, tc.ID) {
+				tagged = append(tagged, tc.ID)
+			}
+		}
+		if len(tagged) != 1 {
+			return false
+		}
+		var in struct {
+			Prompt string `json:"prompt"`
+		}
+		return json.Unmarshal(last[tagged[0]], &in) == nil && in.Prompt == prompt
+	})
 }
 
 func (a *realAgentRun) subagentBodies(script string) []string {

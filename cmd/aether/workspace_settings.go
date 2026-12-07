@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // workspaceSettings implements `aether workspace settings`: without flags
@@ -17,11 +19,21 @@ func workspaceSettings(args []string) error {
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	messageOthers := fs.String("message-others", "", "who may message, control and kill other members' sessions: everyone or admins-only")
 	maxLive := fs.Int("child-max-live", 0, "subsessions one tree may have busy at once; more wait in a queue")
+	questions := fs.String("questions", "", "whether sessions may ask their owners questions and keep working: on or off")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\nusage: aether workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--child-max-live <n>]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]"), err)
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: aether workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--child-max-live <n>]")
+		return errors.New(named("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]"))
+	}
+	var questionsOn *bool
+	switch *questions {
+	case "":
+	case "on", "off":
+		on := *questions == "on"
+		questionsOn = &on
+	default:
+		return fmt.Errorf("invalid --questions %q: want on or off", *questions)
 	}
 	change := false
 	limits := protocol.WorkspaceChildLimitsParams{}
@@ -38,9 +50,13 @@ func workspaceSettings(args []string) error {
 		return err
 	}
 	return withControl(func(c *protocol.Client) error {
-		var list protocol.WorkspaceListResult
-		if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, &list); err != nil {
+		var raw json.RawMessage
+		if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, &raw); err != nil {
 			return err
+		}
+		var list protocol.WorkspaceListResult
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return fmt.Errorf("%s: %w", protocol.MethodWorkspaceList, err)
 		}
 		wsID, err := pickWorkspace(list.Workspaces, *workspace)
 		if err != nil {
@@ -50,13 +66,41 @@ func workspaceSettings(args []string) error {
 		if !ok {
 			return fmt.Errorf("workspace %q not found", wsID)
 		}
-		if change {
-			var res protocol.WorkspaceSettingsResult
-			if err := c.Call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-				WorkspaceID: wsID,
-				SteerOthers: policy,
-			}, &res); err != nil {
+		var listed struct{ Workspaces []workspaceQuestions }
+		if questionsOn != nil {
+			if err := json.Unmarshal(raw, &listed); err != nil {
+				return fmt.Errorf("%s: %w", protocol.MethodWorkspaceList, err)
+			}
+			for _, w := range listed.Workspaces {
+				if w.ID == wsID && w.Questions == nil {
+					return errNoQuestionsSetting
+				}
+			}
+		}
+		if change || questionsOn != nil {
+			// Without --message-others, steer_others is left out so the
+			// server keeps whatever it holds now; a server that would read
+			// the missing key as "everyone" was refused above.
+			var params any = struct {
+				WorkspaceID string `json:"workspace_id"`
+				Questions   *bool  `json:"questions"`
+			}{wsID, questionsOn}
+			if change {
+				params = protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: &policy, Questions: questionsOn}
+			}
+			if err := c.Call(protocol.MethodWorkspaceSettings, params, &raw); err != nil {
 				return err
+			}
+			var res protocol.WorkspaceSettingsResult
+			var settled struct{ Workspace workspaceQuestions }
+			if err := json.Unmarshal(raw, &res); err != nil {
+				return fmt.Errorf("%s: %w", protocol.MethodWorkspaceSettings, err)
+			}
+			if err := json.Unmarshal(raw, &settled); err != nil {
+				return fmt.Errorf("%s: %w", protocol.MethodWorkspaceSettings, err)
+			}
+			if questionsOn != nil && settled.Workspace.Questions == nil {
+				return errNoQuestionsSetting
 			}
 			ws = res.Workspace
 		}
@@ -70,6 +114,15 @@ func workspaceSettings(args []string) error {
 		return nil
 	})
 }
+
+// workspaceQuestions is a workspace's questions setting as the server sent
+// it: nil from a server older than the setting.
+type workspaceQuestions struct {
+	ID        string `json:"id"`
+	Questions *bool  `json:"questions"`
+}
+
+var errNoQuestionsSetting = errors.New("this server does not support the questions setting; update the server with cloudfield server update")
 
 func workspaceByID(list []protocol.Workspace, id string) (protocol.Workspace, bool) {
 	for _, ws := range list {
@@ -107,4 +160,9 @@ func printWorkspaceSettings(ws protocol.Workspace) {
 	fmt.Printf("workspace %s %s\n", ws.ID, ws.Name)
 	fmt.Printf("base branch     %s\n", ws.BaseBranch)
 	fmt.Printf("message others  %s\n", describeMessageOthers(ws.SteerOthers))
+	questions := "off (sessions ask by reporting needs-input, which ends their turn)"
+	if ws.Questions {
+		questions = "on (sessions ask with a default and keep working)"
+	}
+	fmt.Printf("questions       %s\n", questions)
 }

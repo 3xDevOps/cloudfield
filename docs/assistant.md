@@ -14,10 +14,12 @@ workspace.
 ## Where it runs
 
 Each member's assistant runs in a sandbox of its own, created from the
-server's standard image: the container `aether-assistant-<member>`, or with
-`session-runtime vm` the VM unit `aether-vm-assistant-<member id>.service`.
+server's standard image: the container `cloudfield-run-assistant-<member>` or
+`cloudfield-run-assistant-next-<member>`, or with `session-runtime vm` the VM unit
+`aether-vm-assistant-<member id>.service` or
+`aether-vm-assistant-next-<member id>.service`. The two take turns.
 Your sessions and your [environment](environments.md) (the persistent sandbox
-`aether terminal` opens) cannot see it:
+`cfd terminal` opens) cannot see it:
 
 - Its home is `<data>/assistant/<member>/home` on the server. It mounts
   nothing from your home or any other member's: no `CLAUDE.md`, `AGENTS.md`,
@@ -27,7 +29,15 @@ Your sessions and your [environment](environments.md) (the persistent sandbox
 - Its Enhanced adapter is in `<data>/assistant/<member>/install/<agent>`,
   mounted read-only under `/opt/aether-assistant` and first in its `PATH`.
 - `/etc/claude-code` and `/etc/codex`, where the agents read managed
-  settings, are empty and read-only.
+  settings, are read-only and hold only what the server writes there:
+  `/etc/claude-code/managed-settings.json` denies Claude Code's
+  `ScheduleWakeup` and `CronCreate` tools, and `/etc/codex` is empty. The
+  server also rejects a Claude Code permission request for either tool and
+  records no timer from a call that completes anyway. The conversation
+  shows why: `ScheduleWakeup is refused: the Assistant has no timers of its
+  own`. A request whose tool call names no tool within 5 seconds is
+  rejected too, with `A permission request is refused: its tool call <id>
+  named no tool within 5s`.
 - Claude Code's auto-memory is off for it.
 
 Each start of the assistant replaces its container, so nothing the agent
@@ -37,6 +47,27 @@ Code; `~/.codex/sessions` and `archived_sessions` for Codex. Settings, hooks,
 instructions, MCP servers, skills, memories and Codex's `session_index.jsonl`
 and `state_*.sqlite` files are deleted, and `~/.claude.json` is written again
 with only the onboarding flag.
+
+The assistant starts again after every turn. When a turn ends, the server
+stops the adapter and everything the turn started, including commands left
+running in the assistant's shell and the agent's own timers, then starts the
+next adapter in a new container, which resumes the conversation. When the
+stop or that start fails, the old container ends at the next start that
+succeeds. A message sent the moment a turn ends waits for that start.
+
+While you use the assistant, the server keeps a second, empty sandbox ready,
+created from scratch with nothing in it from any turn, and the next start
+runs there instead of creating one; the turn's sandbox is still destroyed and
+the home cleaned first. It is removed 5 minutes after the assistant last
+started, when the assistant is removed, and when the server stops; a server
+start removes one an earlier server left.
+
+The ready sandbox costs one extra container per member using the assistant,
+or with `session-runtime vm` one extra VM (about 160 MiB of host memory,
+measured with VMs of 1 GiB and one CPU), for up to 5 minutes after their
+assistant last started. There is no setting for it. The server makes it only
+when it has room for another start without stopping anything; otherwise the
+next start creates its container as before.
 
 The sign-in file must hold only what a sign-in writes. Claude Code's
 `.credentials.json` keeps `claudeAiOauth`; Codex's `auth.json` keeps
@@ -66,7 +97,7 @@ refresh token, so the next start asks you to sign in again.
 
 On the first start, and after a server upgrade that pins a newer adapter, the
 panel shows **Installing** while a short-lived container,
-`aether-assistant-install-<member>`, runs `npm install` of the pinned adapter
+`cloudfield-run-assistant-install-<member>`, runs `npm install` of the pinned adapter
 into that directory. It needs network access to the npm registry. The adapter
 carries the agent itself: the Claude Code binary of its Agent SDK, or the Codex
 version Cloudfield pins with the adapter. Neither updates on its own; both move
@@ -84,6 +115,45 @@ when a server upgrade pins a newer version.
 Viewers do not see the assistant. On a wide screen the panel docks on the right
 and can be resized. On a narrow window it floats over the page and `Esc` closes
 it. On a phone it is a side sheet. Closing it keeps your unsent message.
+
+## Turn it off
+
+**Settings → Assistant → Use the Assistant** is on for every member until
+they turn it off; each member sets their own. With it on, nothing starts
+for the assistant until you send it a message.
+
+With it off, the dashboard shows the assistant nowhere but that setting:
+no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
+**Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
+this session** in the palette, no **Fix this** or **Ask the assistant** on a
+failed session, no button beside a failing check or an open pull request,
+no **Ask Cloudfield** on an empty board and no **Stuck? Ask Cloudfield**
+during setup. Each of those places keeps its own actions: **Retry
+Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
+a failed session, the check's link to GitHub, the pull request's number,
+**Watch PR** and **Add your repository** or **New session** on the board.
+The shortcuts reference stops listing the assistant's resize handle, the
+sign-ins export and import notice stays on your devices and Slack but not in
+the panel, and Settings → Assistant shows the stored model without listing
+the agent's models.
+
+The server starts nothing for a member who turned it off and keeps no
+sandbox ready. `assistant.start`, `assistant.prompt`, a sign-in for the
+assistant and a connector's `assistant.ask` fail with `the assistant is off: turn on
+Settings → Assistant → Use the Assistant to use it`.
+
+Turning it off removes its sandboxes first (the one it runs in, the ready
+one and an agent install's), which ends a sign-in or install in progress,
+then stops the assistant's adapter, ending a turn that runs, and withdraws
+the approval cards that wait for a decision, so no notification announces
+them; its home, with the conversation, stays. A step that fails does not
+skip the others, and the server finishes the cleanup for every member who
+has it off when it starts again. Prompts still queued fail
+with the same error. Nothing is deleted: the conversation, sign-in, model,
+approval rules and grants stay, and turning it on again shows the same
+conversation. Watches the assistant made stay, but send nothing while it
+is off ([Assistant watches](watches.md#assistant-watches)). Turning it on
+again starts nothing until your next message.
 
 ## First use
 
@@ -103,20 +173,18 @@ Otherwise select **Sign in** on a row.
 
 The sign-in runs in the assistant's container: `claude-agent-acp --cli auth
 login` for Claude Code, or `codex login --device-auth` for Codex. It installs
-the adapter first if needed. The panel reads the sign-in's output and shows:
-
-- Claude Code: **Open Claude sign-in**, the URL the sign-in printed, and a
-  **Paste the code** field that types the code the page shows into the
-  sign-in, followed by Enter.
-- Codex: **Open Codex sign-in** and the one-time code to enter there, with a
-  copy button.
+the adapter first if needed. The panel shows the URL the sign-in printed with
+**Open sign-in page** and **Copy link**. For Claude Code it adds a **Paste
+code** field that types the code the page shows into the sign-in, followed by
+Enter. Codex's one-time code is read and copied from the sign-in's terminal,
+which shows from the start.
 
 The button opens only a URL on the vendor's own hosts (`claude.com`,
 `claude.ai`, `anthropic.com`; `openai.com`, `chatgpt.com`), the newest one the
 sign-in printed. After you send a code the terminal opens, since the sign-in
 reports only there whether the code worked.
 
-**Show terminal** shows the sign-in's own terminal; when the sign-in exits or
+**Show terminal** shows Claude Code's sign-in terminal; when the sign-in exits or
 cannot start, the panel shows the terminal and the real error. In **Settings >
 Assistant > Sign-in** the terminal shows from the start.
 
@@ -186,9 +254,9 @@ you run.
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
-| Stop or close a session | Stop a session, or close it as merged or abandoned | Yes |
+| Kill or close a session | Kill a session, which removes its sandbox for good, or close it as merged or abandoned | Yes |
 | Save your environment | Save it as the image new sessions and terminals start from | Yes |
-| Session lifecycle | Relaunch a stopped session, switch its mode, protect or archive it, hand it to a teammate | Yes |
+| Session lifecycle | Relaunch a closed session that kept its sandbox, switch its mode, protect or archive it, hand it to a teammate | Yes |
 | Open and merge | Open or merge a session's pull request | Yes |
 | Team memory | Add a note, pin or unpin one; it cannot remove notes | Yes |
 
@@ -205,7 +273,31 @@ After each action the assistant says what it did, to which session, and the resu
 
 An approved message reaches the agent at once when you control the session, or
 when it is your own session and no one controls it. Otherwise it waits about 45
-seconds for the member in control to approve or deny it.
+seconds for the member in control to approve or deny it. The assistant holds
+no control lease: a message, room post or mode switch from it that sets
+`control_session_id` or `control_generation` to a non-empty value is refused
+before any card.
+
+A message the assistant sends into a session (`run.inject`), or posts to its
+room (`run.room.post`), is yours: it counts as sent by you for permissions and
+delivery. The server stores it with `via` set to exactly `the Assistant`, from
+the assistant's connection, never from the message. Wherever the message's
+sender is shown, a teammate sees your name with an **Assistant** badge beside
+it: the session view, the room, the sticky notes, the Needs you cards and
+Activity; a screen reader reads it as `<you>'s Assistant`. Where the sender
+is text - Needs you reasons, screen-reader announcements, the
+"Message queued behind the turn" notice, `cloudfield timeline` and the
+connector's needs-attention reasons - it reads `<you>'s Assistant`. On your
+own messages, in the session view and in Activity, you see **Your** with the
+same badge, as in `Your [Assistant] messaged the agent`. The connector's `aether_get_session`
+lookup of your message by key returns `"from_assistant": true`. An answer the
+assistant gives to a session's question (`question.answer`) carries no mark.
+
+Only that exact value earns the badge. A message a connector sent shows the
+connector's client name and the word connector, such as
+`Ada (ChatGPT connector)`, never the badge, whatever the client is called.
+[Connectors](connectors.md#attribution) lists the client names that are
+refused.
 
 Installing a toolchain or editing a file is not a Cloudfield action. The
 assistant does it in its own shell in your environment, then offers to save the
@@ -239,7 +331,7 @@ another.
 ## What it sees
 
 Each message carries a short description of what your dashboard shows, so "why
-is this stuck?" works without ids: the page you are on, the workspace and run,
+is this stuck?" works without ids: the page you are on, the workspace and session,
 the open session view, the open file's path (never its contents), the last 8
 pages you visited, and the mode and model you last launched each agent with
 from this browser while signed in as you (up to 4, newest first). It never holds titles, file
@@ -294,11 +386,12 @@ your request or your saved choices, as in `Launch claude (acp) in api,
 permission root`, and the model and effort when the launch sets them. A template launch's card shows the whole task its
 parameters fill in. When the assistant gives a one-line reason for a launch,
 the card shows it as a **Reason** row above the rest. The assistant fills what you did not say from
-your [saved launch choices](teams.md#saved-launch-choices): **From your saved
-defaults** names each choice that came from them, **Saved mode not used** (or
-agent, fallback account) gives the reason a saved one was skipped, such as an
-Enhanced mode not installed on that account, and **Saved model not checked**
-says why a saved model could not be checked on the launch's account. A saved account a
+your [saved launch choices](teams.md#saved-launch-choices). The server reads
+those choices for the card and compares the launch with them: **Matches your
+saved defaults** names each of agent, mode, model, account, fallback and
+permission tier the launch sets as you saved it, and **Saved mode not used**
+(or agent, model) names what the launch asks for instead of a saved one, or
+that it leaves it to Cloudfield's default. A saved account a
 teammate no longer shares with you fails the launch with the server's reason
 rather than starting it on your own. With nothing saved, the assistant
 launches on your own account with automatic [usage
@@ -426,8 +519,8 @@ it passed. **Revoke** deletes it in one click and applies to the next card.
 The CLI does the same:
 
 ```sh
-aether member assistant rules                    # list
-aether member assistant rules --revoke <rule-id>
+cfd member assistant rules                    # list
+cfd member assistant rules --revoke <rule-id>
 ```
 
 ```
@@ -444,6 +537,73 @@ After you approve three cards of one kind in a row, the next card of that
 kind highlights **Always approve** and says `You approved this kind three
 times in a row.`
 
+## Grants and Pause
+
+A grant says what your assistant may do in one workspace without a card.
+You write only your own grants. The server refuses setting or revoking a
+grant, setting a ceiling and resuming when the call comes from the
+assistant or a connector.
+
+This release grants two capabilities. Any other name is refused with
+`<capability> is not granted in this release`.
+
+| Capability | What it lets the assistant do |
+| --- | --- |
+| `observe` | Nothing in this release |
+| `answer.questions` | Answer a question your own session asked, with one of its options, without a card. Never a question for a person, or one in a session handed to you |
+
+```sh
+cfd grant show [--workspace <name>]
+cfd grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
+cfd grant revoke --workspace <name>
+cfd grant ceiling [--workspace <name>] [--set <capability>,...]
+cfd grant pause
+cfd grant resume
+```
+
+```text
+workspace  ws-1a2b3c4d5e
+grant      v2 answer.questions, observe, expires 2026-12-08 09:00:00
+ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.steer, answer.permissions, answer.questions, observe
+pause      off
+```
+
+A grant does not reach a session handed to you until you run `cfd adopt
+<session-id>` ([teams](teams.md#hand-off-and-finish-sessions)).
+
+Each change writes the grant's next version. `grant set` sends the version
+it read; a grant changed in between refuses it with `the grant is at version
+3, not 2`. `--expires` takes an RFC3339 time or a duration; without it the
+grant does not expire. A revoked grant holds nothing.
+
+The workspace's ceiling is the most any grant there may hold. Until an
+admin sets one it is every capability but `merge.when` and
+`directive.broadcast`. Only a workspace admin sets it, and a grant above it
+is refused with `the workspace's ceiling does not allow <capability>`. A
+call is checked against the grant and the ceiling as they are then.
+
+`cfd grant pause` stops every grant you hold until `cfd grant
+resume`; only you resume. A call of the assistant that no running turn of
+it asked for waits on a 24-hour card or is refused, grant or not, and
+approval rules and auto-approval never pass it. While paused, a card a rule or auto-approval
+would pass asks you. Every grant, ceiling, Pause and resume change is a
+security entry in the audit log, naming who made it and how.
+
+With an `answer.questions` grant, the assistant answers a question your own
+session asked, picking one of its options, without a card, in a turn that is
+running. Until you hold a grant or have paused, its `question.answer` call is
+refused with `the Assistant answers a session's question only for a member who
+uses grants`. The session gets the answer as inbox mail:
+`Your question q-… ("…") was answered: Ada's Assistant under grant <id> v<n>
+chose option merge: "Merge now"`, then `This is not Ada's consent for
+releases, credentials, repository settings or other restricted actions.` An
+answer the grant does not cover waits on a card, and once you approve it the
+mail names you. A question asked `in_person` is refused to the assistant,
+card or not. The assistant answers each question once: a second answer is
+refused with `your Assistant's answer to question q-… is already done since
+<time>`. An answer a server restart cut off is marked uncertain and never
+sent again.
+
 ## See what it did
 
 Each action appears in the conversation as a card. The card names the action
@@ -454,7 +614,7 @@ call waiting for your approval is one line above the approval card. It also
 says whether you approved it or auto-approval passed it, and links to the session,
 pull request or environment. A failure shows the server's error as is.
 **Retry** adds `Retry: <what it tried>` to the message box for you to edit and
-send. A launch card adds what started, such as `run · api · Claude Code opus ·
+send. A launch card adds what started, such as `session · api · Claude Code opus ·
 your account`. A session the assistant launched that is still going reads
 **Working in the background** with how you hear back; it keeps running after
 you close the panel. Reads fold
@@ -465,14 +625,18 @@ the panel header lists the conversation's actions, newest first.
 
 **Settings → Assistant → Let the assistant act without asking** lets the
 assistant launch sessions, message and stop your own sessions and save your environment
-without a card. It is off by default and applies only to your assistant. While
+without a card. A kill the assistant asks for without `acknowledge` is still
+refused by the tool with what it loses, and its instructions are to tell you
+and repeat it only if you want the session killed; a kill it sends with
+`acknowledge` runs as any confirmed call does, without a card where auto-approval covers it ([connectors.md](connectors.md#writes)).
+It is off by default and applies only to your assistant. While
 it is on, the panel says **Acts without asking**. The dashboard asks you to
 confirm before turning it on. The CLI does not ask:
 
 ```sh
-aether member assistant                     # show the setting
-aether member assistant --auto-approve on
-aether member assistant --auto-approve off
+cfd member assistant                     # show the setting
+cfd member assistant --auto-approve on
+cfd member assistant --auto-approve off
 ```
 
 ```
@@ -543,6 +707,28 @@ once; a need the session stood in when the assistant acted on it is not
 announced. The watch ends when the session reaches its final state, expires after
 14 days, or goes with the session when it is deleted.
 
+## Model
+
+**Settings → Assistant → Model** picks the model the assistant uses, from the
+list the launch dialog shows for its agent (`agent.models`); **Agent default**
+leaves the agent's own. The choice is stored per member for that agent and
+applies from the next turn, with no restart. **Agent default** sets the model
+the agent reported when it started the conversation (for one started before
+this setting, when the server first loaded it), which the server keeps with it,
+so a resumed conversation that still reports an earlier choice goes back too;
+choosing it never needs the list. The server keeps the model id the agent
+reports, which can be an alias such as Claude Code's `default`; when the
+meaning of an alias changes, a conversation on that alias follows it. Otherwise
+a conversation keeps the agent default it started with, and after the agent's
+own default changes, a new conversation picks up the new one, so the setting
+shows **Agent default** without naming a model. A new model the agent does not
+list is refused with the list it offers. A model chosen earlier that the list
+no longer has stays chosen, marked `Not in <agent>'s list now`, and is still
+asked for. If the agent refuses the model when a turn starts, the assistant
+still answers, on the model it runs, and a **Model not set** notice in the
+conversation gives the agent's error, once per conversation and choice; an
+agent that does not answer the change within 30 seconds counts as refusing it.
+
 ## Conversations
 
 Send with Enter (Shift+Enter inserts a newline). **Stop** cancels the turn in
@@ -595,7 +781,7 @@ already did stays done.
 Before the assistant had its own container it ran in your environment, in
 `~/.aether/assistant`, and kept its sessions in your home. That state, and the
 login it borrowed from your home, are not moved, because any session could have
-changed them. Delete the old state from `aether terminal`; the session
+changed them. Delete the old state from `cfd terminal`; the session
 directory is named after your home's path, `-root--aether-assistant` when it
 is `/root`:
 
@@ -603,8 +789,8 @@ is `/root`:
 rm -rf ~/.aether/assistant ~/.claude/projects/*--aether-assistant
 ```
 
-Codex sessions from that time are in `~/.codex/sessions` together with your
-sessions' sessions.
+Codex sessions from that time are in `~/.codex/sessions` together with the
+Codex sessions your Cloudfield sessions wrote.
 
 ## Preferences
 
@@ -620,7 +806,7 @@ and connected apps such as ChatGPT cannot reach them.
   most 3 per message and you keep at most 200. Saving text you already keep
   for the same workspace, or for all of them, fails with
   `already remembered as preference <id>`.
-- **What it can quote:** only a session of whole words you typed in your latest
+- **What it can quote:** only a run of whole words you typed in your latest
   message, stored as you wrote them. It refuses paraphrases, anything
   gitleaks flags as a secret, and text it treats as pasted: lines starting
   with `>` and the lines after them up to a blank line, fenced code blocks
@@ -655,6 +841,12 @@ and connected apps such as ChatGPT cannot reach them.
   was sent from, which the message carries only while **Share the page I am
   on with the assistant** is on. It belongs to you on this server and is not
   synced to other servers.
+- **Take them elsewhere:** `cfd export` writes your preferences,
+  those switched off included, and the notes you typed to one file;
+  `cfd import FILE` adds a file's preferences as yours, on or off as
+  they were, after showing each one ([Privacy](privacy.md#portable-export)).
+  **Settings → Memory** has both as **Export…** and **Import…**; an
+  imported preference reads **Imported**.
 
 The assistant never saves anything you did not ask it to, never imports your
 agent's own memory files or past conversations, and never stores pull

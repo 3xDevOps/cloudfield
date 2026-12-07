@@ -3,12 +3,13 @@ package sshd
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // A non-admin cannot change anyone's role, their own included.
@@ -67,6 +68,10 @@ func TestMemberRolePromoteAndDemote(t *testing.T) {
 	}
 	if res.Member.Role != string(domain.RoleViewer) {
 		t.Errorf("demote result role = %q, want viewer", res.Member.Role)
+	}
+	// A spare made for the role the member had is not kept.
+	if drop := "drop-spares:" + string(bob.ID) + ":false"; !slices.Contains(e.runs.Calls(), drop) {
+		t.Errorf("RunController calls = %v, want %q", e.runs.Calls(), drop)
 	}
 	got, err = e.store.GetMember(ctx, bob.ID)
 	if err != nil {

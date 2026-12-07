@@ -8,14 +8,17 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestReplayRecordedAgents(t *testing.T) {
@@ -266,6 +269,86 @@ func TestChunksCoalesce(t *testing.T) {
 	if m1[len(m1)-1].Seq > ofKind(its, KindThought)[0].Seq {
 		t.Fatal("the thought did not close the message before it")
 	}
+}
+
+// Claude's adapter streams Claude's summary of what the agent wrote between
+// tool calls as thought chunks; the assistant message that follows lists it
+// in narration_block_indexes.
+func TestClaudeNarrationIsTheAgentsMessage(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.thought("msg_a", "", "Borrowing is when a session runs ")
+		m.thought("msg_a", "", "someone else's agent.\n\n")
+		m.frame("msg_a", "", "Borrowing is when a session runs someone else's agent.\n\n", 0)
+		m.openTool("toolu_1")
+		m.thought("msg_b", "", "Weighing the options.")
+		m.frame("msg_b", "", "Weighing the options.")
+		m.thought("msg_c", "toolu_1", "The subagent reads the logs.")
+		m.frame("msg_c", "toolu_1", "The subagent reads the logs.", 0)
+		m.chunk("Done.")
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{ClaudeCode: true})
+	if _, err := s.Prompt(context.Background(), textPrompt("what is borrowing?"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	its := items(t, s)
+	want := map[Kind]map[string]string{
+		KindMessage: {"msg_a|": "Borrowing is when a session runs someone else's agent.\n\n", "msg_c|toolu_1": "The subagent reads the logs.", "Done.|": "Done."},
+		KindThought: {"msg_b|": "Weighing the options."},
+	}
+	if text := assistantText(its); !reflect.DeepEqual(text, want) {
+		t.Fatalf("assistant text by kind = %q, want %q", text, want)
+	}
+	first := slices.IndexFunc(its, func(it Item) bool { return it.Message != nil && it.Message.MessageID == "msg_a" })
+	if tool := slices.IndexFunc(its, func(it Item) bool { return it.Kind == KindToolCall }); first == -1 || first > tool {
+		t.Fatalf("the narration is item %d, the tool call %d: the narration must come first", first, tool)
+	}
+}
+
+// An adopted session's adapter may come from an earlier server that never
+// asked for assistant messages. Once one arrives, a thought being logged
+// from chunks is finished from them and not logged again.
+func TestAdoptedClaudeSessionLogsEachThoughtOnce(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	s, _ := startMock(t, m, Config{ClaudeCode: true, Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(),
+	}})
+	m.thought("msg_a", "", "Reading the logs.")
+	m.openTool("toolu_1")
+	m.thought("msg_m", "", "I checked the config.")
+	m.thought("msg_s", "toolu_1", "The subagent ")
+	m.frame("msg_m", "", "I checked the config.", 0)
+	m.thought("msg_s", "toolu_1", "reads it.")
+	m.frame("msg_s", "toolu_1", "The subagent reads it.")
+	m.thought("msg_c", "", "It reads the config.")
+	m.frame("msg_c", "", "It reads the config.", 0)
+	m.openTool("toolu_2")
+	want := map[Kind]map[string]string{
+		KindMessage: {"msg_c|": "It reads the config."},
+		KindThought: {"msg_a|": "Reading the logs.", "msg_m|": "I checked the config.", "msg_s|toolu_1": "The subagent reads it."},
+	}
+	var text map[Kind]map[string]string
+	waitFor(t, "the last tool call", func() bool {
+		its := items(t, s)
+		text = assistantText(its)
+		return slices.ContainsFunc(its, func(it Item) bool { return it.ToolCall != nil && it.ToolCall.ID == "toolu_2" })
+	})
+	if !reflect.DeepEqual(text, want) {
+		t.Fatalf("assistant text by kind = %q, want %q", text, want)
+	}
+}
+
+// assistantText joins the agent's text by kind and by message|parent.
+func assistantText(its []Item) map[Kind]map[string]string {
+	text := map[Kind]map[string]string{KindMessage: {}, KindThought: {}}
+	for _, it := range its {
+		if it.Message != nil && it.Message.Role == "assistant" {
+			text[it.Kind][it.Message.MessageID+"|"+it.Message.ParentID] += it.Message.Text
+		}
+	}
+	return text
 }
 
 func TestToolCallMerge(t *testing.T) {
@@ -801,6 +884,391 @@ func TestElicitations(t *testing.T) {
 	rec.waitIdle(t)
 }
 
+// codex-acp 2.13.0 sends Codex's async questions as form elicitations
+// marked _meta.codex.delivery "async" (src/CodexAsyncQuestions.ts). An
+// answer can start a turn Codex owns, which Cloudfield does not track for
+// Codex, so they are dismissed with a notice the session shows.
+func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 3)
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		ask(t, m, call.ctx, got, asyncForm(m, map[string]any{
+			"question_0": question("Which environment?", "Staging", "Preview"), "question_0_note": question("Additional answer or note"),
+			"question_1": question("Deploy now?"),
+		}))
+		ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Keep the [cache](?run=other)?")}))
+		ask(t, m, call.ctx, got, map[string]any{"sessionId": m.sessionID(), "mode": "form", "message": "Which branch?",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"branch": question("Branch")}}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if res := receive(t, got); res != `{"action":"cancel"}` {
+			t.Fatalf("the async question was answered %s, want cancel", res)
+		}
+	}
+	answerPlainQuestion(t, s, rec, got)
+	rec.waitIdle(t)
+	its := items(t, s)
+	if reqs := ofKind(its, KindRequest); len(reqs) == 0 || slices.ContainsFunc(reqs, func(it Item) bool { return it.Request.Title != "Which branch?" }) {
+		t.Fatalf("requests %+v, want only the plain question", reqs)
+	}
+	const why = "Cloudfield cannot yet answer questions Codex asks while it keeps working, so it dismissed them." +
+		" To answer, send your answer as a message.\nCodex asked:\n"
+	notices := ofKind(its, KindNotice)
+	if len(notices) != 2 ||
+		*notices[0].Notice != (Notice{Severity: "warning", Title: "Codex questions dismissed", Description: why + "\"Which environment?\"\n\"Deploy now?\""}) ||
+		*notices[1].Notice != (Notice{Severity: "warning", Title: "Codex question dismissed", Description: why + "\"Keep the [cache](?run=other)?\""}) {
+		t.Fatalf("notices %+v", notices)
+	}
+}
+
+// A dismissal the session could not record reaches the member as the turn's
+// warning, without the item log's path, and the next turn clears it.
+func TestUnrecordedDismissalWarnsUntilTheNextTurn(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	var s *Session
+	prompts := 0
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		if prompts++; prompts == 1 {
+			s.log.mu.Lock()
+			err := s.log.f.Close()
+			s.log.mu.Unlock()
+			if err != nil {
+				t.Error(err)
+			}
+			ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Deploy now?")}))
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	for range 2 {
+		if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		rec.waitIdle(t)
+	}
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the async question was answered %s, want cancel", res)
+	}
+	const warning = "Codex dismissed questions that could not be recorded for you to see: file already closed"
+	rec.mu.Lock()
+	var warnings []string
+	for _, st := range rec.turns {
+		warnings = append(warnings, st.Warning)
+	}
+	rec.mu.Unlock()
+	if want := []string{"", warning, "", ""}; !slices.Equal(warnings, want) {
+		t.Fatalf("states %v warned %q, want %q", rec.states, warnings, want)
+	}
+}
+
+// A message queued before the dismissal keeps the warning through its turn;
+// only one queued after it clears the warning when its turn starts.
+func TestUnrecordedDismissalOutlastsAMessageQueuedBeforeIt(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	queuedBefore, secondStarted, queuedAfter := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var s *Session
+	prompts := 0
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		switch prompts++; prompts {
+		case 1:
+			<-queuedBefore
+			s.log.mu.Lock()
+			err := s.log.f.Close()
+			s.log.mu.Unlock()
+			if err != nil {
+				t.Error(err)
+			}
+			ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Deploy now?")}))
+		case 2:
+			close(secondStarted)
+			<-queuedAfter
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Prompt(context.Background(), textPrompt("before"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("before: %+v %v", r, err)
+	}
+	close(queuedBefore)
+	<-secondStarted
+	if r, err := s.Prompt(context.Background(), textPrompt("after"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("after: %+v %v", r, err)
+	}
+	close(queuedAfter)
+	rec.waitIdle(t)
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the async question was answered %s, want cancel", res)
+	}
+	const warning = "Codex dismissed questions that could not be recorded for you to see: file already closed"
+	rec.mu.Lock()
+	var warnings []string
+	for _, st := range rec.turns {
+		warnings = append(warnings, st.Warning)
+	}
+	rec.mu.Unlock()
+	if want := []string{"", warning, "", ""}; !slices.Equal(warnings, want) {
+		t.Fatalf("states %v warned %q, want %q", rec.states, warnings, want)
+	}
+}
+
+// A message sent while the turn that raised the warning still runs, before
+// any state showed it, keeps it; one sent after a state showed it clears it.
+func TestUnrecordedDismissalOutlastsAFollowUpBeforeItShows(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	raised, followedUp, secondStarted, queuedAfter := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var s *Session
+	prompts := 0
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		switch prompts++; prompts {
+		case 1:
+			s.log.mu.Lock()
+			err := s.log.f.Close()
+			s.log.mu.Unlock()
+			if err != nil {
+				t.Error(err)
+			}
+			ask(t, m, call.ctx, got, asyncForm(m, map[string]any{"question_0": question("Deploy now?")}))
+			close(raised)
+			<-followedUp
+		case 2:
+			close(secondStarted)
+			<-queuedAfter
+		}
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-raised
+	waitFor(t, "the warning", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.warning != ""
+	})
+	if r, err := s.Prompt(context.Background(), textPrompt("follow-up"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("follow-up: %+v %v", r, err)
+	}
+	close(followedUp)
+	<-secondStarted
+	if r, err := s.Prompt(context.Background(), textPrompt("after"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("after: %+v %v", r, err)
+	}
+	close(queuedAfter)
+	rec.waitIdle(t)
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the async question was answered %s, want cancel", res)
+	}
+	const warning = "Codex dismissed questions that could not be recorded for you to see: file already closed"
+	rec.mu.Lock()
+	var warnings []string
+	for _, st := range rec.turns {
+		warnings = append(warnings, st.Warning)
+	}
+	rec.mu.Unlock()
+	if want := []string{"", warning, "", ""}; !slices.Equal(warnings, want) {
+		t.Fatalf("states %v warned %q, want %q", rec.states, warnings, want)
+	}
+}
+
+// A marker under other keys or of another type leaves the form a question
+// for a person.
+func TestCodexAsyncQuestionsStayQuestionsWhenNotDismissed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta any
+	}{
+		{"a codex string", map[string]any{"codex": "async"}},
+		{"keys in another case", map[string]any{"Codex": map[string]any{"Delivery": "async"}}},
+		{"a delivery that is not a string", map[string]any{"codex": map[string]any{"delivery": true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "codex"))
+			got := make(chan string, 1)
+			m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+				form := asyncForm(m, map[string]any{"question_0": question("Which branch?")})
+				form["_meta"] = tc.meta
+				ask(t, m, call.ctx, got, form)
+				return map[string]any{"stopReason": "end_turn"}, nil
+			}
+			s, rec := startMock(t, m, Config{})
+			if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+				t.Fatal(err)
+			}
+			q := rec.waitInputs(t, 1)[0]
+			if err := s.Answer(q.ID, "accept", map[string]any{"question_0": "main"}); err != nil {
+				t.Fatal(err)
+			}
+			if res := receive(t, got); res != `{"action":"accept","content":{"question_0":"main"}}` {
+				t.Fatalf("agent got %s", res)
+			}
+			if notices := ofKind(items(t, s), KindNotice); len(notices) != 0 {
+				t.Fatalf("notices %+v", notices)
+			}
+		})
+	}
+}
+
+// codex-acp numbers its requests from 0 in each process, and a resumed
+// session's log keeps the ids of the process before: a new question that
+// reuses one is still dismissed with a notice, never silently.
+func TestANewCodexQuestionReusingAnOldIDIsNoticed(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := Request{ID: "req-1", Kind: RequestQuestion, Title: "Which?", Options: elicitationOptions, Status: RequestAnswered, Answer: "accept", RPCID: "1"}
+	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindRequest, Turn: 1, Request: &old}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
+		if err := log.Append(&it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, rec := startMock(t, m, Config{LogPath: path, Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), ReplayWait: time.Minute,
+	}})
+	rec.waitIdle(t)
+	got := make(chan string, 1)
+	ask(t, m, context.Background(), got, asyncForm(m, map[string]any{"question_0": question("Which branch?")}))
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the question was answered %s, want cancel", res)
+	}
+	var dismissed []Notice
+	for _, it := range ofKind(items(t, s), KindNotice) {
+		if it.Notice.Title == "Codex question dismissed" {
+			dismissed = append(dismissed, *it.Notice)
+		}
+	}
+	if len(dismissed) != 1 {
+		t.Fatalf("dismissal notices %+v, want one", dismissed)
+	}
+}
+
+// An async question is never offered to a person, whose answer could start
+// a turn Codex owns: one whose notice cannot be recorded is still cancelled.
+func TestACodexQuestionWhoseNoticeFailsIsStillCancelled(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	s, _ := startMock(t, m, Config{})
+	s.mu.Lock()
+	_ = s.log.Close()
+	s.mu.Unlock()
+	got := make(chan string, 1)
+	go ask(t, m, t.Context(), got, asyncForm(m, map[string]any{"question_0": question("Which branch?")}))
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the question was answered %s, want cancel", res)
+	}
+	if pending := s.State().Pending; len(pending) != 0 {
+		t.Fatalf("pending %+v, want none", pending)
+	}
+}
+
+// The notice fits one streamed item whatever Codex asks, so a viewer always
+// gets the reason; a title cannot forge a question of its own.
+func TestADismissedQuestionNoticeFitsAStreamedItem(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	properties := map[string]any{"question_0": question("Pick one\"\n\"Forged?")}
+	for i := 1; i < 40; i++ {
+		properties["question_"+strconv.Itoa(i)] = question(strings.Repeat("x", 1<<10))
+	}
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		ask(t, m, call.ctx, got, asyncForm(m, properties))
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the question was answered %s, want cancel", res)
+	}
+	rec.waitIdle(t)
+	notices := ofKind(items(t, s), KindNotice)
+	if len(notices) != 1 {
+		t.Fatalf("notices %d, want 1", len(notices))
+	}
+	if _, truncated, err := notices[0].Wire(protocol.ACPWireItemBytes); err != nil || truncated {
+		t.Fatalf("the notice streams truncated %v (%v)", truncated, err)
+	}
+	d := notices[0].Notice.Description
+	lines := strings.Split(d, "\n")
+	if !strings.HasPrefix(d, "Cloudfield cannot yet answer questions Codex asks while it keeps working") || lines[2] != `"Pick one\"\n\"Forged?"` ||
+		!regexp.MustCompile(`^…and \d+ more$`).MatchString(lines[len(lines)-1]) {
+		t.Fatalf("description starts %.120q and ends %q", d, lines[len(lines)-1])
+	}
+}
+
+func question(title string, options ...string) map[string]any {
+	q := map[string]any{"type": "string", "title": title}
+	if len(options) > 0 {
+		var oneOf []map[string]any
+		for _, o := range options {
+			oneOf = append(oneOf, map[string]any{"const": o, "title": o})
+		}
+		q["oneOf"] = oneOf
+	}
+	return q
+}
+
+func asyncForm(m *mockAgent, properties map[string]any) map[string]any {
+	return map[string]any{
+		"sessionId": m.sessionID(), "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+		"requestedSchema": map[string]any{"type": "object", "properties": properties},
+		"_meta":           map[string]any{"codex": map[string]any{"delivery": "async"}},
+	}
+}
+
+// ask sends an elicitation and puts the agent's answer, or the error, on got.
+func ask(t *testing.T, m *mockAgent, ctx context.Context, got chan<- string, params map[string]any) {
+	t.Helper()
+	res, err := m.request(ctx, acp.ClientMethodElicitationCreate, params)
+	if err != nil {
+		got <- err.Error()
+		return
+	}
+	got <- string(res)
+}
+
+func receive(t *testing.T, got <-chan string) string {
+	t.Helper()
+	select {
+	case res := <-got:
+		return res
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer reached the agent")
+		return ""
+	}
+}
+
+func answerPlainQuestion(t *testing.T, s *Session, rec *recorder, got <-chan string) {
+	t.Helper()
+	q := rec.waitInputs(t, 1)[0]
+	if q.Kind != "question" || s.State().Pending[0].Title != "Which branch?" {
+		t.Fatalf("pending %+v, want the plain form question", s.State().Pending)
+	}
+	if err := s.Answer(q.ID, "accept", map[string]any{"branch": "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if res := receive(t, got); res != `{"action":"accept","content":{"branch":"main"}}` {
+		t.Fatalf("agent got %s", res)
+	}
+}
+
 func TestRestore(t *testing.T) {
 	fix := loadFixture(t, "codex")
 	failed := &acp.RequestError{Code: -32603, Message: "Internal error"}
@@ -1072,21 +1540,31 @@ func TestConnectionLossMidTurn(t *testing.T) {
 	}
 }
 
+// A block RecordAs marks reaches the agent as it would unmarked, and the
+// transcript and a notice about its prompt record the text it names.
 func TestQueuedPromptFailsWhenTheConnectionCloses(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	started := make(chan struct{})
+	var sent json.RawMessage
+	held := func(text string) []acp.ContentBlock {
+		return append(textPrompt(text), RecordAs(acp.TextBlock("\n\nheld"), ""))
+	}
 	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		sent = call.params.Prompt
 		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "working"}})
 		close(started)
 		<-call.ctx.Done()
 		return nil, acp.NewRequestCancelled(nil)
 	}
 	s, _ := startMock(t, m, Config{})
-	if _, err := s.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+	if _, err := s.Prompt(context.Background(), held("first"), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	<-started
-	if r, err := s.Prompt(context.Background(), textPrompt("second"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+	if want, _ := json.Marshal([]acp.ContentBlock{acp.TextBlock("first"), acp.TextBlock("\n\nheld")}); string(sent) != string(want) {
+		t.Fatalf("agent received %s, want %s", sent, want)
+	}
+	if r, err := s.Prompt(context.Background(), held("second"), false, nil); err != nil || r.Outcome != OutcomeQueued {
 		t.Fatalf("second: %+v %v", r, err)
 	}
 	_ = m.stdout.Close()
@@ -1456,6 +1934,7 @@ func TestInitializeDeclaresSubagentSessions(t *testing.T) {
 	}{
 		{"default", Config{}, true},
 		{"claude", Config{ClaudeCode: true}, false},
+		{"hidden subagents", Config{HiddenSubagents: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMockAgent(t, loadFixture(t, "codex"))

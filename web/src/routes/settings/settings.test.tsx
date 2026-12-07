@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ThemeEffect } from '@/components/theme'
 import type { GatewayCapabilities } from '@/lib/types'
 import { SettingsRoute } from '@/routes/settings'
-import { categories, entries } from '@/routes/settings/registry'
+import { categories, entries, visibleEntries } from '@/routes/settings/registry'
 import { ServerSection } from '@/routes/settings/server'
 import { createRootStore, useStore, type RootState } from '@/store'
 import { runLabel } from '@/lib/status'
@@ -206,6 +206,16 @@ describe('settings view', () => {
     expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
   })
 
+  it('says when staging git runs without a view, with the command that turns it on', () => {
+    seed({ info: { ...serverInfo, staging_git_unconfined: true } })
+    render(<SettingsRoute params={{ section: 'server' }} client={fakeApi()} />)
+    const server = screen.getByRole('region', { name: 'Server' })
+    expect(within(server).getByText('Staging git')).toBeDefined()
+    expect(within(server).getByText('staging git is not confined: git-view is false')).toBeDefined()
+    expect(within(server).getByText('sudo cloudfield-server config set git-view true')).toBeDefined()
+    expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
+  })
+
   it('re-reads whether the tailnet dashboard serves, since the server keeps retrying it', async () => {
     const refusal = 'servergw: listen: no tailnet address could be bound'
     seed()
@@ -232,6 +242,41 @@ describe('settings view', () => {
     render(<ServerSection client={fakeApi()} />)
     expect(screen.getByText(/Stays on build 412 until beta reaches it\./)).toBeDefined()
     expect(screen.queryByText(/Up to date/)).toBeNull()
+  })
+
+  it('never calls the server up to date on the Version row while it waits for or lacks a release', () => {
+    const current = updateStatus({ cli: { ...updateStatus().cli, latest: 'v1.2.3', update_available: false } })
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'idle' as const }
+    seed({ update: current, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'idle', pending, checked_at: '2026-11-29T10:00:00Z' }) })
+    const scheduled = render(<ServerSection client={fakeApi()} />)
+    expect(screen.getByText(/Server update scheduled\./)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Details…' })).toBeDefined()
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+    scheduled.unmount()
+
+    // No prompt reaches a member, but the row still names the release.
+    seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, checked_at: '2026-11-29T10:00:00Z' }) })
+    render(<ServerSection client={fakeApi()} />)
+    expect(screen.getByText(/Server 1\.3\.0 is available, ask an admin\./)).toBeDefined()
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+    cleanup()
+
+    // A server whose own check state is unknown is not current because the client is.
+    seed({ update: current, serverUpdate: null })
+    render(<ServerSection client={fakeApi()} />)
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+    cleanup()
+
+    // A member gets no line for a failed update; a current client still does not make the server current.
+    seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.3.0', error: 'download: 404', checked_at: '2026-11-29T10:00:00Z' }) })
+    render(<ServerSection client={fakeApi()} />)
+    expect(screen.queryByText(/Up to date/)).toBeNull()
+  })
+
+  it('offers Automatic updates in search only where the row shows', () => {
+    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate })
+    expect(visibleEntries(gates(false)).some((entry) => entry.id === 'auto-update')).toBe(false)
+    expect(visibleEntries(gates(true)).some((entry) => entry.id === 'auto-update')).toBe(true)
   })
 
   it('says which hotfix the server stays on when beta already reports its build', () => {
@@ -427,18 +472,15 @@ describe('settings view', () => {
     })
     afterEach(() => vi.unstubAllGlobals())
 
-    it('lists the default and named servers, marks the active one, and reloads after a switch', async () => {
+    it('lists each saved server once by name or address, marks the active one, and reloads after a switch', async () => {
       const client = fakeApi({ localLinkStatus: vi.fn(async () => status) })
       seed()
       render(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
 
-      expect(await screen.findByText('Default')).toBeDefined()
-      expect(screen.getByText('prod')).toBeDefined()
-      expect(screen.getAllByText('Active')).toHaveLength(1)
-      const switches = screen.getAllByRole('button', { name: 'Switch' })
-      expect(switches).toHaveLength(2)
+      const saved = within(await screen.findByRole('list', { name: 'Saved servers' }))
+      expect(saved.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['edge:2222Switch', 'prodhost:2222Active', 'stagingstaging:2222Switch'])
 
-      fireEvent.click(switches[0])
+      fireEvent.click(saved.getByRole('button', { name: 'Switch to edge:2222' }))
       await waitFor(() => expect(reload).toHaveBeenCalled())
       expect(client.localLinkSwitch).toHaveBeenCalledWith('')
     })
@@ -453,7 +495,7 @@ describe('settings view', () => {
       seed()
       render(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
 
-      fireEvent.click((await screen.findAllByRole('button', { name: 'Switch' }))[1])
+      fireEvent.click(await screen.findByRole('button', { name: 'Switch to staging' }))
       expect(await screen.findByText('server staging:2222 refused the key')).toBeDefined()
       expect(reload).not.toHaveBeenCalled()
     })

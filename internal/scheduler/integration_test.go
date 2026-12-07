@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func TestIntegrationHappyPathDocker(t *testing.T) {
@@ -63,7 +63,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatal("no pty session recorded")
 	}
 	waitFor(t, "harness exit", func() bool {
-		return strings.Contains(sess.output(), "[aether] harness exited with code 0")
+		return strings.Contains(sess.output(), "[cloudfield] harness exited with code 0")
 	})
 	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "printf 'scheduler-login-shell-ready\\n'"}, false, nil); err != nil {
 		t.Fatalf("Inject login-shell probe: %v", err)
@@ -94,7 +94,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatalf("agent-written file missing from checkout: %v", err)
 	}
 
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: integration smoke" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: integration smoke" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {

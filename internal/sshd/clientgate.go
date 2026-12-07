@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // aetherBannerPrefix opens the SSH banner of every Aether client:
@@ -23,6 +23,9 @@ const aetherBannerPrefix = "SSH-2.0-Aether "
 // version. It sorts below every release, so any parseable server release
 // gates it.
 const legacyClientVersion = "v0.0.0-0"
+
+// firstCloudfieldClient is the first client release with a cloudfield command.
+const firstCloudfieldClient = "v0.8.7-beta.15"
 
 // ungatedMethods stay callable by a client the server's release gates: a
 // client learns why it is refused, and how the server's own update goes.
@@ -75,7 +78,17 @@ func (s *Server) upgradeRequired(ctx context.Context) *protocol.Error {
 	if !selfupdate.Ahead(floor, client) {
 		return nil
 	}
-	return protocol.UpgradeRequired(id.client.Version, s.cfg.release, floor.Version)
+	return protocol.UpgradeRequired(id.client.Version, s.cfg.release, floor.Version, updateCommandFor(id))
+}
+
+// updateCommandFor is the update command the client behind id may have:
+// the cloudfield command exists only from v0.8.7-beta.15, so an older or
+// unversioned client is told aether update alone.
+func updateCommandFor(id connIdentity) string {
+	if id.legacyClient || id.client.Version == "" || selfupdate.Behind(id.client.Version, firstCloudfieldClient) {
+		return protocol.UpdateCommand
+	}
+	return protocol.CloudfieldUpdateCommand
 }
 
 // refuseUpgrade answers a stream from a gated client in the shape every

@@ -14,8 +14,8 @@ import (
 	"net/url"
 	"strings"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 const (
@@ -39,17 +39,37 @@ func parsePages() (*template.Template, error) {
 	return t, nil
 }
 
-func serveCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	http.ServeFileFS(w, r, templateFS, "templates/edge.css")
+// pageAssets are the files every page may load, by URL path, served
+// from templates/ with their content types.
+var pageAssets = []struct{ path, file, contentType string }{
+	{"/edge.css", "edge.css", "text/css; charset=utf-8"},
+	{"/fonts/dm-sans-latin-wght-normal.woff2", "fonts/dm-sans-latin-wght-normal.woff2", "font/woff2"},
+	{"/fonts/open-sans-latin-wght-normal.woff2", "fonts/open-sans-latin-wght-normal.woff2", "font/woff2"},
+	{"/cloudfield-logo-small.svg", "images/cloudfield-logo-small.svg", "image/svg+xml"},
+	{"/cloudfield-favicon.svg", "images/cloudfield-favicon.svg", "image/svg+xml"},
+	{"/favicon-32.png", "images/favicon-32.png", "image/png"},
+	{"/apple-touch-icon.png", "images/apple-touch-icon.png", "image/png"},
 }
 
-func serveJoinScript(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	http.ServeFileFS(w, r, templateFS, "templates/join.js")
+func registerAssets(mux *http.ServeMux) {
+	for _, a := range pageAssets {
+		mux.HandleFunc("GET "+a.path, serveAsset(a.file, a.contentType))
+	}
 }
 
-const pageCSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+// serveAsset serves a file whose URL does not change with its content,
+// so browsers keep it for an hour, not for good.
+func serveAsset(file, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Content-Type", contentType)
+		http.ServeFileFS(w, r, templateFS, "templates/"+file)
+	}
+}
+
+var serveJoinScript = serveAsset("join.js", "text/javascript; charset=utf-8")
+
+const pageCSP = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 // pageHeaders sets the headers every page carries.
 func (s *Service) pageHeaders(csp string, next http.Handler) http.Handler {
@@ -64,8 +84,35 @@ func (s *Service) pageHeaders(csp string, next http.Handler) http.Handler {
 		if hsts {
 			h.Set("Strict-Transport-Security", "max-age=63072000")
 		}
+		if b := s.banner(r); b != nil {
+			w = bannerWriter{w, b}
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// banner is what a page of a retiring pair says: the replacement's origin
+// of the same kind as the page's host, and the date when set.
+type banner struct {
+	Address, Date string
+	SignIn        bool
+}
+
+func (s *Service) banner(r *http.Request) *banner {
+	p := s.pair(r)
+	if p.retiring == nil {
+		return nil
+	}
+	if edgeproto.RequestHost(r) == p.relayHost {
+		return &banner{Address: p.retiring.relay, Date: p.retiring.date}
+	}
+	return &banner{Address: p.retiring.signin, Date: p.retiring.date, SignIn: true}
+}
+
+// bannerWriter carries a page's banner from pageHeaders to render.
+type bannerWriter struct {
+	http.ResponseWriter
+	banner *banner
 }
 
 func setCookie(w http.ResponseWriter, name, value string, maxAge int) {
@@ -96,7 +143,7 @@ func (s *Service) visitor(r *http.Request) (visitor, bool, error) {
 		return visitor{}, false, nil
 	}
 	now := s.now()
-	sess, err := s.store.UseSession(r.Context(), edgeproto.HashToken(c.Value), now, now.Add(edgeproto.SessionIdle))
+	sess, err := s.store.UseSession(r.Context(), edgeproto.HashToken(c.Value), s.signinOrigin(r.Context()), now, now.Add(edgeproto.SessionIdle))
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return visitor{}, false, nil
 	}
@@ -182,11 +229,12 @@ func errorStatus(err error) int {
 
 // view is what every page template receives.
 type view struct {
-	Title   string
-	Account *edgeproto.AccountInfo
-	CSRF    string
-	Error   string
-	Data    any
+	Title    string
+	Account  *edgeproto.AccountInfo
+	CSRF     string
+	Error    string
+	Data     any
+	Retiring *banner
 }
 
 func (s *Service) view(v *visitor, title string, data any) view {
@@ -198,6 +246,9 @@ func (s *Service) view(v *visitor, title string, data any) view {
 }
 
 func (s *Service) render(w http.ResponseWriter, status int, name string, data view) {
+	if b, ok := w.(bannerWriter); ok {
+		data.Retiring = b.banner
+	}
 	var buf bytes.Buffer
 	if err := s.pages.ExecuteTemplate(&buf, name, data); err != nil {
 		slog.Error("edge: render page", "page", name, "error", err)

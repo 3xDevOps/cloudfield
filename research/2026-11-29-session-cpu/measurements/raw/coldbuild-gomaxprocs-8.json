@@ -1,0 +1,41 @@
+{
+ "label": "coldbuild-gomaxprocs-8",
+ "command": [
+  "go",
+  "build",
+  "./..."
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOMAXPROCS": "8",
+  "GOCACHE": "/tmp/gocache-vet-8"
+ },
+ "wall_s": 196.9,
+ "user_s": 167.9,
+ "sys_s": 16.4,
+ "cpu_over_wall": 0.94,
+ "max_rss_mib": 827,
+ "machine_stat_delta_s": {
+  "user": 120.11,
+  "nice": 0.0,
+  "system": 15.64,
+  "idle": 0.02,
+  "iowait": 1.88,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 25.44
+ },
+ "psi_cpu_delta_s": {
+  "some": 154.06,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 18.57,
+  "full": 1.89
+ },
+ "psi_memory_delta_s": {
+  "some": 3.55,
+  "full": 0.41
+ }
+}

@@ -1,10 +1,26 @@
-import type { Run, RunInputRequest, RunReviewPayload, RunStatus, RunStatusPayload } from '@/lib/types'
+import type { Run, RunAccountPayload, RunHistory, RunInputRequest, RunReviewPayload, RunStatus, RunStatusPayload } from '@/lib/types'
 import { nextActivity, type AgentPayload, type ToolActivity } from '@/store/activity'
 import type { SliceCreator } from '@/store/slice'
+import { closeRun, tilesAfter } from '@/store/tiles'
+
+/**
+ * A session's finished subsessions that the server counts and this store
+ * does not hold. `before` continues them once a page was read, which `read`
+ * records.
+ */
+export interface SubsessionsLeft {
+  finished: number
+  /** Of `finished`, those that ended failed or interrupted. */
+  failed: number
+  before?: string
+  read: boolean
+}
 
 /** A run plus its last execution-status change time, for sorting and acknowledgments. */
-export type RunRecord = Omit<Run, 'status_changed_at'> & {
+export type RunRecord = Omit<Run, 'status_changed_at' | 'subsessions'> & {
   reason?: string
+  /** Set from each `run.list` row; any other read of the run keeps it. */
+  subsessionsLeft?: SubsessionsLeft
   /** The wire's `status_changed_at`, then kept current by `run.status` events. */
   stateChangedAt: string
   /** The snapshot had no `status_changed_at`, so this is the run's finish, start or creation. */
@@ -13,7 +29,11 @@ export type RunRecord = Omit<Run, 'status_changed_at'> & {
   stateChangedAtPredicted?: boolean
   /** Client-side only: what the agent did last, from `run.agent` events. */
   toolActivity?: ToolActivity
+  /** Client-side only: the `status_seq` held when a `run.account` event last set the account fields. */
+  accountSeq?: number
 }
+
+const accountFields = ['account_member_id', 'requested_account_member_id', 'account_login', 'account_login_name', 'account_login_per_use', 'accountSeq'] as const
 
 export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
   // A snapshot read before an applied status event must not undo what that event set.
@@ -22,8 +42,10 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         ...snapshot,
         status: previous.status,
         reason: previous.reason,
+        warning: previous.warning,
         state: previous.state,
         cause: previous.cause,
+        stalled: previous.stalled,
         wait: previous.wait,
         status_seq: previous.status_seq,
         outcome_unseen: previous.outcome_unseen,
@@ -33,6 +55,10 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         finished_at: previous.finished_at,
         started_at: previous.started_at,
         status_changed_at: undefined,
+        // Read when the status changed, since a snapshot carries them only while the session runs.
+        auto_allow: previous.auto_allow,
+        auto_allow_off: previous.auto_allow_off,
+        auto_allow_lost_by: previous.auto_allow_lost_by,
       }
     : previous && snapshot.status_seq === previous.status_seq
       // Only a status change sets an outcome flag; a read from before the owner opened the run must not set it again.
@@ -42,7 +68,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
           finish_unopened: snapshot.finish_unopened === true && previous.finish_unopened === true,
         }
       : snapshot
-  const { status_changed_at: snapshotAt, ...wire } = run
+  const { status_changed_at: snapshotAt, subsessions: _, ...wire } = run
   const carry = previous && previous.status === run.status
   // A snapshot can be older than the events already applied, so it never moves
   // a same-status run's change time backwards. The wire has whole seconds and
@@ -63,6 +89,12 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
   }
   // No snapshot carries tool activity, so a re-read must not erase it.
   if (carry && previous.toolActivity) record.toolActivity = previous.toolActivity
+  if (previous?.subsessionsLeft) record.subsessionsLeft = previous.subsessionsLeft
+  // A list row carries only the start of a long task; the whole task, once read, stays.
+  if (record.task_bytes !== undefined && previous && previous.task_bytes === undefined && previous.task.startsWith(record.task)) {
+    record.task = previous.task
+    delete record.task_bytes
+  }
   return record
 }
 
@@ -84,11 +116,173 @@ export interface PredictionMarker {
   waiting?: boolean
 }
 
+/**
+ * One workspace's finished sessions the server holds and this store does
+ * not: `run.list` answers them a page at a time. `before` and
+ * `archivedBefore` start the next pages; each is absent when nothing older
+ * is left.
+ */
+export interface RunsLeft {
+  finished: number
+  finishedMine: number
+  archived: number
+  archivedMine: number
+  /** Of the finished sessions of any depth that are not archived, and of the archived ones, those that ended failed or interrupted. */
+  failed: number
+  failedMine: number
+  archivedFailed: number
+  archivedFailedMine: number
+  before?: string
+  archivedBefore?: string
+  /** The workspace's own newest finished sessions are read: a load answers one page across every workspace. */
+  read: boolean
+  /** The first page of archived sessions has been read. */
+  archivedRead: boolean
+}
+
+/** Whether a finished session sits in the Archived list. */
+export function shelved(run: Pick<Run, 'archived_at' | 'status'>): boolean {
+  return Boolean(run.archived_at) && isTerminal(run.status)
+}
+
+/**
+ * The held session a list shows `run` under: the parent of an attached
+ * subsession that sits in the same list as it, Archived or not. It mirrors
+ * `listedUnder` in internal/store/run_list.go, which decides what the
+ * server pages and counts.
+ */
+export function listedUnder(run: Pick<Run, 'parent_run_id' | 'detached' | 'archived_at' | 'status'>, runs: Record<string, RunRecord>): RunRecord | undefined {
+  if (!run.parent_run_id || run.detached) return undefined
+  const parent = runs[run.parent_run_id]
+  return parent && shelved(parent) === shelved(run) ? parent : undefined
+}
+
+/** For each held session, the finished ones held under it at any depth, and those of them that ended badly. */
+function heldBelow(runs: Record<string, RunRecord>): Map<string, [finished: number, failed: number]> {
+  const below = new Map<string, [number, number]>()
+  for (const run of Object.values(runs)) {
+    if (!isTerminal(run.status)) continue
+    const failed = Number(endedBadly(run))
+    const seen = new Set([run.id])
+    for (let parent = listedUnder(run, runs); parent && !seen.has(parent.id); parent = listedUnder(parent, runs)) {
+      seen.add(parent.id)
+      const held = below.get(parent.id) ?? [0, 0]
+      below.set(parent.id, [held[0] + 1, held[1] + failed])
+    }
+  }
+  return below
+}
+
+/**
+ * Sets what is left under each of `rows`, the rows of one `run.list`
+ * answer: the server's count of a row's finished subsessions less the ones
+ * `records` holds. `asked` are the sessions whose subsessions the answer
+ * paged; `fresh` forgets how far earlier pages went.
+ */
+function countSubsessions(records: Record<string, RunRecord>, rows: Run[], asked: string[], fresh: boolean): void {
+  const held = heldBelow(records)
+  for (const row of rows) {
+    const record = records[row.id]
+    if (!record) continue
+    const [finished, failed] = held.get(row.id) ?? [0, 0]
+    const left = Math.max(0, (row.subsessions?.finished ?? 0) - finished)
+    const previous = fresh ? undefined : record.subsessionsLeft
+    const paged = asked.includes(row.id)
+    if (left === 0) delete record.subsessionsLeft
+    else {
+      record.subsessionsLeft = {
+        finished: left,
+        failed: Math.min(left, Math.max(0, (row.subsessions?.failed ?? 0) - failed)),
+        before: paged ? row.subsessions?.next_before : previous?.before,
+        read: paged || previous?.read === true,
+      }
+    }
+  }
+}
+
+export function sameRequests(a: RunInputRequest[], b: RunInputRequest[] | undefined): boolean {
+  return a.length === b?.length && a.every((r) => b.some((o) => o.id === r.id && o.session_id === r.session_id && o.kind === r.kind))
+}
+
+// A request id can return for a later dialog, so a read of the same requests that is older than the held one must not date it back.
+function later(a: string | undefined, b: string | undefined): string | undefined {
+  return a === undefined || (b !== undefined && Date.parse(b) > Date.parse(a)) ? b : a
+}
+
+/** A read's row over what the store holds. Events keep a held session's requests current, so a late read must not resurrect a resolved one. */
+function merged(run: Run, current: RunRecord | undefined): RunRecord {
+  const next = toRecord(run, current)
+  next.pending_inputs = isTerminal(next.status) ? [] : current?.pending_inputs ?? run.pending_inputs
+  // A read's time is its requests' own, so it replaces the held one only where it read the requests held.
+  const held = current?.pending_inputs
+  next.needs_you_since = isTerminal(next.status)
+    ? undefined
+    : !held || sameRequests(held, run.pending_inputs) ? later(run.needs_you_since, current?.needs_you_since) : current.needs_you_since
+  // A move bumps no sequence, so a snapshot read before an applied run.account
+  // event can be told only by a status change since; until then the event stands.
+  if (current?.accountSeq !== undefined && run.status_seq <= current.accountSeq) {
+    for (const field of accountFields) Object.assign(next, { [field]: current[field] })
+  }
+  return next
+}
+
+type Counts = Omit<RunsLeft, 'before' | 'archivedBefore' | 'read' | 'archivedRead'>
+
+function endedBadly(run: Pick<Run, 'status'>): boolean {
+  return run.status === 'failed' || run.status === 'interrupted'
+}
+
+/** `left` less one finished session the store now holds; `runs` are the sessions held with it. */
+function fewer(left: Counts, run: RunRecord, runs: Record<string, RunRecord>, viewerID: string | undefined): Counts {
+  const next = { ...left }
+  const take = (all: keyof Counts, mine: keyof Counts) => {
+    next[all] = Math.max(0, next[all] - 1)
+    if (run.member_id === viewerID) next[mine] = Math.max(0, next[mine] - 1)
+  }
+  // A held subsession is no row, and still one of the sessions that failed.
+  if (!listedUnder(run, runs)) {
+    if (run.archived_at) take('archived', 'archivedMine')
+    else take('finished', 'finishedMine')
+  }
+  if (endedBadly(run)) {
+    if (run.archived_at) take('archivedFailed', 'archivedFailedMine')
+    else take('failed', 'failedMine')
+  }
+  return next
+}
+
+/** What `h` counts less the finished sessions of its workspace that `runs` holds. */
+function runsLeft(h: RunHistory, runs: Record<string, RunRecord>, viewerID: string | undefined): Counts {
+  let left: Counts = {
+    finished: h.finished, finishedMine: h.finished_mine, archived: h.archived, archivedMine: h.archived_mine,
+    failed: h.failed, failedMine: h.failed_mine, archivedFailed: h.archived_failed, archivedFailedMine: h.archived_failed_mine,
+  }
+  for (const run of Object.values(runs)) {
+    if (run.workspace_id === h.workspace_id && isTerminal(run.status)) left = fewer(left, run, runs, viewerID)
+  }
+  return left
+}
+
 export interface RunsSlice {
   runs: Record<string, RunRecord>
   /** Counts `setRuns` calls, so a view can tell a snapshot re-read from a live event. */
   runSnapshots: number
-  setRuns: (runs: Run[]) => void
+  /** By workspace; empty until a server that pages its finished sessions has answered. */
+  runsLeft: Record<string, RunsLeft>
+  /** The server pages its finished sessions, so it also takes `query` and `ids`; one from before answers every session whatever is asked. */
+  runsPaged: boolean
+  /**
+   * An event moved a session, or the finished subsessions under one, that
+   * the store has not read between lists: only the server knows where each
+   * now sits, so the lists are read again. `setRuns` clears it.
+   */
+  runsStale: boolean
+  /** `history` is the answer's own, absent from a server that does not page; `archived` that of each first page of archived sessions read with it. */
+  setRuns: (runs: Run[], history?: RunHistory[], archived?: RunHistory[]) => void
+  /** Adds a later page of a list's rows: finished sessions, or with `archived` archived ones. */
+  addRunPage: (runs: Run[], history: RunHistory[], archived: boolean) => void
+  /** Adds the rows of any other `run.list` answer. `asked` are the sessions whose subsessions it paged. */
+  addRuns: (runs: Run[], asked?: string[]) => void
   upsertRun: (run: Run) => void
   removeRun: (runID: string) => void
   /** Merges a verb's predicted fields; see "Actions" in docs/dashboard-frontend.md. */
@@ -109,7 +303,8 @@ export interface RunsSlice {
   deletingRuns: Record<string, RunRecord>
   /** Putting back leaves a run re-added since in place; `removeRun` drops the held record. */
   setDeleting: (runID: string, deleting: boolean) => void
-  applyRunInput: (runID: string, requests: RunInputRequest[]) => void
+  /** `since` is when the oldest of `requests` opened, read with them; absent when unknown. */
+  applyRunInput: (runID: string, requests: RunInputRequest[], since?: string) => void
   /** Ignores an event whose `status_seq` is not past the held one. */
   applyRunStatus: (runID: string, payload: RunStatusPayload, time: string) => void
   /** Ignores an event whose `status_seq` is not past the held one, as `applyRunStatus` does. */
@@ -125,7 +320,7 @@ export interface RunsSlice {
   applyRunEffort: (runID: string, effort: string) => void
   applyRunProtected: (runID: string, isProtected: boolean) => void
   applyRunController: (runID: string, memberID: string, lastMemberID?: string) => void
-  applyRunAccount: (runID: string, accountID: string, requestedID?: string) => void
+  applyRunAccount: (runID: string, p: RunAccountPayload) => void
   applyRunArchived: (
     runID: string,
     archivedAt: string | null,
@@ -135,27 +330,74 @@ export interface RunsSlice {
 export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
   runs: {},
   runSnapshots: 0,
-  setRuns: (runs) =>
+  runsLeft: {},
+  runsPaged: false,
+  runsStale: false,
+  setRuns: (runs, history, archived = []) =>
     set((s) => {
       const records = Object.fromEntries(
         runs.filter((r) => !s.deletingRuns[r.id]).map((r) => [r.id, toRecord(r, s.runs[r.id])]),
       )
+      countSubsessions(records, runs, [], true)
       const listed = (runID: string) => runID in records || runID in s.deletingRuns
+      const viewerID = s.info?.member.id
+      const left: Record<string, RunsLeft> = {}
+      for (const h of history ?? []) left[h.workspace_id] = { ...runsLeft(h, records, viewerID), before: h.next_before, read: h.next_before === undefined, archivedRead: false }
+      for (const h of archived) {
+        const finished = left[h.workspace_id]
+        left[h.workspace_id] = { before: finished?.before, read: finished?.read === true, ...runsLeft(h, records, viewerID), archivedBefore: h.next_before, archivedRead: true }
+      }
       return {
         runs: records,
+        runsLeft: left,
+        runsPaged: history !== undefined,
+        runsStale: false,
         runSnapshots: s.runSnapshots + 1,
         terminalWriteIntents: pruneRuns(s.terminalWriteIntents, listed),
         terminalControlSessions: pruneRuns(s.terminalControlSessions, listed),
       }
     }),
+  addRunPage: (runs, history, archived) =>
+    set((s) => {
+      const records = { ...s.runs }
+      for (const run of runs) if (!s.deletingRuns[run.id]) records[run.id] = merged(run, s.runs[run.id])
+      countSubsessions(records, runs, [], false)
+      const left = { ...s.runsLeft }
+      for (const h of history) {
+        const previous = s.runsLeft[h.workspace_id]
+        left[h.workspace_id] = {
+          ...runsLeft(h, records, s.info?.member.id),
+          before: archived ? previous?.before : h.next_before,
+          archivedBefore: archived ? h.next_before : previous?.archivedBefore,
+          read: !archived || previous?.read === true,
+          archivedRead: archived || previous?.archivedRead === true,
+        }
+      }
+      return { runs: records, runsLeft: left }
+    }),
+  addRuns: (runs, asked = []) =>
+    set((s) => {
+      const records = { ...s.runs }
+      for (const run of runs) if (!s.deletingRuns[run.id]) records[run.id] = merged(run, s.runs[run.id])
+      countSubsessions(records, runs, asked, false)
+      const left = { ...s.runsLeft }
+      for (const { id } of runs) {
+        const run = records[id]
+        const counted = run && left[run.workspace_id]
+        // A finished session read outside its page was one the server counted and the store did not hold.
+        if (counted && !s.runs[id] && isTerminal(run.status)) left[run.workspace_id] = { ...counted, ...fewer(counted, run, records, s.info?.member.id) }
+      }
+      return { runs: records, runsLeft: left }
+    }),
   upsertRun: (run) =>
     set((s) => {
       if (s.deletingRuns[run.id]) return {}
       const current = s.runs[run.id]
-      // A late route/launch snapshot must not resurrect a resolved request.
-      const next = toRecord(run, current)
-      next.pending_inputs = isTerminal(next.status) ? [] : current?.pending_inputs ?? run.pending_inputs
-      return { runs: { ...s.runs, [run.id]: next } }
+      const next = merged(run, current)
+      const runs = { ...s.runs, [run.id]: next }
+      const left = s.runsLeft[next.workspace_id]
+      if (current || !left || !isTerminal(next.status)) return { runs }
+      return { runs, runsLeft: { ...s.runsLeft, [next.workspace_id]: { ...left, ...fewer(left, next, runs, s.info?.member.id) } } }
     }),
   removeRun: (runID) =>
     set((s) => {
@@ -163,6 +405,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       const { [runID]: _, ...runViewMemory } = s.runViewMemory
       return {
         runViewMemory,
+        ...tilesAfter(s, (layout) => closeRun(layout, runID)),
         savedRunViews: Object.fromEntries(Object.entries(s.savedRunViews).map(([who, { [runID]: __, ...views }]) => [who, views])),
         runs: pruneRuns(s.runs, other),
         deletingRuns: pruneRuns(s.deletingRuns, other),
@@ -197,7 +440,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         deletingRuns: pruneRuns(s.deletingRuns, other),
       }
     }),
-  applyRunStatus: (runID, { to, reason, state, cause, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
+  applyRunStatus: (runID, { to, reason, warning, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || status_seq <= current.status_seq) return {}
@@ -208,8 +451,10 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         ...current,
         status: to,
         reason,
+        warning,
         state,
         cause,
+        stalled,
         wait,
         status_seq,
         stateChangedAt: timed ? time : current.stateChangedAt,
@@ -231,6 +476,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         delete next.container_retained_until
         delete next.cleanup_pending
         delete next.cleanup_error
+        delete next.publish_refusals
       }
       return { runs: { ...s.runs, [runID]: next } }
     }),
@@ -253,11 +499,11 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       return { runs: { ...s.runs, [runID]: { ...current, finish_unopened: false } } }
     }),
 
-  applyRunInput: (runID, requests) =>
+  applyRunInput: (runID, requests, since) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || isTerminal(current.status)) return {}
-      return { runs: { ...s.runs, [runID]: { ...current, pending_inputs: requests } } }
+      return { runs: { ...s.runs, [runID]: { ...current, pending_inputs: requests, needs_you_since: requests.length > 0 ? since : undefined } } }
     }),
 
   applyLastCommit: (runID, commit, time) =>
@@ -316,14 +562,22 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         },
       }
     }),
-  applyRunAccount: (runID, accountID, requestedID) =>
+  applyRunAccount: (runID, p) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current) return {}
       return {
         runs: {
           ...s.runs,
-          [runID]: { ...current, account_member_id: accountID, requested_account_member_id: requestedID },
+          [runID]: {
+            ...current,
+            account_member_id: p.account_member_id,
+            requested_account_member_id: p.requested_account_member_id,
+            account_login: p.login,
+            account_login_name: p.login_name,
+            account_login_per_use: p.per_use,
+            accountSeq: current.status_seq,
+          },
         },
       }
     }),
@@ -331,11 +585,13 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
     set((s) => {
       const current = s.runs[runID]
       if (!current) return {}
+      // The server clears the unopened mark on archive; run.archived does not carry it.
       const next = {
         ...current,
         archived_at: archivedAt ?? undefined,
+        ...(archivedAt && { finish_unopened: false }),
       }
-      if (current.archived_at === next.archived_at) {
+      if (current.archived_at === next.archived_at && current.finish_unopened === next.finish_unopened) {
         return {}
       }
       return { runs: { ...s.runs, [runID]: next } }

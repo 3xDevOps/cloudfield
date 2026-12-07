@@ -3,6 +3,8 @@ package sshd
 import (
 	"regexp"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // These mirror web/src/lib/reasons.ts, which words the reasons
@@ -45,7 +47,7 @@ var plainReasons = []struct {
 	{regexp.MustCompile(`^closed$`), func([]string) string { return "Closed" }},
 	{regexp.MustCompile(`^killed$`), func([]string) string { return "Stopped" }},
 	{regexp.MustCompile(`^retained container expired$`), func([]string) string { return "Its sandbox was removed when it expired" }},
-	{regexp.MustCompile(`^retained container reclaimed for disk space$`), func([]string) string { return "Its sandbox was removed early because disk space was low" }},
+	{regexp.MustCompile(`^retained container reclaimed for disk space$`), func([]string) string { return "Its sandbox was removed early to free disk space" }},
 	{regexp.MustCompile(`^retained container unavailable$`), func([]string) string { return "Its sandbox is no longer available" }},
 	{regexp.MustCompile(`^server restarted: container exited (-?\d+)$`), func(g []string) string {
 		return "Its sandbox had stopped with exit code " + g[0] + " when the server restarted"
@@ -71,7 +73,7 @@ var plainReasons = []struct {
 
 // plainReason is plainReason in web/src/lib/reasons.ts.
 func plainReason(reason string) string {
-	if rest, ok := strings.CutSuffix(reason, "; retained container"); ok {
+	if rest, ok := strings.CutSuffix(reason, domain.RetainedReasonSuffix); ok {
 		return plainReason(rest)
 	}
 	for _, r := range plainReasons {
@@ -85,6 +87,15 @@ func plainReason(reason string) string {
 // waitBrokenPrefix mirrors waitBrokenReasonPrefix in
 // internal/scheduler/wait.go.
 const waitBrokenPrefix = "wait broken: "
+
+// warned is how an item shows the warning an Enhanced session's run shows
+// beside its reason, "" for none.
+func warned(warning string) string {
+	if warning == "" {
+		return ""
+	}
+	return " — " + warning
+}
 
 func turnCutShort(reason string) bool {
 	return reason == "turn interrupted" || strings.HasPrefix(reason, "turn ended: ")

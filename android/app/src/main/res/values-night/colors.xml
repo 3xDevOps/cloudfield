@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window_background">#1f1f1f</color>
+    <color name="window_background">#181825</color>
     <color name="error_text">#f2b8b5</color>
-    <color name="raised">#222324</color>
-    <color name="seam">#14ffffff</color>
-    <color name="text">#e8e8e8</color>
-    <color name="text_muted">#9a9a9a</color>
-    <color name="accent_text">#5fb3a8</color>
+    <color name="raised">#222233</color>
+    <color name="seam">#1acdd6f4</color>
+    <color name="text">#cdd6f4</color>
+    <color name="text_muted">#a6adc8</color>
+    <color name="accent_fill">#fab387</color>
+    <color name="accent_text">#89dceb</color>
+    <color name="on_accent">#11111b</color>
 </resources>

@@ -11,7 +11,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // turnAck resolves when the agent accepts a turn's prompt (its first update
@@ -29,7 +29,7 @@ func (s *Session) resolveLocked(a *turnAck, err error) {
 	default:
 	}
 	if err != nil && s.closingLocked() {
-		err = ErrClosed
+		err = ErrPromptUnaccepted
 	}
 	a.err = err
 	close(a.done)
@@ -46,6 +46,97 @@ type queuedPrompt struct {
 	blocks    []acp.ContentBlock
 	delivered func(error)
 	tag       string
+	// at is when the prompt was first queued, kept when it is handed on or
+	// put back.
+	at time.Time
+	// noticed says NoticeQueued recorded the notice that the prompt waits
+	// behind a turn; it travels with the prompt as at does.
+	noticed bool
+	// shown is the session's shown when the prompt reached it: its turn
+	// clears only a warning a state carried before then.
+	shown int
+	// rebuild is WithRebuild's for the prompt's sender, nil for none.
+	rebuild Rebuild
+}
+
+// Rebuild gives again the blocks of a prompt that waited for a turn to
+// end, as they are sent to the agent. done is called once the agent took
+// the prompt, refused it, or promptAcceptGrace passed.
+type Rebuild func(ctx context.Context, blocks []acp.ContentBlock) (rebuilt []acp.ContentBlock, done func())
+
+type rebuildKey struct{}
+
+// WithRebuild has r build the prompt sent with ctx again should it wait
+// for a turn to end, at the turn's start or at a steer of it.
+func WithRebuild(ctx context.Context, r Rebuild) context.Context {
+	return context.WithValue(ctx, rebuildKey{}, r)
+}
+
+// Queued is a prompt that waited for a turn to end when its session was
+// detached.
+type Queued struct{ prompt queuedPrompt }
+
+// Text is the prompt's text, cut to what a notice holds.
+func (q Queued) Text() string {
+	body, _ := cutTail(blocksText(q.prompt.blocks), maxTextSegment)
+	return body
+}
+
+// Unsent tells the prompt's sender that no agent took it.
+func (q Queued) Unsent() {
+	if q.prompt.delivered != nil {
+		q.prompt.delivered(ErrClosed)
+	}
+}
+
+func blocksText(blocks []acp.ContentBlock) string {
+	var text strings.Builder
+	for _, b := range blocks {
+		if b.Text != nil {
+			text.WriteString(recordedText(b.Text))
+		}
+	}
+	return text.String()
+}
+
+// recordedMeta is the _meta key RecordAs sets. The ACP SDK sends a text
+// block's type and text alone, so the agent never receives it.
+const recordedMeta = "cloudfield.recorded"
+
+// RecordAs has the transcript, and a notice about the prompt, record text
+// for b, a text block, in place of what b sends the agent.
+func RecordAs(b acp.ContentBlock, text string) acp.ContentBlock {
+	b.Text.Meta = map[string]any{recordedMeta: text}
+	return b
+}
+
+func recordedText(b *acp.ContentBlockText) string {
+	if text, ok := b.Meta[recordedMeta].(string); ok {
+		return text
+	}
+	return b.Text
+}
+
+// Requeue puts prompts Detach returned from the run's earlier session behind
+// this one's turn, in their order and ahead of nothing already queued; with
+// no turn running the first starts one. It reports false, taking none, once
+// the session is closing.
+func (s *Session) Requeue(prompts []Queued) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closingLocked() {
+		return false
+	}
+	for _, q := range prompts {
+		q.prompt.shown = s.shown
+		s.queue = append(s.queue, q.prompt)
+	}
+	if len(s.queue) > 0 && !s.turnActive && !s.autonomous {
+		next := s.queue[0]
+		s.queue = s.queue[1:]
+		s.startTurnLocked(next.blocks, next.rebuild, next.delivered, next.tag)
+	}
+	return true
 }
 
 type tagKey struct{}
@@ -79,23 +170,106 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	s.mu.Lock()
 	if s.closingLocked() {
 		s.mu.Unlock()
-		return Receipt{}, ErrClosed
+		return Receipt{}, ErrPromptUnsent
 	}
 	tag := tagOf(ctx)
+	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
-		ack := s.startTurnLocked(blocks, report(delivered, false), tag)
+		ack := s.startTurnLocked(blocks, nil, report(delivered, false), tag)
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
+	rebuild, _ := ctx.Value(rebuildKey{}).(Rebuild)
+	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
 	if !steer || !s.conn.Info().Steering {
-		s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag})
+		s.queue = append(s.queue, q)
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
+	}
+	return s.steerLocked(ctx, q, report(delivered, false), false)
+}
+
+// SteerQueued asks the agent to add the prompt queued under tag to the
+// running turn, taking it off the queue: nothing is sent unless it was still
+// queued, so it reaches the agent once, here or at the turn's end. Its
+// delivered callback reports it as for Prompt. Should the turn end before
+// the steer arrives, the prompt starts a turn or goes back to the front of
+// the queue. A steer that failed is not queued again: the agent may have it.
+// ErrPromptUnsent says the session is closing: the prompt is settled as
+// queued prompts are then, or as unsent when it was out of the queue.
+func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) {
+	s.mu.Lock()
+	if s.closingLocked() {
+		s.mu.Unlock()
+		return Receipt{}, ErrPromptUnsent
+	}
+	i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
+	if tag == "" || i < 0 {
+		s.mu.Unlock()
+		return Receipt{}, ErrNotQueued
+	}
+	if !s.conn.Info().Steering {
+		s.mu.Unlock()
+		return Receipt{}, ErrNoSteering
+	}
+	q := s.queue[i]
+	s.queue = slices.Delete(s.queue, i, i+1)
+	r, err := s.steerLocked(ctx, q, q.delivered, true)
+	if errors.Is(err, ErrPromptUnsent) && q.delivered != nil {
+		// The agent refused the steer once its turn had ended, and the
+		// session's queue was settled or handed on without this prompt.
+		q.delivered(ErrClosed)
+	}
+	return r, err
+}
+
+// Behind is a tagged prompt queued behind the running turn.
+type Behind struct {
+	Tag string
+	// QueuedAt is when the prompt was first queued; TurnStartedAt when the
+	// turn it waits behind started.
+	QueuedAt, TurnStartedAt time.Time
+	// Steerable says SteerQueued can send it into that turn.
+	Steerable bool
+	// Noticed says NoticeQueued recorded its notice.
+	Noticed bool
+}
+
+// QueuedBehind lists the tagged prompts queued behind the running turn, in
+// queue order. A prompt is queued only while a turn runs.
+func (s *Session) QueuedBehind() []Behind {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closingLocked() {
+		return nil
+	}
+	var behind []Behind
+	for _, q := range s.queue {
+		if q.tag != "" {
+			behind = append(behind, Behind{Tag: q.tag, QueuedAt: q.at, TurnStartedAt: s.turnAt.UTC(), Steerable: s.conn.Info().Steering, Noticed: q.noticed})
+		}
+	}
+	return behind
+}
+
+// steerLocked sends q to the running turn and unlocks s.mu. now reports a
+// prompt the turn or a new turn took; q.delivered one that waits for the
+// next turn, at the front of the queue when front is set.
+func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(error), front bool) (Receipt, error) {
+	blocks, tag := q.blocks, q.tag
+	if s.resets(blocks) {
+		s.clearedLocked()
+		s.steeredReset = true
 	}
 	starting := s.starting
 	s.mu.Unlock()
 
+	done := func() {}
+	if front && q.rebuild != nil {
+		blocks, done = q.rebuild(ctx, blocks)
+	}
 	outcome, err := s.conn.steer(ctx, blocks, tag)
+	done()
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -116,8 +290,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 			s.acceptedLocked()
 		}
 		s.userMessageLocked(blocks)
-		if delivered != nil {
-			s.callback(func() { delivered(false, nil) })
+		if now != nil {
+			s.callback(func() { now(nil) })
 		}
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeInjected}, nil
@@ -139,14 +313,24 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	}
 	if s.closingLocked() {
 		s.mu.Unlock()
-		return Receipt{}, ErrClosed
+		return Receipt{}, ErrPromptUnsent
 	}
+	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
-		ack := s.startTurnLocked(blocks, report(delivered, false), tag)
+		if !front {
+			// Its sender holds what the blocks were built under until
+			// this returns.
+			q.rebuild = nil
+		}
+		ack := s.startQueuedLocked(q, now)
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
 	}
-	s.queue = append(s.queue, queuedPrompt{blocks, report(delivered, true), tag})
+	if front {
+		s.queue = slices.Insert(s.queue, 0, q)
+	} else {
+		s.queue = append(s.queue, q)
+	}
 	s.mu.Unlock()
 	return Receipt{Outcome: OutcomeQueued}, nil
 }
@@ -172,6 +356,7 @@ func awaitAccept(ctx context.Context, ack *turnAck) (Receipt, error) {
 			return Receipt{}, fmt.Errorf("acphost: %w: %w", domain.ErrPromptRefused, ack.err)
 		}
 	case <-grace.C:
+		return Receipt{Outcome: OutcomeSent, Grace: true}, nil
 	case <-ctx.Done():
 		return Receipt{}, ctx.Err()
 	}
@@ -195,7 +380,7 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		s.mu.Unlock()
 		return false, nil
 	}
-	ack := s.startTurnLocked(blocks, delivered, tagOf(ctx))
+	ack := s.beginTurnLocked(blocks, nil, delivered, tagOf(ctx))
 	s.mu.Unlock()
 	if _, err := awaitAccept(ctx, ack); err != nil {
 		return false, err
@@ -214,7 +399,22 @@ func (s *Session) validatePromptImages(blocks []acp.ContentBlock) error {
 	return nil
 }
 
-func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(error), tag string) *turnAck {
+func (s *Session) startTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, delivered func(error), tag string) *turnAck {
+	s.warning = ""
+	return s.beginTurnLocked(blocks, rebuild, delivered, tag)
+}
+
+func (s *Session) startQueuedLocked(q queuedPrompt, delivered func(error)) *turnAck {
+	if q.shown != s.warnings {
+		return s.beginTurnLocked(q.blocks, q.rebuild, delivered, q.tag)
+	}
+	return s.startTurnLocked(q.blocks, q.rebuild, delivered, q.tag)
+}
+
+// beginTurnLocked starts a turn that keeps the warning: a prompt the server
+// sends, such as the report reminder that holds back the end of the turn
+// that warned, has no member to see it.
+func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, delivered func(error), tag string) *turnAck {
 	// Before the turn is recorded: Cancel does not take mu, and a cancel
 	// sent after the turn shows in the log must wait for its prompt.
 	sent := s.conn.w.sendingPrompt(tag, s.turn+1)
@@ -226,11 +426,25 @@ func (s *Session) startTurnLocked(blocks []acp.ContentBlock, delivered func(erro
 	s.emitLocked(Item{Kind: KindTurnStart})
 	s.relogTasksLocked()
 	s.userMessageLocked(blocks)
+	if s.resets(blocks) {
+		s.clearedLocked()
+	}
 	s.stateLocked(TurnState{Working: true, Reason: "prompt"})
 	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
 		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
 	}
-	go s.runTurn(blocks, ack, sent)
+	if rebuild == nil {
+		go s.runTurn(blocks, ack, sent)
+		return ack
+	}
+	go func() {
+		rebuilt, done := rebuild(s.ctx, blocks)
+		go func() {
+			_, _ = awaitAccept(s.ctx, ack)
+			done()
+		}()
+		s.runTurn(rebuilt, ack, sent)
+	}()
 	return ack
 }
 
@@ -282,7 +496,7 @@ func (s *Session) acceptedLocked() {
 
 func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 	s.proj.closeText()
-	var text strings.Builder
+	var text, sent strings.Builder
 	var attachments []Content
 	var forAgent []acp.ContentBlock
 	for _, b := range blocks {
@@ -291,12 +505,13 @@ func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 			continue
 		}
 		if b.Text != nil {
-			text.WriteString(b.Text.Text)
+			text.WriteString(recordedText(b.Text))
+			sent.WriteString(b.Text.Text)
 		} else {
 			attachments = append(attachments, contentRef(b))
 		}
 	}
-	s.prompted = strings.Join(strings.Fields(text.String()), " ")
+	s.prompted = strings.Join(strings.Fields(sent.String()), " ")
 	s.message = UserMessage{Turn: s.turn, MessageID: rand.Text(), Text: text.String(), Context: forAgent}
 	body, cut := cutTail(text.String(), maxTextSegment)
 	s.emitLocked(Item{Kind: KindMessage, Truncated: cut, Message: &Message{
@@ -392,18 +607,21 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	}
 	s.spend.InputTokens += spent.InputTokens
 	s.spend.OutputTokens += spent.OutputTokens
-	if err == nil && s.cfg.ClaudeCode && len(blocks) > 0 && blocks[0].Text != nil {
-		if words := strings.Fields(blocks[0].Text.Text); len(words) > 0 && slices.Contains(claudeCostResets, words[0]) {
-			s.reportSpendLocked()
-			s.spend, s.spendDue = Spend{FromZero: true}, true
-		}
+	if err == nil && s.resets(blocks) {
+		s.reportSpendLocked()
+		s.spend, s.spendDue = Spend{FromZero: true}, true
+	}
+	// Only an adopted turn has no blocks: a reset steered into it before the
+	// adoption is not known.
+	if s.steeredReset || blocks == nil {
+		s.clearedLocked()
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false
 	if len(s.queue) > 0 && !s.closingLocked() {
 		next := s.queue[0]
 		s.queue = s.queue[1:]
-		s.startTurnLocked(next.blocks, next.delivered, next.tag)
+		s.startQueuedLocked(next, next.delivered)
 		return
 	}
 	s.followUpLocked()

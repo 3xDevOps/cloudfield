@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const runSwitchUsage = "usage: aether session switch <session-id> --mode standard|enhanced"
+const runSwitchUsage = "usage: cloudfield session switch <session-id> --mode standard|enhanced"
 
 func runSwitch(args []string) error {
 	runID := args[0]
@@ -18,7 +18,7 @@ func runSwitch(args []string) error {
 	}
 	wire, err := parseLaunchMode(*mode)
 	if err != nil || wire == "headless" || fs.NArg() != 0 {
-		return errors.New(runSwitchUsage)
+		return errors.New(named(runSwitchUsage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.RunResult

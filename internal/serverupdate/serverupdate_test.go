@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // env is one service under test with everything the real one talks to
@@ -727,7 +727,7 @@ func TestIncapableServerRefusesAndNamesTheManualCommands(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(e.dir, 0o755) })
 
-	if e.svc.Capable() {
+	if e.svc.incapableReason() == "" {
 		t.Fatal("a read-only binary directory must report incapable")
 	}
 	_, _, err := e.svc.Update(t.Context(), "mem_a",

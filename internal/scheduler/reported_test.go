@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 var waitingForInput = agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}
@@ -199,8 +199,8 @@ func TestReportedSuccessOutranksTheExitCode(t *testing.T) {
 	if row.Reason != reportedSuccessReason || !row.OutcomeUnseen {
 		t.Fatalf("stored row = %q, unseen %v; want %q, unseen", row.Reason, row.OutcomeUnseen, reportedSuccessReason)
 	}
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: write docs" {
-		t.Fatalf("commits = %v, want one aether: commit", got)
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: write docs" {
+		t.Fatalf("commits = %v, want one cloudfield: commit", got)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
 }
@@ -871,8 +871,7 @@ func TestFailedRelaunchKeepsTheReportAndUnseenOutcome(t *testing.T) {
 	}
 
 	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}
+	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}

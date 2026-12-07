@@ -15,13 +15,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/fallback"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // The host half of the conflict-coordination E2E. Both scenarios drive the
@@ -193,6 +193,8 @@ type coordEnv struct {
 	usage        fallback.QuotaReader
 	// tune adjusts the server's config before it starts.
 	tune func(*Config)
+	// prepare sets a built server up before it runs.
+	prepare func(*Server)
 
 	ws  *domain.Workspace
 	ada coordMember
@@ -306,6 +308,9 @@ func (e *coordEnv) start(ctx context.Context, t *testing.T, disabled bool) *coor
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	if e.prepare != nil {
+		e.prepare(srv)
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(runCtx) }()
@@ -389,7 +394,7 @@ func (e *coordEnv) assertRegistered(t *testing.T, run protocol.Run) {
 	if slices.Contains(c.spec.Command, "--mcp-config") {
 		t.Errorf("run %s received obsolete automatic MCP config: %v", run.ID, c.spec.Command)
 	}
-	for _, target := range []string{coordtransport.MountDir, coordtransport.BinaryPath, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath} {
+	for _, target := range []string{coordtransport.MountDir, coordtransport.CloudfieldMountDir, coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath} {
 		m, ok := c.mount(target)
 		if !ok || !m.ReadOnly {
 			t.Fatalf("run %s has no read-only mount at %s: %+v", run.ID, target, c.spec.Mounts)

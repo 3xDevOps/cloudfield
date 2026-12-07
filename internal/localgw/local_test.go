@@ -1,6 +1,7 @@
 package localgw
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/overlay"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 // verbStubBackend fakes the linked server for /local/v1 handler tests:
@@ -266,6 +267,7 @@ func TestLocalLinkStatus(t *testing.T) {
 		Links: []cli.NamedLink{
 			{Name: "prod", Addr: "host:2222", User: "alice", Repo: "/src/repo"},
 			{Name: "staging", Addr: "staging:2222"},
+			{Name: "relay", EdgeURL: "https://edge.example.test", ServerID: "srv-1"},
 		},
 	}
 	g := newVerbGateway(t, &verbStubBackend{}, linked)
@@ -295,8 +297,9 @@ func TestLocalLinkStatus(t *testing.T) {
 	if got.Active != "prod" {
 		t.Errorf("active = %q, want prod", got.Active)
 	}
-	if len(got.Links) != 2 || got.Links[0].Name != "prod" || got.Links[0].Addr != "host:2222" ||
-		got.Links[1].Name != "staging" || got.Links[1].Addr != "staging:2222" {
+	if len(got.Links) != 3 || got.Links[0].Name != "prod" || got.Links[0].Addr != "host:2222" ||
+		got.Links[1].Name != "staging" || got.Links[1].Addr != "staging:2222" ||
+		got.Links[2].Name != "relay" || got.Links[2].Addr != "srv-1" {
 		t.Errorf("links = %+v", got.Links)
 	}
 	// The wizard suggests a profile's clone, so the folder rides along; a
@@ -329,11 +332,13 @@ func TestLocalLinkStatus(t *testing.T) {
 		t.Errorf("top-level link.status carries active: %s", rec.Body)
 	}
 }
-func TestLocalSnapshotRefreshesConfigAfterMtimeChange(t *testing.T) {
+
+// Two saves within one filesystem timestamp tick leave the mtime unchanged.
+func TestLocalSnapshotRefreshesConfigSavedWithTheSameMtime(t *testing.T) {
 	useTempConfigDir(t)
 	initial := cli.Config{Addr: "host:2222", User: "alice"}
-	initialMtime := time.Unix(1_700_000_000, 0)
-	saveConfigAt(t, initial, initialMtime)
+	mtime := time.Unix(1_700_000_000, 0)
+	saveConfigAt(t, initial, mtime)
 
 	state := newLocalState(Config{CLI: initial})
 	if got := state.snapshot(); got.Repo != "" {
@@ -345,8 +350,7 @@ func TestLocalSnapshotRefreshesConfigAfterMtimeChange(t *testing.T) {
 		User: "alice",
 		Repo: "/src/repo",
 	}
-	updatedMtime := initialMtime.Add(time.Second)
-	saveConfigAt(t, updated, updatedMtime)
+	saveConfigAt(t, updated, mtime)
 
 	if got := state.snapshot(); got.Repo != updated.Repo {
 		t.Fatalf("refreshed repo = %q, want %q", got.Repo, updated.Repo)
@@ -374,7 +378,7 @@ func TestExternalLinkRefreshesBackend(t *testing.T) {
 	}
 }
 
-func TestLocalSnapshotRefreshesNamedOverlayAfterMtimeChange(t *testing.T) {
+func TestLocalSnapshotRefreshesNamedOverlayAfterASave(t *testing.T) {
 	useTempConfigDir(t)
 	initial := cli.Config{
 		Addr:  "default:2222",
@@ -422,9 +426,6 @@ func TestLocalLinkRepoKeepsNewRepoForActiveNamedProfile(t *testing.T) {
 		t.Fatal("initial named link missing")
 	}
 	g := newVerbGateway(t, workspaceListBackend(`{"id":"ws_1","name":"app","base_branch":"main","created_at":""}`), selected)
-	// Force the next disk write to be observable without depending on the
-	// filesystem timestamp resolution.
-	g.local.mtime = time.Unix(1, 0)
 	repo := t.TempDir()
 	localGit(t, repo, "init")
 
@@ -474,6 +475,7 @@ func TestLocalSnapshotKeepsCachedNamedConfigWhenProfileDisappears(t *testing.T) 
 		t.Fatal("initial named link missing")
 	}
 	state := newLocalState(Config{CLI: selected})
+	initialRaw := state.raw
 
 	removed := initial
 	removed.Links = nil
@@ -484,8 +486,8 @@ func TestLocalSnapshotKeepsCachedNamedConfigWhenProfileDisappears(t *testing.T) 
 	if got.Active != "prod" || got.Addr != "prod:2222" || got.Repo != "/prod" {
 		t.Fatalf("cached named config = %+v", got)
 	}
-	if !state.mtime.Equal(initialMtime) {
-		t.Fatalf("cached mtime = %v, want unchanged %v", state.mtime, initialMtime)
+	if !bytes.Equal(state.raw, initialRaw) {
+		t.Fatalf("cached config file = %s, want unchanged %s", state.raw, initialRaw)
 	}
 
 	restored := initial
@@ -650,6 +652,18 @@ func TestLocalLinkReset(t *testing.T) {
 	rec = do(g, http.MethodPost, "/local/v1/link.status", `{}`, true)
 	if !strings.Contains(rec.Body.String(), `"server_configured":false`) {
 		t.Fatalf("status after reset: %s", rec.Body)
+	}
+
+	// The same `aether link` again in a terminal writes the same bytes.
+	if err := cli.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	rec = do(g, http.MethodPost, "/local/v1/link.status", `{}`, true)
+	if !strings.Contains(rec.Body.String(), `"server_configured":true`) {
+		t.Fatalf("status after relinking the same server: %s", rec.Body)
+	}
+	if len(backend.relinked) != 2 || backend.relinked[1].Addr != saved.Addr {
+		t.Fatalf("relinked = %+v, want the gateway back on %s", backend.relinked, saved.Addr)
 	}
 }
 

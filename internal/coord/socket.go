@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -169,6 +169,22 @@ func (s *Service) WriteFiles(run domain.RunID, files map[string][]byte) error {
 	return nil
 }
 
+// RemoveFile removes the run's file name, which the container may be
+// reading; a file that is not there is already removed.
+func (s *Service) RemoveFile(run domain.RunID, name string) error {
+	dir, err := s.runDir(run)
+	if err != nil {
+		return err
+	}
+	if err = checkAssetName(name); err != nil {
+		return err
+	}
+	if err = os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("coord: remove %s: %w", filepath.Join(dir, name), err)
+	}
+	return nil
+}
+
 func replaceFile(dir, name string, body []byte) error {
 	path := filepath.Join(dir, name)
 	tmp, err := os.CreateTemp(dir, "."+name+"-*")
@@ -236,9 +252,11 @@ func (s *Service) Release(run domain.RunID) error {
 	delete(s.lifecycleBuckets, run)
 	delete(s.turnBuckets, run)
 	delete(s.reportLocks, run)
+	delete(s.mailRefusals, run)
 	delete(s.enhancedWoken, run)
 	delete(s.enhancedOpens, run)
 	delete(s.enhancedRefusals, run)
+	delete(s.enhancedReads, run)
 	delete(s.enhancedOverlaps, run)
 	delete(s.enhancedWakeLocks, run)
 	delete(s.runs, run)
@@ -253,8 +271,9 @@ func (s *Service) Release(run domain.RunID) error {
 }
 
 // recoverListeners rebuilds the authenticated run transport after a restart,
-// independently of conflict policy. Active runs and retained terminal containers
-// keep their sockets; every other run's directory is garbage collected.
+// independently of conflict policy. Active runs, spare sessions that wait for
+// a launch, and retained terminal containers keep their sockets; every other
+// run's directory is garbage collected.
 func (s *Service) recoverListeners(ctx context.Context) error {
 	entries, err := os.ReadDir(s.cfg.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -283,6 +302,12 @@ func (s *Service) recoverListeners(ctx context.Context) error {
 			}
 		}
 	}
+	// No list of sessions shows a spare. Its VM was given this directory
+	// when it booted, and the launch that claims it starts no other.
+	waits := func(run domain.RunID) bool {
+		r, err := s.cfg.Self(ctx, run)
+		return err == nil && r.Spare && !r.Status.Terminal()
+	}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -290,7 +315,7 @@ func (s *Service) recoverListeners(ctx context.Context) error {
 		run := domain.RunID(e.Name())
 		dir := filepath.Join(s.cfg.Dir, e.Name())
 		switch {
-		case active[run] || retained[run]:
+		case active[run] || retained[run] || waits(run):
 			// A retired version's socket goes first: leaving it bound
 			// would answer an old bridge in a shape it cannot read.
 			for _, name := range retiredSocketNames {
@@ -395,6 +420,7 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 			}
 			return
 		}
+		accepted := time.Now()
 		select {
 		case slots <- struct{}{}:
 		default:
@@ -409,7 +435,7 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 				<-slots
 				s.wg.Done()
 			}()
-			s.serve(conn, run)
+			s.serve(conn, run, accepted)
 		}()
 	}
 }
@@ -417,7 +443,8 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 // serve runs the NDJSON JSON-RPC loop on one connection: requests in,
 // responses out, in order. The connection is the run's identity - it
 // arrived on that run's socket - so nothing on the wire names a sender.
-func (s *Service) serve(conn net.Conn, run domain.RunID) {
+// accepted is when the connection was accepted.
+func (s *Service) serve(conn net.Conn, run domain.RunID, accepted time.Time) {
 	defer func() { _ = conn.Close() }()
 	done := make(chan struct{})
 	defer close(done)
@@ -461,6 +488,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		// Only valid envelopes for the exact background methods get their
 		// own budgets. Malformed and unknown requests spend foreground allowance.
 		req, resp, valid := protocol.ParseRequest(line)
+		var noted *turnRead
 		method := ""
 		if valid {
 			method = req.Method
@@ -480,10 +508,10 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 				continue
 			}
 			if req.Method == protocol.MethodRunSudo {
-				s.serveSudo(connCtx, conn, r, capped, run, req, resp)
+				s.serveSudo(connCtx, conn, r, capped, run, accepted, req, resp)
 				return
 			}
-			resp = s.handleParsed(connCtx, run, req, resp)
+			resp = s.handleParsed(context.WithValue(connCtx, notedRead{}, &noted), run, req, resp)
 		}
 		if connCtx.Err() != nil {
 			return
@@ -502,6 +530,9 @@ func (s *Service) serve(conn net.Conn, run domain.RunID) {
 		if _, err = conn.Write(append(out, '\n')); err != nil {
 			return
 		}
+		if noted != nil {
+			s.readWritten(run, noted)
+		}
 	}
 }
 
@@ -513,6 +544,11 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result any
 		rpcErr *protocol.Error
 	)
+	if isKnowledgeMethod(req.Method) && s.cfg.Memory != nil {
+		if resp.Error = s.refuseKnowledgeOff(ctx, run, req.Method); resp.Error != nil {
+			return resp
+		}
+	}
 	if leavesRun(req.Method) {
 		if resp.Error = s.refuseIsolated(ctx, run, req.Method); resp.Error != nil {
 			return resp
@@ -520,10 +556,10 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
-		result, rpcErr = s.Status(ctx, run)
+		result, rpcErr = s.ownStatus(ctx, run)
 	case protocol.MethodCoordHookStatus:
 		if !hookWaitRequest(req) {
-			result, rpcErr = s.commandHookStatus(ctx, run)
+			result, rpcErr = s.commandHookStatus(ctx, run, hookContextRequest(bytes.TrimSpace(req.Params)))
 			break
 		}
 		p, perr := decodeParams[protocol.CoordHookStatusParams](req.Method, req.Params)
@@ -576,7 +612,7 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		}
 		result, rpcErr = s.Report(ctx, run, p)
 	default:
-		if isMemoryMethod(req.Method) {
+		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)
 		} else if isDevelopmentMethod(req.Method) {
 			result, rpcErr = s.handleDevelopment(ctx, run, req.Method, req.Params)
@@ -663,17 +699,20 @@ func isDevelopmentMethod(method string) bool {
 	}
 }
 
-// leavesRun reports whether method writes somewhere other runs read.
+// leavesRun reports whether method writes somewhere other runs read:
+// every knowledge method but a read does.
 func leavesRun(method string) bool {
 	switch method {
 	case protocol.MethodCoordSend, protocol.MethodCoordAsk, protocol.MethodCoordReply, protocol.MethodMemoryAdd:
 		return true
+	case protocol.MethodKnowledgeList, protocol.MethodKnowledgeSearch, protocol.MethodKnowledgeShow:
+		return false
 	}
-	return false
+	return strings.HasPrefix(method, "knowledge.")
 }
 
 func (s *Service) refuseIsolated(ctx context.Context, run domain.RunID, method string) *protocol.Error {
-	r, err := s.cfg.Store.GetRun(ctx, run)
+	r, err := s.cfg.Self(ctx, run)
 	if err != nil {
 		return &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s: read session %s: %v", method, run, err)}
 	}

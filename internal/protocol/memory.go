@@ -3,7 +3,7 @@ package protocol
 import (
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Team memory methods. See docs/plans/2026-10-19-team-memory.md. The run
@@ -110,10 +110,12 @@ type MemoryAddParams struct {
 
 // MemoryAddResult is the stored note, or the live note with the same text
 // when Duplicate is set, and up to MemoryMaxSimilar other live notes like it.
+// Warnings name what failed after the note was stored.
 type MemoryAddResult struct {
 	Item      MemoryItem   `json:"item"`
 	Duplicate bool         `json:"duplicate,omitempty"`
 	Similar   []MemoryItem `json:"similar,omitempty"`
+	Warnings  []string     `json:"warnings,omitempty"`
 }
 
 // MemorySearchParams matches Words against titles, bodies and files, best
@@ -168,8 +170,11 @@ type MemoryPinParams struct {
 	Scope       string `json:"scope,omitempty"`
 }
 
+// MemoryPinResult is the pinned note. Warnings name what failed after the
+// pin was stored.
 type MemoryPinResult struct {
-	Item MemoryItem `json:"item"`
+	Item     MemoryItem `json:"item"`
+	Warnings []string   `json:"warnings,omitempty"`
 }
 
 type MemoryUnpinParams struct {
@@ -177,8 +182,11 @@ type MemoryUnpinParams struct {
 	ID          string `json:"id"`
 }
 
+// MemoryUnpinResult is the unpinned note. Warnings name what failed after
+// the unpin was stored.
 type MemoryUnpinResult struct {
-	Item MemoryItem `json:"item"`
+	Item     MemoryItem `json:"item"`
+	Warnings []string   `json:"warnings,omitempty"`
 }
 
 // MemoryRmParams deletes one note by ID, or every note RunID wrote.
@@ -188,6 +196,9 @@ type MemoryRmParams struct {
 	RunID       string `json:"run_id,omitempty"`
 }
 
+// MemoryRmResult is the deleted notes. Warnings name what failed after
+// they were deleted.
 type MemoryRmResult struct {
-	IDs []string `json:"ids"`
+	IDs      []string `json:"ids"`
+	Warnings []string `json:"warnings,omitempty"`
 }

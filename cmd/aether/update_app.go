@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/localops"
 )
 
 // The localops calls the rebuild makes, behind variables so a test can
@@ -73,7 +73,7 @@ func rebuildDesktopAppTo(newBin string, out io.Writer) error {
 	if err := cmd.Run(); err != nil {
 		// The CLI half already succeeded. Saying so is the difference
 		// between "my update broke" and "my app is one command behind".
-		return fmt.Errorf("aether is updated, but the desktop app was not rebuilt: %w\nrerun it with: %s",
+		return fmt.Errorf("cloudfield is updated, but the desktop app was not rebuilt: %w\nrerun it with: %s",
 			err, strings.Join(argv, " "))
 	}
 	if wasRunning {

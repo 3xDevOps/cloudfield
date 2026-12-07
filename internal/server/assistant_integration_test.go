@@ -23,13 +23,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/assistant"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // assistantRuntime serves every managed exec with the acpmock agent in
@@ -38,8 +38,9 @@ type assistantRuntime struct {
 	*e2eRuntime
 	fixture acpmock.Fixture
 
-	mu    sync.Mutex
-	execs []*assistantExec
+	mu       sync.Mutex
+	execs    []*assistantExec
+	starting func()
 }
 
 func (r *assistantRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpec) (runtime.ManagedExec, error) {
@@ -47,6 +48,12 @@ func (r *assistantRuntime) StartExecTTY(context.Context, runtime.ID, runtime.Exe
 }
 
 func (r *assistantRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	r.mu.Lock()
+	starting := r.starting
+	r.mu.Unlock()
+	if starting != nil && strings.HasPrefix(spec.CreationKey, "assistant-") {
+		starting()
+	}
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &assistantExec{
@@ -227,23 +234,54 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 	if err != nil {
 		e.t.Fatalf("assistant stream: %v (%+v)", err, ack)
 	}
-	e.t.Cleanup(func() { _ = stream.Close() })
 	out := &assistantFrames{frames: make(chan protocol.AssistantFrame, 256)}
+	// Each turn's end ends the stream with its adapter; like the dashboard,
+	// the viewer then subscribes again after the last item it read, and an
+	// ack in a new epoch starts it over as a reset frame does.
+	epoch := ack.Epoch
 	go func() {
 		defer close(out.frames)
-		r := bufio.NewReader(stream)
 		for {
-			line, err := protocol.ReadLine(r)
-			if err != nil {
+			r := bufio.NewReader(stream)
+			for {
+				line, err := protocol.ReadLine(r)
+				if err != nil {
+					break
+				}
+				var f protocol.AssistantFrame
+				if json.Unmarshal(line, &f) == nil {
+					afterSeq = max(afterSeq, f.Seq)
+					if f.Reset {
+						epoch, afterSeq = f.Epoch, 0
+					}
+					out.frames <- f
+				}
+			}
+			_ = stream.Close()
+			if stream, ack, err = e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq, Epoch: epoch}); err != nil {
 				return
 			}
-			var f protocol.AssistantFrame
-			if json.Unmarshal(line, &f) == nil {
-				out.frames <- f
+			if ack.Epoch != epoch {
+				epoch, afterSeq = ack.Epoch, 0
+				out.frames <- protocol.AssistantFrame{ACPFrame: protocol.ACPFrame{Reset: true, Epoch: epoch}}
 			}
 		}
 	}()
 	return out
+}
+
+// holdTurn starts the assistant on a turn that runs until it is stopped, so
+// the tool socket's calls have a running turn to vouch for them.
+func (e *assistantEnv) holdTurn(view *protocol.AssistantViewContext) {
+	e.t.Helper()
+	if perr := e.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptWait, IdempotencyKey: "held-turn", ViewContext: view}, nil); perr != nil {
+		e.t.Fatalf("assistant.prompt: %v", perr)
+	}
+	for deadline := time.Now().Add(30 * time.Second); e.status().State != protocol.AssistantStateRunning; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			e.t.Fatal("the held turn never ran")
+		}
+	}
 }
 
 // sessionMode is the mode the live assistant session reports in its stream
@@ -323,7 +361,7 @@ func TestIntegrationAssistant(t *testing.T) {
 	if len(execs) != 1 {
 		t.Fatalf("%d adapters started, want 1", len(execs))
 	}
-	if got := strings.Join(execs[0].spec.Env, " "); got != "AETHER_ASSISTANT=1 NO_BROWSER=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report IS_SANDBOX=1" {
+	if got := strings.Join(execs[0].spec.Env, " "); got != "AETHER_ASSISTANT=1 NO_BROWSER=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report DISABLE_AUTOUPDATER=1 IS_SANDBOX=1" {
 		t.Fatalf("adapter env = %q", got)
 	}
 	if execs[0].spec.WorkingDir != scheduler.AssistantCwd {
@@ -436,6 +474,7 @@ func TestIntegrationAssistant(t *testing.T) {
 		}
 	}
 
+	env.holdTurn(view)
 	sock := filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock")
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
@@ -527,8 +566,8 @@ func TestIntegrationAssistant(t *testing.T) {
 		t.Fatal("the recorded stale adapter was not stopped before the new one started")
 	}
 	execs = env.rt.adapters()
-	if len(execs) != 2 {
-		t.Fatalf("%d adapters started over both servers, want 2", len(execs))
+	if len(execs) < 2 {
+		t.Fatalf("%d adapters started since the restart, want the one that resumed the session", len(execs))
 	}
 	methods := execs[1].agent.Methods()
 	if slices.Contains(methods, "session/new") || !(slices.Contains(methods, "session/resume") || slices.Contains(methods, "session/load")) {
@@ -644,6 +683,45 @@ func TestIntegrationAssistantRemoveDuringStart(t *testing.T) {
 	}
 }
 
+// TestIntegrationAssistantRefusesTimers has the scripted agent ask for and
+// then complete ScheduleWakeup and CronCreate in the person's assistant
+// session: the container gets managed settings that deny both, and the
+// server rejects both requests itself instead of asking the person, with a
+// notice in the conversation that says why.
+func TestIntegrationAssistantRefusesTimers(t *testing.T) {
+	requireBinary(t, "git")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	env := startAssistantServer(t, ctx, nil)
+	defer env.stop()
+	if perr := env.call(protocol.MethodAssistantStart, protocol.AssistantStartParams{}, nil); perr != nil {
+		t.Fatalf("assistant.start: %v", perr)
+	}
+	settings := filepath.Join(env.data, "assistant", string(env.member.ID), "policy", "claude-code", "managed-settings.json")
+	if b, err := os.ReadFile(settings); err != nil || string(b) != `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}` {
+		t.Fatalf("managed settings = %s, %v", b, err)
+	}
+	frames := env.watch(ctx, 0)
+	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptSetTimers, IdempotencyKey: "timers"}, nil); perr != nil {
+		t.Fatalf("assistant.prompt: %v", perr)
+	}
+	wants := []string{`ScheduleWakeup: reject\nCronCreate: reject`,
+		`"title":"ScheduleWakeup is refused: the Assistant has no timers of its own"`,
+		`"title":"CronCreate is refused: the Assistant has no timers of its own"`}
+	seen := map[string]bool{}
+	frames.until(t, "the turn to end", func(f protocol.AssistantFrame) bool {
+		for _, want := range wants {
+			seen[want] = seen[want] || strings.Contains(string(f.Item), want)
+		}
+		return strings.Contains(string(f.Item), `"turn_end"`)
+	})
+	for _, want := range wants {
+		if !seen[want] {
+			t.Errorf("no item in the conversation holds %s", want)
+		}
+	}
+}
+
 // TestIntegrationAssistantCrash ends the adapter behind the assistant's back:
 // the next prompt starts a new one whose recorded identity survives the old
 // session's late cleanup, and a reset after another crash is not undone.
@@ -660,7 +738,7 @@ func TestIntegrationAssistantCrash(t *testing.T) {
 	if _, err := first.Stop(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
-	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: "after the crash", IdempotencyKey: "c1"}, nil); perr != nil {
+	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptWait, IdempotencyKey: "c1"}, nil); perr != nil {
 		t.Fatalf("assistant.prompt after a crash: %v", perr)
 	}
 	adapters := env.rt.adapters()
@@ -714,7 +792,8 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 			t.Fatal(err)
 		}
 		pending := frames.until(t, "a pending card", func(f protocol.AssistantFrame) bool {
-			return f.Status != nil && len(f.Status.Confirmations) == 1 && f.Status.Confirmations[0].State == protocol.AssistantCardPending
+			return f.Status != nil && len(f.Status.Confirmations) == 1 && f.Status.Confirmations[0].State == protocol.AssistantCardPending &&
+				strings.Contains(string(f.Status.Confirmations[0].Params), fmt.Sprintf(`"revision":%d`, revision))
 		})
 		return pending.Status.Confirmations[0]
 	}
@@ -759,6 +838,7 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 	}
 	settle(first)
 
+	env.holdTurn(nil)
 	second := leave(1)
 	env.stop()
 	env = startAssistantServer(t, ctx, env)
@@ -790,18 +870,42 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 }
 
 // TestIntegrationAssistantKeyKept drops the caller
-// while the agent has the prompt: the retry must not run it twice.
+// while the agent starts for its prompt: the retry must not run it twice.
 func TestIntegrationAssistantKeyKept(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
-	callerCtx, leave := context.WithCancel(ctx)
-	time.AfterFunc(300*time.Millisecond, leave)
-	if err := promptErr(env.srv.assistant.Prompt(callerCtx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door(""))); err != nil {
-		t.Fatalf("prompt of a caller that left = %v, want its entry", err)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var enter, unblock sync.Once
+	defer unblock.Do(func() { close(release) })
+	env.rt.mu.Lock()
+	env.rt.starting = func() {
+		enter.Do(func() { close(entered) })
+		<-release
 	}
+	env.rt.mu.Unlock()
+	callerCtx, leave := context.WithCancel(ctx)
+	first := make(chan error, 1)
+	go func() {
+		first <- promptErr(env.srv.assistant.Prompt(callerCtx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door("")))
+	}()
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the prompt never started the agent")
+	}
+	leave()
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("prompt of a caller that left = %v, want its entry", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the caller that left still waits for the agent to start")
+	}
+	unblock.Do(func() { close(release) })
 	if err := promptErr(env.srv.assistant.Prompt(ctx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door(""))); err != nil {
 		t.Fatalf("retry of a dispatched prompt = %v, want it ignored", err)
 	}

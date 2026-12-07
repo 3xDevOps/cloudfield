@@ -1,9 +1,11 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { preloadChunks } from '@/components/lazy-chunk'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import type { Run } from '@/lib/types'
 import { ShortcutsDialog } from '@/components/shortcuts'
+import type * as xtermHostModule from '@/components/xterm-host'
 import { openRunLink } from '@/routes/browser/open'
 import { openInFiles } from '@/routes/files/open'
 import { lookupRoute } from '@/routes/registry'
@@ -11,11 +13,20 @@ import { useRunRoom } from '@/routes/run/room'
 import '@/routes/run'
 import { useStore } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
+import { emptyTiles } from '@/store/tiles'
 import { applyEvent } from '@/store/sync'
 import { agentInfo, alice, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { ApiError } from '@/lib/api'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
+
+// A real xterm costs each mount of a run view most of its jsdom time; a case
+// that never reads the agent terminal turns it off.
+const xterm = vi.hoisted(() => ({ enabled: true }))
+vi.mock('@/components/xterm-host', async (importOriginal) => {
+  const actual = await importOriginal<typeof xtermHostModule>()
+  return { ...actual, useXterm: (options: Parameters<typeof actual.useXterm>[0] = {}) => actual.useXterm({ ...options, enabled: xterm.enabled && options.enabled !== false }) }
+})
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -46,7 +57,10 @@ function rerouted(view: string) {
   return <View params={useStore.getState().route.params} />
 }
 
+beforeAll(() => preloadChunks())
+
 beforeEach(() => {
+  xterm.enabled = true
   StubSocket.install()
   useStore.setState({
     hydrated: true,
@@ -61,8 +75,7 @@ beforeEach(() => {
     roomStatus: {},
     roomStatusControl: {},
     runViewMemory: {},
-    browserBeside: false,
-    browserBesideWidth: null,
+    tiles: emptyTiles(),
     browserRequests: {},
     sessionLogs: {},
     agentList: null,
@@ -90,6 +103,23 @@ describe('run frame', () => {
     await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account (fallback)"))
   })
 
+  it('keeps a fallback with no login among the parts that wrap away, and off a narrow row, as before logins', async () => {
+    const view = open({ account_member_id: bob.id, requested_account_member_id: alice.id })
+    const line = await within(screen.getByRole('banner')).findByText("On Bob's account (fallback)")
+    expect(line.closest('.flex-wrap')).not.toBeNull()
+    view.unmount()
+
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
+    })
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    open({ account_member_id: bob.id, requested_account_member_id: alice.id })
+    await screen.findByRole('banner')
+    await waitFor(() => expect(screen.getByRole('banner').textContent).not.toContain('Standard'))
+    expect(screen.getByRole('banner').textContent).not.toContain('(fallback)')
+  })
+
   it('names the fallback account once a run.account event moves the run', async () => {
     open({ account_member_id: alice.id })
     await act(() => applyEvent(useStore, {
@@ -100,9 +130,181 @@ describe('run frame', () => {
     await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account (fallback)"))
   })
 
-  it('keeps the state time on the state line when no reason shows', async () => {
+  it('names the login a run is on, and badges it when it is billed per use', async () => {
+    open({ account_member_id: alice.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('On your account, login console'))
+    expect(within(screen.getByRole('banner')).getByTitle('Billed per use to your account, login console').dataset.slot).toBe('badge')
+  })
+
+  it("keeps whose account and which login a teammate's session pays with in a wide header, before the mode drops", async () => {
+    open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    const banner = await screen.findByRole('banner')
+    const line = await within(banner).findByText("On Bob's account, login console")
+    // Outside the parts that wrap out of sight, so a long reason or a narrow row cannot hide it.
+    expect(line.closest('.flex-wrap')).toBeNull()
+    expect(line.title).toBe("On Bob's account, login console")
+    const badge = within(banner).getByTitle("Billed per use to Bob's account, login console")
+    expect(within(badge).getByText('Billed per use')).toBeDefined()
+  })
+
+  it('names who pays in the badge itself in a narrow tile, for a teammate and for the owner, and keeps every view', async () => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
+    })
+    const viewNames = () => {
+      const strip = within(screen.getByRole('banner')).getByRole('tablist', { name: 'Session views' })
+      // As icons the switch keeps its width: the payer's badge never pushes a view out of sight.
+      expect(strip.className).toContain('shrink-0')
+      return within(strip).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))
+    }
+    const view = open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    let badge = await within(screen.getByRole('banner')).findByTitle("Billed per use to Bob's account, login console")
+    expect(within(badge).getByText("Per use · Bob's")).toBeDefined()
+    expect(within(badge).getByText("Billed per use to Bob's account, login console").className).toContain('sr-only')
+    expect(screen.queryByText("On Bob's account, login console")).toBeNull()
+    expect(screen.getByRole('banner').textContent).not.toContain('Standard')
+    const teammate = viewNames()
+    view.unmount()
+
+    open({ account_member_id: alice.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    badge = await within(screen.getByRole('banner')).findByTitle('Billed per use to your account, login console')
+    expect(within(badge).getByText('Per use · yours')).toBeDefined()
+    expect(viewNames()).toEqual(teammate)
+    expect(teammate).toEqual(['Chat', 'Terminal', 'Changes', 'Files', 'Browser'])
+  })
+
+  it('folds the state to its dot when a narrow row is still full, and keeps it for a screen reader', async () => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
+    })
+    // The label is squeezed: it needs 54px and has fewer.
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.parentElement?.title.startsWith('Working') && this.previousElementSibling ? 54 : 0
+    })
+    open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    const banner = await screen.findByRole('banner')
+    const label = within(banner).getByText('Working')
+    await waitFor(() => expect(label.className).toBe('sr-only'))
+    expect(label.getAttribute('role')).toBe('status')
+    expect(label.previousElementSibling).not.toBeNull()
+    expect(within(banner).getByText("Bob's login work")).toBeDefined()
+    expect(within(within(banner).getByRole('tablist', { name: 'Session views' })).getAllByRole('tab')).toHaveLength(5)
+  })
+
+  it('squeezes a run with no login and no per-use badge as before logins, in a narrow tile and with little room for the reason', async () => {
+    let width = 420
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.slot === 'pane-header') return DOMRect.fromRect({ width, height: 32 })
+      // The reason's room, under its 96px floor.
+      if (this.className.includes('basis-0 flex-wrap')) return DOMRect.fromRect({ width: 80, height: 32 })
+      return measure.call(this)
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.parentElement?.title.startsWith('Working') && this.previousElementSibling ? 54 : 0
+    })
+    let view = open()
+    const banner = await screen.findByRole('banner')
+    const label = within(banner).getByText('Working')
+    await act(async () => {})
+    expect(label.className).toBe('font-medium')
+    expect(label.parentElement!.className).toContain('shrink-0')
+    expect(within(banner).getByRole('tablist', { name: 'Session views' }).className).not.toContain('shrink-0')
+    view.unmount()
+
+    width = 700
+    view = open()
+    await act(async () => {})
+    expect(screen.getByRole('banner').textContent).not.toContain('Standard')
+    view.unmount()
+
+    open({ account_member_id: alice.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('On your account, login work'))
+    expect(screen.getByRole('banner').textContent).toContain('Standard')
+  })
+
+  it("keeps a teammate's account and login in a narrow tile when the login is not billed per use", async () => {
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
+    })
+    open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    const line = await within(screen.getByRole('banner')).findByText("Bob's login work")
+    expect(line.title).toBe("On Bob's account, login work")
+    expect(screen.getByRole('banner').textContent).not.toContain('Standard')
+  })
+
+  it('names a removed login by its id, as the activity line does', async () => {
+    open({ account_member_id: alice.id, account_login: 'lgn-gone0000001' })
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('On your account, login lgn-gone0000001'))
+  })
+
+  it("names a teammate's account by name", async () => {
+    open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account, login work"))
+  })
+
+  it("puts the member and the login a phone session pays with on a line of their own under the title", async () => {
+    atViewport(360, { pointer: 'coarse' })
+    open({ account_member_id: alice.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
+    const line = (await screen.findByText(/^On your account, login console/)).closest('p')!
+    expect(line.className).not.toContain('truncate')
+    expect(within(line).getByTitle('Billed per use to your account, login console').dataset.slot).toBe('badge')
+    expect(screen.getByRole('banner').textContent).not.toContain('console')
+  })
+
+  it('names and badges a default login billed per use, on a wide header and on a phone', async () => {
+    const view = open({ account_member_id: alice.id, account_login_per_use: true })
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('On your account, login default'))
+    expect(within(screen.getByRole('banner')).getByTitle('Billed per use to your account').dataset.slot).toBe('badge')
+    view.unmount()
+
+    atViewport(360, { pointer: 'coarse' })
+    open({ account_member_id: alice.id, account_login_per_use: true })
+    const line = (await screen.findByText(/^On your account, login default/)).closest('p')!
+    expect(within(line).getByTitle('Billed per use to your account').dataset.slot).toBe('badge')
+  })
+
+  it('adds no phone account line for a fallback from a server without logins, as before them', async () => {
+    atViewport(360, { pointer: 'coarse' })
+    const view = open({ account_member_id: bob.id, requested_account_member_id: alice.id })
+    await screen.findByRole('banner')
+    expect(screen.queryByText(/account \(fallback\)/)).toBeNull()
+    view.unmount()
+
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    open({ account_member_id: bob.id, requested_account_member_id: alice.id })
+    expect((await screen.findByText("On Bob's account (fallback)")).tagName).toBe('P')
+  })
+
+  it('keeps the login a run.account event set over a run snapshot read before it', async () => {
+    open({ account_member_id: alice.id, status_seq: 4 })
+    act(() => useStore.getState().applyRunAccount('run_1', { account_member_id: alice.id, previous_account_member_id: alice.id, login: 'lgn-console0001', login_name: 'console', per_use: true }))
+    act(() => useStore.getState().upsertRun(run({ account_member_id: alice.id, status_seq: 4 })))
+    expect(screen.getByRole('banner').textContent).toContain('On your account, login console')
+    expect(within(screen.getByRole('banner')).getByText('Billed per use')).toBeDefined()
+
+    act(() => useStore.getState().upsertRun(run({ account_member_id: alice.id, status_seq: 5 })))
+    expect(screen.getByRole('banner').textContent).not.toContain('login console')
+  })
+
+  it('names the login a run.account event moves the run to', async () => {
+    open({ account_member_id: alice.id })
+    await act(() => applyEvent(useStore, {
+      id: 'evt_2', seq: 2, time: '2026-08-14T11:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
+      type: 'run.account',
+      payload: { account_member_id: alice.id, previous_account_member_id: alice.id, login: 'lgn-work0000001', previous_login: '', login_name: 'work', previous_login_name: '' },
+    }, api))
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('On your account, login work'))
+    expect(screen.getByRole('banner').textContent).not.toContain('Billed per use')
+  })
+
+  it('keeps the state time on the state line when no reason shows, and on the session tab', async () => {
     open({ paused: true })
-    await waitFor(() => expect(screen.getByTitle(/^Paused since /)).toBeDefined())
+    await waitFor(() => expect(within(screen.getByRole('banner')).getByTitle(/^Paused since /)).toBeDefined())
+    expect(within(screen.getByRole('tab', { name: /rewrite the checkout flow/ })).getByTitle(/ Paused since /)).toBeDefined()
   })
 
   it('keeps the model and effort out of the state line and in the agent tooltip', async () => {
@@ -125,11 +327,16 @@ describe('run frame', () => {
 
   it('remembers a phone tab selection when reopening a session', () => {
     atViewport(390, { pointer: 'coarse' })
-    const view = open()
+    const View = lookupRoute('run')!
+    const Routed = () => <View params={useStore((s) => s.route.params)} />
+    useStore.getState().upsertRun(run())
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1' } } })
+    const view = render(<Routed />)
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Changes' }))
     expect(useStore.getState().runViewMemory.run_1).toBe('changes')
     view.unmount()
-    open()
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1' } } })
+    render(<Routed />)
     expect(screen.getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
   })
 
@@ -164,7 +371,7 @@ describe('run frame', () => {
     open({ mode: 'acp' })
     const views = screen.getByRole('tablist', { name: 'Session views' })
     expect(within(views).getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')).toBe('true')
-    fireEvent.mouseDown(within(views).getByRole('tab', { name: 'Terminal' }))
+    fireEvent.click(within(views).getByRole('tab', { name: 'Terminal' }))
     expect(await screen.findByText('No agent terminal')).toBeDefined()
     expect(StubSocket.opened).toHaveLength(0)
   })
@@ -175,6 +382,49 @@ describe('run frame', () => {
     await waitFor(() => expect(useStore.getState().agentList).not.toBeNull())
     open()
     expect(api.agentList).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['the More button', () => fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })],
+    ['a right-click on Chat', () => fireEvent.contextMenu(screen.getByRole('tabpanel', { name: 'Chat' }), { clientX: 200, clientY: 300 })],
+  ])('puts the cursor in the note field from Leave a comment in %s', async (_, openMenu) => {
+    xterm.enabled = false
+    open({ mode: 'acp' })
+    openMenu()
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Leave a comment…' }))
+    // The closing menu restores focus a task later; let it try.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' }))
+  })
+
+  it('focuses the note field once, not on every later Details open', async () => {
+    xterm.enabled = false
+    open({ mode: 'acp' })
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Leave a comment…' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' })))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Add a note' })).toBeNull())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'Add a note' }))
+  })
+
+  it('leaves the browser menu alone over a link or selected text', () => {
+    xterm.enabled = false
+    open({ mode: 'acp' })
+    const chat = screen.getByRole('tabpanel', { name: 'Chat' })
+    const link = chat.appendChild(document.createElement('a'))
+    expect(fireEvent.contextMenu(link)).toBe(true)
+    const text = chat.appendChild(document.createElement('p'))
+    text.textContent = 'agent output'
+    window.getSelection()!.selectAllChildren(text)
+    fireEvent.mouseDown(text, { button: 2 })
+    expect(fireEvent.contextMenu(text)).toBe(true)
+    expect(fireEvent.contextMenu(text)).toBe(true)
+    expect(screen.queryByRole('menu')).toBeNull()
+    window.getSelection()!.removeAllRanges()
   })
 
   it('keeps Changes mounted after a view switch so a Publish draft survives', () => {
@@ -251,28 +501,18 @@ describe('the Files view', () => {
     expect(editor.closest('[inert]')).not.toBeNull()
   })
 
-  it('leaves the session’s control strip off, where no lease is used', () => {
+  it('keeps the session’s presence in the header row, which takes no room of its own', () => {
     const view = open({ mode: 'acp' }, 'session')
-    expect(screen.getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
+    const row = screen.getByRole('toolbar', { name: 'Session actions' })
+    expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     view.rerender(rerouted('files'))
-    expect(screen.queryByRole('group', { name: 'Multiplayer controls' })).toBeNull()
+    expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
+    expect(row.closest('header')!.className).toContain('h-8')
   })
 })
 
 describe('the Browser view', () => {
   const views = () => within(screen.getByRole('tablist', { name: 'Session views' }))
-  /** Lays the run's frame out at `width`, which jsdom never does. */
-  function measured(width: number | ((target: Element) => number)) {
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private readonly report: ResizeObserverCallback) {}
-      observe(target: Element) {
-        const contentRect = { width: typeof width === 'number' ? width : width(target), height: 700 }
-        this.report([{ target, contentRect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
-      }
-      unobserve() {}
-      disconnect() {}
-    })
-  }
 
   it('is offered for every live run the gateway can serve it for, before any browser has started', () => {
     open()
@@ -289,11 +529,12 @@ describe('the Browser view', () => {
     expect(views().queryByRole('tab', { name: 'Browser' })).toBeNull()
   })
 
-  it('leaves the session’s control strip off the Browser view', async () => {
+  it('keeps the session’s presence in the header row beside the Browser’s own toolbar', async () => {
     const view = open({ mode: 'acp' }, 'session')
-    expect(await screen.findByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
+    const row = within(screen.getByRole('toolbar', { name: 'Session actions' }))
+    expect(await row.findByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     view.rerender(rerouted('browser'))
-    expect(screen.queryByRole('group', { name: 'Multiplayer controls' })).toBeNull()
+    expect(row.getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     expect(screen.getByRole('toolbar', { name: 'Browser' })).toBeDefined()
   })
 
@@ -328,55 +569,6 @@ describe('the Browser view', () => {
     expect(useStore.getState().route.params.view).toBe('browser')
     expect(useStore.getState().browserRequests).toEqual({ run_1: '' })
     view.unmount()
-  })
-
-  it('sits beside the other views on a wide frame, from one remembered toggle', async () => {
-    measured(1200)
-    const view = open({ mode: 'acp' }, 'browser')
-    fireEvent.click(await screen.findByRole('button', { name: 'Show beside Chat' }))
-    expect(useStore.getState().browserBeside).toBe(true)
-    view.rerender(rerouted(useStore.getState().route.params.view!))
-    expect(views().queryByRole('tab', { name: 'Browser' })).toBeNull()
-    expect(views().getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')).toBe('true')
-    const beside = within(screen.getByRole('region', { name: 'Browser' }))
-    expect(beside.getByRole('toolbar', { name: 'Browser' })).toBeDefined()
-    expect(screen.getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
-
-    const divider = screen.getByRole('separator', { name: 'Resize the Browser' })
-    expect(divider.getAttribute('aria-valuenow')).toBe('600')
-    fireEvent.keyDown(divider, { key: 'ArrowLeft' })
-    expect(useStore.getState().browserBesideWidth).toBe(616)
-    fireEvent.keyDown(divider, { key: 'End' })
-    expect(useStore.getState().browserBesideWidth).toBe(880)
-
-    act(() => { openRunLink('run_1', 'http://localhost:3000/') })
-    expect(useStore.getState().route.params.view).toBe('session')
-
-    fireEvent.click(beside.getByRole('button', { name: 'Show the Browser as a tab' }))
-    view.rerender(rerouted('browser'))
-    expect(useStore.getState().browserBeside).toBe(false)
-    expect(views().getByRole('tab', { name: 'Browser' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.queryByRole('separator', { name: 'Resize the Browser' })).toBeNull()
-  })
-
-  it('moves notes from the rail to the strip when it narrows the Chat pane', async () => {
-    // The frame is wide enough for the rail; the views' pane beside the Browser is not.
-    measured((target) => (target.classList.contains('relative') ? 800 : 1400))
-    useStore.setState({ browserBeside: true })
-    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({ id: 'c1', kind: 'comment', actor_id: bob.id, body: 'look here' })] })
-    open({ mode: 'acp' }, 'session')
-    expect(await screen.findByRole('button', { name: '1 note' })).toBeDefined()
-    expect(screen.getByRole('region', { name: 'Browser' })).toBeDefined()
-    expect(screen.queryByRole('list', { name: 'Notes' })).toBeNull()
-  })
-
-  it('stays a tab, with no toggle, on a frame too narrow for two panes', async () => {
-    measured(600)
-    useStore.setState({ browserBeside: true })
-    open({}, 'browser')
-    expect(views().getByRole('tab', { name: 'Browser' }).getAttribute('aria-selected')).toBe('true')
-    expect(await screen.findByRole('toolbar', { name: 'Browser' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: /Show beside|as a tab/ })).toBeNull()
   })
 })
 
@@ -493,6 +685,133 @@ describe('run details', () => {
     return within(await screen.findByRole('dialog', { name: 'Session details' }))
   }
 
+  it('resizes the desktop details panel from its left edge and saves the bounded width', async () => {
+    atViewport(1600)
+    open()
+    const panel = await details()
+    const handle = panel.getByRole('separator', { name: 'Resize session details' })
+    expect(handle.getAttribute('aria-valuenow')).toBe('320')
+    handle.focus()
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(useStore.getState().runDetailsWidth).toBe(336)
+    fireEvent.pointerDown(handle, { clientX: 400 })
+    fireEvent.pointerMove(window, { clientX: 390 })
+    fireEvent.pointerUp(window)
+    expect(useStore.getState().runDetailsWidth).toBe(346)
+    fireEvent.keyDown(handle, { key: 'Home' })
+    expect(useStore.getState().runDetailsWidth).toBe(320)
+    fireEvent.keyDown(handle, { key: 'End' })
+    expect(useStore.getState().runDetailsWidth).toBe(560)
+    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runDetailsWidth).toBe(560)
+  })
+
+  describe('agent messages', () => {
+    const mail = (n: number, over: { id?: string; body?: string; created_at?: string } = {}) => ({
+      id: `msg_${n}`, workspace_id: workspace.id, from_run_id: n % 2 ? 'run_2' : 'run_1', to_run_id: n % 2 ? 'run_1' : 'run_2',
+      kind: 'message' as const, body: `mail ${n}`, created_at: `2026-10-08T11:${String(n).padStart(2, '0')}:00Z`, ...over,
+    })
+    const scope = { kind: 'run', workspaceID: workspace.id, runID: 'run_1' } as const
+    /** Whether the top of the list is on screen, as the browser would report it. */
+    let listTop!: (inView: boolean) => void
+    async function openList(page: Awaited<ReturnType<typeof api.coordMessagesList>>) {
+      vi.stubGlobal('IntersectionObserver', class {
+        constructor(callback: IntersectionObserverCallback) {
+          listTop = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+        }
+        observe() {}
+        disconnect() {}
+      })
+      useStore.setState({ messageLists: {}, runMessages: {} })
+      vi.mocked(api.coordMessagesList).mockResolvedValue(page)
+      open()
+      const section = within(await (await details()).findByRole('region', { name: 'Agent messages' }))
+      return { section, bodies: () => section.getAllByRole('article').map((row) => row.querySelector('p')!.textContent) }
+    }
+    /** A re-read's newest page: the new mail and, as a real page would, mail the list already holds. */
+    const newest = (...page: ReturnType<typeof mail>[]) => useStore.getState().setMessagePage(scope, [...page, mail(7)], 'before-7')
+    const arrives = (...page: ReturnType<typeof mail>[]) => act(() => newest(...page))
+
+    it('lists the newest five, then every page, newest first', async () => {
+      const { section, bodies } = await openList({ messages: [7, 6, 5, 4, 3].map((n) => mail(n)), next_before: 'before-3' })
+      expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3'])
+      expect(section.queryByRole('button', { name: 'Show older' })).toBeNull()
+      fireEvent.click(section.getByRole('button', { name: 'Show all' }))
+
+      const older = section.getByRole('button', { name: 'Show older' })
+      expect(section.getByRole('list').compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [mail(2), mail(1)] })
+      fireEvent.click(older)
+      await waitFor(() => expect(bodies()).toEqual(['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3', 'mail 2', 'mail 1']))
+      expect(api.coordMessagesList).toHaveBeenLastCalledWith(expect.objectContaining({ run_id: 'run_1', before: 'before-3' }))
+      expect(section.queryByRole('button', { name: 'Show older' })).toBeNull()
+    })
+
+    it('holds mail that arrives while the reader is down the list behind a cue, and shows it at the top', async () => {
+      const { section, bodies } = await openList({ messages: [7, 6, 5, 4, 3, 2].map((n) => mail(n)), next_before: 'before-2' })
+      const cue = () => section.queryByRole('button', { name: /new messages?$/ })
+      const read = ['mail 7', 'mail 6', 'mail 5', 'mail 4', 'mail 3']
+      expect(bodies()).toEqual(read)
+
+      // The store holds mail 8 before the browser reports that the list's top left the view: it was never on screen.
+      act(() => {
+        newest(mail(8))
+        listTop(false)
+      })
+      expect(bodies()).toEqual(read)
+      expect(cue()?.textContent).toBe('1 new message')
+
+      // Mail stamped before a message already listed arrived after it all the same.
+      await arrives(mail(0, { id: 'msg_late', body: 'mail late', created_at: '2026-10-08T11:06:30Z' }))
+      expect(bodies()).toEqual(read)
+      expect(cue()?.textContent).toBe('2 new messages')
+
+      // Older pages go below what is being read, so they do not wait.
+      fireEvent.click(section.getByRole('button', { name: 'Show all' }))
+      vi.mocked(api.coordMessagesList).mockResolvedValue({ messages: [mail(1)] })
+      fireEvent.click(section.getByRole('button', { name: 'Show older' }))
+      await waitFor(() => expect(bodies()).toEqual([...read, 'mail 2', 'mail 1']))
+      expect(cue()?.textContent).toBe('2 new messages')
+
+      const scrolled = vi.mocked(Element.prototype.scrollIntoView).mock.calls.length
+      fireEvent.click(cue()!)
+      expect(bodies().slice(0, 4)).toEqual(['mail 8', 'mail 7', 'mail late', 'mail 6'])
+      expect(cue()).toBeNull()
+      expect(document.activeElement).toBe(section.getByRole('list'))
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(scrolled + 1)
+
+      // Scrolling back to the top shows waiting mail without the cue.
+      act(() => listTop(false))
+      await arrives(mail(9))
+      expect(cue()?.textContent).toBe('1 new message')
+      act(() => listTop(true))
+      expect(bodies()[0]).toBe('mail 9')
+      expect(cue()).toBeNull()
+
+      // At the top, mail shows at once.
+      await arrives(mail(10))
+      expect(bodies()[0]).toBe('mail 10')
+      expect(cue()).toBeNull()
+    })
+  })
+
+  it('shows a failed first read of agent messages with the server message and reads again on Retry', async () => {
+    let answer!: (page: { messages: [] }) => void
+    vi.mocked(api.coordMessagesList)
+      .mockRejectedValueOnce(new Error('coord.messages.list: server did not answer coord.messages.list within 1m0s'))
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    open()
+    const panel = await details()
+    const section = await panel.findByRole('region', { name: 'Agent messages' })
+    const alert = within(section).getByRole('alert')
+    expect(within(alert).getByText('server did not answer coord.messages.list within 1m0s')).toBeDefined()
+    const reads = vi.mocked(api.coordMessagesList).mock.calls.length
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    expect((await within(alert).findByRole('button', { name: 'Retrying…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.coordMessagesList).toHaveBeenCalledTimes(reads + 1)
+    await act(async () => answer({ messages: [] }))
+    await waitFor(() => expect(panel.queryByRole('region', { name: 'Agent messages' })).toBeNull())
+  })
+
   it('lists what waits on the viewer, the notes and the run record', async () => {
     open({ pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }] })
     const panel = await details()
@@ -545,12 +864,12 @@ describe('run details', () => {
   it('leads the workflow with the request that needs the viewer, and leaves the sheet for it', async () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
     open({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'terminal')
-    fireEvent.click(screen.getByRole('button', { name: 'Workflow: Needs you' }))
-    const sheet = within(await screen.findByRole('dialog', { name: 'Workflow' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Session tree: Needs you' }))
+    const sheet = within(await screen.findByRole('dialog', { name: 'Session tree' }))
     const request = sheet.getByRole('treeitem', { name: /^Agent asks: Which port\?, Needs you/ })
     expect(request.getAttribute('aria-level')).toBe('2')
     fireEvent.click(request)
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Workflow' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session tree' })).toBeNull())
     expect(useStore.getState().route.params.view).toBe('session')
   })
 
@@ -561,6 +880,45 @@ describe('run details', () => {
     expect(section.queryByText('Nothing is waiting on you.')).toBeNull()
     expect(section.getByText('Turn failed: EOF')).toBeDefined()
     expect(section.getByRole('button', { name: 'Review' })).toBeDefined()
+  })
+
+  it('marks a teammate message their assistant sent', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, via: 'the Assistant', body: 'add a test',
+      deliver_after: '2099-01-01T00:00:00Z',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByText('sent the agent a message', { exact: false })).toBeDefined())
+    const title = panel.getByText('sent the agent a message', { exact: false })
+    expect(panel.getByRole('group', { name: "Bob's Assistant sent the agent a message" })).toBeDefined()
+    const together = within(title).getByText('Assistant', { selector: '[data-slot=badge]' }).parentElement!.closest('.whitespace-nowrap')
+    expect(together?.textContent).toMatch(/^Bob/)
+    expect(together?.textContent).not.toContain('sent')
+    expect(within(title).getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+  })
+
+  it('marks a teammate question their assistant posted', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'q_1', kind: 'question', actor_id: bob.id, actor_display_name: 'Bob', via: 'the Assistant', body: 'which port?',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByRole('textbox', { name: 'Reply to Bob\'s Assistant' })).toBeDefined())
+    const title = panel.getByText(/asked$/)
+    expect(panel.getByRole('group', { name: "Bob's Assistant asked" })).toBeDefined()
+    expect(within(title).getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+  })
+
+  it('labels a teammate question a connector posted with the connector, never the Assistant badge', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'q_1', kind: 'question', actor_id: bob.id, actor_display_name: 'Bob', via: 'The Assistant', body: 'which port?',
+    })] })
+    open()
+    const panel = await details()
+    await waitFor(() => expect(panel.getByRole('textbox', { name: 'Reply to Bob (The Assistant connector)' })).toBeDefined())
+    expect(panel.getByText(/asked$/).textContent?.replace(/\s+/g, ' ')).toBe('Bob (The Assistant connector) asked')
+    expect(panel.queryByText('Assistant', { selector: '[data-slot=badge]' })).toBeNull()
   })
 
   it('lets only the controller decide a teammate message, with its lease', async () => {
@@ -583,6 +941,37 @@ describe('run details', () => {
     await waitFor(() => expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({
       message_id: 'steer_1', decision: 'approve', control_generation: 3,
     })))
+  })
+
+  it('lets the member in control type a held mail wake now or dismiss it, and keeps a refused one with its reason', async () => {
+    const wake = roomMessage({
+      id: 'wake_1', kind: 'steer_request', state: 'queued', via: 'agent mail', deliver_after: '2099-01-01T00:00:00Z',
+      body: '2 unread messages from other agents. Cloudfield will type a line telling the agent to read its inbox. It waits while someone is typing in the terminal.',
+    })
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [wake] })
+    open({ controller_member_id: alice.id, harness: 'gemini' })
+    fireEvent.click(await within(screen.getByRole('toolbar', { name: 'Session actions' })).findByRole('button', { name: 'Agent mail' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    const card = within(panel.getByText('Unread agent mail').closest('[data-slot=request-card]') as HTMLElement)
+    const dismissal = 'Dismiss types nothing. The agent still finds this mail the next time it reads its inbox.'
+    expect(card.getByRole('button', { name: 'Take control to decide' })).toBeDefined()
+    expect(card.queryByText(dismissal)).toBeNull()
+    attached(true)
+    expect(card.getByText(wake.body)).toBeDefined()
+    expect(card.getByText(/^Types in \d+s$/)).toBeDefined()
+    expect(card.getByText(dismissal)).toBeDefined()
+
+    const refusal = 'the line was not typed and stays queued: scheduler: typed wake held: the terminal may have text that was not sent; send it with Enter and the line is typed after that'
+    vi.mocked(api.runRoomDecide).mockRejectedValueOnce(new Error(`run.room.decide: collab: ${refusal}`))
+    fireEvent.click(card.getByRole('button', { name: 'Type it now' }))
+    expect((await card.findByRole('alert')).textContent).toBe(refusal)
+    expect(panel.getAllByRole('alert')).toHaveLength(1)
+
+    fireEvent.click(card.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({
+      message_id: 'wake_1', decision: 'deny', control_generation: 3,
+    })))
+    expect(card.queryByRole('alert')).toBeNull()
   })
 
   async function waitingCards() {
@@ -616,6 +1005,14 @@ describe('run details', () => {
     fireEvent.click(question.getByRole('button', { name: 'Reply' }))
     expect(question.getByRole('button', { name: 'Replying…' })).toHaveProperty('disabled', true)
     expect(steer.getByRole('button', { name: 'Approve' })).toHaveProperty('disabled', false)
+  })
+
+  it('shows why a teammate message was not approved on its card, not above Details', async () => {
+    const { panel, steer } = await waitingCards()
+    vi.mocked(api.runRoomDecide).mockRejectedValueOnce(new Error('run.room.decide: room message already resolved with a different outcome'))
+    fireEvent.click(steer.getByRole('button', { name: 'Approve' }))
+    expect((await steer.findByRole('alert')).textContent).toBe('room message already resolved with a different outcome')
+    expect(panel.getAllByRole('alert')).toHaveLength(1)
   })
 
   it('shows Denying… on the pressed decision, then still waiting past the deadline with no Cancel', async () => {
@@ -689,6 +1086,7 @@ describe('run details', () => {
   })
 
   it('drops a note\'s refusal that arrives after another member signed in', async () => {
+    xterm.enabled = false
     const post = heldPost()
     useStore.setState({ identityKey: 'alice' })
     open()
@@ -961,6 +1359,7 @@ describe('the session composer', () => {
   })
 
   it('waits for a send that outlives it, and sends a failed one again under the same key', async () => {
+    xterm.enabled = false
     const View = lookupRoute('run')!
     let settle = { resolve: (_: { message: ReturnType<typeof roomMessage> }) => {}, reject: (_: Error) => {} }
     const pending = () => new Promise<{ message: ReturnType<typeof roomMessage> }>((resolve, reject) => { settle = { resolve, reject } })

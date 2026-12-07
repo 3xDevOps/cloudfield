@@ -1,9 +1,11 @@
+import { onTestFinished } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { UpdateHost } from '@/test/update-host'
 import { FOCUS_READ_MS, IN_FLIGHT_REREAD_MS } from '@/components/update-checks'
 import type { Api } from '@/lib/api'
 import type { AetherDesktop } from '@/components/shell/window-bar'
 import type {
+  AutoUpdate,
   Event,
   Member,
   Run,
@@ -12,6 +14,7 @@ import type {
 } from '@/lib/types'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
+import { SERVER_UPDATE_TIMEOUT_MS } from '@/store/updates'
 import {
   alice,
   bob,
@@ -124,7 +127,7 @@ describe('the server update banner', () => {
       const view = render(<UpdateHost client={other} />)
       expect(await screen.findByText('Server v1.3.0 is available.')).toBeTruthy()
       expect(screen.getByText(/Ask an admin to run/)).toBeTruthy()
-      expect(screen.getByText('aether server update')).toBeTruthy()
+      expect(screen.getByText('cloudfield server update')).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Update when idle' })).toBeNull()
       view.unmount()
@@ -280,6 +283,37 @@ describe('the server update banner', () => {
     expect(await screen.findByText('Scheduled by the server, applies when no session is active.')).toBeTruthy()
   })
 
+  test('an update the server scheduled under "as soon as released" says the one thing it waits for', async () => {
+    const client = seedServer({
+      status: serverUpdateStatus({
+        update_available: true,
+        auto_update: 'available',
+        pending: { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' },
+        waiting: { runs: 4, paused: 0, shells: 2, starting: 1 },
+      }),
+    })
+    render(<UpdateHost client={client} />)
+    expect(await screen.findByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()
+    expect(screen.getByText('Waiting for 1 session to finish starting.')).toBeTruthy()
+    expect(screen.queryByText(/4 sessions/)).toBeNull()
+  })
+
+  test('a server that updated itself before the setting shows its note with the choice to a super admin only', async () => {
+    const status = serverUpdateStatus({ auto_update: 'off', auto_update_note: 'dropped' })
+    const member = seedServer({ self: bob, status })
+    const view = render(<UpdateHost client={member} />)
+    await waitFor(() => expect(member.serverUpdateStatus).toHaveBeenCalled())
+    expect(screen.queryByText('Automatic server updates are now a choice')).toBeNull()
+    view.unmount()
+
+    const client = seedServer({ status })
+    render(<UpdateHost client={client} />)
+    expect(await screen.findByText('Automatic server updates are now a choice')).toBeTruthy()
+    expect(screen.getByText(/this server no longer updates itself when idle\. The update this server had scheduled was cancelled\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'When idle' }))
+    await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('idle'))
+  })
+
   test('shows why the server could not schedule an update itself, and the decline note, unchanged', async () => {
     const reason = 'preflight: release v1.3.0 needs store schema 120, this database is at 121'
     const client = seedServer({
@@ -298,7 +332,7 @@ describe('the server update banner', () => {
     })
     client.serverUpdate = vi.fn(async () => ({ status: 'cancelled' as const, not_declined: 'store: database is locked' }))
     render(<UpdateHost client={client} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel update' }))
     expect(await screen.findByText('The update was cancelled. The server could not record the cancelled build as declined, so it may schedule it again:')).toBeTruthy()
     expect(screen.getByText('store: database is locked')).toBeTruthy()
   })
@@ -312,7 +346,7 @@ describe('the server update banner', () => {
       throw new Error(refusal)
     })
     render(<UpdateHost client={client} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel update' }))
     expect(await screen.findByText(refusal)).toBeTruthy()
   })
 
@@ -327,7 +361,7 @@ describe('the server update banner', () => {
     expect(screen.getByText('Scheduled by Alice, applies when no session is active.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel update' }))
     await waitFor(() => expect(client.serverUpdate).toHaveBeenCalledWith('cancel'))
   })
 
@@ -353,7 +387,7 @@ describe('the server update banner', () => {
     expect(await screen.findByText('Server v1.3.0 is scheduled.')).toBeTruthy()
     expect(screen.getByText('Scheduled by Alice, applies when no session is active.')).toBeTruthy()
     expect(screen.getByText('Waiting for 2 sessions and 1 open shell.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel update' })).toBeTruthy()
   })
 
   // A server back on the new release publishes applied while this tab may
@@ -399,7 +433,7 @@ describe('the server update banner', () => {
     phase({ phase: 'applying', version: 'v1.3.0' })
     expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
     expect(screen.getByText(/Downloading and verifying the release/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel update' })).toBeNull()
 
     phase({ phase: 'restarting', version: 'v1.3.0' })
     expect(screen.getByText('Restarting the server on v1.3.0…')).toBeTruthy()
@@ -525,6 +559,155 @@ describe('the server update banner', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
+  test('the desktop notification follows the server\'s prompt, not update_available', async () => {
+    const notifyUpdate = vi.fn()
+    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0', notifyUpdate }
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    onTestFinished(() => focus.mockRestore())
+    // Checks off, or the release declined: behind, but no prompt.
+    const client = seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'off' }) })
+    const view = render(<UpdateHost client={client} />)
+    await waitFor(() => expect(useStore.getState().serverUpdate).not.toBeNull())
+    expect(notifyUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' }))
+    view.unmount()
+
+    const prompted = seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'off', prompt: 'v1.3.0' }) })
+    render(<UpdateHost client={prompted} />)
+    await waitFor(() => expect(notifyUpdate).toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' })))
+  })
+
+  test('raises no server notification before the status is read, nor for a server that cannot update itself', async () => {
+    const notifyUpdate = vi.fn()
+    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    onTestFinished(() => focus.mockRestore())
+    const current = updateStatus({ server_behind: true, cli: { ...updateStatus().cli, latest: 'v1.3.0', update_available: false } })
+    seed()
+    const unread = fakeApi({
+      localUpdateCheck: vi.fn(async () => current),
+      serverUpdateStatus: vi.fn(() => new Promise<ServerUpdateStatus>(() => {})),
+    })
+    const view = render(<UpdateHost client={unread} />)
+    await waitFor(() => expect(useStore.getState().update).not.toBeNull())
+    expect(notifyUpdate).not.toHaveBeenCalled()
+    view.unmount()
+
+    seed()
+    const incapable = fakeApi({
+      localUpdateCheck: vi.fn(async () => current),
+      serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ update_available: true, capable: false, incapable: 'not running under systemd' })),
+    })
+    render(<UpdateHost client={incapable} />)
+    // The dialog still shows the release, with the commands for the host.
+    expect(await screen.findByText(/The server cannot update itself: not running under systemd/)).toBeTruthy()
+    expect(notifyUpdate).not.toHaveBeenCalled()
+  })
+
+  test('notifies of a server from before the setting, and of no client release the gateway would refuse', async () => {
+    const notifyUpdate = vi.fn()
+    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    onTestFinished(() => focus.mockRestore())
+    seed()
+    const legacy = fakeApi({
+      localUpdateCheck: vi.fn(async () => updateStatus({ server_behind: true, cli: { ...updateStatus().cli, update_available: false } })),
+      serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ update_available: true, auto_update: undefined })),
+    })
+    const view = render(<UpdateHost client={legacy} />)
+    await waitFor(() => expect(notifyUpdate).toHaveBeenCalledWith(expect.objectContaining({ key: 'server:v1.3.0' })))
+    view.unmount()
+
+    notifyUpdate.mockClear()
+    seed()
+    const refused = fakeApi({
+      localUpdateCheck: vi.fn(async () => updateStatus({ server_behind: true, server_first: true })),
+      serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ update_available: true })),
+    })
+    render(<UpdateHost client={refused} />)
+    await waitFor(() => expect(useStore.getState().serverUpdate).not.toBeNull())
+    await waitFor(() => expect(useStore.getState().update).not.toBeNull())
+    expect(notifyUpdate).not.toHaveBeenCalled()
+  })
+
+  test('keeps the upgrade note\'s choice in the dialog after it, with what the save said', async () => {
+    const refusal = 'server.update_status: server unreachable: connection refused'
+    let saved = false
+    const client = seedServer({ status: serverUpdateStatus({ auto_update: 'off', auto_update_note: 'off' }) })
+    const read = client.serverUpdateStatus
+    const set = client.serverAutoUpdateSet
+    client.serverAutoUpdateSet = vi.fn(async (mode: AutoUpdate) => {
+      saved = true
+      return set(mode)
+    })
+    client.serverUpdateStatus = vi.fn(async (refresh?: boolean) => {
+      if (saved) throw new Error(refusal)
+      return read(refresh)
+    })
+    render(<UpdateHost client={client} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'When idle' }))
+    expect(await screen.findByText("Saved. Reading the server's update status again failed:")).toBeTruthy()
+    expect(screen.getAllByText(refusal).length).toBeGreaterThan(0)
+    expect(screen.getByRole('radio', { name: 'When idle' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(/once no session is working/)).toBeTruthy()
+  })
+
+  test('names a failed attempt at another release under the release the server prompts for', async () => {
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.2.5', error: 'download: 404 Not Found', prompt: 'v1.3.0' }) })} />)
+    expect(await screen.findByText('Server v1.3.0 is available.')).toBeTruthy()
+    expect(screen.getByText('The last update, to v1.2.5, failed:')).toBeTruthy()
+    expect(screen.getByText('download: 404 Not Found')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()
+  })
+
+  test('an attempt the server takes back returns to scheduled with its reason, and does not time out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }
+      render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'available', pending, waiting: { runs: 3, paused: 0, shells: 0, starting: 0, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+      await screen.findByText('Server v1.3.0 is scheduled.')
+      const phase = (payload: ServerUpdatePayload) => act(() => useStore.getState().applyServerUpdate(payload))
+      phase({ phase: 'preflight', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
+      phase({ phase: 'applying', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
+      expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
+      const reason = 'a session was starting when the release had downloaded; the server tries again by itself'
+      phase({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: reason })
+      expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
+      expect(screen.getByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()
+      expect(screen.getByText(`The server took the last attempt back: ${reason}`)).toBeTruthy()
+      expect(screen.getByText(/^The next attempt is no earlier than /)).toBeTruthy()
+      expect(screen.queryByText(/3 sessions/)).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SERVER_UPDATE_TIMEOUT_MS + 1000)
+      })
+      expect(screen.queryByText(/did not finish updating/)).toBeNull()
+      expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a member\'s scheduled update the server took back says the earliest the next attempt is', async () => {
+    const pending = { version: 'v1.3.0', requested_by: alice.id, requested_at: '2026-08-14T10:06:00Z' }
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, pending, waiting: { runs: 0, paused: 0, shells: 0, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+    await screen.findByText('Server v1.3.0 is scheduled.')
+    expect(screen.getByText(/^The server took the last attempt back\. The next attempt is no earlier than /)).toBeTruthy()
+  })
+
+  test('an update taken back while a session is still starting names the session and the earliest next attempt', async () => {
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'available', pending, waiting: { runs: 2, paused: 0, shells: 0, starting: 1, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+    await screen.findByText('Server v1.3.0 is scheduled.')
+    expect(screen.getByText(/^Waiting for 1 session to finish starting\. The server took the last attempt back\. The next attempt is no earlier than /)).toBeTruthy()
+  })
+
+  test('a late scheduled frame without a reason still cannot move an update backwards', async () => {
+    render(<UpdateHost client={seedServer()} />)
+    await screen.findByRole('button', { name: 'Update now' })
+    act(() => useStore.getState().applyServerUpdate({ phase: 'applying', version: 'v1.3.0' }))
+    act(() => useStore.getState().applyServerUpdate({ phase: 'scheduled', version: 'v1.3.0', actor_id: alice.id }))
+    expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
+  })
+
   // Dismissing silences the offer. An update already moving is why the
   // server is about to restart, so it comes back regardless.
   test('a dismissal hides the offer but not an update in flight', async () => {
@@ -543,7 +726,7 @@ describe('the server update banner', () => {
       }),
     )
     expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel update' })).toBeTruthy()
   })
 
   // The server's refusal carries what to do about it - an incapable server
@@ -595,7 +778,7 @@ describe('the desktop app rebuild notice', () => {
     render(<UpdateHost client={fakeApi()} />)
     expect(await screen.findByText(notice)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild instructions' }))
-    expect(screen.getByText(/aether gui build/)).toBeTruthy()
+    expect(screen.getByText(/cloudfield gui build/)).toBeTruthy()
   })
 
   // The flow it exists for: the update already ran, the CLI is current, and

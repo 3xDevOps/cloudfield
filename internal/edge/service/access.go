@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
 
 // Client is the device and account behind a device token.
@@ -41,7 +41,7 @@ func (s *Service) deviceByToken(ctx context.Context, token string) (Client, int6
 	if !edgeproto.ValidToken(token) {
 		return Client{}, 0, edgeproto.RefusalTokenRevoked
 	}
-	d, err := s.store.UseDevice(ctx, edgeproto.HashToken(token), s.now())
+	d, err := s.store.UseDevice(ctx, edgeproto.HashToken(token), s.signinOrigin(ctx), s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return Client{}, 0, edgeproto.RefusalTokenRevoked
 	}
@@ -135,24 +135,38 @@ func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgep
 }
 
 // ServerConnected records the name and access policy an enrolled server
-// announced and returns its state for edgeproto.Ready, or
-// edgeproto.RefusalServerBlocked for a server id the operator blocked.
-func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy) (string, error) {
+// announced, the relay origin it enrolled at and the build it reported,
+// and queues its enrollment time for the next flushEnrolled when nothing
+// else changed and the stored time is stale. It returns the server's
+// state for edgeproto.Ready and since when it signs its control messages,
+// edgeproto.RefusalServerBlocked for a server id the operator blocked, or
+// edgeproto.RefusalBusy when the write it needs waited the store's writer
+// wait in vain.
+// It records nothing for a server recorded as signing unless verified is
+// set (edgestore.Store.EnrollServer).
+func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (state string, signsSince time.Time, err error) {
 	blocked, err := s.store.ServerBlocked(ctx, serverID)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if blocked {
-		return "", edgeproto.RefusalServerBlocked
+		return "", time.Time{}, edgeproto.RefusalServerBlocked
 	}
-	claimed, err := s.store.EnrollServer(ctx, serverID, name, policy)
+	e := s.enrollment(origin, agentVersion)
+	claimed, stale, signsSince, err := s.store.EnrollServer(ctx, serverID, name, policy, e, verified)
+	if errors.Is(err, edgestore.ErrBusy) {
+		return "", time.Time{}, edgeproto.RefusalBusy
+	}
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
+	}
+	if stale {
+		s.queueEnrolled(edgestore.Seen{ID: serverID, RelayOrigin: e.RelayOrigin, At: e.At})
 	}
 	if !claimed {
-		return edgeproto.StateUnclaimed, nil
+		return edgeproto.StateUnclaimed, time.Time{}, nil
 	}
-	return edgeproto.StateClaimed, nil
+	return edgeproto.StateClaimed, signsSince, nil
 }
 
 // Refusals of an ownership report, which the relay sends the server that
@@ -181,15 +195,28 @@ func ownerRefusal(err error) error {
 }
 
 // RecordClaim records owner as the owner of serverID after the server
-// reported that owner's claim connection presented its claim code; name
-// and policy are from its hello. It records nothing, and fails with an
+// reported that owner's claim connection presented its claim code; name,
+// policy and agentVersion are from its hello, and origin the relay
+// origin it enrolled at. It records nothing, and fails with an
 // edgeproto.Refusal, when the server or the account is blocked, the
-// account no longer exists, or the server has an owner.
-func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account) error {
+// account no longer exists, or another account owns the server. With
+// signs set, it records with the owner that the server signs its control
+// messages.
+func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error {
 	if !edgeproto.ValidServerID(serverID) {
 		return fmt.Errorf("edge: record claim: invalid server id %q", serverID)
 	}
-	return ownerRefusal(s.store.RecordClaim(ctx, serverID, name, policy, edgeproto.AccountPrincipal(owner), s.now()))
+	return ownerRefusal(s.store.RecordClaim(ctx, serverID, name, policy, edgeproto.AccountPrincipal(owner),
+		s.enrollment(origin, agentVersion), s.now(), signs))
+}
+
+// enrollment is what the store records of an enrollment at origin now:
+// nothing before a recording run started (StartRecording).
+func (s *Service) enrollment(origin, agentVersion string) edgestore.Enrollment {
+	if !s.recording.Load() {
+		return edgestore.Enrollment{}
+	}
+	return edgestore.Enrollment{RelayOrigin: origin, AgentVersion: agentVersion, At: s.now()}
 }
 
 // TransferOwner records owner as the owner of the claimed server
@@ -214,19 +241,39 @@ func (s *Service) RemoveServer(ctx context.Context, serverID string) error {
 	return nil
 }
 
+// RemoveOwnedServer forgets serverID and its directory, as owner asked
+// from the Servers page. It forgets nothing, and fails with the error the
+// page shows, when serverID is not claimed or owner does not own it.
+func (s *Service) RemoveOwnedServer(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	err := s.store.DeleteOwnedServer(ctx, serverID, owner)
+	switch {
+	case errors.Is(err, edgestore.ErrNotFound):
+		return edgeproto.RefusalUnknownServer
+	case errors.Is(err, edgestore.ErrNotOwner):
+		return pageErr(http.StatusForbidden, "only the owner of %s can remove it", serverID)
+	}
+	return err
+}
+
 // ReplaceDirectory replaces the directory of the claimed server serverID.
+// A directory it will never store is an edgeproto.Refusal; any other
+// error may pass on a retry.
 func (s *Service) ReplaceDirectory(ctx context.Context, serverID string, d edgeproto.Directory) error {
 	if len(d.Entries) > edgeproto.MaxDirectoryEntries {
-		return fmt.Errorf("edge: directory has %d entries, limit %d", len(d.Entries), edgeproto.MaxDirectoryEntries)
+		return edgeproto.Refusal(fmt.Sprintf("edge: directory has %d entries, limit %d", len(d.Entries), edgeproto.MaxDirectoryEntries))
 	}
 	for i, e := range d.Entries {
 		if err := e.Validate(); err != nil {
-			return fmt.Errorf("edge: directory entry %d: %w", i, err)
+			return edgeproto.Refusal(fmt.Sprintf("edge: directory entry %d: %v", i, err))
 		}
 	}
-	err := s.store.ReplaceDirectory(ctx, serverID, d.Entries)
+	return directoryStored(serverID, s.store.ReplaceDirectory(ctx, serverID, d.Entries))
+}
+
+// directoryStored refuses a directory for a server that is not claimed.
+func directoryStored(serverID string, err error) error {
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return fmt.Errorf("edge: server %s is not claimed; its directory is ignored", serverID)
+		return edgeproto.Refusal(fmt.Sprintf("edge: server %s is not claimed; its directory is ignored", serverID))
 	}
 	return err
 }

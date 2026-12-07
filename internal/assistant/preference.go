@@ -15,11 +15,11 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/preference"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -246,7 +246,7 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 			ID: p.Replaces, Text: &p.Text, WorkspaceID: ws, ClearWorkspace: ws == "",
 		}, protocol.PreferenceSourceAssistant, msg.MessageID)
 	} else {
-		res, err = c.s.cfg.Preferences.Add(ctx, c.m.id, p.Text, ws, protocol.PreferenceSourceAssistant, msg.MessageID)
+		res, err = c.s.cfg.Preferences.Add(ctx, c.m.id, p.Text, ws, protocol.PreferenceSourceAssistant, msg.MessageID, true)
 	}
 	if err != nil {
 		return nil, err

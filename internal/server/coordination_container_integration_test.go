@@ -19,11 +19,12 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // The container half of coordination, which the in-process scenarios in
@@ -92,6 +93,11 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 		att.waitOutput(t, coordtransport.SocketName+"=0666")
 		att.waitOutput(t, "mount:"+coordtransport.MountDir+"=ro")
 		att.waitOutput(t, "readonly:"+coordtransport.MountDir)
+		att.waitOutput(t, "read:"+coordtransport.MountDir+"/"+coord.CoAuthorsName)
+		att.waitOutput(t, "mode:"+coordtransport.CloudfieldMountDir+"=0755")
+		att.waitOutput(t, "mount:"+coordtransport.CloudfieldMountDir+"=ro")
+		att.waitOutput(t, "readonly:"+coordtransport.CloudfieldMountDir)
+		att.waitOutput(t, "read:"+coordtransport.CloudfieldMountDir+"/"+coord.CoAuthorsName)
 		att.waitOutput(t, "mode:"+coordtransport.BinaryPath+"=0555")
 		att.waitOutput(t, "mount:"+coordtransport.BinaryPath+"=ro")
 		att.waitOutput(t, "bridge:"+coordtransport.BinaryPath+" mcp")
@@ -237,7 +243,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 	}
 }
 
-// assertRealizedMounts reads the four coordination binds back off the live
+// assertRealizedMounts reads the six coordination binds back off the live
 // container. The bridge source must be the staged copy of the very binary
 // the server was told to stage, named by its own content hash.
 func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *client.Client, run, user string) bool {
@@ -248,10 +254,12 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 	}
 	staged := filepath.Join(e.dataDir, "runtime", "bin", "aether-server-"+fileDigest(t, e.serverBinary))
 	want := map[string]string{
-		coordtransport.BinaryPath:        resolved(t, staged),
-		coordtransport.CLIPath:           resolved(t, staged),
-		coordtransport.CloudfieldCLIPath: resolved(t, staged),
-		coordtransport.MountDir:          resolved(t, e.coordDir(run)),
+		coordtransport.BinaryPath:           resolved(t, staged),
+		coordtransport.CloudfieldBinaryPath: resolved(t, staged),
+		coordtransport.CLIPath:              resolved(t, staged),
+		coordtransport.CloudfieldCLIPath:    resolved(t, staged),
+		coordtransport.MountDir:             resolved(t, e.coordDir(run)),
+		coordtransport.CloudfieldMountDir:   resolved(t, e.coordDir(run)),
 	}
 	realized := make(map[string]container.MountPoint, len(insp.Container.Mounts))
 	for _, m := range insp.Container.Mounts {
@@ -271,6 +279,15 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 			t.Errorf("run %s mount %s is writable", run, target)
 			valid = false
 		}
+	}
+	// The scheduler names /run/cloudfield only on this evidence.
+	info, err := e.rt.Inspect(ctx, runtime.ID(insp.Container.ID))
+	if err != nil {
+		t.Fatalf("runtime inspect of run %s's container: %v", run, err)
+	}
+	if got := info.ReadOnlyBinds[coordtransport.CloudfieldMountDir]; got == "" || got != info.ReadOnlyBinds[coordtransport.MountDir] {
+		t.Errorf("run %s read-only binds %v: want %s and %s from one source", run, info.ReadOnlyBinds, coordtransport.CloudfieldMountDir, coordtransport.MountDir)
+		valid = false
 	}
 	return valid
 }

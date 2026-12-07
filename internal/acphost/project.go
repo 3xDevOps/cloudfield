@@ -47,6 +47,12 @@ type projector struct {
 	labels map[string]subagentLabels
 	usage  Usage
 	title  string
+	// framed takes thinking text from claudeFrame, not thought chunks.
+	// chunked holds, by subagent, the message of a thought taken from
+	// chunks whose frame has not come: its chunks keep coming and its frame
+	// does not log it again.
+	framed  bool
+	chunked map[string]string
 }
 
 type subagentLabels struct{ title, description, prompt, status string }
@@ -74,7 +80,7 @@ type toolState struct {
 
 func newProjector(emit func(Item), arm func(), activity func(kind, target string)) *projector {
 	return &projector{emit: emit, arm: arm, activity: activity, tools: make(map[string]*toolState), plans: make(map[string][]PlanEntry),
-		labels: make(map[string]subagentLabels)}
+		labels: make(map[string]subagentLabels), chunked: make(map[string]string)}
 }
 
 // update projects an update of the main agent's session, or with parent set
@@ -111,12 +117,17 @@ func (p *projector) project(kind, parent string, raw json.RawMessage) bool {
 			return false
 		}
 		k := KindMessage
+		claude, _ := claudeMeta(u.Meta)
+		owner, id := cmp.Or(parent, claude), deref(u.MessageId)
 		if kind == "agent_thought_chunk" {
 			k = KindThought
 			p.activity("think", "")
+			if p.framed && (id == "" || p.chunked[owner] != id) {
+				return true
+			}
+			p.chunked[owner] = id
 		}
-		claude, _ := claudeMeta(u.Meta)
-		p.chunk(k, "assistant", deref(u.MessageId), cmp.Or(parent, claude), u.Content)
+		p.chunk(k, "assistant", id, owner, u.Content)
 	case "tool_call":
 		var u acp.SessionUpdateToolCall
 		if json.Unmarshal(raw, &u) != nil {
@@ -313,6 +324,46 @@ func launchedTask(meta map[string]any) string {
 func (p *projector) setTask(id string, task *ToolTask) {
 	if st, ok := p.tools[id]; ok {
 		st.call.Task = task
+	}
+}
+
+// claudeFrame projects the thinking blocks of an assistant message from
+// Claude Code, which arrives once its block ends. Claude's adapter streams
+// every thinking block as a thought, but the blocks narration_block_indexes
+// lists are Claude's summary of what the agent wrote between tool calls, so
+// they are its messages.
+func (p *projector) claudeFrame(raw json.RawMessage) {
+	var f struct {
+		Parent    string `json:"parent_tool_use_id"`
+		Narration []int  `json:"narration_block_indexes"`
+		Message   struct {
+			ID      string `json:"id"`
+			Content []struct {
+				Type     string `json:"type"`
+				Thinking string `json:"thinking"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(raw, &f) != nil {
+		return
+	}
+	p.framed = true
+	if len(f.Parent) > maxLinkBytes {
+		f.Parent = ""
+	}
+	if f.Message.ID != "" && f.Message.ID == p.chunked[f.Parent] {
+		delete(p.chunked, f.Parent)
+		return
+	}
+	for i, b := range f.Message.Content {
+		if b.Type != "thinking" || b.Thinking == "" {
+			continue
+		}
+		k := KindThought
+		if slices.Contains(f.Narration, i) {
+			k = KindMessage
+		}
+		p.chunk(k, "assistant", f.Message.ID, f.Parent, acp.TextBlock(b.Thinking))
 	}
 }
 
@@ -519,6 +570,68 @@ func (p *projector) emitTool(st *toolState) {
 	st.skipped = 0
 	st.emittedStatus, st.emittedTitle = snap.Status, snap.Title
 	p.emit(Item{Kind: KindToolCall, ToolCall: &snap, Truncated: st.truncated || cut})
+}
+
+// final reports whether the call completed or failed. A call announced
+// with no status is pending.
+func (st *toolState) final() bool {
+	return st.call.Status == string(acp.ToolCallStatusCompleted) || st.call.Status == string(acp.ToolCallStatusFailed)
+}
+
+// awaited reports whether tool call id of the current turn is pending or
+// running for the main agent: its own call, or a call of a subagent whose
+// launching call is awaited. A background subagent's launching call has
+// completed, so nothing it runs is awaited.
+func (p *projector) awaited(id string) bool {
+	for range len(p.tools) + 1 {
+		st := p.tools[id]
+		if st == nil || st.ended || st.final() {
+			return false
+		}
+		if id = st.call.ParentID; id == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// toolsAwaited reports whether the main agent waits on a tool call.
+func (p *projector) toolsAwaited() bool {
+	for id := range p.tools {
+		if p.awaited(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// toolName is the tool of tool call id, empty for one not known.
+func (p *projector) toolName(id string) string {
+	if st := p.tools[id]; st != nil {
+		return st.call.ToolName
+	}
+	return ""
+}
+
+// parentOf is the tool call that launched the subagent tool call id belongs
+// to, empty for the main agent's own call or one not known.
+func (p *projector) parentOf(id string) string {
+	if st := p.tools[id]; st != nil {
+		return st.call.ParentID
+	}
+	return ""
+}
+
+// subagentToolOpen reports whether a tool call of a subagent is pending or
+// running, in whichever turn it started. A call whose end was lost counts
+// until the projector forgets it.
+func (p *projector) subagentToolOpen() bool {
+	for _, st := range p.tools {
+		if st.call.ParentID != "" && !st.final() {
+			return true
+		}
+	}
+	return false
 }
 
 // toolsOpen reports whether a tool call of the current turn is pending or

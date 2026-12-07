@@ -2,11 +2,100 @@ name: Windows install
 
 on:
   workflow_call:
+    inputs:
+      save-caches:
+        description: Whether a run on main saves the caches these jobs own; false on the push that only follows a merge queue run, where a save for every merge would fill the repository's 10 GB
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
+  # The embedded dashboard is a static export with nothing in it that
+  # depends on the host, so one Linux build serves every Windows job below.
+  # They take it as an artifact (.github/actions/dashboard-artifact) when
+  # they reach the step that needs it, not through `needs`, which would
+  # hold their runners back until this job ended.
+  dashboard:
+    name: dashboard for the Windows jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # A run keeps its artifacts through "Re-run all jobs", and the Windows
+      # jobs of the new attempt take the one that is there as soon as they
+      # look. Replacing it then would delete it under a job that is
+      # downloading it, so an attempt that finds one builds nothing: the run
+      # is the same commit. A failed lookup builds.
+      - name: Look for the dashboard an earlier attempt built
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=windows-dashboard" --jq '.total_count') || count=0
+          [ "$count" = 0 ] || echo "found=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: ${{ steps.earlier.outputs.found != 'true' }}
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: ${{ steps.earlier.outputs.found != 'true' }}
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ steps.earlier.outputs.found != 'true' }}
+        with:
+          bun-version-file: web/.bun-version
+          no-cache: true
+      - uses: ./.github/actions/bun-cache
+        if: ${{ steps.earlier.outputs.found != 'true' }}
+        with:
+          mode: restore
+      # Every Windows job waits on this build, and a tarball the registry
+      # serves now and then fails bun's integrity check.
+      - name: Build the embedded dashboard
+        if: ${{ steps.earlier.outputs.found != 'true' }}
+        working-directory: web
+        run: |
+          for try in 1 2 3; do
+            bun install --frozen-lockfile && break
+            [ "$try" = 3 ] && exit 1
+            sleep $((try * 10))
+          done
+          bun run build
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.earlier.outputs.found != 'true' }}
+        with:
+          name: windows-dashboard
+          path: web/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  # The installer's fixture scenarios need Go and nothing the other jobs
+  # build, under both Windows PowerShell 5.1 and PowerShell 7.
+  install-test:
+    name: install-test (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Installer regression scenarios
+        run: ./scripts/install-test.ps1
+
   install:
     name: install (${{ matrix.shell }}, Node ${{ matrix.node }}, desktop ${{ matrix.desktop }})
     runs-on: windows-latest
@@ -42,36 +131,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/.bun-version
-          no-cache: true
-      - name: Installer regression scenarios
-        run: ./scripts/install-test.ps1
-      - name: Build the embedded dashboard
-        working-directory: web
+      # install-smoke.ps1 drives the installed app over its debugging port;
+      # the package alone is enough, with no browser download.
+      - name: Install Playwright's CDP client
         run: |
-          bun install --frozen-lockfile
+          npm install --prefix "$env:RUNNER_TEMP\pw" --no-audit --no-fund playwright-core@1.63.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: ./.github/actions/dashboard-artifact
       - name: Build the Windows client with release metadata
         run: |
-          go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 -64 `
+          go run -trimpath github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 -64 `
             -icon desktop/build/icon.ico -manifest packaging/windows/aether.manifest `
             -ver-major 0 -ver-minor 5 -ver-patch 1 -ver-build 0 `
             -product-ver-major 0 -product-ver-minor 5 -product-ver-patch 1 -product-ver-build 0 `
             -file-version 0.5.1.0 -product-version 0.5.1.0 `
             -o cmd/aether/resource_windows_amd64.syso packaging/windows/versioninfo.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build -trimpath -ldflags "-s -w -X github.com/3xDevOps/Aether/internal/version.Version=dev -X github.com/3xDevOps/Aether/internal/version.Commit=$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/aether.exe" ./cmd/aether
+          go build -trimpath -ldflags "-s -w -X github.com/3xDevOps/cloudfield/internal/version.Version=dev -X github.com/3xDevOps/cloudfield/internal/version.Commit=$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/aether.exe" ./cmd/aether
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # CI's native Windows job owns module-cache writes and the localops
       # unit regressions. Only this lane writes the installer's compiler
       # cache, before Defender is armed: archiving under its realtime scan
       # took eight minutes.
       - uses: ./.github/actions/go-cache
-        if: github.ref == 'refs/heads/main' && matrix.shell == 'powershell'
+        if: github.ref == 'refs/heads/main' && inputs.save-caches && matrix.shell == 'powershell'
         with:
           mode: save
           variant: windows-install
@@ -90,9 +173,9 @@ jobs:
           DESKTOP_ZIP: ${{ steps.desktop.outputs.zip }}
         run: |
           if ($env:DESKTOP_ZIP) {
-            ./scripts/install-smoke.ps1 -Cli "$env:RUNNER_TEMP/aether.exe" -DesktopZip $env:DESKTOP_ZIP
+            ./scripts/install-smoke.ps1 -Cli "$env:RUNNER_TEMP/aether.exe" -Playwright "$env:RUNNER_TEMP\pw\node_modules\playwright-core" -DesktopZip $env:DESKTOP_ZIP
           } else {
-            ./scripts/install-smoke.ps1 -Cli "$env:RUNNER_TEMP/aether.exe" -WithoutNode
+            ./scripts/install-smoke.ps1 -Cli "$env:RUNNER_TEMP/aether.exe" -Playwright "$env:RUNNER_TEMP\pw\node_modules\playwright-core" -WithoutNode
           }
       - name: Upload the installed desktop screenshot
         if: always()
@@ -128,7 +211,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # On windows-11-arm the job's first Windows PowerShell steps take 20 to
+      # 60 s to start and PowerShell 7 under a second, so every step before
+      # Defender is armed runs in pwsh.
       - name: Start the Defender signature update in the background
+        shell: pwsh
         run: ./scripts/windows-defender.ps1 -Mode StartUpdate
       - uses: actions/setup-go@v6
         with:
@@ -141,30 +228,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/.bun-version
-          no-cache: true
-      - name: Build the embedded dashboard
-        working-directory: web
-        run: |
-          bun install --frozen-lockfile
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The script drives the running app over its debugging port; the
       # package alone is enough, with no browser download.
       - name: Install Playwright's CDP client
+        shell: pwsh
         run: |
           npm install --prefix "$env:RUNNER_TEMP\pw" --no-audit --no-fund playwright-core@1.63.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Needs only the checkout, so it packages and launches after an earlier
+      # failure too: this leg is the only arm64 caller.
+      - id: desktop
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/desktop-windows-zip
+        with:
+          version: ${{ env.OLD_VERSION }}
+          arch: ${{ matrix.arch }}
+          save-npm-cache: 'true'
+      - uses: ./.github/actions/dashboard-artifact
       # Both clients trust the fake release's key instead of the release
       # key. The overlay swaps one file at build time; no source changes.
       # They are built the way release-build.yml builds the Windows CLI: the
       # goversioninfo resource and manifest, -trimpath, and release ldflags.
       - name: Build the old and new clients and the fake release
+        shell: pwsh
         run: |
-          go build -o "$env:RUNNER_TEMP/fake-release.exe" ./internal/selfupdate/releasetest/cmd/fake-release
+          go build -trimpath -o "$env:RUNNER_TEMP/fake-release.exe" ./internal/selfupdate/releasetest/cmd/fake-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $public = & "$env:RUNNER_TEMP/fake-release.exe" -pubkey
           $keys = Join-Path $PWD 'internal/selfupdate/keys.go'
@@ -180,34 +268,26 @@ jobs:
             '-product-ver-major', '0', '-product-ver-minor', '5', '-product-ver-patch', '1', '-product-ver-build', '0',
             '-file-version', '0.5.1.0', '-product-version', '0.5.1.0')
           if ('${{ matrix.arch }}' -eq 'arm64') { $versionInfo += '-arm' }
-          go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 @versionInfo `
+          go run -trimpath github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 @versionInfo `
             -o "cmd/aether/resource_windows_${{ matrix.arch }}.syso" packaging/windows/versioninfo.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:CGO_ENABLED = '0'
           foreach ($pair in @(@('old', $env:OLD_VERSION), @('new', $env:NEW_VERSION))) {
-            go build -trimpath -overlay $overlay -ldflags "-s -w -X github.com/3xDevOps/Aether/internal/version.Version=$($pair[1]) -X github.com/3xDevOps/Aether/internal/version.Commit=$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/aether-$($pair[0]).exe" ./cmd/aether
+            go build -trimpath -overlay $overlay -ldflags "-s -w -X github.com/3xDevOps/cloudfield/internal/version.Version=$($pair[1]) -X github.com/3xDevOps/cloudfield/internal/version.Commit=$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/aether-$($pair[0]).exe" ./cmd/aether
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       # The only Windows arm64 Go job, so it writes that host's module and
       # compiler caches, before Defender is armed.
       - uses: ./.github/actions/go-cache
-        if: github.ref == 'refs/heads/main' && matrix.arch == 'arm64'
+        if: github.ref == 'refs/heads/main' && inputs.save-caches && matrix.arch == 'arm64'
         with:
           mode: save
           variant: windows-install
           save-modules: 'true'
-      # Needs only the checkout, so it packages and launches after an earlier
-      # failure too: this leg is the only arm64 caller.
-      - id: desktop
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/desktop-windows-zip
-        with:
-          version: ${{ env.OLD_VERSION }}
-          arch: ${{ matrix.arch }}
-          save-npm-cache: 'true'
       # What users have today: the newest published release's CLI, not built
       # from this checkout.
       - name: Download the latest published release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -218,8 +298,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PUBLISHED_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PUBLISHED_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # The fake release server is a test fixture, and the only file built
+      # here that Defender does not scan: docs/testing.md says why.
       - name: Enable Defender realtime and cloud protection
-        run: ./scripts/windows-defender.ps1 -Mode Prepare
+        run: ./scripts/windows-defender.ps1 -Mode Prepare -FakeRelease "$env:RUNNER_TEMP/fake-release.exe"
       - name: Update a running aether.exe and desktop app under Defender
         env:
           DESKTOP_ZIP: ${{ steps.desktop.outputs.zip }}

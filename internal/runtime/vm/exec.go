@@ -8,16 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const stdinCloseTimeout = 5 * time.Second
@@ -26,15 +27,6 @@ func processID(kind string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return kind + "-" + hex.EncodeToString(b[:])
-}
-
-// A root exec gets sudo's secure_path instead of the VM's PATH, as with
-// Docker.
-func execEnv(rec *record, user string, extra []string) []string {
-	if runtime.RootUser(user) {
-		extra = append(append([]string{}, extra...), runtime.RootPath)
-	}
-	return overrideEnv(rec.Env, extra)
 }
 
 func overrideEnv(base, extra []string) []string {
@@ -69,7 +61,8 @@ func (e *engine) attach(ctx context.Context, key string) (runtime.Attachment, er
 	return h.Process(guest.MainID).Attach(fromStart), nil
 }
 
-func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) (process, runtime.Attachment, error) {
+// reach returns the helper of a VM that answers an exec now.
+func (e *engine) reach(ctx context.Context, key string) (helper, *record, error) {
 	rec, err := e.requireRunning(ctx, key, "exec in")
 	if err != nil {
 		return nil, nil, err
@@ -79,6 +72,47 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 		return nil, nil, fmt.Errorf("vm runtime: exec in VM %s: it is paused", key)
 	}
 	h, err := e.helper(key)
+	return h, rec, err
+}
+
+// dialSocket connects to a Unix socket in the VM through its helper, in
+// place of an exec that would dial it.
+func (e *engine) dialSocket(ctx context.Context, key, path string) (io.ReadWriteCloser, error) {
+	h, _, err := e.reach(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return connect(ctx, e, key, h, path)
+}
+
+func connect(ctx context.Context, e *engine, key string, h helper, path string) (io.ReadWriteCloser, error) {
+	p, err := h.Connect(ctx, processID("socket"), path)
+	if err != nil {
+		return nil, err
+	}
+	return socketConn{newPipeAttachment(e, key, p, p.Attach(true), true)}, nil
+}
+
+// socketConn is a connection the helper holds, as one stream. Closing it
+// closes the connection's write side, which the socket's peer answers by
+// closing its own; a guest that does not answer is waited for only
+// stdinCloseTimeout, and a halted one not at all.
+type socketConn struct{ att *pipeAttachment }
+
+func (c socketConn) Read(p []byte) (int, error)  { return c.att.Stdout().Read(p) }
+func (c socketConn) Write(p []byte) (int, error) { return c.att.Stdin().Write(p) }
+
+func (c socketConn) WriteContext(ctx context.Context, p []byte) (int, error) {
+	return c.att.stdin.WriteContext(ctx, p)
+}
+
+func (c socketConn) Close() error {
+	err := c.att.Stdin().Close()
+	return errors.Join(err, c.att.Close())
+}
+
+func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) (process, runtime.Attachment, error) {
+	h, rec, err := e.guestFor(ctx, key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,7 +125,7 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	// Docker's no-new-privileges covers every process of a session without
 	// sudo, so the image's own setuid sudo cannot skip the approval shim.
 	spec.NoNewPrivileges = !rec.Sudo
-	spec.Env = execEnv(rec, spec.User, spec.Env)
+	spec.Env = overrideEnv(rec.Env, spec.Env)
 	if spec.Dir == "" {
 		spec.Dir = rec.WorkingDir
 	}
@@ -100,6 +134,35 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 		return nil, nil, err
 	}
 	return p, p.Attach(true), nil
+}
+
+// spawnManaged is spawn for a process of a managed execution, named kind and
+// a random ID. A start the helper gave up on is made again until ctx's
+// deadline: the guest was short of CPU or still loading its memory after a
+// restore, which says nothing about what already runs in it, and nothing of
+// that program ran. A ctx with no deadline gets the one start: a close or a
+// kill must not wait for a guest that may never start a program again.
+func (e *engine) spawnManaged(ctx context.Context, key, kind string, spec guest.ProcessSpec) (string, process, runtime.Attachment, error) {
+	_, bounded := ctx.Deadline()
+	for {
+		spec.ID = processID(kind)
+		p, att, err := e.spawn(ctx, key, spec)
+		if start, ok := errors.AsType[*guest.StartError](err); !ok || !start.TimedOut || !bounded || ctx.Err() != nil {
+			return spec.ID, p, att, err
+		}
+		slog.Info("vm runtime: the guest took too long to start a program; starting it again", "vm", key, "error", err)
+	}
+}
+
+// guestFor is the helper of key's running VM and what a command in it runs
+// as: this server's record, or for a VM on a host what the host lists.
+func (e *engine) guestFor(ctx context.Context, key string) (helper, *record, error) {
+	if e.remoteGuest != nil {
+		if h, rec, ok, err := e.remoteGuest(ctx, key); ok {
+			return h, rec, err
+		}
+	}
+	return e.reach(ctx, key)
 }
 
 func (e *engine) exec(ctx context.Context, key string, argv []string, workDir string) (int, string, string, error) {
@@ -198,9 +261,10 @@ func (e *engine) execTTY(ctx context.Context, key string, argv []string, workDir
 
 // execAttached keeps the staged helper's input open while it runs: closing
 // it, when ctx ends or the output cannot be delivered, kills the command.
+// As with Docker, it gets sudo's secure_path whatever its user.
 func (e *engine) execAttached(ctx context.Context, key string, spec runtime.AttachedExec) (int, error) {
 	argv := append([]string{coordtransport.CLIPath, devexec.Command, devexec.Attached, strconv.Itoa(len(spec.Stdin))}, spec.Argv...)
-	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: processID("attached"), Argv: argv, User: spec.User, Dir: spec.WorkingDir, Lossless: true})
+	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: processID("attached"), Argv: argv, Env: []string{runtime.RootPath}, User: spec.User, Dir: spec.WorkingDir, Lossless: true})
 	if err != nil {
 		return 0, fmt.Errorf("vm runtime: exec: %w", err)
 	}

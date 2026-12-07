@@ -14,12 +14,13 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
@@ -34,7 +35,13 @@ var forwarded = []os.Signal{
 // process. Go's ForkExec keeps one of the helper's Ps until the child's
 // exec, and a VM may have only one: a child that entered a directory or
 // executed a program on the file service, which the helper serves, would
-// hang the VM. The child starts in / with an empty environment, so its Go
+// hang the VM. PID 1 must hold no regular file of the file service open
+// while it can start a child, or it hangs the same way: since Linux 6.18.53
+// and 7.3, the guest's kernel among them, the child's exec closes its
+// close-on-exec files before it releases PID 1, and that close is a request
+// only PID 1 can answer. Its only such opens, in seed, ensureTarget and
+// go-fuse's mount check, run at boot before any child can start. The child
+// starts in / with only its own GODEBUG in its environment, so its Go
 // runtime ignores the program's GOMEMLIMIT or GODEBUG. It sets no_new_privs
 // on itself when asked, since Go cannot set it between fork and exec, then
 // enters its working directory and executes the program.
@@ -82,6 +89,9 @@ func execStart(noNewPrivs bool, dir, program string, argv []string) int {
 	runtime.LockOSThread()
 	status := os.NewFile(3, "exec status")
 	env, err := started(status)
+	if err == nil {
+		err = lowerSoftFileLimit()
+	}
 	if err == nil && noNewPrivs {
 		err = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 	}
@@ -134,6 +144,9 @@ func execInRoot(root, uid, gid, dir, program string, argv []string) int {
 	runtime.LockOSThread()
 	status := os.NewFile(3, "exec status")
 	env, err := started(status)
+	if err == nil {
+		err = lowerSoftFileLimit()
+	}
 	if err == nil {
 		err = enterRoot(root)
 	}
@@ -189,17 +202,36 @@ func serve() error {
 			failures = append(failures, fmt.Errorf("%s: %w", step, err))
 		}
 	}
+	boot := &bootSteps{}
+	at := boot.begin()
 	record(guest.RootStep, switchRoot())
+	at = boot.end("root", at)
 	record("mount system filesystems", mountSystem())
-	record("harden the kernel", harden())
+	record("check the guest kernel", checkSaveKernel())
+	record("write the boot sysctls", writeBootSysctls())
+	record("raise the open-file limit", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: openFileLimit, Max: openFileLimit}))
 	cmdline, err := os.ReadFile("/proc/cmdline")
 	record("read the kernel command line", err)
 	cfg, err := guest.ParseCmdline(string(cmdline))
 	record("read the configuration", err)
+	at = boot.end("system", at)
 	record("mount volumes", mountVolumes(cfg.Mounts))
+	if aliasErr := bindSessionDir(cfg.Mounts); aliasErr != nil {
+		slog.Warn("guest: the session directory is at /run/aether only", "error", aliasErr)
+	}
+	at = boot.end("volumes", at)
+	if programsErr := bindPrograms(cfg.Mounts); programsErr != nil {
+		slog.Warn("guest: load the agent programs from their disks; the home serves them", "error", programsErr)
+	}
+	at = boot.end("programs", at)
 	record("mount checkouts", mountCheckouts(cfg.Checkouts))
+	if len(cfg.Checkouts) > 0 {
+		record("start git", checkGitView(gitDir))
+	}
+	at = boot.end("checkouts", at)
 	record("configure the network", configureNetwork(cfg))
-	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0)
+	at = boot.end("network", at)
+	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit)
 	record("create the session cgroup", err)
 	var procsDir *os.File
 	if cgroup != nil {
@@ -219,20 +251,29 @@ func serve() error {
 		}
 	}
 	go forwardSignals(procs)
+	at = boot.end("cgroups", at)
 	record("forward sockets", forwardSockets(cfg.Sockets))
 	record("serve sockets", serveSockets(cfg.Serves))
 	record("listen on loopback ports", listenLoopbacks(cfg.Loopbacks))
+	go trimPageCache("/sys/fs/cgroup")
+	if slices.ContainsFunc(cfg.Mounts, func(m guest.Mount) bool { return m.Volume == guest.VolumeCache }) {
+		go trimCacheDisk(cacheRoot)
+	}
 
 	bootError := ""
 	if len(failures) > 0 {
 		bootError = failures[0].Error()
 	}
 	svc := newService(procs, cgroup, rand.Text(), bootError)
+	svc.mounts = cfg.Mounts
+	svc.steps = boot
+	// Nothing the host does before Boot needs swap, so the swap file is
+	// made beside that, and Boot waits for it.
+	swapped := make(chan error, 1)
+	svc.swapped = func() error { return <-swapped }
 	svc.powerOff = func() error { return unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF) }
-	svc.reclaim = func() {
-		dropCaches()
-		time.Sleep(pageReportingDelay)
-	}
+	svc.reclaim = dropCaches
+	svc.freeFrames = func() ([]byte, error) { return freeFrames("/proc/iomem", "/proc/kpageflags") }
 	svc.setClock = func(t time.Time) error {
 		ts := unix.NsecToTimespec(t.UnixNano())
 		return unix.ClockSettime(unix.CLOCK_REALTIME, &ts)
@@ -243,14 +284,11 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("listen on vsock port %d: %w", guest.APIPort, err)
 	}
+	boot.end("sockets", at)
+	go func() { swapped <- swapAndReclaim(cfg.Swap, boot) }()
 	slog.Info("guest: serving", "port", guest.APIPort, "boot_error", bootError)
 	return newServer(svc).Serve(hostOnly{listener})
 }
-
-// pageReportingDelay outlasts the 2 s free page reporting waits before it
-// hands freed guest pages to the host (the kernel's PAGE_REPORTING_DELAY),
-// so a save made at once would still write them.
-const pageReportingDelay = 3 * time.Second
 
 // hostOnly accepts only the host: through vsock loopback a process in the
 // VM could otherwise reach the helper and start processes as root.

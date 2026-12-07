@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (m *memStore) AddAssistantCard(_ context.Context, c *store.AssistantCard) error {
@@ -157,6 +157,15 @@ func (m *memStore) DeleteAssistantQueue(_ context.Context, member domain.MemberI
 	defer m.mu.Unlock()
 	m.queue = slices.DeleteFunc(m.queue, func(e store.AssistantQueueEntry) bool { return e.MemberID == member })
 	return nil
+}
+
+// inTurn marks a queued turn running on m, as a person's prompt from the
+// dashboard does, so its calls are vouched for.
+func inTurn(m *member) *member {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
+	return m
 }
 
 // pendingCards waits until m has a pending card and returns those it has.

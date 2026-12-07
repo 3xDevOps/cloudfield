@@ -5,11 +5,11 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const memberGitUsage = "usage: aether member git [--name <name>] [--email <email>] [member-id]"
+const memberGitUsage = "usage: cloudfield member git [--name <name>] [--email <email>] [member-id]"
 
 // memberGit implements `aether member git [member-id]`: without flags it
 // shows the identity commits for that member are authored as; --name and
@@ -19,10 +19,10 @@ func memberGit(args []string) error {
 	name := fs.String("name", "", "git author name; empty restores the fallback")
 	email := fs.String("email", "", "git author email; empty restores the fallback")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\n%s", err, memberGitUsage)
+		return fmt.Errorf("%w\n%s", err, named(memberGitUsage))
 	}
 	if fs.NArg() > 1 {
-		return errors.New(memberGitUsage)
+		return errors.New(named(memberGitUsage))
 	}
 	setName, setEmail := false, false
 	fs.Visit(func(f *flag.Flag) {

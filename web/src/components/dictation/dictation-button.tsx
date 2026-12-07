@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type * as React from 'react'
 import { startCapture, type Capture } from '@/components/dictation/capture'
+import { startLive, type LiveDictation } from '@/components/dictation/live'
 import { setDictationState, type DictationState } from '@/components/dictation/state'
-import { dictationHints, insertTranscript } from '@/components/dictation/text'
-import { base64, encodeWav, maxSeconds, resample } from '@/components/dictation/wav'
+import { dictationHints, insertTranscript, withoutTranscript } from '@/components/dictation/text'
+import { DictationVeil } from '@/components/dictation/veil'
+import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation/wav'
 import { LoaderCircle, Mic, Square } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
@@ -12,14 +14,16 @@ import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
-/** The `server.info` feature of a server with dictation installed. */
+/** The `server.info` features of a server with dictation installed, and of one that also streams it while the person speaks. */
 const dictationFeature = 'dictation'
+const liveFeature = 'dictation.live'
 
-/** Whether the server has dictation installed and this gateway forwards it. */
-function useDictation(): boolean {
-  const installed = useStore((s) => s.info?.features?.includes(dictationFeature) ?? false)
+/** Whether the server has dictation installed and this gateway forwards it; `live`, whether both stream it too. */
+function useDictation(): { offered: boolean; live: boolean } {
+  const features = useStore((s) => s.info?.features)
   const cap = useCapability()
-  return installed && cap.hasMethod('dictation.transcribe')
+  const offered = (features?.includes(dictationFeature) ?? false) && cap.hasMethod('dictation.transcribe')
+  return { offered, live: offered && (features?.includes(liveFeature) ?? false) && cap.hasMethod('dictation.stream') }
 }
 
 /** A press held at least this long stops on release: hold-to-talk. Shorter is a tap that toggles. */
@@ -33,7 +37,13 @@ type Phase =
   | { kind: 'idle' }
   | { kind: 'starting' }
   | { kind: 'recording'; since: number }
+  | { kind: 'finishing' }
   | { kind: 'transcribing' }
+
+const waiting = { starting: 'Starting mic…', finishing: 'Finishing…', transcribing: 'Transcribing…' }
+
+/** The box's text with the words so far in place of the selection it had when recording started. */
+type Live = { box: HTMLTextAreaElement; body: string; start: number; end: number }
 
 function micError(err: unknown): { text: string; hint?: string } {
   if (!(err instanceof DOMException)) return { text: message(err) }
@@ -46,17 +56,24 @@ function clock(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-/** Records speech, transcribes it with `dictation.transcribe` and puts the text at the caret the box had when recording started. It never sends. */
+/**
+ * Records speech and puts the text at the caret the box had when recording started. It never sends. Where the server
+ * streams dictation, the words appear greyed in the box while the person speaks; otherwise, and whenever streaming
+ * fails, `dictation.transcribe` turns the whole recording into text after it stops.
+ */
 export function DictationButton({ textarea, onInsert, hints }: {
   textarea: RefObject<HTMLTextAreaElement | null>
   onInsert: (next: string) => void
   hints?: string[]
 }) {
-  const offered = useDictation()
+  const { offered, live: streams } = useDictation()
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [status, setStatus] = useState('')
   const [meter, setMeter] = useState<{ elapsed: number; levels: number[] }>({ elapsed: 0, levels: [] })
+  const [veil, setVeil] = useState<Live | null>(null)
   const capture = useRef<Capture | null>(null)
+  const stream = useRef<LiveDictation | null>(null)
+  const live = useRef<Live | null>(null)
   const request = useRef<AbortController | null>(null)
   const generation = useRef(0)
   const selection = useRef({ value: '', start: 0, end: 0 })
@@ -72,6 +89,53 @@ export function DictationButton({ textarea, onInsert, hints }: {
   const fail = (text: string, error = true, hint?: string) => {
     show({ kind: 'idle' }, { text, error, hint })
     setStatus('')
+  }
+  const hintsNow = () => latest.current.hints ?? dictationHints(useStore.getState())
+  const place = (start: number, end: number) => requestAnimationFrame(() => {
+    const field = latest.current.textarea.current
+    field?.focus()
+    field?.setSelectionRange(start, end)
+  })
+
+  const putLive = (next: Live | null) => {
+    live.current = next
+    setVeil(next)
+  }
+  // Something else wrote the box while the words were live, such as an inserted template.
+  const rebase = () => {
+    const shown = live.current
+    if (shown && shown.box.value !== shown.body) selection.current = withoutTranscript(shown, selection.current, shown.box.value)
+  }
+  const showLive = (box: HTMLTextAreaElement, words: string) => {
+    rebase()
+    const text = words || 'Listening…'
+    const { value, start, end } = selection.current
+    const next = insertTranscript(value, text, start, end)
+    latest.current.onInsert(next.body)
+    putLive({ box, body: next.body, start: next.caret - text.length, end: next.caret })
+  }
+  // Ends the stream and puts back the text the box had before dictation; true when there were live words to take out.
+  const dropLive = () => {
+    stream.current?.cancel()
+    stream.current = null
+    if (!live.current) return false
+    rebase()
+    putLive(null)
+    latest.current.onInsert(selection.current.value)
+    return true
+  }
+  const beginLive = (box: HTMLTextAreaElement, opened: Capture) => {
+    const step = resampler(opened.rate)
+    showLive(box, '')
+    stream.current = startLive({
+      take: () => step(opened.take()),
+      hints: hintsNow(),
+      onText: (words) => showLive(box, words),
+      onFail: () => {
+        stream.current = null
+        dropLive()
+      },
+    })
   }
 
   const start = async () => {
@@ -90,10 +154,28 @@ export function DictationButton({ textarea, onInsert, hints }: {
       setMeter({ elapsed: 0, levels: [] })
       show({ kind: 'recording', since: performance.now() })
       setStatus('Recording. Press again to stop, Escape to cancel.')
+      if (streams && box) {
+        // Typing during the microphone prompt moved the text and the caret.
+        selection.current = { value: box.value, start: box.selectionStart, end: box.selectionEnd }
+        beginLive(box, opened)
+      }
     } catch (err) {
       if (run !== generation.current) return
       const { text, hint } = micError(err)
       fail(text, true, hint)
+    }
+  }
+
+  const transcribe = async (samples: Float32Array, rate: number) => {
+    const controller = new AbortController()
+    request.current = controller
+    const timer = setTimeout(() => controller.abort(new DOMException(`dictation.transcribe got no answer within ${transcribeTimeout / 1000} seconds`, 'TimeoutError')), transcribeTimeout)
+    try {
+      const { text } = await api.dictationTranscribe(base64(encodeWav(resampler(rate)(samples))), hintsNow(), controller.signal)
+      return text.trim()
+    } finally {
+      clearTimeout(timer)
+      if (request.current === controller) request.current = null
     }
   }
 
@@ -102,39 +184,42 @@ export function DictationButton({ textarea, onInsert, hints }: {
     if (!recording) return
     capture.current = null
     const run = generation.current
-    show({ kind: 'transcribing' })
-    setStatus('Transcribing')
-    const controller = new AbortController()
-    request.current = controller
-    const timer = setTimeout(() => controller.abort(new DOMException(`dictation.transcribe got no answer within ${transcribeTimeout / 1000} seconds`, 'TimeoutError')), transcribeTimeout)
+    const session = stream.current
+    show({ kind: session ? 'finishing' : 'transcribing' })
+    setStatus(session ? 'Finishing' : 'Transcribing')
     try {
       const { samples, rate } = await recording.stop()
       if (run !== generation.current) return
-      const audio = base64(encodeWav(resample(samples, rate)))
-      const { text } = await api.dictationTranscribe(audio, latest.current.hints ?? dictationHints(useStore.getState()), controller.signal)
+      let words = session ? await session.finish() : null
       if (run !== generation.current) return
-      const words = text.trim()
-      if (!words) return fail('No speech was recognized.', false)
+      stream.current = null
+      if (words === null) {
+        show({ kind: 'transcribing' })
+        setStatus('Transcribing')
+        words = await transcribe(samples, rate)
+        if (run !== generation.current) return
+      }
+      if (!words) {
+        dropLive()
+        return fail('No speech was recognized.', false)
+      }
+      rebase()
       const box = latest.current.textarea.current
-      const value = box?.value ?? ''
+      const value = live.current ? selection.current.value : box?.value ?? ''
       // Text edited while recording moves the words: the caret the member left wins, else the end.
       const at = value === selection.current.value
         ? selection.current
         : box && document.activeElement === box ? { start: box.selectionStart, end: box.selectionEnd } : { start: value.length, end: value.length }
       const next = insertTranscript(value, words, at.start, at.end)
+      putLive(null)
       latest.current.onInsert(next.body)
       show({ kind: 'idle' })
       setStatus('Dictation inserted')
-      requestAnimationFrame(() => {
-        const field = latest.current.textarea.current
-        field?.focus()
-        field?.setSelectionRange(next.caret, next.caret)
-      })
+      place(next.caret, next.caret)
     } catch (err) {
-      if (run === generation.current) fail(message(err))
-    } finally {
-      clearTimeout(timer)
-      if (request.current === controller) request.current = null
+      if (run !== generation.current) return
+      dropLive()
+      fail(message(err))
     }
   }
 
@@ -143,13 +228,14 @@ export function DictationButton({ textarea, onInsert, hints }: {
     capture.current?.cancel()
     capture.current = null
     request.current?.abort()
+    if (dropLive()) place(selection.current.start, selection.current.end)
     show({ kind: 'idle' })
     setStatus('Dictation cancelled')
   }
-  const latestActions = useRef({ stop, cancel })
-  latestActions.current = { stop, cancel }
+  const latestActions = useRef({ stop, cancel, dropLive })
+  latestActions.current = { stop, cancel, dropLive }
 
-  const busy = phase.kind === 'starting' || phase.kind === 'recording' || phase.kind === 'transcribing'
+  const busy = phase.kind !== 'idle'
   useEffect(() => {
     if (!busy) return
     // Only an Escape meant for this box: one in a dialog, menu or another composer goes on to its owner.
@@ -163,6 +249,15 @@ export function DictationButton({ textarea, onInsert, hints }: {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [busy])
+
+  // Live words are the server's until dictation ends: an edit would be overwritten by the next answer.
+  const locked = veil?.box
+  useEffect(() => {
+    if (!locked) return
+    const refuse = (event: Event) => event.preventDefault()
+    locked.addEventListener('beforeinput', refuse)
+    return () => locked.removeEventListener('beforeinput', refuse)
+  }, [locked])
 
   const since = phase.kind === 'recording' ? phase.since : null
   useEffect(() => {
@@ -183,6 +278,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
     generation.current++
     capture.current?.cancel()
     request.current?.abort()
+    latestActions.current.dropLive()
     setDictationState(latest.current.textarea, { active: false, notice: null })
   }, [])
 
@@ -241,10 +337,10 @@ export function DictationButton({ textarea, onInsert, hints }: {
           </span>
           <span aria-hidden>{clock(meter.elapsed)}</span>
         </Button>
-      ) : phase.kind === 'starting' || phase.kind === 'transcribing' ? (
+      ) : phase.kind !== 'idle' ? (
         <Button type="button" size="pill" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
           <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
-          <span aria-hidden>{phase.kind === 'starting' ? 'Starting mic…' : 'Transcribing…'}</span>
+          <span aria-hidden>{waiting[phase.kind]}</span>
         </Button>
       ) : (
         <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className="touch-none text-text select-none" {...handlers}>
@@ -252,6 +348,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
         </Button>
       )}
       <span role="status" aria-live="polite" className="sr-only">{status}</span>
+      {veil && <DictationVeil {...veil} />}
     </span>
   )
 }

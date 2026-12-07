@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // reconnected clears the disconnect the run's previous session reported, so
@@ -39,6 +39,7 @@ func (d *acpDriver) reopenLost(entry *supervised, lost *acpRun, cause error) {
 	if !current {
 		return
 	}
+	defer d.needGuest(entry)()
 	d.s.mu.Lock()
 	again := time.Since(entry.sessionLostAt) < acpLostAgain
 	entry.sessionLostAt = time.Now()
@@ -120,6 +121,7 @@ func (d *acpDriver) reauth(entry *supervised, lost *acpRun, st acphost.TurnState
 	if err := sess.Notice("warning", title, detail); err != nil {
 		slog.Warn("scheduler: record the sign-in notice", "run", entry.runID, "error", err)
 	}
+	defer d.needGuest(entry)()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
 	// The restored session's idle state must not hide the refusal: nothing
@@ -178,9 +180,14 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		return
 	}
 	var cause error
+	var killedBy int
 	switch exit := r.exit(); {
 	case exit != nil:
 		cause = fmt.Errorf("the agent's ACP server exited with code %d", exit.Code)
+		// The keeper reports a death by signal as 128 plus the signal.
+		if exit.Code > 128 && exit.Code < 128+64 {
+			killedBy = exit.Code - 128
+		}
 		_, _ = r.stderr.Write([]byte(exit.Stderr))
 		_, _ = r.exec.Wait(ctx)
 	case r.keeper != nil:
@@ -210,7 +217,25 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	d.s.mu.Lock()
 	stopped := entry.stopNoticeLocked()
+	restart := killedBy != 0 && stopped == "" && entry.launchMode != domain.LaunchHeadless
+	again := restart && time.Since(entry.sessionLostAt) < acpLostAgain
+	if restart {
+		entry.sessionLostAt = time.Now()
+	}
 	d.s.mu.Unlock()
+	switch {
+	case again:
+		cause = fmt.Errorf("%w; it was killed within %d minutes of its last restart, so Cloudfield did not restart it again", cause, int(acpLostAgain.Minutes()))
+	case restart:
+		// An agent started on a host short of memory takes back what its
+		// kill freed, and the next kill may land on another session.
+		available, floor, err := d.s.hostMemory()
+		if err != nil || available >= floor {
+			d.restartKilled(entry, killedBy)
+			return
+		}
+		cause = fmt.Errorf("%w; the host has %s of memory available, under the %s every launch keeps free, so Cloudfield did not restart it", cause, formatGiB(available), formatGiB(floor))
+	}
 	idle := agentstatus.Report{State: agentstatus.Idle, Reason: acpEndedReason + cause.Error()}
 	if stopped != "" {
 		d.notice(entry.runID, "info", "Enhanced agent stopped", stopped)
@@ -219,10 +244,55 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		d.notice(entry.runID, "error", "Enhanced agent exited", cause.Error())
 	}
 	if d.oneShot(entry) {
-		d.endOneShot(entry, false, idle)
+		d.endOneShot(entry, r, false, idle)
 		return
 	}
 	d.report(entry.runID, idle)
+}
+
+// restartKilled starts the agent a signal killed again and restores its
+// conversation, under the run's op lock. watch's acpLostAgain guard keeps an
+// agent that is killed on every start from restarting in a loop. Close
+// waits for the restart; a server already shutting down leaves the dead
+// agent to the next server's open, which restores the session.
+func (d *acpDriver) restartKilled(entry *supervised, sig int) {
+	d.s.mu.Lock()
+	closing := d.s.superCtx.Err() != nil
+	if !closing {
+		d.s.wg.Add(1)
+	}
+	d.s.mu.Unlock()
+	if closing {
+		return
+	}
+	defer d.s.wg.Done()
+	why := "The agent's ACP server was killed"
+	// The kernel's OOM killer sends signal 9.
+	if sig == 9 {
+		d.s.mu.Lock()
+		target := oomTarget{entry.containerID, entry.workspaceID, entry.runID}
+		d.s.mu.Unlock()
+		if limit, at := d.s.checkOOMKill(context.Background(), target); time.Since(at) < oomKillWindow {
+			why = "This session ran out of memory"
+			if limit > 0 {
+				why += " at its " + formatGiB(limit) + " limit"
+			}
+			why += ", and the kernel killed the agent's ACP server"
+		}
+	}
+	d.notice(entry.runID, "warning", "Agent killed", fmt.Sprintf("%s (signal %d). Cloudfield is restarting the agent and restoring the conversation from its history. A turn that was in flight shows Turn interrupted and was lost with its commands and background tasks: send that message again.", why, sig))
+	defer d.needGuest(entry)()
+	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
+	defer cancel()
+	how := openRestore
+	// The restore is likeliest to fail right after a kill for memory, and a
+	// new conversation would replace the one the run records.
+	if run, err := d.s.cfg.Store.GetRun(ctx, entry.runID); err == nil && d.s.resumes(run.Harness) {
+		how = openWake
+	}
+	if err := d.open(ctx, entry, how); err != nil {
+		d.fail(entry, err)
+	}
 }
 
 // takenOver restarts the agent of a run whose keeper another attacher took
@@ -241,11 +311,21 @@ func (d *acpDriver) takenOver(entry *supervised, lost *acpRun) {
 	d.notice(entry.runID, "error", "Agent connection taken over", "Another process attached to the agent's keeper, so Cloudfield restarted the agent and restored its session.")
 	// open stops the keeper the run still records as its exec.
 	d.record(entry, func() { entry.agentKeeper = nil })
+	defer d.needGuest(entry)()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
 	if err := d.open(ctx, entry, openRestore); err != nil {
 		d.fail(entry, err)
 	}
+}
+
+// needGuest keeps the memory brake off entry's VM while the server restarts
+// its agent, which gives up on a guest that does not answer in time.
+func (d *acpDriver) needGuest(entry *supervised) func() {
+	d.s.mu.Lock()
+	cid := entry.containerID
+	d.s.mu.Unlock()
+	return d.s.needGuest(cid)
 }
 
 func adapterError(err error, stderr *tailBuffer) error {
@@ -264,7 +344,7 @@ func (d *acpDriver) stopAdapter(ctx context.Context, run domain.RunID) error {
 	entry := d.s.runs[run]
 	d.s.mu.Unlock()
 	if err == nil && entry != nil {
-		d.stopStaleExec(ctx, entry)
+		err = d.stopStaleExec(ctx, entry)
 	}
 	return err
 }
@@ -314,20 +394,13 @@ func (d *acpDriver) stopAdapterLocked(ctx context.Context, run domain.RunID) err
 // whose stdio this server holds, cannot outlive that and is stopped.
 func (d *acpDriver) detach(ctx context.Context, run domain.RunID) error {
 	defer d.lockOp(run)()
-	d.mu.Lock()
-	r := d.runs[run]
-	if r != nil && r.session != nil && r.keeper != nil {
-		delete(d.runs, run)
-		r.stopping = true
-	}
-	d.mu.Unlock()
-	if r == nil || r.session == nil {
+	r := d.letGo(run)
+	if r == nil {
+		if d.session(run) != nil {
+			return d.stopAdapterLocked(ctx, run)
+		}
 		return nil
 	}
-	if r.keeper == nil {
-		return d.stopAdapterLocked(ctx, run)
-	}
-	r.session.Detach()
 	err := r.keeper.Detach(ctx)
 	select {
 	case <-r.session.Done():
@@ -340,21 +413,46 @@ func (d *acpDriver) detach(ctx context.Context, run domain.RunID) error {
 	return nil
 }
 
+// letGo is detach without the keeper's answer, for a guest that gives none:
+// the session's connection may end from then on without anything recording
+// that end, and the next open reattaches to the keeper. It returns the run
+// to release once that connection is no longer needed, nil for one with no
+// session under a keeper.
+func (d *acpDriver) letGo(run domain.RunID) *acpRun {
+	d.mu.Lock()
+	r := d.runs[run]
+	if r == nil || r.session == nil || r.keeper == nil {
+		d.mu.Unlock()
+		return nil
+	}
+	delete(d.runs, run)
+	r.stopping = true
+	d.mu.Unlock()
+	if queued := r.session.Detach(); len(queued) > 0 {
+		d.mu.Lock()
+		d.behind[run] = append(d.behind[run], queued...)
+		d.mu.Unlock()
+	}
+	return r
+}
+
 // shutdown detaches every session from its keeper without recording or
 // reporting its end: the adapter, its turn and its requests run on, and the
-// next server process reattaches and adopts them.
+// next server process reattaches and adopts them. A halted VM's keeper is
+// not asked: it answers nothing.
 func (d *acpDriver) shutdown() {
 	d.mu.Lock()
 	d.closed = true
 	type detaching struct {
+		run  domain.RunID
 		r    *acpRun
 		sess *acphost.Session
 	}
 	var all []detaching
-	for _, r := range d.runs {
+	for run, r := range d.runs {
 		r.stopping = true
 		if r.session != nil {
-			all = append(all, detaching{r, r.session})
+			all = append(all, detaching{run, r, r.session})
 		}
 	}
 	d.mu.Unlock()
@@ -371,7 +469,10 @@ func (d *acpDriver) shutdown() {
 				// a cancel or answer written from here on fails with
 				// acpkeeper.ErrDetached, and the next server delivers it.
 				x.sess.Detach()
-				if err := x.r.keeper.Detach(ctx); err != nil {
+				if d.s.runHalted(ctx, x.run) {
+					// Closing the connection ends the session.
+					x.r.release()
+				} else if err := x.r.keeper.Detach(ctx); err != nil {
 					slog.Warn("scheduler: detach from the agent's keeper", "error", err)
 				}
 			}
@@ -384,4 +485,5 @@ func (d *acpDriver) shutdown() {
 		})
 	}
 	wg.Wait()
+	d.reminders.Wait()
 }

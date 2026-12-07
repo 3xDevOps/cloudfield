@@ -1,6 +1,7 @@
 package localgw
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -12,14 +13,14 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/overlay"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/syncd"
-	"github.com/3xDevOps/Aether/internal/webgate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/syncd"
+	"github.com/3xDevOps/cloudfield/internal/webgate"
 )
 
 // localHandlers is the /local/v1 surface: verbs that need the user's
@@ -93,39 +94,32 @@ type localState struct {
 	// neither starts on the server being switched away from.
 	switching sync.RWMutex
 	cfg       cli.Config
-	mtime     time.Time
-	backend   Backend
-	sync      *localops.SyncManager
-	forward   *localops.ForwardManager
-	edge      edgeLogin
+	// raw is the config file cfg was last read from, nil after the gateway
+	// changed cfg itself, so the next reload compares the file afresh.
+	raw     []byte
+	sync    *localops.SyncManager
+	forward *localops.ForwardManager
+	edge    edgeLogin
+	// notices asks edges for their retiring notices.
+	notices *http.Client
 }
 
 // newLocalState seeds the verb state from the gateway config. It never
 // fails: an unlinked (zero) cli.Config simply reports linked:false and
 // refuses the verbs that need a repo.
 func newLocalState(cfg Config) *localState {
-	state := &localState{cfg: cfg.CLI, backend: cfg.Backend, sync: localops.NewSyncManager(), forward: localops.NewForwardManager()}
+	state := &localState{cfg: cfg.CLI, sync: localops.NewSyncManager(), forward: localops.NewForwardManager(), notices: newNoticeClient()}
 	if path, err := cli.Path(); err == nil {
-		if info, err := os.Stat(path); err == nil {
-			state.mtime = info.ModTime()
-		}
+		state.raw, _ = os.ReadFile(path)
 	}
 	return state
 }
 
-// cacheConfig updates the in-memory link and its file timestamp together.
-// Callers hold s.mu while changing the cache.
+// cacheConfig sets the in-memory link after the gateway changed it, so the
+// next reload compares the file afresh. Callers hold s.mu.
 func (s *localState) cacheConfig(cfg cli.Config) {
-	path, err := cli.Path()
-	if err != nil {
-		return
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return
-	}
 	s.cfg = cfg
-	s.mtime = info.ModTime()
+	s.raw = nil
 }
 
 // snapshot returns the current link config under the lock, with any change
@@ -147,11 +141,11 @@ func (s *localState) reload() (cli.Config, bool) {
 	if err != nil {
 		return cli.Config{}, false
 	}
-	info, err := os.Stat(path)
-	if err != nil || info.ModTime().Equal(s.mtime) {
+	raw, err := os.ReadFile(path)
+	if err != nil || bytes.Equal(raw, s.raw) {
 		return cli.Config{}, false
 	}
-	cfg, err := cli.Load()
+	cfg, err := cli.Parse(path, raw)
 	if err != nil {
 		return cli.Config{}, false
 	}
@@ -169,7 +163,8 @@ func (s *localState) reload() (cli.Config, bool) {
 		s.cfg.EdgeURL != cfg.EdgeURL || s.cfg.ServerID != cfg.ServerID {
 		return cfg, true
 	}
-	s.cacheConfig(cfg)
+	s.cfg = cfg
+	s.raw = raw
 	return cfg, false
 }
 
@@ -243,14 +238,15 @@ type linkRef struct {
 }
 
 // namedLinks projects cfg.Links for link.status; nil when none are saved
-// so the JSON omits the key.
+// so the JSON omits the key. An edge link may have no address; its server
+// id stands in.
 func namedLinks(cfg cli.Config) []linkRef {
 	if len(cfg.Links) == 0 {
 		return nil
 	}
 	links := make([]linkRef, len(cfg.Links))
 	for i, l := range cfg.Links {
-		links[i] = linkRef{Name: l.Name, Addr: l.Addr, Repo: l.Repo}
+		links[i] = linkRef{Name: l.Name, Addr: cmp.Or(l.Addr, l.ServerID), Repo: l.Repo}
 	}
 	return links
 }
@@ -268,8 +264,9 @@ func (g *Gateway) localLinkStatus(*http.Request, []byte) (any, *protocol.Error) 
 		Links            []linkRef `json:"links,omitempty"`
 		Active           string    `json:"active,omitempty"`
 		Default          *linkRef  `json:"default,omitempty"`
+		LinkKey          string    `json:"link_key"`
 	}{Linked: cfg.Repo != "", ServerConfigured: cfg.Addr != "" || cfg.ServerID != "", Addr: cfg.Addr, User: cfg.User, Repo: cfg.Repo,
-		EdgeURL: cfg.EdgeURL, ServerID: cfg.ServerID, Links: namedLinks(cfg), Active: cfg.Active, Default: defaultLink()}, nil
+		EdgeURL: cfg.EdgeURL, ServerID: cfg.ServerID, Links: namedLinks(cfg), Active: cfg.Active, Default: defaultLink(), LinkKey: linkKey(cfg)}, nil
 }
 
 // defaultLink describes the saved top-level link, nil when none is saved.
@@ -337,7 +334,7 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 		if saved, err = cli.Load(); err == nil {
 			profile := slices.IndexFunc(saved.Links, func(link cli.NamedLink) bool { return link.Name == name })
 			if profile < 0 {
-				err = fmt.Errorf("named server %q no longer exists; restart aether gui", name)
+				err = fmt.Errorf("named server %q no longer exists; restart cloudfield gui", name)
 			} else {
 				link := &saved.Links[profile]
 				link.Addr, link.EdgeURL, link.ServerID = result.Config.Addr, result.Config.EdgeURL, result.Config.ServerID
@@ -483,7 +480,7 @@ func (g *Gateway) localLinkRepo(r *http.Request, body []byte) (any, *protocol.Er
 		}
 	}
 	g.local.mu.Lock()
-	cfg, url, _, err := localops.LinkRepo(g.local.cfg, params.Repo, wsID)
+	cfg, remote, _, err := localops.LinkRepo(g.local.cfg, params.Repo, wsID)
 	if err == nil {
 		g.local.cacheConfig(cfg)
 	}
@@ -500,7 +497,7 @@ func (g *Gateway) localLinkRepo(r *http.Request, body []byte) (any, *protocol.Er
 		Remote string `json:"remote"`
 		URL    string `json:"url"`
 		Origin string `json:"origin,omitempty"`
-	}{Repo: cfg.Repo, Remote: "aether", URL: url, Origin: origin}, nil
+	}{Repo: cfg.Repo, Remote: remote.Name, URL: remote.URL, Origin: origin}, nil
 }
 
 // recordWorkspaceOrigin teaches the workspace where the just-linked clone
@@ -576,8 +573,19 @@ func (g *Gateway) pickWorkspace(r *http.Request, wsID string) (protocol.Workspac
 	case 1:
 		return wl.Workspaces[0], nil
 	default:
-		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `aether link --repo --workspace <name-or-id>`"}
+		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `" + cli.LinkCommand("cloudfield", g.local.snapshot()) + " --repo <path> --workspace <name-or-id>`"}
 	}
+}
+
+func noLinkedRepo(cfg cli.Config) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `" + cli.LinkCommand("cloudfield", cfg) + " --repo <path> --workspace <name-or-id>`"}
+}
+
+// noAetherRemote names the link command that adds the remote for ws to
+// cfg's repository.
+func noAetherRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether or cloudfield remote for this server; add one named aether with the Add remote button or `" +
+		cli.LinkCommand(cli.SelfCommand(), cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 
 // repoWorkspace resolves what every repo verb needs before it runs git:
@@ -593,7 +601,7 @@ func (g *Gateway) repoWorkspace(r *http.Request, body []byte) (cli.Config, proto
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return cfg, protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return cfg, protocol.Workspace{}, noLinkedRepo(cfg)
 	}
 	ws, perr := g.pickWorkspace(r, params.WorkspaceID)
 	if perr != nil {
@@ -634,7 +642,10 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 	if perr != nil {
 		return nil, perr
 	}
-	comparison, err := localops.CompareBranch(cfg.Repo, ws.BaseBranch)
+	comparison, err := localops.CompareBranch(cfg, cfg.Repo, ws.BaseBranch)
+	if errors.Is(err, localops.ErrNoAetherRemote) {
+		return nil, noAetherRemote(cfg, ws)
+	}
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
 	}
@@ -648,13 +659,13 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 		Behind          int    `json:"behind"`
 		Output          string `json:"output"`
 	}{
-		Branch: ws.BaseBranch, Remote: "aether",
+		Branch: ws.BaseBranch, Remote: comparison.Remote,
 		LocalCommit: comparison.Local, WorkspaceCommit: comparison.Workspace,
 		Ahead: comparison.Ahead, Behind: comparison.Behind, Output: comparison.Output,
 	}
 	switch comparison.State {
 	case localops.BranchMissing, localops.BranchAhead:
-		output, err := localops.Push(cfg.Repo, ws.BaseBranch)
+		output, err := localops.Push(cfg, cfg.Repo, ws.BaseBranch)
 		result.Output += output
 		if errors.Is(err, localops.ErrPushRejected) {
 			// Another member moved the workspace branch between the
@@ -663,7 +674,7 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 			// the caller can act on; when the second compare no longer
 			// explains the rejection, git's own words stand rather than a
 			// state that claims a push that never landed.
-			again, cmpErr := localops.CompareBranch(cfg.Repo, ws.BaseBranch)
+			again, cmpErr := localops.CompareBranch(cfg, cfg.Repo, ws.BaseBranch)
 			if cmpErr == nil && (again.State == localops.BranchBehind || again.State == localops.BranchDiverged) {
 				result.Output += again.Output
 				result.LocalCommit, result.WorkspaceCommit = again.Local, again.Workspace
@@ -696,7 +707,10 @@ func (g *Gateway) localRepoFastForward(r *http.Request, body []byte) (any, *prot
 	if perr != nil {
 		return nil, perr
 	}
-	result, err := localops.FastForward(cfg.Repo, ws.BaseBranch)
+	result, err := localops.FastForward(cfg, cfg.Repo, ws.BaseBranch)
+	if errors.Is(err, localops.ErrNoAetherRemote) {
+		return nil, noAetherRemote(cfg, ws)
+	}
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
 	}
@@ -710,14 +724,14 @@ func (g *Gateway) localRepoFastForward(r *http.Request, body []byte) (any, *prot
 }
 
 // checkRemoteWorkspace refuses a repository operation whose branch was read
-// from one workspace while the `aether` remote points at another. The remote
-// URL carries the workspace ID, so the two can disagree whenever link.repo
-// last ran for a different workspace - and the answer would otherwise report
-// success for a workspace this repository never seeded. A repo with no
-// remote at all passes through to the operation's own refusal, which names
-// the fix.
+// from one workspace while the clone's remote for this server points at
+// another. The remote URL carries the workspace ID, so the two can disagree
+// whenever link.repo last ran for a different workspace - and the answer
+// would otherwise report success for a workspace this repository never
+// seeded. A repo with no remote at all passes through to the operation's
+// own refusal, which names the fix.
 func checkRemoteWorkspace(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	url, err := localops.AetherRemoteURL(cfg.Repo)
+	remote, err := localops.CheckoutRemote(cfg, cfg.Repo)
 	if err != nil {
 		// This check reads the repository before the push does, so a
 		// folder the user has since moved or deleted fails here first.
@@ -725,9 +739,9 @@ func checkRemoteWorkspace(cfg cli.Config, ws protocol.Workspace) *protocol.Error
 		// moment later, in the user's own terms.
 		return nil
 	}
-	if want := cli.GitURL(cfg.User, cfg.GitHost(), ws.ID); url != "" && url != want {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "the aether remote in " + cfg.Repo +
-			" points at " + url + ", not workspace " + ws.Name + "; add the remote for this workspace first"}
+	if got, ok := cfg.GitURLWorkspace(remote.URL); remote.Name != "" && (!ok || got != ws.ID) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "the " + remote.Name + " remote in " + cfg.Repo +
+			" points at " + remote.URL + ", not workspace " + ws.Name + "; add the remote for this workspace first"}
 	}
 	return nil
 }
@@ -744,7 +758,7 @@ func (g *Gateway) localPull(r *http.Request, body []byte) (any, *protocol.Error)
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return nil, noLinkedRepo(cfg)
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -758,7 +772,7 @@ func (g *Gateway) localPull(r *http.Request, body []byte) (any, *protocol.Error)
 	if err = json.Unmarshal(result, &coords); err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "decode pull coordinates: " + err.Error()}
 	}
-	pullResult, err := localops.Pull(cfg.Repo, cfg.User, cfg.GitHost(), coords)
+	pullResult, err := localops.Pull(cfg, cfg.Repo, coords)
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
 	}
@@ -787,7 +801,7 @@ func (g *Gateway) localPullSwitch(r *http.Request, body []byte) (any, *protocol.
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return nil, noLinkedRepo(cfg)
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -824,7 +838,7 @@ func (g *Gateway) localSyncStart(_ *http.Request, body []byte) (any, *protocol.E
 	defer g.local.switching.RUnlock()
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run aether link --repo"}
+		return nil, noLinkedRepo(cfg)
 	}
 	err := g.local.sync.Start(cfg.Repo, params.RunID, params.Force, g.cfg.Backend.Sync, g.reportSyncConflict)
 	if err != nil {

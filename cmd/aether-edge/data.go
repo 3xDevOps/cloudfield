@@ -17,10 +17,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/version"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // The data directory's locks. The edge and every command that may migrate
@@ -384,7 +384,7 @@ func edgeDB(dataDir string) (string, error) {
 	path := filepath.Join(dataDir, "edge.db")
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("no edge database: %w; name the data directory with --data or AETHER_EDGE_DATA", err)
+		return "", fmt.Errorf("no edge database: %w; name the data directory with --data or CLOUDFIELD_EDGE_DATA", err)
 	}
 	return path, checkOwner(path, info)
 }

@@ -1,14 +1,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // memberRole implements `aether member role <member-id> <role>`: promote
@@ -16,7 +17,7 @@ import (
 // last super admin.
 func memberRole(args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: aether member role <member-id> <super_admin|admin|collaborator|viewer>")
+		return errors.New(named("usage: cloudfield member role <member-id> <super_admin|admin|collaborator|viewer>"))
 	}
 	memberID, role := args[0], args[1]
 	if !domain.Role(role).Valid() {

@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	edgeagent "github.com/3xDevOps/Aether/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/reachability"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/sysbox"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/sysbox"
 )
 
 // answers builds the stdin an operator would type: one line per prompt, in
@@ -219,8 +219,8 @@ func TestAskServerOptionsPrefersTailscale(t *testing.T) {
 		},
 		"named tailnet, no": {named, []string{"", "", "no", "2", "yes"}, edgeOn,
 			[]string{"Answer no to use Cloudfield's relay",
-				"\nSetup turns on the edge, Cloudfield's relay at https://edge.onaether.dev, run by the Cloudfield project.\n",
-				"client IP addresses", `aether-server config set edge-url ""`},
+				"\nSetup turns on the edge, Cloudfield's relay at https://edge.cloudfield.ai, run by the Cloudfield project.\n",
+				"client IP addresses", `cloudfield-server config set edge-url ""`},
 		},
 		"unreadable tailnet": {
 			func(t *testing.T) *reachability.Tailscale {
@@ -450,21 +450,21 @@ func TestAskServerOptionsDefaultsTheDashboardOffWhereItCannotStart(t *testing.T)
 	}{
 		"no HTTPS certificates": {
 			func(t *testing.T) *reachability.Tailscale { return fakeTailscaled(t, false, startable) },
-			"Defaulting to 0: HTTPS certificates are off for this tailnet; enable MagicDNS and HTTPS certificates on the DNS page of the Tailscale admin console, then run: sudo aether-server config set web-port 443\n",
+			"Defaulting to 0: HTTPS certificates are off for this tailnet; enable MagicDNS and HTTPS certificates on the DNS page of the Tailscale admin console, then run: sudo cloudfield-server config set web-port 443\n",
 		},
 		"tailscaled unreachable": {
 			func(t *testing.T) *reachability.Tailscale {
 				return reachability.NewTailscale(filepath.Join(t.TempDir(), "absent.sock"))
 			},
-			"connect: no such file or directory; connect this host to the tailnet, then run: sudo aether-server config set web-port 443\n",
+			"connect: no such file or directory; connect this host to the tailnet, then run: sudo cloudfield-server config set web-port 443\n",
 		},
 		"no tailnet address": {
 			func(t *testing.T) *reachability.Tailscale { return fakeTailscaled(t, true) },
-			"Defaulting to 0: tailscaled reports no tailnet address for box.tail1234.ts.net; connect this host to the tailnet, then run: sudo aether-server config set web-port 443\n",
+			"Defaulting to 0: tailscaled reports no tailnet address for box.tail1234.ts.net; connect this host to the tailnet, then run: sudo cloudfield-server config set web-port 443\n",
 		},
 		"tailnet address not on this host": {
 			func(t *testing.T) *reachability.Tailscale { return fakeTailscaled(t, true, "192.0.2.1") },
-			"Defaulting to 0: listen tcp 192.0.2.1:443: bind: cannot assign requested address; tailscaled must put the tailnet addresses on this host's TUN interface, which --tun=userspace-networking does not, then run: sudo aether-server config set web-port 443\n",
+			"Defaulting to 0: listen tcp 192.0.2.1:443: bind: cannot assign requested address; tailscaled must put the tailnet addresses on this host's TUN interface, which --tun=userspace-networking does not, then run: sudo cloudfield-server config set web-port 443\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -560,14 +560,34 @@ func TestAskServerOptionsTurnsTheEdgeOnWithoutTailscale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["edge-url"] != edgeagent.DefaultURL {
-		t.Errorf("edge-url = %q, want %s without Tailscale", values["edge-url"], edgeagent.DefaultURL)
+	if want := "https://edge.cloudfield.ai"; values["edge-url"] != want {
+		t.Errorf("edge-url = %q, want %s without Tailscale", values["edge-url"], want)
 	}
 	for _, want := range []string{"Tailscale is not installed", "run by the Cloudfield project", "host name, host key and IP address",
-		"client IP addresses", `aether-server config set edge-url ""`} {
+		"client IP addresses", `cloudfield-server config set edge-url ""`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("setup does not say %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// A server set up at the hosted edge's first address keeps it when setup
+// runs again: only `aether-server edge move` changes it.
+func TestAskServerOptionsKeepsTheFormerHostedAddress(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"edge-url": "https://edge.onaether.dev"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	values, err := askServerOptions(newPrompter(&out, answers("", "", "2", "yes")), path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["edge-url"] != "https://edge.onaether.dev" {
+		t.Errorf("edge-url = %q, want the configured https://edge.onaether.dev", values["edge-url"])
+	}
+	if want := "Cloudfield's relay at\nhttps://edge.onaether.dev, run by the Cloudfield project."; !strings.Contains(out.String(), want) {
+		t.Errorf("setup does not say %q:\n%s", want, out.String())
 	}
 }
 
@@ -620,7 +640,7 @@ func TestAskServerOptionsRequiresAnAccessPolicy(t *testing.T) {
 	for _, want := range []string{"Who may reach this server through the edge?", "1) Account access", "2) Approved devices",
 		"a taken-over GitHub account or edge cannot add one",
 		"Tailscale and SSH key access stay as they are.",
-		"aether-server config set edge-access <account|approved-devices>"} {
+		"cloudfield-server config set edge-access <account|approved-devices>"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("setup does not say %q:\n%s", want, out.String())
 		}
@@ -692,7 +712,7 @@ func TestAskSysboxIsSilentWhenSysboxIsOn(t *testing.T) {
 func TestAskSysboxIsSkippedWithoutDocker(t *testing.T) {
 	fakeSysbox(t, false, nil)
 	var out bytes.Buffer
-	if askSysbox(newPrompter(&out, answers("yes")), false) || out.String() != "\nSkipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: sudo aether-server sysbox install\n" {
+	if askSysbox(newPrompter(&out, answers("yes")), false) || out.String() != "\nSkipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: sudo cloudfield-server sysbox install\n" {
 		t.Errorf("askSysbox without Docker = output %q, want the skip line and no question", out.String())
 	}
 }
@@ -723,7 +743,7 @@ func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 	}
 	want := "  1. install or start Docker on this machine:\n       https://docs.docker.com/engine/install/\n" +
 		"  2. start the server on this machine:\n       sudo systemctl daemon-reload && sudo systemctl enable --now aether-server\n" +
-		"  3. on this machine, print a claim code:\n       sudo aether-server edge claim-code --config " + configPath + "\n" +
+		"  3. on this machine, print a claim code:\n       sudo cloudfield-server edge claim-code --config " + configPath + "\n" +
 		installStep(4) +
 		"  5. on your computer, sign in and claim the server with that code:\n       aether login\n       aether link --claim <code>\n" +
 		mcpStep(6)
@@ -742,9 +762,9 @@ func TestInstallSysboxReportsWithoutFailingSetup(t *testing.T) {
 	}{
 		"done":        {nil, ""},
 		"unsupported": {&sysbox.UnsupportedError{Reason: "kernel 5.4 cannot ID-map bind mounts"}, "Docker inside sessions is unavailable on this host: kernel 5.4 cannot ID-map bind mounts\n"},
-		"failure":     {errors.New("sysbox: install: exit status 1: checksum mismatch"), "checksum mismatch\nInstall it later with: sudo aether-server sysbox install\n"},
+		"failure":     {errors.New("sysbox: install: exit status 1: checksum mismatch"), "checksum mismatch\nInstall it later with: sudo cloudfield-server sysbox install\n"},
 		"detached": {&sysbox.DetachedError{Unit: "aether-sysbox-install"}, "Stopped waiting for Sysbox: the installer keeps running as the aether-sysbox-install unit; " +
-			"`systemctl status aether-sysbox-install` shows whether it has finished\nOnce it has, check Docker inside sessions with: aether-server sysbox status\n"},
+			"`systemctl status aether-sysbox-install` shows whether it has finished\nOnce it has, check Docker inside sessions with: cloudfield-server sysbox status\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			installs := fakeSysbox(t, false, func(io.Writer) error { return tc.err })
@@ -909,7 +929,7 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "", true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), "\n       sudo aether-server edge claim-code\n"+claim+mcpStep(5)) {
+	if !strings.HasSuffix(out.String(), "\n       sudo cloudfield-server edge claim-code\n"+claim+mcpStep(5)) {
 		t.Errorf("want step 2 to issue a claim code and step 3 to use it:\n%s", out.String())
 	}
 
@@ -917,8 +937,17 @@ func TestPrintNextStepsSendsAnUnclaimedEdgeServerToClaimCode(t *testing.T) {
 	if err := printNextSteps(&out, "/srv/it's here/server.conf", o, "", true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), `sudo aether-server edge claim-code --config '/srv/it'\''s here/server.conf'`+"\n"+claim+mcpStep(5)) {
+	if !strings.HasSuffix(out.String(), `sudo cloudfield-server edge claim-code --config '/srv/it'\''s here/server.conf'`+"\n"+claim+mcpStep(5)) {
 		t.Errorf("want the claim command to name the config install wrote, shell-quoted:\n%s", out.String())
+	}
+
+	out.Reset()
+	o = optionsOf(t, map[string]string{"data-dir": t.TempDir(), "edge-url": "https://edge.onaether.dev"})
+	if err := printNextSteps(&out, serversetup.DefaultConfigPath, o, "", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), claim) {
+		t.Errorf("want no --edge for the hosted edge's first address, which a client reaches at its default:\n%s", out.String())
 	}
 
 	out.Reset()

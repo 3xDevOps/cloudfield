@@ -19,15 +19,15 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	agentharness "github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	agentharness "github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // connectorClient is the client registration ChatGPT and Claude make: a
@@ -79,7 +79,7 @@ func newClient(t *testing.T, loopback bool) *connectorClient {
 // team features.
 func (h *harness) newConnectorServer(policy edgeproto.AccessPolicy, client *connectorClient, services sshd.Services) *serverNode {
 	h.t.Helper()
-	s := &serverNode{h: h, dir: h.t.TempDir(), policy: policy, client: client, services: services, addr: "127.0.0.1:0"}
+	s := &serverNode{h: h, dir: h.t.TempDir(), policy: policy, client: client, services: services}
 	s.start()
 	h.t.Cleanup(func() { s.stop() })
 	return s
@@ -90,6 +90,10 @@ func (h *harness) newConnectorServer(policy edgeproto.AccessPolicy, client *conn
 type launcher struct {
 	noRuns
 	db *store.DB
+	// started, when set, gets each launch as it starts, and release keeps
+	// it from finishing until it is closed.
+	started chan<- struct{}
+	release <-chan struct{}
 }
 
 func (l launcher) Launch(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode) (*domain.Run, error) {
@@ -98,6 +102,10 @@ func (l launcher) Launch(ctx context.Context, ws domain.WorkspaceID, member, acc
 
 func (l launcher) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode,
 	opts domain.LaunchOptions) (*domain.Run, error) {
+	if l.started != nil {
+		l.started <- struct{}{}
+		<-l.release
+	}
 	run := &domain.Run{WorkspaceID: ws, MemberID: member, AccountMemberID: account, Task: task, Harness: harness, Mode: mode, Permission: opts.Permission,
 		Status: domain.RunQueued}
 	return run, l.db.CreateRun(ctx, run)
@@ -110,14 +118,19 @@ func (launcher) SettleSleep(context.Context, domain.RunID) error              { 
 func (launcher) DefaultMode(context.Context, domain.MemberID, domain.MemberID, string) (domain.LaunchMode, error) {
 	return domain.LaunchACP, nil
 }
-func (launcher) LoginProblem(domain.MemberID, string, agentharness.Profile) (string, bool, error) {
+func (launcher) LoginProblem(domain.MemberID, domain.MemberID, string, agentharness.Profile) (string, bool, error) {
 	return "", false, nil
 }
-func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest          { return nil }
-func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
-func (launcher) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
-func (launcher) Liveness(domain.RunID) (domain.RunLiveness, bool)             { return domain.RunLiveness{}, false }
-func (launcher) Switching(domain.RunID) domain.LaunchMode                     { return "" }
+func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest           { return nil }
+func (launcher) InputState(domain.RunID) ([]domain.RunInputRequest, bool)      { return nil, false }
+func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause  { return "" }
+func (launcher) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
+func (launcher) Warning(domain.RunID, domain.RunActivity) string               { return "" }
+func (launcher) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }
+func (launcher) Wait(domain.RunID, domain.RunActivity) *domain.RunWait         { return nil }
+func (launcher) Liveness(domain.RunID) (domain.RunLiveness, bool)              { return domain.RunLiveness{}, false }
+func (launcher) Switching(domain.RunID) domain.LaunchMode                      { return "" }
+func (launcher) Owned() ([]domain.RunID, error)                                { return nil, nil }
 func (launcher) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 	return scheduler.RetentionInfo{}, nil
 }
@@ -159,7 +172,7 @@ func (c *connectorClient) consent(ctx context.Context, authURL, code string, sco
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Content-Security-Policy") != connectorCSP ||
-		!strings.Contains(page, "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or aether mcp, and paste it here.") {
+		!strings.Contains(page, "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.") {
 		return nil, fmt.Errorf("wrong code: %s %v\n%s", resp.Status, resp.Header, page)
 	}
 	if resp, page, err = send(http.MethodPost, url.Values{"request": {m[1]}, "code": {code}, "scope": scopes}); err != nil {
@@ -227,6 +240,10 @@ func TestConnectorThroughTheEdge(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
+			// The connector is the same at an edge with regional relays.
+			if policy == edgeproto.PolicyAccount {
+				h.listRegionals(1)
+			}
 			client := newConnectorClient(t)
 			s := h.newConnectorServer(policy, client, sshd.Services{})
 			clients := h.login(alice, bob, bob)
@@ -295,8 +312,8 @@ func TestConnectorThroughTheEdge(t *testing.T) {
 				}
 				names = append(names, tool.Name)
 			}
-			if len(names) != 34 {
-				t.Fatalf("tools = %v, want all 34", names)
+			if len(names) != 35 {
+				t.Fatalf("tools = %v, want all 35", names)
 			}
 			const task = "fix the flaky login test"
 			if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); strings.Contains(out, task) {

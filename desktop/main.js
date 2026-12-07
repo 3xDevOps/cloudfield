@@ -1,4 +1,4 @@
-// Aether desktop shell: a thin Electron window around `aether gui`.
+// Cloudfield desktop shell: a thin Electron window around `aether gui`.
 //
 // The CLI sidecar owns all authority - the SSH identity, the repo, the
 // per-process gateway token. This process only spawns it, reads the one
@@ -17,6 +17,7 @@ const readline = require('node:readline')
 
 const { boundCli } = require('./cli-binding')
 const { SCHEMES, deepLinkSuffix, findDeepLink } = require('./deep-link')
+const { EDITOR_LINK } = require('./editor-link')
 const notify = require('./notify')
 const { relaunchOptions, relaunchTarget, sidecarExitAction } = require('./sidecar-exit')
 const { chooseUserData } = require('./user-data')
@@ -147,8 +148,8 @@ function main() {
   function startSidecar() {
     if (bindingError) {
       fatal(
-        'aether CLI binding unreadable',
-        `${bindingError.message}\n\nRun aether gui build again to reinstall the app.`,
+        'cloudfield CLI binding unreadable',
+        `${bindingError.message}\n\nRun cloudfield gui build again to reinstall the app.`,
       )
       return
     }
@@ -158,9 +159,9 @@ function main() {
         'aether CLI not found',
         installedBy && !explicitBin
           ? `The CLI that installed this app is no longer executable at ${installedBy}.\n\n` +
-            'Restore it or set AETHER_BIN to the intended binary.'
-          : 'The desktop app needs the aether CLI installed.\n\n' +
-            'Install it (see docs/install.md), or set AETHER_BIN to the binary.',
+            'Restore it or set CLOUDFIELD_BIN to the intended binary.'
+          : 'The desktop app needs the cloudfield CLI installed.\n\n' +
+            'Install it (see docs/install.md), or set CLOUDFIELD_BIN to the binary.',
       )
       return
     }
@@ -185,7 +186,7 @@ function main() {
     let handshakeTimer = setTimeout(() => {
       handshakeTimer = null
       if (parsed || spawned !== child) return
-      console.error('aether gui produced no handshake within 15s; killing it')
+      console.error('cloudfield gui produced no handshake within 15s; killing it')
       spawned.kill('SIGKILL')
     }, 15000)
     let relaunchPath = ''
@@ -203,7 +204,7 @@ function main() {
         msg = JSON.parse(line)
       } catch (err) {
         // Not the handshake line (a stray warning, say): keep waiting for it.
-        console.error('aether gui printed an unparseable line:', line, err)
+        console.error('cloudfield gui printed an unparseable line:', line, err)
         return
       }
       if (handshakeTimer) {
@@ -261,10 +262,10 @@ function main() {
       respawns += 1
       if (respawns > 3) {
         fatal(
-          'aether gui keeps exiting',
+          'cloudfield gui keeps exiting',
           `The gateway sidecar exited (code ${code}, signal ${signal}) ` +
             'and did not survive three restarts.\n\n' +
-            'Run `aether gui` in a terminal to see why.',
+            'Run `cloudfield gui` in a terminal to see why.',
         )
         return
       }
@@ -290,7 +291,9 @@ function main() {
   // menu is dead weight - on win32/linux it is drawn *inside* the frameless
   // window and would sit on top of that bar. darwin is different: its menu
   // lives in the system menu bar, not the window, and nulling it strips the
-  // renderer of Cmd+C/V/A and Cmd+Q. So darwin keeps a roles-only menu.
+  // renderer of Cmd+C/V/A and Cmd+Q. So darwin keeps a roles-only menu. The
+  // roles' default labels use app.name, which is package.json's name
+  // (aether-desktop): it names the data directory, so it cannot change.
   function installMenu() {
     if (process.platform !== 'darwin') {
       Menu.setApplicationMenu(null)
@@ -301,17 +304,17 @@ function main() {
         {
           role: 'appMenu',
           submenu: [
-            { role: 'about' },
+            { role: 'about', label: 'About Cloudfield' },
             { type: 'separator' },
             { label: 'Check for Updates…', click: checkForUpdates },
             { type: 'separator' },
             { role: 'services' },
             { type: 'separator' },
-            { role: 'hide' },
+            { role: 'hide', label: 'Hide Cloudfield' },
             { role: 'hideOthers' },
             { role: 'unhide' },
             { type: 'separator' },
-            { role: 'quit' },
+            { role: 'quit', label: 'Quit Cloudfield' },
           ],
         },
         { role: 'editMenu' },
@@ -465,6 +468,9 @@ function main() {
       return
     }
     win = new BrowserWindow({
+      // Shown until the page sets its own, and on Windows and Linux would
+      // otherwise be app.name (aether-desktop).
+      title: 'Cloudfield',
       width: 1280,
       height: 840,
       minWidth: zoom.MIN_WIDTH,
@@ -475,7 +481,7 @@ function main() {
         : { frame: false }),
       // The dashboard's default dark --canvas, so a frameless window does not
       // flash another colour before the SPA paints.
-      backgroundColor: '#141516',
+      backgroundColor: '#181825',
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -512,11 +518,10 @@ function main() {
     // exactly the shape the dashboard writes it: a link in agent output
     // reaches this function too, and an editor scheme can carry far more
     // than "open this run's checkout".
-    const editorLink = /^(?:(?:vscode|cursor):\/\/vscode-remote\/ssh-remote\+|zed:\/\/ssh\/)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.aether\/workspace$/
     const openExternalURL = (target) => {
       try {
         const protocol = new URL(target).protocol
-        if (protocol === 'http:' || protocol === 'https:' || editorLink.test(target)) shell.openExternal(target)
+        if (protocol === 'http:' || protocol === 'https:' || EDITOR_LINK.test(target)) shell.openExternal(target)
       } catch {
         // Invalid navigation targets are denied without launching anything.
       }

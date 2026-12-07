@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/preference"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // A notification's Approve calls assistant.confirm as the member on their
@@ -119,7 +119,7 @@ func TestACardStaysPrivateWhenItsPreferenceIsDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefs := preference.New(liveStore{db}, filepath.Join(dir, "tombstones"))
-	saved, err := prefs.Add(t.Context(), ada.ID, "my door code is 4471", "", protocol.PreferenceSourceSettings, "")
+	saved, err := prefs.Add(t.Context(), ada.ID, "my door code is 4471", "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

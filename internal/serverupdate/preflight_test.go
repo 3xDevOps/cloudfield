@@ -5,18 +5,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 func (e *env) updateNow(t *testing.T, p protocol.ServerUpdateParams) error {
@@ -142,6 +143,12 @@ func TestAMigratingReleaseSnapshotsTheDatabase(t *testing.T) {
 	e := newEnv(t, false)
 	e.underSystemd = true
 	e.rel.SetStoreSchema(store.SchemaVersion() + 1)
+	if err := os.MkdirAll(e.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldSnapshotPath(e.state), []byte("an earlier release's snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, restart, err := e.svc.Update(t.Context(), "mem_admin",
 		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateNow})
 	if err != nil {
@@ -155,8 +162,11 @@ func TestAMigratingReleaseSnapshotsTheDatabase(t *testing.T) {
 	if err != nil || rec == nil {
 		t.Fatalf("swap record = %v, %v", rec, err)
 	}
-	if rec.Snapshot != snapshotPath(e.state) || rec.SchemaBefore != store.SchemaVersion() {
+	if rec.Snapshot != filepath.Join(e.state, "cloudfield.db.pre-update") || rec.SchemaBefore != store.SchemaVersion() {
 		t.Fatalf("record = %+v, want the snapshot at schema %d", rec, store.SchemaVersion())
+	}
+	if _, err = os.Stat(oldSnapshotPath(e.state)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an earlier release's snapshot after the swap: %v, want it removed", err)
 	}
 	if got, err := store.ReadSchemaVersion(rec.Snapshot); err != nil || got != store.SchemaVersion() {
 		t.Fatalf("snapshot schema = %d, %v", got, err)

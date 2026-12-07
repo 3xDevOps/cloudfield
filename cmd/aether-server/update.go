@@ -18,12 +18,13 @@ import (
 
 	"github.com/dustin/go-humanize"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/server"
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 const (
@@ -61,10 +62,10 @@ func updateCmd(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 || *channel != "" && *tag != "" || *yes && *channel == "" {
-		return errors.New("usage: aether-server update [--version <tag>] | --channel <stable|beta|nightly> [--yes]")
+		return errors.New("usage: cloudfield-server update [--version <tag>] | --channel <stable|beta|nightly> [--yes]")
 	}
 	if os.Geteuid() != 0 {
-		return errors.New("run it as root: sudo aether-server update")
+		return errors.New("run it as root: sudo cloudfield-server update")
 	}
 	// Progress goes to stdout between stopping and starting the unit: a
 	// reader that goes away, as `| head` does, must not end the update there.
@@ -73,11 +74,11 @@ func updateCmd(args []string) error {
 	// directory with root's ownership.
 	out, err := exec.Command("systemctl", "cat", updateUnit).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("aether-server update restarts the %s systemd unit, and this host has none (systemctl cat %s: %w: %s); replace the binaries with `sudo aether update` and restart aether-server yourself",
+		return fmt.Errorf("cloudfield-server update restarts the %s systemd unit, and this host has none (systemctl cat %s: %w: %s); replace the binaries with `sudo aether update` and restart aether-server yourself",
 			updateUnit, updateUnit, err, strings.TrimSpace(string(out)))
 	}
 	if user := unitProperty("User"); user != "" && user != "root" {
-		return fmt.Errorf("the %s unit runs as %s: aether-server update needs the root unit that `aether-server install` writes; use `sudo aether update` and restart aether-server instead", updateUnit, user)
+		return fmt.Errorf("the %s unit runs as %s: cloudfield-server update needs the root unit that `cloudfield-server install` writes; use `sudo aether update` and restart aether-server instead", updateUnit, user)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -97,6 +98,10 @@ func updateCmd(args []string) error {
 		return fmt.Errorf("the %s unit runs %s, not this binary (%s): run `sudo %s update`", updateUnit, unitExe, self, unitExe)
 	}
 	stateDir, database := server.UpdateStateDir(*o.dataDir), server.StorePath(*o.dataDir)
+	ledger, err := server.DataLedger(*o.dataDir, *o.minFreeDisk, *o.sessionRuntime)
+	if err != nil {
+		return err
+	}
 	baseURL := selfupdate.DefaultChecker().BaseURL()
 	if *channel != "" {
 		return setChannel(context.Background(), os.Stdout, baseURL, stateDir, database, *channel, *yes)
@@ -134,6 +139,7 @@ func updateCmd(args []string) error {
 			Self:     self,
 			StateDir: stateDir,
 			Database: database,
+			Ledger:   ledger,
 			// Read without opening the store, so without migrating it.
 			Schema: func(context.Context) (int, error) { return store.ReadSchemaVersion(database) },
 			Now:    time.Now,
@@ -195,7 +201,7 @@ func linkUnitAndReload() {
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "warning:", err)
 	}
-	if !created || unitAliasResolved() {
+	if !created || serverunit.AliasResolves() {
 		return
 	}
 	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {

@@ -16,12 +16,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/mcpbridge"
-	"github.com/3xDevOps/Aether/internal/ops"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
+	"github.com/3xDevOps/cloudfield/internal/ops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
 type probe struct {
@@ -64,7 +64,7 @@ func (w *wsaEnv) wsWrites() []probe {
 		{protocol.MethodWorkspaceMirrorRefresh, func(ws string) any { return protocol.WorkspaceMirrorParams{WorkspaceID: ws} }},
 		{protocol.MethodWorkspaceMirrorDisable, func(ws string) any { return protocol.WorkspaceMirrorParams{WorkspaceID: ws} }},
 		{protocol.MethodWorkspaceSettings, func(ws string) any {
-			return protocol.WorkspaceSettingsParams{WorkspaceID: ws, SteerOthers: "admins_only"}
+			return protocol.WorkspaceSettingsParams{WorkspaceID: ws, SteerOthers: new("admins_only")}
 		}},
 		{protocol.MethodWorkspaceEnvironmentGet, func(ws string) any { return protocol.WorkspaceEnvironmentGetParams{WorkspaceID: ws} }},
 		{protocol.MethodWorkspaceEnvironmentSet, func(ws string) any {
@@ -423,7 +423,7 @@ func (w *wsaEnv) connectorSession(t *testing.T, name string) *mcp.ClientSession 
 				return perr
 			}
 			return json.Unmarshal(result, out)
-		}, func(ops.Scope) bool { return true })
+		}, func(ops.Scope) bool { return true }, nil)
 	})
 }
 

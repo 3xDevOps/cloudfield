@@ -5,8 +5,8 @@ import (
 	"path"
 	"slices"
 
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 )
 
 // NativeLaunch is one run's server-owned native mailbox integration. It is
@@ -22,7 +22,8 @@ type NativeLaunch struct {
 	DiscoveryFiles map[string]string
 	ReplacesStatus bool
 	// IdleWake is Capabilities.IdleWake for a launch that loaded the
-	// integration, or that attached the terminal to the agent's app-server.
+	// integration, that attached the terminal to the agent's app-server, or
+	// whose wake is typed (Capabilities.TypedWake).
 	IdleWake bool
 }
 
@@ -37,12 +38,13 @@ func (n NativeLaunch) Command(argv []string) []string {
 	return append(slices.Clone(n.Wrapper), argv...)
 }
 
-// PrepareNativeLaunch is called only for coordinated, task-bearing interactive
-// runs. The registry capability, not the profile name alone, authorizes loading.
+// PrepareNativeLaunch is called only for coordinated Standard runs. The
+// registry capability, not the profile name alone, authorizes loading.
 // Every launch that loads managed files or arguments also gets the
 // AETHER_MANAGED_HOOKS marker.
 func (p Profile) PrepareNativeLaunch(dir string, argv []string, env map[string]string) (NativeLaunch, error) {
 	native, err := p.nativeLaunch(dir, argv, env)
+	native.IdleWake = p.Capabilities.TypedWake
 	if err != nil || len(native.Files) == 0 && len(native.Args) == 0 {
 		return native, err
 	}
@@ -81,7 +83,7 @@ func (p Profile) nativeLaunch(dir string, argv []string, env map[string]string) 
 		return NativeLaunch{
 			Files: map[string][]byte{"aether.ts": body},
 			Args:  []string{"-e", extension},
-			Env:   map[string]string{"AETHER_MANAGED_NATIVE_WAKE": path.Join(dir, "aether.ts")},
+			Env:   map[string]string{coordtransport.ManagedNativeWakeEnv: path.Join(dir, "aether.ts")},
 		}, nil
 	case "claude":
 		return claudeNativeLaunch(dir)

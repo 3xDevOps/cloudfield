@@ -1,10 +1,12 @@
-import { memo, useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { Avatar } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import { runLabel } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { MapNodeCard } from '@/routes/board/map-card'
 import { MapConnectors } from '@/routes/board/map-connectors'
 import { captionHeight, sectionHeader, type MapNode, type MapSection, type MapUnit, type RunMapLayout } from '@/routes/board/map-layout'
+import { useSubsessions } from '@/store/run-history'
 
 type FoldHandler = (unitKey: string, folded: boolean) => void
 
@@ -81,9 +83,10 @@ function Unit({ unit, section, agentNames, onFold }: {
         card={entry.card}
         agentName={agentNames[entry.card.run.harness]}
         showOwner={entry.showOwner}
-        fold={entry.role === 'parent' && unit.childRuns > 0 ? {
+        fold={entry.role === 'parent' && unit.childRuns > unit.unread ? {
           unitKey: unit.key,
-          childRuns: unit.childRuns,
+          childRuns: unit.childRuns - unit.unread,
+          partial: unit.unread > 0,
           hidden: unit.hidden.length,
           hiddenNeedsYou: unit.hidden.filter((card) => card.group === 'needs-you').length,
           controls: childrenId,
@@ -102,17 +105,29 @@ function Unit({ unit, section, agentNames, onFold }: {
       style={{ left: unit.x - section.x, top: unit.y - section.y, width: unit.width, height: unit.height }}
     >
       {unit.kind !== 'standalone' && (
-        <p
-          className="absolute top-0 left-1/2 origin-bottom -translate-x-1/2 truncate rounded-chip bg-chrome px-1 text-center text-ui-sm leading-5 text-muted"
+        <div
+          className="absolute top-0 left-1/2 flex origin-bottom -translate-x-1/2 items-center justify-center gap-1 text-ui-sm leading-5 text-muted"
           style={{ height: captionHeight - 8, ...scaled(unit.width, captionScale) }}
         >
-          {childRuns}
-        </p>
+          <p className="truncate rounded-chip bg-chrome px-1">{childRuns}</p>
+          {unit.unread > 0 && <OlderSubsessions runID={unit.nodes[0].card.run.id} unread={unit.unread} />}
+        </div>
       )}
       {node(unit.nodes[0])}
       <div id={childrenId}>{unit.nodes.slice(1).map(node)}</div>
       <MapConnectors unit={unit} />
     </div>
+  )
+}
+
+/** The finished subsessions of a family the map does not hold yet, and the control that reads their next page. */
+function OlderSubsessions({ runID, unread }: { runID: string; unread: number }) {
+  const parents = useMemo(() => [runID], [runID])
+  const older = useSubsessions(parents, false)
+  return (
+    <Button variant="link" size="sm" className="h-5 shrink-0 rounded-chip bg-chrome px-1" disabled={older.reading} onClick={() => older.more(runID)}>
+      Show older ({unread})
+    </Button>
   )
 }
 

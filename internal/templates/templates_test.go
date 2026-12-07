@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 type recordingLauncher struct {
@@ -20,6 +20,7 @@ type recordingLauncher struct {
 	tasks   []string
 	models  []string
 	efforts []string
+	links   []string
 }
 
 func (l *recordingLauncher) LaunchWithOptions(_ context.Context, workspace domain.WorkspaceID, member, _ domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
@@ -28,6 +29,7 @@ func (l *recordingLauncher) LaunchWithOptions(_ context.Context, workspace domai
 	l.tasks = append(l.tasks, task)
 	l.models = append(l.models, opts.Model)
 	l.efforts = append(l.efforts, opts.Effort)
+	l.links = append(l.links, opts.LinearIssueURL)
 	return &domain.Run{
 		ID:            "run_1",
 		WorkspaceID:   workspace,
@@ -141,6 +143,76 @@ func TestScheduleMissedWhileDownIsSkippedNotCaughtUp(t *testing.T) {
 	}
 }
 
+// robfig matches the hour that repeats when clocks fall back twice; each
+// wall-clock time of a zoned rule in that hour still launches once that
+// night, also when the server restarts in between.
+func TestZonedScheduleLaunchesOnceWhenClocksFallBack(t *testing.T) {
+	ctx := context.Background()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	bus, err := events.NewInProc(ctx, nil)
+	if err != nil {
+		t.Fatalf("bus: %v", err)
+	}
+	defer func() { _ = bus.Close() }()
+	m := &domain.Member{DisplayName: "Ada", PublicKey: testPublicKey, Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err = db.CreateMember(ctx, m); err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	ws := &domain.Workspace{Name: "proj", BaseBranch: domain.DefaultBaseBranch}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	tpl := &store.Template{WorkspaceID: ws.ID, Name: "nightly", Task: "sweep", Harness: "claude", Mode: domain.LaunchHeadless}
+	if err = db.SaveTemplate(ctx, tpl); err != nil {
+		t.Fatalf("save template: %v", err)
+	}
+	// On 2026-11-01, 01:00 and 01:30 in New York happen at 05:00Z and
+	// 05:30Z (EDT) and again at 06:00Z and 06:30Z (EST).
+	clock := &fakeClock{t: time.Date(2026, 11, 1, 4, 50, 0, 0, time.UTC)}
+	runs := &recordingLauncher{}
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Now: clock.now})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	info, err := svc.SaveSchedule(ctx, ws.ID, tpl.Name, "CRON_TZ=America/New_York 0,30 1 * * *", m.ID, false)
+	if err != nil {
+		t.Fatalf("SaveSchedule: %v", err)
+	}
+	if want := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC); !info.Next.Equal(want) {
+		t.Fatalf("first slot = %s, want %s", info.Next, want)
+	}
+	scanAt := func(svc *Service, at time.Time) {
+		t.Helper()
+		clock.set(at)
+		if err = svc.scan(ctx, true); err != nil {
+			t.Fatalf("scan at %s: %v", at, err)
+		}
+	}
+	scanAt(svc, time.Date(2026, 11, 1, 5, 0, 10, 0, time.UTC))
+	scanAt(svc, time.Date(2026, 11, 1, 5, 30, 10, 0, time.UTC))
+	// A restart after 01:30 EDT: the new service only has the stored fire.
+	restarted, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Now: clock.now})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	clock.set(time.Date(2026, 11, 1, 5, 45, 0, 0, time.UTC))
+	if err = restarted.scan(ctx, false); err != nil {
+		t.Fatalf("seed after restart: %v", err)
+	}
+	scanAt(restarted, time.Date(2026, 11, 1, 6, 0, 10, 0, time.UTC))
+	scanAt(restarted, time.Date(2026, 11, 1, 6, 30, 10, 0, time.UTC))
+	if n := runs.count(); n != 2 {
+		t.Fatalf("launches = %d, want one each for 01:00 and 01:30 on the night the clocks fell back", n)
+	}
+	if next, want := restarted.nextFire(info.Schedule.ID), time.Date(2026, 11, 2, 6, 0, 0, 0, time.UTC); !next.Equal(want) {
+		t.Fatalf("next slot = %s, want %s, 01:00 EST the next day", next, want)
+	}
+}
+
 // "0 0 31 4 *" - April 31st - is a valid set of cron fields naming a
 // date the calendar never reaches: it parses, and then it has no next
 // slot at all. Saving one is refused, and a row that already carries one
@@ -203,6 +275,26 @@ func TestImpossibleCronRuleIsRefusedAndNeverFires(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if n := runs.count(); n != 0 {
 		t.Fatalf("launches from an impossible rule = %d, want none", n)
+	}
+}
+
+func TestBareTimeZonePrefixIsRefused(t *testing.T) {
+	ctx := context.Background()
+	e := newGateEnv(t, &fakeClock{t: time.Date(2026, 8, 13, 3, 0, 0, 0, time.UTC)})
+	for _, spec := range []string{"TZ=UTC", "CRON_TZ=Europe/Berlin", "TZ=UTC\t0\t9\t*\t*\t*"} {
+		if _, err := e.svc.SaveSchedule(ctx, e.ws, e.tpl, spec, e.owner, false); !errors.Is(err, ErrInvalidDefinition) {
+			t.Fatalf("SaveSchedule(%q) error = %v, want ErrInvalidDefinition", spec, err)
+		}
+	}
+	stored, err := e.gate.Store.ListSchedules(ctx, e.ws)
+	if err != nil {
+		t.Fatalf("list schedules: %v", err)
+	}
+	if len(stored) != 0 {
+		t.Fatalf("stored schedules = %d, want none", len(stored))
+	}
+	if _, err := e.svc.SaveSchedule(ctx, e.ws, e.tpl, "CRON_TZ=Europe/Berlin 0 9 * * *", e.owner, false); err != nil {
+		t.Fatalf("SaveSchedule of a zoned rule: %v", err)
 	}
 }
 
@@ -482,5 +574,46 @@ func TestScheduleRuleChangedDuringAScanKeepsItsSeededSlot(t *testing.T) {
 	}
 	if next := e.svc.nextFire(resaved.Schedule.ID); !next.Equal(resaved.Next) {
 		t.Fatalf("next fire after the scan = %v, want the seeded %v", next, resaved.Next)
+	}
+}
+
+func TestLaunchLinksTheLinearIssueInTheRenderedTask(t *testing.T) {
+	ctx := context.Background()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	bus, err := events.NewInProc(ctx, nil)
+	if err != nil {
+		t.Fatalf("bus: %v", err)
+	}
+	defer func() { _ = bus.Close() }()
+	m := &domain.Member{DisplayName: "Ada", PublicKey: testPublicKey, Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err = db.CreateMember(ctx, m); err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+	ws := &domain.Workspace{Name: "proj", Environment: domain.WorkspaceEnvironment{}, BaseBranch: domain.DefaultBaseBranch}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	runs := &recordingLauncher{}
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Interval: time.Hour})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err = svc.Save(ctx, &store.Template{WorkspaceID: ws.ID, Name: "fix", Task: "fix {{issue}}", Harness: "claude"}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if _, err = svc.Launch(ctx, ws.ID, "fix", m.ID, map[string]string{"issue": "https://linear.app/acme/issue/ENG-1/slug"}, "", nil); err != nil {
+		t.Fatalf("Launch with an issue URL: %v", err)
+	}
+	if _, err = svc.Launch(ctx, ws.ID, "fix", m.ID, map[string]string{"issue": "the login bug"}, "", nil); err != nil {
+		t.Fatalf("Launch without an issue URL: %v", err)
+	}
+	runs.mu.Lock()
+	defer runs.mu.Unlock()
+	if want := []string{"https://linear.app/acme/issue/ENG-1", ""}; len(runs.links) != 2 || runs.links[0] != want[0] || runs.links[1] != want[1] {
+		t.Fatalf("linked issues = %q, want %q", runs.links, want)
 	}
 }

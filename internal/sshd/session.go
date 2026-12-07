@@ -11,10 +11,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type sessionState struct {
@@ -172,7 +172,7 @@ func (s *Server) runGitCommand(ctx context.Context, member domain.MemberID, ch s
 	defer func() { _ = ch.Close() }()
 	wake := s.accessChange()
 	if err := s.gitAccess(ctx, member, op, domain.WorkspaceID(wsID)); err != nil {
-		_, _ = fmt.Fprintf(ch.Stderr(), "aether: %v\n", err)
+		_, _ = fmt.Fprintf(ch.Stderr(), "cloudfield: %v\n", err)
 		sendExitStatus(ch, 128)
 		return
 	}
@@ -186,7 +186,7 @@ func (s *Server) runGitCommand(ctx context.Context, member domain.MemberID, ch s
 		ws, err = s.cfg.Store.GetWorkspace(ctx, ws.ID)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(ch.Stderr(), "aether: workspace %q: %v\n", wsID, err)
+		_, _ = fmt.Fprintf(ch.Stderr(), "cloudfield: workspace %q: %v\n", wsID, err)
 		sendExitStatus(ch, 128)
 		return
 	}
@@ -202,7 +202,7 @@ func (s *Server) runGitCommand(ctx context.Context, member domain.MemberID, ch s
 	}
 	lost := errors.Is(context.Cause(gitCtx), errGitAccessLost)
 	if err != nil && !lost {
-		_, _ = fmt.Fprintf(stderr, "aether: git %s: %v\n", op, err)
+		_, _ = fmt.Fprintf(stderr, "cloudfield: git %s: %v\n", op, err)
 	}
 	if (err != nil || lost) && code == 0 {
 		code = 128
@@ -270,7 +270,7 @@ func (s *Server) stopGitOnAccessLoss(ctx context.Context, stop context.CancelCau
 			told := make(chan struct{})
 			s.spawn(func() {
 				defer close(told)
-				_, _ = fmt.Fprintf(stderr, "aether: git %s: %v\n", op, lost)
+				_, _ = fmt.Fprintf(stderr, "cloudfield: git %s: %v\n", op, lost)
 			})
 			select {
 			case <-told:

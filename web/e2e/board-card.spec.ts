@@ -28,6 +28,8 @@ test('an idle agent stays in Working until it asks, then takes a reply from its 
   await seedWorkspace(alice, aether.server.addr, repo)
   aether.installAgent(await memberID(alice), 'claude', idleAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  // The card under test is the needs-input row a workspace with questions off shows.
+  await alice.api.rpc('workspace.settings', { workspace_id: workspaces[0].id, questions: false })
   const task = 'an agent that stops and waits'
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

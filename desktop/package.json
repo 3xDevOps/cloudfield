@@ -1,7 +1,7 @@
 {
   "name": "aether-desktop",
   "version": "0.4.0-alpha.1",
-  "description": "Desktop shell for the Aether dashboard: spawns `aether gui` and renders its tokened loopback gateway.",
+  "description": "Desktop shell for the Cloudfield dashboard: spawns `aether gui` and renders its tokened loopback gateway.",
   "private": true,
   "homepage": "https://github.com/3xDevOps/cloudfield",
   "license": "GPL-3.0",

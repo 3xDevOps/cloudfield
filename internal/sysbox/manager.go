@@ -7,14 +7,14 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // logLimit is how much installer output the manager keeps, from the end,
 // where the failure is.
 const logLimit = 8 << 10
 
-const notRoot = "the server does not run as root; on the host run: sudo aether-server sysbox install"
+const notRoot = "the server does not run as root; on the host run: sudo cloudfield-server sysbox install"
 
 // Manager runs the installer in the background for the control channel, one
 // install at a time, and remembers how the last one ended.

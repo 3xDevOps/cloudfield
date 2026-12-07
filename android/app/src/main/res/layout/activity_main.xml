@@ -20,6 +20,8 @@
 
     <include layout="@layout/update_notice" />
 
+    <include layout="@layout/moved_notice" />
+
     <Button
         android:id="@+id/connection"
         android:layout_width="wrap_content"

@@ -11,11 +11,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ErrNoRule means a card offers no rule to save.
@@ -28,7 +28,7 @@ var ErrNoSuchRule = errors.New("assistant: no such approval rule")
 // rules has c's key; otherwise it sets c.Rule to the rule c offers, if any.
 // Like autoApprove it holds m.settings throughout, so a revoke falls wholly
 // before or after it.
-func (s *Service) approveByRule(ctx, conv context.Context, m *member, c *protocol.AssistantConfirmation) (bool, error) {
+func (s *Service) approveByRule(ctx, conv context.Context, m *member, c *protocol.AssistantConfirmation, entry string) (bool, error) {
 	key, ok := s.ruleKey(ctx, m, *c)
 	if !ok {
 		return false, nil
@@ -46,7 +46,7 @@ func (s *Service) approveByRule(ctx, conv context.Context, m *member, c *protoco
 			slog.Warn("assistant: check the approval rule; showing the card", "member", m.id, "rule", r.ID, "error", ierr)
 		}
 		if ierr == nil && inactive == "" {
-			if perr := s.passByRule(ctx, conv, m, *c, r); perr != nil {
+			if perr := s.passByRule(ctx, conv, m, *c, r, entry); perr != nil {
 				return false, perr
 			}
 			return true, nil
@@ -67,7 +67,7 @@ func (s *Service) approveByRule(ctx, conv context.Context, m *member, c *protoco
 	return false, nil
 }
 
-func (s *Service) passByRule(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, r store.AssistantRule) error {
+func (s *Service) passByRule(ctx, conv context.Context, m *member, c protocol.AssistantConfirmation, r store.AssistantRule, entry string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func (s *Service) passByRule(ctx, conv context.Context, m *member, c protocol.As
 	if err := s.noteAction(ctx, conv, m, a, fmt.Sprintf("%s passed without a card: your rule %q covers it.", c.Method, r.Wording)); err != nil {
 		return fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown)
+	m.actions.hold(conv, a, c.Params, c.Shown, nil, entry)
 	return nil
 }
 

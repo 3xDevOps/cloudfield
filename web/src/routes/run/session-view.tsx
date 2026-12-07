@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { VList, type VListHandle } from 'virtua'
+import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
 import type { Tone } from '@/components/ui/status-dot'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -15,9 +15,11 @@ import { backgroundReason, liveStateOf, runLabel, stateTone } from '@/lib/status
 import { RunFileLinks } from '@/routes/files/path-link'
 import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
+import { FrameFocusContext } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar } from '@/routes/run/changes-bar'
-import { CompletionPrompt } from '@/routes/run/completion-prompt'
+import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { DropOverlay } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
@@ -44,6 +46,18 @@ const emptyRoom: RoomMessage[] = []
 const noRows: SessionRow[] = []
 const emptyIDs: string[] = []
 const bottomSlack = 24
+
+/** Row heights each session's Chat last measured, with the rows they belong to: virtua matches a snapshot by index. */
+const measured = new Map<string, { rows: string; cache: CacheSnapshot }>()
+
+function rowSignature(flat: readonly { key: string }[], older: boolean): string {
+  return `${older}\n${flat.map((item) => item.key).join('\n')}`
+}
+
+useStore.subscribe((state, previous) => {
+  if (state.runs === previous.runs) return
+  for (const runID of measured.keys()) if (!(runID in state.runs)) measured.delete(runID)
+})
 const historyViewports = 3
 const userScrollWindow = 600
 const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'])
@@ -191,7 +205,7 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
       <div className="m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
         <div
           aria-hidden="true"
-          className="h-36 max-h-[24vh] w-52 shrink-0 bg-icon-faint/15"
+          className="h-36 max-h-[24vh] w-52 shrink-0 bg-text/15"
           style={{ mask: 'url(/cloudfield-mark.svg) center / contain no-repeat' }}
         />
         <h2 className="line-clamp-3 max-w-full text-center text-title break-words text-muted">{runLabel(run)}</h2>
@@ -245,6 +259,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   notesWide: boolean
 }) {
   useRefuseStrayFileDrops()
+  const tileFocused = useContext(FrameFocusContext)
   const enhanced = run.acp === true
   const showMessages = useStore((s) => !s.hiddenAgentMessages[run.id])
   const { rows, session, missingRoomImages } = useRows(run, enhanced, showMessages)
@@ -310,6 +325,17 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
     previous.current = { flat, older }
     if (anchor) list.current?.scrollToIndex(anchor.index, { align: 'start', offset: anchor.offset })
   })
+  const [cache] = useState(() => {
+    const kept = measured.get(run.id)
+    return kept?.rows === rowSignature(flat, older) ? kept.cache : undefined
+  })
+  useLayoutEffect(() => {
+    const handle = list.current
+    if (!handle) return
+    return () => {
+      if (run.id in useStore.getState().runs) measured.set(run.id, { rows: rowSignature(previous.current.flat, previous.current.older), cache: handle.cache })
+    }
+  }, [run.id])
   const announcement = useAnnouncement(run, rows, session, agentName)
 
   const ctx = useRowContext(run, agent, nav, room)
@@ -374,9 +400,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   const pendingCount = session?.pending.length ?? 0
   const hadPending = useRef(false)
   useEffect(() => {
-    if (pendingCount === 0 && hadPending.current && active && document.activeElement === document.body) textarea.current?.focus()
+    if (pendingCount === 0 && hadPending.current && active && tileFocused && document.activeElement === document.body) textarea.current?.focus()
     hadPending.current = pendingCount > 0
-  }, [pendingCount, active, textarea])
+  }, [pendingCount, active, tileFocused, textarea])
 
   const fetchOlder = () => {
     if (enhanced && session?.more) void loadOlderItems(useStore, api, run.id)
@@ -405,7 +431,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       requests={session.pending}
       caughtUp={session.stream !== 'connecting' && session.seq >= session.stateSeq}
       agent={agent}
-      className="max-md:max-h-[40dvh]"
+      className="max-md:max-h-[70dvh]"
     />
   )
   const [dropStatus, setDropStatus] = useState<{ limit: number; blocked?: string }>({ limit: 0, blocked: 'Files cannot be attached now' })
@@ -461,6 +487,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         {loading ? skeleton && <LoadingChat /> : enhanced && count === 0 && <SessionWelcome run={run} agentName={agentName} />}
         <VList
           ref={list}
+          cache={cache}
           role="log"
           aria-live="off"
           aria-label="Chat"
@@ -521,7 +548,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <ChangesBar run={run} />
-      <CompletionPrompt run={run} className={cn(sessionColumn, 'pb-2')} />
+      <AgentsBar runID={run.id} />
+      <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={reportDropStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.count !== null && <DropOverlay count={drop.count} refused={drop.refused} blocked={dropStatus.blocked} limit={dropStatus.limit} />}

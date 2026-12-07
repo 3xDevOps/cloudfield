@@ -8,9 +8,10 @@ import type { SessionRequest } from '@/lib/session-types'
 import { cn } from '@/lib/utils'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { SessionRequestCard } from '@/routes/run/session-requests'
+import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
 
-export const dockedRequestID = 'session-request-docked'
+export const dockedRequestID = (runID: string) => `session-request-docked-${runID}`
 
 const fadeOut: Motion = { duration: '--duration-200', easing: '--ease-standard' }
 const fadeIn: Motion = { duration: '--duration-250', easing: '--ease-standard' }
@@ -33,11 +34,16 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   agent: AgentTerminal
   className?: string
 }) {
-  const [selected, setSelected] = useState<{ id?: string; index: number }>({ index: 0 })
+  // A Needs you card's Review names the request it showed: the dock starts on it, and says when it has ended.
+  const asked = useStore((s) => (s.route.name === 'run' && s.route.params.runId === run.id ? s.route.params.request : undefined))
+  const [selected, setSelected] = useState<{ id?: string; index: number }>(() => ({ id: asked, index: 0 }))
+  const ended = asked !== undefined && caughtUp && !requests.some((request) => request.id === asked)
   const found = requests.findIndex((request) => request.id === selected.id)
   const current = found >= 0 ? found : Math.min(selected.index, requests.length - 1)
   const target = requests[current]
-  if (target?.id !== selected.id || (target && current !== selected.index)) {
+  // The named request is kept until the stream has caught up: a cached list from before may not hold it yet.
+  const waiting = !caughtUp && selected.id !== undefined && selected.id === asked
+  if (!waiting && (target?.id !== selected.id || (target && current !== selected.index))) {
     setSelected(target ? { id: target.id, index: current } : { index: 0 })
   }
   const [ready, setReady] = useState(caughtUp)
@@ -96,30 +102,34 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   }, [shown])
 
   const request = live ?? shown.request
-  if (!ready || !request) return null
+  const note = ended && <p role="status" className="px-1 pb-2 text-ui-sm text-muted">The request you opened from Needs you is no longer waiting.</p>
+  if (!ready || !request) return note || null
   const position = leaving ? -1 : current
   const step = (by: number) => {
     const index = (position + by + requests.length) % requests.length
     setSelected({ id: requests[index]!.id, index })
   }
   return (
-    <div ref={box} className={cn('max-h-[50dvh] overflow-y-auto rounded-panel border border-seam bg-raised', className)}>
-      <div ref={content} key={request.id} inert={leaving || undefined}>
-        <SessionRequestCard
-          id={dockedRequestID}
-          className="rounded-none border-0"
-          run={run}
-          request={request}
-          agent={agent}
-          meta={requests.length > 1 && position >= 0 && (
-            <>
-              <Button variant="ghost" size="icon-sm" label="Previous request" onClick={() => step(-1)}><ChevronLeft /></Button>
-              <span>{position + 1} of {requests.length}</span>
-              <Button variant="ghost" size="icon-sm" label="Next request" onClick={() => step(1)}><ChevronRight /></Button>
-            </>
-          )}
-        />
+    <>
+      {note}
+      <div ref={box} className={cn('max-h-[50dvh] overflow-y-auto rounded-panel border border-seam bg-raised', className)}>
+        <div ref={content} key={request.id} inert={leaving || undefined}>
+          <SessionRequestCard
+            id={dockedRequestID(run.id)}
+            className="rounded-none border-0"
+            run={run}
+            request={request}
+            agent={agent}
+            meta={requests.length > 1 && position >= 0 && (
+              <>
+                <Button variant="ghost" size="icon-sm" label="Previous request" onClick={() => step(-1)}><ChevronLeft /></Button>
+                <span>{position + 1} of {requests.length}</span>
+                <Button variant="ghost" size="icon-sm" label="Next request" onClick={() => step(1)}><ChevronRight /></Button>
+              </>
+            )}
+          />
+        </div>
       </div>
-    </div>
+    </>
   )
 }

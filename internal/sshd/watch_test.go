@@ -1,13 +1,14 @@
 package sshd
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/watch"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // The watch methods over a real control channel against the real service:
@@ -104,5 +105,70 @@ func TestWatchesBelongToTheirCreator(t *testing.T) {
 
 	if err := ada.Call(protocol.MethodWatchDelete, protocol.WatchIDParams{WatchID: created.Watch.ID}, nil); err != nil {
 		t.Fatalf("watch.delete: %v", err)
+	}
+}
+
+// The Assistant's watches take their source from its connection: naming
+// another is refused, none is stored as assistant, and a relay it sets on
+// the member's own watch makes that watch the Assistant's too. Keys
+// starting assistant: are the server's own on every surface.
+func TestTheAssistantsWatchSourceComesFromItsConnection(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		svc, err := watch.New(watch.Config{
+			Store: c.Store.(watch.Store), Bus: c.Bus, Runs: c.Runs,
+		})
+		if err != nil {
+			t.Fatalf("watch.New: %v", err)
+		}
+		c.Services.Watches = svc
+	})
+	ctx := t.Context()
+	run, target := createRunWithStatus(t, e, domain.RunRunning), createRunWithStatus(t, e, domain.RunRunning)
+	assistant := e.srv.AssistantLocal(e.member.ID)
+	dashboard := e.srv.Local(e.member.ID)
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite})
+	call := func(l *Local, method string, params any) (protocol.WatchResult, *protocol.Error) {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out protocol.WatchResult
+		res, perr := l.Call(ctx, method, raw)
+		if perr == nil {
+			if err := json.Unmarshal(res, &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out, perr
+	}
+	on := protocol.WatchTarget{Kind: protocol.WatchTargetRun, RunID: string(run.ID)}
+
+	for _, source := range []string{protocol.WatchSourceDashboard, protocol.WatchSourceMCP} {
+		_, perr := call(assistant, protocol.MethodWatchCreate, protocol.WatchCreateParams{Target: on, Label: source, Source: source})
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "is not accepted from the Assistant") {
+			t.Fatalf("assistant watch.create with source %s = %v, want it refused", source, perr)
+		}
+	}
+	made, perr := call(assistant, protocol.MethodWatchCreate, protocol.WatchCreateParams{Target: on, Label: "made"})
+	if perr != nil || made.Watch.Source != protocol.WatchSourceAssistant {
+		t.Fatalf("assistant watch.create without a source = %+v, %v; want source assistant", made.Watch, perr)
+	}
+
+	for name, l := range map[string]*Local{"assistant": assistant, "dashboard": dashboard, "connector": connector} {
+		_, perr = call(l, protocol.MethodWatchCreate, protocol.WatchCreateParams{Target: on, IdempotencyKey: "assistant:" + string(run.ID)})
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "are the server's own") {
+			t.Fatalf("%s watch.create with an assistant: key = %v, want it refused", name, perr)
+		}
+	}
+
+	own, perr := call(dashboard, protocol.MethodWatchCreate, protocol.WatchCreateParams{Target: on, Conditions: []string{protocol.WatchFinished}})
+	if perr != nil || own.Watch.Source != protocol.WatchSourceDashboard {
+		t.Fatalf("dashboard watch.create = %+v, %v", own.Watch, perr)
+	}
+	relayed, perr := call(assistant, protocol.MethodWatchUpdate, protocol.WatchUpdateParams{WatchID: own.Watch.ID, RelayTo: &[]string{string(target.ID)}})
+	if perr != nil || relayed.Watch.Source != protocol.WatchSourceAssistant || !relayed.Watch.Adopted {
+		t.Fatalf("assistant watch.update setting relay_to = %+v, %v; want an adopted assistant watch", relayed.Watch, perr)
 	}
 }

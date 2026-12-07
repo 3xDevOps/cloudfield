@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,11 +17,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 // TestRoundTripCancelUnblocks: a control call stuck on a peer that never
@@ -36,7 +37,7 @@ func TestRoundTripCancelUnblocks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *protocol.Error, 1)
 	go func() {
-		_, err := roundTrip(ctx, client, "server.status", nil)
+		_, _, err := roundTrip(ctx, client, "server.status", nil)
 		var perr *protocol.Error
 		if !errors.As(err, &perr) {
 			t.Errorf("roundTrip error = %v, want *protocol.Error", err)
@@ -214,8 +215,17 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		wantCalls int32
 		wantError bool
 	}{
+		{name: "knowledge_write_no_replay", method: protocol.MethodKnowledgeWrite, wantCalls: 1, wantError: true},
+		{name: "knowledge_propose_no_replay", method: protocol.MethodKnowledgePropose, wantCalls: 1, wantError: true},
+		{name: "knowledge_activate_no_replay", method: protocol.MethodKnowledgeActivate, wantCalls: 1, wantError: true},
+		{name: "knowledge_supersede_no_replay", method: protocol.MethodKnowledgeSupersede, wantCalls: 1, wantError: true},
+		{name: "knowledge_invalidate_no_replay", method: protocol.MethodKnowledgeInvalidate, wantCalls: 1, wantError: true},
+		{name: "knowledge_restore_no_replay", method: protocol.MethodKnowledgeRestore, wantCalls: 1, wantError: true},
 		{name: "config_import_no_replay", method: protocol.MethodConfigImport, wantCalls: 1, wantError: true},
 		{name: "workspace_import_no_replay", method: protocol.MethodWorkspaceImport, wantCalls: 1, wantError: true},
+		{name: "member_import_no_replay", method: protocol.MethodMemberImport, wantCalls: 1, wantError: true},
+		{name: "sign_ins_import_no_replay", method: protocol.MethodMemberSignInsImport, wantCalls: 1, wantError: true},
+		{name: "sign_ins_export_no_replay", method: protocol.MethodMemberSignInsExport, wantCalls: 1, wantError: true},
 		{name: "home_remove_no_replay", method: protocol.MethodHomeRemove, wantCalls: 1, wantError: true},
 		{name: "agent_remove_no_replay", method: protocol.MethodAgentRemove, wantCalls: 1, wantError: true},
 		{name: "github_oauth_start_no_replay", method: protocol.MethodGitHubOAuthStart, wantCalls: 1, wantError: true},
@@ -230,7 +240,9 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "pr_create_no_replay", method: protocol.MethodRunPRCreate, wantCalls: 1, wantError: true},
 		{name: "run_launch_no_replay", method: protocol.MethodRunLaunch, wantCalls: 1, wantError: true},
 		{name: "template_launch_no_replay", method: protocol.MethodTemplateLaunch, wantCalls: 1, wantError: true},
+		{name: "run_option_set_no_replay", method: protocol.MethodRunOptionSet, wantCalls: 1, wantError: true},
 		{name: "workspace_add_no_replay", method: protocol.MethodWorkspaceAdd, wantCalls: 1, wantError: true},
+		{name: "server_auto_update_set_no_replay", method: protocol.MethodServerAutoUpdateSet, wantCalls: 1, wantError: true},
 		{name: "server_info_reconnects", method: protocol.MethodServerInfo, wantCalls: 2},
 		{name: "run_list_reconnects", method: protocol.MethodRunList, wantCalls: 2},
 	} {
@@ -342,6 +354,51 @@ func backendWithLostFirstResponse(t *testing.T) (Backend, *atomic.Int32, *atomic
 	b := NewSSHBackend(cli.Config{Addr: listener.Addr().String(), KnownHosts: filepath.Join(home, "known_hosts")})
 	t.Cleanup(func() { _ = b.Close() })
 	return b, &calls, &connections
+}
+
+// A sign-ins dialog bound to one link sends nothing once a relink in a
+// terminal points the gateway at another server; bound to the new link, or
+// without a passphrase, the call goes out.
+func TestSignInsCallRefusedAfterARelink(t *testing.T) {
+	b, calls, _ := backendWithLostFirstResponse(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, perr := b.Call(ctx, protocol.MethodServerInfo, nil); perr != nil {
+		t.Fatal(perr)
+	}
+	opened := b.(*sshBackend).cfg
+	moved := opened
+	moved.User = "someone-else"
+	b.Relink(moved, nil)
+	sent := calls.Load()
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		params string
+		code   int
+	}{
+		{"import bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","plan":"p","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"import preview bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","dry_run":true,"gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"seal bound to the old link", protocol.MethodMemberSignInsExport, `{"passphrase":"made-up","inventory":"i","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"seal without a binding", protocol.MethodMemberSignInsExport, `{"passphrase":"made-up","inventory":"i"}`, protocol.CodeInvalidParams},
+	} {
+		if _, perr := b.Call(ctx, tc.method, json.RawMessage(tc.params)); perr == nil || perr.Code != tc.code {
+			t.Fatalf("%s = %v, want code %d", tc.name, perr, tc.code)
+		}
+	}
+	if got := calls.Load(); got != sent {
+		t.Fatalf("server received %d calls after the relink, want none", got-sent)
+	}
+	if _, perr := b.Call(ctx, protocol.MethodMemberSignInsExport, json.RawMessage(`{"dry_run":true}`)); perr != nil {
+		t.Fatalf("a list without a passphrase = %v", perr)
+	}
+	if _, perr := b.Call(ctx, protocol.MethodMemberSignInsExport, json.RawMessage(`{"passphrase":"made-up","inventory":"i","gateway_link":`+strconv.Quote(linkKey(moved))+`}`)); perr != nil {
+		t.Fatalf("a seal bound to the current link = %v", perr)
+	}
+	if got := calls.Load(); got != sent+2 {
+		t.Fatalf("server received %d calls, want 2", got-sent)
+	}
 }
 
 // TestEventsDialFailureFrameIsUnavailable: with a real SSH backend

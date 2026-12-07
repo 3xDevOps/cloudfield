@@ -74,8 +74,10 @@ async function reporter() {
     }, { context: sandbox })
   })
   await module.evaluate()
+  const hooks = {}
   const context = {
     location: { directory: '/workspace' },
+    session: { async hook(name, handler) { hooks[name] = handler } },
     permission: { async list({ sessionID }, { signal }) {
       listCalls.push({ sessionID, signal })
       if (listResults.length) return listResults.shift()(signal)
@@ -96,7 +98,7 @@ async function reporter() {
   }
   let dispose = module.namespace.default.setup(context)
   return {
-    reports, warnings, permissions, listCalls,
+    reports, warnings, permissions, listCalls, hooks,
     dispose() { dispose() },
     reload() { dispose = module.namespace.default.setup(context) },
     exit() { process.emit('exit') },
@@ -146,6 +148,26 @@ function latest(h, state, requests) {
   assert.equal(h.reports.at(-1).state, state)
   assert.deepEqual(h.reports.at(-1).input_updates, [{ operation: 'replace', requests }])
 }
+
+// A turn's own report can reach the server before an unawaited working
+// report and be overwritten by it (#2106).
+test('V2 prompt waits until working reached the server', async t => {
+  const h = await reporter()
+  t.after(h.dispose)
+  assert.equal(typeof h.hooks.prompt, 'function', 'no prompt hook registered')
+  let admitted = false
+  const prompt = Promise.resolve(h.hooks.prompt({ sessionID: 'root' })).then(() => { admitted = true })
+  await flush()
+  assert.equal(h.reports.at(-1)?.state, 'working')
+  assert.equal(admitted, false, 'the prompt went on before the working report finished')
+  await h.drain()
+  await prompt
+  assert.equal(admitted, true)
+  await h.emit('session.execution.started', { sessionID: 'root' })
+  await h.emit('session.execution.succeeded', { sessionID: 'root' })
+  await h.drain()
+  latest(h, 'waiting', [])
+})
 
 test('V2 execution and multiple correlated requests remain independent', async t => {
   const h = await reporter()
@@ -495,23 +517,24 @@ test('V2 deleting one failed session does not cancel another session recovery', 
 test('V2 reports how the last turn ended', async t => {
   const h = await reporter()
   t.after(h.dispose)
-  for (const [type, reason] of [
-    ['session.execution.failed', 'agent failed'],
-    ['session.execution.interrupted', 'turn cancelled'],
-    ['session.execution.succeeded', 'agent idle'],
+  for (const [type, turnEnd] of [
+    ['session.execution.failed', 'failed'],
+    ['session.execution.interrupted', 'cancelled'],
+    ['session.execution.succeeded', 'done'],
   ]) {
     await h.emit('session.execution.started', { sessionID: 'root' })
     await h.emit(type, { sessionID: 'root' })
     await h.drain()
     assert.equal(h.reports.at(-1).state, 'waiting')
-    assert.equal(h.reports.at(-1).reason, reason)
+    assert.equal(h.reports.at(-1).turn_end, turnEnd)
+    assert.equal(h.reports.at(-1).reason, undefined)
   }
   await h.emit('session.execution.started', { sessionID: 'root' })
   await h.emit('session.execution.started', { sessionID: 'child' })
   await h.emit('session.execution.succeeded', { sessionID: 'root' })
   await h.emit('session.execution.failed', { sessionID: 'child' })
   await h.drain()
-  assert.equal(h.reports.at(-1).reason, 'agent idle')
+  assert.equal(h.reports.at(-1).turn_end, 'done')
   await h.emit('session.execution.started', { sessionID: 'old' })
   await h.emit('session.execution.started', { sessionID: 'old-child' })
   await h.emit('session.execution.failed', { sessionID: 'old' })
@@ -519,5 +542,5 @@ test('V2 reports how the last turn ended', async t => {
   await h.emit('session.execution.succeeded', { sessionID: 'new' })
   await h.emit('session.execution.succeeded', { sessionID: 'old-child' })
   await h.drain()
-  assert.equal(h.reports.at(-1).reason, 'agent idle')
+  assert.equal(h.reports.at(-1).turn_end, 'done')
 })

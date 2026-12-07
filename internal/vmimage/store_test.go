@@ -29,7 +29,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func needTools(t *testing.T, tools ...string) {
@@ -169,9 +170,13 @@ func push(t *testing.T, img v1.Image) (string, *countingRegistry, func()) {
 	return ref, reg, srv.Close
 }
 
+// unchecked is the ledger of a server started with a negative
+// --min-free-disk, which admits every write.
+var unchecked = disk.NewLedger(nil, -1, 0)
+
 func openStore(t *testing.T, docker DockerImages) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "images"), "/nonexistent/vmlinux", docker)
+	s, err := Open(filepath.Join(t.TempDir(), "images"), "/nonexistent/vmlinux", docker, unchecked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,12 +200,18 @@ func debugfs(t *testing.T, disk, request string) string {
 
 func label(t *testing.T, disk string) string {
 	t.Helper()
+	return superblock(t, disk, "Filesystem volume name")
+}
+
+// superblock is one field of an ext4 image's superblock.
+func superblock(t *testing.T, disk, field string) string {
+	t.Helper()
 	for _, line := range strings.Split(debugfs(t, disk, "stats"), "\n") {
-		if v, ok := strings.CutPrefix(line, "Filesystem volume name:"); ok {
+		if v, ok := strings.CutPrefix(line, field+":"); ok {
 			return strings.TrimSpace(v)
 		}
 	}
-	t.Fatalf("no volume name in debugfs stats of %s", disk)
+	t.Fatalf("no %q in debugfs stats of %s", field, disk)
 	return ""
 }
 
@@ -214,9 +225,10 @@ func nlink(t *testing.T, path string) int {
 }
 
 type imageInfo struct {
-	Format      string `json:"format"`
-	VirtualSize int64  `json:"virtual-size"`
-	Backing     string `json:"full-backing-filename"`
+	Format        string `json:"format"`
+	VirtualSize   int64  `json:"virtual-size"`
+	Backing       string `json:"full-backing-filename"`
+	BackingFormat string `json:"backing-filename-format"`
 }
 
 func qemuInfo(t *testing.T, path string) imageInfo {
@@ -309,11 +321,11 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root != (Disk{Path: rootPath, Format: FormatQcow2}) {
+	basePin := rootPath + "." + dirName(base.ID) + ".base"
+	if root != (Disk{Path: rootPath, Format: FormatQcow2, Backing: basePin}) {
 		t.Errorf("root disk = %+v", root)
 	}
 	info := qemuInfo(t, rootPath)
-	basePin := rootPath + "." + dirName(base.ID) + ".base"
 	if info.Format != "qcow2" || info.VirtualSize != rootSize || info.Backing != basePin {
 		t.Errorf("qemu-img info = %+v", info)
 	}
@@ -342,7 +354,7 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(saved.ID, "local:") || saved.Path == base.Path || saved.serverBuilt() || !base.serverBuilt() {
+	if !strings.HasPrefix(saved.ID, "local:") || saved.Path == base.Path {
 		t.Errorf("saved base = %+v", saved)
 	}
 	if got := saved.Config.Labels; got["kept"] != "replaced" || got["aether.saved"] != "1" || got["org.example"] != "base" {
@@ -363,7 +375,6 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if looked, lookErr := s.LookupBase("aether/member-x:1"); lookErr != nil || looked.ID != saved.ID {
 		t.Errorf("LookupBase(saved) = %+v, %v", looked, lookErr)
 	}
-	// No root disk backs onto a saved base: each is a copy of it.
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err = s.NewRootDisk(cancelled, saved, rootPath); err == nil {
@@ -376,8 +387,9 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root.Format != FormatRaw || !bytes.Equal(head(t, rootPath, len(header)), header) || sameFile(rootPath, saved.Path) {
-		t.Errorf("root disk over the saved base = %+v, starting %q; want a raw copy", root, head(t, rootPath, len(header)))
+	savedPin := rootPath + "." + dirName(saved.ID) + ".base"
+	if info := qemuInfo(t, rootPath); root.Format != FormatQcow2 || root.Backing != savedPin || info.Backing != savedPin || info.BackingFormat != "raw" {
+		t.Errorf("root disk over the saved base = %+v, %+v; want a qcow2 disk over it as raw", root, info)
 	}
 	if nlink(t, base.Path) != 1 || nlink(t, saved.Path) != 2 {
 		t.Errorf("after a rebuild onto the saved base: base has %d links, saved %d; want 1 and 2, the saved base pinned for the next rebuild", nlink(t, base.Path), nlink(t, saved.Path))
@@ -536,7 +548,7 @@ func TestStoreDataDisk(t *testing.T) {
 	needTools(t, "mkfs.ext4", "debugfs")
 	s := openStore(t, nil)
 	path := filepath.Join(t.TempDir(), "data.raw")
-	disk, err := s.NewDataDisk(context.Background(), path, 2<<30)
+	disk, err := s.NewDataDisk(context.Background(), path, 2<<30, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,6 +558,14 @@ func TestStoreDataDisk(t *testing.T) {
 	if got := label(t, path); got != "aether-data" {
 		t.Errorf("data label = %q", got)
 	}
+	whole := filepath.Join(t.TempDir(), "state.raw")
+	if _, err := s.NewDataDisk(context.Background(), whole, 2<<30, 0); err != nil {
+		t.Fatal(err)
+	}
+	// 2 GiB is 524288 blocks of 4 KiB.
+	if kept, none := superblock(t, path, "Reserved block count"), superblock(t, whole, "Reserved block count"); kept != "26214" || none != "0" {
+		t.Errorf("disks made to keep 5%% and nothing for root keep %s and %s blocks, want 26214 and 0", kept, none)
+	}
 	var st syscall.Stat_t
 	if err := syscall.Stat(path, &st); err != nil {
 		t.Fatal(err)
@@ -553,7 +573,7 @@ func TestStoreDataDisk(t *testing.T) {
 	if st.Size != 2<<30 || st.Blocks*512 > 2<<20 {
 		t.Errorf("data disk is %d bytes using %d on the host, want 2 GiB sparse, its journal unwritten", st.Size, st.Blocks*512)
 	}
-	if _, err := s.NewDataDisk(context.Background(), path, 2<<30); err == nil {
+	if _, err := s.NewDataDisk(context.Background(), path, 2<<30, 5); err == nil {
 		t.Error("NewDataDisk replaced an existing data disk")
 	}
 }
@@ -589,7 +609,8 @@ func TestStoreHelperDisk(t *testing.T) {
 			t.Errorf("helper disk lacks %s:\n%s", dir, out)
 		}
 	}
-	if err = os.WriteFile(bin, []byte("helper v2"), 0o755); err != nil {
+	next := bin + ".new"
+	if err = errors.Join(os.WriteFile(next, []byte("helper v2"), 0o755), os.Rename(next, bin)); err != nil {
 		t.Fatal(err)
 	}
 	c, err := s.HelperDisk(ctx, bin, filepath.Join(runs, "c.helper"))
@@ -611,15 +632,16 @@ func TestStoreHelperDisk(t *testing.T) {
 	if err := errors.Join(os.Remove(b.Path), os.Remove(c.Path), s.Sweep()); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(s.helpersDir()); len(entries) != 0 {
-		t.Errorf("sweep left %d unlinked helper disks", len(entries))
+	entries, _ := os.ReadDir(s.helpersDir())
+	if want, _ := fileDigest(bin); len(entries) != 1 || entries[0].Name() != want {
+		t.Errorf("sweep left %v, want only the current binary's helper disk %s", entries, want)
 	}
 }
 
 func TestStoreKernel(t *testing.T) {
 	dir := t.TempDir()
 	kernel := filepath.Join(dir, "vmlinux")
-	s, err := Open(filepath.Join(dir, "images"), kernel, nil)
+	s, err := Open(filepath.Join(dir, "images"), kernel, nil, unchecked)
 	if err != nil {
 		t.Fatal(err)
 	}

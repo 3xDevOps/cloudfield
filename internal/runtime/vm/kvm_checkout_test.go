@@ -3,25 +3,29 @@
 package vm
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
 // The checkout tests boot real session VMs as kvm_integration_test.go does,
@@ -35,6 +39,12 @@ type checkoutHost struct {
 	git   *gitengine.Engine
 	repos string
 	diffs <-chan events.Event
+	// newGit makes the git engine a server start makes over the same
+	// repositories and checkouts.
+	newGit func() (*gitengine.Engine, error)
+	// cpus and memory size the VMs boot starts, when set.
+	cpus   float64
+	memory int64
 }
 
 func newCheckoutHost(t *testing.T) *checkoutHost {
@@ -43,7 +53,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	if dir == "" || kernel == "" || server == "" || os.Geteuid() != 0 {
 		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER and run as root to boot real VMs")
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,21 +69,33 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	}
 	h.diffs = sub.Events()
 	h.e = newEngine(Config{
-		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server,
-		CheckoutDisks: func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
-			return h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
-		},
+		DataDir: dir, Images: images, Monitor: []string{server, MonitorCommand}, Helper: server, MinFreeDisk: -1,
+		CheckoutDisks: hostCheckouts{h},
 	}, SystemdUnits{}, dialHelper)
 	vms := &Runtime{vms: h.e}
-	h.git, err = gitengine.New(gitengine.Config{
-		ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
-		VM: &gitengine.VM{Disks: images, Guest: vms.Git},
-	})
-	if err != nil {
+	h.newGit = func() (*gitengine.Engine, error) {
+		return gitengine.New(gitengine.Config{
+			ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
+			VM: &gitengine.VM{Disks: images, Guest: vms.Git},
+		})
+	}
+	if h.git, err = h.newGit(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.git.Close() })
 	return h
+}
+
+// hostCheckouts is the git engine h has now, which is made after the VM
+// engine and again for a server restart.
+type hostCheckouts struct{ h *checkoutHost }
+
+func (c hostCheckouts) VMCheckoutDisk(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
+	return c.h.git.VMCheckoutDisk(ctx, path, target, uid, gid)
+}
+
+func (c hostCheckouts) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, bool, error) {
+	return c.h.git.VMCheckout(key, uid, gid)
 }
 
 func hostGit(t *testing.T, dir string, args ...string) string {
@@ -114,7 +136,7 @@ func (h *checkoutHost) session(t *testing.T, ws domain.WorkspaceID, key, base st
 	t.Helper()
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), domain.RunID(key)) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +154,7 @@ func (h *checkoutHost) boot(t *testing.T, key, checkout, user string, mounts ...
 	spec := runtime.Spec{
 		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: user,
 		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
+		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: cmp.Or(h.cpus, 2), MemoryLimitBytes: cmp.Or(h.memory, 1<<30),
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace", Mounts: mounts,
 	}
 	start := time.Now()
@@ -181,7 +203,7 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	key := prefix + "-a"
 	run := domain.RunID(key)
 	branch := h.sh(t, key, "git symbolic-ref --short HEAD")
-	if !strings.HasPrefix(branch, "aether/run-") {
+	if !strings.HasPrefix(branch, "cloudfield/run-") {
 		t.Fatalf("checkout is on %q, not its run branch", branch)
 	}
 	if owner := h.sh(t, key, "stat -c %u:%g /workspace /workspace/src/0/f0.txt /workspace/.git/index | sort -u"); owner != "1000:1000" {
@@ -245,7 +267,9 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	// Pause freezes the session, not the VM: a writer in it stops, exec is
 	// refused, and git still serves the checkout, so a close can commit a
 	// paused session as it commits a paused container.
-	h.sh(t, key, "(while [ ! -e stop ]; do date +%s%N > tick; sleep 0.05; done) >/dev/null 2>&1 &")
+	// The writer renames each tick into place, so a pause never lands on an
+	// empty file.
+	h.sh(t, key, "date +%s%N > tick; (while [ ! -e stop ]; do date +%s%N > tick.new && mv tick.new tick; sleep 0.05; done) >/dev/null 2>&1 &")
 	tick := func() string {
 		t.Helper()
 		got, readErr := h.git.FilesRead(ctx, ws, run, "", "tick", 0)
@@ -265,7 +289,7 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if _, _, _, err = h.e.exec(ctx, key, []string{"true"}, "/"); err == nil {
 		t.Fatal("exec into a paused session was not refused")
 	}
-	if patch, err = h.git.RunPatch(ctx, run, gitengine.PatchRequest{}); err != nil || patch.Recorded || !strings.Contains(patch.Text, "+++ b/tick") {
+	if patch, err = h.git.RunPatch(ctx, run, gitengine.PatchRequest{}); err != nil || patch.Recorded || !strings.Contains(patch.Text, "+++ b/tick\n") {
 		t.Fatalf("patch of a paused session = %+v, %v", patch, err)
 	}
 	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
@@ -285,7 +309,7 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if now := tick(); now == frozen {
 		t.Fatal("a resumed session does not write")
 	}
-	h.sh(t, key, "touch stop && sleep 0.3 && rm -f stop tick")
+	h.sh(t, key, "touch stop && sleep 0.3 && rm -f stop tick tick.new")
 
 	// Finalize's order: the main process exits, then the last snapshot, the
 	// commit, publication and evidence, then the VM goes.
@@ -305,7 +329,7 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if err != nil || published != final {
 		t.Fatalf("publish after the final commit = %s, %v", published, err)
 	}
-	if author := hostGit(t, repo, "log", "-1", "--format=%an <%ae>|%cn|%P", "refs/heads/"+branch); author != "Member <member@localhost>|Aether|"+head {
+	if author := hostGit(t, repo, "log", "-1", "--format=%an <%ae>|%cn|%P", "refs/heads/"+branch); author != "Member <member@localhost>|Cloudfield|"+head {
 		t.Fatalf("published final commit: %s", author)
 	}
 	if files := hostGit(t, repo, "ls-tree", "-r", "--name-only", final); !strings.Contains(files, "after-commit.txt") || !strings.Contains(files, "uploads/blob.bin") {
@@ -325,11 +349,27 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if read, err = h.git.FilesRead(ctx, ws, run, "", "after-commit.txt", 0); err != nil || string(read.Content) != "after\n" {
 		t.Fatalf("files read of an ended session = %+v, %v", read, err)
 	}
-	if err := h.git.RemoveRunCheckout(ctx, run); err != nil {
+	if err = h.git.RemoveRunCheckout(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(store, "objects", "info", "alternates")); !os.IsNotExist(err) {
-		t.Fatalf("removed checkout's history still borrows the workspace's objects: %v", err)
+	t.Logf("history store of the removed checkout: %s", strings.Join(strings.Fields(hostGit(t, store, "count-objects", "-vH")), " "))
+	fork, last := hostGit(t, store, "rev-parse", "refs/aether/base"), hostGit(t, store, "rev-parse", "refs/aether/published")
+	if pin := hostGit(t, repo, "rev-parse", "refs/aether/sessions/"+key); pin != fork {
+		t.Fatalf("the workspace pins %s for the history, not its fork point %s", pin, fork)
+	}
+	// The workspace drops the session's commits, which the history borrowed
+	// while the VM ran; main keeps the fork point for the tests after this.
+	unrelated := hostGit(t, repo, "commit-tree", "-m", "unrelated", hostGit(t, repo, "hash-object", "-t", "tree", "-w", "/dev/null"))
+	for _, ref := range strings.Fields(hostGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/heads/")) {
+		if ref != "refs/heads/main" {
+			hostGit(t, repo, "update-ref", ref, unrelated)
+		}
+	}
+	hostGit(t, repo, "reflog", "expire", "--expire=now", "--all")
+	hostGit(t, repo, "gc", "--prune=now", "--quiet")
+	if patch, err = h.git.RunPatch(ctx, run, gitengine.PatchRequest{From: fork, To: last}); err != nil ||
+		!strings.Contains(patch.Text, "+two") || !strings.Contains(patch.Text, "+++ b/after-commit.txt") {
+		t.Fatalf("history of a removed checkout after its workspace pruned the session's commits = %+v, %v", patch, err)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(h.repos), "checkouts", key, "disk.qcow2")); !os.IsNotExist(err) {
 		t.Fatalf("removed checkout's disk remains: %v", err)
@@ -343,8 +383,15 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 // killed during a commit: nothing it started may outlive it, and the run
 // must be picked back up.
 func TestKVMGitServiceBesideAFullSession(t *testing.T) {
+	files := 40000
+	if v := os.Getenv("AETHER_VM_TEST_GIT_FILES"); v != "" {
+		if n, err := strconv.Atoi(v); err != nil || n < 1 {
+			t.Fatalf("AETHER_VM_TEST_GIT_FILES=%q is not a positive number of files", v)
+		} else {
+			files = n
+		}
+	}
 	h := newCheckoutHost(t)
-	const files = 40000
 	ws := domain.WorkspaceID("wscheckout" + strconv.Itoa(files))
 	base := h.workspace(t, ws, files)
 	key := fmt.Sprintf("run-vmgit-%x", time.Now().Unix())
@@ -367,11 +414,25 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	// Page cache is reclaimable, so only the git cgroup's anonymous memory
 	// competes with the helper's reserve: sample its peak while git works.
 	h.sh(t, key, `(peak=0; while [ ! -e /tmp/anon-stop ]; do while read -r k v; do [ "$k" = anon ] && [ "$v" -gt "$peak" ] && peak=$v && echo $peak > /tmp/anon-peak; done < /sys/fs/cgroup/git/memory.stat; sleep 0.05; done) >/dev/null 2>&1 &`)
+	sampled := h.sampleGitSteps(t, key)
+	copies := h.watchServerCopies(t, key)
 	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
 	start := time.Now()
-	// 31 seconds on the KVM test host; CI's nested VMs are slower.
-	waitDiff(t, h.diffs, "big.bin", 3*time.Minute)
-	snapshot := time.Since(start)
+	// 31 seconds on the KVM test host for 40,000 files; CI's nested VMs
+	// are slower.
+	arrived, previous := h.waitWholeChange(t, key, files, max(3*time.Minute, time.Duration(files)*3*time.Minute/40000))
+	snapshot := arrived.Sub(start)
+	if previous.IsZero() {
+		t.Logf("the whole change arrived %s after git step sampling began, with no run.diff with a tree before it", arrived.Sub(sampled))
+	} else {
+		t.Logf("the whole change arrived %s after git step sampling began, the run.diff with a tree before it at %s", arrived.Sub(sampled), previous.Sub(sampled))
+	}
+	if first, last, n := copies(previous, arrived); n == 0 {
+		t.Logf("the server recorded the snapshot of %d files with no object copy seen", files)
+	} else {
+		t.Logf("the server recorded the snapshot of %d files %s after the last of %d object copies seen since the previous tree began, %s after the first",
+			files, arrived.Sub(last), n, arrived.Sub(first))
+	}
 	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
 	start = time.Now()
 	commit, err := h.git.CommitAll(t.Context(), run, "aether: a task", member, nil)
@@ -450,6 +511,191 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	}
 }
 
+// TestKVMHelperOutlivesConnectionsHungUpAtBirth checks that PID 1 keeps
+// the console as descriptors 1 and 2 (docs/vm-guest.md#boot). Then it
+// hangs connections to the helper up as soon as they open, as a wake
+// resets a new connection that reuses a saved one's ports, and requires
+// the guest to survive them. The engine's own connection is closed first,
+// so a hung-up one can take its descriptor.
+func TestKVMHelperOutlivesConnectionsHungUpAtBirth(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wshangup")
+	key := fmt.Sprintf("run-vmhangup-%x", time.Now().Unix())
+	h.session(t, ws, key, h.workspace(t, ws, 1))
+	api, err := h.e.helper(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only root may read PID 1's descriptors.
+	code, fds, err := h.e.runAsRoot(t.Context(), api, rec, []string{"/bin/sh", "-c", "readlink -v /proc/1/fd/1; readlink -v /proc/1/fd/2"})
+	if err != nil || code != 0 || fds != "/dev/console\n/dev/console\n" {
+		t.Fatalf("PID 1's descriptors 1 and 2: %d %v %q", code, err, fds)
+	}
+	h.e.forgetHelper(key)
+	socket := h.e.path(key, vsockSocket)
+	// An OK shows the helper is listening before the hang-ups below.
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = fmt.Fprintf(conn, "CONNECT %d\n", guest.APIPort)
+	reply, err := bufio.NewReader(conn).ReadString('\n')
+	_ = conn.Close()
+	if !strings.HasPrefix(reply, "OK ") {
+		t.Fatalf("CONNECT %d: %q, %v%s", guest.APIPort, reply, err, h.e.logTail(key))
+	}
+	for range 10 {
+		// A failed dial is left to the checks below.
+		if conn, err = net.Dial("unix", socket); err == nil {
+			_, _ = fmt.Fprintf(conn, "CONNECT %d\n", guest.APIPort)
+			_ = conn.Close()
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// After an exec, so a death at the last hang-up has shown.
+	code, _, errOut, err := h.e.exec(t.Context(), key, []string{"/bin/sh", "-c", "true"}, "/workspace")
+	if rebooted := h.e.rebooted(key); rebooted || err != nil || code != 0 {
+		t.Fatalf("after the hang-ups: rebooted %t, exec %d %v %s%s", rebooted, code, err, errOut, h.e.logTail(key))
+	}
+}
+
+// waitWholeChange waits for a run.diff of key whose tree, as the server
+// recorded it, holds all of big.bin's 100 MiB and the line "changed" added
+// to each of the files under src, as the tests' edit writes them. It
+// returns when that run.diff arrived, and when the run.diff of key with a
+// tree before it did, or the zero time.
+func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, within time.Duration) (arrived, previous time.Time) {
+	t.Helper()
+	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
+	git := func(args ...string) string {
+		out, _ := exec.Command("git", append([]string{"-C", store}, args...)...).Output()
+		return strings.TrimSpace(string(out))
+	}
+	timeout := time.After(within)
+	for {
+		select {
+		case ev := <-h.diffs:
+			at := time.Now()
+			tree := ev.Payload.(events.RunDiffPayload).Tree
+			if ev.RunID != domain.RunID(key) || tree == "" {
+				continue
+			}
+			last := fmt.Sprintf("src/%d/f%d.txt", (files-1)%200, files-1)
+			whole := git("cat-file", "-s", tree+":big.bin") == strconv.Itoa(100<<20) &&
+				git("cat-file", "-p", tree+":"+last) == fmt.Sprintf("file %d\nchanged", files-1)
+			if whole {
+				stats := strings.Split(git("diff", "--numstat", "--no-renames", "refs/aether/base", tree, "--", "src"), "\n")
+				whole = len(stats) == files && !slices.ContainsFunc(stats, func(line string) bool { return !strings.HasPrefix(line, "1\t0\t") })
+			}
+			if whole {
+				return at, previous
+			}
+			previous = at
+		case <-timeout:
+			t.Fatalf("no run.diff whose tree holds all of big.bin and the %d edited files", files)
+		}
+	}
+}
+
+// watchServerCopies notes, every 50 ms until the test ends, when each copy
+// of a VM's objects into key's snapshot store on the server begins: its
+// quarantine, objects/tmp_objdir-incoming-*, appears. copies returns the
+// first and last such begin after from and no later than to, and how many
+// there were.
+func (h *checkoutHost) watchServerCopies(t *testing.T, key string) (copies func(from, to time.Time) (first, last time.Time, n int)) {
+	t.Helper()
+	objects := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap", "objects")
+	var mu sync.Mutex
+	seen := map[string]time.Time{}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			entries, _ := os.ReadDir(objects)
+			now := time.Now()
+			mu.Lock()
+			for _, entry := range entries {
+				if _, ok := seen[entry.Name()]; !ok && strings.HasPrefix(entry.Name(), "tmp_objdir-incoming-") {
+					seen[entry.Name()] = now
+				}
+			}
+			mu.Unlock()
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(done)
+		<-stopped
+	})
+	return func(from, to time.Time) (first, last time.Time, n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, at := range seen {
+			if !at.After(from) || at.After(to) {
+				continue
+			}
+			n++
+			if first.IsZero() || at.Before(first) {
+				first = at
+			}
+			if at.After(last) {
+				last = at
+			}
+		}
+		return first, last, n
+	}
+}
+
+// gitStepsSampler samples the git commands of the git service in the VM
+// every 100 ms into /tmp/git-steps, until /tmp/steps-stop exists.
+const gitStepsSampler = `(while [ ! -e /tmp/steps-stop ]; do now=$(date +%s%N); ` +
+	`for p in $(cat /sys/fs/cgroup/git/cgroup.procs); do c=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null) && echo "$now $p $c"; done; ` +
+	`sleep 0.1; done) >> /tmp/git-steps 2>/dev/null &`
+
+// gitStepsSummary prints each run of one git command gitStepsSampler saw:
+// when it began after the sampling did, how long it lasted and how many
+// processes ran it.
+const gitStepsSummary = `awk '
+BEGIN { n = split("ls-files update-index add write-tree ls-tree diff hash-object rev-parse cat-file pack-objects for-each-ref update-ref index-pack read-tree commit-tree merge-base check-ignore", k, " "); for (i = 1; i <= n; i++) known[k[i]] = 1 }
+function flush() { if (cur != "") printf "%s at %.1fs for %.1fs, %d processes\n", cur, (begin - first) / 1000, (last - begin) / 1000, procs }
+{ if (first == "") first = $1 / 1e6
+  label = ""; for (i = 3; i <= NF; i++) if ($i in known) { label = $i; break }
+  if (label == "") next
+  now = $1 / 1e6
+  if (label != cur || now - last > 1000) { flush(); cur = label; begin = now; procs = 0; split("", seen) }
+  if (!($2 in seen)) { seen[$2] = 1; procs++ }
+  last = now }
+END { flush() }' /tmp/git-steps`
+
+// sampleGitSteps starts gitStepsSampler in the VM of key and logs its
+// summary once the test ends, failed or not. It returns when sampling began.
+func (h *checkoutHost) sampleGitSteps(t *testing.T, key string) time.Time {
+	t.Helper()
+	began := time.Now()
+	h.sh(t, key, gitStepsSampler)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		code, out, errOut, err := h.e.exec(ctx, key, []string{"/bin/sh", "-c", "touch /tmp/steps-stop; sleep 0.2; " + gitStepsSummary}, "/workspace")
+		if err != nil || code != 0 {
+			t.Logf("git steps in the VM: %d %v: %s", code, err, errOut)
+			return
+		}
+		t.Logf("git steps in the VM, from the start of sampling:\n%s", out)
+	})
+	return began
+}
+
 func waitDiff(t *testing.T, diffs <-chan events.Event, path string, within time.Duration) {
 	t.Helper()
 	timeout := time.After(within)
@@ -466,6 +712,41 @@ func waitDiff(t *testing.T, diffs <-chan events.Event, path string, within time.
 			t.Fatalf("no run.diff with %s", path)
 		}
 	}
+}
+
+func TestKVMPreparedCheckoutDiskOutlivesItsLastCheckout(t *testing.T) {
+	h := newCheckoutHost(t)
+	const files = 2000
+	ws := domain.WorkspaceID("wskept" + strconv.Itoa(files))
+	base := h.workspace(t, ws, files)
+	prefix := fmt.Sprintf("run-vmkp-%x", time.Now().Unix())
+	built := h.session(t, ws, prefix+"-a", base)
+	prepared := filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+base+"-1000-1000", "disk.raw")
+	before, err := os.Stat(prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The session's final commit, as finalize makes it, lets its checkout go.
+	if _, err = h.git.CommitAll(t.Context(), domain.RunID(prefix+"-a"), "aether: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.e.destroy(t.Context(), prefix+"-a"); err != nil {
+		t.Fatal(err)
+	}
+	// A retained checkout links to the prepared disk too; only the kept
+	// link is left once it is removed.
+	if err = h.git.RemoveRunCheckout(t.Context(), domain.RunID(prefix+"-a")); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.e.cfg.Images.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	kept := h.session(t, ws, prefix+"-b", base)
+	after, err := os.Stat(prepared)
+	if err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("the prepared disk of the base was built again after its only checkout was removed: %v", err)
+	}
+	t.Logf("%d files: creating the VM took %s with the prepared checkout disk built in it, and %s for the next session after the first one's VM and checkout were removed", files, built, kept)
 }
 
 func hasEntry(entries []gitengine.TreeEntry, name string) bool {

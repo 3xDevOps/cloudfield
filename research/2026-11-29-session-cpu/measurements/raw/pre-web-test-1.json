@@ -1,0 +1,40 @@
+{
+ "label": "pre-web-test-1",
+ "command": [
+  "python3",
+  "/workspace/research/2026-11-29-session-cpu/scripts/burn.py",
+  "20"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 20.0,
+ "user_s": 18.7,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.94,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 18.15,
+  "nice": 0.0,
+  "system": 0.38,
+  "idle": 0.0,
+  "iowait": 0.0,
+  "irq": 0.0,
+  "softirq": 0.01,
+  "steal": 1.5
+ },
+ "psi_cpu_delta_s": {
+  "some": 1.99,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.05,
+  "full": 0.0
+ },
+ "psi_memory_delta_s": {
+  "some": 0.0,
+  "full": 0.0
+ }
+}

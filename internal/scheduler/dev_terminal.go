@@ -20,13 +20,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // DevelopmentPTYHost is optional so a runtime without owned executions cannot
@@ -51,8 +51,9 @@ type runTerminalSet struct {
 	ContainerID runtime.ID              `json:"container_id"`
 	Closed      bool                    `json:"closed"`
 	Terminals   map[string]*runTerminal `json:"terminals"`
-	// deferred is set while the recovery of terminals waits for the paused
-	// container, which takes no exec, to resume.
+	// deferred is set while terminals wait for the next load to take them
+	// up: the paused container, which takes no exec, has to resume first,
+	// or the context of their recovery ended before the container answered.
 	deferred bool
 }
 
@@ -210,7 +211,12 @@ func (s *Scheduler) recoverRunTerminalLocked(ctx context.Context, run domain.Run
 	execution, err := managed.RecoverExec(ctx, terminal.Identity)
 	if err != nil {
 		terminal.Unavailable = err.Error()
-		if errors.Is(err, runtime.ErrNotFound) {
+		// A runtime cut short while it reads an exit record reports the
+		// execution not found, which proves nothing once ctx has ended.
+		switch {
+		case ctx.Err() != nil:
+			set.deferred = true
+		case errors.Is(err, runtime.ErrNotFound):
 			terminalGone(terminal, err)
 		}
 		return
@@ -596,7 +602,16 @@ func (s *Scheduler) RecoverDevelopmentTerminals(ctx context.Context, run domain.
 	lock := s.lockForShell(run)
 	lock.Lock()
 	defer lock.Unlock()
-	_, err := s.loadRunTerminalsLocked(ctx, run)
+	set, err := s.loadRunTerminalsLocked(ctx, run)
+	taken := 0
+	if set != nil {
+		for _, terminal := range set.Terminals {
+			if terminal.Exec != nil {
+				taken++
+			}
+		}
+	}
+	runtime.Part(ctx, "terminals", "terminals", taken)
 	return err
 }
 
@@ -710,29 +725,44 @@ func (s *Scheduler) ReopenDevelopmentTerminals(ctx context.Context, run domain.R
 	return s.persistRunTerminalsLocked(run, set)
 }
 
-func (s *Scheduler) DetachDevelopmentTerminals(ctx context.Context) error {
+// DetachDevelopmentTerminals lets go of every terminal at a shutdown, all at
+// once, and takes up none a wake left for later: a guest that does not
+// answer holds the shutdown up for one bound, not one per terminal.
+func (s *Scheduler) DetachDevelopmentTerminals() error {
 	s.mu.Lock()
-	runs := make([]domain.RunID, 0, len(s.runShellTerminals))
-	for run := range s.runShellTerminals {
-		runs = append(runs, run)
-	}
+	runs := slices.Collect(maps.Keys(s.runShellTerminals))
 	s.mu.Unlock()
-	var errs []error
-	for _, run := range runs {
-		lock := s.lockForShell(run)
-		lock.Lock()
-		set, err := s.loadRunTerminalsLocked(ctx, run)
-		if err == nil {
-			for _, terminal := range set.Terminals {
-				errs = append(errs, releaseTerminal(terminal))
-				terminal.Generation = 0
-				terminal.Unavailable = "PTY detached on server shutdown; command was not stopped"
-			}
-			err = s.persistRunTerminalsLocked(run, set)
-		}
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	fail := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
 		errs = append(errs, err)
-		lock.Unlock()
 	}
+	for _, run := range runs {
+		wg.Go(func() {
+			lock := s.lockForShell(run)
+			lock.Lock()
+			defer lock.Unlock()
+			s.mu.Lock()
+			set := s.runShellTerminals[run]
+			s.mu.Unlock()
+			var released sync.WaitGroup
+			for _, terminal := range set.Terminals {
+				released.Go(func() {
+					fail(releaseTerminal(terminal))
+					terminal.Generation = 0
+					terminal.Unavailable = "PTY detached on server shutdown; command was not stopped"
+				})
+			}
+			released.Wait()
+			fail(s.persistRunTerminalsLocked(run, set))
+		})
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 

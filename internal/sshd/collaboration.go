@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/collab"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // RoomService is the transport seam for the durable run-room service.
@@ -163,7 +164,7 @@ func roomMessageTarget(s *Server, ctx context.Context, raw json.RawMessage) (per
 	return target, nil
 }
 
-func (s *Server) runRoomList(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	rooms, perr := s.rooms()
 	if perr != nil {
 		return nil, perr
@@ -178,11 +179,73 @@ func (s *Server) runRoomList(ctx context.Context, _ domain.MemberID, raw json.Ra
 	if err := validateCollaborationPage(p.Before, p.Limit); err != nil {
 		return nil, err
 	}
+	if p.IdempotencyKey != "" {
+		// The key is looked up under the caller, so it finds no one else's
+		// message and cannot tell a key another member used from one nobody
+		// did.
+		lookup, ok := s.cfg.Store.(interface {
+			GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
+		})
+		if !ok {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.room.list: this server's store cannot look a message up by idempotency_key"}
+		}
+		if len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes {
+			return nil, invalidParams("idempotency_key is too long")
+		}
+		msg, err := lookup.GetRoomMessageByIdempotency(ctx, member, domain.RunID(p.RunID), p.IdempotencyKey)
+		if errors.Is(err, store.ErrNotFound) {
+			return protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}, ByKey: true}, nil
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if msg.Resolution == store.RoomResolutionDeleted {
+			// A deleted comment is left out of the room; its key answers
+			// with what remains of it.
+			msg.Body, msg.Attachments = "", nil
+		}
+		messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}
+		s.markBehindTurn(messages, time.Now())
+		return protocol.RoomMessageListResult{Messages: messages, ByKey: true}, nil
+	}
 	page, err := rooms.List(ctx, domain.WorkspaceID(p.WorkspaceID), domain.RunID(p.RunID), p.Before, p.Limit)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RoomMessagePageFromStore(page), nil
+	result := protocol.RoomMessagePageFromStore(page)
+	s.markBehindTurn(result.Messages, time.Now())
+	return result, nil
+}
+
+// markBehindTurn marks each steer its agent's session holds queued behind a
+// running turn: behind_turn_steerable when the agent can take it into that
+// turn now, and behind_turn_since once it has waited there for
+// collab.QueuedBehindTurnAfter at now, by the session's clock as the notice
+// goes. It reads each run's queue once.
+func (s *Server) markBehindTurn(messages []protocol.RoomMessage, now time.Time) {
+	queues := map[string]map[string]acphost.Behind{}
+	for i := range messages {
+		m := &messages[i]
+		if m.State != protocol.RoomMessageSent || m.AgentDelivery != string(store.AgentQueued) {
+			continue
+		}
+		queue, read := queues[m.RunID]
+		if !read {
+			queue = map[string]acphost.Behind{}
+			for _, b := range s.cfg.Runs.QueuedBehindTurn(domain.RunID(m.RunID)) {
+				queue[b.Tag] = b
+			}
+			queues[m.RunID] = queue
+		}
+		behind, ok := queue[m.ID]
+		if !ok {
+			continue
+		}
+		m.BehindTurnSteerable = behind.Steerable
+		if now.Sub(behind.QueuedAt) >= collab.QueuedBehindTurnAfter {
+			m.BehindTurnSince = collaborationTime(behind.TurnStartedAt)
+		}
+	}
 }
 
 func (s *Server) runRoomStatus(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -228,6 +291,15 @@ func (s *Server) runRoomStatus(ctx context.Context, member domain.MemberID, raw 
 
 func collaborationTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// messageVia marks a message the member's assistant sends with
+// domain.ViaAssistant.
+func messageVia(ctx context.Context) context.Context {
+	if fromAssistant(ctx) {
+		return domain.WithVia(ctx, domain.ViaAssistant)
+	}
+	return ctx
+}
+
 func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	rooms, perr := s.rooms()
 	if perr != nil {
@@ -235,6 +307,9 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	}
 	p, perr := decodeParams[protocol.RunRoomPostParams](raw)
 	if perr != nil {
+		return nil, perr
+	}
+	if perr = assistantLease(ctx, protocol.MethodRunRoomPost, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
 		return nil, perr
 	}
 	if p.WorkspaceID == "" || p.RunID == "" || p.Body == "" || p.IdempotencyKey == "" {
@@ -286,7 +361,7 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	if p.Anchor != nil {
 		input.Anchor = &store.RoomAnchor{Kind: p.Anchor.Kind, Path: p.Anchor.Path, StartLine: p.Anchor.StartLine, EndLine: p.Anchor.EndLine, TranscriptOffset: p.Anchor.TranscriptOffset}
 	}
-	result, err := rooms.Post(ctx, input)
+	result, err := rooms.Post(messageVia(ctx), input)
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
@@ -353,7 +428,7 @@ func (s *Server) runRoomResolve(ctx context.Context, member domain.MemberID, raw
 }
 
 func roomMutationResult(result collab.Result) protocol.RunRoomPostResult {
-	out := protocol.RunRoomPostResult{Receipt: string(result.Receipt), Outcome: result.Outcome}
+	out := protocol.RunRoomPostResult{Receipt: string(result.Receipt), Outcome: result.Outcome, NotDelivered: result.NotDelivered}
 	if result.Message != nil {
 		out.Message = protocol.RoomMessageFromStore(result.Message)
 	}
@@ -493,6 +568,8 @@ func collaborationRPCError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "collaboration operation denied"}
 	case errors.Is(err, collab.ErrInvalidRequest), errors.Is(err, collab.ErrInvalidAttachment), errors.Is(err, collab.ErrInvalidAnchor):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "invalid collaboration request"}
+	case errors.Is(err, collab.ErrWakeNotTyped):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, store.ErrRoomMessageResolveConflict):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "room message already resolved with a different outcome"}
 	case errors.Is(err, evidence.ErrExpired):

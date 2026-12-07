@@ -1,0 +1,48 @@
+{
+ "label": "test-norace-p4-2",
+ "command": [
+  "go",
+  "test",
+  "-p",
+  "4",
+  "-count=1",
+  "-json",
+  "-parallel",
+  "16",
+  "-timeout",
+  "60m",
+  "./..."
+ ],
+ "exit": 1,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 667.6,
+ "user_s": 168.3,
+ "sys_s": 36.4,
+ "cpu_over_wall": 0.31,
+ "max_rss_mib": 697,
+ "machine_stat_delta_s": {
+  "user": 134.57,
+  "nice": 0.0,
+  "system": 45.73,
+  "idle": 45.61,
+  "iowait": 375.07,
+  "irq": 0.0,
+  "softirq": 0.32,
+  "steal": 54.51
+ },
+ "psi_cpu_delta_s": {
+  "some": 141.95,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 566.63,
+  "full": 376.62
+ },
+ "psi_memory_delta_s": {
+  "some": 3.99,
+  "full": 2.29
+ }
+}

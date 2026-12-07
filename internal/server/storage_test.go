@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/disk"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestServerDiskDurableOwnershipAndPrivacy(t *testing.T) {
@@ -223,7 +223,7 @@ func TestHistoryRetentionIsIndependentOfCheckout(t *testing.T) {
 	if err := s.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
-	deps := Deps{Store: s.db, Runs: s.sched, DataDir: root, Config: Config{CheckoutTTL: time.Hour}}
+	deps := Deps{Store: s.db, Spares: s.db.WithSpares(), Runs: s.sched, DataDir: root, Config: Config{CheckoutTTL: time.Hour}}
 	for _, checkout := range []string{filepath.Join(root, "checkouts", string(run.ID)), ""} {
 		run.Worktree = checkout
 		if err := s.db.UpdateRun(t.Context(), run); err != nil {
@@ -264,13 +264,18 @@ func TestServerDiskAttributesContainerSizes(t *testing.T) {
 	if err := s.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
+	spare := &domain.Run{WorkspaceID: workspace.ID, MemberID: admin.ID, Harness: "fake", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: true}
+	if err := s.db.CreateRun(t.Context(), spare); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
 	rt := sizedRuntime{calls: &calls, release: make(chan struct{}), sizes: map[string]uint64{
 		"terminal:" + string(admin.ID):       2 << 20,
 		string(run.ID):                       47 << 30,
+		string(spare.ID):                     3 << 20,
 		"harness-update-" + string(admin.ID): 5,
 	}}
-	gauge := newStorageGauge(Deps{Store: s.db, Runtime: rt, DataDir: root})
+	gauge := newStorageGauge(Deps{Store: s.db, Spares: s.db.WithSpares(), Runtime: rt, DataDir: root})
 	read := func() disk.Usage {
 		t.Helper()
 		u, err := gauge.Usage(t.Context())

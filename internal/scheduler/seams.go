@@ -4,11 +4,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // UseBaseCapture attaches the base-capture service, built after the scheduler.
@@ -39,16 +40,43 @@ type EvidencePurger interface {
 
 // TeamMemory builds the team memory brief a run launched in workspace by
 // member carries, leaving run out of it; empty when there is nothing to say.
+// KnowledgePack is the context pack session p.RunID gets, as reader may
+// see it, where the workspace's knowledge switch selects the pack, at the
+// version version gives its hash.
 type TeamMemory interface {
 	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, run domain.RunID) (string, error)
+	KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (pack, route protocol.KnowledgeContextResult, err error)
 }
 
 type GitEngine interface {
-	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string) (checkoutPath, branch string, err error)
-	WorkspaceBranchExists(ctx context.Context, ws domain.WorkspaceID, branch string) (bool, error)
-	WorkspaceBranchCommit(ctx context.Context, ws domain.WorkspaceID, branch string) (commit string, err error)
+	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error)
+	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
+	// which has no branch in the workspace's repository until a launch
+	// claims it.
+	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error)
+	// SwitchSpareBase makes spare session run, whose checkout in its VM
+	// nothing has written to, the session a launch from commit on
+	// baseBranch would have made, and returns the steps it took.
+	SwitchSpareBase(ctx context.Context, run domain.RunID, commit, baseBranch string) ([]guest.Step, error)
+	// NameRunBranch makes spare session run the branch a launch of task
+	// reserves and returns its name. The branch in the checkout is the
+	// caller's to rename.
+	NameRunBranch(ctx context.Context, run domain.RunID, task string) (branch string, err error)
+	// ReleaseSpareBranch deletes what spare session run holds in the
+	// repository of ws, the branch of a claim that did not finish included.
+	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error
 	CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error)
 	PublishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error)
+	// PublishKept publishes a kept checkout's commits as checkout cleanup
+	// does, never over a branch a member moved elsewhere or deleted.
+	PublishKept(ctx context.Context, run domain.RunID) error
+	// RetryRefusedPublish publishes again what an ended session's refused
+	// publish kept (gitengine.Engine.RetryRefusedPublish).
+	RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, owner domain.WorkspaceID) error
+	// PublishRefusalNote is what an ended session's page says about r.
+	PublishRefusalNote(r domain.PublishRefusal) string
+	// PublishRefusalCommand raises r's workspace bound enough for r.
+	PublishRefusalCommand(r domain.PublishRefusal) string
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
@@ -57,10 +85,14 @@ type GitEngine interface {
 	// IsVMCheckout reports a checkout on a disk of the session's VM, whose
 	// files the VM's own user already owns.
 	IsVMCheckout(run domain.RunID) bool
+	// HostCheckout reports a checkout that is a directory on the server and
+	// outlives the session's sandbox; false when that cannot be told.
+	HostCheckout(run domain.RunID) bool
 }
 
 type PTYHost interface {
 	StartSession(ctx context.Context, key ptyhost.SessionKey, att runtime.Attachment) error
+	StartFreshSession(ctx context.Context, key ptyhost.SessionKey, att runtime.Attachment) error
 	SessionGeneration(key ptyhost.SessionKey) uint64
 	StopSession(ctx context.Context, key ptyhost.SessionKey) error
 	RemoveRunTranscripts(ctx context.Context, run domain.RunID) error
@@ -70,7 +102,9 @@ type PTYHost interface {
 	ActiveSessions(prefix string) []ptyhost.SessionKey
 	LastOutput(key ptyhost.SessionKey) (time.Time, bool)
 	LastInput(key ptyhost.SessionKey) (time.Time, bool)
+	Drafting(key ptyhost.SessionKey) time.Time
 	LastLine(ctx context.Context, run domain.RunID, wait time.Duration) (string, error)
 	Inject(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error
+	InjectPasted(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error
 	Annotate(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error
 }

@@ -23,9 +23,9 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await wizard.repository.continue().click()
   await wizard.agent.skip().click()
   const nav = (target: Page) => target.getByRole('navigation', { name: 'Main navigation' })
-  await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Home', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Environment terminal' })
-  await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
   await expect(dock).toHaveCount(0)
 
   await nav(page).getByRole('button', { name: 'Environment', exact: true }).click()
@@ -73,7 +73,15 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await page.keyboard.press('Control+Equal')
   await expect.poll(fontSize).toBe('14px')
 
+  // Reload away from the terminal and open it once the saved-state banner
+  // has gone: the banner leaving resizes a mounted terminal, and xterm drops
+  // its selection on a row change. The workspace's name paints together
+  // with the banner, so once it shows, no banner means the state is fresh.
+  await nav(page).getByRole('button', { name: 'Home', exact: true }).click()
+  await expect(dock).toHaveCount(0)
   await page.reload()
+  await expect(page.getByRole('button', { name: /^Workspace: project/ })).toBeVisible()
+  await expect(page.getByText(/^Saved state from /)).toHaveCount(0)
   await nav(page).getByRole('button', { name: 'Environment', exact: true }).click()
   // The reattach's spinner has not necessarily mounted yet, so wait for the
   // rows the size is read off rather than for the spinner to go.
@@ -88,6 +96,18 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await find.fill('aether-found-me')
   await find.press('Enter')
   await expect(dock.locator('.xterm-selection div').first()).toBeVisible()
+
+  // With the focus on the page, the copy shortcut still copies the
+  // terminal's selection. Read off the copy event, since clipboard-read is
+  // not granted.
+  await page.evaluate(() => {
+    window.addEventListener('copy', (event) => {
+      document.body.dataset.copied = event.clipboardData?.getData('text/plain')
+    }, { once: true })
+    ;(document.activeElement as HTMLElement).blur()
+  })
+  await page.keyboard.press('ControlOrMeta+C')
+  await expect(page.locator('body')).toHaveAttribute('data-copied', 'aether-found-me')
 
   await find.fill('no-such-output')
   await find.press('Enter')
@@ -135,7 +155,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
     await touchContext.close()
   }
 
-  await nav(page).getByRole('button', { name: 'Board', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(dock).toHaveCount(0)
   await nav(page).getByRole('button', { name: 'Environment', exact: true }).click()
   await expect(dock.locator('.xterm-rows')).toBeVisible({ timeout: 60_000 })

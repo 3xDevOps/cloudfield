@@ -15,16 +15,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 // sessionCgroup is the cgroup whose pids.max is the session's process
 // limit. Processes start in its procs child: cgroup v2 lets only a leaf hold
 // processes once dockerd puts its containers beside it.
 type sessionCgroup struct {
-	dir   string
-	procs *os.File
-	limit atomic.Int64
+	dir       string
+	procs     *os.File
+	limit     atomic.Int64
+	memoryMax uint64
 }
 
 // sessionCgroupParent is the cgroup dockerd puts nested containers under.
@@ -42,9 +44,10 @@ const sessionReserve = 48 << 20
 // for it.
 const gitReserve = 96 << 20
 
-// newSessionCgroup keeps the helper's reserve, and with git the git
-// service's, beyond what was in use or held free out of the session.
-func newSessionCgroup(root string, git bool) (*sessionCgroup, error) {
+// newSessionCgroup gives the session the memory limit the server sized the
+// VM for, but never the helper's reserve, nor with git the git service's,
+// beyond what was in use or held free; 0 means all the rest.
+func newSessionCgroup(root string, git bool, limit uint64) (*sessionCgroup, error) {
 	if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
 		return nil, fmt.Errorf("enable the pids and memory controllers: %w", err)
 	}
@@ -65,15 +68,55 @@ func newSessionCgroup(root string, git bool) (*sessionCgroup, error) {
 	if available <= reserve {
 		return nil, fmt.Errorf("cap the session's memory: %d MiB is available and %d MiB stays outside the session", available>>20, reserve>>20)
 	}
-	limit := strconv.FormatUint(available-reserve, 10)
-	if err = os.WriteFile(filepath.Join(dir, "memory.max"), []byte(limit), 0); err != nil {
+	memoryMax := available - reserve
+	if limit > 0 {
+		memoryMax = min(memoryMax, limit)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "memory.max"), []byte(strconv.FormatUint(memoryMax, 10)), 0); err != nil {
 		return nil, fmt.Errorf("cap the session's memory: %w", err)
+	}
+	if err = newAgentCgroup(dir, procs); err != nil {
+		return nil, fmt.Errorf("create the agent's cgroup: %w", err)
 	}
 	f, err := os.Open(procs)
 	if err != nil {
 		return nil, err
 	}
-	return &sessionCgroup{dir: dir, procs: f}, nil
+	return &sessionCgroup{dir: dir, procs: f, memoryMax: memoryMax}, nil
+}
+
+// agentMemoryMin is the memory of the agent's cgroup that the session's own
+// limit never reclaims: what a long-running Claude Code and its adapter hold.
+// It protects only memory the agent uses, so a small agent takes nothing
+// from the session.
+const agentMemoryMin = 512 << 20
+
+// agentPids are the processes and threads the agent's cgroup may hold on top
+// of the session's process limit.
+const agentPids = 256
+
+// newAgentCgroup creates the agent leaf beside procs in the session cgroup
+// dir, where an agent's keeper puts itself (acpkeeper.AgentCgroup), and lets
+// any session process move itself from there to procs, as the keeper's
+// command wrapper does: the kernel asks for write access to cgroup.procs of
+// the destination and of the common ancestor.
+func newAgentCgroup(dir, procs string) error {
+	agent := filepath.Join(dir, "agent")
+	if err := os.Mkdir(agent, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(agent, "memory.min"), []byte(strconv.Itoa(agentMemoryMin)), 0); err != nil {
+		return err
+	}
+	for _, d := range []string{dir, procs} {
+		if err := os.Chmod(filepath.Join(d, "cgroup.procs"), 0o666); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // gitCgroupDir holds the git service and every git it runs: beside the
@@ -93,14 +136,18 @@ func newGitCgroup(root string) (*os.File, error) {
 	return os.Open(dir)
 }
 
-// setLimit sets the session's process limit; 0 is unlimited.
+// setLimit sets the session's process limit; 0 is unlimited. The limit is
+// procs's, and the session's is agentPids above it, so processes that fill
+// procs leave the agent room to start one.
 func (c *sessionCgroup) setLimit(limit int64) error {
-	value := "max"
+	work, session := "max", "max"
 	if limit > 0 {
-		value = strconv.FormatInt(limit, 10)
+		work, session = strconv.FormatInt(limit, 10), strconv.FormatInt(limit+agentPids, 10)
 	}
-	if err := os.WriteFile(filepath.Join(c.dir, "pids.max"), []byte(value), 0); err != nil {
-		return fmt.Errorf("set the process limit: %w", err)
+	for name, value := range map[string]string{"pids.max": session, "procs/pids.max": work} {
+		if err := os.WriteFile(filepath.Join(c.dir, name), []byte(value), 0); err != nil {
+			return fmt.Errorf("set the process limit: %w", err)
+		}
 	}
 	c.limit.Store(max(limit, 0))
 	return nil
@@ -140,8 +187,9 @@ func (c *sessionCgroup) freeze(ctx context.Context, frozen bool) error {
 	}
 }
 
-// readStats counts the whole VM, which is the session: memory in use is
-// what the kernel could not hand back without reclaim.
+// readStats counts CPU for the whole VM, and memory for the session
+// cgroup, whose limit the session's OOM kills happen at; without it, for
+// the whole VM, as what the kernel could not hand back without reclaim.
 func readStats(cgroup *sessionCgroup) (*guestpb.StatsReply, error) {
 	meminfo, err := readCounters("/proc/meminfo", 1024)
 	if err != nil {
@@ -180,6 +228,10 @@ func readStats(cgroup *sessionCgroup) (*guestpb.StatsReply, error) {
 		if stats.Pids, err = strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64); err != nil {
 			return nil, fmt.Errorf("pids.current: %w", err)
 		}
+		if stats.MemoryBytes, err = sysstats.CgroupWorkingSet(cgroup.dir); err != nil {
+			return nil, err
+		}
+		stats.MemoryLimitBytes = cgroup.memoryMax
 		stats.PidsLimit = uint64(cgroup.limit.Load())
 	}
 	stats.OomKills = kills - min(browser["oom_kill"], kills)

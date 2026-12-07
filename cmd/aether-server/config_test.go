@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/server"
-	"github.com/3xDevOps/Aether/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
 
 func TestApplyConfigFilePrecedence(t *testing.T) {
@@ -22,7 +22,7 @@ func TestApplyConfigFilePrecedence(t *testing.T) {
 	if err := fs.Parse([]string{"-addr", ":2400"}); err != nil {
 		t.Fatal(err)
 	}
-	from, err := applyConfigFile(fs, path, false)
+	_, from, err := applyConfigFile(fs, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestApplyConfigFileMissingOptionalPathIsSilent(t *testing.T) {
 	if err := fs.Parse(nil); err != nil {
 		t.Fatal(err)
 	}
-	from, err := applyConfigFile(fs, filepath.Join(t.TempDir(), "absent.conf"), true)
+	_, from, err := applyConfigFile(fs, filepath.Join(t.TempDir(), "absent.conf"), true)
 	if err != nil {
 		t.Fatalf("a missing config at the default path must not fail: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestApplyConfigFileMissingRequiredPathFails(t *testing.T) {
 	if err := fs.Parse(nil); err != nil {
 		t.Fatal(err)
 	}
-	_, err := applyConfigFile(fs, filepath.Join(t.TempDir(), "absent.conf"), false)
+	_, _, err := applyConfigFile(fs, filepath.Join(t.TempDir(), "absent.conf"), false)
 	if err == nil {
 		t.Fatal("a config path the operator named that does not exist must be an error")
 	}
@@ -115,7 +115,7 @@ func TestConfigSetSessionRuntimeVMNamesVMInstall(t *testing.T) {
 	if err := configSet(&out, path, "session-runtime", "vm"); err != nil {
 		t.Fatal(err)
 	}
-	if want := "apply it with:\n  aether-server vm install --config " + path + " && systemctl restart aether-server\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "apply it with:\n  cloudfield-server vm install --config " + path + " && systemctl restart aether-server\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("config set session-runtime vm printed:\n%s\nwant it to end with:\n%s", out.String(), want)
 	}
 }
@@ -199,7 +199,7 @@ func TestBrowserImageConfigRoundTripAndPrecedence(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.config {
-				if _, err := applyConfigFile(fs, path, false); err != nil {
+				if _, _, err := applyConfigFile(fs, path, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -350,5 +350,22 @@ func TestConfigEditRejectsAnEditThatBreaksTheFile(t *testing.T) {
 	err := configEdit(&out, path)
 	if err == nil || !strings.Contains(err.Error(), "min-free-disc") {
 		t.Fatalf("err = %v, want it to name the unknown key", err)
+	}
+}
+
+func TestServeFlagsReadBothVariableNames(t *testing.T) {
+	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "")
+	t.Setenv("CLOUDFIELD_AGENT_DEFINITIONS", "")
+	t.Setenv("AETHER_BROWSER_IMAGE", "old/browser:1")
+	t.Setenv("AETHER_AGENT_DEFINITIONS", `{"old":{}}`)
+	o := serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
+	if *o.browserImage != "old/browser:1" || *o.agentDefinitions != `{"old":{}}` {
+		t.Errorf("AETHER_ values not read: browser %q, definitions %q", *o.browserImage, *o.agentDefinitions)
+	}
+
+	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "new/browser:2")
+	o = serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
+	if *o.browserImage != "new/browser:2" {
+		t.Errorf("browser image = %q, want the CLOUDFIELD_ value to win", *o.browserImage)
 	}
 }

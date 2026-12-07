@@ -7,7 +7,7 @@ import { PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { needsYouConditions, openAction, type NeedsYouTarget, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, replyRefused, type NeedsYouTarget, type PrimaryAction } from '@/lib/needs-you'
 import type { BoardCard } from '@/routes/board/selectors'
 import { defaultView, runRoute, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
@@ -47,10 +47,15 @@ const saveReply = (patch: Partial<Reply>) => useReply.setState(({ reply }) => ({
 
 let sends = 0
 
+export const noLongerAnswers = 'A message no longer answers what this session needs. Open it instead.'
+
 const targetView: Partial<Record<NeedsYouTarget, RunView>> = { changes: 'changes', terminal: 'terminal' }
 
 // The view that shows a request depends on the run's mode, unknown until its record loads.
 export function targetRoute(run: Pick<RunRecord, 'id'> | RunRecord, target: NeedsYouTarget | undefined): Route {
+  // A question is answered where Needs you shows it, the only place with its answers.
+  const question = target === 'question' ? useStore.getState().askItems?.[run.id]?.question : undefined
+  if (question) return { name: 'needs-you', params: { question } }
   const view = target === 'request' ? ('mode' in run ? defaultView(run) : undefined) : target && targetView[target]
   return runRoute(run.id, view)
 }
@@ -110,11 +115,13 @@ export function ReplyComposer({
   const sending = Boolean(reply?.sending)
   const error = reply?.error
   const leftOutside = useRef(false)
+  // A need can change under an open composer to a stall a message does not answer.
+  const replies = !replyRefused(card.run)
 
   const send = async () => {
     const reply = useReply.getState().reply
     const payload = reply?.text.trim()
-    if (!reply || reply.runId !== runId || !payload || reply.sending) return
+    if (!replies || !reply || reply.runId !== runId || !payload || reply.sending) return
     const request = reply.request?.payload === payload ? reply.request : { payload, key: crypto.randomUUID() }
     const attempt = ++sends
     saveReply({ request, sending: attempt, error: undefined })
@@ -124,7 +131,13 @@ export function ReplyComposer({
       const result = await api.runInject(card.run.id, payload, request.key)
       const state = result.receipt ?? result.message.state
       const label = `Message ${deliveryLabel(result).toLowerCase()}`
-      if (state === 'not_sent' || state === 'uncertain') toast.error(label)
+      const reason = result.message.failure?.message
+      // A refused message keeps its draft under a fresh key, so a resend tries again.
+      if (state === 'not_sent') {
+        if (current()) saveReply({ sending: undefined, request: undefined, error: reason ? `${label}: ${reason}` : label })
+        return
+      }
+      if (state === 'uncertain') toast.error(label)
       else toast.success(label)
       if (!current()) return
       setReplying(runId, false)
@@ -176,11 +189,12 @@ export function ReplyComposer({
             {error}
           </p>
         )}
+        {!replies && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={sending || !text.trim()}>
+          <Button type="submit" size="sm" disabled={!replies || sending || !text.trim()}>
             {sending ? 'Sending…' : 'Send'}
           </Button>
         </div>

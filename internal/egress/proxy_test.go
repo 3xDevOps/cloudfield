@@ -6,20 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type fakeNetwork map[netip.Addr]string
@@ -33,6 +35,24 @@ func (f fakeNetwork) EgressCreationKey(_ context.Context, ip netip.Addr) (string
 		return key, nil
 	}
 	return "", runtime.ErrNotFound
+}
+
+// gatewayNetwork has a gateway and lists nothing, as the VM runtime's does.
+type gatewayNetwork struct {
+	fakeNetwork
+	gateway netip.Addr
+}
+
+func (g gatewayNetwork) EgressGateway(context.Context, bool) (netip.Addr, error) {
+	return g.gateway, nil
+}
+
+// daemonNetwork is a Docker daemon's egress network, which other servers'
+// containers may be on too.
+type daemonNetwork struct{ gatewayNetwork }
+
+func (d daemonNetwork) EgressCreationKeys(context.Context) ([]string, error) {
+	return slices.Collect(maps.Values(d.fakeNetwork)), nil
 }
 
 type fakeStore struct {
@@ -277,7 +297,7 @@ func TestProxyClosesTunnelsToDeniedHosts(t *testing.T) {
 
 func TestProxyDeniesOtherHosts(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{netip.MustParseAddr("127.0.0.1"): "run-1"})
-	const denied = "aether: egress to denied.test denied; allow it with aether workspace env egress allow --workspace ws-1 denied.test"
+	const denied = "cloudfield: egress to denied.test denied; allow it with cloudfield workspace env egress allow --workspace ws-1 denied.test"
 
 	for range 2 {
 		resp, body, _, _ := tp.connect(t, "denied.test:443")
@@ -305,7 +325,7 @@ func TestProxyDeniesOtherHosts(t *testing.T) {
 		t.Fatalf("CONNECT wild.test = %s %q; *.wild.test must not match wild.test", resp.Status, body)
 	}
 	resp, body, _, _ = tp.connect(t, "private.wild.test:443")
-	if want := "aether: egress to private.wild.test denied: it resolves to 10.0.0.5"; resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(body, want) {
+	if want := "cloudfield: egress to private.wild.test denied: it resolves to 10.0.0.5"; resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(body, want) {
 		t.Fatalf("CONNECT private.wild.test = %s %q, want 403 starting %q", resp.Status, body, want)
 	}
 
@@ -321,7 +341,7 @@ func TestProxyLimitsAnIsolatedRunToAgentHosts(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{netip.MustParseAddr("127.0.0.1"): "run-1"})
 	tp.store.run.Permission = domain.PermissionIsolated
 
-	const denied = "aether: egress to allowed.test denied; an isolated session reaches only the agents' own hosts"
+	const denied = "cloudfield: egress to allowed.test denied; an isolated session reaches only the agents' own hosts"
 	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusForbidden || body != denied+"\n" {
 		t.Fatalf("CONNECT allowed.test from an isolated session = %s %q, want 403 %q", resp.Status, body, denied)
 	}
@@ -333,8 +353,45 @@ func TestProxyLimitsAnIsolatedRunToAgentHosts(t *testing.T) {
 func TestProxyRefusesUnknownSources(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{})
 	resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port)
-	if want := "aether: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
+	if want := "cloudfield: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
 		t.Fatalf("CONNECT from an unknown source = %s %q, want 403 %q", resp.Status, body, want)
+	}
+}
+
+func TestResumeBindsOnlyForThisServersRuns(t *testing.T) {
+	gateway, ip := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.31.84.2")
+	for _, tc := range []struct {
+		name  string
+		proxy func(*fakeStore) *Proxy
+		bound bool
+	}{
+		{"another server's run on the daemon", func(st *fakeStore) *Proxy {
+			return NewShared(daemonNetwork{gatewayNetwork{fakeNetwork{ip: "run-other"}, gateway}}, st, &fakeBus{})
+		}, false},
+		{"no run on the daemon", func(st *fakeStore) *Proxy {
+			return NewShared(daemonNetwork{gatewayNetwork{fakeNetwork{}, gateway}}, st, &fakeBus{})
+		}, false},
+		{"this server's run on the daemon", func(st *fakeStore) *Proxy {
+			return NewShared(daemonNetwork{gatewayNetwork{fakeNetwork{ip: "run-1"}, gateway}}, st, &fakeBus{})
+		}, true},
+		{"the VM network", func(st *fakeStore) *Proxy {
+			return New(gatewayNetwork{fakeNetwork{}, gateway}, st, &fakeBus{})
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.proxy(&fakeStore{run: domain.Run{ID: "run-1"}})
+			p.port = 0
+			t.Cleanup(func() { _ = p.Close() })
+			if err := p.Resume(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			p.mu.Lock()
+			bound := p.server != nil
+			p.mu.Unlock()
+			if bound != tc.bound {
+				t.Fatalf("proxy listening = %v, want %v", bound, tc.bound)
+			}
+		})
 	}
 }
 

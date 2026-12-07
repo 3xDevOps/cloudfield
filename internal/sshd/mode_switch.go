@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 func init() {
@@ -20,6 +20,9 @@ func init() {
 func (s *Server) runModeSwitch(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunModeSwitchParams](raw)
 	if perr != nil {
+		return nil, perr
+	}
+	if perr = assistantLease(ctx, protocol.MethodRunModeSwitch, p.ACPLease); perr != nil {
 		return nil, perr
 	}
 	mode := domain.LaunchMode(p.Mode)

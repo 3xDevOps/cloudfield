@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	mirrorservice "github.com/3xDevOps/Aether/internal/mirror"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -21,6 +21,7 @@ func init() {
 	registerGuarded(protocol.MethodWorkspaceMirrorRefresh, permissions.WorkspaceAdmin, workspaceTarget, (*Server).workspaceMirrorRefresh)
 	registerGuarded(protocol.MethodWorkspaceMirrorAdopt, permissions.WorkspaceAdmin, workspaceTarget, (*Server).workspaceMirrorAdopt)
 	registerGuarded(protocol.MethodWorkspaceMirrorDisable, permissions.WorkspaceAdmin, workspaceTarget, (*Server).workspaceMirrorDisable)
+	registerGuarded(protocol.MethodWorkspaceMirrorWarm, permissions.Launch, workspaceTarget, (*Server).workspaceMirrorWarm)
 }
 
 // MirrorService is the control-channel and launch view of
@@ -34,6 +35,8 @@ type MirrorService interface {
 	Adopt(context.Context, domain.WorkspaceID, int64, string) (mirrorservice.Result, error)
 	Disable(context.Context, domain.WorkspaceID) (mirrorservice.Result, error)
 	Capture(context.Context, domain.WorkspaceID, string) (mirrorservice.CaptureResult, error)
+	Warm(context.Context, domain.WorkspaceID) error
+	WarmAhead(context.Context, domain.WorkspaceID) error
 }
 
 func (s *Server) mirrors() (MirrorService, *protocol.Error) {
@@ -64,6 +67,24 @@ func (s *Server) workspaceMirrorStatus(ctx context.Context, _ domain.MemberID, p
 		return nil, rpcError(err)
 	}
 	return protocol.WorkspaceMirrorResultFromDomain(result.Mirror, true, result.PublicKey, result.Warning), nil
+}
+
+func (s *Server) workspaceMirrorWarm(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.WorkspaceMirrorParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if s.cfg.Runs != nil {
+		s.cfg.Runs.SpareAhead(member, domain.WorkspaceID(p.WorkspaceID))
+	}
+	svc, perr := s.mirrors()
+	if perr != nil {
+		return nil, perr
+	}
+	if err := svc.WarmAhead(ctx, domain.WorkspaceID(p.WorkspaceID)); err != nil {
+		return nil, rpcError(err)
+	}
+	return struct{}{}, nil
 }
 
 func (s *Server) workspaceMirrorConfigure(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

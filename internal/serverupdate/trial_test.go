@@ -7,13 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // trialEnv is a swap as an update leaves it: the release's binaries in
@@ -238,7 +241,7 @@ func TestRollbackRestoresTheDatabaseOnlyWhenTheSchemaMoved(t *testing.T) {
 		if _, err := os.Stat(snap); migrated == (err == nil) {
 			t.Fatalf("migrated=%v: snapshot present = %v", migrated, err == nil)
 		}
-		if restored := strings.Contains(e.record(t).Error, "database restored to its snapshot of"); restored != migrated {
+		if restored := strings.Contains(e.record(t).Error, "database restored to the copy taken at"); restored != migrated {
 			t.Fatalf("migrated=%v: error %q, want the restore named only when it happened", migrated, e.record(t).Error)
 		}
 	}
@@ -282,7 +285,7 @@ func TestThePreviousBinaryRestoresAMigratedDatabase(t *testing.T) {
 	if got := schemaOf(t, dbPath); got != before {
 		t.Fatalf("schema = %d, want %d", got, before)
 	}
-	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "database restored to its snapshot of") {
+	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "database restored to the copy taken at") {
 		t.Fatalf("record = %+v", rec)
 	}
 }
@@ -394,7 +397,7 @@ type refusingStore struct {
 	calls int
 }
 
-func (r *refusingStore) SetLastServerUpdate(context.Context, store.ServerUpdateAttempt) error {
+func (r *refusingStore) RecordServerUpdateOutcome(context.Context, store.ServerUpdateAttempt, time.Time, domain.MemberID) error {
 	r.calls++
 	return errors.New("database is locked")
 }
@@ -572,9 +575,9 @@ type stagingStore struct {
 	stage func()
 }
 
-func (s stagingStore) SetLastServerUpdate(ctx context.Context, a store.ServerUpdateAttempt) error {
+func (s stagingStore) RecordServerUpdateOutcome(ctx context.Context, a store.ServerUpdateAttempt, swapped time.Time, by domain.MemberID) error {
 	s.stage()
-	return s.Store.SetLastServerUpdate(ctx, a)
+	return s.Store.RecordServerUpdateOutcome(ctx, a, swapped, by)
 }
 
 func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {
@@ -592,4 +595,379 @@ func TestCommitKeepsTheRecordOfAnUpdateStagedMeanwhile(t *testing.T) {
 	if rec := e.record(t); rec.Phase != recordVerifying || rec.ToVersion != "v9.9.9" {
 		t.Fatalf("record = %+v, want the update staged during the commit", rec)
 	}
+}
+
+// hookStore runs afterGet once after the first read of the update state
+// and beforeRecord before each outcome is written.
+type hookStore struct {
+	store.Store
+	afterGet     func()
+	beforeRecord func()
+}
+
+func (h *hookStore) GetServerUpdate(ctx context.Context) (store.ServerUpdate, error) {
+	state, err := h.Store.GetServerUpdate(ctx)
+	if after := h.afterGet; after != nil {
+		h.afterGet = nil
+		after()
+	}
+	return state, err
+}
+
+func (h *hookStore) SetLastServerUpdate(ctx context.Context, last store.ServerUpdateAttempt) error {
+	if h.beforeRecord != nil {
+		h.beforeRecord()
+	}
+	return h.Store.SetLastServerUpdate(ctx, last)
+}
+
+// slotHeld reports whether an update is still applying.
+func (s *Service) slotHeld() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.applying
+}
+
+func TestFailedUpdateIsRecordedBeforeTheSlotIsReleased(t *testing.T) {
+	e := newEnv(t, true)
+	held := false
+	e.svc.cfg.Store = &hookStore{Store: e.db, beforeRecord: func() { held = e.svc.slotHeld() }}
+	if _, _, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow}); err == nil {
+		t.Fatal("the update of a poisoned release succeeded")
+	}
+	if !held {
+		t.Fatal("the applying slot was released before the failure was recorded")
+	}
+	if e.svc.slotHeld() {
+		t.Fatal("the applying slot is still held after the failure")
+	}
+}
+
+func TestUndoneUpdateIsRecordedBeforeTheSlotIsReleased(t *testing.T) {
+	e := newEnv(t, false)
+	held := false
+	e.svc.cfg.Store = &hookStore{Store: e.db, beforeRecord: func() { held = e.svc.slotHeld() }}
+	_, restart, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if !held {
+		t.Fatal("the applying slot was released before the rollback was recorded")
+	}
+	if e.svc.slotHeld() {
+		t.Fatal("the applying slot is still held after the rollback")
+	}
+}
+
+// The binary a trial's rollback restores cannot read new host names, so a
+// trial start writes none until it commits.
+func TestNewHostNamesWaitForTheCommit(t *testing.T) {
+	e := newTrialEnv(t)
+	boot := func() *Trial {
+		t.Helper()
+		trial, err := Boot(e.state, e.host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return trial
+	}
+	if !boot().NewHostNames() {
+		t.Fatal("a start with no swap record may not write new host names")
+	}
+	e.write(t, swapRecord{})
+	db, bus := commitDeps(t, e)
+	first := boot()
+	if first.NewHostNames() {
+		t.Fatal("a trial start may write new host names before it commits")
+	}
+	if _, err := first.Migrated(); err != nil || first.NewHostNames() {
+		t.Fatalf("after Migrated the trial may write new host names (%v)", err)
+	}
+	_ = first.Fail(errors.New("bind: address already in use"))
+	if first.NewHostNames() {
+		t.Fatal("a failed trial start may write new host names")
+	}
+	second := boot()
+	if second.NewHostNames() {
+		t.Fatal("the second start of an uncommitted trial may write new host names")
+	}
+	if err := second.Commit(t.Context(), db, bus); err != nil {
+		t.Fatal(err)
+	}
+	if !second.NewHostNames() {
+		t.Fatal("a committed trial may not write new host names")
+	}
+	if !boot().NewHostNames() {
+		t.Fatal("the start after a commit may not write new host names")
+	}
+}
+
+// A swap record that cannot be read may still say verifying, so the start
+// it does not stop writes no new host names.
+func TestNewHostNamesStayClosedOverAnUnreadableRecord(t *testing.T) {
+	e := newTrialEnv(t)
+	if err := os.MkdirAll(recordPath(e.state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trial.NewHostNames() {
+		t.Fatal("a start over an unreadable swap record may write new host names")
+	}
+}
+
+func TestNewHostNamesAfterARollbackByHand(t *testing.T) {
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{ToVersion: "v9.9.9"})
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !trial.NewHostNames() {
+		t.Fatal("a binary started instead of the one under trial may not write its new host names")
+	}
+}
+
+// The gate opens with the applied swap record, from which no rollback
+// follows, not when the outcome reaches the store; and it is read without
+// waiting for a Commit that is still running.
+func TestNewHostNamesOpenOnceTheSwapIsApplied(t *testing.T) {
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{})
+	db, bus := commitDeps(t, e)
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := Lock(e.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- trial.Commit(t.Context(), db, bus) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for !trial.NewHostNames() {
+		if time.Now().After(deadline) {
+			t.Fatal("the gate did not open while Commit waited for the update lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case err = <-done:
+		t.Fatalf("Commit returned %v while another holder had the update lock", err)
+	default:
+	}
+	unlock()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewHostNamesStayClosedWhenTheCommitIsNotSaved(t *testing.T) {
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{})
+	db, bus := commitDeps(t, e)
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(recordPath(e.state)); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(recordPath(e.state), "blocks-the-rename"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = trial.Commit(t.Context(), db, bus); err == nil {
+		t.Fatal("Commit succeeded without saving the swap record")
+	}
+	if trial.NewHostNames() {
+		t.Fatal("the gate opened though the swap record still says verifying")
+	}
+}
+
+// A swap record from a release before cloudfield.db names aether.db, which
+// may be a link to cloudfield.db: the snapshot goes onto the file the link
+// reaches and the link stays. A link that reaches nothing restores nothing.
+// A file of the operator's named like a staging file is never touched.
+func TestRestoreDatabaseThroughALink(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		links map[string]string
+		file  string
+		fails string
+	}{
+		{name: "regular file", file: "aether.db"},
+		{name: "link", links: map[string]string{"aether.db": "cloudfield.db"}, file: "cloudfield.db"},
+		{name: "link chain", links: map[string]string{"aether.db": "middle.db", "middle.db": "cloudfield.db"}, file: "cloudfield.db"},
+		{name: "dangling link", links: map[string]string{"aether.db": "gone.db"}, fails: "no such file or directory"},
+		{name: "self-link", links: map[string]string{"aether.db": "aether.db"}, fails: "too many links"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			db, snap := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update")
+			for name, target := range tc.links {
+				if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			kept := []string{filepath.Join(dir, "aether.db.restore"), filepath.Join(dir, "cloudfield.db.restore")}
+			files := append([]string{snap, db + "-wal", db + "-shm", filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm")}, kept...)
+			if tc.file != "" {
+				files = append(files, filepath.Join(dir, tc.file))
+			}
+			for _, f := range files {
+				if err := os.WriteFile(f, []byte(filepath.Base(f)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := restoreDatabase(db, snap)
+			for _, f := range kept {
+				if got, rerr := os.ReadFile(f); rerr != nil || string(got) != filepath.Base(f) {
+					t.Errorf("%s holds %q, %v; want it untouched", f, got, rerr)
+				}
+			}
+			if tc.fails != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.fails) {
+					t.Fatalf("restoreDatabase = %v, want an error with %q", err, tc.fails)
+				}
+				if _, serr := os.Stat(snap); serr != nil {
+					t.Fatalf("the snapshot went somewhere: %v", serr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, rerr := os.ReadFile(filepath.Join(dir, tc.file)); rerr != nil || string(got) != "aether.db.pre-update" {
+				t.Fatalf("%s holds %q, %v; want the snapshot", tc.file, got, rerr)
+			}
+			for name, target := range tc.links {
+				if got, lerr := os.Readlink(filepath.Join(dir, name)); lerr != nil || got != target {
+					t.Fatalf("%s links to %q, %v; want %q", name, got, lerr, target)
+				}
+			}
+			sides := []string{snap, db + "-wal", db + "-shm"}
+			if tc.file != "aether.db" {
+				sides = append(sides, filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm"))
+			}
+			for _, side := range sides {
+				if _, serr := os.Lstat(side); !errors.Is(serr, os.ErrNotExist) {
+					t.Fatalf("%s is still there: %v", side, serr)
+				}
+			}
+		})
+	}
+}
+
+// The file the link reaches may be on another filesystem than the snapshot,
+// where no rename can put the snapshot back: the restore is refused before
+// anything is removed.
+func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
+	dir, other := t.TempDir(), "/dev/shm"
+	var a, b syscall.Stat_t
+	if syscall.Stat(dir, &a) != nil || syscall.Stat(other, &b) != nil || a.Dev == b.Dev {
+		t.Skipf("%s is not on another filesystem than %s", other, dir)
+	}
+	other, err := os.MkdirTemp(other, "restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(other) })
+	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(other, "cloudfield.db")
+	if err = os.Symlink(file, db); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{snap, file, file + "-wal", file + "-shm", db + "-wal", db + "-shm"}
+	for _, f := range files {
+		if err = os.WriteFile(f, []byte(filepath.Base(f)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = restoreDatabase(db, snap)
+	if err == nil || !strings.Contains(err.Error(), "on different filesystems") || !strings.Contains(err.Error(), snap) || !strings.Contains(err.Error(), other) {
+		t.Fatalf("restoreDatabase = %v, want a refusal naming %s and %s on different filesystems", err, snap, other)
+	}
+	for _, f := range files {
+		if got, rerr := os.ReadFile(f); rerr != nil || string(got) != filepath.Base(f) {
+			t.Errorf("%s holds %q, %v; want it untouched", f, got, rerr)
+		}
+	}
+	if got, lerr := os.Readlink(db); lerr != nil || got != file {
+		t.Errorf("%s links to %q, %v; want %q", db, got, lerr, file)
+	}
+}
+
+// A rename that fails after the checks leaves the snapshot where it was,
+// and the error says so. A directory where the database should be makes
+// the rename fail.
+func TestRestoreDatabaseKeepsTheSnapshotWhenTheRenameFails(t *testing.T) {
+	dir := t.TempDir()
+	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(dir, "cloudfield.db")
+	if err := os.Symlink("cloudfield.db", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snap, []byte("snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := restoreDatabase(db, snap)
+	if err == nil || !strings.Contains(err.Error(), "the snapshot is intact at "+snap) {
+		t.Fatalf("restoreDatabase = %v, want an error saying the snapshot is intact at %s", err, snap)
+	}
+	if got, rerr := os.ReadFile(snap); rerr != nil || string(got) != "snapshot" {
+		t.Fatalf("the snapshot holds %q, %v; want it intact", got, rerr)
+	}
+}
+
+// Without cp the snapshot is written by VACUUM INTO.
+func TestSnapshotAndRestoreKeepTheDatabaseFileMode(t *testing.T) {
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	db, snap := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update")
+	opened, err := storetest.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = opened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantMode := func(path string, want os.FileMode) {
+		t.Helper()
+		info, serr := os.Stat(path)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %v, want %v", filepath.Base(path), got, want)
+		}
+	}
+	wantMode(db, 0o600)
+	if err = store.SnapshotFile(db, snap); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(snap, 0o600)
+	if err = os.Chmod(snap, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = restoreDatabase(db, snap); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(db, 0o600)
+	opened, err = storetest.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close() //nolint:errcheck // read-only
+	if _, err = opened.SchemaVersion(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(db+"-wal", 0o600)
+	wantMode(db+"-shm", 0o600)
 }

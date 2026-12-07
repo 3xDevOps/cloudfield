@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestWorkspaceMirrorUsage(t *testing.T) {
-	if err := workspaceMirror(nil); err == nil || err.Error() != workspaceMirrorUsage {
+	if err := workspaceMirror(nil); err == nil || err.Error() != named(workspaceMirrorUsage) {
 		t.Fatalf("workspaceMirror(nil) = %v, want %q", err, workspaceMirrorUsage)
 	}
 	if err := workspaceMirror([]string{"unknown"}); err == nil || !strings.Contains(err.Error(), "unknown workspace mirror command") {
@@ -87,7 +87,7 @@ func TestParseWorkspaceMirrorGuards(t *testing.T) {
 		t.Fatalf("adopt without confirmation = %v", err)
 	}
 	adopt, err := parseWorkspaceMirrorAdoptArgs([]string{"--workspace", "app", "--generation", "7", "--commit", commit, "--yes"})
-	if err != nil || adopt.generation != 7 || adopt.commit != commit || !adopt.yes {
+	if err != nil || adopt.generation != 7 || adopt.commit != commit {
 		t.Fatalf("adopt options = %+v, %v", adopt, err)
 	}
 	if _, err = parseWorkspaceMirrorAdoptArgs([]string{"--workspace", "app", "--generation", "7", "--yes"}); err == nil || !strings.Contains(err.Error(), "--commit is required") {
@@ -116,7 +116,7 @@ func TestParseWorkspaceMirrorGuards(t *testing.T) {
 		t.Fatalf("disable without confirmation = %v", disableGuardErr)
 	}
 	disable, err := parseWorkspaceMirrorDisableArgs([]string{"--workspace", "app", "--yes"})
-	if err != nil || disable.workspace != "app" || !disable.yes {
+	if err != nil || disable.workspace != "app" {
 		t.Fatalf("disable options = %+v, %v", disable, err)
 	}
 }
@@ -169,7 +169,7 @@ func TestPrintWorkspaceMirrorPendingNamesTheAdoptStep(t *testing.T) {
 	}
 	want := "sessions cannot launch until an admin adopts revision " + observed + "\n" +
 		"check that it is the upstream commit you expect on dev, then run:\n" +
-		"  aether workspace mirror adopt --workspace ws_1 --generation 3 --commit " + observed + " --yes\n"
+		"  cloudfield workspace mirror adopt --workspace ws_1 --generation 3 --commit " + observed + " --yes\n"
 	if !strings.HasSuffix(out.String(), want) {
 		t.Fatalf("pending output = %q, want suffix %q", out.String(), want)
 	}

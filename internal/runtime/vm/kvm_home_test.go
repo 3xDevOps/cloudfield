@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,9 +22,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/3xDevOps/Aether/internal/guest/guestpb"
-	"github.com/3xDevOps/Aether/internal/guest/home"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const sessionUser = "1000:1000"
@@ -33,7 +34,7 @@ func kvmUserSession(t *testing.T, e *engine, key string, mounts ...runtime.Mount
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, User: sessionUser, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
+		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root", "PATH": "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
 	}
 	start := time.Now()
 	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
@@ -264,6 +265,38 @@ func TestKVMIsolatedHomeWritesOnlyItsLogin(t *testing.T) {
 	}
 }
 
+// TestKVMHomeTakesNoSpaceBelowTheDiskReserve runs a session on a server
+// whose reserve no filesystem has free.
+func TestKVMHomeTakesNoSpaceBelowTheDiskReserve(t *testing.T) {
+	e := kvmEngine(t)
+	e.cfg.MinFreeDisk = math.MaxInt64
+	memberHome := filepath.Join(e.root, "..", "src-reserve")
+	t.Cleanup(func() { _ = os.RemoveAll(memberHome) })
+	writeHome(t, memberHome, map[string]string{"notes": "hello", "login.json": "token-1", "old": "x"})
+	kvmUserSession(t, e, "run-vmhome-r", runtime.Mount{HostPath: memberHome, ContainerPath: "/root"})
+	if out, code := vmRun(t, e, "run-vmhome-r", "head -c 2097152 /dev/zero >> /root/notes"); code == 0 || !strings.Contains(out, "No space left on device") {
+		t.Errorf("a 2 MiB append to the home below the reserve: %d %q", code, out)
+	}
+	if out, code := vmRun(t, e, "run-vmhome-r", "head -c 4 /dev/zero > /root/new"); code == 0 || !strings.Contains(out, "No space left on device") {
+		t.Errorf("a new file in the home below the reserve: %d %q", code, out)
+	}
+	script := "printf HELLO | dd of=/root/notes conv=notrunc status=none && printf token-2 > /root/login.json && rm /root/old && mkdir /root/dir && mv /root/new /root/dir/new && cat /root/notes /root/login.json && truncate -s 2 /root/notes"
+	if out, code := vmRun(t, e, "run-vmhome-r", script); code != 0 || out != "HELLOtoken-2" {
+		t.Errorf("an overwrite, a login written again, a delete, a rename and a truncate below the reserve: %d %q", code, out)
+	}
+	if out, code := vmRun(t, e, "run-vmhome-r", "stat -f -c %a /root"); code != 0 || strings.TrimSpace(out) != "0" {
+		t.Errorf("the home's available blocks below the reserve: %d %q", code, out)
+	}
+	for name, want := range map[string]string{"notes": "HE", "login.json": "token-2", "dir/new": ""} {
+		if data, err := os.ReadFile(filepath.Join(memberHome, name)); err != nil || string(data) != want {
+			t.Errorf("the home's %s holds %q, %v; want %q", name, data, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(memberHome, "old")); err == nil {
+		t.Error("a file deleted below the reserve is still in the home")
+	}
+}
+
 func fileSum(t *testing.T, p string) string {
 	t.Helper()
 	f, err := os.Open(p)
@@ -307,7 +340,7 @@ func TestKVMCacheStartsFromTheMembersLastSession(t *testing.T) {
 	if err := e.stop(t.Context(), "run-vmcache-a", 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("stop, with the cache copied for promotion, took %s", time.Since(start))
+	t.Logf("stop took %s", time.Since(start))
 	for newest() == first {
 		if time.Since(start) > 2*time.Minute {
 			t.Fatal("the stopped session's cache never became the pool's newest")

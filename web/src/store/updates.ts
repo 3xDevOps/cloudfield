@@ -1,6 +1,8 @@
-import { ApiError, type Api, type UpgradeRequired } from '@/lib/api'
+import { ApiError, codeMethodNotFound, type Api, type UpgradeRequired } from '@/lib/api'
+import { capability } from '@/lib/capability'
 import { message } from '@/lib/format'
 import type {
+  AutoUpdate,
   ServerUpdatePayload,
   UpdateApplyResult,
   UpdateBuildStatus,
@@ -19,7 +21,8 @@ export type UpdateTarget =
   | { state: 'check_failed'; error: string; checkedAt?: string; version?: string; unread?: boolean }
   | { state: 'available'; version: string; latest: string; notesUrl?: string }
   | ({ state: 'required' } & UpgradeRequired)
-  | { state: 'scheduled'; latest: string; by: string; byServer?: boolean }
+  // `detail`: why the server took an attempt back and waits again.
+  | { state: 'scheduled'; latest: string; by: string; byServer?: boolean; rule?: AutoUpdate; detail?: string }
   // The server runs a build above its channel's newest and stays on it
   // until the channel reaches it.
   | { state: 'channel_wait'; version: string; build?: number; hotfix?: number; channel: string; latest: string; latestBuild?: number; latestHotfix?: number }
@@ -83,15 +86,16 @@ type Store = {
 }
 
 // Only the newest read of each kind writes, so a click supersedes reads in
-// flight; `pending` counts because reads overlap.
-type Reads = WeakMap<Store, { issued: number; pending: number }>
+// flight; `pending` counts because reads overlap, and `settled` is the
+// newest read that answered.
+type Reads = WeakMap<Store, { issued: number; pending: number; settled: number }>
 const clientReads: Reads = new WeakMap()
 const statusReads: Reads = new WeakMap()
 
 function counter(reads: Reads, store: Store) {
   let c = reads.get(store)
   if (!c) {
-    c = { issued: 0, pending: 0 }
+    c = { issued: 0, pending: 0, settled: 0 }
     reads.set(store, c)
   }
   return c
@@ -101,8 +105,10 @@ export function clientCheckPending(store: Store): boolean {
   return counter(clientReads, store).pending > 0
 }
 
+/** The newest status read is out: its answer will be written, so a later frame makes it ask again. */
 export function serverStatusPending(store: Store): boolean {
-  return counter(statusReads, store).pending > 0
+  const c = counter(statusReads, store)
+  return c.settled < c.issued
 }
 
 /** update.check; `refresh` skips the gateway's cached answer. */
@@ -145,18 +151,26 @@ export async function checkClient(store: Store, client: Api, refresh = false): P
   }
 }
 
-export async function readServerStatus(store: Store, client: Api, refresh = false): Promise<void> {
+/** Resolves to this read's own error, or null once it answered. */
+export async function readServerStatus(store: Store, client: Api, refresh = false): Promise<string | null> {
   const c = counter(statusReads, store)
   const id = ++c.issued
   c.pending += 1
   if (refresh) store.setState({ serverChecking: true })
+  const frames = store.getState().serverUpdateFrames
   try {
     const status = await client.serverUpdateStatus(refresh)
-    if (id === c.issued) store.getState().setServerUpdate(status)
+    if (id !== c.issued) return null
+    // A server.update frame that landed meanwhile may be newer than this answer.
+    if (store.getState().serverUpdateFrames !== frames) return await readServerStatus(store, client, refresh)
+    store.getState().setServerUpdate(status)
+    return null
   } catch (err) {
-    if (id === c.issued) store.getState().setServerUpdateFailed(message(err))
+    if (id === c.issued) store.getState().setServerUpdateFailed(message(err), err instanceof ApiError && err.code === codeMethodNotFound)
+    return message(err)
   } finally {
     c.pending -= 1
+    c.settled = Math.max(c.settled, id)
     if (id === c.issued && store.getState().serverChecking) store.setState({ serverChecking: false })
   }
 }
@@ -242,9 +256,23 @@ export async function applyClientUpdate(store: Store, client: Api): Promise<void
   }
 }
 
+const proven = { 'cfd update': 'cfd', 'cloudfield update': 'cloudfield', 'aether update': 'aether' } as const
+
+/** The client command a person types on this machine: the name the local
+ * gateway's update_command proves runs its binary. A page the server serves
+ * has no update.check, and an older or failed probe sends none: `cloudfield`.
+ * A packaged gateway (the Android app) has no shell, so its commands are
+ * typed on another computer: `cloudfield`. */
+export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' | 'aether' {
+  if (update?.cli.packaged) return 'cloudfield'
+  const command = update?.update_command
+  return (command && Object.hasOwn(proven, command) && proven[command]) || 'cloudfield'
+}
+
 /** What the gate offers in place of a button that could not work. */
 export function manualCommand(update: UpdateStatus | null): string {
-  return update?.install_method === 'manual' ? 'sudo aether update' : 'aether update'
+  const command = update?.update_command ?? 'aether update'
+  return update?.install_method === 'manual' ? `sudo ${command}` : command
 }
 
 export function clientTarget(s: RootState): UpdateTarget {
@@ -284,6 +312,24 @@ export function clientTarget(s: RootState): UpdateTarget {
   return { state: 'unknown' }
 }
 
+/**
+ * Who the sidebar and the desktop prompt for the server's newest release:
+ * nobody while its status is unread; on a server from before the
+ * automatic-updates setting, or one too old to serve the status, everyone
+ * while it is behind; on one with it, super admins for the release in
+ * `prompt` only, until a cancel declines it. A cancel that says why, such
+ * as turning the setting off, declines nothing.
+ */
+export function serverPrompt(s: RootState, server: UpdateTarget): 'everyone' | 'super_admins' | null {
+  if (server.state !== 'available') return null
+  const status = s.serverUpdate
+  if (!status) return s.serverUpdateUnsupported || !capability(s.capabilities).hasMethod('server.update_status') ? 'everyone' : null
+  if (!status.auto_update) return 'everyone'
+  const progress = s.serverUpdateProgress
+  const declined = progress?.phase === 'cancelled' && !progress.detail && progress.version === status.prompt
+  return status.prompt === server.latest && !declined ? 'super_admins' : null
+}
+
 /** The actor of an update the server scheduled itself (internal/serverupdate). */
 const serverActor = 'server'
 
@@ -300,8 +346,18 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
   // The server compares with selfupdate.Behind itself; its answer stands.
   const isBehind = status ? status.update_available : (s.update?.server_behind ?? false)
   switch (progress?.phase) {
-    case 'scheduled':
-      return { state: 'scheduled', latest: target, by: progress.actor_id ?? '', byServer: progress.actor_id === serverActor }
+    case 'scheduled': {
+      // The status's pending record is the newer word on who scheduled it and under which setting.
+      const pending = status?.pending?.version === target ? status.pending : undefined
+      return {
+        state: 'scheduled',
+        latest: target,
+        by: pending ? pending.requested_by : (progress.actor_id ?? ''),
+        byServer: pending ? pending.by_server : progress.actor_id === serverActor,
+        rule: pending ? pending.rule : progress.rule,
+        detail: progress.detail,
+      }
+    }
     case 'preflight':
     case 'applying':
     case 'restarting':
@@ -324,10 +380,12 @@ export function serverTarget(s: RootState, now: number): UpdateTarget {
   }
   // A cancel's own answer outranks the snapshot read before it.
   if (status?.pending && progress?.phase !== 'cancelled') {
-    return { state: 'scheduled', latest: status.pending.version, by: status.pending.requested_by, byServer: status.pending.by_server }
+    return { state: 'scheduled', latest: status.pending.version, by: status.pending.requested_by, byServer: status.pending.by_server, rule: status.pending.rule }
   }
-  if (isBehind && status?.phase === 'failed') return { state: 'failed', latest: target, error: lastError(s) }
-  if (isBehind && status?.phase === 'rolled_back') return { state: 'rolled_back', latest: target, error: lastError(s) }
+  // A prompt for another release outranks the outcome of the last attempt.
+  const settled = isBehind && !(status?.prompt && status.prompt !== status.to_version)
+  if (settled && status?.phase === 'failed') return { state: 'failed', latest: target, error: lastError(s) }
+  if (settled && status?.phase === 'rolled_back') return { state: 'rolled_back', latest: target, error: lastError(s) }
   if (s.serverChecking) return { state: 'checking', version: running }
   if (status?.channel_wait && latest) {
     return {

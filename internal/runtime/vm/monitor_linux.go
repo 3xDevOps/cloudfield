@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/Aether/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 )
 
 const (
@@ -33,14 +33,14 @@ const (
 // of it ends the VM rather than leave it without its home.
 func Monitor(args []string) error {
 	if len(args) != 1 || !filepath.IsAbs(args[0]) {
-		return errors.New("usage: aether-server vm-monitor <vm directory>")
+		return errors.New("usage: cloudfield-server vm-monitor <vm directory>")
 	}
 	dir := args[0]
 	l, err := readLaunch(dir)
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{apiSocket, vsockSocket, fsSocket, eventsFile, homeSocket, consolePipe} {
+	for _, name := range []string{apiSocket, vsockSocket, fsSocket, homeSocket, consolePipe} {
 		if err = os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("vm monitor: remove stale %s: %w", name, err)
 		}
@@ -57,9 +57,10 @@ func Monitor(args []string) error {
 		if err = startVirtiofsd(filepath.Join(dir, fsSocket), root); err != nil {
 			return err
 		}
-		if err = dropShareCaps(); err != nil {
-			return err
-		}
+	}
+	ambient, err := takeUnitID(l.UnitID)
+	if err != nil {
+		return err
 	}
 	served := make(chan error, 1)
 	if l.Home != nil {
@@ -67,17 +68,23 @@ func Monitor(args []string) error {
 		if listenErr != nil {
 			return fmt.Errorf("vm monitor: listen for the file service: %w", listenErr)
 		}
-		go func() { served <- home.Serve(listener, *l.Home) }()
+		// The unit's tmpfs hides the data directory, whose filesystem the
+		// VM's own directory, bound back through it, is on.
+		go func() {
+			served <- home.Serve(listener, *l.Home, home.Reserve{Dir: dir, MinFree: l.MinFreeDisk}, filepath.Join(dir, homeLocksFile))
+		}()
 	}
-	return runHypervisor(l.Args, served, flush)
+	return runHypervisor(l.Args, ambient, served, flush)
 }
 
-// runHypervisor runs Cloud Hypervisor and exits as it does. The unit's stop
-// signals every process in it, so the monitor only waits for its child.
-func runHypervisor(args []string, served <-chan error, flush func()) error {
+// runHypervisor runs Cloud Hypervisor, with ambient as its capabilities,
+// and exits as it does. The unit's stop signals every process in it, so the
+// monitor only waits for its child.
+func runHypervisor(args []string, ambient []uintptr, served <-chan error, flush func()) error {
 	signal.Notify(make(chan os.Signal, 1), unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
 	cmd := exec.Command(cloudHypervisor, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{AmbientCaps: ambient}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("vm monitor: %w", err)
 	}
@@ -278,34 +285,61 @@ func bindShare(target string, s share, idmap *IDMap) error {
 	return nil
 }
 
-// shareCapBits are shareCaps, in the order they can be dropped: CAP_SETPCAP
-// last, since dropping from the bounding set takes it.
-var shareCapBits = []uintptr{unix.CAP_SYS_ADMIN, unix.CAP_SETUID, unix.CAP_SETGID, unix.CAP_MKNOD, unix.CAP_SETFCAP, unix.CAP_SETPCAP}
+// droppedCapBits are idCaps and shareCaps, in the order they can be
+// dropped: CAP_SETPCAP last, since dropping from the bounding set takes it.
+var droppedCapBits = []uintptr{unix.CAP_SYS_ADMIN, unix.CAP_SETUID, unix.CAP_SETGID, unix.CAP_SETPCAP}
 
-// dropShareCaps takes the share's capabilities off every thread of the
-// monitor once its mounts are made and virtiofsd runs, so neither Cloud
-// Hypervisor nor the file service could undo the unit's mounts.
-func dropShareCaps() error {
-	for _, c := range shareCapBits {
+// takeUnitID gives every thread of the monitor the uid and gid id, one of
+// the unit ids, and takes droppedCapBits off them. It returns the
+// capabilities the monitor keeps, which a process it starts needs as
+// ambient ones once it no longer runs as root.
+func takeUnitID(id int) ([]uintptr, error) {
+	// Short, cure first: a run's status shows only the last 149 characters
+	// of a long error (scheduler.publicRunStatusReason).
+	if id == 0 {
+		return nil, fmt.Errorf("vm monitor: restart the server: a server older than this binary wrote %s, with no unit id", launchFile)
+	}
+	if !validUnitID(id) {
+		return nil, fmt.Errorf("vm monitor: %s names unit id %d, outside %d-%d", launchFile, id, firstUnitID, lastUnitID)
+	}
+	for _, c := range droppedCapBits {
 		if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_CAPBSET_DROP, c, 0); errno != 0 {
-			return fmt.Errorf("vm monitor: drop capability %d from the bounding set: %w", c, errno)
+			return nil, fmt.Errorf("vm monitor: drop capability %d from the bounding set: %w", c, errno)
 		}
+	}
+	if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_SET_KEEPCAPS, 1, 0); errno != 0 {
+		return nil, fmt.Errorf("vm monitor: keep capabilities across the change of uid: %w", errno)
+	}
+	if err := syscall.Setgroups(nil); err != nil {
+		return nil, fmt.Errorf("vm monitor: drop supplementary groups: %w", err)
+	}
+	if err := syscall.Setresgid(id, id, id); err != nil {
+		return nil, fmt.Errorf("vm monitor: take gid %d: %w", id, err)
+	}
+	if err := syscall.Setresuid(id, id, id); err != nil {
+		return nil, fmt.Errorf("vm monitor: take uid %d: %w", id, err)
 	}
 	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var data [2]unix.CapUserData
 	if err := unix.Capget(&hdr, &data[0]); err != nil {
-		return fmt.Errorf("vm monitor: read capabilities: %w", err)
+		return nil, fmt.Errorf("vm monitor: read capabilities: %w", err)
 	}
-	for _, c := range shareCapBits {
-		bit := uint32(1) << (c % 32)
-		data[c/32].Effective &^= bit
-		data[c/32].Permitted &^= bit
-		data[c/32].Inheritable &^= bit
+	for _, c := range droppedCapBits {
+		data[c/32].Permitted &^= uint32(1) << (c % 32)
+	}
+	var kept []uintptr
+	for i := range data {
+		data[i].Effective, data[i].Inheritable = data[i].Permitted, data[i].Permitted
+		for b := range uintptr(32) {
+			if data[i].Permitted&(1<<b) != 0 {
+				kept = append(kept, uintptr(i)*32+b)
+			}
+		}
 	}
 	if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); errno != 0 {
-		return fmt.Errorf("vm monitor: drop the share's capabilities: %w", errno)
+		return nil, fmt.Errorf("vm monitor: drop capabilities: %w", errno)
 	}
-	return nil
+	return kept, nil
 }
 
 // startVirtiofsd leaves virtiofsd as a child that outlives the exec into
@@ -313,11 +347,13 @@ func dropShareCaps() error {
 func startVirtiofsd(socket, root string) error {
 	// --modcaps drops virtiofsd's CAP_MKNOD and CAP_SETFCAP so a guest cannot
 	// create a host device node or a file-capability xattr through the share.
-	// It cannot strip set-user-ID bits; a nosuid data dir covers those, as
-	// under Docker (docs/security.md).
+	// virtiofsd fails to start if it asks for a capability outside the unit's
+	// set, which with these flags it does not. It cannot strip set-user-ID
+	// bits; a nosuid data dir covers those, as under Docker
+	// (docs/security.md).
 	cmd := exec.Command(virtiofsd, "--socket-path="+socket, "--shared-dir="+root,
 		"--announce-submounts", "--xattr", "--modcaps=-mknod:-setfcap",
-		"--inode-file-handles=prefer", "--sandbox=namespace")
+		"--inode-file-handles=never", "--sandbox=namespace")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("vm monitor: start virtiofsd: %w", err)

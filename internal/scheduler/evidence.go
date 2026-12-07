@@ -9,12 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/evidence"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -45,37 +47,181 @@ const (
 	cleanupRetryMax        = 6 * time.Hour
 )
 
-// cleanupRetry counts the failed cleanups of the checkout a run left when it
+// cleanupRetry counts the failed tries at one cleanup step of a run that
 // finished at finished.
 type cleanupRetry struct {
 	finished time.Time
 	attempts int
 	next     time.Time
+	// kept is set once a failure that kept the checkout was noted.
+	kept bool
 }
+
+func (r cleanupRetry) due(finished, now time.Time) bool {
+	return !r.finished.Equal(finished) || !now.Before(r.next)
+}
+
+func (r cleanupRetry) failed(finished, now time.Time) cleanupRetry {
+	if !r.finished.Equal(finished) {
+		r = cleanupRetry{finished: finished}
+	}
+	r.attempts++
+	r.next = now.Add(min(cleanupRetryBase<<min(r.attempts-1, 5), cleanupRetryMax))
+	return r
+}
+
+// spent reports that the doubling has run out: another try would only
+// repeat the longest wait.
+func (r cleanupRetry) spent() bool {
+	return r.attempts > 0 && cleanupRetryBase<<min(r.attempts-1, 5) >= cleanupRetryMax
+}
+
+// captureTries is how many failed tries spend a cleanupRetry.
+var captureTries = func() int {
+	n := 1
+	for !(cleanupRetry{attempts: n}).spent() {
+		n++
+	}
+	return n
+}()
 
 // cleanupDue reports whether run's checkout cleanup may be tried now.
 func (s *Scheduler) cleanupDue(run domain.RunID, finished time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	retry, ok := s.cleanupRetries[run]
-	return !ok || !retry.finished.Equal(finished) || !s.cfg.Now().Before(retry.next)
+	return s.cleanupRetries[run].due(finished, s.cfg.Now())
 }
 
-func (s *Scheduler) cleanupFailed(run domain.RunID, finished time.Time, err error) {
+// cleanupFailed backs off r's next cleanup. The first failure that keeps
+// the checkout for its unpublished commits is noted on the session's
+// timeline, and each kept checkout is r's checkout-kept row.
+func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.cleanupRetries == nil {
 		s.cleanupRetries = make(map[domain.RunID]cleanupRetry)
 	}
-	retry := s.cleanupRetries[run]
-	if !retry.finished.Equal(finished) {
-		retry = cleanupRetry{finished: finished}
-	}
-	retry.attempts++
-	retry.next = s.cfg.Now().Add(min(cleanupRetryBase<<min(retry.attempts-1, 5), cleanupRetryMax))
-	s.cleanupRetries[run] = retry
-	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", run,
+	retry := s.cleanupRetries[r.ID].failed(*r.FinishedAt, s.cfg.Now())
+	note := !retry.kept && errors.Is(err, gitengine.ErrCheckoutKept)
+	retry.kept = retry.kept || note
+	s.cleanupRetries[r.ID] = retry
+	s.mu.Unlock()
+	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", r.ID,
 		"attempt", retry.attempts, "retry_at", retry.next, "error", err)
+	if note {
+		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "Cloudfield keeps this session's checkout and tries again later: "+err.Error())
+	}
+	var kept []domain.PublishRefusal
+	for _, f := range gitengine.FinalFailures(err) {
+		if f.Outcome == domain.PublishCheckoutKept {
+			row := f.PublishRefusal
+			row.Failure = boundedError(f.Err)
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) > 0 {
+		s.recordKeptCheckouts(ctx, r, kept)
+	}
+}
+
+// captureStoppedVM captures run, whose VM stopped before the session's
+// final commit, by booting the VM to make it: the server never reads a VM's
+// disks itself. A failed boot is tried again later, backing off as checkout
+// cleanups do, and the checkout stays. Only a VM that is gone ends this, as
+// no boot can make its commit: the run's reason records the work as lost,
+// and cleanup goes ahead. A runtime that boots no VMs keeps everything.
+func (s *Scheduler) captureStoppedVM(ctx context.Context, r *domain.Run, cause error, cleanup func(context.Context) error, capture func(context.Context) (protocol.EvidencePacket, error)) (protocol.EvidencePacket, error) {
+	booter, ok := s.cfg.Runtime.(runtime.CaptureRuntime)
+	if !ok {
+		return protocol.EvidencePacket{}, cause
+	}
+	// A note already given, by an earlier capture or another cleanup step,
+	// is the outcome.
+	if _, noted := withoutCleanupNote(r.Reason); noted == "" {
+		cid, err := s.cfg.Runtime.FindByCreationKey(ctx, string(r.ID))
+		if err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			return protocol.EvidencePacket{}, fmt.Errorf("scheduler: find the stopped VM: %w", err)
+		}
+		if err == nil {
+			return s.bootToCapture(ctx, booter, r, cid, cause, capture)
+		}
+		slog.Warn("scheduler: release session whose VM is gone with its work", "run", r.ID, "error", err)
+		if err := s.noteCleanup(ctx, r.ID, workUncapturedReason); err != nil {
+			return protocol.EvidencePacket{}, err
+		}
+		s.mu.Lock()
+		delete(s.captureBoots, r.ID)
+		s.mu.Unlock()
+	}
+	if cleanup == nil {
+		return protocol.EvidencePacket{}, nil
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	defer cancel()
+	if err := cleanup(cleanupCtx); err != nil {
+		return protocol.EvidencePacket{}, fmt.Errorf("scheduler: clean up session whose work was not captured: %w", err)
+	}
+	return protocol.EvidencePacket{}, nil
+}
+
+// captureBootWait is the error of a capture that only waits for the boot
+// that commits a stopped VM's work: for its backoff, which ends at at, or
+// for the boot under way that running describes, which gives up at at
+// unless at is zero.
+type captureBootWait struct {
+	cause   error
+	at      time.Time
+	running string
+}
+
+func (w *captureBootWait) Error() string {
+	if w.running != "" {
+		return fmt.Sprintf("%v; %s", w.cause, w.running)
+	}
+	return fmt.Sprintf("%v; Cloudfield boots the VM to commit it again at %s", w.cause, w.at.Format(time.RFC3339))
+}
+
+func (w *captureBootWait) Unwrap() error { return w.cause }
+
+// captureBootFailure is the error of a boot of a stopped VM to commit its
+// work that the VM itself failed.
+type captureBootFailure struct{ error }
+
+func (f *captureBootFailure) Unwrap() error { return f.error }
+
+// firstLine is the error without the VM's log tails a runtime appends on
+// later lines, which the server log keeps.
+func (f *captureBootFailure) firstLine() string {
+	line, _, _ := strings.Cut(f.Error(), "\n")
+	return line
+}
+
+// closing marks the context of a close, whose boots of a VM whose capture
+// was given up back off as the periodic ones did.
+type closing struct{}
+
+// captureBootPendingLocked is the error a capture of run gives while a boot
+// to commit its work backs off, nil otherwise. A capture that was given up
+// has no periodic boot to wait for: each try at it is a member's, and only
+// a close's waits for the backoff. Caller holds s.mu.
+func (s *Scheduler) captureBootPendingLocked(ctx context.Context, r *domain.Run, cause error) error {
+	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() && ctx.Value(closing{}) == nil {
+		return nil
+	}
+	if retry, ok := s.captureBoots[r.ID]; ok && !retry.due(finishedAt(r), s.cfg.Now()) {
+		wait := &captureBootWait{cause: cause, at: retry.next}
+		if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
+			wait.running = "a close after " + retry.next.Format(time.RFC3339) + " boots the VM to commit it again"
+		}
+		return wait
+	}
+	return nil
+}
+
+func finishedAt(r *domain.Run) time.Time {
+	if r.FinishedAt == nil {
+		return time.Time{}
+	}
+	return *r.FinishedAt
 }
 
 // onlyCheckoutNotFound reports whether err is gitengine.ErrCheckoutNotFound
@@ -100,6 +246,11 @@ func onlyCheckoutNotFound(err error) bool {
 }
 
 func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigger store.EvidenceTrigger, idempotency string, cleanup func(context.Context) error) error {
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
+	defer release()
 	s.mu.Lock()
 	service := s.evidence
 	s.mu.Unlock()
@@ -117,6 +268,25 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	if r == nil || r.ID != run {
 		return fmt.Errorf("scheduler: evidence session lookup returned no matching session")
 	}
+	// A spare records no evidence: no member has worked in it, and the
+	// evidence service cannot see its row.
+	if r.Spare {
+		if cleanup != nil {
+			return cleanup(ctx)
+		}
+		return nil
+	}
+	// A VM whose boot to commit failed or backs off still holds the work;
+	// trying the capture again now would only fail the same way.
+	if err = s.takeFailedCapture(run); err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
+	s.mu.Lock()
+	err = s.captureBootPendingLocked(ctx, r, guest.ErrVMNotRunning)
+	s.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("scheduler: capture evidence: %w", err)
+	}
 	related, unresolved, roomSource := s.roomEvidenceWithFact(ctx, r.WorkspaceID, run)
 	req := evidence.Request{
 		RunID:                 run,
@@ -129,12 +299,33 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		SourceFacts:           []store.EvidenceSourceFact{roomSource},
 		Provenance:            "scheduler-finish",
 	}
+	capture := func(ctx context.Context) (protocol.EvidencePacket, error) { return service.Capture(ctx, req) }
+	if cleanup != nil {
+		// cleanup removes the checkout: its work must be on the run branch.
+		req.Uncaptured = func(ctx context.Context, refusal error) error {
+			if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil {
+				return fmt.Errorf("scheduler: commit uncaptured checkout: %w", commitErr)
+			}
+			// Not the ordinary publish: the session has ended, and a member may
+			// have pushed to its branch since.
+			if publishErr := s.cfg.Git.PublishKept(ctx, run); publishErr != nil {
+				return fmt.Errorf("scheduler: publish uncaptured checkout: %w", publishErr)
+			}
+			slog.Warn("scheduler: remove checkout without evidence", "run", run, "error", refusal)
+			return s.noteCleanup(ctx, run, evidenceOverLimitReason)
+		}
+		capture = func(ctx context.Context) (protocol.EvidencePacket, error) {
+			return service.CaptureBeforeCleanup(ctx, req, cleanup)
+		}
+	}
+	packet, err := capture(ctx)
+	if errors.Is(err, guest.ErrVMNotRunning) {
+		packet, err = s.captureStoppedVM(ctx, r, err, cleanup, capture)
+	}
 	// Git refuses a checkout over its size bound or the disk's headroom on
 	// every retry, so waiting for that capture would pin the container and
 	// checkout whose removal frees the disk.
-	var packet protocol.EvidencePacket
 	if cleanup == nil {
-		packet, err = service.Capture(ctx, req)
 		if errors.Is(err, gitengine.ErrEvidenceStorageLimit) {
 			// The checkout outlives this capture, so nothing is lost yet.
 			slog.Warn("scheduler: release run without evidence", "run", run, "error", err)
@@ -143,37 +334,28 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		if errors.Is(err, gitengine.ErrCheckoutNotFound) {
 			return s.recordEvidenceUnavailable(ctx, run, err)
 		}
-	} else {
-		// cleanup removes the checkout: its work must be on the run branch.
-		req.Uncaptured = func(ctx context.Context, refusal error) error {
-			if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil {
-				return fmt.Errorf("scheduler: commit uncaptured checkout: %w", commitErr)
-			}
-			if _, publishErr := s.cfg.Git.PublishRunBranch(ctx, run); publishErr != nil {
-				return fmt.Errorf("scheduler: publish uncaptured checkout: %w", publishErr)
-			}
-			slog.Warn("scheduler: remove checkout without evidence", "run", run, "error", refusal)
-			return s.noteCleanup(ctx, run, evidenceOverLimitReason)
+		if errors.Is(err, evidence.ErrExpired) {
+			// This state was captured, and its packet has since outlived
+			// the retention a sandbox is kept for.
+			return nil
 		}
-		packet, err = service.CaptureBeforeCleanup(ctx, req, cleanup)
-		if errors.Is(err, gitengine.ErrCheckoutNotFound) {
-			// No retry can capture a checkout that is gone. Extra
-			// repositories may still hold work, so it is published before
-			// what remains of the run is removed.
-			if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil && !onlyCheckoutNotFound(commitErr) {
-				return fmt.Errorf("scheduler: commit extra repositories: %w", commitErr)
-			}
-			if _, publishErr := s.cfg.Git.PublishRunBranch(ctx, run); publishErr != nil && !onlyCheckoutNotFound(publishErr) {
-				return fmt.Errorf("scheduler: publish extra repositories: %w", publishErr)
-			}
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
-			cleanupErr := cleanup(cleanupCtx)
-			cancel()
-			if cleanupErr != nil {
-				return fmt.Errorf("scheduler: clean up session without checkout: %w", cleanupErr)
-			}
-			return s.recordEvidenceUnavailable(ctx, run, err)
+	} else if errors.Is(err, gitengine.ErrCheckoutNotFound) {
+		// No retry can capture a checkout that is gone. Extra repositories
+		// may still hold work, so it is published before what remains of
+		// the run is removed.
+		if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil && !onlyCheckoutNotFound(commitErr) {
+			return fmt.Errorf("scheduler: commit extra repositories: %w", commitErr)
 		}
+		if publishErr := s.cfg.Git.PublishKept(ctx, run); publishErr != nil {
+			return fmt.Errorf("scheduler: publish extra repositories: %w", publishErr)
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+		cleanupErr := cleanup(cleanupCtx)
+		cancel()
+		if cleanupErr != nil {
+			return fmt.Errorf("scheduler: clean up session without checkout: %w", cleanupErr)
+		}
+		return s.recordEvidenceUnavailable(ctx, run, err)
 	}
 	if err != nil {
 		return fmt.Errorf("scheduler: capture evidence: %w", err)
@@ -476,26 +658,27 @@ func (s *Scheduler) recordEvidenceUnavailable(ctx context.Context, run domain.Ru
 
 // noteCleanup appends note to a terminal run's reason unless cleanup already
 // noted one there. It returns nil only once the reason carries a note, except
-// that a missing checkout is carried into the reason a run not yet terminal
-// ends with, and needs no note on a deleted run.
+// that a missing checkout or uncaptured work is carried into the reason a run
+// not yet terminal ends with, and a missing checkout needs no note on a
+// deleted run.
 func (s *Scheduler) noteCleanup(ctx context.Context, run domain.RunID, note string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.cfg.Store.GetRun(ctx, run)
-	if errors.Is(err, store.ErrNotFound) && note == evidenceUnavailableReason {
+	if errors.Is(err, store.ErrNotFound) && (note == evidenceUnavailableReason || note == workUncapturedReason) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("scheduler: record cleanup note: %w", err)
 	}
 	if !r.Status.Terminal() {
-		if note != evidenceUnavailableReason {
+		if note == evidenceOverLimitReason {
 			return fmt.Errorf("scheduler: record cleanup note: session %s is %s", run, r.Status)
 		}
 		if s.evidenceUnavailable == nil {
-			s.evidenceUnavailable = make(map[domain.RunID]struct{})
+			s.evidenceUnavailable = make(map[domain.RunID]string)
 		}
-		s.evidenceUnavailable[run] = struct{}{}
+		s.evidenceUnavailable[run] = note
 		return nil
 	}
 	if _, noted := withoutCleanupNote(r.Reason); noted != "" {
@@ -513,7 +696,192 @@ func logEvidenceFailure(run domain.RunID, err error) {
 	}
 }
 
-func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised) {
+const (
+	captureKeptNote    = "Kept this session's sandbox: its final state could not be captured in %d tries, and the sandbox may hold the only copy of its work. Cloudfield stopped retrying. Deleting the session tries the capture once more, then removes the sandbox and what it holds whether that try worked or failed. While the host is too short of memory to boot the VM for that try, the delete is refused. Last error: %s"
+	captureGivenUpNote = "Kept this session's sandbox: its VM did not boot to commit its work, and the session was closed without it. Cloudfield stopped retrying. Deleting the session tries the capture once more, then removes the sandbox and what it holds whether that try worked or failed. While the host is too short of memory to boot the VM for that try, the delete is refused. Boot error: %s"
+	captureWaivedNote  = "Stopped capturing this session's final state after %d tries. Its checkout stays on the server and is captured before checkout cleanup removes it, so the sandbox goes without an evidence packet. Last error: %s"
+)
+
+// captureFailure is the error of a capture of the final state a session's
+// sandbox is kept for. tried is false when the capture only waited, for
+// host memory or for its boot's backoff.
+type captureFailure struct {
+	error
+	tried bool
+}
+
+func (f *captureFailure) Unwrap() error { return f.error }
+
+// captureRetained captures the final state a session's sandbox is kept for,
+// on every path that removes that sandbox, and bounds the periodic checks'
+// retries of a capture that fails: they wait cleanupRetryBase, doubling, and
+// stop once that doubling has run out. A capture that only waits, for host
+// memory or for its boot's backoff, is waited out without counting. Once
+// they stop, a checkout the server holds outlives the sandbox and is
+// captured before its own cleanup, so the capture is waived and nil
+// returned; otherwise the sandbox stays and the timeline says why. Its
+// callers write the sidecar that keeps the tries and the waiver.
+func (s *Scheduler) captureRetained(ctx context.Context, entry *supervised, outcome domain.RunStatus, identity string) error {
+	s.mu.Lock()
+	waived := entry.captureWaived
+	s.mu.Unlock()
+	if waived {
+		return nil
+	}
+	err := s.captureFinishEvidence(ctx, entry.runID, outcome, identity)
+	now := s.cfg.Now()
+	var (
+		boot  *captureBootWait
+		wait  time.Time
+		tried bool
+	)
+	s.mu.Lock()
+	before := entry.captureRetry
+	switch {
+	case err == nil:
+		entry.captureRetry = cleanupRetry{}
+	case ctx.Err() != nil:
+		// A shutdown moves nothing.
+	case errors.As(err, &boot):
+		wait = boot.at
+	case errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown):
+		wait = now.Add(cleanupRetryBase)
+	case now.Before(before.next):
+		// A member's own try inside the wait is not one of the counted.
+		tried = true
+	default:
+		tried = true
+		entry.captureRetry = before.failed(time.Time{}, now)
+	}
+	if wait.After(entry.captureRetry.next) {
+		entry.captureRetry.next = wait
+	}
+	retry := entry.captureRetry
+	s.mu.Unlock()
+	if err == nil {
+		return nil
+	}
+	slog.Warn("scheduler: retain run after evidence capture failure", "run", entry.runID,
+		"attempt", retry.attempts, "retry_at", retry.next, "error", err)
+	if ctx.Err() != nil {
+		return err
+	}
+	err = &captureFailure{error: err, tried: tried}
+	if before.spent() || !retry.spent() {
+		return err
+	}
+	cause := captureErrorText(err)
+	if !s.cfg.Git.HostCheckout(entry.runID) {
+		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureKeptNote, retry.attempts, cause))
+		return err
+	}
+	s.mu.Lock()
+	entry.captureWaived, entry.captureRetry = true, cleanupRetry{}
+	s.mu.Unlock()
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureWaivedNote, retry.attempts, cause))
+	return nil
+}
+
+// deleteUncaptured decides a delete of entry's session that failed with err.
+// A failed try at a capture that was given up is the last one: the capture
+// is waived and nil returned, for the delete to go on without it. Any other
+// failed capture gains what lets a later delete go ahead.
+func (s *Scheduler) deleteUncaptured(entry *supervised, err error) error {
+	var failure *captureFailure
+	if !errors.As(err, &failure) {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	retry := entry.captureRetry
+	switch {
+	case failure.tried && retry.spent():
+		entry.captureWaived, entry.captureRetry = true, cleanupRetry{}
+		return nil
+	case retry.spent() && (errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown)):
+		return fmt.Errorf("%w; the capture was not tried, and a delete never goes ahead without trying it: delete the session again once the host has the memory to boot its VM", err)
+	}
+	// A boot's backoff names its own next try.
+	next := ""
+	if !errors.As(err, new(*captureBootWait)) {
+		next = ", the next no sooner than " + retry.next.Format(time.RFC3339)
+	}
+	return fmt.Errorf("%w; %d of %d scheduled tries at this capture have failed%s; after all %d have failed, a delete goes ahead once it has made one more try, whether that try works or fails",
+		err, retry.attempts, captureTries, next, captureTries)
+}
+
+// captureWaitingLocked reports that the periodic checks leave entry's
+// evidence capture alone: a failed one backs off, or was given up. Caller
+// holds s.mu.
+func (s *Scheduler) captureWaitingLocked(entry *supervised) bool {
+	return !entry.captureWaived && (entry.captureRetry.spent() || !entry.captureRetry.due(time.Time{}, s.cfg.Now()))
+}
+
+// evidenceCause is the public cleanup error for cause, which says that a
+// failed evidence capture is no longer retried once it was given up. Caller
+// holds Scheduler.mu.
+func (e *supervised) evidenceCause(cause string) string {
+	if cause == cleanupEvidenceError && e.captureRetry.spent() {
+		return cleanupKeptError
+	}
+	return cause
+}
+
+// captureErrorText is the public text of a failed capture's error: of a
+// failed boot, its first line.
+func captureErrorText(err error) string {
+	var boot *captureBootFailure
+	if errors.As(err, &boot) {
+		return publicRunStatusReason(boot.firstLine())
+	}
+	return publicRunStatusReason(err.Error())
+}
+
+// captureCause is the public cleanup error of a capture that failed with
+// err: a failed boot of the stopped VM in its own words, which a later try
+// that only waited, for the boot's backoff or for host memory, keeps from
+// was.
+func captureCause(err error, was string) string {
+	var boot *captureBootFailure
+	switch {
+	case errors.As(err, &boot):
+		return publicRunStatusReason(domain.WorkNotCapturedPrefix + boot.firstLine())
+	case strings.HasPrefix(was, domain.WorkNotCapturedPrefix) &&
+		(errors.As(err, new(*captureBootWait)) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown)):
+		return was
+	}
+	return cleanupEvidenceError
+}
+
+// giveUpCapture gives up the capture of entry's sandbox for a close a person
+// acknowledged after its VM failed to boot to commit its work: the state is
+// the one captureRetained leaves once the tries run out on a VM, so the
+// sandbox stays until the session is deleted, and the timeline says why.
+func (s *Scheduler) giveUpCapture(ctx context.Context, entry *supervised) error {
+	s.mu.Lock()
+	if s.runs[entry.runID] != entry {
+		s.mu.Unlock()
+		return retainedTransitionError()
+	}
+	before := entry.captureRetry
+	entry.captureRetry.attempts = max(before.attempts, captureTries)
+	if err := s.persistRetainedSidecar(entry.sidecar()); err != nil {
+		entry.captureRetry = before
+		s.mu.Unlock()
+		return err
+	}
+	bootErr := strings.TrimPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix)
+	// The failed boot the person was shown is not the delete's try.
+	delete(s.captureFailed, entry.runID)
+	s.publishRetentionLocked(entry.runID)
+	s.mu.Unlock()
+	if !before.spent() {
+		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureGivenUpNote, bootErr))
+	}
+	return nil
+}
+
+func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {
 	if entry == nil {
 		return
 	}
@@ -528,8 +896,12 @@ func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised) {
 		entry.retainedUntil = &now
 	}
 	entry.evidencePending = true
-	entry.cleanupError = cleanupEvidenceError
+	entry.cleanupError = entry.evidenceCause(captureCause(err, entry.cleanupError))
 	entry.finalizing = false
+	if entry.kept != nil {
+		close(entry.kept)
+		entry.kept = nil
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist evidence-retained sidecar", "run", entry.runID, "error", err)
 	}
@@ -567,7 +939,7 @@ func (s *Scheduler) persistEvidencePendingErr(run domain.RunID, identity, cause 
 	if entry := s.runs[run]; entry != nil {
 		entry.evidenceIdentity = identity
 		entry.evidencePending = true
-		entry.cleanupError = publicCleanupError(cause)
+		entry.cleanupError = entry.evidenceCause(publicCleanupError(cause))
 		sc = entry.sidecar()
 	}
 	if sc.RunID == "" {
@@ -589,11 +961,13 @@ func (s *Scheduler) persistEvidencePendingErr(run domain.RunID, identity, cause 
 	return nil
 }
 
-func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string) {
+// persistEvidencePending records run's capture that failed with err as
+// pending, keeping a failed boot's own words (captureCause).
+func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistEvidencePendingErr(run, identity, cleanupEvidenceError); err != nil {
-		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", err)
+	if persistErr := s.persistEvidencePendingErr(run, identity, captureCause(err, s.cleanupErrorLocked(run))); persistErr != nil {
+		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", persistErr)
 	}
 	s.publishRetentionLocked(run)
 }
@@ -603,7 +977,10 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 		identity = "none"
 	}
 	if err := s.captureFinishEvidence(ctx, run, outcome, identity); err != nil {
-		s.recordRunCleanupError(run, cleanupEvidenceError)
+		s.mu.Lock()
+		cause := captureCause(err, s.cleanupErrorLocked(run))
+		s.mu.Unlock()
+		s.recordRunCleanupError(run, cause)
 		return err
 	}
 	s.mu.Lock()
@@ -647,4 +1024,17 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 	}
 	s.publishRetention(run)
 	return nil
+}
+
+// cleanupErrorLocked is run's cleanup error: its owner's or, with none, its
+// sidecar's. Caller holds s.mu.
+func (s *Scheduler) cleanupErrorLocked(run domain.RunID) string {
+	if entry := s.runs[run]; entry != nil {
+		return entry.cleanupError
+	}
+	sc, err := s.readSidecar(run)
+	if err != nil {
+		return ""
+	}
+	return sc.CleanupError
 }

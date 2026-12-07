@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
 // migratedName marks that the home keys of earlier releases were moved. A
@@ -203,7 +203,7 @@ func (s *Service) Migrate(ctx context.Context, members []*domain.Member) error {
 func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
 	legacy, err := s.homes.LegacySigningKey(m.ID)
 	if err != nil {
-		slog.Warn("signing: the home signing key cannot be read, so it stays in the home; aether github connect makes a new one",
+		slog.Warn("signing: the home signing key cannot be read, so it stays in the home; cloudfield github connect makes a new one",
 			"member", m.ID, "error", err)
 		return nil
 	}
@@ -211,7 +211,7 @@ func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
 		return nil
 	}
 	if _, err = ssh.ParsePrivateKey(legacy); err != nil {
-		slog.Warn("signing: the home signing key cannot be parsed, so it stays in the home; aether github connect makes a new one",
+		slog.Warn("signing: the home signing key cannot be parsed, so it stays in the home; cloudfield github connect makes a new one",
 			"member", m.ID, "error", err)
 		return nil
 	}

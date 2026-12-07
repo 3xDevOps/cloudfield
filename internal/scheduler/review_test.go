@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // nextReview is the next run.review event for run.
@@ -312,8 +312,7 @@ func TestFailedRelaunchKeepsTheReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}
+	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
 	t.Cleanup(func() { _ = s2.Close() })
 	if err = s2.recoverRuns(ctx); err != nil {
 		t.Fatal(err)

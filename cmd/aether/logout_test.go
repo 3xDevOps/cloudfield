@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 func TestDeleteEdgeAccountShowsWhatItTouchesAndWhere(t *testing.T) {
@@ -59,7 +59,7 @@ func TestDeleteEdgeAccountShowsWhatItTouchesAndWhere(t *testing.T) {
 	if err := deleteEdgeAccount(ctx, client, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"octo (github)", testServerID, "aether member transfer <member id>",
+	for _, want := range []string{"octo (github)", testServerID, named("cloudfield member transfer <member id>"),
 		"servers it is a member of: none", "keeps\nworking there until an admin removes it",
 		"delete it in a browser at " + edge.URL + "/account: sign in with GitHub there and type octo"} {
 		if !strings.Contains(out.String(), want) {
@@ -68,5 +68,21 @@ func TestDeleteEdgeAccountShowsWhatItTouchesAndWhere(t *testing.T) {
 	}
 	if _, err := client.Session(); err != nil {
 		t.Fatalf("token after listing what a deletion touches: %v, want it kept", err)
+	}
+}
+
+// A logout without --edge revokes one token; the others are named with
+// the command that signs out there.
+func TestPrintStillSignedIn(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "edge-tokens.json"), []byte(`{"edges":{"https://edge.onaether.dev":{}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := printStillSignedIn(&out, dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := named("still signed in to edge.onaether.dev; sign out there with: cloudfield logout --edge https://edge.onaether.dev\n"); out.String() != want {
+		t.Errorf("output %q, want %q", out.String(), want)
 	}
 }

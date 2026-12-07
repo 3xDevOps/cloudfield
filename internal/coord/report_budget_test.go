@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/coordcli"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coordcli"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestLifecycleReportsPreserveForegroundAndHookBudgets(t *testing.T) {
@@ -126,6 +126,9 @@ func TestTurnEndSurvivesALifecycleFlood(t *testing.T) {
 	if err := client.Call(protocol.MethodRunReport, working, nil); err == nil {
 		t.Fatal("tool-use reports escaped their per-run budget")
 	}
+	if err := client.Call(protocol.MethodRunReport, json.RawMessage(`{"state":"working","tasks":0}`), nil); err == nil {
+		t.Fatal("a working report with tasks 0 took the turn-state budget")
+	}
 	turnStart := protocol.RunReportParams{State: string(agentstatus.Working), TurnStart: true}
 	if err := client.Call(protocol.MethodRunReport, turnStart, nil); err != nil {
 		t.Fatalf("turn start after a tool-use flood: %v", err)
@@ -138,15 +141,22 @@ func TestTurnEndSurvivesALifecycleFlood(t *testing.T) {
 	if err := client.Call(protocol.MethodRunReport, held, nil); err != nil {
 		t.Fatalf("background-held stop after a tool-use flood: %v", err)
 	}
-	turnEnd := protocol.RunReportParams{State: string(agentstatus.Idle), Reason: agentstatus.ReasonIdle, Stop: true}
+	held.Reason += " "
+	if err := client.Call(protocol.MethodRunReport, held, nil); err != nil {
+		t.Fatalf("background-held stop with a trailing space after a tool-use flood: %v", err)
+	}
+	if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(agentstatus.Working), Tasks: 1}, nil); err != nil {
+		t.Fatalf("background-held stop by count after a tool-use flood: %v", err)
+	}
+	turnEnd := protocol.RunReportParams{State: string(agentstatus.Idle), TurnEnd: string(agentstatus.TurnDone), Stop: true}
 	if err := client.Call(protocol.MethodRunReport, turnEnd, nil); err != nil {
 		t.Fatalf("turn end after a tool-use flood: %v", err)
 	}
 	_, reports := sink.reports()
-	if len(reports) != requestBurst+4 || reports[len(reports)-1].State != agentstatus.Idle {
-		t.Fatalf("admitted reports = %+v, want the turn start, the question, the held stop and the turn end after %d tool-use reports", reports, requestBurst)
+	if len(reports) != requestBurst+6 || reports[len(reports)-1].State != agentstatus.Idle {
+		t.Fatalf("admitted reports = %+v, want the turn start, the question, the three held stops and the turn end after %d tool-use reports", reports, requestBurst)
 	}
-	for i := range requestBurst - 4 {
+	for i := range requestBurst - 6 {
 		if err := client.Call(protocol.MethodRunReport, turnEnd, nil); err != nil {
 			t.Fatalf("turn end %d within its budget: %v", i, err)
 		}

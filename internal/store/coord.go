@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // ErrInboxFull is returned when a run's inbox already holds the maximum
@@ -124,6 +124,8 @@ type CoordReport struct {
 	FinalizedAt       *time.Time
 	PublishedAt       *time.Time
 	SupersededAt      *time.Time
+	// Body is the report's full result beside its summary; empty for none.
+	Body string
 	// OutcomeNote is not stored: FinalizeCoordReport sets it to the outcome
 	// note the report wrote.
 	OutcomeNote OutcomeNote
@@ -206,9 +208,17 @@ type MessageStore interface {
 	// and tokenized - all in one transaction. An empty inbox returns no
 	// messages and no token.
 	DeliverRunMessages(ctx context.Context, to domain.RunID, ackToken string, limit int) ([]*RunMessage, string, bool, error)
+	// UndeliveredRunMessageSenders lists up to limit distinct senders of the
+	// messages CountUndeliveredRunMessages counts, oldest first.
+	UndeliveredRunMessageSenders(ctx context.Context, to domain.RunID, limit int) ([]domain.RunID, error)
+	// AckRunMessages acknowledges ackToken's batch as DeliverRunMessages
+	// does and delivers nothing. It returns the token of the batch still
+	// outstanding, if any.
+	AckRunMessages(ctx context.Context, to domain.RunID, ackToken string) (string, bool, error)
 	// RetireRunMessages retires a released run's unread inbound mail.
 	RetireRunMessages(ctx context.Context, to domain.RunID) error
 	CoordReportedSince(ctx context.Context, run domain.RunID, since time.Time) (bool, error)
+	CoordStateReportedSince(ctx context.Context, run domain.RunID, since time.Time) (string, error)
 	RetireProvisionalReports(ctx context.Context, from, to domain.RunID, cutoff time.Time) error
 	ReserveCoordReport(ctx context.Context, report *CoordReport) (bool, error)
 	FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool, error)
@@ -235,7 +245,7 @@ const runMessageCols = `id, workspace_id, from_run, to_run, body, kind, correlat
 
 const unreadMessage = `acked_at IS NULL AND retired_at IS NULL`
 
-const coordReportCols = `id, workspace_id, run_id, outcome, summary, next_action, evidence_refs, input_evidence_refs, idempotency_key, state, created_at, finalized_at, published_at, superseded_at`
+const coordReportCols = `id, workspace_id, run_id, outcome, summary, next_action, evidence_refs, input_evidence_refs, idempotency_key, state, created_at, finalized_at, published_at, superseded_at, body`
 
 func (d *DB) AppendRunMessage(ctx context.Context, m *RunMessage, maxUnacked int) error {
 	_, err := d.AppendRunMessageCreated(ctx, m, maxUnacked)
@@ -436,6 +446,72 @@ func (d *DB) CountUndeliveredRunMessages(ctx context.Context, to domain.RunID) (
 	return n, nil
 }
 
+func (d *DB) UndeliveredRunMessageSenders(ctx context.Context, to domain.RunID, limit int) ([]domain.RunID, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT from_run FROM run_messages WHERE to_run = ? AND delivery_token = '' AND `+unreadMessage+`
+		 GROUP BY from_run ORDER BY MIN(created_at), from_run LIMIT ?`, to, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: undelivered session message senders for %s: %w", to, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []domain.RunID
+	for rows.Next() {
+		var from domain.RunID
+		if err := rows.Scan(&from); err != nil {
+			return nil, fmt.Errorf("store: undelivered session message senders for %s: %w", to, err)
+		}
+		out = append(out, from)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: undelivered session message senders for %s: %w", to, err)
+	}
+	return out, nil
+}
+
+func (d *DB) AckRunMessages(ctx context.Context, to domain.RunID, ackToken string) (string, bool, error) {
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return "", false, fmt.Errorf("store: acknowledge session message batch: %w", err)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, fmt.Errorf("store: acknowledge session message batch: begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	acked, err := ackBatch(ctx, tx, to, ackToken, now)
+	if err != nil {
+		return "", false, err
+	}
+	outstanding, err := outstandingToken(ctx, tx, to)
+	if err != nil {
+		return "", false, err
+	}
+	return outstanding, acked, commitBatch(tx)
+}
+
+func ackBatch(ctx context.Context, tx *sql.Tx, to domain.RunID, ackToken string, now int64) (bool, error) {
+	ack, err := tx.ExecContext(ctx,
+		`UPDATE run_messages SET acked_at = ?
+		 WHERE to_run = ? AND delivery_token <> '' AND delivery_token = ? AND `+unreadMessage,
+		now, to, ackToken,
+	)
+	if err != nil {
+		return false, fmt.Errorf("store: acknowledge session message batch: %w", err)
+	}
+	ackedRows, err := ack.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: acknowledge session message batch: %w", err)
+	}
+	if ackedRows == 0 {
+		return false, nil
+	}
+	if err := enqueueCoordAudit(ctx, tx, CoordAuditAcked,
+		`m.to_run = ? AND m.delivery_token = ? AND m.acked_at = ?`, to, ackToken, now); err != nil {
+		return false, fmt.Errorf("store: acknowledge session message batch: %w", err)
+	}
+	return true, nil
+}
+
 func (d *DB) DeliverRunMessages(ctx context.Context, to domain.RunID, ackToken string, limit int) ([]*RunMessage, string, bool, error) {
 	if to == "" {
 		return nil, "", false, errors.New("store: deliver session messages: to_run is required")
@@ -453,24 +529,9 @@ func (d *DB) DeliverRunMessages(ctx context.Context, to domain.RunID, ackToken s
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	ack, aerr := tx.ExecContext(ctx,
-		`UPDATE run_messages SET acked_at = ?
-		 WHERE to_run = ? AND delivery_token <> '' AND delivery_token = ? AND `+unreadMessage,
-		now, to, ackToken,
-	)
-	if aerr != nil {
-		return nil, "", false, fmt.Errorf("store: acknowledge session message batch: %w", aerr)
-	}
-	ackedRows, aerr := ack.RowsAffected()
-	if aerr != nil {
-		return nil, "", false, fmt.Errorf("store: acknowledge session message batch: %w", aerr)
-	}
-	acked := ackedRows > 0
-	if acked {
-		if qerr := enqueueCoordAudit(ctx, tx, CoordAuditAcked,
-			`m.to_run = ? AND m.delivery_token = ? AND m.acked_at = ?`, to, ackToken, now); qerr != nil {
-			return nil, "", false, fmt.Errorf("store: acknowledge session message batch: %w", qerr)
-		}
+	acked, err := ackBatch(ctx, tx, to, ackToken, now)
+	if err != nil {
+		return nil, "", false, err
 	}
 
 	outstanding, err := outstandingToken(ctx, tx, to)
@@ -486,7 +547,11 @@ func (d *DB) DeliverRunMessages(ctx context.Context, to domain.RunID, ackToken s
 		}
 		// A batch an earlier server stamped can exceed the bound; its
 		// tail goes back to wait for a later batch, unacknowledged.
-		if fit := batchFit(msgs); fit < len(msgs) {
+		fit, ferr := batchFit(ctx, tx, msgs)
+		if ferr != nil {
+			return nil, "", false, ferr
+		}
+		if fit < len(msgs) {
 			args := make([]any, 0, len(msgs)-fit)
 			for _, m := range msgs[fit:] {
 				args = append(args, m.ID)
@@ -510,7 +575,11 @@ func (d *DB) DeliverRunMessages(ctx context.Context, to domain.RunID, ackToken s
 	if len(msgs) == 0 {
 		return nil, "", acked, commitBatch(tx)
 	}
-	msgs = msgs[:batchFit(msgs)]
+	fit, err := batchFit(ctx, tx, msgs)
+	if err != nil {
+		return nil, "", false, err
+	}
+	msgs = msgs[:fit]
 	token, err := newID("ack")
 	if err != nil {
 		return nil, "", false, err
@@ -554,17 +623,31 @@ func (d *DB) RetireRunMessages(ctx context.Context, to domain.RunID) error {
 const RunMessageBatchBytes = 16 << 10
 
 // batchFit is how many of msgs, oldest first and at least one, fit in
-// RunMessageBatchBytes. 120 bytes covers each message's field names, kind
-// and timestamp.
-func batchFit(msgs []*RunMessage) int {
-	size := 0
+// RunMessageBatchBytes. 256 bytes cover the read's own fields and 120 each
+// message's field names, kind and timestamp; a report's message is printed
+// with its outcome and its body, which count with 64 more.
+func batchFit(ctx context.Context, tx *sql.Tx, msgs []*RunMessage) (int, error) {
+	size := 256
 	for i, m := range msgs {
 		body, _ := json.Marshal(m.Body)
-		if size += len(body) + len(m.ID) + len(m.FromRun) + len(m.CorrelationID) + 120; i > 0 && size > RunMessageBatchBytes {
-			return i
+		size += len(body) + len(m.ID) + len(m.FromRun) + len(m.CorrelationID) + 120
+		if m.Kind == RunMessageKindMessage && m.CorrelationID != "" {
+			var reportBody string
+			err := tx.QueryRowContext(ctx, `SELECT body FROM coord_reports WHERE id = ? AND run_id = ?`, m.CorrelationID, m.FromRun).Scan(&reportBody)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return 0, fmt.Errorf("store: size a report's body for its message batch: %w", err)
+			default:
+				printed, _ := json.Marshal(reportBody)
+				size += len(printed) + 64
+			}
+		}
+		if i > 0 && size > RunMessageBatchBytes {
+			return i, nil
 		}
 	}
-	return len(msgs)
+	return len(msgs), nil
 }
 
 func outstandingToken(ctx context.Context, tx *sql.Tx, to domain.RunID) (string, error) {
@@ -639,6 +722,7 @@ func (d *DB) AppendCoordReport(ctx context.Context, report *CoordReport) error {
 
 const (
 	maxCoordReportSummaryBytes     = 4 << 10
+	maxCoordReportBodyBytes        = 12 << 10
 	maxCoordReportNextActionBytes  = 512
 	maxCoordReportEvidenceRefs     = 32
 	maxCoordReportEvidenceRefBytes = 512
@@ -655,6 +739,9 @@ func validateCoordReport(report *CoordReport) error {
 	if len([]byte(report.Summary)) > maxCoordReportSummaryBytes ||
 		len([]byte(report.NextAction)) > maxCoordReportNextActionBytes {
 		return errors.New("store: coord report: summary or next action is too long")
+	}
+	if len([]byte(report.Body)) > maxCoordReportBodyBytes {
+		return errors.New("store: coord report: body is too long")
 	}
 	if err := validateCoordReportRefs(report.EvidenceRefs); err != nil {
 		return err
@@ -723,20 +810,20 @@ func (d *DB) ReserveCoordReport(ctx context.Context, report *CoordReport) (bool,
 		   AND NOT EXISTS (
 		       SELECT 1 FROM coord_reports WHERE run_id = ? AND idempotency_key = ?)
 		   AND EXISTS (
-		       SELECT 1 FROM runs WHERE id = ? AND mode IN ('tui', 'acp')
+		       SELECT 1 FROM visible_runs WHERE id = ? AND mode IN ('tui', 'acp')
 		         AND status IN ('queued', 'provisioning', 'running', 'needs-attention'))`,
 		createdAt, report.RunID, report.RunID, report.IdempotencyKey, report.RunID); err != nil {
 		return false, fmt.Errorf("store: reserve coord report: supersede previous: %w", err)
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO coord_reports (`+coordReportCols+`)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?
 		WHERE NOT EXISTS (
 			SELECT 1 FROM coord_reports
 			WHERE run_id = ? AND outcome IN ('success', 'failure') AND superseded_at IS NULL)
 		ON CONFLICT (run_id, idempotency_key) DO NOTHING`,
 		id, report.WorkspaceID, report.RunID, report.Outcome, report.Summary,
 		report.NextAction, refs, inputRefsJSON, report.IdempotencyKey, CoordReportPending, createdAt,
-		report.RunID)
+		report.Body, report.RunID)
 	if err != nil {
 		return false, fmt.Errorf("store: reserve coord report: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -757,7 +844,7 @@ func (d *DB) ReserveCoordReport(ctx context.Context, report *CoordReport) (bool,
 		if prior.SupersededAt != nil {
 			return false, fmt.Errorf("%w: session %s, idempotency key %q", ErrCoordReportSuperseded, report.RunID, report.IdempotencyKey)
 		}
-		if prior.Outcome != report.Outcome || prior.Summary != report.Summary ||
+		if prior.Outcome != report.Outcome || prior.Summary != report.Summary || prior.Body != report.Body ||
 			prior.NextAction != report.NextAction ||
 			!equalStringSlices(prior.InputEvidenceRefs, report.InputEvidenceRefs) {
 			return false, fmt.Errorf("%w: session %s", ErrCoordReportIdempotencyConflict, report.RunID)
@@ -869,7 +956,7 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 		}
 		var outcome OutcomeNote
 		if note != nil {
-			if outcome, err = upsertReportMemory(ctx, tx, note); err != nil {
+			if outcome, err = upsertReportOutcome(ctx, tx, note); err != nil {
 				return false, err
 			}
 		}
@@ -1086,6 +1173,22 @@ func (d *DB) GetCoordReport(ctx context.Context, id string) (*CoordReport, error
 	return report, nil
 }
 
+// GetRunCoordReport is the finalized report id of run. A report of another
+// run, and a reservation that never became an accepted outcome, are not
+// found, by the query itself, so that each costs what a missing one does.
+func (d *DB) GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*CoordReport, error) {
+	row := d.db.QueryRowContext(ctx, `SELECT `+coordReportCols+` FROM coord_reports WHERE id = ? AND run_id = ? AND state = ?`,
+		id, string(run), string(CoordReportFinalized))
+	report, err := scanCoordReport(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: get report %s of run %s: %w", id, run, err)
+	}
+	return report, nil
+}
+
 func (d *DB) GetCoordReportByIdempotency(ctx context.Context, run domain.RunID, key string) (*CoordReport, error) {
 	if run == "" || key == "" {
 		return nil, ErrNotFound
@@ -1116,7 +1219,7 @@ func scanCoordReport(row interface{ Scan(...any) error }) (*CoordReport, error) 
 	)
 	if err := row.Scan(&report.ID, &report.WorkspaceID, &report.RunID, &report.Outcome,
 		&report.Summary, &report.NextAction, &refs, &inputRefs, &report.IdempotencyKey, &state,
-		&createdAt, &finalizedAt, &publishedAt, &supersededAt); err != nil {
+		&createdAt, &finalizedAt, &publishedAt, &supersededAt, &report.Body); err != nil {
 		return nil, err
 	}
 	if refs == "" {

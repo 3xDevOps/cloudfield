@@ -17,11 +17,11 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	profilesvc "github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/rootfs"
-	"github.com/3xDevOps/Aether/internal/secretscan"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
 const (
@@ -517,6 +517,9 @@ func (m *Manager) ConfigWrite(ctx context.Context, member domain.MemberID, harne
 	if err != nil {
 		return ConfigRead{}, err
 	}
+	if m.homePinned(path.Join(rootRel, rel)) {
+		return ConfigRead{}, refusePinned(path.Join(rootRel, rel), "edit")
+	}
 	if profilesvc.DeniedBasename(rel, deny) || isDefaultIgnored(harnessName, rel) {
 		return ConfigRead{}, ErrConfigDenied
 	}
@@ -614,6 +617,10 @@ func (m *Manager) ConfigImport(ctx context.Context, member domain.MemberID, harn
 		}
 		if profilesvc.DeniedBasename(rel, deny) {
 			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "credential file excluded"})
+			continue
+		}
+		if m.homePinned(path.Join(rootRel, rel)) {
+			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login that sessions use excluded"})
 			continue
 		}
 		if rel == ".aether-profile-ignore" || isDefaultIgnored(harnessName, rel) {
@@ -945,16 +952,23 @@ func openConfigFile(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 }
 
 func readConfigBytes(root *os.Root, name string) ([]byte, error) {
+	return readBytesAtMost(root, name, ConfigMaxFileBytes)
+}
+
+func readBytesAtMost(root *os.Root, name string, limit int64) ([]byte, error) {
 	f, info, err := openConfigFile(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if info.Size() > ConfigMaxFileBytes {
+	if info.Size() > limit {
 		return nil, ErrConfigTooLarge
 	}
-	return io.ReadAll(io.LimitReader(f, ConfigMaxFileBytes+1))
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
+
+// beforeConfigRename lets a test create the target inside the last gap.
+var beforeConfigRename = func() {}
 
 func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode os.FileMode, expected string, expectedTarget fs.FileInfo) error {
 	parentName := path.Dir(name)
@@ -1010,13 +1024,22 @@ func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode o
 				return ErrConfigConflict
 			}
 		}
-		// This is optimistic: an external writer can still race the stat/rename gap.
+		// Optimistic for a replace: an external writer can still race the
+		// stat/rename gap. A create renames without replacing.
 		if !configTargetMatches(parent, target, expectedTarget) {
 			_ = parent.Remove(tmp)
 			return ErrConfigConflict
 		}
-		if err := parent.Rename(tmp, target); err != nil {
+		beforeConfigRename()
+		rename := parent.Rename
+		if expectedTarget == nil {
+			rename = func(from, to string) error { return renameCacheEntry(parent, from, parent, to) }
+		}
+		if err := rename(tmp, target); err != nil {
 			_ = parent.Remove(tmp)
+			if errors.Is(err, fs.ErrExist) {
+				return ErrConfigConflict
+			}
 			return err
 		}
 		return nil

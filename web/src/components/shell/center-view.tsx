@@ -23,19 +23,13 @@ export function CenterView() {
   const route = useStore((s) => s.route)
   const identityKey = useStore((s) => s.identityKey)
   const terminalCacheEpoch = useStore((s) => s.terminalCacheEpoch)
-  const hydrated = useStore((s) => s.hydrated)
+  // The Knowledge page follows a switch only live state knows, so a deep link to it waits for that.
+  const decided = useStore((s) => s.hydrated && (s.route.name !== 'knowledge' || s.staleSince === null))
   const cap = useCapability()
   const View = lookupRoute(route.name)
-  const unavailable = !View || (hydrated && withheld(route.name, cap))
-  const viewKey =
-    route.name === 'run'
-      ? JSON.stringify([
-          route.name,
-          identityKey,
-          terminalCacheEpoch,
-          route.params.runId ?? '',
-        ])
-      : pageOf(route.name)
+  const unavailable = !View || (decided && withheld(route.name, cap))
+  // The tile area outlives a change of session, and of width: it keys each session itself.
+  const viewKey = route.name === 'run' ? JSON.stringify([route.name, identityKey, terminalCacheEpoch]) : pageOf(route.name)
 
   // A view that took focus for itself keeps it; otherwise the heading takes
   // it so a screen reader announces where the navigation landed.

@@ -10,7 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const maxHistoryFormBody = 8 << 10
@@ -100,7 +101,7 @@ func (g *Gateway) handleHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ack.Framed {
-		writeHistoryAttachError(w, ack, errors.New("server does not support ordered terminal history; update aether-server"))
+		writeHistoryAttachError(w, ack, errors.New("server does not support ordered terminal history; "+cli.ServerUpdateHint))
 		return
 	}
 	if term == nil {

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"gopkg.in/yaml.v3"
 )
 
@@ -205,7 +205,7 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 
 func parseCredential(data []byte) (string, string, error) {
 	if len(data) == 0 {
-		return "", "", errors.New("github: no native gh login found; run aether github connect")
+		return "", "", errors.New("github: no native gh login found; run cloudfield github connect")
 	}
 	type user struct {
 		Token string `yaml:"oauth_token"`

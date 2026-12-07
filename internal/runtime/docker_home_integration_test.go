@@ -3,6 +3,8 @@
 package runtime
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +15,21 @@ import (
 	"time"
 )
 
+// A mirror that accepts connections and never answers costs stock apt minutes
+// a file, and apt fails over one file at a time. So apt gives up on a mirror
+// after 5 s without data, and the mirrors that serve InRelease come first.
+const systemdImageDockerfile = `FROM ubuntu:24.04
+RUN printf 'Acquire::Retries "0";\nAcquire::http::Timeout "5";\n' > /etc/apt/apt.conf.d/99mirror-failover \
+ && up='' down='' \
+ && for mirror in http://archive.ubuntu.com/ubuntu/ http://azure.archive.ubuntu.com/ubuntu/ http://mirrors.edge.kernel.org/ubuntu/; do \
+      if /usr/lib/apt/apt-helper download-file "${mirror}dists/noble/InRelease" /tmp/InRelease; then up="$up$mirror\n"; else down="$down$mirror\n"; fi; \
+      rm -f /tmp/InRelease; \
+    done \
+ && printf "$up$down" | awk '{ print $0 "\tpriority:" NR }' > /etc/apt/mirrors.txt \
+ && sed -i -E 's#http://(archive|security).ubuntu.com/ubuntu/?#mirror+file:/etc/apt/mirrors.txt#' /etc/apt/sources.list.d/ubuntu.sources \
+ && apt-get update && apt-get install -y --no-install-recommends systemd sudo && rm -rf /var/lib/apt/lists/*
+`
+
 // Installing any package that pulls in systemd runs its postinst, which runs
 // systemd-tmpfiles --create. One container's root doing that must leave the
 // home every container of the member mounts at /root to the member.
@@ -21,12 +38,17 @@ func TestDockerSystemdTmpfilesLeavesTheSharedHome(t *testing.T) {
 		t.Skip("handing the home to uid 1000 requires root; run this scenario with sudo")
 	}
 	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
 	d := newTestDocker(t)
 	image := fmt.Sprintf("aether-it-systemd:%d", os.Getpid())
-	build := exec.CommandContext(t.Context(), "docker", "build", "-t", image, "-")
-	build.Stdin = strings.NewReader("FROM ubuntu:24.04\nRUN printf 'http://archive.ubuntu.com/ubuntu/\\nhttp://azure.archive.ubuntu.com/ubuntu/\\nhttp://mirrors.edge.kernel.org/ubuntu/\\n' > /etc/apt/mirrors.txt && sed -i 's#http://archive.ubuntu.com/ubuntu/#mirror+file:/etc/apt/mirrors.txt#' /etc/apt/sources.list.d/ubuntu.sources && apt-get update && apt-get install -y --no-install-recommends systemd sudo && rm -rf /var/lib/apt/lists/*\n")
+	build := exec.CommandContext(ctx, "docker", "build", "-t", image, "-")
+	// docker build runs buildx as a child that inherits the output pipes, so
+	// killing docker alone leaves CombinedOutput waiting on them.
+	build.WaitDelay = 10 * time.Second
+	build.Stdin = strings.NewReader(systemdImageDockerfile)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v\n%s", image, err, out)
+		t.Fatalf("build %s: %v\n%s", image, errors.Join(err, ctx.Err()), out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", "-f", image).Run() })
 
@@ -49,14 +71,14 @@ func TestDockerSystemdTmpfilesLeavesTheSharedHome(t *testing.T) {
 			Sudo:    sudo,
 			Command: []string{"sleep", "infinity"},
 		})
-		if err := d.Start(t.Context(), id); err != nil {
+		if err := d.Start(ctx, id); err != nil {
 			t.Fatalf("Start(%s) error: %v", name, err)
 		}
 		return id
 	}
 	root, other := session("root", true), session("other", false)
 
-	code, out, _, err := d.execCombined(t.Context(), root, []string{"sudo", "systemd-tmpfiles", "--create"}, "", "1000:1000")
+	code, out, _, err := d.execCombined(ctx, root, []string{"sudo", "systemd-tmpfiles", "--create"}, "", "1000:1000")
 	if err != nil {
 		t.Fatalf("systemd-tmpfiles: %v", err)
 	}
@@ -69,14 +91,14 @@ func TestDockerSystemdTmpfilesLeavesTheSharedHome(t *testing.T) {
 	if st := info.Sys().(*syscall.Stat_t); st.Uid != 1000 || st.Gid != 1000 {
 		t.Fatalf("home owner = %d:%d after systemd-tmpfiles in another container, want 1000:1000", st.Uid, st.Gid)
 	}
-	code, out, _, err = d.execCombined(t.Context(), other, []string{"cat", "/root/login"}, "", "1000:1000")
+	code, out, _, err = d.execCombined(ctx, other, []string{"cat", "/root/login"}, "", "1000:1000")
 	if err != nil || code != 0 || out != "signed in\n" {
 		t.Fatalf("other session reading its home: code %d, %q, %v", code, out, err)
 	}
 
 	// Naming the shipped file bypasses the mask, so the home must change:
 	// otherwise the check above proves nothing.
-	if _, out, _, err = d.execCombined(t.Context(), root, []string{"sudo", "systemd-tmpfiles", "--create", "/usr/lib/tmpfiles.d/provision.conf"}, "", "1000:1000"); err != nil {
+	if _, out, _, err = d.execCombined(ctx, root, []string{"sudo", "systemd-tmpfiles", "--create", "/usr/lib/tmpfiles.d/provision.conf"}, "", "1000:1000"); err != nil {
 		t.Fatalf("unmasked systemd-tmpfiles: %v: %s", err, out)
 	}
 	if info, err = os.Stat(home); err != nil {

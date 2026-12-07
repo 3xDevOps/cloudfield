@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 const (
@@ -42,7 +42,8 @@ func (c *Client) StartLogin(ctx context.Context, label string) (*Login, error) {
 	if err != nil {
 		return nil, err
 	}
-	req := edgeproto.DeviceStartRequest{Label: label, Key: edgeproto.DeviceKeyLine(signer.PublicKey())}
+	relay, _ := Canonical(c.origin)
+	req := edgeproto.DeviceStartRequest{Label: label, Key: edgeproto.DeviceKeyLine(signer.PublicKey()), RelayOrigin: relay}
 	if err = req.Validate(); err != nil {
 		return nil, fmt.Errorf("sign in: device label %q: %w", label, err)
 	}
@@ -59,7 +60,7 @@ func (c *Client) StartLogin(ctx context.Context, label string) (*Login, error) {
 	// edge may only send the person to its own sign-in pages.
 	if !onOrigin(resp.VerificationURI, signin) || !printable(resp.VerificationURI) {
 		return nil, fmt.Errorf("sign in: %s sent verification address %q, which is not on %s",
-			host, clean(resp.VerificationURI), signin)
+			host, Clean(resp.VerificationURI), signin)
 	}
 	if resp.DeviceCode == "" || resp.UserCode == "" || !printable(resp.UserCode) || !printable(resp.DeviceCode) {
 		return nil, fmt.Errorf("sign in: %s sent a malformed device authorization", host)
@@ -108,9 +109,9 @@ func (c *Client) Wait(ctx context.Context, l *Login) (Session, error) {
 				return Session{}, ctx.Err()
 			}
 			if lastErr != nil {
-				return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run aether login again; the last poll failed: %w", l.UserCode, lastErr)
+				return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run cloudfield login again; the last poll failed: %w", l.UserCode, lastErr)
 			}
-			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run aether login again", l.UserCode)
+			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run cloudfield login again", l.UserCode)
 		case <-timer.C:
 		}
 		var resp edgeproto.DeviceTokenResponse
@@ -137,7 +138,7 @@ func (c *Client) Wait(ctx context.Context, l *Login) (Session, error) {
 		case refused.Message == edgeproto.DeviceDenied:
 			return Session{}, fmt.Errorf("sign in: code %s was refused at %s", l.UserCode, HostOf(l.SigninOrigin))
 		case refused.Message == edgeproto.DeviceExpired:
-			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run aether login again", l.UserCode)
+			return Session{}, fmt.Errorf("sign in: code %s expired before it was confirmed; run cloudfield login again", l.UserCode)
 		default:
 			return Session{}, err
 		}
@@ -167,22 +168,39 @@ func (c *Client) store(l *Login, resp edgeproto.DeviceTokenResponse) (Session, e
 	return s.Session, nil
 }
 
+// Unrevoked is a device token Logout deleted although the edge did not
+// revoke it: the address that issued it answered that it is retired, and
+// Replacement is the relay origin it named, unauthenticated text.
+type Unrevoked struct {
+	Device      edgeproto.Device
+	Replacement string
+}
+
 // Logout revokes this machine's device token at the sign-in origin that
 // issued it and deletes it from TokensFile. A token the edge already
-// refuses is deleted too. When the edge cannot be reached the token is
-// kept, so the revocation can be retried. The device key stays: servers
-// know this device by it.
-func (c *Client) Logout(ctx context.Context) error {
+// refuses is deleted too, and so is one whose address answers that it is
+// retired, which Logout then returns as Unrevoked. When the edge cannot
+// be reached the token is kept, so the revocation can be retried. The
+// device key stays: servers know this device by it.
+func (c *Client) Logout(ctx context.Context) (*Unrevoked, error) {
 	s, err := c.session()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	err = c.call(ctx, "sign out", http.MethodPost, s.SigninOrigin, edgeproto.PathLogout, s.Token, nil, nil)
-	var refused *RefusedError
-	if err != nil && (!errors.As(err, &refused) || refused.Status != http.StatusUnauthorized) {
-		return fmt.Errorf("%w; the token is still valid and kept in %s so you can retry", err, tokensPath(c.dir))
+	var (
+		refused   *RefusedError
+		unrevoked *Unrevoked
+	)
+	switch {
+	case err == nil:
+	case errors.As(err, &refused) && refused.Status == http.StatusUnauthorized:
+	case errors.As(err, &refused) && refused.Status == http.StatusGone && refused.Retired != "":
+		unrevoked = &Unrevoked{Device: s.Device, Replacement: refused.Retired}
+	default:
+		return nil, fmt.Errorf("%w; the token is still valid and kept in %s so you can retry", err, tokensPath(c.dir))
 	}
-	return updateTokens(c.dir, func(f tokensFile) {
+	return unrevoked, updateTokens(c.dir, func(f tokensFile) {
 		// A sign-in may have replaced the token while revocation was in
 		// flight. Forget only the credential this logout revoked.
 		if current := f.Edges[c.origin]; current.Token == s.Token && current.SigninOrigin == s.SigninOrigin {

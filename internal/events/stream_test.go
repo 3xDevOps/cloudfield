@@ -2,12 +2,14 @@ package events
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestStreamWireSendsAWatchChangeToItsOwnerAlone(t *testing.T) {
@@ -108,6 +110,27 @@ func TestStreamWireLeavesOutAnUnreachableExtraRepository(t *testing.T) {
 	}
 }
 
+// An event stored before file counts lists every shared path of every peer.
+// A reader of the log gets the summary an event stored today holds, so what
+// it is handed does not grow with the files two sessions shared back then.
+func TestOverlapPayloadReadsAnEventStoredWithEveryPath(t *testing.T) {
+	stored := `{"with":[{"run_id":"r2","files":["a.go","b.go","c.go","d.go","e.go"]},{"run_id":"r3","files":["a.go","z.go"]}]}`
+	got, err := DecodePayload(TypeRunOverlap, []byte(stored))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	want := OverlapPayload{FileCount: 6, With: []OverlapPeer{
+		{RunID: "r2", Files: []string{"a.go", "b.go", "c.go"}, FileCount: 5},
+		{RunID: "r3", Files: []string{"a.go", "z.go"}, FileCount: 2},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded overlap = %+v, want %+v", got, want)
+	}
+	if cleared, cerr := DecodePayload(TypeRunOverlap, []byte(`{}`)); cerr != nil || !reflect.DeepEqual(cleared, OverlapPayload{}) {
+		t.Fatalf("decoded cleared overlap = %+v, %v; want an empty set", cleared, cerr)
+	}
+}
+
 // An overlap set is delivered with the peers a reader cannot fully reach
 // left out, an emptied set included, so its other changes still arrive.
 func TestScopedLeavesOutUnreachableOverlapPeers(t *testing.T) {
@@ -116,15 +139,24 @@ func TestScopedLeavesOutUnreachableOverlapPeers(t *testing.T) {
 		Workspace: func(domain.WorkspaceID) bool { return true },
 		Run:       func(id domain.RunID) bool { return id != hidden },
 	}
-	ev := Event{WorkspaceID: "ws-a", RunID: "run-mine", Payload: OverlapPayload{With: []OverlapPeer{
-		{RunID: "run-seen", Files: []string{"a.go"}}, {RunID: hidden, Files: []string{"a.go"}},
+	ev := Event{WorkspaceID: "ws-a", RunID: "run-mine", Payload: OverlapPayload{FileCount: 9, With: []OverlapPeer{
+		{RunID: "run-seen", Files: []string{"a.go"}, FileCount: 2}, {RunID: hidden, Files: []string{"a.go"}, FileCount: 8},
 	}}}
 	if !Reachable(ev, scope) {
 		t.Fatal("an overlap set naming a hidden peer was withheld")
 	}
 	got := Scoped(ev, scope).Payload.(OverlapPayload)
-	if len(got.With) != 1 || got.With[0].RunID != "run-seen" {
-		t.Fatalf("scoped overlap = %+v, want only the reachable peer", got.With)
+	if len(got.With) != 1 || got.With[0].RunID != "run-seen" || got.With[0].FileCount != 2 || got.FileCount != 0 {
+		t.Fatalf("scoped overlap = %+v, want only the reachable peer with its own count, and no distinct count: it covered the hidden peer's files", got)
+	}
+	// What the reader is sent decodes as it was scoped, not as an event from before counts.
+	sent, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read OverlapPayload
+	if err = json.Unmarshal(sent, &read); err != nil || !reflect.DeepEqual(read, got) {
+		t.Fatalf("scoped overlap read back = %+v, %v; want %+v", read, err, got)
 	}
 	ev.Payload = OverlapPayload{With: []OverlapPeer{{RunID: hidden}}}
 	if got := Scoped(ev, scope).Payload.(OverlapPayload); len(got.With) != 0 {

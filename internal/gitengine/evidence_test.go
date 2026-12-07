@@ -1,17 +1,21 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 func seedEvidenceWorkspace(t *testing.T, e *Engine, ws domain.WorkspaceID) {
@@ -54,6 +58,13 @@ func TestCaptureEvidenceRetainsUntrackedTreeAfterCheckoutRemoval(t *testing.T) {
 	if len(revision.ChangedFiles) != 1 || revision.ChangedFiles[0].Path != "new.txt" ||
 		revision.ChangedFiles[0].Additions != 1 || revision.ChangedFiles[0].Deletions != 0 {
 		t.Fatalf("changed files = %+v", revision.ChangedFiles)
+	}
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject, subjectErr := e.git(context.Background(), repo, "log", "-1", "--format=%s", revision.Commit); subjectErr != nil || strings.TrimSpace(subject) != "cloudfield evidence packet-a for session run-evidence" {
+		t.Fatalf("evidence commit subject = %q, %v", subject, subjectErr)
 	}
 
 	if removeErr := e.RemoveRunCheckout(context.Background(), "run-evidence"); removeErr != nil {
@@ -150,14 +161,14 @@ func TestHostileCheckoutCannotExecuteDuringEvidenceAndDiff(t *testing.T) {
 		t.Fatalf("evidence patch lost raw payload content:\n%s", evidencePatch.Text)
 	}
 
-	first, err := e.writeSnapshotTree(ctx, "run-hostile-evidence", checkout)
+	first, err := e.writeSnapshotTreeLocked(ctx, "run-hostile-evidence", checkout)
 	if err != nil {
 		t.Fatalf("first snapshot: %v", err)
 	}
 	if writeErr := os.WriteFile(filepath.Join(checkout, "payload"), []byte("payload changed\n"), 0o644); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	second, err := e.writeSnapshotTree(ctx, "run-hostile-evidence", checkout)
+	second, err := e.writeSnapshotTreeLocked(ctx, "run-hostile-evidence", checkout)
 	if err != nil {
 		t.Fatalf("second snapshot: %v", err)
 	}
@@ -225,13 +236,14 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	}
 	bin := t.TempDir()
 	gcLog, failGC, slowGC := filepath.Join(bin, "gc.log"), filepath.Join(bin, "fail"), filepath.Join(bin, "slow")
+	prepared := filepath.Join(bin, "prepared")
 	// The slow gc holds packed-refs.lock in a real git, as gc's pack-refs
 	// does, and its sleep holds stderr like a repack child would.
 	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = gc ]; then\n" +
 		"\t\techo gc >> '" + gcLog + "'\n" +
 		"\t\t[ -e '" + failGC + "' ] && exit 1\n" +
 		"\t\t[ -e '" + slowGC + "' ] && { printf 'start\\ndelete refs/aether/gc-probe\\nprepare\\n'; sleep 60; } |\n" +
-		"\t\t\t'" + realGit + "' -C \"$2\" update-ref --stdin\n" +
+		"\t\t\t'" + realGit + "' -C \"$2\" update-ref --stdin > '" + prepared + "'\n" +
 		"\tfi\ndone\nexec '" + realGit + "' \"$@\"\n"
 	gitPath := filepath.Join(bin, "git")
 	if writeErr := os.WriteFile(gitPath, []byte(wrapper), 0o755); writeErr != nil {
@@ -308,14 +320,36 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	if writeErr := os.WriteFile(failGC, nil, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
+	// A loaded machine can space the removals wider than the test's short
+	// debounce, so the burst runs under a debounce it cannot outlast, each
+	// removal must restart the first one's timer, and the test then fires it.
+	e.mu.Lock()
+	e.evidencePruneDelay = time.Hour
+	e.mu.Unlock()
+	var burst *evidencePrune
+	var burstTimer *time.Timer
 	for _, packet := range packets {
 		if removeErr := e.RemoveEvidence(ctx, "ws1", packet); removeErr != nil {
 			t.Fatalf("RemoveEvidence(%s) with a failing gc: %v", packet, removeErr)
+		}
+		e.mu.Lock()
+		p := e.evidencePrunes["ws1"]
+		if burst == nil {
+			burst, burstTimer = p, p.timer
+		}
+		same := p == burst && p.timer == burstTimer
+		e.mu.Unlock()
+		if !same {
+			t.Fatalf("RemoveEvidence(%s) scheduled a prune of its own instead of restarting the burst's", packet)
 		}
 	}
 	if removeErr := e.RemoveRunHistory(ctx, "run-delete"); removeErr != nil {
 		t.Fatalf("RemoveRunHistory: %v", removeErr)
 	}
+	e.mu.Lock()
+	e.evidencePruneDelay = 20 * time.Millisecond
+	e.evidencePrunes["ws1"].timer.Reset(0)
+	e.mu.Unlock()
 	waitUntil("the failed prune", func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -338,7 +372,15 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	if retryErr := e.RetryEvidencePrunes(); retryErr != nil {
 		t.Fatal(retryErr)
 	}
-	waitUntil("the slow gc to lock packed-refs", locked)
+	// git prints "prepare: ok" once it holds every lock and removes them on
+	// a signal; the lock file alone appears before that.
+	waitUntil("the slow gc to lock packed-refs", func() bool {
+		out, _ := os.ReadFile(prepared)
+		return strings.Contains(string(out), "prepare: ok")
+	})
+	if !locked() {
+		t.Fatal("the slow gc holds no packed-refs.lock")
+	}
 	closed := time.Now()
 	if closeErr := e.Close(); closeErr != nil {
 		t.Fatal(closeErr)
@@ -524,11 +566,19 @@ func TestEvidenceSnapshotBoundsRejectsOversizedTree(t *testing.T) {
 	if truncateErr := os.Truncate(path, MaxEvidenceInputBytes+1); truncateErr != nil {
 		t.Fatal(truncateErr)
 	}
-	tree, err := e.writeSnapshotTree(t.Context(), "run-snapshot-large", checkout)
+	tree, err := e.writeSnapshotTreeLocked(t.Context(), "run-snapshot-large", checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.checkEvidenceSnapshotBounds(t.Context(), "run-snapshot-large", checkout, tree); !errors.Is(err, ErrEvidenceStorageLimit) {
+	store, err := e.snapshotStorePath("run-snapshot-large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := e.heldRepo("run-snapshot-large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.checkTreeBounds(t.Context(), store, nil, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit); !errors.Is(err, ErrEvidenceStorageLimit) {
 		t.Fatalf("snapshot bounds error = %v, want ErrEvidenceStorageLimit", err)
 	}
 }
@@ -671,5 +721,218 @@ func TestPublishRunBranchFlagsRewrittenHistoryAsForced(t *testing.T) {
 	third := publish()
 	if third.Previous != second.Commit || !third.Forced {
 		t.Fatalf("amended payload = %+v, want previous %s and forced", third, second.Commit)
+	}
+}
+
+// looseObjectPack is a pack of n distinct blobs that unpack-objects turns
+// into n loose objects no ref reaches, which gc --prune=now deletes.
+func looseObjectPack(t *testing.T, e *Engine, n int) []byte {
+	t.Helper()
+	scratch := t.TempDir()
+	if _, err := e.git(t.Context(), "", "init", "--bare", "-q", scratch); err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	for i := range n {
+		data := fmt.Sprintf("loose object %d\n", i)
+		fmt.Fprintf(&stream, "blob\ndata %d\n%s\n", len(data), data)
+	}
+	if _, err := e.gitInput(t.Context(), scratch, e.gitEnv(), stream.Bytes(), "fast-import", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(scratch, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("fast-import packs = %v, %v", packs, err)
+	}
+	pack, err := os.ReadFile(packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack
+}
+
+func TestLaunchClonesSurviveAnEvidencePrune(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := e.git(ctx, repo, "rev-parse", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := looseObjectPack(t, e, 1000)
+	var clones atomic.Int64
+	for round := range 5 {
+		if _, unpackErr := e.gitInput(ctx, repo, e.gitEnv(), pack, "unpack-objects", "-q"); unpackErr != nil {
+			t.Fatal(unpackErr)
+		}
+		pruned := make(chan struct{})
+		var pruneErr error
+		go func() {
+			pruneErr = e.pruneEvidence(ctx, "ws1")
+			close(pruned)
+		}()
+		var launches sync.WaitGroup
+		for worker := range 4 {
+			launches.Go(func() {
+				for {
+					select {
+					case <-pruned:
+						return
+					default:
+					}
+					n := clones.Add(1)
+					var err error
+					if worker%2 == 0 {
+						_, _, err = e.CreateRunCheckout(ctx, "ws1", domain.RunID(fmt.Sprintf("run-%d", n)), "main", "launch", "")
+					} else {
+						err = e.fillPreparedCheckout(ctx, "ws1", repo, base, filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+					}
+					if err != nil {
+						t.Errorf("round %d, clone %d during an evidence prune: %v", round, n, err)
+						return
+					}
+				}
+			})
+		}
+		launches.Wait()
+		<-pruned
+		if pruneErr != nil {
+			t.Fatal(pruneErr)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+	t.Logf("%d clones ran during the prunes", clones.Load())
+}
+
+func TestEvidencePruneWaitsForClonesHoldingNoEngineLock(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	clone := e.repoLock("ws1")
+	clone.RLock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(t.Context(), "ws1") }()
+	deadline := time.Now().Add(10 * time.Second)
+	for clone.TryRLock() {
+		clone.RUnlock()
+		if time.Now().After(deadline) {
+			clone.RUnlock()
+			t.Fatal("the prune never waited for the clone")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for name, mu := range map[string]*sync.Mutex{"fileWriteMu": &e.fileWriteMu, "repoMaintenanceMu": &e.repoMaintenanceMu} {
+		if !mu.TryLock() {
+			t.Errorf("a prune waiting for a clone holds %s, which every workspace needs", name)
+			continue
+		}
+		mu.Unlock()
+	}
+	clone.RUnlock()
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEvidencePruneWaitingForEngineLocksHoldsNoClone(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	// Another workspace's slow mirror fetch holds fileWriteMu.
+	e.fileWriteMu.Lock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(t.Context(), "ws1") }()
+	clone := e.repoLock("ws1")
+	for range 200 {
+		if !clone.TryRLock() {
+			break
+		}
+		clone.RUnlock()
+		time.Sleep(time.Millisecond)
+	}
+	launched := make(chan error, 1)
+	go func() {
+		_, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		launched <- err
+	}()
+	select {
+	case err := <-launched:
+		if err != nil {
+			t.Errorf("launch while the prune waits for fileWriteMu: %v", err)
+		}
+		launched = nil
+	case <-time.After(10 * time.Second):
+		t.Error("a launch waited for another workspace's hold of fileWriteMu behind a pending prune")
+	}
+	select {
+	case err := <-pruned:
+		t.Fatalf("the prune finished while fileWriteMu was held: %v", err)
+	default:
+	}
+	e.fileWriteMu.Unlock()
+	if launched != nil {
+		<-launched
+	}
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A loose file with more than one link keeps its name after an evidence
+// prune, as the startup compaction does (#1811); the loose files of the
+// other packed objects go, and so does an object gc prunes even when its
+// file has more than one link.
+func TestEvidencePruneKeepsAHardlinkedLooseFile(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 200)
+	file := filepath.Join(repo, "objects", commit[:2], commit[2:])
+	other := filepath.Join(filepath.Dir(repo), "other-link")
+	if err = os.Link(file, other); err != nil {
+		t.Fatal(err)
+	}
+	unreachable, err := e.gitInput(t.Context(), repo, e.gitEnv(), []byte("no ref names this\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachableFile := filepath.Join(repo, "objects", unreachable[:2], unreachable[2:])
+	if err = os.Link(unreachableFile, filepath.Join(filepath.Dir(repo), "unreachable-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.pruneEvidence(t.Context(), "ws1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, catErr := e.git(t.Context(), repo, "cat-file", "-e", unreachable); catErr == nil {
+		t.Error("an unreachable object with a second link was not pruned")
+	}
+	if exists(unreachableFile) {
+		t.Error("the repository's name of a pruned object with a second link was restored")
+	}
+	if exists(filepath.Join(repo, evidencePruneKeep)) {
+		t.Error("the evidence prune left its keep directory")
+	}
+	kept, err := os.Stat(file)
+	if err != nil {
+		t.Fatalf("the repository's name of a hard-linked loose object was deleted: %v", err)
+	}
+	if linked, statErr := os.Stat(other); statErr != nil || !os.SameFile(kept, linked) {
+		t.Fatalf("the kept loose file is not the hard-linked one (%v)", statErr)
+	}
+	if n := looseObjects(t, e, repo); n != 1 {
+		t.Fatalf("%d loose objects after the evidence prune, want only the hard-linked one", n)
+	}
+	if out, revErr := e.git(t.Context(), repo, "rev-parse", "refs/heads/loose"); revErr != nil || out != commit {
+		t.Fatalf("refs/heads/loose reads %q (%v), want %s", out, revErr, commit)
+	}
+	if out, fsckErr := e.git(t.Context(), repo, "fsck", "--no-dangling"); fsckErr != nil {
+		t.Fatalf("fsck after the evidence prune: %v: %s", fsckErr, out)
 	}
 }

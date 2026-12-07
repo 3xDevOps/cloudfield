@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StorageValue } from 'zustand/middleware'
+import { shallow } from 'zustand/shallow'
 import { clampTerminalFontSize } from '@/lib/term-font'
 import { batched } from '@/store/batch'
 import { createAgentModelsSlice, type AgentModelsSlice } from '@/store/agent-models'
@@ -8,11 +9,13 @@ import { createAssistantSlice, clampAssistantWidth, onPhone, openedForACard, typ
 import { createBoardSlice, type BoardSlice } from '@/store/board'
 import { createCostSlice, type CostSlice } from '@/store/cost'
 import { createDevicesSlice, type DevicesSlice } from '@/store/devices'
+import { createWaitingLaunchesSlice, type WaitingLaunchesSlice } from '@/store/waiting-launches'
 import { createDiffSlice, type DiffSlice } from '@/store/diff'
-import { createEdgeSlice, type EdgeSlice } from '@/store/edge'
+import { createEdgeSlice, type EdgeSlice, watchEdge } from '@/store/edge'
 import { createFilesSlice, type FilesSlice } from '@/store/files'
 import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-terminal'
-import { createLanesSlice, normalizeLaneHidden, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
+import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
+import { createLinearSlice, type LinearSlice } from '@/store/linear'
 import { createLocalSlice, type LocalSlice } from '@/store/local'
 import { createMembersSlice, type MembersSlice } from '@/store/members'
 import { createPaletteSlice, type PaletteSlice } from '@/store/palette'
@@ -24,15 +27,21 @@ import { createSessionsSlice, type SessionsSlice } from '@/store/sessions'
 import { createWorkspacesSlice, type WorkspacesSlice } from '@/store/workspaces'
 import { createUpdatesSlice, type UpdatesSlice } from '@/store/updates'
 import { createTerminalSlice, type TerminalSlice } from '@/store/terminal'
+import { createTilesSlice, normalizeSavedTiles, type TilesSlice } from '@/store/tiles'
 import { createTraceSlice, type TraceSlice } from '@/store/trace-log'
 import { createTimelineSlice, type TimelineSlice } from '@/store/timeline'
-import { createMessagesSlice, type MessagesSlice } from '@/store/messages'
+import { createMessagesSlice, messageListViewed, type MessagesSlice } from '@/store/messages'
 import { createViewContextSlice, type ViewContextSlice } from '@/store/view-context'
 import { createWatchesSlice, type WatchesSlice } from '@/store/watches'
 import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/workflow-signals'
+import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
 import {
   createUiSlice,
+  maxLaunchWidth,
+  maxRunDetailsWidth,
   maxSidebarWidth,
+  minLaunchWidth,
+  minRunDetailsWidth,
   minSidebarWidth,
   normalizeBoardMapFolded,
   normalizeBoardMapViewports,
@@ -64,6 +73,7 @@ export type RootState = ServerSlice &
   RunsSlice &
   MembersSlice &
   DevicesSlice &
+  WaitingLaunchesSlice &
   WatchesSlice &
   EdgeSlice &
   TerminalSlice &
@@ -75,10 +85,12 @@ export type RootState = ServerSlice &
   CostSlice &
   TimelineSlice &
   LanesSlice &
+  TilesSlice &
   FilesSlice &
   DiffSlice &
   CollaborationSlice &
   LocalSlice &
+  LinearSlice &
   UpdatesSlice &
   MessagesSlice &
   SessionsSlice &
@@ -86,6 +98,7 @@ export type RootState = ServerSlice &
   AssistantSlice &
   ViewContextSlice &
   WorkflowSignalsSlice &
+  EndedItemsSlice &
   UiSlice
 
 /** Only view preferences survive a reload; server data is re-hydrated. */
@@ -93,6 +106,8 @@ const persistedUi = (s: RootState) => ({
   theme: s.theme,
   textSize: s.textSize,
   sidebarWidth: s.sidebarWidth,
+  launchWidth: s.launchWidth,
+  runDetailsWidth: s.runDetailsWidth,
   sidebarCollapsed: s.sidebarCollapsed,
   // A phone never reopens the sheet on load.
   assistantOpen: s.assistantOpen && !onPhone(),
@@ -100,8 +115,6 @@ const persistedUi = (s: RootState) => ({
   terminalDockHeight: s.terminalDockHeight,
   detailsOpen: s.detailsOpen,
   workflowOpen: s.workflowOpen,
-  browserBeside: s.browserBeside,
-  browserBesideWidth: s.browserBesideWidth,
   terminalFontSize: s.terminalFontSize,
   terminalFitWidth: s.terminalFitWidth,
   singleKeyShortcuts: s.singleKeyShortcuts,
@@ -116,8 +129,10 @@ const persistedUi = (s: RootState) => ({
   laneGroup: s.laneGroup,
   laneHidden: s.laneHidden,
   sessionsLanes: s.sessionsLanes,
+  laneScopes: s.laneScopes,
   savedLaunchDefaults: s.savedLaunchDefaults,
   savedRunViews: s.savedRunViews,
+  savedTiles: s.savedTiles,
   dismissedUpdates: s.dismissedUpdates,
   sysboxNudgeDismissed: s.sysboxNudgeDismissed,
   onboarded: s.onboarded,
@@ -134,7 +149,9 @@ const persistedUi = (s: RootState) => ({
 type PersistedState = Partial<ReturnType<typeof persistedUi>>
 
 export function createRootStore() {
-  return create<RootState>()(
+  const storage = createJSONStorage<PersistedState>(() => localStorage)
+  let written: PersistedState | undefined
+  const store = create<RootState>()(
     batched(persist(
       (...a) => ({
         ...createServerSlice(...a),
@@ -143,6 +160,7 @@ export function createRootStore() {
         ...createRunsSlice(...a),
         ...createMembersSlice(...a),
         ...createDevicesSlice(...a),
+        ...createWaitingLaunchesSlice(...a),
         ...createWatchesSlice(...a),
         ...createEdgeSlice(...a),
         ...createEnvTerminalSlice(...a),
@@ -154,10 +172,12 @@ export function createRootStore() {
         ...createCostSlice(...a),
         ...createTimelineSlice(...a),
         ...createLanesSlice(...a),
+        ...createTilesSlice(...a),
         ...createDiffSlice(...a),
         ...createFilesSlice(...a),
         ...createCollaborationSlice(...a),
         ...createLocalSlice(...a),
+        ...createLinearSlice(...a),
         ...createUpdatesSlice(...a),
         ...createMessagesSlice(...a),
         ...createSessionsSlice(...a),
@@ -165,6 +185,7 @@ export function createRootStore() {
         ...createAssistantSlice(...a),
         ...createViewContextSlice(...a),
         ...createWorkflowSignalsSlice(...a),
+        ...createEndedItemsSlice(...a),
         ...createUiSlice(...a),
       }),
       {
@@ -238,7 +259,11 @@ export function createRootStore() {
             laneGroup: stored.laneGroup === 'owner' ? 'owner' : 'status',
             laneHidden: normalizeLaneHidden(stored.laneHidden),
             sessionsLanes: stored.sessionsLanes === true,
+            laneScopes: normalizeLaneScopes(stored.laneScopes),
+            savedTiles: normalizeSavedTiles(stored.savedTiles),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
+            launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
+            runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, Number(stored.runDetailsWidth) || current.runDetailsWidth)),
             // A card's notification opens the panel whatever was stored.
             assistantOpen: openedForACard() || (stored.assistantOpen === true && !onPhone()),
             assistantWidth: clampAssistantWidth(Number(stored.assistantWidth) || current.assistantWidth),
@@ -249,9 +274,26 @@ export function createRootStore() {
           }
         },
         partialize: persistedUi,
+        storage: storage && {
+          ...storage,
+          setItem: (name: string, value: StorageValue<PersistedState>) => {
+            if (shallow(value.state, written)) return
+            storage.setItem(name, value)
+            written = value.state
+          },
+        },
       },
     )),
   )
+  // A session leaves by a removal, a snapshot without it, or a reset; its kept message list goes with it.
+  store.subscribe((state, previous) => {
+    if (state.runs === previous.runs) return
+    for (const [key, { scope }] of Object.entries(state.messageLists)) {
+      if (scope.kind === 'run' && !(scope.runID in state.runs) && !messageListViewed(key)) state.dropMessageList(key)
+    }
+  })
+  watchEdge(store)
+  return store
 }
 
 export type RootStore = ReturnType<typeof createRootStore>

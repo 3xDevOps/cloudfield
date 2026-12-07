@@ -1,8 +1,11 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -10,7 +13,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // TestSupervisorSwapsItsChild drives the real supervisor script on a PTY
@@ -24,7 +28,7 @@ func TestSupervisorSwapsItsChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := startTestPTYProcess(t, supervisorCommand(next, state, []string{testBinary,
+	p := startTestPTYProcess(t, supervisorCommand(next, state, 0, []string{testBinary,
 		"-test.run=^TestSupervisorSignalChild$", "--", "harness"}))
 	defer func() {
 		_ = p.cmd.Process.Kill()
@@ -52,7 +56,7 @@ func TestSupervisorSwapsItsChild(t *testing.T) {
 	p.waitForOutput(t, "harness-term")
 	p.waitForOutput(t, "resumed-up")
 	waitState("n1 exited 7")
-	p.waitForOutput(t, "[aether] harness exited with code 7")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 7")
 	signalChild := "exec " + shellquote.QuoteAlways(testBinary) + " '-test.run=^TestSupervisorSignalChild$' -- "
 	if _, err := p.master.Write([]byte(signalChild + "fallback\n")); err != nil {
 		t.Fatal(err)
@@ -85,7 +89,7 @@ func TestSupervisorSwapsItsChild(t *testing.T) {
 	}
 	p.waitForOutput(t, "after-kill-ok")
 
-	if got := strings.Count(p.output.String(), "[aether] harness exited with code"); got != 1 {
+	if got := strings.Count(p.output.String(), "[cloudfield] harness exited with code"); got != 1 {
 		t.Fatalf("harness exit lines = %d, output = %q", got, p.output.String())
 	}
 }
@@ -125,11 +129,66 @@ func TestSupervisorSignalChild(t *testing.T) {
 	}
 }
 
+// A VM that starts from its disk runs the agent's terminal on its
+// conversation as a next-command script, with its exports, under the
+// supervisor, and the new conversation the next-command file holds when the
+// resume fails as it starts.
+func TestSupervisorStartsANewConversationWhenTheResumeFailsAtOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+	env := map[string]string{"AGENT_SAYS": "a b"}
+	resume := nextCommand("", "", []string{"/bin/sh", "-c", `printf 'no-conversation-%s-%s\n' "$1" "$AGENT_SAYS"; exit 1`, "agent", "it's gone"}, env)
+	fresh := nextCommand("n1", "", []string{"/bin/sh", "-c", `printf 'agent-%s-%s\n' "$1" "$AGENT_SAYS"; read -r line`, "agent", "it's new"}, env)
+	if err := os.WriteFile(next, fresh, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startTestPTYProcess(t, supervisorCommand(next, state, tuiSettle, []string{"/bin/sh", "-c", string(resume)}))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	p.waitForOutput(t, "no-conversation-it's gone-a b")
+	p.waitForOutput(t, "so it starts a new one")
+	p.waitForOutput(t, "agent-it's new-a b")
+	if got, _ := os.ReadFile(state); strings.TrimSpace(string(got)) != "n1 started" {
+		t.Fatalf("state after the new conversation started = %q", got)
+	}
+}
+
+// A state file from the container's previous start must not read as this
+// start's agent having exited.
+func TestSupervisorRecordsThatItsAgentExited(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+	if err := os.WriteFile(state, []byte("exited 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startTestPTYProcess(t, supervisorCommand(next, state, 0, []string{"/bin/sh", "-c", "printf 'agent-%s\\n' up; read -r line; exit 3"}))
+	defer func() {
+		_ = p.cmd.Process.Kill()
+		_ = p.master.Close()
+	}()
+	p.waitForOutput(t, "agent-up")
+	if got, err := os.ReadFile(state); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("state while the agent runs = %q, err = %v; want none", got, err)
+	}
+	if _, err := p.master.Write([]byte("quit\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.waitForOutput(t, "[cloudfield] harness exited with code 3")
+	waitFor(t, "the agent's exit in the supervisor state", func() bool {
+		got, _ := os.ReadFile(state)
+		return string(got) == "exited 3\n"
+	})
+}
+
 func TestSupervisorIgnoresServedSwap(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	next, state, starts := filepath.Join(dir, "next-command"), filepath.Join(dir, "state"), filepath.Join(dir, "starts")
-	p := startTestPTYProcess(t, supervisorCommand(next, state, []string{"/bin/sh", "-c", "printf 'harness-%s\\n' ready; while :; do read -r line; done"}))
+	p := startTestPTYProcess(t, supervisorCommand(next, state, 0, []string{"/bin/sh", "-c", "printf 'harness-%s\\n' ready; while :; do read -r line; done"}))
 	defer func() {
 		_ = p.cmd.Process.Kill()
 		_ = p.master.Close()
@@ -153,11 +212,60 @@ func TestSupervisorIgnoresServedSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.waitForOutput(t, "served-input:finish")
-	p.waitForOutput(t, "[aether] harness exited with code 7")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 7")
 	if got, _ := os.ReadFile(starts); string(got) != "up\n" {
 		t.Fatalf("a SIGALRM for a served request restarted the child: starts = %q", got)
 	}
 	if got, _ := os.ReadFile(state); strings.TrimSpace(string(got)) != "n1 exited 7" {
 		t.Fatalf("state after the served child finished = %q", got)
+	}
+}
+
+// The next-command script reads the instruction argument's value from its
+// file as it runs and passes it as one argument, byte for byte; a file
+// that is missing gives empty instructions, quoted where the agent takes
+// them quoted.
+func TestNextCommandReadsTheInstructionArgumentAsItRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	argv := filepath.Join(dir, "argv")
+	if err := os.WriteFile(argv, []byte("#!/bin/sh\nprintf '%s\\0' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	value := "it's \"quoted\" $HOME `id` \\ $(id)\n\tline two\n\n"
+	shells := []string{"/bin/sh"}
+	if _, err := os.Stat("/bin/bash"); err == nil {
+		shells = append(shells, "/bin/bash")
+	}
+	for _, tc := range []struct {
+		name, file string
+		args, want []string
+	}{
+		{"plain", value, []string{"--append-system-prompt", instructionArgMarker}, []string{"--append-system-prompt", value}},
+		{"quoted", `"a \"b\" $c"`, []string{"-c", "developer_instructions=" + quotedInstructionArgMarker}, []string{"-c", `developer_instructions="a \"b\" $c"`}},
+		{"plain, no file", "", []string{"--append-system-prompt", instructionArgMarker}, []string{"--append-system-prompt", ""}},
+		{"quoted, no file", "", []string{"-c", "developer_instructions=" + quotedInstructionArgMarker}, []string{"-c", `developer_instructions=""`}},
+	} {
+		value := filepath.Join(dir, coordtransport.InstructionArgName)
+		_ = os.Remove(value)
+		if tc.file != "" {
+			if err := os.WriteFile(value, []byte(tc.file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		script := nextCommand("n", dir, append([]string{argv}, tc.args...), nil)
+		if strings.Contains(string(script), "line two") || strings.Contains(string(script), "developer_instructions=\"") {
+			t.Fatalf("%s: next-command %q holds the value", tc.name, script)
+		}
+		_, body, _ := strings.Cut(string(script), "\n")
+		for _, shell := range shells {
+			out, err := exec.Command(shell, "-c", body).Output()
+			if err != nil {
+				t.Fatalf("%s under %s: %v", tc.name, shell, err)
+			}
+			if got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); !slices.Equal(got, tc.want) {
+				t.Fatalf("%s under %s: argv %q, want %q", tc.name, shell, got, tc.want)
+			}
+		}
 	}
 }

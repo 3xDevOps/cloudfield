@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -32,7 +32,7 @@ func (s *Server) memberReviewerLink(ctx context.Context, member domain.MemberID,
 	}
 	if !s.cfg.EdgeReviewer {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": edge-reviewer is off, so this server takes no reviewer account; " +
-			"an admin turns it on on the server's host with sudo aether-server config set edge-reviewer true, then sudo systemctl restart aether-server"}
+			"an admin turns it on on the server's host with sudo cloudfield-server config set edge-reviewer true, then sudo systemctl restart aether-server"}
 	}
 	ids, perr := s.rpcIdentityStore()
 	if perr != nil {
@@ -60,7 +60,7 @@ func (s *Server) memberReviewerLink(ctx context.Context, member domain.MemberID,
 			return nil, rpcError(gerr)
 		}
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: %s:%s is bound to member %s already; unbind it with aether member unlink %s %s:%s",
+			"%s: %s:%s is bound to member %s already; unbind it with cloudfield member unlink %s %s:%s",
 			method, id.Provider, id.Subject, bound.ID, bound.ID, id.Provider, id.Subject)}
 	}
 	if err != nil {

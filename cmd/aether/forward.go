@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,17 +9,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
 )
 
 func init() {
 	register(command{
 		name:  "forward",
 		short: "forward a session or Environment port to localhost",
-		usage: "aether forward <session-id|terminal> <port> [--local <port>]",
-		example: "aether forward run-d6ay38tj8j 3000\n" +
-			"aether forward terminal 8080 --local 9090",
+		usage: "cloudfield forward <session-id|terminal> <port> [--local <port>]",
+		example: "cloudfield forward run-d6ay38tj8j 3000\n" +
+			"cloudfield forward terminal 8080 --local 9090",
 		run: runForward,
 	})
 }
@@ -51,7 +52,7 @@ func runForward(args []string) error {
 	signal.Notify(stopped, terminationSignals...)
 	defer signal.Stop(stopped)
 	<-stopped
-	fmt.Fprintln(os.Stderr, "aether: stopping forward")
+	fmt.Fprintln(os.Stderr, cli.SelfCommand()+": stopping forward")
 	return manager.Stop(target, localPort)
 }
 
@@ -76,10 +77,10 @@ func parseForwardArgs(args []string) (string, int, int, error) {
 		positional = append(positional, arg)
 	}
 	if err := fs.Parse(flags); err != nil {
-		return "", 0, 0, fmt.Errorf("%w\nusage: aether forward <session-id|terminal> <port> [--local <port>]", err)
+		return "", 0, 0, fmt.Errorf(named("%w\nusage: cloudfield forward <session-id|terminal> <port> [--local <port>]"), err)
 	}
 	if len(positional) != 2 {
-		return "", 0, 0, fmt.Errorf("usage: aether forward <session-id|terminal> <port> [--local <port>]")
+		return "", 0, 0, errors.New(named("usage: cloudfield forward <session-id|terminal> <port> [--local <port>]"))
 	}
 	port, err := strconv.Atoi(positional[1])
 	if err != nil || port < 1 || port > 65535 {

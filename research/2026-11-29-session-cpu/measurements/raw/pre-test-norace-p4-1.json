@@ -1,0 +1,40 @@
+{
+ "label": "pre-test-norace-p4-1",
+ "command": [
+  "python3",
+  "/workspace/research/2026-11-29-session-cpu/scripts/burn.py",
+  "20"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 20.0,
+ "user_s": 18.8,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.94,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 17.25,
+  "nice": 0.0,
+  "system": 0.33,
+  "idle": 0.0,
+  "iowait": 0.0,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 2.42
+ },
+ "psi_cpu_delta_s": {
+  "some": 2.02,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.35,
+  "full": 0.0
+ },
+ "psi_memory_delta_s": {
+  "some": 0.03,
+  "full": 0.0
+ }
+}

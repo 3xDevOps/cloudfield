@@ -13,12 +13,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	profilesvc "github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestConfigRPCAuthorizationAndOwnLifecycle(t *testing.T) {
@@ -67,6 +67,9 @@ func TestConfigRPCAuthorizationAndOwnLifecycle(t *testing.T) {
 	if read.Content != "updated" || read.Revision == "" {
 		t.Fatalf("admin config.write result = %+v", read)
 	}
+
+	wantHomeError(t, admin.Call(protocol.MethodConfigWrite, protocol.ConfigWriteParams{Harness: "claude", Path: ".config.json", Content: "{}"}, nil),
+		protocol.CodeDenied, "config: .claude/.config.json is a login that sessions use; Files cannot edit it, as that would move a running session onto another login. Stop the sessions that use it, then edit it in the Environment terminal")
 
 	// A member selector is not part of the protocol contract. Even an admin's
 	// extra JSON field cannot redirect the operation into Bob's home.

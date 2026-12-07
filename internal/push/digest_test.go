@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (h *harness) digestItems(member *domain.Member) []*store.DigestItem {
@@ -275,6 +275,24 @@ func TestAPausedSessionsItemWaitsAndAnOpenedResultLeavesTheDigest(t *testing.T) 
 	if got := h.digestItems(h.ada); len(got) != 0 {
 		t.Fatalf("digest still holds %d items", len(got))
 	}
+}
+
+// A move's claim that starts while a digest item is checked does not
+// change what the check read: the item is sent, not dropped as resolved.
+func TestADigestItemIsCheckedOnOneRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Moving", domain.LaunchACP)
+	h.finish(run)
+	h.eventuallyQueued(h.ada, 1)
+	claim := func() { h.runs.paused.Store(true) }
+	h.runs.afterState.Store(&claim)
+	h.clock.advance(30 * time.Minute)
+	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	phone.expect(t, notification{Title: "Cloudfield · 1 done", Body: "proj  Moving: Finished: review the result  [Review]", Notice: true})
 }
 
 func TestExpiredBurstsWithoutANeedAreForgotten(t *testing.T) {

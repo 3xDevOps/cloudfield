@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/codexapp"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 
 var (
 	errAppServerPaused      = errors.New("the container is paused")
-	errAppServerUnavailable = errors.New("scheduler: the session's Codex app-server is not connected")
+	ErrAppServerUnavailable = errors.New("scheduler: the session's Codex app-server is not connected")
 )
 
 // appServerDriver hosts a Standard Codex run. The primary PTY runs Codex's
@@ -110,15 +110,21 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 	return "", d.pty.Annotate(ctx, ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
 }
 
-// wake hands mail to the run's terminal. A turn it starts is the server's,
-// which does not answer a question the run shows.
-func (d *appServerDriver) wake(ctx context.Context, run domain.RunID, prompt string) error {
+// wake hands mail or a report reminder to the run's terminal. A turn it
+// starts is the server's, which does not answer a question the run shows.
+// Mail joins a running turn. A reminder does not: a turn that started after
+// the one it asks about reports its own end.
+func (d *appServerDriver) wake(ctx context.Context, run domain.RunID, prompt string, reminder bool) error {
 	client := d.connected(run)
 	if client == nil {
-		return errAppServerUnavailable
+		return ErrAppServerUnavailable
+	}
+	send := client.Send
+	if reminder {
+		send = client.StartTurn
 	}
 	d.serverTurn(run, true)
-	err := client.Send(ctx, prompt)
+	err := send(ctx, prompt)
 	if err != nil {
 		d.serverTurn(run, false)
 	}
@@ -289,7 +295,7 @@ func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Cl
 	ctx, cancel := context.WithTimeout(context.Background(), appServerConnectTimeout)
 	defer cancel()
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv: codexapp.BridgeCommand, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
+		Argv: codexapp.BridgeCommand(d.s.containerServer(ctx, cid)), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("start the bridge: %w", err)
@@ -355,14 +361,18 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 	r.reporting = true
 	d.mu.Unlock()
 	go func() {
+		// A status seen while dialing waits for serve to store the client
+		// that reads its thread. A dial that fails stores none, and serve
+		// reports that failure instead.
+		<-r.ready
 		for {
 			d.mu.Lock()
-			if len(r.pending) == 0 || r.stopping {
+			if len(r.pending) == 0 || r.stopping || r.client == nil {
 				r.pending, r.reporting = nil, false
 				d.mu.Unlock()
 				return
 			}
-			thread, status := r.pending[0].thread, r.pending[0].status
+			thread, status, client := r.pending[0].thread, r.pending[0].status, r.client
 			r.pending = r.pending[1:]
 			d.mu.Unlock()
 			report := agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle, SessionID: thread}
@@ -373,6 +383,41 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 				report.Reason = appServerAskingReason
 			case codexapp.Failed:
 				report.Reason = agentstatus.ReasonFailed
+			case codexapp.Idle:
+				d.s.mu.Lock()
+				working := entry.agentReport.State == agentstatus.Working
+				d.s.mu.Unlock()
+				// A connection also reports the idle thread it finds, which
+				// ends a turn only for a session recorded as working.
+				if c := d.s.coordinationSeam(); working && c != nil && c.enabled {
+					ctx, cancel := context.WithTimeout(r.ctx, acpSteerTimeout)
+					message, interrupted, err := client.LastMessage(ctx, thread)
+					if err != nil {
+						slog.Warn("scheduler: read a Standard Codex session's last turn", "run", entry.runID, "error", err)
+					}
+					report.LastMessage, report.Interrupted = message, interrupted
+					// Only a turn the agent answered is held: a !command and
+					// /compact are completed turns too, with no agent message.
+					reminded := false
+					if message != "" {
+						reminder, holdErr := d.s.HoldTurnEnd(ctx, entry.runID, message)
+						if holdErr != nil {
+							slog.Warn("scheduler: check the ending turn's report", "run", entry.runID, "error", holdErr)
+						}
+						if reminder != "" {
+							remindErr := c.svc.RemindReport(ctx, entry.runID, reminder)
+							if remindErr != nil {
+								slog.Info("scheduler: the report reminder was not sent", "run", entry.runID, "error", remindErr)
+							}
+							reminded = remindErr == nil
+						}
+					}
+					cancel()
+					if reminded {
+						// The reminder's turn reports its own end.
+						continue
+					}
+				}
 			}
 			if status == codexapp.Idle || status == codexapp.Failed {
 				d.serverTurn(entry.runID, false)
@@ -407,7 +452,8 @@ func (d *appServerDriver) report(entry *supervised, r *appServerRun, report agen
 }
 
 // shutdown closes every client without reporting, as the end of the server
-// process would; each bridge exits with its stdin.
+// process would; each bridge exits with its stdin. It closes them all at
+// once, so guests that do not answer hold it up for one bound.
 func (d *appServerDriver) shutdown() {
 	d.mu.Lock()
 	d.closed = true
@@ -418,12 +464,14 @@ func (d *appServerDriver) shutdown() {
 		runs = append(runs, r)
 	}
 	d.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, r := range runs {
 		d.mu.Lock()
 		client := r.client
 		d.mu.Unlock()
 		if client != nil {
-			_ = client.Close()
+			wg.Go(func() { _ = client.Close() })
 		}
 	}
+	wg.Wait()
 }

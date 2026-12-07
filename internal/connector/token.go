@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type tokenResponse struct {
@@ -25,7 +25,7 @@ type tokenError struct {
 	Description string `json:"error_description"`
 }
 
-const reconnect = "; connect again from ChatGPT or Claude; aether mcp prints the URL and a code if the page asks for one"
+const reconnect = "; connect again from ChatGPT or Claude; cloudfield mcp prints the URL and a code if the page asks for one"
 
 // token is the token endpoint: authorization_code with PKCE, and
 // refresh_token with rotation.

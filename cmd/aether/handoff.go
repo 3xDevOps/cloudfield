@@ -1,29 +1,30 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
 	register(command{
 		name:    "handoff",
 		short:   "transfer a session to another member",
-		usage:   "aether handoff <session-id> <member>",
-		example: "aether handoff run-d6ay38tj8j alice",
+		usage:   "cloudfield handoff <session-id> <member>",
+		example: "cloudfield handoff run-d6ay38tj8j alice",
 		run:     runHandoff,
 	})
 }
 
 func runHandoff(args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: aether handoff <session-id> <member>")
+		return errors.New(named("usage: cloudfield handoff <session-id> <member>"))
 	}
 	runID, who := args[0], args[1]
 	return withControl(func(c *protocol.Client) error {

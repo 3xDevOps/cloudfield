@@ -15,13 +15,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/Aether/internal/collab"
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeRooms records the room posts that reach it, with the connector
@@ -133,8 +133,8 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	writes := connectAs(t, bctl, client, base, "write")
 	session := connectAs(t, bctl, client, base, "write", "control")
 	nRead, nWrite, nAll := len(toolNames(t, reads)), len(toolNames(t, writes)), len(toolNames(t, session))
-	if nRead != 15 || nWrite != 28 || nAll != 34 || slices.Contains(toolNames(t, writes), "aether_stop_session") {
-		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 15, 28, 34", nRead, nWrite, nAll)
+	if nRead != 16 || nWrite != 29 || nAll != 35 || slices.Contains(toolNames(t, writes), "aether_stop_session") {
+		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 16, 29, 35", nRead, nWrite, nAll)
 	}
 
 	launch := map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "fix the flaky login test", "idempotency_key": "launch-1"}

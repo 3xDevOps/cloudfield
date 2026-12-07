@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func TestPipeExecutionClosesInputAndKeepsStdoutLossless(t *testing.T) {
@@ -139,6 +140,139 @@ func TestManagedExecRecoveryKeepsTheExitRecordAndTransientErrors(t *testing.T) {
 	}
 }
 
+// A guest that was just restored, or is short of CPU, can take longer than
+// the helper allows to start a program. That says nothing about the
+// execution the server asks about: reporting it unavailable had the server
+// stop a live agent and start another.
+func TestManagedExecOutlastsStartsTheGuestGaveUpOn(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	slow := func(n int) {
+		g.mu.Lock()
+		g.slowStarts = n
+		g.mu.Unlock()
+	}
+	timed, cancelTimed := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelTimed()
+	slow(2)
+	m, err := h.engine.startManagedExec(timed, "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatalf("an execution whose first starts were too slow: %v", err)
+	}
+	slow(2)
+	recovered, err := h.engine.recoverExec(timed, "run-a", m.Identity())
+	if err != nil {
+		t.Fatalf("recovery while the guest was too slow to start the question: %v", err)
+	}
+	if st, stErr := recovered.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the recovered execution = %+v, %v, want it running", st, stErr)
+	}
+	slow(1 << 20)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = h.engine.recoverExec(ctx, "run-a", m.Identity())
+	if ctx.Err() == nil || !errors.Is(err, runtime.ErrExecUnavailable) || errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("recovery in a guest that stays too slow = %v, want unavailable, not gone, once its time is up", err)
+	}
+	// A close or a kill asks without a deadline, and must get an answer.
+	slow(1 << 20)
+	if _, err = h.engine.recoverExec(context.WithoutCancel(t.Context()), "run-a", m.Identity()); !errors.Is(err, runtime.ErrExecUnavailable) {
+		t.Fatalf("recovery without a deadline in a guest that stays too slow = %v, want unavailable after the one start", err)
+	}
+	slow(0)
+	if st, stErr := m.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the execution after the slow guest = %+v, %v, want it still running", st, stErr)
+	}
+}
+
+// The helper of a guest that was just restored, or is short of CPU, can take
+// longer to carry a question to a supervisor's socket than one question is
+// given. Like a start the guest gave up on, that says nothing about the
+// execution: the question is asked again until the caller's deadline.
+func TestManagedExecOutlastsQuestionsTheGuestWasTooSlowToAnswer(t *testing.T) {
+	h := newHarness(t)
+	h.engine.controlWait = 20 * time.Millisecond
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.sockets = true
+	slow := func(n int) {
+		g.mu.Lock()
+		g.slowConnects, g.connects = n, 0
+		g.mu.Unlock()
+	}
+	timed, cancelTimed := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelTimed()
+	m, err := h.engine.startManagedExec(timed, "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow(2)
+	recovered, err := h.engine.recoverExec(timed, "run-a", m.Identity())
+	if err != nil {
+		t.Fatalf("recovery while the guest was too slow to answer: %v", err)
+	}
+	if st, stErr := recovered.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the recovered execution = %+v, %v, want it running", st, stErr)
+	}
+	slow(1 << 20)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = h.engine.recoverExec(ctx, "run-a", m.Identity())
+	if ctx.Err() == nil || !errors.Is(err, runtime.ErrExecUnavailable) || errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("recovery in a guest that stays too slow = %v, want unavailable, not gone, once its time is up", err)
+	}
+	// A close or a kill asks without a deadline, and must get an answer.
+	slow(1 << 20)
+	if _, err = h.engine.recoverExec(context.WithoutCancel(t.Context()), "run-a", m.Identity()); !errors.Is(err, runtime.ErrExecUnavailable) {
+		t.Fatalf("recovery without a deadline in a guest that stays too slow = %v, want unavailable", err)
+	}
+	g.mu.Lock()
+	asked := g.connects
+	g.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("recovery without a deadline asked %d times, want once", asked)
+	}
+	slow(2)
+	if st, stopErr := m.Stop(t.Context(), time.Second); stopErr != nil || st.Code != 143 {
+		t.Fatalf("stop while the guest was too slow to answer = %+v, %v", st, stopErr)
+	}
+}
+
+// TestManagedExecAsksItsSupervisorWithoutAControlProcess starts, recovers and
+// stops an execution in a VM whose helper connects to sockets: only the
+// final record, a file the ended supervisor left, takes a control process.
+func TestManagedExecAsksItsSupervisorWithoutAControlProcess(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.sockets = true
+	controls := func() (n int) {
+		for _, spec := range g.spawned() {
+			if len(spec.Argv) > 2 && spec.Argv[1] == devexec.Command && spec.Argv[2] == "control" {
+				n++
+			}
+		}
+		return n
+	}
+	m, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.engine.recoverExec(t.Context(), "run-a", m.Identity()); err != nil {
+		t.Fatal(err)
+	}
+	if n := controls(); n != 0 {
+		t.Fatalf("a start and a recovery ran %d control processes, want none", n)
+	}
+	if st, stopErr := m.Stop(t.Context(), time.Second); stopErr != nil || st.Code != 143 {
+		t.Fatalf("stop = %+v, %v", st, stopErr)
+	}
+	if n := controls(); n != 1 {
+		t.Errorf("the stop ran %d control processes, want 1 for the final record", n)
+	}
+}
+
 func TestPausedVMsAreNotAskedForStats(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
@@ -244,14 +378,14 @@ func TestExecResolvesNamedUsersInTheGuest(t *testing.T) {
 	if _, err := h.engine.execAttached(t.Context(), "run-a", runtime.AttachedExec{Argv: []string{"psql"}, User: "postgres", Stdout: io.Discard, Stderr: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
-	var user string
+	var ran guest.ProcessSpec
 	for _, p := range g.spawned() {
 		if p.Argv[len(p.Argv)-1] == "psql" {
-			user = p.User
+			ran = p
 		}
 	}
-	if user != "70:71" {
-		t.Errorf("a sudo -u postgres command ran as %q", user)
+	if ran.User != "70:71" || !slices.Contains(ran.Env, runtime.RootPath) {
+		t.Errorf("a sudo -u postgres command ran as %q with %v", ran.User, ran.Env)
 	}
 	g.output["/bin/sh"] = ""
 	if _, err := h.engine.execAttached(t.Context(), "run-a", runtime.AttachedExec{Argv: []string{"psql"}, User: "nobody-here", Stdout: io.Discard, Stderr: io.Discard}); err == nil || !strings.Contains(err.Error(), "unknown in the VM") {
@@ -259,18 +393,81 @@ func TestExecResolvesNamedUsersInTheGuest(t *testing.T) {
 	}
 }
 
-func TestRestoreKeepsTheGuestWhenTheResumeReplyIsLost(t *testing.T) {
+// A resume whose reply is lost ran the guest, whose helper answering proves
+// it; one refused leaves the guest paused, as saved, and is tried again.
+func TestRestoreGetsPastAFailedResume(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
 	if err := h.engine.save(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
 	h.units.failResume = true
-	if err := h.engine.restore(t.Context(), "run-a"); err == nil {
-		t.Fatal("restore with a lost resume reply succeeded")
+	if err := h.engine.restore(t.Context(), "run-a"); err != nil || h.units.vmm("run-a") == nil {
+		t.Errorf("restore with a lost resume reply = %v, running=%v; want the guest taken up", err, h.units.vmm("run-a") != nil)
 	}
-	if h.units.vmm("run-a") == nil {
-		t.Error("a restore whose resume reply was lost killed the only copy of the guest")
+
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if err := h.engine.save(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	h.units.failResume, h.units.refuseResumes = false, 2
+	if err := h.engine.restore(t.Context(), "run-b"); err != nil {
+		t.Errorf("restore through two refused resumes = %v", err)
+	}
+	if err := h.engine.save(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	h.units.refuseResumes = 3
+	err := h.engine.restore(t.Context(), "run-b")
+	if rec, _ := h.engine.load("run-b"); err == nil || !strings.Contains(err.Error(), "resume refused") || !rec.Saved || !rec.Exited || h.units.vmm("run-b") != nil {
+		t.Errorf("restore through three refused resumes = %v, record %+v; want the error, the VM stopped and its saved state kept", err, rec)
+	}
+	h.units.refuseResumes = 0
+	if err = h.engine.restore(t.Context(), "run-b"); err != nil {
+		t.Errorf("restore of the saved state a refused resume kept = %v", err)
+	}
+}
+
+// From its resume until its guest answers, a restored VM reads running and
+// keeps its saved state: a server that stops in between leaves the next one
+// a running VM to save again.
+func TestARestoredVMReadsRunningBeforeItsGuestAnswers(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	g := h.guest("run-a")
+	hold := make(chan struct{})
+	g.mu.Lock()
+	g.pingHold = hold
+	g.mu.Unlock()
+	g.redials.Store(0)
+	done := make(chan error, 1)
+	go func() { done <- h.engine.restore(t.Context(), "run-a") }()
+	deadline := time.After(10 * time.Second)
+	for vmm := h.units.vmm("run-a"); vmm == nil || !slices.Contains(vmm.called(), "vm.resume"); vmm = h.units.vmm("run-a") {
+		select {
+		case <-deadline:
+			t.Fatal("the restore did not resume the guest")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	info, err := h.engine.inspect(t.Context(), "run-a")
+	rec, _ := h.engine.load("run-a")
+	if err != nil || info.Exited || !rec.Saved || rec.Resumed == nil || rec.CacheSynced {
+		t.Errorf("a resumed VM whose guest has yet to answer inspects as exited=%v, %v, saved=%v resumed=%v cache synced=%v; want it running, its saved state kept and its cache unsynced", info.Exited, err, rec.Saved, rec.Resumed != nil, rec.CacheSynced)
+	}
+	for g.redials.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("the wait for the guest's helper did not redial")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	close(hold)
+	if err = <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -329,5 +526,140 @@ func TestRestoreReplacesAMonitorAServerLeftMidRestore(t *testing.T) {
 	}
 	if vmm := h.units.vmm("run-a"); vmm == nil || vmm == stale || !slices.Contains(vmm.called(), "vm.resume") {
 		t.Error("restore kept the leftover monitor instead of restoring anew")
+	}
+}
+
+// A server that stopped after a restore resumed its guest leaves the next
+// one the guest running, which it saves again or which only has to answer
+// the next wake, or gone, with a saved state older than the disks it wrote.
+func TestRestoreAfterAServerStoppedMidWake(t *testing.T) {
+	h := newHarness(t)
+	resumeMidWake := func(key string) *fakeVMM {
+		t.Helper()
+		h.createStarted(key, sessionSpec(key))
+		if err := h.engine.save(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := h.engine.load(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Resumed, err = diskTimes(h.engine.path(key, snapshotDir)); err != nil {
+			t.Fatal(err)
+		}
+		rec.Exited = false
+		resumed := launch{Args: []string{"--api-socket", "path=" + h.engine.path(key, apiSocket)}}
+		if err = errors.Join(h.engine.store(rec), h.engine.launch(t.Context(), rec, resumed)); err != nil {
+			t.Fatal(err)
+		}
+		return h.units.vmm(key)
+	}
+	next := h.newEngine(h.engine.cfg.DataDir)
+	running := resumeMidWake("run-a")
+	if info, err := next.inspect(t.Context(), "run-a"); err != nil || info.Exited {
+		t.Errorf("the next server inspects a guest resumed mid-wake as %+v, %v; want it running", info, err)
+	}
+	if err := next.restore(t.Context(), "run-a"); err != nil {
+		t.Fatalf("restore over the guest an earlier restore resumed: %v", err)
+	}
+	rec, err := next.load("run-a")
+	if h.units.vmm("run-a") != running || slices.Contains(running.called(), "vm.resume") || rec.Saved {
+		t.Errorf("restore replaced or resumed again a guest that ran (calls %v), saved=%v, %v", running.called(), rec.Saved, err)
+	}
+
+	resumeMidWake("run-c")
+	if err = next.save(t.Context(), "run-c"); err != nil {
+		t.Fatalf("the next server's save of a guest resumed mid-wake = %v", err)
+	}
+	if rec, err = next.load("run-c"); !rec.Saved || rec.Resumed != nil || h.units.vmm("run-c") != nil {
+		t.Errorf("a guest resumed mid-wake and saved again left %+v, %v, running=%v", rec, err, h.units.vmm("run-c") != nil)
+	}
+	if err = next.restore(t.Context(), "run-c"); err != nil {
+		t.Errorf("restore of the guest saved again = %v", err)
+	}
+
+	resumeMidWake("run-f")
+	if err = os.WriteFile(h.engine.path("run-f", eventsFile), []byte(`{"source": "vm", "event": "rebooting"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = next.save(t.Context(), "run-f"); err == nil || !strings.Contains(err.Error(), "its guest restarted") {
+		t.Errorf("the next server's save of a guest that restarted mid-wake = %v; want it refused", err)
+	}
+	err = next.restore(t.Context(), "run-f")
+	if rec, _ = next.load("run-f"); err == nil || !strings.Contains(err.Error(), "restarted instead of answering") || !rec.Saved || h.units.vmm("run-f") != nil {
+		t.Errorf("restore of a guest that restarted mid-wake = %v, saved=%v, running=%v; want its error, the VM stopped and its saved state kept", err, rec.Saved, h.units.vmm("run-f") != nil)
+	}
+
+	resumeMidWake("run-g")
+	if err = next.stop(t.Context(), "run-g", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ = next.load("run-g"); rec.Saved || rec.Resumed != nil {
+		t.Errorf("stop of a guest resumed mid-wake left saved=%v resumed=%v; want its saved state discarded", rec.Saved, rec.Resumed != nil)
+	}
+	if _, err = os.Stat(h.engine.path("run-g", snapshotDir)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stop of a guest resumed mid-wake kept its saved state: %v", err)
+	}
+
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if err = h.engine.save(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err = h.engine.load("run-b"); err != nil {
+		t.Fatal(err)
+	}
+	rec.Resumed, rec.Exited = map[string]int64{h.engine.path("run-b", "fake-root.img"): 1}, false
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	err = h.engine.restore(t.Context(), "run-b")
+	if rec, _ = h.engine.load("run-b"); !errors.Is(err, runtime.ErrNotSaved) || !strings.Contains(err.Error(), "its guest wrote its disks") || rec.Saved || h.units.vmm("run-b") != nil {
+		t.Errorf("restore after the resumed guest wrote its disks and died = %v, saved=%v; want the stale saved state dropped and nothing started", err, rec.Saved)
+	}
+
+	resumeMidWake("run-e")
+	h.units.stopAll()
+	if err = os.Remove(h.engine.path("run-e", snapshotDir+"/config.json")); err != nil {
+		t.Fatal(err)
+	}
+	err = next.restore(t.Context(), "run-e")
+	if !errors.Is(err, runtime.ErrNotSaved) || !strings.Contains(err.Error(), "config.json: no such file") {
+		t.Errorf("restore of a saved state whose configuration is gone = %v; want the real error", err)
+	}
+}
+
+// Inspect says not found only once a VM's record is gone: the assistant
+// counts its adapter stopped on that alone, never on a VM that stopped,
+// died or was saved.
+func TestInspectIsNotFoundOnlyForARemovedVM(t *testing.T) {
+	h := newHarness(t)
+	r := &Runtime{vms: h.engine}
+	inspect := func(key string) error {
+		_, err := r.Inspect(t.Context(), runtime.ID(idPrefix+key))
+		return err
+	}
+	h.createStarted("run-died", sessionSpec("run-died"))
+	if err := h.units.Stop(t.Context(), unitName("run-died")); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-stopped", sessionSpec("run-stopped"))
+	if err := h.engine.stop(t.Context(), "run-stopped", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-saved", sessionSpec("run-saved"))
+	if err := h.engine.save(t.Context(), "run-saved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"run-died", "run-stopped", "run-saved"} {
+		if err := inspect(key); errors.Is(err, runtime.ErrNotFound) {
+			t.Errorf("inspect %s = %v, want its record found", key, err)
+		}
+	}
+	h.createStarted("run-removed", sessionSpec("run-removed"))
+	if err := h.engine.destroy(t.Context(), "run-removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspect("run-removed"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("inspect a destroyed VM = %v, want not found", err)
 	}
 }

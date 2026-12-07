@@ -12,18 +12,18 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlay"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func init() {
 	register(command{
 		name:    "sync",
 		short:   "live-overlay a local directory onto a session's worktree",
-		usage:   "aether sync --live [--force] <local-dir> <session-id>",
-		example: "aether sync --live ~/src/app run-d6ay38tj8j",
+		usage:   "cloudfield sync --live [--force] <local-dir> <session-id>",
+		example: "cloudfield sync --live ~/src/app run-d6ay38tj8j",
 		flags:   true,
 		run:     runSync,
 	})
@@ -37,10 +37,10 @@ func runSync(args []string) error {
 		return err
 	}
 	if !*live {
-		return fmt.Errorf("usage: aether sync --live [--force] <local-dir> <session>")
+		return errors.New(named("usage: cloudfield sync --live [--force] <local-dir> <session>"))
 	}
 	if fs.NArg() != 2 {
-		return fmt.Errorf("usage: aether sync --live [--force] <local-dir> <session>")
+		return errors.New(named("usage: cloudfield sync --live [--force] <local-dir> <session>"))
 	}
 	localDir, runID := fs.Arg(0), fs.Arg(1)
 
@@ -59,7 +59,7 @@ func runSync(args []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopSignals := cancelOnSignal(func() {
-		fmt.Fprintln(os.Stderr, "aether: stopping sync")
+		fmt.Fprintln(os.Stderr, cli.SelfCommand()+": stopping sync")
 		cancel()
 	})
 	defer stopSignals()
@@ -99,7 +99,7 @@ func runSync(args []string) error {
 		// Both members are notified through the server; the overlay is
 		// already paused and the local losing sides preserved.
 		if perr := publishSyncConflict(conn, runID, conflict); perr != nil {
-			fmt.Fprintf(os.Stderr, "aether: conflict notification failed: %v\n", perr)
+			fmt.Fprintf(os.Stderr, "%s: conflict notification failed: %v\n", cli.SelfCommand(), perr)
 		}
 	}
 	return runErr
@@ -164,7 +164,7 @@ func watchRunStatus(ctx context.Context, conn *cli.Conn, runID string, cancel co
 			line, rerr := protocol.ReadLine(r)
 			if rerr != nil {
 				if ctx.Err() == nil {
-					fmt.Fprintln(os.Stderr, "aether: event stream lost; stopping sync")
+					fmt.Fprintln(os.Stderr, cli.SelfCommand()+": event stream lost; stopping sync")
 				}
 				return
 			}
@@ -177,7 +177,7 @@ func watchRunStatus(ctx context.Context, conn *cli.Conn, runID string, cancel co
 				continue
 			}
 			if payload.To.Terminal() {
-				fmt.Fprintf(os.Stderr, "aether: session is %s; stopping sync\n", payload.To)
+				fmt.Fprintf(os.Stderr, "%s: session is %s; stopping sync\n", cli.SelfCommand(), payload.To)
 				return
 			}
 		}

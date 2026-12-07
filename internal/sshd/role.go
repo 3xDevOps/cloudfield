@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -67,6 +67,7 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 	if m.Role == role {
 		return protocol.MemberRoleResult{Member: protocol.MemberFromDomain(m)}, nil
 	}
+	s.cfg.Runs.DropSpares(ctx, m.ID, false)
 	// An invitation grants its role and workspaces when accepted, and only
 	// admins create them, so SetMemberRole revokes an admin's open
 	// invitations with any demotion. createInvitation and
@@ -138,6 +139,9 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 	s.notifyDirectory()
 	slog.Info("sshd: member role changed",
 		"actor", member, "member", m.ID, "from", was, "to", role)
+	if err := s.endLostAutoAllow(ctx, protocol.MethodMemberRole); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: %s is %s now, but %w", protocol.MethodMemberRole, m.ID, role, err))
+	}
 	return protocol.MemberRoleResult{Member: protocol.MemberFromDomain(m)}, nil
 }
 

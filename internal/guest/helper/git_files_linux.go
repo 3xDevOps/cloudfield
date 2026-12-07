@@ -14,10 +14,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/mutagen-io/mutagen/pkg/encoding"
 	"github.com/mutagen-io/mutagen/pkg/logging"
 	"github.com/mutagen-io/mutagen/pkg/synchronization"
@@ -39,19 +39,28 @@ func (s *gitService) target(key string) string {
 // writes stays the session's. That user could run git there anyway; hooks
 // and fsmonitor are still turned off, as everywhere the server runs git.
 func ownerGit(ctx context.Context, dir string, stdin io.Reader, args ...string) error {
+	_, err := ownerGitOutput(ctx, dir, stdin, args...)
+	return err
+}
+
+// ownerGitOutput is ownerGit that returns what git printed.
+func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Env = append([]string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, gitengine.ConfigEnv(gitLimits)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
 	cmd.Stdin = stdin
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)+stderr.String()))
 	}
-	return nil
+	return string(out), nil
 }
 
 func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
@@ -59,15 +68,18 @@ func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*gue
 		return nil, err
 	}
 	evidence := req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE
-	tree, head, err := s.engine.StageCheckout(ctx, domain.RunID(req.GetKey()), evidence)
+	tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), evidence)
 	if err != nil {
 		return nil, gitStatus(err)
 	}
 	return &guestpb.StageReply{Tree: tree, Head: head}, nil
 }
 
-// Install indexes the pack the server streams into the checkout, applies
-// the ref updates in one transaction and installs the commit index.
+// unpackLimit is git's own transfer.unpackLimit.
+const unpackLimit = 100
+
+// Install adds the objects of the pack the server streams to the checkout,
+// applies the ref updates in one transaction and installs the commit index.
 func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallChunk, guestpb.InstallReply]) error {
 	ctx := stream.Context()
 	first, err := stream.Recv()
@@ -119,8 +131,16 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 			data = chunk.GetData()
 		}
 	}()
-	// The server's pack is trusted, so it is checked but not bounded.
-	err = ownerGit(ctx, dir, pack, "index-pack", "--stdin", "--strict")
+	// The server's pack is trusted, so it is checked but not bounded. git
+	// syncs a pack to disk and not a loose object, and the sync is most of
+	// what a small pack costs: a spare's switch, which syncs the checkout's
+	// whole filesystem once it is done, has one of few objects unpacked, as
+	// a git fetch does (transfer.unpackLimit).
+	store := []string{"index-pack", "--stdin", "--strict"}
+	if header := first.GetData(); first.GetUnsynced() && len(header) >= 12 && binary.BigEndian.Uint32(header[8:12]) < unpackLimit {
+		store = []string{"unpack-objects", "-q", "--strict"}
+	}
+	err = ownerGit(ctx, dir, pack, store...)
 	_ = pack.CloseWithError(io.ErrClosedPipe)
 	if err != nil {
 		return gitStatus(fmt.Errorf("index the server's objects: %w", err))
@@ -260,7 +280,7 @@ func (s *gitService) FileDiff(ctx context.Context, req *guestpb.FileDiffRequest)
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	p, err := s.engine.FileDiff(ctx, domain.RunID(req.GetKey()), req.GetPath())
+	p, err := s.engine.FileDiff(fromOldServer(ctx), domain.RunID(req.GetKey()), req.GetPath())
 	if err != nil {
 		return nil, gitStatus(err)
 	}

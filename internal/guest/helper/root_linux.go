@@ -16,20 +16,21 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
 
 const (
 	// privateDir holds the helper's own mounts and sockets.
-	privateDir = "/run/aether-guest"
-	shareRoot  = privateDir + "/share"
-	dataRoot   = privateDir + "/data"
-	homeRoot   = privateDir + "/home"
-	cacheRoot  = privateDir + "/cache"
-	stateRoot  = privateDir + "/state"
+	privateDir   = "/run/aether-guest"
+	shareRoot    = privateDir + "/share"
+	dataRoot     = privateDir + "/data"
+	homeRoot     = privateDir + "/home"
+	cacheRoot    = privateDir + "/cache"
+	stateRoot    = privateDir + "/state"
+	programsRoot = privateDir + "/programs"
 	// selfExe is the helper's executable, on the helper disk, which stays
 	// mounted beneath the root the helper switched to.
 	selfExe = "/proc/self/exe"
@@ -183,6 +184,7 @@ func diskBySerial(serial string) (string, uint64, error) {
 func mountVolumes(mounts []guest.Mount) error {
 	roots := map[guest.Volume]string{guest.VolumeHelper: selfExe}
 	var errs []error
+	pinned := pinnedShares(mounts)
 	for v, root := range map[guest.Volume]string{
 		guest.VolumeShare: shareRoot, guest.VolumeData: dataRoot, guest.VolumeHome: homeRoot, guest.VolumeCache: cacheRoot,
 		guest.VolumeState: stateRoot,
@@ -190,7 +192,7 @@ func mountVolumes(mounts []guest.Mount) error {
 		if !slices.ContainsFunc(mounts, func(m guest.Mount) bool { return m.Volume == v || (v == guest.VolumeData && m.Overlay) }) {
 			continue
 		}
-		if err := mountVolume(v, root); err != nil {
+		if err := mountVolume(v, root, pinned); err != nil {
 			errs = append(errs, fmt.Errorf("mount the %s volume: %w", v, err))
 			continue
 		}
@@ -208,7 +210,18 @@ func mountVolumes(mounts []guest.Mount) error {
 	return errors.Join(errs...)
 }
 
-func mountVolume(v guest.Volume, root string) error {
+// pinnedShares are the indexes of the home's shares marked pinned.
+func pinnedShares(mounts []guest.Mount) []int {
+	var pinned []int
+	for _, m := range mounts {
+		if i, err := strconv.Atoi(m.Source); err == nil && m.Volume == guest.VolumeHome && m.Pinned {
+			pinned = append(pinned, i)
+		}
+	}
+	return pinned
+}
+
+func mountVolume(v guest.Volume, root string, pinned []int) error {
 	switch v {
 	case guest.VolumeShare:
 		return mountOnce(mountSpec{guest.ShareTag, root, "virtiofs", unix.MS_NOSUID | unix.MS_NODEV, ""})
@@ -216,7 +229,7 @@ func mountVolume(v guest.Volume, root string) error {
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return err
 		}
-		return home.Mount(root, func(context.Context) (net.Conn, error) { return vsock.Dial(vsock.Host, home.Port, nil) })
+		return home.Mount(root, func(context.Context) (net.Conn, error) { return vsock.Dial(vsock.Host, home.Port, nil) }, pinned)
 	}
 	device, _, err := diskBySerial(string(v))
 	if err != nil {
@@ -281,6 +294,55 @@ func bind(root string, m guest.Mount) error {
 		return nil
 	}
 	return unix.Mount("", m.Target, "", unix.MS_BIND|unix.MS_REMOUNT|flags, "")
+}
+
+// bindPrograms binds each agent program from its disk over the home's copy.
+// The home's copy must still be there, and of the same type: a program
+// disk is never the only copy, so a mount it cannot make is skipped.
+func bindPrograms(mounts []guest.Mount) error {
+	var errs []error
+	for _, m := range mounts {
+		if m.Volume != guest.VolumeProgram {
+			continue
+		}
+		if err := bindProgram(m); err != nil {
+			errs = append(errs, fmt.Errorf("program disk %s at %s: %w", m.Source, m.Target, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// bindProgram mounts onto the target it opened without following a
+// symlink: the session can replace any directory on the way with one, and
+// a bind it steered elsewhere could cover a system file. The bind keeps
+// the disk mount's ro, nosuid and nodev.
+func bindProgram(m guest.Mount) error {
+	device, _, err := diskBySerial("program-" + m.Source)
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(programsRoot, m.Source)
+	if err = mountOnce(mountSpec{device, root, "ext4", unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV, ""}); err != nil {
+		return err
+	}
+	program := filepath.Join(root, guest.ProgramEntry)
+	var want unix.Stat_t
+	if err = unix.Lstat(program, &want); err != nil {
+		return err
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, m.Target, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	var have unix.Stat_t
+	if err = unix.Fstat(fd, &have); err != nil {
+		return err
+	}
+	if have.Mode&unix.S_IFMT != want.Mode&unix.S_IFMT {
+		return fmt.Errorf("the home holds file type %#o there, the disk %#o", have.Mode&unix.S_IFMT, want.Mode&unix.S_IFMT)
+	}
+	return unix.Mount(program, "/proc/self/fd/"+strconv.Itoa(fd), "", unix.MS_BIND, "")
 }
 
 // createLike creates a missing data-disk directory with the mode and owner

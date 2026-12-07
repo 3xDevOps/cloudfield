@@ -21,6 +21,7 @@ export function PhoneLaunchSheet({
   task,
   onTask,
   shared,
+  linked,
   choice,
   onAgent,
   workspaces,
@@ -28,6 +29,7 @@ export function PhoneLaunchSheet({
   onWorkspace,
   lastSession,
   accountName,
+  login,
   onAddWorkspace,
   options,
   notes,
@@ -42,7 +44,8 @@ export function PhoneLaunchSheet({
   onSubmit: () => void
   task: string
   onTask: (task: string) => void
-  shared: boolean
+  shared: string | undefined
+  linked: ReactNode
   choice: ReturnType<typeof useAgentChoice>
   onAgent: (name: string) => void
   workspaces: Workspace[]
@@ -51,6 +54,8 @@ export function PhoneLaunchSheet({
   /** What still matches your newest session, which the sheet starts from. */
   lastSession: 'repository and agent' | 'repository' | 'none'
   accountName?: string
+  /** The Login field with its switch, kept in sight with More options shut. */
+  login?: ReactNode
   onAddWorkspace: () => void
   /** Permission, mode, model, limits and the rest of the desktop form. */
   options: ReactNode
@@ -73,7 +78,7 @@ export function PhoneLaunchSheet({
           <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>
         </div>
         <form id="launch-form" className="-mx-1 flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1 py-1 [&>*]:shrink-0" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
-          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} brief disabled={disabled} />
+          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} brief disabled={disabled} />
           {workspaces.length === 0 && (
             <Callout tone="neutral" title="No workspace to launch in yet." actions={<Button type="button" size="sm" onClick={onAddWorkspace}>Add a workspace</Button>}>
               A session runs on a workspace&apos;s repository.
@@ -111,6 +116,7 @@ export function PhoneLaunchSheet({
               <p className="text-ui-sm text-muted">{lastSession === 'repository' ? 'Repository from your last session.' : 'Same repository and agent as your last session.'}</p>
             )}
           </div>
+          {login}
           <Collapsible>
             <CollapsibleTrigger>
               <span className="shrink-0 font-medium">More options</span>

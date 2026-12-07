@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/assistant"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type AssistantService interface {
@@ -246,7 +246,7 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 func memberOnly(ctx context.Context, what string) *protocol.Error {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if fromAssistant(ctx) || id.connector != "" {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: what + ": only you can change the assistant's approval rules, from the Cloudfield app or the aether CLI"}
+		return &protocol.Error{Code: protocol.CodeDenied, Message: what + ": only you can change what the Assistant may do without asking, from the Cloudfield app or the cloudfield CLI"}
 	}
 	return nil
 }
@@ -304,20 +304,25 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	default:
 		return nil, invalidParams(fmt.Sprintf("suggestion %q: want %q or %q", p.Suggestion, protocol.AssistantSuggestionLater, protocol.AssistantSuggestionNever))
 	}
-	if p.ShareView != nil {
-		if err := svc.SetShareView(ctx, member, *p.ShareView); err != nil {
+	// SetSettings refuses a model before it stores anything, so it runs
+	// first: a refused request changes nothing.
+	var settings protocol.AssistantSettings
+	var err error
+	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil || p.UseAssistant != nil
+	if set {
+		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)
 		}
 	}
-	var settings protocol.AssistantSettings
-	var err error
-	if p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil {
-		settings, err = svc.SetSettings(ctx, member, p)
-	} else {
-		settings, err = svc.Settings(ctx, member)
+	if p.ShareView != nil {
+		if err = svc.SetShareView(ctx, member, *p.ShareView); err != nil {
+			return nil, assistantError(err)
+		}
 	}
-	if err != nil {
-		return nil, assistantError(err)
+	if p.ShareView != nil || !set {
+		if settings, err = svc.Settings(ctx, member); err != nil {
+			return nil, assistantError(err)
+		}
 	}
 	return settings, nil
 }
@@ -411,8 +416,10 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoConfirmation), errors.Is(err, assistant.ErrNoSuchRule), errors.Is(err, assistant.ErrNoEntry):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
-	case errors.Is(err, assistant.ErrNoRule):
+	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
+	case errors.Is(err, assistant.ErrUnknownModel):
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, assistant.ErrTurnRunning), errors.Is(err, assistant.ErrQueueFull):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNotRunning), errors.Is(err, assistant.ErrNoAgent), errors.Is(err, assistant.ErrClosed), errors.Is(err, assistant.ErrRemoving):
@@ -472,10 +479,19 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 		ack.State, _ = json.Marshal(stream.State)
 	}
 	var lastStatus []byte
+	var used *bool
 	sendStatus := func() error {
 		status, err := svc.Status(ctx, member)
 		if err != nil {
-			status = protocol.AssistantStatus{State: protocol.AssistantStateFailed, Error: err.Error(), Agents: []protocol.AssistantAgent{}, Confirmations: []protocol.AssistantConfirmation{}}
+			// A failed read does not say whether the member has the
+			// assistant on: the error goes with the switch last read, and
+			// before any was read the dashboard's own status read reports it.
+			if used == nil {
+				return nil
+			}
+			status = protocol.AssistantStatus{State: protocol.AssistantStateFailed, Error: err.Error(), UseAssistant: *used, Agents: []protocol.AssistantAgent{}, Confirmations: []protocol.AssistantConfirmation{}}
+		} else {
+			used = &status.UseAssistant
 		}
 		b, err := json.Marshal(status)
 		if err != nil || bytes.Equal(b, lastStatus) {

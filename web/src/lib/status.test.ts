@@ -155,6 +155,16 @@ describe('run presentation', () => {
     expect(stateTitle({ state: 'working', reason: 'Working' }, '2026-08-14T10:15:00Z', now)).toBe('Working since 5 minutes ago.')
   })
 
+  it("reads Starting while an open session's agent starts, and only while the run is running", () => {
+    const starting = stateContext({ startingRuns: { run_1: true } })
+    const live = presentRun(toRecord(run({ cause: 'turn' })), starting)
+    expect(stateLine(live)).toBe('Starting')
+    expect(stateTitle(live, '2026-08-14T10:15:00Z', starting.now))
+      .toBe('Starting since 5 minutes ago. A message you send now is delivered when the agent is ready. Why: the session opened before its agent started.')
+    const failed = presentRun(toRecord(run({ status: 'needs-attention', state: 'disconnected', reason: 'enhanced session failed: exit 1' })), starting)
+    expect(stateName(failed)).toBe('Disconnected')
+  })
+
   it('reads a reported success as Finished: review, never Needs you, until the owner answers it', () => {
     const ready = shown({ status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
     expect(ready).toEqual({ state: 'ready', reason: 'Agent reported success', next: 'Mark it complete, or send a message to keep going.' })
@@ -325,12 +335,19 @@ describe('state words', () => {
     expect(toneOf(stalled)).toBe('waiting')
     expect(stateLine(stalled)).toBe("Possibly stalled · No progress for 6m while awaiting the model's first reply; connection open")
     expect(stateTitle(stalled, since, now)).toBe(
-      "Possibly stalled since 42 minutes ago — No progress for 6m while awaiting the model's first reply; connection open. It returns to Working with the agent's next update. Why: the session stalled.",
+      "Possibly stalled since 42 minutes ago — No progress for 6m while awaiting the model's first reply; connection open. It returns to Working with the agent's next update. Why: the stall check found no progress.",
     )
     // A stall with no phase is not judged on progress and keeps its words.
     expect(shown({ status: 'needs-attention', state: 'waiting', reason: 'stalled: no output or file changes for 10m0s', cause: 'stall' }).state).toBe('ended')
     // A turn end after the stall replaces its reason; a stale reason on a running run is not a stall.
     expect(shown({ status: 'running', state: 'working', reason }).state).toBe('working')
+  })
+
+  it('reads a stall from the recorded state, never from a summary that reads like one', () => {
+    const reason = 'stalled: possibly — no progress for 6m0s, awaiting first event, transport open'
+    for (const state of ['waiting-agents', 'waiting-ci', 'waiting-tools', 'answered'] as const) {
+      expect(shown({ status: 'needs-attention', state, reason, cause: 'report' }).state).toBe(state)
+    }
   })
 
   it('calls a reported wait that went stale a stale wait, not a turn that ended', () => {

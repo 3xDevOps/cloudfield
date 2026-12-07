@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"runtime"
+	"strconv"
 	"time"
 
 	sqlite "modernc.org/sqlite" // pure-Go sqlite driver
@@ -32,16 +34,38 @@ var (
 	ErrAccountBlocked = errors.New("edgestore: account is blocked")
 )
 
-// ErrNoAccount reports an owner that has no account at this edge, and
-// ErrHasOwner a claim of a server that has an owner.
+// ErrNoAccount reports an owner that has no account at this edge,
+// ErrHasOwner a claim of a server that has an owner, and ErrNotOwner a
+// removal by an account that does not own the server.
 var (
 	ErrNoAccount = errors.New("edgestore: no account at this edge")
 	ErrHasOwner  = errors.New("edgestore: server has an owner")
+	ErrNotOwner  = errors.New("edgestore: server has another owner")
 )
 
-// Store is the edge database.
+// ErrBusy reports a write that waited busyTimeout for the writer
+// connection, as SQLite's busy timeout bounds the wait for its write lock.
+var ErrBusy = errors.New("edgestore: database busy")
+
+const busyTimeout = 5 * time.Second
+
+// Store is the edge database. Every write goes through db, which holds one
+// connection, so writers wait for it in Go, at most busyTimeout as SQLite
+// would, rather than each holding a connection that polls SQLite's write
+// lock; reads go through rdb, a pool of read-only connections, so they
+// never wait behind a write. No method
+// may use db while it holds a transaction on db: that would wait forever.
 type Store struct {
-	db *sql.DB
+	db         *sql.DB
+	rdb        *sql.DB
+	writerWait time.Duration
+	// directoryTx, when set, runs before a directory store begins its
+	// transaction; tests commit a write there.
+	directoryTx func()
+	// writeHook, when set, sees the writer connection each write holds,
+	// set to its synchronous level, before the write uses it; tests read
+	// the level there.
+	writeHook func(c *sql.Conn, name string)
 }
 
 // Open opens (creating if necessary) the database at path and applies
@@ -62,7 +86,7 @@ func open(path string, steps []migration) (*Store, error) {
 		db.Close() //nolint:errcheck // the migration error takes precedence
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return withReaders(db, path)
 }
 
 // OpenCurrent opens the existing database at path without migrating it,
@@ -82,7 +106,76 @@ func OpenCurrent(path string) (*Store, error) {
 		db.Close() //nolint:errcheck // the schema error takes precedence
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return withReaders(db, path)
+}
+
+// withReaders limits the writer db to one connection and opens the read
+// pool on path, once db has migrated it. modernc's SQLite runs on the
+// calling goroutine, so readers beyond GOMAXPROCS add contention, not
+// throughput; idle readers stay open, because a new connection reads the
+// schema again.
+func withReaders(db *sql.DB, path string) (*Store, error) {
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	rdb, err := openRO(path)
+	if err != nil {
+		db.Close() //nolint:errcheck // the open error takes precedence
+		return nil, err
+	}
+	n := runtime.GOMAXPROCS(0)
+	rdb.SetMaxOpenConns(n)
+	rdb.SetMaxIdleConns(n)
+	return &Store{db: db, rdb: rdb, writerWait: busyTimeout}, nil
+}
+
+// writer waits at most writerWait, or until ctx ends if that is sooner,
+// for the writer connection, set to commit at w's level. Only the wait is
+// bounded: the write that follows runs under ctx alone. The caller calls
+// done, which returns the connection.
+func (s *Store) writer(ctx context.Context, w write) (c *sql.Conn, done func(), err error) {
+	wctx, cancel := context.WithTimeout(ctx, s.writerWait)
+	defer cancel()
+	c, err = s.db.Conn(wctx)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, fmt.Errorf("%w: waited %s for the writer connection", ErrBusy, s.writerWait)
+		}
+		return nil, nil, err
+	}
+	if err = syncFor(ctx, c, w); err != nil {
+		release(ctx, c, w)
+		return nil, nil, err
+	}
+	if s.writeHook != nil {
+		s.writeHook(c, w.name)
+	}
+	return c, func() { release(ctx, c, w) }, nil
+}
+
+func (s *Store) exec(ctx context.Context, w write, query string, args ...any) (sql.Result, error) {
+	c, done, err := s.writer(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return c.ExecContext(ctx, query, args...)
+}
+
+// begin starts a transaction on the writer connection; end rolls it back
+// unless it committed, and returns the connection.
+func (s *Store) begin(ctx context.Context, w write) (tx *sql.Tx, end func(), err error) {
+	c, done, err := s.writer(ctx, w)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tx, err = c.BeginTx(ctx, nil); err != nil {
+		done()
+		return nil, nil, err
+	}
+	return tx, func() {
+		tx.Rollback() //nolint:errcheck // no-op after Commit
+		done()
+	}, nil
 }
 
 func openRW(path string) (*sql.DB, error) {
@@ -97,7 +190,7 @@ func openRW(path string) (*sql.DB, error) {
 	// SQLite could not create its temporary files outside the data
 	// directory.
 	dsn := "file:" + url.PathEscape(path) +
-		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=temp_store(memory)&_txlock=immediate"
+		"?_pragma=busy_timeout(" + strconv.FormatInt(busyTimeout.Milliseconds(), 10) + ")&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(memory)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: open %s: %w", path, err)
@@ -109,7 +202,7 @@ func openRW(path string) (*sql.DB, error) {
 // claimed server, which the edge's signing key vouches for.
 func (s *Store) HasIdentities(ctx context.Context) (bool, error) {
 	var has bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts) OR EXISTS (SELECT 1 FROM servers)`).Scan(&has); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts) OR EXISTS (SELECT 1 FROM servers)`).Scan(&has); err != nil {
 		return false, fmt.Errorf("edgestore: read accounts and servers: %w", err)
 	}
 	return has, nil
@@ -118,15 +211,16 @@ func (s *Store) HasIdentities(ctx context.Context) (bool, error) {
 // Ping checks that the database answers a read.
 func (s *Store) Ping(ctx context.Context) error {
 	var v int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
 		return fmt.Errorf("edgestore: ping: %w", err)
 	}
 	return nil
 }
 
-// Close closes the database.
+// Close closes the database. The writer closes last: SQLite's final
+// checkpoint needs a connection that may write.
 func (s *Store) Close() error {
-	if err := s.db.Close(); err != nil {
+	if err := errors.Join(s.rdb.Close(), s.db.Close()); err != nil {
 		return fmt.Errorf("edgestore: close: %w", err)
 	}
 	return nil
@@ -259,6 +353,73 @@ CREATE TABLE account_reach (
 	server_id TEXT NOT NULL,
 	PRIMARY KEY (provider, subject, server_id)
 ) WITHOUT ROWID;
+`}, {floor: 1, sql: `
+ALTER TABLE servers ADD COLUMN relay_origin TEXT;
+ALTER TABLE servers ADD COLUMN enrolled_at INTEGER;
+ALTER TABLE servers ADD COLUMN agent_version TEXT;
+ALTER TABLE device_authorizations ADD COLUMN signin_origin TEXT;
+ALTER TABLE devices ADD COLUMN signin_origin TEXT;
+ALTER TABLE devices ADD COLUMN signin_origin_seen INTEGER;
+ALTER TABLE web_sessions ADD COLUMN signin_origin TEXT;
+ALTER TABLE web_sessions ADD COLUMN signin_origin_seen INTEGER;
+
+CREATE TABLE connector_use (
+	server_id    TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+	relay_origin TEXT NOT NULL,
+	last_used_at INTEGER NOT NULL,
+	PRIMARY KEY (server_id, relay_origin)
+) WITHOUT ROWID;
+
+CREATE TABLE origin_pairs (
+	relay_origin  TEXT PRIMARY KEY,
+	signin_origin TEXT NOT NULL,
+	served_at     INTEGER NOT NULL
+);
+
+CREATE TABLE origin_recording (
+	id         INTEGER PRIMARY KEY CHECK (id = 1),
+	since      INTEGER NOT NULL,
+	started_at INTEGER NOT NULL,
+	stopped_at INTEGER
+);
+`}, {floor: 1, sql: `
+CREATE TABLE origin_pair_history (
+	relay_origin    TEXT NOT NULL,
+	signin_origin   TEXT NOT NULL,
+	first_served_at INTEGER NOT NULL,
+	served_at       INTEGER NOT NULL,
+	seq             INTEGER NOT NULL,
+	PRIMARY KEY (relay_origin, signin_origin)
+) WITHOUT ROWID;
+
+ALTER TABLE device_authorizations ADD COLUMN relay_origin TEXT;
+
+INSERT INTO origin_pair_history (relay_origin, signin_origin, first_served_at, served_at, seq)
+	SELECT relay_origin, signin_origin, served_at, served_at, ROW_NUMBER() OVER (ORDER BY served_at, relay_origin) FROM origin_pairs;
+
+CREATE TRIGGER origin_pair_history_insert AFTER INSERT ON origin_pairs BEGIN
+	UPDATE origin_pair_history SET served_at = NEW.served_at,
+		seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM origin_pair_history)
+		WHERE relay_origin = NEW.relay_origin AND signin_origin = NEW.signin_origin;
+	INSERT INTO origin_pair_history (relay_origin, signin_origin, first_served_at, served_at, seq)
+		SELECT NEW.relay_origin, NEW.signin_origin, NEW.served_at, NEW.served_at,
+			(SELECT COALESCE(MAX(seq), 0) + 1 FROM origin_pair_history)
+		WHERE NOT EXISTS (SELECT 1 FROM origin_pair_history
+			WHERE relay_origin = NEW.relay_origin AND signin_origin = NEW.signin_origin);
+END;
+
+CREATE TRIGGER origin_pair_history_update AFTER UPDATE ON origin_pairs BEGIN
+	UPDATE origin_pair_history SET served_at = NEW.served_at,
+		seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM origin_pair_history)
+		WHERE relay_origin = NEW.relay_origin AND signin_origin = NEW.signin_origin;
+	INSERT INTO origin_pair_history (relay_origin, signin_origin, first_served_at, served_at, seq)
+		SELECT NEW.relay_origin, NEW.signin_origin, NEW.served_at, NEW.served_at,
+			(SELECT COALESCE(MAX(seq), 0) + 1 FROM origin_pair_history)
+		WHERE NOT EXISTS (SELECT 1 FROM origin_pair_history
+			WHERE relay_origin = NEW.relay_origin AND signin_origin = NEW.signin_origin);
+END;
+`}, {floor: 1, sql: `
+ALTER TABLE servers ADD COLUMN signs_since INTEGER;
 `}}
 
 // Schema is a database's schema version and the compat floor recorded
@@ -283,7 +444,17 @@ func prepare(db *sql.DB, path string, steps []migration) error {
 		return fmt.Errorf("edgestore: database schema version %d is newer than this binary supports (%d); %s",
 			s.Version, supported, restoreHint(path, supported, s.CompatFloor))
 	}
-	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+	ctx := context.Background()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("edgestore: migrate: %w", err)
+	}
+	if err = syncFor(ctx, c, wPrepare); err != nil {
+		release(ctx, c, wPrepare)
+		return err
+	}
+	defer release(ctx, c, wPrepare)
+	if _, err = c.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version      INTEGER PRIMARY KEY,
 		applied_at   INTEGER NOT NULL,
 		compat_floor INTEGER
@@ -300,13 +471,13 @@ func prepare(db *sql.DB, path string, steps []migration) error {
 		}
 	}
 	if !hasFloor {
-		if _, err := db.Exec(`ALTER TABLE schema_migrations ADD COLUMN compat_floor INTEGER;
+		if _, err := c.ExecContext(ctx, `ALTER TABLE schema_migrations ADD COLUMN compat_floor INTEGER;
 			UPDATE schema_migrations SET compat_floor = version`); err != nil {
 			return fmt.Errorf("edgestore: add schema_migrations.compat_floor: %w", err)
 		}
 	}
 	for v := s.Version + 1; v <= supported; v++ {
-		tx, err := db.Begin()
+		tx, err := c.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("edgestore: begin migration %d: %w", v, err)
 		}
@@ -329,7 +500,7 @@ func prepare(db *sql.DB, path string, steps []migration) error {
 // hasFloorColumn reports whether schema_migrations records compat floors.
 // In one made before they existed, each recorded step counts as its own
 // version's floor.
-func hasFloorColumn(db *sql.DB) (bool, error) {
+func hasFloorColumn(db rowQuerier) (bool, error) {
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name = 'compat_floor'`).Scan(&n); err != nil {
 		return false, fmt.Errorf("edgestore: read schema_migrations columns: %w", err)
@@ -339,7 +510,12 @@ func hasFloorColumn(db *sql.DB) (bool, error) {
 
 // readSchema reads the schema without changing the database. A step
 // recorded without a floor counts as its own version.
-func readSchema(db *sql.DB) (Schema, error) {
+// rowQuerier is a *sql.DB or a *sql.Tx.
+type rowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func readSchema(db rowQuerier) (Schema, error) {
 	var tables int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&tables); err != nil {
 		return Schema{}, fmt.Errorf("edgestore: read schema version: %w", err)

@@ -18,10 +18,10 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 // listingEdge is a signed-in edge that lists one server, named prod, and
@@ -118,7 +118,7 @@ func TestLinkFromEdgeShowsWhatItPinsAndAsks(t *testing.T) {
 		t.Fatalf("link answered with Enter = %v, want it refused", err)
 	}
 	err := confirmFromEdge(ctx, client, id, false, false, strings.NewReader("y\n"), &out)
-	if err == nil || !strings.Contains(err.Error(), "aether link "+id) || !strings.Contains(err.Error(), "--yes") {
+	if err == nil || !strings.Contains(err.Error(), named("cloudfield link ")+id) || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("link without a terminal = %v, want a refusal naming aether link <id> and --yes", err)
 	}
 	if err := confirmFromEdge(ctx, client, id, true, false, strings.NewReader(""), &out); err != nil {

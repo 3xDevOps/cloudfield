@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/macinstall"
+	"github.com/3xDevOps/cloudfield/internal/macinstall"
 )
 
 // adminInstaller installs one staged file through the platform's
@@ -243,13 +243,13 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 // the user is asked once. The staged file stays for Discard: root copied
 // it rather than renaming it, so committed is never set.
 func (s *Staged) installWithAuthorization(ctx context.Context, admin adminInstaller, tag string) error {
-	prompt := fmt.Sprintf("Cloudfield wants to replace %s with aether %s. "+
+	prompt := fmt.Sprintf("Cloudfield wants to replace %s with Cloudfield %s. "+
 		"macOS shows this request as osascript, the tool Cloudfield asks through. "+
 		"Cloudfield never sees your password.", s.dst, tag)
 	req := macinstall.Request{Src: s.tmp, Dst: s.dst, SHA256: s.sum}
 	for _, n := range newNames {
 		if filepath.Base(s.dst) == n.bin {
-			req.Link = filepath.Join(filepath.Dir(s.dst), n.link)
+			req.Links = append(req.Links, filepath.Join(filepath.Dir(s.dst), n.link))
 		}
 	}
 	err := admin(ctx, req, prompt)

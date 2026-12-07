@@ -21,13 +21,13 @@ import (
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // runSSHTestService stands in for the run's container: commands run as
@@ -874,7 +874,7 @@ func TestRunSSHStartRefusalReachesTheClient(t *testing.T) {
 	client := mustDialRunSSH(t, e, e.signer)
 	svc.refuse(scheduler.ErrRunPaused)
 	_, stderr, status := runOverSSH(t, client, "echo unreachable", "")
-	if status != 255 || !strings.Contains(stderr, "aether: scheduler: the session has no live environment: the session is paused") {
+	if status != 255 || !strings.Contains(stderr, "cloudfield: scheduler: the session has no live environment: the session is paused") {
 		t.Fatalf("start refusal = status %d stderr %q", status, stderr)
 	}
 }

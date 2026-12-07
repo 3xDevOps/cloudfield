@@ -1,9 +1,9 @@
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageSquarePlus, X } from '@/components/icons'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { ActionHistory } from '@/components/assistant/action-history'
-import { assistantTriggerID, useAssistantAvailable } from '@/components/assistant/button'
+import { assistantTriggerID, useAssistantAllowed, useAssistantAvailable } from '@/components/assistant/button'
 import { AssistantRequestCard, cardsHeading, ConfirmationCard, QueuedPrompt } from '@/components/assistant/cards'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { TemporaryChatToggle } from '@/components/assistant/temporary'
@@ -31,7 +31,7 @@ import { requestAnnouncement } from '@/routes/run/session-requests'
 import { useStore } from '@/store'
 import { assistantSessionID, assistantWaiting, cardPending, clampAssistantWidth, maxAssistantWidth, minAssistantWidth } from '@/store/assistant'
 import { connectAssistant, refreshAssistant } from '@/store/assistant-stream'
-import { useIdentityKnown } from '@/store/hooks'
+import { useIdentityKnown, useMainWidth } from '@/store/hooks'
 import { assistantShareView, syncViewContext, trackViewContext } from '@/store/view-context'
 
 const stateWord: Record<AssistantState, string> = {
@@ -254,10 +254,10 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
   return (
     <>
       <PaneHeader
-        className={sheet ? 'coarse:px-4 coarse:py-2' : undefined}
+        // Beside a session the header ends where the tile's two rows do: 32px each, 44px under a finger.
+        className={cn(sheet && 'coarse:px-4 coarse:py-2', onRun && (sheet ? 'h-14' : 'h-16 coarse:h-22'))}
         title="Assistant"
         level={2}
-        size={onRun ? 'run' : 'view'}
         stateLine={status && (
           <StateLine tone={waiting ? 'needs-you' : stateTone[status.state]} pulse={status.state === 'running' && !waiting}>
             {[agent, waiting ? 'Waiting for you' : stateWord[status.state]].filter(Boolean).join(' · ')}
@@ -297,18 +297,6 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
       )}
     </>
   )
-}
-
-function subscribeResize(notify: () => void) {
-  window.addEventListener('resize', notify)
-  return () => window.removeEventListener('resize', notify)
-}
-
-/** The width of `main` with nothing docked beside it. */
-function useMainWidth(): number {
-  const sidebar = useStore((s) => (s.sidebarCollapsed ? 0 : s.sidebarWidth))
-  const innerWidth = useSyncExternalStore(subscribeResize, () => window.innerWidth)
-  return innerWidth - sidebar
 }
 
 /** What a floating assistant leaves uncovered at the left of `main`. */
@@ -397,6 +385,7 @@ export function AssistantPanel() {
   const state = useStore((s) => s.assistantStatus?.state)
   const waiting = useStore(assistantWaiting) > 0
   const share = useStore(assistantShareView)
+  const allowed = useAssistantAllowed()
   const supported = useAssistantAvailable()
   const textarea = useRef<HTMLTextAreaElement>(null)
   const shown = supported && open
@@ -421,10 +410,23 @@ export function AssistantPanel() {
     },
   } : {})
 
-  // Read once on load and on each open, before the stream decides whether there is a session.
+  // Read once on load and on each open, before the stream decides whether there is a session; the read also says whether the switch is on.
   useEffect(() => {
-    if (supported && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
-  }, [supported, identityKnown, open, identity])
+    if (allowed && identityKnown && (open || useStore.getState().assistantStatus === null)) void refreshAssistant(useStore, api)
+  }, [allowed, identityKnown, open, identity])
+  // Another tab or device may have turned the switch since: read again when this window comes back.
+  useEffect(() => {
+    if (!allowed || !identityKnown) return
+    const reread = () => {
+      if (document.visibilityState === 'visible') void refreshAssistant(useStore, api)
+    }
+    window.addEventListener('focus', reread)
+    document.addEventListener('visibilitychange', reread)
+    return () => {
+      window.removeEventListener('focus', reread)
+      document.removeEventListener('visibilitychange', reread)
+    }
+  }, [allowed, identityKnown, identity])
   useEffect(() => (streamable ? connectAssistant(useStore, api) : undefined), [streamable, generation, identity])
   useEffect(() => (supported && share ? trackViewContext(useStore) : undefined), [supported, share, identity])
   useEffect(() => (shown && hasSession && share ? syncViewContext(useStore, api) : undefined), [shown, hasSession, share, identity])

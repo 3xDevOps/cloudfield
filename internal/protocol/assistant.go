@@ -107,9 +107,9 @@ type AssistantConfirmation struct {
 	// card only; the call sends neither.
 	Reason string `json:"reason,omitempty"`
 	Task   string `json:"task,omitempty"`
-	// Defaults is what the member's saved launch defaults filled into a
-	// launch, as the assistant's launch tool reported it. It is shown on the
-	// card and decides nothing.
+	// Defaults compares a launch with the member's saved launch defaults,
+	// as the server read them for the card. It is shown on the card and
+	// decides nothing.
 	Defaults *AssistantDefaultsUse `json:"defaults,omitempty"`
 	// Rule is the approval rule approving this card with always would
 	// save, when the card may become one.
@@ -202,13 +202,12 @@ type AssistantRuleRevokeParams struct {
 	ID string `json:"id"`
 }
 
-// AssistantDefaultsUse names the launch fields saved defaults filled, each
-// saved choice the launch skipped, and each it used without being able to
-// check it on the launch's account, with the reason.
+// AssistantDefaultsUse names the launch fields set as the member saved
+// them, and each saved choice the launch replaces, with what it asks for
+// instead.
 type AssistantDefaultsUse struct {
-	Applied   []string               `json:"applied,omitempty"`
-	Skipped   []AssistantDefaultSkip `json:"skipped,omitempty"`
-	Unchecked []AssistantDefaultSkip `json:"unchecked,omitempty"`
+	Applied []string               `json:"applied,omitempty"`
+	Skipped []AssistantDefaultSkip `json:"skipped,omitempty"`
 }
 
 type AssistantDefaultSkip struct {
@@ -241,6 +240,8 @@ type AssistantStatus struct {
 	// recorded for some agent. The dashboard starts one on its own only
 	// while none was: a sign-in deletes the agent's earlier one.
 	SignInRecorded bool `json:"sign_in_recorded"`
+	// UseAssistant is false once the member turned the assistant off.
+	UseAssistant bool `json:"use_assistant"`
 }
 
 // Answers to the suggestion to turn auto-approval on.
@@ -263,6 +264,14 @@ type AssistantSettingsParams struct {
 	Temporary *bool `json:"temporary,omitempty"`
 	// Suggestion answers the suggestion to turn auto-approval on.
 	Suggestion string `json:"suggestion,omitempty"`
+	// Model sets the model the assistant uses when its agent is
+	// ModelAgent: one agent.models lists for it, or "" for the agent's
+	// default.
+	Model      *string `json:"model,omitempty"`
+	ModelAgent string  `json:"model_agent,omitempty"`
+	// UseAssistant turns the assistant on or off for the member. Off, it
+	// refuses to start or take prompts, and turning it off stops it.
+	UseAssistant *bool `json:"use_assistant,omitempty"`
 }
 
 type AssistantSettings struct {
@@ -276,6 +285,12 @@ type AssistantSettings struct {
 	PreferencesEnabled bool `json:"preferences_enabled"`
 	Temporary          bool `json:"temporary"`
 	ApprovalChosen     bool `json:"approval_chosen"`
+	// Model is the model the assistant uses when its agent is ModelAgent;
+	// empty is the agent's default.
+	Model      string `json:"model,omitempty"`
+	ModelAgent string `json:"model_agent,omitempty"`
+	// UseAssistant is false once the member turned the assistant off.
+	UseAssistant bool `json:"use_assistant"`
 }
 
 type AssistantStartParams struct {

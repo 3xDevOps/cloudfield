@@ -7,15 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // startManagedExec runs the staged dev-exec supervisor through the helper,
@@ -59,14 +60,13 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 			env = append(append([]string{}, env...), devexec.ControlGroupEnv+"="+gid)
 		}
 	}
-	execID := processID("managed")
 	argv := append([]string{coordtransport.CLIPath, devexec.Command, mode, spec.CreationKey, claim}, spec.Argv...)
-	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: execID, Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
+	execID, p, att, err := e.spawnManaged(ctx, key, "managed", guest.ProcessSpec{Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create managed execution: %w", err)
 	}
 	if !tty {
-		att = newPipeAttachment(p, att, spec.Lossless)
+		att = newPipeAttachment(e, key, p, att, spec.Lossless)
 	}
 	m := &managedExec{engine: e, key: key, tty: tty, proc: p, attachment: att, identity: runtime.ExecIdentity{
 		ContainerID: runtime.ID(idPrefix + key), ExecID: execID, CreationKey: spec.CreationKey, ClaimToken: claim, User: spec.User,
@@ -155,9 +155,73 @@ func (m *managedExec) Attachment() runtime.Attachment {
 	return m.attachment
 }
 
+// errControlProcess says only a control process can answer: the VM's helper
+// predates Connect, or the supervisor ended, and its final record is a file.
+var errControlProcess = errors.New("the supervisor's socket does not answer")
+
+// controlSocket asks the supervisor on its own socket, which the helper
+// reaches without a process. A question the guest did not answer within
+// engine.controlWait is asked again until ctx's deadline, as spawnManaged
+// starts a process again: the guest was short of CPU or still loading its
+// memory after a restore, which says nothing about the execution. A start is
+// asked once, since its supervisor gives up on its own, and so is a ctx with
+// no deadline: a close or a kill must not wait for a guest that may never
+// answer.
+func (m *managedExec) controlSocket(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
+	_, bounded := ctx.Deadline()
+	for {
+		h, _, err := m.engine.reach(ctx, m.key)
+		if err != nil {
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
+		}
+		attempt, cancel := context.WithTimeout(ctx, m.engine.controlWait)
+		state, err := m.askSocket(attempt, h, action, grace)
+		slow := attempt.Err() != nil
+		cancel()
+		if err == nil || errors.Is(err, errControlProcess) || !slow || action == "start" || !bounded || ctx.Err() != nil {
+			return state, err
+		}
+		slog.Info("vm runtime: the guest took too long to answer for a managed execution; asking again", "vm", m.key, "action", action, "error", err)
+	}
+}
+
+// askSocket is one question to the supervisor's socket. A supervisor that
+// was just spawned may not listen yet, so a start waits for it.
+func (m *managedExec) askSocket(ctx context.Context, h helper, action string, grace time.Duration) (devexec.State, error) {
+	request := devexec.Request{Action: action, ExecID: m.identity.ExecID, ClaimToken: m.identity.ClaimToken, GraceMillis: grace.Milliseconds()}
+	for {
+		conn, err := connect(ctx, m.engine, m.key, h, devexec.ControlSocket(m.identity.CreationKey))
+		if err == nil {
+			state, exchangeErr := devexec.Exchange(ctx, conn, m.identity.CreationKey, request)
+			_ = conn.Close()
+			switch {
+			case exchangeErr == nil:
+				return runtime.ExecControlReply(action, state)
+			case action != "start" && ctx.Err() == nil:
+				return devexec.State{}, errControlProcess
+			}
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, exchangeErr)
+		}
+		switch {
+		case errors.Is(err, errors.ErrUnsupported), action != "start" && errors.Is(err, guest.ErrNoSocket):
+			return devexec.State{}, errControlProcess
+		case !errors.Is(err, guest.ErrNoSocket):
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
+		}
+		select {
+		case <-ctx.Done():
+			return devexec.State{}, fmt.Errorf("%w: helper %s: the supervisor never listened: %w", runtime.ErrExecUnavailable, action, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func (m *managedExec) control(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
-	p, att, err := m.engine.spawn(ctx, m.key, guest.ProcessSpec{
-		ID: processID("control"), Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
+	if state, err := m.controlSocket(ctx, action, grace); !errors.Is(err, errControlProcess) {
+		return state, err
+	}
+	_, p, att, err := m.engine.spawnManaged(ctx, m.key, "control", guest.ProcessSpec{
+		Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
 	})
 	if err != nil {
 		return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
@@ -290,12 +354,12 @@ func (m *managedExec) Detach() error {
 // unread stderr never stalls the lossless stdout.
 type pipeAttachment struct {
 	runtime.Attachment
-	stdin  pipeInput
+	stdin  *pipeInput
 	stderr io.Reader
 }
 
-func newPipeAttachment(p process, att runtime.Attachment, lossless bool) *pipeAttachment {
-	a := &pipeAttachment{Attachment: att, stdin: pipeInput{WriteCloser: att.Stdin(), proc: p}, stderr: att.Stderr()}
+func newPipeAttachment(e *engine, key string, p process, att runtime.Attachment, lossless bool) *pipeAttachment {
+	a := &pipeAttachment{Attachment: att, stdin: &pipeInput{WriteCloser: att.Stdin(), engine: e, key: key, proc: p}, stderr: att.Stderr()}
 	if !lossless {
 		drained := runtime.NewStreamBuffer()
 		go func() {
@@ -312,19 +376,34 @@ func (a *pipeAttachment) Stderr() io.Reader     { return a.stderr }
 
 type pipeInput struct {
 	io.WriteCloser
-	proc process
+	engine *engine
+	key    string
+	proc   process
+	closed sync.Once
 }
 
-func (in pipeInput) WriteContext(ctx context.Context, b []byte) (int, error) {
+func (in *pipeInput) WriteContext(ctx context.Context, b []byte) (int, error) {
 	if w, ok := in.WriteCloser.(runtime.ContextWriter); ok {
 		return w.WriteContext(ctx, b)
 	}
 	return in.Write(b)
 }
 
-func (in pipeInput) Close() error {
+// Close ends the command's stdin once: in a guest that does not answer,
+// each further try would wait out stdinCloseTimeout again. A halted guest
+// is not asked: it answers nothing, and the command keeps its stdin as it
+// does when the server is killed. A frozen monitor would not say whether
+// its guest is halted, so a frozen VM is asked as before.
+func (in *pipeInput) Close() error {
 	_ = in.WriteCloser.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), stdinCloseTimeout)
-	defer cancel()
-	return in.proc.CloseStdin(ctx)
+	var err error
+	in.closed.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), stdinCloseTimeout)
+		defer cancel()
+		if !in.engine.frozen(in.key) && in.engine.halted(ctx, in.key) {
+			return
+		}
+		err = in.proc.CloseStdin(ctx)
+	})
+	return err
 }

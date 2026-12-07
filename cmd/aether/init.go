@@ -11,15 +11,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/reachability"
+	"github.com/3xDevOps/cloudfield/internal/reachability"
 )
 
 func init() {
 	register(command{
 		name:    "init",
 		short:   "prepare a server data directory (does not start the server)",
-		usage:   "aether init [--data-dir <path>]",
-		example: "aether init --data-dir /var/lib/aether",
+		usage:   "cloudfield init [--data-dir <path>]",
+		example: "cloudfield init --data-dir /var/lib/aether",
 		flags:   true,
 		run:     runInit,
 	})
@@ -65,7 +65,7 @@ func runInit(args []string) error {
 
 	fmt.Println()
 	fmt.Println("start the server:")
-	fmt.Printf("  aether-server serve --data-dir %s --addr :2222\n", abs)
+	fmt.Printf("  cloudfield-server serve --data-dir %s --addr :2222\n", abs)
 	fmt.Println()
 	fmt.Println("then from a client:")
 	fmt.Println("  aether link <host>:2222")

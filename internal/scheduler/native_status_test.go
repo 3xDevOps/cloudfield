@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 )
 
 func TestNativeSilentWorkingHeartbeat(t *testing.T) {
@@ -91,6 +91,8 @@ func TestNativeSilentWorkingHeartbeat(t *testing.T) {
 					e.sched.mu.Unlock()
 				}
 				for _, report := range checkpoint.Reports {
+					// As coord's run.report does.
+					report.Reason = agentstatus.StateReason(report.State, report.TurnEnd, report.Tasks, report.UsageLimit, report.Reason)
 					if err := e.sched.ReportAgentState(t.Context(), run.ID, report); err != nil {
 						t.Fatalf("%s report: %v", checkpoint.Phase, err)
 					}

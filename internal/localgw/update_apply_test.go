@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 func TestUpdateApplyCarriesTheServerRestart(t *testing.T) {
@@ -53,6 +53,16 @@ func TestUpdateApplyCarriesTheServerRestart(t *testing.T) {
 	}
 	if got.RestartCommand != "sudo systemctl restart aether-server" {
 		t.Fatalf("restart_command = %q, want the command aether update prints", got.RestartCommand)
+	}
+
+	// Once systemd resolves the unit's second name, the line uses it.
+	restartUnit = func() string { return "cloudfield-server" }
+	rec = do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%v): %s", rec.Code, err, rec.Body)
+	}
+	if got.RestartCommand != "sudo systemctl restart cloudfield-server" {
+		t.Fatalf("restart_command = %q, want the unit's second name", got.RestartCommand)
 	}
 }
 
@@ -188,8 +198,8 @@ func TestUpdateApplyUnsupervisedKeepsServing(t *testing.T) {
 	if got.Restarting {
 		t.Error("restarting = true without a supervising shell")
 	}
-	if !strings.Contains(got.Note, "aether gui") {
-		t.Errorf("note = %q, want it to name aether gui", got.Note)
+	if !strings.Contains(got.Note, "cloudfield gui") {
+		t.Errorf("note = %q, want it to name cloudfield gui", got.Note)
 	}
 	select {
 	case <-g.Exit():
@@ -487,7 +497,7 @@ func TestUpdateApplyLeavesTheServerFirst(t *testing.T) {
 				return
 			}
 			perr := decodeError(t, rec.Body.Bytes())
-			if perr.Code != protocol.CodeInvalidState || !strings.HasPrefix(perr.Message, "update the server first: aether server update") || installed != "" {
+			if perr.Code != protocol.CodeInvalidState || !strings.HasPrefix(perr.Message, "update the server first: cloudfield server update") || installed != "" {
 				t.Fatalf("error = %d %q, installed %q; want the server-first refusal", perr.Code, perr.Message, installed)
 			}
 		})

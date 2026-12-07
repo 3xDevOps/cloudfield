@@ -1,12 +1,26 @@
 name: CI suite
 
 # Every job of CI beyond the pull request checks. ci.yml calls it once, so a
-# run that skips it (a pull request, or a push to main whose commit the merge
-# queue already passed) reports one skipped check rather than one per job.
-# The cache lanes each job owns are described at the top of ci.yml.
+# run that skips it (a pull request) reports one skipped check rather than
+# one per job. core is the four integration jobs, dashboard-e2e and, for a
+# change that can affect them, the VM tests; full is the rest. ci-ready.yml
+# and the merge queue run core alone, the push to main whose commit the
+# queue passed runs full alone, and the nightly run and any other push run
+# both. The full jobs save their caches only in a run of both: one save of
+# each for every merge would turn over the repository's 10 GB of caches
+# every ten merges. The cache lanes each job owns are described at the
+# top of ci.yml.
 on:
   workflow_call:
     inputs:
+      core:
+        description: Whether to run the integration, VM and dashboard end-to-end jobs
+        type: boolean
+        default: true
+      full:
+        description: Whether to run the other jobs (arm64, the edge image, Windows, the release build), which the merge queue leaves to the push to main
+        type: boolean
+        required: true
       vm:
         description: Whether the change can affect the tests that boot VMs
         type: boolean
@@ -15,166 +29,175 @@ on:
 permissions:
   contents: read
 
+# The lists of internal/server tests that integration jobs take by name are
+# in .github/server-test-lists.env.
+
 jobs:
-  # Two jobs hold every amd64 Docker suite, one per image they test on. Each
-  # builds only the images it uses, from the caches runs on main write, and
-  # runs its steps even when an earlier one failed so one run reports every
-  # failure. Tests run as root, like an installed server. The standard-image
-  # job runs the server flow tests in two processes:
+  # Four jobs hold every amd64 Docker suite, split so they take about as long
+  # as each other. Each builds only the images its tests use, from the caches
+  # runs on main write, and runs its steps even when an earlier one failed so
+  # one run reports every failure. Tests run as root, like an installed
+  # server. The internal/server tests are split over the four jobs, each
+  # test in exactly one run:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
-  # follows the chaos tests in one.
-  # The browser image and the browser, runtime and server-rest suites that use
-  # it.
+  # follows the chaos tests in one process. The tests of `make test-agents`
+  # skip in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and
+  # run in a fifth run in integration-agents. INTEGRATION_SHARDS spreads the
+  # server tests of a run over that many processes, all at once
+  # (scripts/go-test-shards.sh): they wait on containers and timers more
+  # than they compute, and each test still runs in exactly one process.
+  # The browser image and the browser, runtime and server tests that use it,
+  # with every server test no other job names.
   integration-server-rest:
     name: integration (server-rest, browser)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/free-disk
-      - uses: ./.github/actions/docker-mirror
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - uses: docker/setup-buildx-action@v3
-        with:
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - name: Build the browser companion
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: images/browser/Dockerfile
-          load: true
-          tags: aether/browser:test
-          cache-from: type=gha,scope=browser-amd64-main
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=browser-amd64-main' || '' }}
-      - name: Prove headless Chromium sandbox and companion behavior
-        run: make browser-smoke
-      # The installed server owns UID-1000 control directories as root.
-      # Match that authority, not a chmod 777 workaround for the test runner.
-      - name: Integration tests (real Docker, real git)
-        if: ${{ !cancelled() }}
-        env:
-          GOFLAGS: -v
-          AETHER_BROWSER_TEST_IMAGE: aether/browser:test
-          AETHER_BROWSER_IMAGE: aether/browser:test
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
-            "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
-            make test-integration INTEGRATION_PKGS=./internal/server \
-              INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos|Coordination|EndToEnd|MultiMember|ServerUpdate)'
-      - name: Exercise the real browser runtime
-        if: ${{ !cancelled() }}
-        run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
+    if: ${{ inputs.core }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
+      docker-cache: true
+      # The image is built from the cache runs on main write, and written
+      # back only there. The installed server owns UID-1000 control
+      # directories as root, so the tests match that authority, not a chmod
+      # 777 workaround for the test runner. Each command runs when an
+      # earlier one failed, so one run reports every failure; the last goes
+      # through make, so it builds on what the one before compiled.
+      run: |
+        . .github/server-test-lists.env
+        cache_to=()
+        [ "$GITHUB_REF" != refs/heads/main ] || cache_to=(--cache-to type=gha,mode=max,scope=browser-amd64-main)
+        status=0
+        docker buildx build --load --tag aether/browser:test --file images/browser/Dockerfile \
+          --cache-from type=gha,scope=browser-amd64-main "${cache_to[@]}" . || status=1
+        make browser-smoke || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
+          make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
+            INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS|$SERVER_UPDATE_TESTS)" || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
+          make test-integration INTEGRATION_PKGS=./internal/runtime INTEGRATION_RUN='^TestDockerBrowser' || status=1
+        exit "$status"
 
-  # Everything that runs on the standard image: the server's long flows, the
-  # scheduler and every other integration package, the agent CLIs at today's
-  # vendor versions, which is what runs actually execute on, and the pinned
-  # agent CLIs in real runs against a mock model. The smoke image carries no
-  # credentials, which is what TestSmokeHeadlessNoLogin needs. The smoke and
-  # agents images build on the "default" builder, the one backed by the
-  # Docker daemon, because only that builder sees the standard image loaded
-  # here.
-  integration:
-    name: integration (server-flows, scheduler, rest, agents, smoke)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/free-disk
-      - uses: ./.github/actions/docker-mirror
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - uses: docker/setup-buildx-action@v3
-        with:
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - name: Build the standard environment image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: images/standard/Dockerfile
-          load: true
-          tags: aether-standard:ci
-          cache-from: type=gha,scope=standard-amd64-main
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-amd64-main' || '' }}
-      - name: Server flow integration tests (real Docker, real git)
-        env:
-          GOFLAGS: -v
-        run: |
-          for run in '^TestIntegration(Chaos|Coordination)' '^TestIntegration(EndToEnd|MultiMember|ServerUpdate)'; do
-            sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-              make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN="$run" || status=1
-          done
-          exit "${status:-0}"
+  # The server's restart, repeated-report and mail-read tests, then its
+  # end-to-end, multi-member and update flows. None uses an image built in
+  # CI. The timeout leaves each test process its whole 30 minutes, so a
+  # hang ends in go test's goroutine dump.
+  integration-server-restart:
+    name: integration (server-restart, server-flows)
+    if: ${{ inputs.core }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
+      # The restart and flow tests each in a process of its own, up to six
+      # at once: they wait on containers, so one after another they took the
+      # sum of their times on a mostly idle runner. Then the update tests by
+      # themselves and one after another: two of them read the update's
+      # state right after a call returns, and failed beside three other test
+      # processes on a hosted runner's two cores. The second command runs
+      # when the first failed, so one run reports every failure.
+      run: |
+        . .github/server-test-lists.env
+        status=0
+        sudo env "PATH=$PATH" "HOME=$HOME" \
+          make test-integration-apart INTEGRATION_PKGS=./internal/server \
+            INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)" || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/server \
+            INTEGRATION_RUN="^TestIntegration($SERVER_UPDATE_TESTS)" || status=1
+        exit "$status"
+
+  # The scheduler and every other integration package except the server and
+  # the harness. None uses an image built in CI. No INTEGRATION_SHARDS here:
+  # these tests keep the CPUs busy, and with more processes on three or four
+  # CPUs timing-sensitive tests in internal/scheduler and internal/sshd
+  # failed.
+  integration-packages:
+    name: integration (scheduler, other packages)
+    if: ${{ inputs.core }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
       # Preserve the root suite as well as the separate non-root unit suite:
       # ownership and recovery tests exercise different privilege branches.
-      - name: Integration tests of every other package (real Docker, real git)
-        if: ${{ !cancelled() }}
-        env:
-          GOFLAGS: -v
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" \
-            make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
-              INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
-      - name: Assistant sign-in endpoints in the pinned CLIs (real Docker, npm)
-        if: ${{ !cancelled() }}
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" AETHER_ACP_IMAGE=aether-standard:ci \
-            make test-integration INTEGRATION_PKGS=./internal/scheduler \
-              INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'
-      - name: Prove standard environment tools and native Git
-        if: ${{ !cancelled() }}
-        run: sh scripts/standard-image-smoke.sh aether-standard:ci
-      - name: Build the agent smoke image
-        if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")')
-          docker buildx build --builder default --load --no-cache \
-            --build-arg BASE=aether-standard:ci \
-            --build-arg "OPENCODE_VERSION=$opencode" \
-            --tag aether-smoke:ci \
-            --file images/smoke/Dockerfile .
-      - name: Real-harness smoke test (real Docker, real git)
-        if: ${{ !cancelled() }}
-        env:
-          AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN: aether-smoke:ci
-          AETHER_SMOKE_IMAGE_CODEX_NOLOGIN: aether-smoke:ci
-          AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN: aether-smoke:ci
-        run: make test-integration INTEGRATION_PKGS=./internal/harness
-      - name: Build the pinned agents image
-        if: ${{ !cancelled() }}
-        env:
-          BUILDX_BUILDER: default
-        run: make agents-image AGENTS_BASE=aether-standard:ci
-      - name: Real agents against a mock model (real Docker, real git)
-        if: ${{ !cancelled() }}
-        run: sudo env "PATH=$PATH" "HOME=$HOME" make test-agents
+      run: |
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
+            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
+
+  # The server's chaos and coordination flows, then everything that runs on
+  # the standard image: the assistant's sign-in endpoints, the agent CLIs at
+  # today's vendor versions, which is what runs actually execute on, and the
+  # pinned agent CLIs in real runs against a mock model. The smoke image
+  # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. The
+  # smoke and agents images build on the "default" builder, the one backed by
+  # the Docker daemon, because only that builder sees the standard image
+  # loaded here.
+  integration-agents:
+    name: integration (server-chaos, agents, smoke)
+    if: ${{ inputs.core }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
+      docker-cache: true
+      gh-token: true
+      # The smoke and agents images build at once and before the first
+      # test: an image export that lands beside a container start can leave
+      # that container's session without output. The token is for reading
+      # opencode's newest release; no test sees it. Each command runs when
+      # an earlier one failed, so one run reports every failure.
+      run: |
+        . .github/server-test-lists.env
+        cache_to=()
+        [ "$GITHUB_REF" != refs/heads/main ] || cache_to=(--cache-to type=gha,mode=max,scope=standard-amd64-main)
+        status=0
+        docker buildx build --load --tag aether-standard:ci --file images/standard/Dockerfile \
+          --cache-from type=gha,scope=standard-amd64-main "${cache_to[@]}" . || status=1
+        opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")') || status=1
+        BUILDX_BUILDER=default make agents-image AGENTS_BASE=aether-standard:ci \
+          > "$RUNNER_TEMP/agents-image.log" 2>&1 < /dev/null &
+        agents=$!
+        docker buildx build --builder default --load --no-cache \
+          --build-arg BASE=aether-standard:ci \
+          --build-arg "OPENCODE_VERSION=$opencode" \
+          --tag aether-smoke:ci \
+          --file images/smoke/Dockerfile . > "$RUNNER_TEMP/smoke-image.log" 2>&1 < /dev/null &
+        smoke=$!
+        unset GH_TOKEN
+        echo "::group::Build the agent smoke image"
+        wait "$smoke" || status=1
+        cat "$RUNNER_TEMP/smoke-image.log"
+        echo "::endgroup::"
+        echo "::group::Build the pinned agents image"
+        wait "$agents" || status=1
+        cat "$RUNNER_TEMP/agents-image.log"
+        echo "::endgroup::"
+        [ "$status" = 0 ] || echo "::error::an image build failed; its log is above"
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
+            INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)" || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" AETHER_ACP_IMAGE=aether-standard:ci \
+          make test-integration INTEGRATION_PKGS=./internal/scheduler \
+            INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$' || status=1
+        sh scripts/standard-image-smoke.sh aether-standard:ci || status=1
+        AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=aether-smoke:ci AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=aether-smoke:ci \
+          AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=aether-smoke:ci \
+          make test-integration INTEGRATION_PKGS=./internal/harness || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" make test-agents INTEGRATION_SHARDS=3 || status=1
+        exit "$status"
 
   # Native arm64 builds and runs of the standard and browser images. Only
   # the full suite pays for it: nothing here depends on the architecture
   # except the images' own base layers and downloads. This
   # job owns the Linux arm64 Go cache.
   arm64:
+    if: ${{ inputs.full }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -182,6 +205,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/free-disk
+        with:
+          mode: start
       - uses: ./.github/actions/docker-mirror
       - uses: actions/setup-go@v6
         with:
@@ -204,6 +229,9 @@ jobs:
           tags: aether-standard:ci
           cache-from: type=gha,scope=standard-arm64-main
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=standard-arm64-main' || '' }}
+      - uses: ./.github/actions/free-disk
+        with:
+          mode: finish
       - name: Prove standard environment tools and native Git
         run: sh scripts/standard-image-smoke.sh aether-standard:ci
       - name: Build the agent smoke image
@@ -236,7 +264,7 @@ jobs:
       - name: Exercise the real browser runtime
         run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           mode: save
           save-modules: 'true'
@@ -245,13 +273,14 @@ jobs:
   # (ci-classify-areas.sh vm) or in the nightly run. A workflow of its own
   # so it can be started by hand on any branch.
   kvm:
-    if: ${{ inputs.vm }}
+    if: ${{ inputs.core && inputs.vm }}
     permissions:
       contents: read
     uses: ./.github/workflows/kvm.yml
 
   # A workflow of its own so it can be started by hand on any branch.
   edge-image:
+    if: ${{ inputs.full }}
     permissions:
       contents: read
     uses: ./.github/workflows/edge-image.yml
@@ -261,136 +290,66 @@ jobs:
   # real git. Separate from `dashboard` because that job is the fast jsdom
   # gate and this one starts containers.
   dashboard-e2e:
-    name: dashboard-e2e (${{ matrix.shard }}/2)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    name: dashboard-e2e (${{ matrix.shard }}/3)
+    if: ${{ inputs.core }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/free-disk
-      - uses: ./.github/actions/docker-mirror
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: web/.bun-version
-          no-cache: true
-      - uses: ./.github/actions/bun-cache
-        with:
-          mode: restore
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        working-directory: web
-      # The browser download is keyed on the pinned Playwright version, so a
-      # run only pays for it when that pin moves. actions/cache stores paths
-      # relative to the workspace, so an archive from another runner
-      # environment unpacks somewhere else on a GitHub-hosted runner; the key
-      # includes runner.environment so a self-hosted archive is never restored
-      # onto a hosted VM. Restored on every run and saved only on a run on
-      # main, same rule as the Go and bun caches: one job may save a given
-      # key, and a pull-request cache can evict the default-branch cache.
-      - name: Resolve the pinned Playwright version
-        id: playwright
-        run: |
-          version=$(jq -r '.devDependencies["@playwright/test"]' web/package.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
-      # Runs on a cache hit too: it skips a browser that is already present
-      # and installs the system libraries, which the cache never holds. A
-      # cache that restored nothing usable then costs a download, never the
-      # suite.
-      - name: Install the browser
-        run: |
-          printf 'https://archive.ubuntu.com/ubuntu/\nhttps://azure.archive.ubuntu.com/ubuntu/\nhttps://mirrors.edge.kernel.org/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt
-          bunx playwright install --with-deps chromium
-        working-directory: web
-      # Built from the caches the browser and smoke jobs write on main, never
-      # written here, so this job does not wait for them.
-      - uses: docker/setup-buildx-action@v3
-        with:
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - name: Build the browser companion
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: images/browser/Dockerfile
-          load: true
-          tags: aether/browser:test
-          cache-from: type=gha,scope=browser-amd64-main
-      - name: Build the standard environment image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: images/standard/Dockerfile
-          load: true
-          tags: aether-standard:ci
-          cache-from: type=gha,scope=standard-amd64-main
-      - name: Dashboard end-to-end suite
-        env:
-          AETHER_BROWSER_TEST_IMAGE: aether/browser:test
-          AETHER_BROWSER_IMAGE: aether/browser:test
-          AETHER_E2E_STANDARD_IMAGE: aether-standard:ci
-        # The server spawned by Playwright needs the installed service's
-        # ownership authority; Chromium itself remains sandboxed in Docker.
-        run: |
-          sudo env "PATH=$PATH" "HOME=$HOME" "CI=$CI" \
-            "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
-            "AETHER_BROWSER_TEST_IMAGE=$AETHER_BROWSER_TEST_IMAGE" \
-            "AETHER_BROWSER_IMAGE=$AETHER_BROWSER_IMAGE" \
-            "AETHER_E2E_STANDARD_IMAGE=$AETHER_E2E_STANDARD_IMAGE" \
-            make test-e2e E2E_ARGS='--shard=${{ matrix.shard }}/2'
+        shard: [1, 2, 3]
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 40
+      free-disk: true
+      node: true
+      docker-cache: true
       # Uploaded on a pass too: the mobile project attaches a full-page
       # screenshot of every phone scenario, and a layout can be wrong with
-      # every assertion green. Not on a cancelled job, which has no report.
-      - uses: actions/upload-artifact@v4
-        if: success() || failure()
-        with:
-          name: playwright-report-${{ matrix.shard }}
-          path: web/playwright-report/
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: success() || failure()
-        with:
-          name: playwright-results-${{ matrix.shard }}
-          path: web/test-results/
-          retention-days: 7
-      - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && matrix.shard == 1 && github.ref == 'refs/heads/main' }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
+      # every assertion green.
+      artifact-name: playwright-${{ matrix.shard }}
+      artifact-path: |
+        web/playwright-report/
+        web/test-results/
+      # Playwright's install skips a browser that is already present and
+      # installs the system libraries; its apt-get update fails while a
+      # mirror is mid-sync, so a failed install is tried twice more. The
+      # images are built from the caches the integration jobs write on
+      # main, never written here, so this job does not wait for them. The
+      # server spawned by Playwright needs the installed service's
+      # ownership authority; Chromium itself remains sandboxed in Docker.
+      # Shards 1 and 2 each run the spec files whose path under web/e2e/
+      # starts with a letter in their own class, h-kr-s and ft-z. Shard 3
+      # negates both classes joined, so it runs every other file and no
+      # spec can be in none. The two classes must share no letter. They
+      # are chosen for equal run time, which Playwright's --shard,
+      # splitting by test count, does not give (docs/testing.md, "The
+      # dashboard end-to-end suite").
+      run: |
+        (
+          cd web
+          bun install --frozen-lockfile
+          for attempt in 1 2 3; do
+            bunx playwright install --with-deps chromium && exit 0
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::playwright install failed on attempt $attempt; retrying in 60 s"
+            sleep 60
+          done
+        )
+        docker buildx build --load --tag aether/browser:test --file images/browser/Dockerfile \
+          --cache-from type=gha,scope=browser-amd64-main .
+        docker buildx build --load --tag aether-standard:ci --file images/standard/Dockerfile \
+          --cache-from type=gha,scope=standard-amd64-main .
+        sudo env "PATH=$PATH" "HOME=$HOME" "CI=$CI" \
+          "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
+          AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
+          AETHER_E2E_STANDARD_IMAGE=aether-standard:ci \
+          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'h-kr-s' || '' }}${{ matrix.shard != 1 && 'ft-z' || '' }}]'"
 
   # The client ships for Windows, so it gets a real Windows runner. Only the
   # client's package closure is built and tested: the server is Linux-only by
-  # design and internal/gitengine does not compile for Windows. Then Defender
-  # scans the Windows binaries release-build produced, with the Defender
-  # build that ships on the runner. A detection there is the same failure a
-  # user hits: the download is blocked, or the client is quarantined on first
-  # run. It is signal, not a flake - the response is to submit the binary at
-  # https://www.microsoft.com/en-us/wdsi/filesubmission as a developer false
-  # positive, and to check what changed in the client's syscalls or embedded
-  # strings. See docs/install.md.
+  # design and internal/gitengine does not compile for Windows.
   windows:
-    needs: release-build
-    if: ${{ !cancelled() }}
+    if: ${{ inputs.full }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -410,46 +369,66 @@ jobs:
       - name: Client packages build and vet
         shell: bash
         run: |
-          pkgs=$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/Aether/')
+          pkgs=$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/')
           mapfile -t packages <<< "$pkgs"
           go build ./cmd/aether
           go vet ./cmd/aether "${packages[@]}"
       - name: Client unit tests
         shell: bash
         run: |
-          pkgs=$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/Aether/')
+          pkgs=$(go list -deps ./cmd/aether | grep '^github.com/3xDevOps/cloudfield/')
           mapfile -t packages <<< "$pkgs"
           go test ./cmd/aether "${packages[@]}"
-      # Saved before Defender is armed: archiving under its realtime scan
-      # took eight minutes.
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           mode: save
           save-modules: 'true'
+
+  # Defender scans the Windows binaries release-build produced, with the
+  # Defender build that ships on the runner. A detection there is the same
+  # failure a user hits: the download is blocked, or the client is
+  # quarantined on first run. It is signal, not a flake - the response is to
+  # submit the binary at https://www.microsoft.com/en-us/wdsi/filesubmission
+  # as a developer false positive, and to check what changed in the client's
+  # syscalls or embedded strings. See docs/install.md. A job of its own so
+  # only the scan waits for release-build; it runs whenever release-build
+  # uploaded the Windows binaries, after a later desktop or Android failure
+  # there too.
+  windows-scan:
+    name: windows (Defender scan of the release binaries)
+    needs: release-build
+    if: ${{ !cancelled() && inputs.full && needs.release-build.outputs.windows-binaries == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Arm Defender before downloading binaries
-        if: ${{ !cancelled() && needs.release-build.outputs.windows-binaries == 'success' }}
         shell: powershell
         run: ./scripts/windows-defender.ps1 -Mode Prepare
       - uses: actions/download-artifact@v4
-        if: ${{ !cancelled() && needs.release-build.outputs.windows-binaries == 'success' }}
         with:
           name: binaries-go-windows
           path: dist
       - name: Scan both Windows clients
-        if: ${{ !cancelled() && needs.release-build.outputs.windows-binaries == 'success' }}
         shell: powershell
         run: ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts aether-windows-amd64.exe, aether-windows-arm64.exe
 
   # Reuse the installer lanes so their verdict is part of CI and therefore
   # the exact-commit CI success required by release authorization.
   windows-install:
+    if: ${{ inputs.full }}
     uses: ./.github/workflows/windows-install.yml
+    with:
+      save-caches: ${{ inputs.core }}
 
   # `aether gui build` unpacks the desktop sources embedded in the CLI and
   # runs electron-builder, the way users build the desktop shell.
   release-build:
     name: release-build (binaries, desktop, android)
+    if: ${{ inputs.full }}
     runs-on: ubuntu-latest
     # A wedged Gradle daemon must not hold the runner for the six-hour default.
     timeout-minutes: 60
@@ -483,7 +462,7 @@ jobs:
       - name: Cross-compile release binaries
         run: make release-binaries
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           mode: save
           variant: release
@@ -514,11 +493,12 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('desktop/package.json') }}
           restore-keys: |
             npm-${{ runner.os }}-${{ runner.environment }}-
+      - uses: ./.github/actions/apt-mirrors
+        if: ${{ !cancelled() }}
       - name: Install desktop validation tools
         if: ${{ !cancelled() }}
         run: |
-          printf 'https://archive.ubuntu.com/ubuntu/\nhttps://azure.archive.ubuntu.com/ubuntu/\nhttps://mirrors.edge.kernel.org/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo apt-get update
+          sudo apt-get update || echo "::warning::apt-get update failed; installing with the package lists it has"
           sudo apt-get install --no-install-recommends -y desktop-file-utils
       # The release-binaries flags, so it compiles nothing that step did not.
       - name: Build the CLI
@@ -532,7 +512,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           aether gui build
           desktop-file-validate ~/.local/share/applications/aether-desktop.desktop
-          test -x ~/.local/share/aether/desktop/aether-desktop
+          test -x ~/.local/share/cloudfield/desktop/aether-desktop
       # Proves the app builds on a machine with no Node at all: with node,
       # npm and npx off PATH, the CLI has to download its own copy into the
       # cache directory and build with that. The directories that carry node
@@ -572,9 +552,9 @@ jobs:
             { echo "no Node was downloaded into ~/.cache/aether/node" >&2; exit 1; }
           find ~/.cache/aether/node -type f -name node -perm -u+x | grep -q . ||
             { echo "the downloaded Node has no executable node" >&2; exit 1; }
-          test -x ~/.local/share/aether/desktop/aether-desktop
+          test -x ~/.local/share/cloudfield/desktop/aether-desktop
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('desktop/package.json') }}
@@ -604,14 +584,30 @@ jobs:
         if: ${{ !cancelled() && steps.gradle-wrapper.outcome == 'success' }}
         env:
           ANDROID_GRADLE_HOME: ${{ github.workspace }}/.gradle-cache
-        run: make android
+        # Gradle has asked Maven Central for the build script's dependencies
+        # with its cache restored, and Maven Central at times answers a
+        # hosted runner's shared address with 429. A build Gradle could not
+        # download for (429, a 5xx, a reset or timed-out connection) is
+        # tried twice more; any other failure fails at once.
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if make android 2>&1 | tee "$RUNNER_TEMP/android.log"; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ] || ! grep -qE 'Received status code (429|5[0-9][0-9])|Connection reset|timed out' "$RUNNER_TEMP/android.log"; then
+              exit 1
+            fi
+            echo "::warning::make android could not download a dependency on attempt $attempt; retrying in 60 s"
+            sleep 60
+          done
       # The daemon logs and the compiled-script caches are large and
       # machine-specific; saving them would cost more than it returns.
       - name: Trim the Gradle cache before it is saved
         if: ${{ !cancelled() }}
         run: rm -rf .gradle-cache/daemon .gradle-cache/native
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           path: .gradle-cache
           key: gradle-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle.properties', 'android/**/*.gradle.kts') }}
@@ -621,6 +617,7 @@ jobs:
           name: binaries-android
           path: |
             dist/aether-android-unsigned.apk
+            dist/cloudfield-android-unsigned.apk
             dist/aether-android-unsigned.aab
           if-no-files-found: error
           retention-days: 7

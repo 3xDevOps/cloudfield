@@ -1,10 +1,12 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { reopen } from '@/components/failure'
+import { openToSide } from '@/components/tiles/area'
+import { useTileDrag } from '@/components/tiles/drag'
 import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { ChevronRight, Network } from '@/components/icons'
+import { ChevronRight, Columns2, Network } from '@/components/icons'
 import { CountBadge } from '@/components/ui/count-badge'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
@@ -13,21 +15,30 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
 import { timeAgo } from '@/lib/format'
-import { useDelayed } from '@/lib/hooks'
+import { useIsMobile } from '@/lib/breakpoints'
+import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou, type StateContext } from '@/lib/needs-you'
-import { groupOf, runLabel, stateWords, toneOf, type PresentationState } from '@/lib/status'
+import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
 import { targetRoute } from '@/routes/board/card-action'
+import { useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
-import { useStore } from '@/store'
+import { useStore, type RootState } from '@/store'
 import { useDeviceNeeds, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
+import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { childRunsText, hiddenByMine, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, hiddenByMine, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
-import type { RunStatusCause, RunWait } from '@/lib/types'
+import type { RunWait } from '@/lib/types'
 
 export const runRowSelector = '#sidebar-runs [data-run-row]'
+
+/** Whether a session is the route's, or the active tab of a tile on screen beside it. */
+function onScreen(s: RootState, runID: string): boolean {
+  return s.route.name === 'run' && (s.route.params.runId === runID || onScreenRuns(s.tilesCramped ? { ...s.tiles, maximized: true } : s.tiles).includes(runID))
+}
 
 export function needsYouRoute(run: RunRecord, ctx: StateContext): Route {
   return targetRoute(run, needsYou(run, ctx)?.target)
@@ -78,10 +89,14 @@ function useRovingRows(region: React.RefObject<HTMLElement | null>) {
 }
 
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
+  useEndedRuns()
   const listed = useSidebarGroups()
-  const groups = regroup ? regroup(listed) : listed
   const mineOnly = useStore((s) => s.mineOnly)
   const workspace = useStore((s) => s.activeWorkspace)
+  const regrouped = regroup ? regroup(listed) : listed
+  // Finished rows the server has not been asked for keep the group, and with it the way to them.
+  const unread = useOlderRuns(workspace, false).left > 0 && !regrouped.some((group) => group.key === 'finished')
+  const groups = unread ? [...regrouped, { key: 'finished' as const, label: groupLabel.finished, runs: [], count: 0 }] : regrouped
   const ctx = useStateContext()
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
@@ -186,6 +201,9 @@ const reviewRows = 3
 function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; expanded: boolean; toggled: boolean; onToggle: () => void }) {
   const listID = `sidebar-group-${group.key}`
   const [all, setAll] = useState(false)
+  // Finished counts the rows the server has not been asked for too.
+  const older = useOlderRuns(useStore((s) => s.activeWorkspace), false)
+  const count = group.key === 'finished' ? group.count + older.left : group.count
   const extra = group.key === 'review' ? group.runs.length - reviewRows : 0
   const runs = extra > 0 && !all ? group.runs.slice(0, reviewRows) : group.runs
   return (
@@ -202,7 +220,7 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
           >
             <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
             <span className="truncate">{group.label}</span>
-            <CountBadge className="ml-auto">{group.count}</CountBadge>
+            <CountBadge className="ml-auto">{count}</CountBadge>
           </Button>
         </h2>
         {group.key === 'working' && <MineToggle />}
@@ -218,6 +236,13 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
             </Button>
           </li>
         )}
+        {expanded && group.key === 'finished' && older.left > 0 && (
+          <li>
+            <Button variant="link" size="sm" className="ml-5.5 text-ui-sm" disabled={older.reading} onClick={older.more}>
+              Show older ({older.left})
+            </Button>
+          </li>
+        )}
       </ul>
     </div>
   )
@@ -225,7 +250,8 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
 
 function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) {
   const settled = tree.settled ?? []
-  const below = tree.children.length + settled.length
+  const unread = tree.childRuns?.unread ?? 0
+  const below = tree.children.length + settled.length + unread
   const foldable = tree.children.filter((child) => group !== 'needs-you' || !child.needsYou).length
   const [expanded, setExpanded] = useState(below > 0)
   const [settledShown, setSettledShown] = useState(false)
@@ -245,36 +271,34 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
     hadChildren.current = hasChildren
   }, [below])
 
+  const toggle = useCallback(() => {
+    if (openSubsession) return
+    touched.current = true
+    setExpanded((open) => !open)
+  }, [openSubsession])
   const shown = expanded ? tree.children : tree.children.filter((child) => child.needsYou)
-  const finished = expanded ? settled : []
-  const openID = useStore((s) => settled.find((row) => isRunRoute(s.route, row.run.id))?.run.id)
+  const listed = expanded || foldable === 0
+  const finished = listed ? settled : []
+  // The finished subsessions the store has not read: opening the list reads their newest page.
+  const older = listed ? unread : 0
+  const parents = useMemo(() => [tree.run.id], [tree.run.id])
+  const subsessions = useSubsessions(parents, older > 0 && settledShown)
+  const openID = useStore((s) => settled.find((row) => onScreen(s, row.run.id))?.run.id)
   return (
     <>
-      <RunRowItem
-        tree={tree}
-        subsessions={{
-          count: foldable,
-          expanded,
-          locked: openSubsession,
-          onToggle: () => {
-            if (openSubsession) return
-            touched.current = true
-            setExpanded((open) => !open)
-          },
-        }}
-      />
-      {shown.length + finished.length > 0 && (
+      <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} locked={openSubsession} onToggle={toggle} />
+      {shown.length + finished.length + older > 0 && (
         <ul aria-label={`Sessions in ${runLabel(tree.run)}`}>
           {shown.map((child) => (
             <li key={child.run.id} className={connectors}>
               <RunRowItem tree={{ ...child, children: [] }} />
             </li>
           ))}
-          {finished.length > 0 && (
+          {finished.length + older > 0 && (
             <li className={cn(connectors, 'flex h-7 items-center coarse:h-11')}>
               <Button variant="quiet" size="sm" className="ml-1 gap-1 text-ui-sm" aria-expanded={settledShown} onClick={() => setSettledShown(!settledShown)}>
                 <ChevronRight className={cn(chevronTurn, settledShown && 'rotate-90')} />
-                {settledShown ? 'Hide finished' : `${finished.length} finished`}
+                {settledShown ? 'Hide finished' : `${finished.length + older} finished`}
               </Button>
             </li>
           )}
@@ -283,6 +307,13 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
               <RunRowItem tree={{ ...child, children: [] }} />
             </li>
           ))}
+          {settledShown && older > 0 && (
+            <li className={cn(connectors, 'flex h-7 items-center coarse:h-11')}>
+              <Button variant="link" size="sm" className="ml-1 text-ui-sm" disabled={subsessions.reading} onClick={() => subsessions.more(tree.run.id)}>
+                Show older ({older})
+              </Button>
+            </li>
+          )}
         </ul>
       )}
     </>
@@ -332,7 +363,7 @@ function MineToggle() {
   )
 }
 
-function RunRowItem({ tree, subsessions }: { tree: RunTree; subsessions?: { count: number; expanded: boolean; locked?: boolean; onToggle: () => void } }) {
+function RunRowItem({ tree, subsessions = 0, expanded, locked, onToggle }: { tree: RunTree; subsessions?: number; expanded?: boolean; locked?: boolean; onToggle?: () => void }) {
   return (
     <RunRow
       runID={tree.run.id}
@@ -344,8 +375,12 @@ function RunRowItem({ tree, subsessions }: { tree: RunTree; subsessions?: { coun
       wait={tree.wait}
       since={tree.since}
       workspaceName={tree.workspaceName}
-      childRuns={tree.childRuns}
+      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} · ${childRunCounts(tree.childRuns)}` : ''}
+      childCount={tree.childRuns && childRunCount(tree.childRuns)}
       subsessions={subsessions}
+      expanded={expanded}
+      locked={locked}
+      onToggle={onToggle}
     />
   )
 }
@@ -356,12 +391,16 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
   waiting: boolean
   reason: string
   next?: string
-  cause?: RunStatusCause
+  cause?: StateCause
   wait?: RunWait
   since: string
   workspaceName?: string
-  childRuns?: TreeSummary
-  subsessions?: { count: number; expanded: boolean; locked?: boolean; onToggle: () => void }
+  counts: string
+  childCount?: number
+  subsessions: number
+  expanded?: boolean
+  locked?: boolean
+  onToggle?: () => void
 }) {
   const run = useRun(runID)
   return run ? <RunRowButton run={run} {...shown} /> : null
@@ -369,30 +408,35 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
 
 const names = new Intl.ListFormat(undefined, { type: 'conjunction' })
 
-function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, workspaceName, childRuns, subsessions }: {
+function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, workspaceName, counts, childCount, subsessions, expanded, locked, onToggle }: {
   run: RunRecord
   state: PresentationState
   waiting: boolean
   reason: string
   next?: string
-  cause?: RunStatusCause
+  cause?: StateCause
   wait?: RunWait
   since: string
   workspaceName?: string
-  childRuns?: TreeSummary
-  subsessions?: { count: number; expanded: boolean; locked?: boolean; onToggle: () => void }
+  counts: string
+  childCount?: number
+  subsessions: number
+  expanded?: boolean
+  locked?: boolean
+  onToggle?: () => void
 }) {
   const [emptyExpanded, setEmptyExpanded] = useState(false)
-  const disclosure = subsessions ?? {
-    count: 0,
-    expanded: emptyExpanded,
-    onToggle: () => setEmptyExpanded((open) => !open),
-  }
+  const open = onToggle ? expanded : emptyExpanded
+  const toggle = onToggle ?? (() => setEmptyExpanded((was) => !was))
   const navigate = useStore((s) => s.navigate)
+  const mobile = useIsMobile()
   const self = useStore((s) => s.info?.member.id)
   const selected = useStore((s) => isRunRoute(s.route, run.id))
+  const shown = useStore((s) => onScreen(s, run.id))
+  const beside = !useMediaQuery(coarsePointer) && !mobile
+  const dragFrom = useTileDrag()
+  const lifted = useStore((s) => s.tileDrag?.runId === run.id && !s.tileDrag.tabId && !s.tileDrag.view)
   const title = runLabel(run)
-  const counts = childRuns ? `${childRunsText(childRuns)} · ${childRunCounts(childRuns)}` : ''
   const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state }) === 'finished')
   const active = state === 'working' || state === 'waiting-agents' || state === 'waiting-ci' || state === 'waiting-tools'
   const recedes = !waiting && !unopened && (!active || run.member_id !== self)
@@ -410,7 +454,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     workspaceName,
     title,
     words.detail,
-    childRuns && counts,
+    run.warning,
+    counts,
     unopened && 'Not opened yet',
     timeAgo(since),
     run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
@@ -423,10 +468,10 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : 'text-muted')}>
       {run.protected && <ProtectedMark />}
       <RelativeTime at={since} compact title={undefined} />
-      {childRuns && (
+      {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />
-          {childRuns.members.length}
+          {childCount}
         </span>
       )}
       <AgentGlyph agent={run.harness} />
@@ -441,35 +486,51 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         aria-describedby={exactTime}
         aria-current={selected ? 'page' : undefined}
         selected={selected}
+        className={cn(shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
         onClick={() => navigate('run', { runId: run.id })}
+        onPointerDown={beside ? dragFrom({ runId: run.id }) : undefined}
+        onKeyDown={beside ? (event) => {
+          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+          event.preventDefault()
+          openToSide(run.id)
+        } : undefined}
         leadingAction={(
           <span className="flex shrink-0 items-center gap-2 pl-2">
             <StatusDot tone={toneOf({ state, wait })} />
             <Button
               variant="ghost"
               size="icon-sm"
-              label={disclosure.locked ? 'Cannot collapse while a subsession is open' : disclosure.count > 0
-                ? `${disclosure.expanded ? 'Collapse' : 'Expand'} ${disclosure.count} subsession${disclosure.count === 1 ? '' : 's'}`
-                : `${disclosure.expanded ? 'Collapse' : 'Expand'} subsessions`}
-              hint={disclosure.locked ? 'Leave the open subsession to collapse its parent' : undefined}
-              aria-expanded={disclosure.expanded}
-              aria-disabled={disclosure.locked || undefined}
+              label={locked ? 'Cannot collapse while a subsession is open' : subsessions > 0
+                ? `${open ? 'Collapse' : 'Expand'} ${subsessions} subsession${subsessions === 1 ? '' : 's'}`
+                : `${open ? 'Collapse' : 'Expand'} subsessions`}
+              hint={locked ? 'Leave the open subsession to collapse its parent' : undefined}
+              aria-expanded={open}
+              aria-disabled={locked || undefined}
               style={{ color: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
               onClick={(event) => {
                 event.stopPropagation()
-                disclosure.onToggle()
+                toggle()
               }}
-              className="-mr-2 aria-disabled:opacity-100"
+              className="-mr-2"
             >
-              <ChevronRight className={cn('size-4 text-current', chevronTurn, disclosure.expanded && 'rotate-90')} strokeWidth={2.75} />
+              <ChevronRight className={cn('size-4 text-current', chevronTurn, open && 'rotate-90')} strokeWidth={2.75} />
             </Button>
           </span>
         )}
         trailing={indicators}
-        hoverAction={waiting && <AnswerButton run={run} />}
+        hoverAction={(waiting || beside) && (
+          <>
+            {waiting && <AnswerButton run={run} />}
+            {beside && (
+              <Button variant="ghost" size="icon-sm" tabIndex={-1} label="Open to the side" onClick={() => openToSide(run.id)}>
+                <Columns2 />
+              </Button>
+            )}
+          </>
+        )}
       >
         {workspaceName && <span className="text-muted">{workspaceName} · </span>}
-        <span className={cn(recedes && !selected && 'text-muted')}>{title}</span>
+        <span className={cn((lifted || (recedes && !selected)) && 'text-muted')}>{title}</span>
         <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
       </ListRow>
     </RunDetails>

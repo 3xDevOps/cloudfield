@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/watch"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
 // WatchService is the seam for watches. Satisfied by *watch.Service. Every
@@ -18,6 +19,7 @@ type WatchService interface {
 	List(ctx context.Context, member domain.MemberID, p protocol.WatchListParams) (protocol.WatchListResult, error)
 	Get(ctx context.Context, member domain.MemberID, id string) (protocol.WatchGetResult, error)
 	Update(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams) (protocol.WatchResult, error)
+	AssistantUpdate(ctx context.Context, member domain.MemberID, p protocol.WatchUpdateParams) (protocol.WatchResult, error)
 	Delete(ctx context.Context, member domain.MemberID, id string) error
 	Prefs(ctx context.Context, member domain.MemberID) (protocol.NotifyPrefs, error)
 	SetPrefs(ctx context.Context, member domain.MemberID, p protocol.NotifyPrefs) (protocol.NotifyPrefs, error)
@@ -25,6 +27,12 @@ type WatchService interface {
 
 func init() {
 	registerGuarded(protocol.MethodWatchCreate, permissions.View, nil, watchMethod(func(svc WatchService, ctx context.Context, m domain.MemberID, p protocol.WatchCreateParams) (any, error) {
+		if fromAssistant(ctx) {
+			if p.Source != "" && p.Source != protocol.WatchSourceAssistant {
+				return nil, fmt.Errorf("%w: source %q is not accepted from the Assistant; its watches are always %q", watch.ErrInvalid, p.Source, protocol.WatchSourceAssistant)
+			}
+			p.Source = protocol.WatchSourceAssistant
+		}
 		return svc.Create(ctx, m, p)
 	}))
 	registerGuarded(protocol.MethodWatchList, permissions.View, nil, watchMethod(func(svc WatchService, ctx context.Context, m domain.MemberID, p protocol.WatchListParams) (any, error) {
@@ -34,6 +42,9 @@ func init() {
 		return svc.Get(ctx, m, p.WatchID)
 	}))
 	registerGuarded(protocol.MethodWatchUpdate, permissions.View, nil, watchMethod(func(svc WatchService, ctx context.Context, m domain.MemberID, p protocol.WatchUpdateParams) (any, error) {
+		if fromAssistant(ctx) {
+			return svc.AssistantUpdate(ctx, m, p)
+		}
 		return svc.Update(ctx, m, p)
 	}))
 	registerGuarded(protocol.MethodWatchDelete, permissions.View, nil, watchMethod(func(svc WatchService, ctx context.Context, m domain.MemberID, p protocol.WatchIDParams) (any, error) {

@@ -27,10 +27,12 @@ const (
 	Git_Watch_FullMethodName     = "/aether.guest.v1.Git/Watch"
 	Git_Flush_FullMethodName     = "/aether.guest.v1.Git/Flush"
 	Git_Objects_FullMethodName   = "/aether.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName   = "/aether.guest.v1.Git/Counted"
 	Git_Patch_FullMethodName     = "/aether.guest.v1.Git/Patch"
 	Git_Head_FullMethodName      = "/aether.guest.v1.Git/Head"
 	Git_Stage_FullMethodName     = "/aether.guest.v1.Git/Stage"
 	Git_Install_FullMethodName   = "/aether.guest.v1.Git/Install"
+	Git_Switch_FullMethodName    = "/aether.guest.v1.Git/Switch"
 	Git_Tree_FullMethodName      = "/aether.guest.v1.Git/Tree"
 	Git_ReadFile_FullMethodName  = "/aether.guest.v1.Git/ReadFile"
 	Git_WriteFile_FullMethodName = "/aether.guest.v1.Git/WriteFile"
@@ -58,20 +60,34 @@ type GitClient interface {
 	// Objects streams a pack of every object reachable from wants and from
 	// none of the haves the checkout holds.
 	Objects(ctx context.Context, in *ObjectsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Chunk], error)
+	// Counted runs one call whose work counts content against a size limit:
+	// a stage for evidence, a snapshot's objects, a live patch or a file
+	// diff. The server's first message names the call. While the guest works
+	// it sends held queries, and the server answers each, in order, with the
+	// ids the workspace repository lacks; then the call's reply follows.
+	Counted(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[CountedIn, CountedOut], error)
 	// Patch renders the checkout's live diff, as the server's RunPatch does
 	// for a checkout on its own disk.
 	Patch(ctx context.Context, in *PatchRequest, opts ...grpc.CallOption) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(ctx context.Context, in *HeadRequest, opts ...grpc.CallOption) (*HeadReply, error)
-	// Stage writes a tree of the whole checkout, as a snapshot does: for
-	// evidence within its bound, or for the server's final commit over a copy
-	// of the checkout's own index, which Install can then make the
-	// checkout's.
+	// Stage writes a tree of the whole checkout, as a snapshot does: for the
+	// server's final commit over a copy of the checkout's own index, which
+	// Install can then make the checkout's, or, for a server older than
+	// Counted, for evidence within its bound.
 	Stage(ctx context.Context, in *StageRequest, opts ...grpc.CallOption) (*StageReply, error)
 	// Install adds a pack's objects to the checkout and moves its refs, as
 	// the checkout's owner. The first message names what to do, every
 	// message carries pack data.
 	Install(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[InstallChunk, InstallReply], error)
+	// Switch moves a checkout nothing has written to from the commit it is at
+	// to another base, a commit Install brought: HEAD, the branch, the index
+	// and the files go to checkout.base and origin/<base_branch> names it. The
+	// checkout's identity, snapshot store and diff watch then start again
+	// from that base, as on a first boot there. It refuses a checkout that is
+	// not at from on its branch, or that holds a changed, untracked or
+	// ignored file.
+	Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.CallOption) (*SwitchReply, error)
 	// Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
 	// the checkout, as the server's engine answers them for a checkout on its
 	// own disk. A file travels in chunks, so neither end holds it in one
@@ -146,6 +162,19 @@ func (c *gitClient) Objects(ctx context.Context, in *ObjectsRequest, opts ...grp
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_ObjectsClient = grpc.ServerStreamingClient[Chunk]
 
+func (c *gitClient) Counted(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[CountedIn, CountedOut], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[2], Git_Counted_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[CountedIn, CountedOut]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Git_CountedClient = grpc.BidiStreamingClient[CountedIn, CountedOut]
+
 func (c *gitClient) Patch(ctx context.Context, in *PatchRequest, opts ...grpc.CallOption) (*PatchReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PatchReply)
@@ -178,7 +207,7 @@ func (c *gitClient) Stage(ctx context.Context, in *StageRequest, opts ...grpc.Ca
 
 func (c *gitClient) Install(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[InstallChunk, InstallReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[2], Git_Install_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[3], Git_Install_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +217,16 @@ func (c *gitClient) Install(ctx context.Context, opts ...grpc.CallOption) (grpc.
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_InstallClient = grpc.ClientStreamingClient[InstallChunk, InstallReply]
+
+func (c *gitClient) Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.CallOption) (*SwitchReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SwitchReply)
+	err := c.cc.Invoke(ctx, Git_Switch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 func (c *gitClient) Tree(ctx context.Context, in *TreeRequest, opts ...grpc.CallOption) (*TreeReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -201,7 +240,7 @@ func (c *gitClient) Tree(ctx context.Context, in *TreeRequest, opts ...grpc.Call
 
 func (c *gitClient) ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[3], Git_ReadFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[4], Git_ReadFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +259,7 @@ type Git_ReadFileClient = grpc.ServerStreamingClient[FileChunk]
 
 func (c *gitClient) WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileChunk, WriteFileReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[4], Git_WriteFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[5], Git_WriteFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +282,7 @@ func (c *gitClient) FileDiff(ctx context.Context, in *FileDiffRequest, opts ...g
 
 func (c *gitClient) Sync(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncChunk, SyncChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[5], Git_Sync_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Git_ServiceDesc.Streams[6], Git_Sync_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -274,20 +313,34 @@ type GitServer interface {
 	// Objects streams a pack of every object reachable from wants and from
 	// none of the haves the checkout holds.
 	Objects(*ObjectsRequest, grpc.ServerStreamingServer[Chunk]) error
+	// Counted runs one call whose work counts content against a size limit:
+	// a stage for evidence, a snapshot's objects, a live patch or a file
+	// diff. The server's first message names the call. While the guest works
+	// it sends held queries, and the server answers each, in order, with the
+	// ids the workspace repository lacks; then the call's reply follows.
+	Counted(grpc.BidiStreamingServer[CountedIn, CountedOut]) error
 	// Patch renders the checkout's live diff, as the server's RunPatch does
 	// for a checkout on its own disk.
 	Patch(context.Context, *PatchRequest) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(context.Context, *HeadRequest) (*HeadReply, error)
-	// Stage writes a tree of the whole checkout, as a snapshot does: for
-	// evidence within its bound, or for the server's final commit over a copy
-	// of the checkout's own index, which Install can then make the
-	// checkout's.
+	// Stage writes a tree of the whole checkout, as a snapshot does: for the
+	// server's final commit over a copy of the checkout's own index, which
+	// Install can then make the checkout's, or, for a server older than
+	// Counted, for evidence within its bound.
 	Stage(context.Context, *StageRequest) (*StageReply, error)
 	// Install adds a pack's objects to the checkout and moves its refs, as
 	// the checkout's owner. The first message names what to do, every
 	// message carries pack data.
 	Install(grpc.ClientStreamingServer[InstallChunk, InstallReply]) error
+	// Switch moves a checkout nothing has written to from the commit it is at
+	// to another base, a commit Install brought: HEAD, the branch, the index
+	// and the files go to checkout.base and origin/<base_branch> names it. The
+	// checkout's identity, snapshot store and diff watch then start again
+	// from that base, as on a first boot there. It refuses a checkout that is
+	// not at from on its branch, or that holds a changed, untracked or
+	// ignored file.
+	Switch(context.Context, *SwitchRequest) (*SwitchReply, error)
 	// Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
 	// the checkout, as the server's engine answers them for a checkout on its
 	// own disk. A file travels in chunks, so neither end holds it in one
@@ -322,6 +375,9 @@ func (UnimplementedGitServer) Flush(context.Context, *FlushRequest) (*FlushReply
 func (UnimplementedGitServer) Objects(*ObjectsRequest, grpc.ServerStreamingServer[Chunk]) error {
 	return status.Error(codes.Unimplemented, "method Objects not implemented")
 }
+func (UnimplementedGitServer) Counted(grpc.BidiStreamingServer[CountedIn, CountedOut]) error {
+	return status.Error(codes.Unimplemented, "method Counted not implemented")
+}
 func (UnimplementedGitServer) Patch(context.Context, *PatchRequest) (*PatchReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Patch not implemented")
 }
@@ -333,6 +389,9 @@ func (UnimplementedGitServer) Stage(context.Context, *StageRequest) (*StageReply
 }
 func (UnimplementedGitServer) Install(grpc.ClientStreamingServer[InstallChunk, InstallReply]) error {
 	return status.Error(codes.Unimplemented, "method Install not implemented")
+}
+func (UnimplementedGitServer) Switch(context.Context, *SwitchRequest) (*SwitchReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Switch not implemented")
 }
 func (UnimplementedGitServer) Tree(context.Context, *TreeRequest) (*TreeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Tree not implemented")
@@ -424,6 +483,13 @@ func _Git_Objects_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_ObjectsServer = grpc.ServerStreamingServer[Chunk]
 
+func _Git_Counted_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(GitServer).Counted(&grpc.GenericServerStream[CountedIn, CountedOut]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Git_CountedServer = grpc.BidiStreamingServer[CountedIn, CountedOut]
+
 func _Git_Patch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PatchRequest)
 	if err := dec(in); err != nil {
@@ -484,6 +550,24 @@ func _Git_Install_Handler(srv interface{}, stream grpc.ServerStream) error {
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_InstallServer = grpc.ClientStreamingServer[InstallChunk, InstallReply]
+
+func _Git_Switch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SwitchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Switch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Switch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Switch(ctx, req.(*SwitchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
 
 func _Git_Tree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TreeRequest)
@@ -574,6 +658,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Git_Stage_Handler,
 		},
 		{
+			MethodName: "Switch",
+			Handler:    _Git_Switch_Handler,
+		},
+		{
 			MethodName: "Tree",
 			Handler:    _Git_Tree_Handler,
 		},
@@ -593,6 +681,12 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "Objects",
 			Handler:       _Git_Objects_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "Counted",
+			Handler:       _Git_Counted_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 		{
 			StreamName:    "Install",

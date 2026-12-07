@@ -2,16 +2,19 @@ package coord
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const enhancedWakeTimeout = 20 * time.Second
@@ -24,12 +27,14 @@ const wakeSweepInterval = 30 * time.Second
 // such as for busy run control, which announces no release.
 var enhancedWakeRetries = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+const maxWaitNotices = 4
+
 // SessionWaker prompts the agent sessions the server drives itself.
 type SessionWaker interface {
 	// Wakeable reports whether run's session takes a prompt now: an
-	// enhanced session with no turn running and no prompt queued, or a
+	// enhanced session with no turn running and no prompt queued, a
 	// Standard Codex terminal attached to its app-server, which takes one
-	// mid-turn as a steer.
+	// mid-turn as a steer, or a Standard session woken by typing.
 	Wakeable(run domain.RunID) bool
 	// Wake hands the session prompt, and fails unless it is still
 	// wakeable.
@@ -37,6 +42,23 @@ type SessionWaker interface {
 	// InTurn reports a wakeable session in a turn, which takes a prompt as
 	// a steer.
 	InTurn(run domain.RunID) bool
+	// TypedWake reports a session whose wake is one line typed into its
+	// terminal, which a draft in its input box is submitted with.
+	TypedWake(run domain.RunID) bool
+	// Printing reports a TypedWake session whose terminal printed too
+	// recently to take the line: its agent is working.
+	Printing(run domain.RunID) bool
+	// AgentTurn names the turn in flight of run's Enhanced agent session:
+	// when the session was opened, the agent's own ID of the conversation
+	// and the turn's number. ok is false when none is in flight.
+	AgentTurn(run domain.RunID) (opened time.Time, conversation string, turn int64, ok bool)
+	// AgentTurnStop is the stop reason turn ended with in the session
+	// opened at opened, ok false when that session is no longer the open
+	// one or the turn has not ended.
+	AgentTurnStop(run domain.RunID, opened time.Time, turn int64) (reason string, ok bool)
+	// AgentConversation is the agent's own ID of run's conversation, which
+	// a resume keeps and a conversation started anew replaces.
+	AgentConversation(run domain.RunID) string
 }
 
 // WakeIdle retries the run's owed wake: its hook observers rerun
@@ -59,7 +81,7 @@ func (s *Service) sweepEnhancedWakes() {
 	if s.cfg.Waker == nil || s.cfg.WakeAdmission == nil {
 		return
 	}
-	ticker := time.NewTicker(s.cfg.wakeSweep)
+	ticker := time.NewTicker(s.cfg.WakeSweep)
 	defer ticker.Stop()
 	for {
 		select {
@@ -134,7 +156,13 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		slog.Warn("coord: enhanced wake: list unread mail", "run", run, "error", err)
 		return false
 	}
-	freshMail := s.unwoken(run, ids)
+	var read map[string]struct{}
+	// A full inbox refuses new mail, child reports included, so only a wake
+	// for the mail already read can get it acknowledged.
+	if len(ids) < protocol.CoordMaxUnread {
+		read = s.readInTurn(run)
+	}
+	freshMail := s.unwoken(run, ids, read)
 	// Like the hooks, tell only a working agent about overlapping edits, once
 	// per set of them.
 	var overlap string
@@ -152,7 +180,42 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		return false
 	}
 	overlapSent := false
-	err = s.cfg.WakeAdmission(ctx, run, func() error {
+	typed := s.cfg.Waker.TypedWake(run)
+	admit := s.cfg.WakeAdmission
+	if typed {
+		// A member in control may be typing a prompt the line would join.
+		admit = s.cfg.ReminderAdmission
+		if s.cfg.HoldWake != nil {
+			// No line is typed while the agent prints, so a notice now is
+			// one the member can only dismiss, and an agent with hooks is
+			// handed the mail at their next boundary.
+			if s.cfg.Waker.Printing(run) {
+				return true
+			}
+			set := sha256.Sum256([]byte(strings.Join(ids, "\n")))
+			unread := fmt.Sprintf("%d unread messages from other agents", len(ids))
+			if len(ids) == 1 {
+				unread = "1 unread message from another agent"
+			}
+			held, settled, holdErr := s.cfg.HoldWake(ctx, run, "mail-wake-"+hex.EncodeToString(set[:]),
+				unread+". Cloudfield will type a line telling the agent to read its inbox. It waits while someone is typing in the terminal.")
+			if holdErr != nil {
+				slog.Debug("coord: typed wake not held for the member in control", "run", run, "error", holdErr)
+				return s.cfg.Waker.Wakeable(run)
+			}
+			// A notice that protection cancels, or that outlives the
+			// session's typed wake, leaves its mail owed.
+			if settled {
+				s.mu.Lock()
+				s.markWokenLocked(run, ids)
+				s.mu.Unlock()
+			}
+			if held || settled {
+				return false
+			}
+		}
+	}
+	err = admit(ctx, run, func() error {
 		// An agent waiting in aether-internal inbox takes the mail from that
 		// call; the admission lock orders this against the wait's start.
 		admission := s.inboxAdmissionLock(run)
@@ -164,17 +227,27 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		var prompt strings.Builder
 		if len(ids) > 0 && !reading {
 			prompt.WriteString(protocol.CoordInboxContext(len(ids)))
+			// A typed wake is one line.
+			if waits, ok := s.cfg.Mail.(store.UnackedWaitNoticesStore); ok && !typed {
+				notices, listErr := waits.ListUnackedWaitNotices(ctx, run, maxWaitNotices)
+				if listErr != nil {
+					slog.Warn("coord: enhanced wake: list wait notices", "run", run, "error", listErr)
+				}
+				for _, n := range notices {
+					prompt.WriteString(protocol.CoordWaitContext(n.Wait, n.Read, s.now().Sub(n.CreatedAt)))
+				}
+			}
 		}
 		// The turn may have ended while admission waited.
 		steers := s.cfg.Waker.InTurn(run)
 		overlapSent = freshOverlap && steers
 		if overlapSent {
-			prompt.WriteString(protocol.CoordOverlapContext)
+			prompt.WriteString(protocol.CoordOverlapContext(overlap))
 		}
 		if prompt.Len() == 0 {
 			return nil
 		}
-		if !steers {
+		if !steers && !typed {
 			prompt.WriteString(protocol.CoordReportReminder)
 		}
 		// Admission may have spent ctx waiting for a lock; a turn that starts
@@ -194,6 +267,14 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if _, refused := s.enhancedRefusals[run]; err != nil && !refused {
 		s.enhancedRefusals[run] = wakeRefusal{opens: opens}
 	}
+	s.markWokenLocked(run, ids)
+	if overlapSent {
+		s.enhancedOverlaps[run] = overlap
+	}
+	return false
+}
+
+func (s *Service) markWokenLocked(run domain.RunID, ids []string) {
 	woken := s.enhancedWoken[run]
 	if woken == nil {
 		woken = make(map[string]struct{}, len(ids))
@@ -202,10 +283,40 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	for _, id := range ids {
 		woken[id] = struct{}{}
 	}
-	if overlapSent {
-		s.enhancedOverlaps[run] = overlap
+}
+
+// TypeHeldWake types the wake a notice held back (Config.HoldWake) into
+// run's terminal, worded for the mail unread now. It reports false when
+// nothing is left to wake: the agent read its mail, or the session takes no
+// typed wake any more. The caller holds the run's control admission.
+func (s *Service) TypeHeldWake(ctx context.Context, run domain.RunID) (bool, error) {
+	mail, ok := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
+	if !ok || s.cfg.Disabled || s.cfg.Waker == nil || !s.cfg.Waker.TypedWake(run) || !s.enterRun(run) {
+		return false, nil
 	}
-	return false
+	defer s.leaveRun(run)
+	ctx, cancel := s.wakeContext(ctx, run, enhancedWakeTimeout)
+	defer cancel()
+	admission := s.inboxAdmissionLock(run)
+	admission.Lock()
+	defer admission.Unlock()
+	ids, err := mail.ListUnackedRunMessageIDs(ctx, run, protocol.CoordMaxUnread)
+	if err != nil {
+		return false, fmt.Errorf("coord: typed wake: list unread mail: %w", err)
+	}
+	s.mu.Lock()
+	reading := s.inboxConsumers[run] > 0
+	s.mu.Unlock()
+	if len(ids) == 0 || reading {
+		return false, nil
+	}
+	if err = s.cfg.Waker.Wake(ctx, run, protocol.CoordInboxContext(len(ids))); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	s.markWokenLocked(run, ids)
+	s.mu.Unlock()
+	return true, nil
 }
 
 // overlapState names the peers and files the run overlaps, the state the
@@ -242,7 +353,9 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	s.mu.Unlock()
 }
 
-func (s *Service) unwoken(run domain.RunID, ids []string) bool {
+// unwoken reports whether ids holds mail the session was neither prompted
+// for nor has read.
+func (s *Service) unwoken(run domain.RunID, ids []string, read map[string]struct{}) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	woken := s.enhancedWoken[run]
@@ -250,7 +363,8 @@ func (s *Service) unwoken(run domain.RunID, ids []string) bool {
 	fresh := false
 	for _, id := range ids {
 		current[id] = struct{}{}
-		if _, ok := woken[id]; !ok {
+		_, prompted := woken[id]
+		if _, taken := read[id]; !prompted && !taken {
 			fresh = true
 		}
 	}
@@ -288,4 +402,115 @@ func (s *Service) RemindReport(ctx context.Context, run domain.RunID, prompt str
 	}
 	defer s.leaveRun(run)
 	return s.cfg.ReminderAdmission(ctx, run, func() error { return s.cfg.Waker.Wake(ctx, run, prompt) })
+}
+
+// turnRead is the batch the latest inbox read returned to a session the
+// server drives, and the turn of its agent the read happened in. The batch
+// counts as read, and no longer wakes the session, once that turn ended with
+// end_turn in the agent session it ran in and while the agent keeps that
+// conversation: until then, and whenever any of it cannot be shown, the
+// mail still wakes the session.
+type turnRead struct {
+	ids          map[string]struct{}
+	opened       time.Time
+	conversation string
+	turn         int64
+	// written is set once the read's response was written to the agent.
+	written bool
+	// settled is set once the turn's end was read; normal is whether it
+	// ended with end_turn.
+	settled, normal bool
+}
+
+// noteRead records the batch an inbox read returns with begun, the turn of
+// run's agent in flight when the read began, the zero turn when none was.
+// Every read acknowledges the batch before it, so only the latest matters.
+func (s *Service) noteRead(ctx context.Context, run domain.RunID, begun turnRead, msgs []protocol.CoordMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(msgs) == 0 {
+		delete(s.enhancedReads, run)
+		return
+	}
+	begun.ids = make(map[string]struct{}, len(msgs))
+	for _, m := range msgs {
+		begun.ids[m.ID] = struct{}{}
+	}
+	s.enhancedReads[run] = &begun
+	if noted, ok := ctx.Value(notedRead{}).(**turnRead); ok {
+		*noted = &begun
+	}
+}
+
+// notedRead is the context key of the slot a socket request offers for the
+// read its inbox call records.
+type notedRead struct{}
+
+// ConversationCleared forgets what run's agent read: it started a new
+// conversation under the session ID it had.
+func (s *Service) ConversationCleared(run domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.enhancedReads, run)
+}
+
+// turnBegun names the turn of run's agent in flight, the zero value when
+// none is.
+func (s *Service) turnBegun(run domain.RunID) turnRead {
+	if s.cfg.Waker == nil {
+		return turnRead{}
+	}
+	opened, conversation, turn, ok := s.cfg.Waker.AgentTurn(run)
+	if !ok {
+		return turnRead{}
+	}
+	return turnRead{opened: opened, conversation: conversation, turn: turn}
+}
+
+// readWritten marks noted, the read a request recorded, as having reached
+// the agent, if it is still run's latest and the turn it began in is still
+// the one in flight.
+func (s *Service) readWritten(run domain.RunID, noted *turnRead) {
+	now := s.turnBegun(run)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	read := s.enhancedReads[run]
+	switch {
+	case read != noted:
+	case now.turn == read.turn && now.opened.Equal(read.opened) && now.conversation == read.conversation:
+		read.written = true
+	default:
+		delete(s.enhancedReads, run)
+	}
+}
+
+// readInTurn is the mail run's agent read in a turn that ended normally.
+func (s *Service) readInTurn(run domain.RunID) map[string]struct{} {
+	s.mu.Lock()
+	read := s.enhancedReads[run]
+	var pending turnRead
+	if read != nil {
+		pending = *read
+	}
+	s.mu.Unlock()
+	if read == nil || !pending.written {
+		return nil
+	}
+	if !pending.settled {
+		reason, ended := s.cfg.Waker.AgentTurnStop(run, pending.opened, pending.turn)
+		if !ended {
+			return nil
+		}
+		s.mu.Lock()
+		// A later read replaced the record meanwhile.
+		if s.enhancedReads[run] == read {
+			read.settled, read.normal = true, reason == "end_turn"
+		}
+		s.mu.Unlock()
+		pending.normal = reason == "end_turn"
+	}
+	if !pending.normal || s.cfg.Waker.AgentConversation(run) != pending.conversation {
+		return nil
+	}
+	return pending.ids
 }

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,28 +11,29 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/linear"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// coAuthorsPath is where the run's co-author list appears inside its
-// container, under the read-only coordination mount.
-var coAuthorsPath = path.Join(coordtransport.MountDir, coord.CoAuthorsName)
-
-// coAuthorInstruction tells the agent to credit the people steering it.
+// coAuthorInstruction tells the agent to credit the people steering it,
+// reading the list under dir, the container path of the session directory.
 // The list changes while the agent works, so re-reading it is part of the
 // instruction.
-var coAuthorInstruction = "Before each commit, read " + coAuthorsPath +
-	". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
-	" and it changes while you work. End every commit message you write, and the description of any pull" +
-	" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
-	" After those lines, end every pull request description with \"Opened from Aether run <run id>\", using the run_id" +
-	" aether-internal status reports."
+func coAuthorInstruction(dir string) string {
+	return "Before each commit, read " + path.Join(dir, coord.CoAuthorsName) +
+		". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
+		" and it changes while you work. End every commit message you write, and the description of any pull" +
+		" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
+		" After those lines, end every pull request description with \"Opened from Cloudfield session <session id>\", using the run_id" +
+		" aether-internal status reports."
+}
 
 // runInstructions are the rules a run's agent follows: its role card, with
 // the report rules only while lifecycle reporting is enabled, and the
@@ -45,15 +47,17 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 	if !c.enabled {
 		g.Role = ""
 	}
-	return coordhooks.RoleCard(g) + "\n\n" + coAuthorInstruction
+	return coordhooks.RoleCard(g) + "\n\n" + coordhooks.Named(coAuthorInstruction(cmp.Or(g.Dir, coordtransport.MountDir)), g.CLI)
 }
 
 // briefedInstructions are the run instructions followed by the team memory
-// brief of the run's workspace and owner. Only a launch that carries
-// instructions carries the brief.
-func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, repos []domain.RunRepo, workspace domain.WorkspaceID, owner domain.MemberID) (string, error) {
-	listed := make([]string, len(repos))
-	for i, repo := range repos {
+// brief of the run's workspace and owner or, where packed, the reading
+// of the workspace's knowledge switch taken for this launch or open, by
+// pack, the context pack it gives. Only a launch that carries
+// instructions carries the brief or the pack.
+func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide, run *domain.Run, packed bool, pack *contextPack) (string, error) {
+	listed := make([]string, len(run.Extras))
+	for i, repo := range run.Extras {
 		listed[i] = repo.Name + " at " + repo.Path
 	}
 	g.Repos = strings.Join(listed, ", ")
@@ -61,7 +65,10 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 	if text == "" || s.cfg.Memory == nil {
 		return text, nil
 	}
-	brief, err := s.cfg.Memory.Brief(ctx, workspace, owner, owner, domain.RunID(g.RunID))
+	if packed {
+		return withPack(text, pack), nil
+	}
+	brief, err := s.cfg.Memory.Brief(ctx, run.WorkspaceID, run.MemberID, run.MemberID, domain.RunID(g.RunID))
 	if err != nil {
 		return "", fmt.Errorf("build the team memory brief: %w", err)
 	}
@@ -72,10 +79,11 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 }
 
 // runGuide is what a run's role card depends on: background marks a
-// headless run and wake a launch that Aether resumes when mail arrives while
-// it is idle.
-func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool) coordhooks.Guide {
-	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background}
+// headless run, wake a launch that Aether resumes when mail arrives while it
+// is idle, cli the command name its container has and dir its path of the
+// session directory.
+func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
+	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli, Dir: dir}
 	var r *domain.Run
 	if run != "" {
 		r, _ = s.cfg.Store.GetRun(ctx, run)
@@ -86,20 +94,26 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 		g.Role = coordhooks.RoleInteractive
 	}
 	if r != nil {
+		// coord refuses ask --owner from a protected run, as mail does not wake it.
+		if ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID); err == nil {
+			g.Questions = ws.Questions && !r.Protected
+		}
 		g.Parent = string(r.ParentRunID)
+		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)
 	}
 	return g
 }
 
 // launchInstructions are the instructions a non-ACP launch of run carries in
-// its system prompt, or none for a profile that has no place for them. A
-// member's own developer_instructions, which the launch's setting would
-// replace, come first.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch) (string, error) {
+// its system prompt, or none for a profile that has no place for them,
+// with the brief or, where packed, pack. A member's own
+// developer_instructions, which the launch's setting would replace, come
+// first.
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli, dir string, packed bool, pack *contextPack) (string, error) {
 	if !profile.CarriesInstructions() {
 		return "", nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake), run.Extras, run.WorkspaceID, run.MemberID)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli, dir), run, packed, pack)
 	if err != nil {
 		return "", err
 	}
@@ -212,20 +226,20 @@ func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message str
 		slog.Warn("scheduler: resolve run for commit author", "run", run, "error", err)
 	} else {
 		// The run's owner is both who the commit is authored as and whose
-		// key signs it. A key the server cannot read costs the signature,
-		// not the commit.
-		if s.cfg.Signing != nil {
-			key, kerr := s.cfg.Signing.Key(r.MemberID)
-			if kerr != nil {
-				slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
-			} else {
-				signingKey = key
-			}
-		}
+		// key signs it, so an owner the store cannot answer for, or a key
+		// the server cannot read, costs the signature, not the commit.
 		if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
 			slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
 		} else {
 			author = owner.GitIdentity()
+			if s.cfg.Signing != nil {
+				key, kerr := s.cfg.Signing.Key(r.MemberID)
+				if kerr != nil {
+					slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
+				} else {
+					signingKey = key
+				}
+			}
 		}
 		trailers, terr := s.runCoAuthors(ctx, r, author.Email)
 		if terr != nil {
@@ -253,24 +267,14 @@ func (s *Scheduler) RecordSteer(ctx context.Context, run domain.RunID, actor dom
 	}
 }
 
-// RecordHandoff credits the outgoing owner of a run and rewrites what the
-// container reads. Ownership is what separates the author from the
-// co-authors, so a transfer swaps two lines at once: the member who just
-// gave the run away joins the steerers, and the one who took it stops
-// being credited as their own co-author.
-func (s *Scheduler) RecordHandoff(ctx context.Context, run domain.RunID, from domain.MemberID) {
-	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		slog.Warn("scheduler: resolve run after handoff", "run", run, "error", err)
-		return
-	}
-	s.addSteerer(ctx, r, from)
-	s.refreshCoAuthors(ctx, r.ID)
-}
-
 // RecordHandoffOperation applies the co-author phase of one durable handoff.
-// Both the steerer row and its deterministic timeline entry are idempotent,
-// so a retry after either write boundary converges without duplicate credit.
+// Ownership is what separates the author from the co-authors, so a transfer
+// swaps two lines at once: the member who just gave the run away joins the
+// steerers, and the one who took it stops being credited as their own
+// co-author. A member who already steered the run, such as one it is
+// handed back to, gets no second timeline entry. The entry is published
+// before the row is added, under an ID fixed by the operation, so a retry
+// after either write publishes it once.
 func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -282,16 +286,33 @@ func (s *Scheduler) RecordHandoffOperation(ctx context.Context, run domain.RunID
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	if from != "" && from != r.MemberID {
-		if _, err := s.cfg.Store.AddRunSteerer(ctx, run, from); err != nil {
-			return fmt.Errorf("scheduler: record outgoing handoff owner: %w", err)
+	credit := from != "" && from != r.MemberID
+	if credit {
+		// A member removed since the handoff has no row to credit, and
+		// would otherwise fail every retry of this phase.
+		_, err := s.cfg.Store.GetMember(ctx, from)
+		if errors.Is(err, store.ErrNotFound) {
+			credit = false
+		} else if err != nil {
+			return fmt.Errorf("scheduler: resolve outgoing handoff owner: %w", err)
 		}
-		if _, err := s.cfg.Bus.Publish(ctx, events.Event{
-			ID: "handoff:" + operationID + ":coauthor", Time: at,
-			WorkspaceID: r.WorkspaceID, RunID: run, ActorID: from,
-			Payload: events.TimelinePayload{Kind: events.TimelineCoAuthor},
-		}); err != nil {
-			return fmt.Errorf("scheduler: publish handoff co-author: %w", err)
+	}
+	if credit {
+		steerers, err := s.cfg.Store.ListRunSteerers(ctx, run)
+		if err != nil {
+			return fmt.Errorf("scheduler: read session steerers after handoff: %w", err)
+		}
+		if !slices.ContainsFunc(steerers, func(m *domain.Member) bool { return m.ID == from }) {
+			if _, err := s.cfg.Bus.Publish(ctx, events.Event{
+				ID: "handoff:" + operationID + ":coauthor", Time: at,
+				WorkspaceID: r.WorkspaceID, RunID: run, ActorID: from,
+				Payload: events.TimelinePayload{Kind: events.TimelineCoAuthor},
+			}); err != nil {
+				return fmt.Errorf("scheduler: publish handoff co-author: %w", err)
+			}
+			if _, err := s.cfg.Store.AddRunSteerer(ctx, run, from); err != nil {
+				return fmt.Errorf("scheduler: record outgoing handoff owner: %w", err)
+			}
 		}
 	}
 	if err := s.refreshCoAuthorsErr(ctx, run); err != nil {

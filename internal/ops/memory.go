@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type memoryAddInput struct {
@@ -91,10 +91,23 @@ func memoryAdd(ctx context.Context, c calls, in memoryAddInput) (string, any, er
 		similar = append(similar, m.ID)
 	}
 	out := map[string]any{"id": res.Item.ID, "workspace_id": res.Item.WorkspaceID, "duplicate": res.Duplicate, "similar_ids": similar, "url": url}
+	text := fmt.Sprintf("Added %s note %s.", res.Item.Kind, res.Item.ID)
 	if res.Duplicate {
-		return fmt.Sprintf("The workspace already remembers this as note %s; nothing new was added.", res.Item.ID), out, nil
+		text = fmt.Sprintf("The workspace already remembers this as note %s; nothing new was added.", res.Item.ID)
 	}
-	return fmt.Sprintf("Added %s note %s.", res.Item.Kind, res.Item.ID), out, nil
+	return warned(text, out, res.Warnings)
+}
+
+// warned adds what failed after a memory write was stored to the tool's
+// text and to out's warnings.
+func warned(text string, out map[string]any, warnings []string) (string, any, error) {
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
+	}
+	for _, warning := range warnings {
+		text += " Warning: " + warning
+	}
+	return text, out, nil
 }
 
 func memoryPin(ctx context.Context, c calls, in memoryPinInput) (string, any, error) {
@@ -103,14 +116,15 @@ func memoryPin(ctx context.Context, c calls, in memoryPinInput) (string, any, er
 		return "", nil, err
 	}
 	var item protocol.MemoryItem
+	var warnings []string
 	if in.Pin {
 		var res protocol.MemoryPinResult
 		err = c.act(ctx, protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: in.WorkspaceID, ID: in.ID, Scope: protocol.MemoryScopeWorkspace}, &res)
-		item = res.Item
+		item, warnings = res.Item, res.Warnings
 	} else {
 		var res protocol.MemoryUnpinResult
 		err = c.act(ctx, protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: in.WorkspaceID, ID: in.ID}, &res)
-		item = res.Item
+		item, warnings = res.Item, res.Warnings
 	}
 	if err != nil {
 		return "", nil, err
@@ -119,5 +133,5 @@ func memoryPin(ctx context.Context, c calls, in memoryPinInput) (string, any, er
 	if item.PinnedAt != nil {
 		verb = "Pinned"
 	}
-	return fmt.Sprintf("%s note %s.", verb, item.ID), map[string]any{"id": item.ID, "pinned": item.PinnedAt != nil, "url": url}, nil
+	return warned(fmt.Sprintf("%s note %s.", verb, item.ID), map[string]any{"id": item.ID, "pinned": item.PinnedAt != nil, "url": url}, warnings)
 }

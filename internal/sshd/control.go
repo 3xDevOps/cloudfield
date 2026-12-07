@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -81,8 +81,13 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 		}
 	})
 	resp := s.handleRequest(context.WithValue(ctx, afterResponseKey{}, slot), member, line)
-	// Do not answer or restart for an update after channel/server teardown.
+	// Do not answer after channel/server teardown. An update that committed
+	// for a caller who has gone still restarts: it has replaced the binaries
+	// and closed the server to launches. A server that is stopping does not.
 	if ctx.Err() != nil {
+		if slot.fn != nil && s.authCtx().Err() == nil {
+			slot.fn()
+		}
 		return false
 	}
 	return respond(ch, resp, slot) == nil
@@ -311,10 +316,14 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	if m.Pending && method != protocol.MethodServerInfo {
 		return nil, &protocol.Error{
 			Code:    protocol.CodeDenied,
-			Message: "membership pending admin approval; ask an admin to run: aether member approve " + string(member),
+			Message: "membership pending admin approval; ask an admin to run: cloudfield member approve " + string(member),
 		}
 	}
 	if perr := connectorScopeRefusal(ctx, method); perr != nil {
+		s.auditCall(ctx, member, method, params, nil, perr, false)
+		return nil, perr
+	}
+	if perr := s.grantBackstop(ctx, member, method, params); perr != nil {
 		s.auditCall(ctx, member, method, params, nil, perr, false)
 		return nil, perr
 	}

@@ -122,7 +122,7 @@ class Gateway(
     private fun supervise() {
         val bin = File(context.applicationInfo.nativeLibraryDir, "libaether.so")
         if (!bin.canExecute()) {
-            fail("The aether CLI is not in this build: ${bin.absolutePath} is missing. " +
+            fail("The Cloudfield CLI is not in this build: ${bin.absolutePath} is missing. " +
                 "Build the app with `make android`.")
             return
         }
@@ -190,7 +190,7 @@ class Gateway(
                     val why =
                         if (timedOut) "printed no handshake within ${HANDSHAKE_TIMEOUT_SECONDS}s and was stopped"
                         else "exited with code $code"
-                    fail("aether gui $why\n\n${stderrText()}")
+                    fail("cloudfield gui $why\n\n${stderrText()}")
                     return
                 }
                 Thread.sleep(1000L shl (respawns - 1))

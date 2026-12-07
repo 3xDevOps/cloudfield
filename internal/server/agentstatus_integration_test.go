@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const turnEnded = "turn ended without a report"
@@ -107,7 +107,7 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 	if got := info.Mode().Perm(); got != 0o444 {
 		t.Errorf("%s mode = %o, want 0444", agentstatus.ClaudeSettingsName, got)
 	}
-	att.waitOutput(t, "--settings "+path.Join(coordtransport.MountDir, agentstatus.ClaudeSettingsName))
+	att.waitOutput(t, "--settings "+path.Join(coordtransport.CloudfieldMountDir, agentstatus.ClaudeSettingsName))
 	att.waitOutput(t, "reported:stop")
 
 	// The report itself: the run parks the moment the agent says its turn
@@ -162,7 +162,7 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 	if got := piInfo.Mode().Perm(); got != 0o444 {
 		t.Errorf("%s mode = %o, want 0444", agentstatus.PiExtensionName, got)
 	}
-	piAtt.waitOutput(t, "-e "+path.Join(coordtransport.MountDir, agentstatus.PiExtensionName))
+	piAtt.waitOutput(t, "-e "+path.Join(coordtransport.CloudfieldMountDir, agentstatus.PiExtensionName))
 	piAtt.waitOutput(t, "reported:end")
 
 	piParked := waitEvent(t, sub, &seen, "pi run.status needs-attention", func(ev events.Event) bool {

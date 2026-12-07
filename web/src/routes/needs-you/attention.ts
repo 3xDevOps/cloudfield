@@ -1,17 +1,23 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
-import { needsYouConditions } from '@/lib/needs-you'
+import { edgeNotice, type EdgeNeed, needsYouConditions } from '@/lib/needs-you'
 import { groupLabel } from '@/lib/status'
 import type { AttentionItem } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
 import { queuedSteers } from '@/store/collaboration'
-import { useCapability, useDeviceNeeds } from '@/store/hooks'
+import { useCapability, useDeviceNeeds, useIsSuperAdmin } from '@/store/hooks'
+import { useHeldRuns } from '@/store/run-history'
 import { byChange, type RunTree, type SidebarGroup } from '@/store/selectors'
 
 interface Attention {
   items: AttentionItem[] | null
+  /** Questions of the viewer's sessions, live or ended, that went ahead on their default (`defaulted` of attention.list). */
+  defaulted?: AttentionItem[]
+  /** Server time at the start of the read these items came from (`read_at`), and the visit cutoff it sent. */
+  readAt?: string
+  readCutoff?: Cutoff
   error?: string
   /** The gateway answered method-not-found: a gateway that advertises every method may still lack this one. */
   unsupported?: boolean
@@ -20,9 +26,16 @@ interface Attention {
 export const useAttention = create<Attention>(() => ({ items: null }))
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, error: undefined, unsupported: false })
+  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
+})
+
+useAttention.subscribe((state, previous) => {
+  if (state.items === previous.items) return
+  useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
+  // The server lists a session's questions oldest first: the first one's words stand for them.
+  useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, { reason: item.reason, question: item.question!.id }])))
 })
 
 const rank = (item: AttentionItem) => {
@@ -33,6 +46,75 @@ const rank = (item: AttentionItem) => {
 /** What asks something of the viewer, requests first and failures last; the server lists oldest first within a kind. */
 export function asking(items: AttentionItem[]): AttentionItem[] {
   return items.filter((item) => item.kind !== 'ready').sort((a, b) => rank(a) - rank(b))
+}
+
+/** Kept per member, so a shared browser holds no other member's time. */
+const lookedKey = (member: string) => `cloudfield.needs-you.looked.${member}`
+
+function readLooked(member: string): string | undefined {
+  try {
+    const looked = localStorage.getItem(lookedKey(member))
+    return looked && !Number.isNaN(Date.parse(looked)) ? looked : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** A Needs you visit's cutoff: whose look it is, and the time attention.list lists defaults after (`defaulted_since`); unset, the server's last day. */
+interface Cutoff {
+  member: string
+  since?: string
+}
+
+/** The cutoff of the visit on screen; unset with none, or before the member is known. */
+let cutoff: Cutoff | undefined
+
+/**
+ * When the viewer last saw Needs you read on this device, in server time, absent for never; kept for this
+ * visit while the list reads the defaults after it, however long ago that was. A phone may show the page
+ * before it knows the member, so the visit starts once it does.
+ */
+export function useLastLooked(member: string | undefined): string | undefined {
+  const [visit, setVisit] = useState(() => ({ member, looked: member ? readLooked(member) : undefined }))
+  let current = visit
+  if (visit.member !== member) {
+    current = { member, looked: member ? readLooked(member) : undefined }
+    setVisit(current)
+  }
+  const { looked } = current
+  useEffect(() => {
+    if (!member) return
+    cutoff = { member, since: looked }
+    void refreshAttention()
+    return () => {
+      cutoff = undefined
+    }
+  }, [member, looked])
+  return looked
+}
+
+/**
+ * Records a successful read this visit showed as seen up to its start (`read_at`), with or without a default in it.
+ * Only a read sent with this member's visit cutoff counts: one without it lists the server's last day, not all since.
+ */
+export function useMarkLooked(member: string | undefined, looked: string | undefined) {
+  const readAt = useAttention((s) => (s.readCutoff && s.readCutoff.member === member && s.readCutoff.since === looked ? s.readAt : undefined))
+  useEffect(() => {
+    if (!member || !readAt) return
+    const stored = readLooked(member)
+    if (stored && Date.parse(stored) >= Date.parse(readAt)) return
+    try {
+      localStorage.setItem(lookedKey(member), readAt)
+    } catch {
+      // Without storage every visit lists the last day's.
+    }
+  }, [member, readAt])
+}
+
+/** Went ahead on their default: the questions that took their default after `looked`. */
+export function wentAhead(defaulted: AttentionItem[] | undefined, looked: string | undefined): AttentionItem[] {
+  const after = looked ? Date.parse(looked) : -Infinity
+  return (defaulted ?? []).filter((item) => item.since !== undefined && Date.parse(item.since) > after)
 }
 
 /** Finished: review the result. Passive, so it never counts toward the badge. */
@@ -47,6 +129,14 @@ export function useAccountNeeds() {
   const viewer = useStore((s) => s.info?.member.id)
   const merges = useMemo(() => proposals.filter((proposal) => proposal.minted_id === viewer), [proposals, viewer])
   return { devices, merges }
+}
+
+/** The server's edge address is retiring or retired, for super admins, who move the server on its host.
+ * A standing notice, not a request, so it is not counted in the badge. */
+export function useEdgeNeed(): EdgeNeed | undefined {
+  const edge = useStore((s) => s.edge)
+  const superAdmin = useIsSuperAdmin()
+  return useMemo(() => (superAdmin ? edgeNotice(edge) : undefined), [edge, superAdmin])
 }
 
 /** The badge: what asks the viewer in a session, plus devices and merges, as the session list counts them. */
@@ -105,28 +195,33 @@ export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | nul
 const readTimeoutMs = 15_000
 
 let fetches = 0
-let inFlight: Promise<void> | null = null
+let inFlight: Promise<boolean> | null = null
 let again = false
 
-async function read() {
+/** True when this read's items are the ones the page now shows. */
+async function read(): Promise<boolean> {
   const attempt = ++fetches
   const same = sameIdentity()
   const current = () => attempt === fetches && same()
+  const used = cutoff
   try {
-    const { items } = await Promise.race([
-      api.attentionList(),
+    const { items, defaulted, read_at: readAt } = await Promise.race([
+      api.attentionList(used?.since ? { defaulted_since: used.since } : {}),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
-    if (current()) useAttention.setState({ items, error: undefined })
+    if (!current()) return false
+    useAttention.setState({ items, defaulted, readAt, readCutoff: used, error: undefined })
+    return true
   } catch (err) {
-    if (!current()) return
+    if (!current()) return false
     if (err instanceof ApiError && err.code === codeMethodNotFound) useAttention.setState({ unsupported: true })
     else useAttention.setState({ error: message(err) })
+    return false
   }
 }
 
 /** One read at a time; a call during a read asks for one more after it. */
-export function refreshAttention(): Promise<void> {
+export function refreshAttention(): Promise<boolean> {
   if (inFlight) {
     again = true
     return inFlight
@@ -141,23 +236,55 @@ export function refreshAttention(): Promise<void> {
   return inFlight
 }
 
+/** Whether a read that starts after this call succeeds: one already in flight began before it and does not count. */
+export async function freshAttention(): Promise<boolean> {
+  while (inFlight) await inFlight
+  return refreshAttention()
+}
+
 // Every field the server's Needs you rows read: status_seq moves with status, state and reason;
 // requests, outcome flags, pause, owner, room messages (opened here or not) and their decisions,
-// review and control move apart from it. A reconnect retries a failed read.
+// review, control and whether a finished one was opened move apart from it. A listed session
+// the store does not hold changes only by its events, and a pull request changes an ended
+// session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
-  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}`
+  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}`
+  for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
-    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${s.pausedRuns[run.id] ?? run.paused}`
+    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${run.finish_unopened}:${s.pausedRuns[run.id] ?? run.paused}`
     key += `:${run.pending_inputs?.map((input) => input.id).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
   }
   return key
+}
+
+/**
+ * Holds the session of each `ended` item, with the sessions it is listed under, so the session
+ * list shows it: one the server ended may be older than the finished sessions a load reads, or a
+ * subsession. A desktop window reads the list for this once when nothing has.
+ */
+export function useEndedRuns() {
+  const supported = useAttentionSupported()
+  const items = useAttention((s) => s.items)
+  useEffect(() => {
+    if (supported && items === null) void refreshAttention()
+  }, [supported, items])
+  useHeldRuns(useMemo(() => (items ?? []).filter((item) => item.kind === 'ended').map((item) => item.run_id), [items]))
 }
 
 /** A gateway older than attention.list has no Needs you page; the phone lands on the board. */
 export function useAttentionSupported(): boolean {
   const unsupported = useAttention((s) => s.unsupported === true)
   return useCapability().hasMethod('attention.list') && !unsupported
+}
+
+/** Reads the list again on each `run.question` event, which moves no session, so the board and a session's header offer a new question's Answer. */
+export function useQuestionRefresh() {
+  const supported = useAttentionSupported()
+  const events = useStore((s) => s.questionEvents)
+  useEffect(() => {
+    if (supported && events > 0) void refreshAttention()
+  }, [supported, events])
 }
 
 let feedTimer: ReturnType<typeof setTimeout> | null = null

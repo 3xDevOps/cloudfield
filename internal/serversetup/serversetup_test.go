@@ -8,8 +8,69 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+func TestConfigFileReadsTheNewPathElseTheOld(t *testing.T) {
+	dir := t.TempDir()
+	newPath, oldPath := filepath.Join(dir, "cloudfield", "server.conf"), filepath.Join(dir, "aether", "server.conf")
+	if got := configFile(newPath, oldPath); got != oldPath {
+		t.Fatalf("neither: %s, want %s", got, oldPath)
+	}
+	if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if got := configFile(newPath, oldPath); got != oldPath {
+		t.Fatalf("a link to itself at the new name: %s, want %s", got, oldPath)
+	}
+	if err := os.Remove(filepath.Join(dir, "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "cloudfield"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := configFile(newPath, oldPath); got != newPath {
+		t.Fatalf("the new one: %s, want %s", got, newPath)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "aether"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := configFile(newPath, oldPath); got != newPath {
+		t.Fatalf("both: %s, want %s", got, newPath)
+	}
+}
+
+func TestConfigFileReportsANewPathItCannotCheck(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches every directory")
+	}
+	dir := t.TempDir()
+	newDir := filepath.Join(dir, "cloudfield")
+	if err := os.Mkdir(newDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	newPath := filepath.Join(newDir, "server.conf")
+	if err := os.WriteFile(newPath, []byte("data-dir = /srv/data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(newDir, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(newDir, 0o700) })
+	got := configFile(newPath, filepath.Join(dir, "aether", "server.conf"))
+	if got != newPath {
+		t.Fatalf("configFile = %s, want %s", got, newPath)
+	}
+	if _, err := Load(got); err == nil {
+		t.Fatal("Load of a config it cannot read: no error")
+	}
+}
 
 func TestParseIgnoresCommentsAndBlankLines(t *testing.T) {
 	values, err := Parse(strings.NewReader(`# the listen address

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { ApiError } from '@/lib/api'
 import type { Device } from '@/lib/types'
 import { DevicesPanel } from '@/routes/devices'
@@ -214,7 +215,7 @@ describe('devices tab', () => {
     seed()
     const client = fakeApi({
       memberDeviceList: vi.fn(async () => [device()]),
-      memberDeviceRevoke: vi.fn(async () => device({ status: 'revoked' })),
+      memberDeviceRevoke: vi.fn(async () => ({ device: device({ status: 'revoked' }) })),
     })
     render(<DevicesPanel client={client} />)
 
@@ -230,6 +231,19 @@ describe('devices tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }))
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Revoke' }))
     await vi.waitFor(() => expect(client.memberDeviceRevoke).toHaveBeenCalledWith('dev_laptop'))
+  })
+
+  it('shows why the revoked device’s Slack link got no last message', async () => {
+    seed()
+    const warning = vi.spyOn(toast, 'warning')
+    const client = fakeApi({
+      memberDeviceList: vi.fn(async () => [device()]),
+      memberDeviceRevoke: vi.fn(async () => ({ device: device({ status: 'revoked' }), slack_message_error: 'the last message to your Slack link failed: channel_not_found' })),
+    })
+    render(<DevicesPanel client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke laptop' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Revoke' }))
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith('the last message to your Slack link failed: channel_not_found'))
   })
 
   it('shows Revoking… on the confirm button while the server decides', async () => {
@@ -249,7 +263,7 @@ describe('devices tab', () => {
 
   it('lets the dialog close past the deadline, and still refreshes the list when the revoke lands', async () => {
     seed()
-    const revoke = Promise.withResolvers<Device>()
+    const revoke = Promise.withResolvers<{ device: Device }>()
     const client = fakeApi({
       memberDeviceList: vi.fn(async () => [device()]),
       memberDeviceRevoke: vi.fn(() => revoke.promise),
@@ -271,7 +285,7 @@ describe('devices tab', () => {
     await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
 
     vi.mocked(client.memberDeviceList).mockResolvedValueOnce([device({ status: 'revoked' })])
-    await act(async () => revoke.resolve(device({ status: 'revoked' })))
+    await act(async () => revoke.resolve({ device: device({ status: 'revoked' }) }))
     expect(await screen.findByText('Revoked')).toBeDefined()
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })

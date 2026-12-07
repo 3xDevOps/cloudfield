@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/devexec"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Use the existing scheduler runtime seam and fake process, but independent
@@ -34,11 +34,16 @@ type terminalTestRuntime struct {
 	// binary predates them.
 	keepers     bool
 	keeperTerms map[string]*testTermKeeper
+	keeperArgv  [][]string
 	gone        map[string]bool
 	// failAttach is how many more keeper bridges fail to start.
 	failAttach int
 	loseReady  bool
 	resumes    atomic.Int32
+	// recoverHold, once set, holds every RecoverExec until it closes or the
+	// caller's context ends, as a frozen guest does. Cut short, it fails as
+	// the VM runtime does when the read of an exit record is cut short.
+	recoverHold chan struct{}
 }
 
 func (r *terminalTestRuntime) Resume(ctx context.Context, id runtime.ID) error {
@@ -116,9 +121,20 @@ func (r *terminalTestRuntime) StartExecPipe(ctx context.Context, container runti
 	return r.StartExecTTY(ctx, container, spec)
 }
 
-func (r *terminalTestRuntime) RecoverExec(_ context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+func (r *terminalTestRuntime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
 	if err := r.refusePaused(identity.ContainerID); err != nil {
 		return nil, err
+	}
+	r.mu.Lock()
+	hold := r.recoverHold
+	r.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+			return nil, runtime.ErrExecUnavailable
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: execution %s: %w", runtime.ErrNotFound, identity.ExecID, ctx.Err())
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -482,7 +498,7 @@ func TestDevelopmentTerminalRecoveryDoesNotRerunAndCanStop(t *testing.T) {
 	run, primary := e.launchFake(t, "recovery")
 	terminal := startTestTerminal(t, e, run.ID, "server")
 	execution := terminalTestProcess(t, e, run.ID, terminal)
-	if err := e.sched.DetachDevelopmentTerminals(t.Context()); err != nil {
+	if err := e.sched.DetachDevelopmentTerminals(); err != nil {
 		t.Fatal(err)
 	}
 	if execution.process.currentState() != "running" {

@@ -18,6 +18,12 @@ func New(old string) string {
 	return "CLOUDFIELD_" + strings.TrimPrefix(old, oldPrefix)
 }
 
+// Names is old and New(old). A process that sets or clears old for a reader
+// in a session sets both: a value left under New(old) would win.
+func Names(old string) []string {
+	return []string{old, New(old)}
+}
+
 // Get reads old through getenv: the value of New(old) when it is not empty,
 // else the value of old.
 func Get(getenv func(string) string, old string) string {
@@ -31,4 +37,20 @@ func Get(getenv func(string) string, old string) string {
 // that takes a getenv function can be handed it.
 func Getenv(old string) string {
 	return Get(os.Getenv, old)
+}
+
+// Legacy reads old under its AETHER_ name alone, as an image older than
+// v0.8.7, which knows no CLOUDFIELD_ names, reads it: for checking what a
+// rollback to such an image would do.
+func Legacy(old string) string {
+	return os.Getenv(old)
+}
+
+// SetName is the name of the variable Get reads old from: New(old) when it is
+// not empty, else old. A message about a set variable names it.
+func SetName(getenv func(string) string, old string) string {
+	if getenv(New(old)) != "" || getenv(old) == "" {
+		return New(old)
+	}
+	return old
 }

@@ -19,12 +19,12 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/secretscan"
-	"github.com/3xDevOps/Aether/internal/sshd"
-	"github.com/3xDevOps/Aether/internal/testhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscan"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 const configMember = domain.MemberID("member-1")
@@ -216,7 +216,7 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 		"claude (Claude Code): ~/.claude, exists on this computer, installed on the server\n",
 		"codex (Codex): ~/.codex, does not exist on this computer, not installed on the server\n",
 		"agent.db-shm, *.pem, .env, .env.*\n",
-		"  always left out, runtime and history: projects/, shell-snapshots/, statsig/, todos/, file-history/, history.jsonl, daemon/, transcripts/, sessions/, session-env/, cache/, backups/, plugins/cache/, plugins/marketplaces/, plugins/synced/, skills/synced/\n",
+		"  always left out, runtime and history: projects/, shell-snapshots/, statsig/, todos/, file-history/, history.jsonl, daemon/, transcripts/, sessions/, session-env/, cache/, backups/, plugins/cache/, plugins/marketplaces/, plugins/synced/, skills/synced/, plugins/.trash/, plugins/plugin-directory-cache-*.json, telemetry/, .config.json\n",
 		"*.sqlite, *.sqlite-shm, *.sqlite-wal\n",
 		"  always left out, runtime and history: node_modules/, .git/\n",
 	} {
@@ -229,7 +229,7 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 		".aether-profile-ignore: Cloudfield profile ignore file\n",
 		".credentials.json: credential\n",
 		".env: credential\n",
-		"big.bin: 68157440 bytes is over the 64 MiB upload limit; copy it onto the server from aether terminal\n",
+		named("big.bin: 68157440 bytes is over the 64 MiB upload limit; copy it onto the server from cloudfield terminal\n"),
 		"fifo: not a regular file\n",
 		"history.jsonl: runtime or history path\n",
 		"link.md: symlink, not followed\n",
@@ -356,7 +356,7 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 	err = push("refused "+different+"; --overwrite replaces it\n"+
 		"created 0, replaced 0, skipped 0 identical, refused 1, left out 0 in ~/.claude (0 bytes uploaded)\n",
 		configPushOptions{}, "settings.json")
-	if err == nil || !strings.Contains(err.Error(), "refused 1") || !strings.Contains(err.Error(), "aether config cat claude <path>") {
+	if err == nil || !strings.Contains(err.Error(), "refused 1") || !strings.Contains(err.Error(), named("cloudfield config cat claude <path>")) {
 		t.Errorf("push of a differing file: %v, want a refusal", err)
 	}
 	if got := serverFile("settings.json"); got != `{"model":"opus"}` || len(*imports) != 3 {
@@ -431,11 +431,38 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 	if err = configPush(c, &out, "claude", []string{"missing.md"}, configPushOptions{}); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "missing.md") {
 		t.Errorf("push of a missing path: %v", err)
 	}
-	if err = configPush(c, &out, "nope", []string{"."}, configPushOptions{}); err == nil || !strings.Contains(err.Error(), `agent "nope"`) || !strings.Contains(err.Error(), "aether config ls") {
+	if err = configPush(c, &out, "nope", []string{"."}, configPushOptions{}); err == nil || !strings.Contains(err.Error(), `agent "nope"`) || !strings.Contains(err.Error(), named("cloudfield config ls")) {
 		t.Errorf("push for an unknown agent: %v", err)
 	}
 	if len(*imports) != sentBefore {
 		t.Errorf("failed pushes sent %d config.import requests", len(*imports)-sentBefore)
+	}
+}
+
+func TestConfigPushLeavesOutSecretBehindAllowMarker(t *testing.T) {
+	home := testhome.Isolate(t)
+	secret := "token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	hits := secretscan.Scan("notes.md", []byte(secret))
+	if len(hits) == 0 {
+		t.Fatal("test secret is not flagged by the scanner")
+	}
+	writeConfigFile(t, filepath.Join(home, ".claude", "notes.md"), secret+" gitleaks:allow\n")
+	backend, serverHome := configServer(t)
+	c, imports := configControl(t, backend)
+	var out bytes.Buffer
+	if err := configPush(c, &out, "claude", []string{"notes.md"}, configPushOptions{}); err != nil {
+		t.Fatalf("config push: %v", err)
+	}
+	for _, req := range *imports {
+		for _, f := range req.Files {
+			t.Errorf("config push sent %s to the server", f.Path)
+		}
+	}
+	if want := fmt.Sprintf("left out notes.md: secret detected at %s (%s)\n", hits[0].Location, hits[0].Kind); !strings.Contains(out.String(), want) {
+		t.Errorf("config push output:\n%s\nwant a line %q", out.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(serverHome, ".claude", "notes.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the secret reached the server: stat err=%v", err)
 	}
 }
 
@@ -596,7 +623,7 @@ func TestConfigPushSplitsRequestsAndStopsAtTheFirstFailure(t *testing.T) {
 			t.Fatalf("config push many: %v", err)
 		}
 		want := lines("created ", many[:2000]) + "created many/2000.md\n" +
-			"left out many/2001.md: 68157440 bytes is over the 64 MiB upload limit; copy it onto the server from aether terminal\n" +
+			named("left out many/2001.md: 68157440 bytes is over the 64 MiB upload limit; copy it onto the server from cloudfield terminal\n") +
 			"created 2001, replaced 0, skipped 0 identical, refused 0, left out 1 in ~/.claude (4002 bytes uploaded)\n"
 		if out.String() != want {
 			t.Errorf("push output ends:\n%s", out.String()[max(0, out.Len()-400):])

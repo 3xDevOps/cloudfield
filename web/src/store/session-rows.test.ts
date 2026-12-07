@@ -107,6 +107,14 @@ describe('session rows from the item log', () => {
       { kind: 'steps', steps: [{ kind: 'tool' }, { kind: 'thought', text: 'report it' }, { kind: 'tool', entry: { id: '1:r' } }] },
       { kind: 'assistant', text: 'Built.', outcome: { tone: 'done' } },
     ])
+    const renamed = turnRows(turnOf([
+      item('turn_start', 1),
+      say(1, 'user', 'go'),
+      say(1, 'assistant', 'Built.'),
+      tool(1, 'r', 'execute', '/usr/local/bin/cloudfield-internal report --outcome answered --summary "Built"', 'completed'),
+      end,
+    ]))
+    expect(renamed).toMatchObject([{ kind: 'user' }, { kind: 'steps', steps: [{ kind: 'tool', entry: { id: '1:r' } }] }, { kind: 'assistant', text: 'Built.', outcome: { tone: 'done' } }])
   })
 
   it('starts a segment at each message from a person, each with its own block', () => {
@@ -171,6 +179,13 @@ describe('session rows from the item log', () => {
     expect(answered).toMatchObject([{ kind: 'steps', steps: [{ kind: 'tool' }, { kind: 'answered', command: 'rm -rf build', request: { status: 'answered', answer: 'ok' } }] }])
   })
 
+  it('reads the inbox wake under the server’s current name too', () => {
+    const rows = turnRows(turnOf([
+      say(2, 'user', 'Cloudfield has 1 unacknowledged inbox item(s). Run /usr/local/bin/aether-internal inbox and handle the batch.'),
+    ]))
+    expect(rows).toMatchObject([{ kind: 'event', text: 'Woken by new agent messages' }])
+  })
+
   it('turns the inbox wake and the session notices into event rows', () => {
     const rows = turnRows(turnOf([
       say(2, 'user', 'Aether has 2 unacknowledged inbox item(s). Run /usr/local/bin/aether-internal inbox, handle the batch.'),
@@ -184,6 +199,23 @@ describe('session rows from the item log', () => {
       { kind: 'event', text: 'New agent conversation' },
       { kind: 'finished', text: 'Cancelled', tone: 'paused' },
     ])
+  })
+
+  it('keeps the dismissed-question notice out of the work after it, as plain text', () => {
+    const rows = turnRows(turnOf([
+      item('notice', 2, { notice: { severity: 'warning', title: 'Codex question dismissed', description: 'Why.' } }),
+      tool(2, 'r1', 'read', 'Read a.go', 'completed', { locations: [{ path: 'a.go' }] }),
+      say(2, 'assistant', 'Done.'),
+    ]))
+    expect(rows.map((row) => row.kind)).toEqual(['event', 'steps', 'assistant'])
+    expect(rows[0]).toMatchObject({ text: 'Codex question dismissed', plain: true })
+  })
+
+  it('shows the dismissed-question notice whole and clamps other warnings', () => {
+    const notice = (severity: string, title: string) => item('notice', 2, { notice: { severity, title, description: 'Why.' } })
+    const rows = turnRows(turnOf([notice('warning', 'Codex questions dismissed'), notice('warning', 'Codex question dismissed'),
+      notice('warning', 'Background turn ended'), notice('error', 'Turn interrupted')]))
+    expect(rows.map((row) => row.kind === 'event' && row.full === true)).toEqual([true, true, false, false])
   })
 
   it('keeps a prompt\'s room images and attached files apart and ignores any other link', () => {

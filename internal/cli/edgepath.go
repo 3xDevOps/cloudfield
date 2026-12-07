@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // The layers of the path to a server through an edge, as EdgePathError
@@ -61,8 +61,8 @@ func (e *EdgePathError) Error() string {
 		ids[i] = fmt.Sprintf("%s (%s)", s.ID, s.Name)
 	}
 	return fmt.Sprintf("%s\n  this link names server %s, but %s sees these servers of %s online: %s\n"+
-		"  if one is this server under a new id, link it with: aether link --from-edge <id>",
-		msg, e.ServerID, e.Edge, e.Account, strings.Join(ids, ", "))
+		"  if one is this server under a new id, link it with: %s link --from-edge <id>",
+		msg, e.ServerID, e.Edge, e.Account, strings.Join(ids, ", "), SelfCommand())
 }
 
 func (e *EdgePathError) Unwrap() error { return e.Err }

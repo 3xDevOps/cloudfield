@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestConfigWriteRevisionAndMemberIsolation(t *testing.T) {
@@ -91,6 +91,26 @@ func TestConfigImportExcludesSecretsRuntimeAndCredentials(t *testing.T) {
 	}
 	if _, err := manager.ConfigRead(context.Background(), "member-a", "claude", ".claude", "history.jsonl", nil); !errors.Is(err, ErrConfigDenied) {
 		t.Fatalf("runtime read = %v, want denied", err)
+	}
+}
+
+func TestConfigImportExcludesSecretBehindAllowMarker(t *testing.T) {
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow\n"
+	result, err := manager.ConfigImport(context.Background(), "member-a", "claude", ".claude", []ConfigFile{
+		{Path: "notes.md", Content: []byte(content), Mode: 0o644},
+	}, false, nil)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if result.Files != 0 || len(result.Excluded) != 1 || result.Excluded[0].Path != "notes.md" || result.Excluded[0].Reason != "secret" {
+		t.Fatalf("result = %+v, want notes.md excluded as a secret", result)
+	}
+	if _, err := manager.ConfigRead(context.Background(), "member-a", "claude", ".claude", "notes.md", nil); err == nil {
+		t.Fatal("the secret reached the member's home")
 	}
 }
 
@@ -617,6 +637,56 @@ func TestConfigTreeAllowsOmittedRootPath(t *testing.T) {
 	}
 	if len(entries) != 2 || entries[0].Name != "commands" || entries[0].Kind != "dir" || entries[1].Name != "settings.json" || entries[1].Kind != "file" {
 		t.Fatalf("tree = %+v, want commands directory and settings file", entries)
+	}
+}
+
+// Not parallel: it sets the package's rename hook.
+func TestHomeUploadNeverReplacesAFileCreatedDuringTheWrite(t *testing.T) {
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := manager.Path("member-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := filepath.Join(home, "recipe.sh")
+	beforeConfigRename = func() {
+		if writeErr := os.WriteFile(theirs, []byte("theirs"), 0o600); writeErr != nil {
+			t.Error(writeErr)
+		}
+	}
+	t.Cleanup(func() { beforeConfigRename = func() {} })
+	err = manager.HomeUpload("member-a", "recipe.sh", []byte("mine"), false, 0o755)
+	if content, _ := os.ReadFile(theirs); !errors.Is(err, ErrConfigConflict) || string(content) != "theirs" {
+		t.Fatalf("HomeUpload over a file created before its rename = %v, file %q; want a conflict and the file kept", err, content)
+	}
+	// cloudfield import writes agent files with HomeWrite.
+	theirs = filepath.Join(home, "CLAUDE.md")
+	_, err = manager.HomeWrite("member-a", "CLAUDE.md", []byte("mine"), "")
+	if content, _ := os.ReadFile(theirs); !errors.Is(err, ErrConfigConflict) || string(content) != "theirs" {
+		t.Fatalf("HomeWrite over a file created before its rename = %v, file %q; want a conflict and the file kept", err, content)
+	}
+}
+
+func TestHomeDownloadAtMostRefusesAFileOverItsLimit(t *testing.T) {
+	t.Parallel()
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := manager.Path("member-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(home, "CLAUDE.md"), []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = manager.HomeDownloadAtMost("member-a", "CLAUDE.md", 9); !errors.Is(err, ErrConfigTooLarge) {
+		t.Fatalf("HomeDownloadAtMost over the limit = %v, want too large", err)
+	}
+	if got, err := manager.HomeDownloadAtMost("member-a", "CLAUDE.md", 10); err != nil || string(got) != "0123456789" {
+		t.Fatalf("HomeDownloadAtMost at the limit = %q, %v", got, err)
 	}
 }
 

@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestGitHubUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {}, {"login"}, {"connect", "extra"}} {
-		if err := runGitHub(args); err == nil || err.Error() != githubUsage {
-			t.Errorf("runGitHub(%v) = %v, want %q", args, err, githubUsage)
+		if err := runGitHub(args); err == nil || err.Error() != named(githubUsage) {
+			t.Errorf("runGitHub(%v) = %v, want %q", args, err, named(githubUsage))
 		}
 	}
 }
@@ -37,7 +37,7 @@ func (s *replySequence) MarshalJSON() ([]byte, error) {
 
 func TestGitHubConnect(t *testing.T) {
 	githubPollInterval = time.Millisecond
-	notLoggedIn := &protocol.Error{Code: protocol.CodeInvalidState, Message: "github: not logged in to github.com in the environment terminal; run aether github connect: not logged in"}
+	notLoggedIn := &protocol.Error{Code: protocol.CodeInvalidState, Message: "github: not logged in to github.com in the environment terminal; run cloudfield github connect: not logged in"}
 	pending := protocol.GitHubOAuthResult{State: "pending", SessionID: "s1", UserCode: "ABCD-1234",
 		VerificationURL: "https://github.com/login/device", ExpiresAt: "2026-10-25T06:30:00Z"}
 	connected := protocol.GitHubOAuthResult{State: "connected", SessionID: "s1", Login: "octocat",
@@ -74,7 +74,7 @@ func TestGitHubConnect(t *testing.T) {
 				protocol.MethodGitHubOAuthStatus: {result: protocol.GitHubOAuthResult{State: "expired", SessionID: "s1", Error: "github: authorization expired after 15 minutes; connect again"}},
 			},
 			out: deviceOutput,
-			err: "github: authorization expired after 15 minutes; connect again\nrun aether github connect for a new code",
+			err: named("github: authorization expired after 15 minutes; connect again\nrun cloudfield github connect for a new code"),
 		},
 		{
 			name: "not an admin",
@@ -82,7 +82,7 @@ func TestGitHubConnect(t *testing.T) {
 				protocol.MethodGitHubConnect:    {err: notLoggedIn},
 				protocol.MethodGitHubOAuthStart: {err: &protocol.Error{Code: protocol.CodeDenied, Message: "github.oauth.start requires the admin role"}},
 			},
-			err: "run this in aether terminal, then aether github connect again:\n  " + githubLoginCommand,
+			err: named("run this in cloudfield terminal, then cloudfield github connect again:\n  ") + githubLoginCommand,
 		},
 		{
 			name: "other refusal",

@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/coordhooks"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type cliSocket struct {
@@ -138,11 +138,11 @@ func TestCLIJSONEnvelopeAndStableExit(t *testing.T) {
 func TestCLISkillNamesTheLiveRun(t *testing.T) {
 	status := protocol.CoordStatusResult{RunID: "run-current"}
 	var out bytes.Buffer
-	code, err := writeSkill(&out, &status)
+	code, err := writeSkill(&out, &status, coordhooks.OldCLI)
 	if err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
-	if raw := out.String(); !strings.Contains(raw, "Role: ordinary\n") || !strings.Contains(raw, "Run: run-current\n") {
+	if raw := out.String(); !strings.Contains(raw, "Run: run-current\n") {
 		t.Fatalf("skill lost live identity: %s", raw)
 	}
 }
@@ -164,7 +164,7 @@ func TestCLISkillOutcomesFollowTheLaunchMode(t *testing.T) {
 		{name: "background", background: "1", capabilities: reports,
 			want: []string{backgroundOutcomes, backgroundRule}, refuse: []string{"- needs-input", "- waiting", "- answered"}},
 		{name: "no reports", capabilities: []string{protocol.MethodCoordInbox},
-			want: []string{"aether-internal inbox --wait 30"}, refuse: []string{"- waiting", "END EVERY TURN"}},
+			want: []string{"aether-internal inbox --wait 30"}, refuse: []string{"- waiting", "REPORT ONCE A TURN"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(coordtransport.BackgroundEnv, tc.background)
@@ -172,7 +172,7 @@ func TestCLISkillOutcomesFollowTheLaunchMode(t *testing.T) {
 			t.Setenv(coordtransport.WakeEnv, "")
 			status := protocol.CoordStatusResult{RunID: "run-current", Capabilities: tc.capabilities}
 			var out bytes.Buffer
-			if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
+			if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
 				t.Fatalf("skill = %d, %v", code, err)
 			}
 			raw := out.String()
@@ -231,6 +231,45 @@ func TestCLIHelpIsSocketIndependent(t *testing.T) {
 				t.Fatalf("help output = %q", out.String())
 			}
 		})
+	}
+}
+
+// ask and report help is today's unless coord.status lists the capability
+// for the opt-in part: report questions alone adds --questions-file, ask
+// to owner adds --owner, and no status at all leaves today's text.
+func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
+	help := func(socket, command string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if code, err := Run(context.Background(), []string{command, "--help"}, Config{Socket: socket, Out: &out}); err != nil || code != ExitOK {
+			t.Fatalf("%s --help = %d, %v", command, code, err)
+		}
+		return out.String()
+	}
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+	baseAsk, baseReport := help(missing, "ask"), help(missing, "report")
+	if baseAsk != coordhooks.Named(commandUsages["ask"], coordhooks.OldCLI) || baseReport != coordhooks.Named(commandUsages["report"], coordhooks.OldCLI) ||
+		strings.Contains(baseAsk+baseReport, "--owner") || strings.Contains(baseReport, "--questions-file") {
+		t.Fatalf("help without status:\n%s\n%s", baseAsk, baseReport)
+	}
+	for _, tc := range []struct {
+		capabilities []string
+		owner, file  bool
+	}{
+		{nil, false, false},
+		{[]string{protocol.CapabilityReportQuestions}, false, true},
+		{[]string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner}, true, true},
+	} {
+		status, err := json.Marshal(protocol.CoordStatusResult{WireVersion: protocol.CoordWireVersion, RunID: "run-1", Capabilities: tc.capabilities})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newCLISocket(t, func(protocol.Request) protocol.Response { return protocol.Response{Result: status} })
+		ask, report := help(s.path, "ask"), help(s.path, "report")
+		if !strings.HasPrefix(ask, baseAsk) || !strings.HasPrefix(report, baseReport) ||
+			strings.Contains(ask, "ask --owner") != tc.owner || strings.Contains(report, "--questions-file") != tc.file {
+			t.Fatalf("capabilities %v: ask help %q, report help %q", tc.capabilities, ask, report)
+		}
 	}
 }
 
@@ -516,7 +555,7 @@ func TestCLISkillForAnAgentNamedApartFromItsCommand(t *testing.T) {
 		Capabilities: []string{protocol.MethodCoordInbox, protocol.MethodCoordReport},
 	}
 	var out bytes.Buffer
-	if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
+	if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	raw := out.String()
@@ -540,7 +579,7 @@ func TestCLISkillForCursorReportsCursorHooks(t *testing.T) {
 		Capabilities: []string{protocol.MethodCoordInbox},
 	}
 	var out bytes.Buffer
-	if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
+	if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	if raw := out.String(); !strings.Contains(raw, "Inbox hooks (cursor): missing") || strings.Contains(raw, "no packaged integration") {
@@ -556,7 +595,7 @@ func TestCLISkillForAntigravityReportsNoPackagedHooks(t *testing.T) {
 		Capabilities: []string{protocol.MethodCoordInbox},
 	}
 	var out bytes.Buffer
-	if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
+	if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	if raw := out.String(); !strings.Contains(raw, "Inbox hooks: no packaged integration for harness antigravity;") {

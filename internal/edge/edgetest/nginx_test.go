@@ -5,8 +5,10 @@ package edgetest
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -17,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -27,10 +30,13 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/edge/relay"
-	edge "github.com/3xDevOps/Aether/internal/edge/service"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/coder/websocket"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/edge/regional"
+	"github.com/3xDevOps/cloudfield/internal/edge/relay"
+	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // nginxIdle is how long the test holds a relayed connection silent: past
@@ -44,8 +50,11 @@ const nginxIdle = 75 * time.Second
 // certificate for the two host names localhost (sign-in) and 127.0.0.1
 // (relay). A real server enrolls through nginx, a client signs in,
 // claims, runs a control method, and holds a relayed connection silent
-// past nginx's default timeout. A forged X-Forwarded-For does not change
-// the address the edge records.
+// past nginx's default timeout. Once the edge's regional relay is up and
+// the server chose it, nginx passes the edge's route answer, a 200 with
+// the relay and the pass in headers, to a client that asked for an
+// upgrade, at once, and the client connects through the relay. A forged
+// X-Forwarded-For does not change the address the edge records.
 func TestBehindNginx(t *testing.T) {
 	nginx, err := exec.LookPath("nginx")
 	if err != nil {
@@ -63,7 +72,22 @@ func TestBehindNginx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rl, err := relay.New(context.Background(), svc.RelayConfig(0))
+	// The regional relay has its address from the start and serves only
+	// later, so the first connections go through nginx.
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "live", "127.0.0.1", "fullchain.pem"), filepath.Join(dir, "live", "127.0.0.1", "privkey.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &regionalRelay{srv: httptest.NewUnstartedServer(nil)}
+	g.origin = "https://" + g.srv.Listener.Addr().String()
+	g.relay = regional.New(regional.Config{Origin: g.origin, EdgeKeys: []ed25519.PublicKey{svc.EdgeKey()}})
+	g.srv.Config.Handler = g.relay.Handler()
+	g.srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	t.Cleanup(g.stop)
+	relayCfg := svc.RelayConfig(0)
+	relayCfg.RegionalRelays = []string{g.origin}
+	relayCfg.RegionalProbeInterval = 200 * time.Millisecond
+	rl, err := relay.New(context.Background(), relayCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +96,15 @@ func TestBehindNginx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	back := &http.Server{Handler: rl.Forwarded(nil, svc.Handler()), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	served := svc.Handler()
+	// The path to the edge is 300ms long for a server that measures it.
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == edgeproto.PathEdgeInfo {
+			time.Sleep(300 * time.Millisecond)
+		}
+		served.ServeHTTP(w, r)
+	})
+	back := &http.Server{Handler: rl.Forwarded(nil, slow), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	go func() { _ = back.Serve(upstream) }()
 	h.node = &edgeNode{svc: svc, relay: rl, back: back}
 	t.Cleanup(func() {
@@ -156,6 +188,30 @@ func TestBehindNginx(t *testing.T) {
 	if info := call[protocol.ServerInfoResult](t, ctl, protocol.MethodServerInfo, struct{}{}); info.Member.Role != "super_admin" {
 		t.Fatalf("server.info after %s of silence = %+v", nginxIdle, info.Member)
 	}
+
+	g.srv.StartTLS()
+	eventually(t, "the edge finding its regional relay up", func() error {
+		if r := h.regional(g.origin); r.State != relay.RegionalUp {
+			return fmt.Errorf("%+v", r)
+		}
+		return nil
+	})
+	s.restart(s.policy)
+	h.chosen(s, g.origin, 1)
+	asked := time.Now()
+	_, route, err := websocket.Dial(t.Context(), relayURL+edgeproto.ConnectPath(s.id), &websocket.DialOptions{HTTPHeader: http.Header{
+		"Authorization":               {"Bearer " + h.token(al)},
+		edgeproto.HeaderVersion:       {strconv.Itoa(edgeproto.Version)},
+		edgeproto.HeaderRegionalRelay: {edgeproto.RegionalRelayAccept},
+	}})
+	if err == nil || route == nil || route.StatusCode != http.StatusOK || route.Header.Get(edgeproto.HeaderVersion) != strconv.Itoa(edgeproto.Version) ||
+		route.Header.Get(edgeproto.HeaderRegionalRelay) != g.origin || route.Header.Get(edgeproto.HeaderRegionalPass) == "" {
+		t.Fatalf("the edge's route answer through nginx: %v %+v", err, route)
+	}
+	if took := time.Since(asked); took > 2*time.Second {
+		t.Fatalf("the route answer took %s through nginx", took)
+	}
+	alive(t, "a connection through the regional relay", h.dialThrough(al, s, g))
 
 	// A device sign-in started with a forged X-Forwarded-For: the edge
 	// records the address nginx saw.

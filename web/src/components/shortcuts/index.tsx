@@ -5,6 +5,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { useAssistantAvailable } from '@/components/assistant/button'
 import { SectionLabel } from '@/components/ui/section-label'
 import { useReturnFocus } from '@/lib/hooks'
 import type { KeyScope } from '@/lib/key-scope'
@@ -35,13 +36,14 @@ function bindingGroups(singleKeys: boolean): { name: string; entries: [string, s
       entries: keybindings
         .filter((binding) => binding.scope === scope && listed(binding))
         .filter((binding) => singleKeys || !isSingleKey(binding))
-        .map((binding): [string, string] => [shortcutLabel(binding.id), binding.label]),
+        .filter((binding) => !/^tile-focus-[2-9]$/.test(binding.id))
+        .map((binding): [string, string] => [`${shortcutLabel(binding.id)}${binding.id === 'tile-focus-1' ? ' to 9' : ''}`, binding.label]),
     }))
     .filter((group) => group.entries.length > 0)
 }
 
-// Keys the focused control owns itself, outside the table.
-const localGroups: { name: string; entries: [string, string][] }[] = [
+// Keys the focused control owns itself, outside the table; the assistant's resize handle only while it shows.
+const localGroups = (assistant: boolean): { name: string; entries: [string, string][] }[] => [
   {
     name: 'When a tab strip or a resize handle has focus',
     entries: [
@@ -51,9 +53,13 @@ const localGroups: { name: string; entries: [string, string][] }[] = [
       ],
       [
         'Arrow keys',
-        'Resize the sidebar, the assistant or a terminal 16px a press; Home and End are its limits, Enter collapses the sidebar',
+        `Resize ${assistant ? 'the sidebar, the assistant' : 'the sidebar'} or a terminal 16px a press; Home and End are its limits, Enter collapses the sidebar`,
       ],
     ],
+  },
+  {
+    name: 'Sidebar (on a session that has focus)',
+    entries: [[formatKeys('$mod+Enter'), 'Open the session to the side of the focused tile']],
   },
   {
     name: 'Changes (on a line number that has focus)',
@@ -138,6 +144,7 @@ export function ShortcutsDialog() {
   const open = useStore((s) => s.shortcutsOpen)
   const setOpen = useStore((s) => s.setShortcutsOpen)
   const singleKeys = useStore((s) => s.singleKeyShortcuts)
+  const assistant = useAssistantAvailable()
   useKeybindings('global', { shortcuts: () => setOpen(true) })
   const returnFocus = useReturnFocus()
 
@@ -163,7 +170,7 @@ export function ShortcutsDialog() {
           tabIndex={0}
           className="min-h-0 min-w-0 space-y-2 overflow-y-auto px-2 py-2 outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-seam sm:px-3"
         >
-          {[...bindingGroups(singleKeys), ...localGroups].map((group) => (
+          {[...bindingGroups(singleKeys), ...localGroups(assistant)].map((group) => (
             <ShortcutGroup key={group.name} {...group} />
           ))}
         </div>

@@ -9,12 +9,12 @@ import (
 	"os/signal"
 	"runtime"
 
-	"github.com/3xDevOps/Aether/internal/dictation"
-	containerruntime "github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/dictation"
+	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/server"
 )
 
-const dictationUsage = "usage: aether-server dictation <install [--gpu]|status|remove> [--config <file>]"
+const dictationUsage = "usage: cloudfield-server dictation <install [--gpu]|status|remove> [--config <file>]"
 
 func dictationCmd(args []string) error {
 	if len(args) == 0 {
@@ -45,7 +45,7 @@ func dictationCmd(args []string) error {
 		defer stop()
 		if *o.sessionRuntime == server.SessionRuntimeVM {
 			if *gpu {
-				return errors.New("aether-server dictation install: --gpu needs session-runtime docker: the engine cannot use a GPU in a VM")
+				return errors.New("cloudfield-server dictation install: --gpu needs session-runtime docker: the engine cannot use a GPU in a VM")
 			}
 			// The server turns the image into the engine VM's disk itself.
 			return dictation.Install(ctx, dir, runtime.GOARCH, false, noPull{}, os.Stdout)

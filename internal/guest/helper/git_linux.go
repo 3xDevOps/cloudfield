@@ -11,16 +11,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/gitengine"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/mdlayher/vsock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -98,7 +100,11 @@ func serveGit() error {
 	if err = os.Setenv("MUTAGEN_DATA_DIRECTORY", filepath.Join(gitDir, "mutagen")); err != nil {
 		return err
 	}
-	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits}, cfg.Checkouts)
+	view, err := gitengine.NewView("git", gitDir)
+	if err != nil {
+		return err
+	}
+	svc, err := newGitService(gitengine.Config{ReposDir: filepath.Join(gitDir, "repos"), CheckoutsDir: gitDir, GitConfig: gitLimits, View: view}, cfg.Checkouts)
 	if err != nil {
 		return err
 	}
@@ -111,6 +117,24 @@ func serveGit() error {
 	server := newGRPCServer(8<<20, time.Minute)
 	guestpb.RegisterGitServer(server, svc)
 	return server.Serve(hostOnly{listener})
+}
+
+// checkGitView starts git once in a view of dir, as the git service
+// does before it serves, so that a kernel that cannot make the view fails
+// the boot with the view's own error. PID 1 runs it before it reaps its
+// children, whose exits would otherwise not reach this wait.
+func checkGitView(dir string) error {
+	git, err := lookPath("git", defaultPath, "/")
+	if err != nil {
+		return err
+	}
+	root, err := os.MkdirTemp(filepath.Dir(dir), ".git-view-check-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(root) }()
+	_, err = gitview.New(git, root, gitview.View{Binds: []gitview.Bind{{Target: dir, Source: dir}}})
+	return err
 }
 
 // endSession kills every process left in the session cgroup once the main
@@ -126,9 +150,7 @@ func endSession(cgroup *sessionCgroup) {
 	}
 }
 
-// dropCaches hands the guest's clean page cache back to the host. Writing
-// the root cgroup's memory.reclaim from the helper, which serves the home's
-// FUSE mount, instead stalls on the home's own pages.
+// dropCaches hands the guest's clean page cache back to the host.
 func dropCaches() {
 	if err := os.WriteFile("/proc/sys/vm/drop_caches", []byte("3"), 0); err != nil {
 		slog.Warn("guest: drop the page cache", "error", err)
@@ -141,7 +163,7 @@ func mountCheckouts(mounts []guest.CheckoutMount) error {
 	if len(mounts) == 0 {
 		return nil
 	}
-	if err := mountVolume(guest.VolumeData, dataRoot); err != nil {
+	if err := mountVolume(guest.VolumeData, dataRoot, nil); err != nil {
 		return fmt.Errorf("mount the data volume: %w", err)
 	}
 	if err := os.MkdirAll(gitDir, 0o700); err != nil {
@@ -183,6 +205,8 @@ type gitService struct {
 	// targets are where the session sees each checkout; the checkout's
 	// owner cannot reach dir.
 	targets map[string]string
+	// syncFS syncs the filesystem a directory is on.
+	syncFS func(dir string) error
 
 	mu         sync.Mutex
 	watches    map[string]*gitWatch
@@ -196,9 +220,11 @@ type gitService struct {
 
 type gitWatch struct {
 	stream grpc.BidiStreamingServer[guestpb.WatchAck, guestpb.WatchEvent]
+	// counts says the server answers held events.
+	counts bool
 	sendMu sync.Mutex
 	mu     sync.Mutex
-	acks   map[uint64]chan string
+	acks   map[uint64]chan *guestpb.WatchAck
 	done   chan struct{}
 }
 
@@ -206,7 +232,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{},
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {
@@ -244,7 +270,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 	for _, c := range checkouts {
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
-			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()),
+			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
 			return fmt.Errorf("checkout key %q is invalid", id.Key)
@@ -305,7 +331,12 @@ func prepareBranch(dir string, id guest.Checkout) error {
 		cmd.Env = []string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "LC_ALL=C"}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git %v: %w: %s", args, err, out)
+			text := fmt.Sprintf("git %v: %v: %s", args, err, out)
+			// The origin may hold a credential, and this error becomes the session's failure reason.
+			if id.Origin != "" {
+				text = strings.ReplaceAll(text, id.Origin, "<origin>")
+			}
+			return errors.New(text)
 		}
 		return nil
 	}
@@ -316,6 +347,12 @@ func prepareBranch(dir string, id guest.Checkout) error {
 	}
 	if id.Origin != "" {
 		steps = append(steps, []string{"remote", "set-url", "origin", id.Origin})
+	}
+	// The index holds the stat data of the server that made the disk, so
+	// git reads every file to tell that none changed. A spare does that
+	// here, while nobody waits, and not in the Switch of its claim.
+	if id.Spare {
+		steps = append(steps, []string{"update-index", "-q", "--refresh"})
 	}
 	// The rename comes last: until it, the next boot sets the checkout up
 	// again.
@@ -358,7 +395,7 @@ func (s *gitService) Watch(stream grpc.BidiStreamingServer[guestpb.WatchAck, gue
 		}
 		return gitStatus(err)
 	}
-	w := &gitWatch{stream: stream, acks: map[uint64]chan string{}, done: make(chan struct{})}
+	w := &gitWatch{stream: stream, counts: first.GetCounts(), acks: map[uint64]chan *guestpb.WatchAck{}, done: make(chan struct{})}
 	s.mu.Lock()
 	if old := s.watches[key]; old != nil {
 		old.close()
@@ -394,7 +431,7 @@ func (s *gitService) Watch(stream grpc.BidiStreamingServer[guestpb.WatchAck, gue
 			delete(w.acks, ack.GetSeq())
 			w.mu.Unlock()
 			if reply != nil {
-				reply <- ack.GetError()
+				reply <- ack
 			}
 		}
 	}()
@@ -467,8 +504,15 @@ func (s *gitService) deliver(ctx context.Context, key domain.RunID, ev *guestpb.
 var errWatchGone = errors.New("the server's watch ended")
 
 func (s *gitService) deliverTo(ctx context.Context, w *gitWatch, ev *guestpb.WatchEvent) error {
+	_, err := s.ask(ctx, w, ev)
+	return err
+}
+
+// ask sends ev on w and returns the server's acknowledgement of it, failing
+// when the server refused it: with the reason the server named, if any.
+func (s *gitService) ask(ctx context.Context, w *gitWatch, ev *guestpb.WatchEvent) (*guestpb.WatchAck, error) {
 	ev.Seq = s.seq.Add(1)
-	reply := make(chan string, 1)
+	reply := make(chan *guestpb.WatchAck, 1)
 	w.mu.Lock()
 	w.acks[ev.Seq] = reply
 	w.mu.Unlock()
@@ -478,18 +522,23 @@ func (s *gitService) deliverTo(ctx context.Context, w *gitWatch, ev *guestpb.Wat
 		w.mu.Unlock()
 	}()
 	if err := w.send(ev); err != nil {
-		return errWatchGone
+		return nil, errWatchGone
 	}
 	select {
-	case refused := <-reply:
-		if refused != "" {
-			return fmt.Errorf("the server refused the snapshot: %s", refused)
+	case ack := <-reply:
+		refused := ack.GetError()
+		switch {
+		case refused == "":
+			return ack, nil
+		case ack.GetReason() != "":
+			return nil, &guest.GitError{Reason: guest.GitReason(ack.GetReason()), Message: "the server refused: " + refused}
+		default:
+			return nil, fmt.Errorf("the server refused: %s", refused)
 		}
-		return nil
 	case <-w.done:
-		return errWatchGone
+		return nil, errWatchGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
@@ -506,6 +555,48 @@ func (s *gitService) Snapshot(ctx context.Context, key domain.RunID, payload eve
 
 func (s *gitService) BranchMoved(ctx context.Context, key domain.RunID, head string) error {
 	return s.deliver(ctx, key, &guestpb.WatchEvent{Kind: &guestpb.WatchEvent_Head{Head: head}})
+}
+
+type heldKey struct{}
+
+// withHeld makes held answer the counts of the engine work ctx carries, as
+// a Counted call does.
+func withHeld(ctx context.Context, held guest.Held) context.Context {
+	return context.WithValue(ctx, heldKey{}, held)
+}
+
+// fromOldServer marks the engine work of a unary call that counts: only a
+// server older than Counted makes one, and it answers no held query.
+func fromOldServer(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(heldKey{}).(guest.Held); ok {
+		return ctx
+	}
+	return withHeld(ctx, func(context.Context, []string) ([]string, error) { return nil, gitengine.ErrServerOutdated })
+}
+
+// Missing asks the server which of ids the workspace repository lacks:
+// through the Counted call ctx belongs to, or else through key's watch.
+func (s *gitService) Missing(ctx context.Context, key domain.RunID, ids []string, start bool) ([]string, error) {
+	if held, ok := ctx.Value(heldKey{}).(guest.Held); ok {
+		return held(ctx, ids)
+	}
+	s.mu.Lock()
+	w := s.watches[string(key)]
+	s.mu.Unlock()
+	switch {
+	case w == nil:
+		return nil, fmt.Errorf("no server watches checkout %s to say which content it holds", key)
+	case !w.counts:
+		return nil, gitengine.ErrServerOutdated
+	}
+	ack, err := s.ask(ctx, w, &guestpb.WatchEvent{Kind: &guestpb.WatchEvent_Held{Held: &guestpb.HeldQuery{Ids: ids, Start: start}}})
+	if errors.Is(err, errWatchGone) {
+		return nil, fmt.Errorf("checkout %s: %w", key, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ack.GetMissing(), nil
 }
 
 // Flush takes the checkout's last snapshot once a server watches it, as only
@@ -530,7 +621,7 @@ func (s *gitService) Flush(ctx context.Context, req *guestpb.FlushRequest) (*gue
 		case <-ctx.Done():
 		}
 	}
-	s.engine.FinishWatch(domain.RunID(key))
+	s.engine.FinishWatch(ctx, domain.RunID(key))
 	return &guestpb.FlushReply{}, nil
 }
 
@@ -560,7 +651,7 @@ func (s *gitService) Patch(ctx context.Context, req *guestpb.PatchRequest) (*gue
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	p, err := s.engine.RunPatch(ctx, domain.RunID(req.GetKey()), gitengine.PatchRequest{From: req.GetFrom(), MaxBytes: int(req.GetMaxBytes())})
+	p, err := s.engine.RunPatch(fromOldServer(ctx), domain.RunID(req.GetKey()), gitengine.PatchRequest{From: req.GetFrom(), MaxBytes: int(req.GetMaxBytes())})
 	if err != nil {
 		return nil, gitStatus(err)
 	}

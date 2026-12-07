@@ -3,22 +3,23 @@ package push
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cost"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/cost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 type Budgets interface {
 	Budget(ctx context.Context, workspace domain.WorkspaceID) (cost.Status, error)
 }
 
-// Notice is a member's news of a workspace, such as its budget reaching the
-// warning: Title names the workspace and Body is the line.
+// Notice is a member's news, of a workspace such as its budget reaching the
+// warning, where Title names it, or of none: Body is the line.
 type Notice struct {
 	Workspace   domain.WorkspaceID
 	Title, Body string
@@ -201,7 +202,9 @@ func (s *Service) sendBudget(ctx context.Context, k budgetKey, state events.Budg
 		}
 		*devices = false
 	}
-	if err = s.sink.Notice(ctx, member, n); err != nil {
+	if err = s.sink.Notice(ctx, member, n); errors.As(err, new(Final)) {
+		slog.Warn("push: notice not delivered", "member", member, "workspace", workspace, "error", err)
+	} else if err != nil {
 		return false, err
 	}
 	return true, nil

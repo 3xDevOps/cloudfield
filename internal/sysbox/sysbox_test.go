@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestMain(m *testing.M) {
@@ -244,7 +244,7 @@ func TestManagerWithoutRootNamesTheCommand(t *testing.T) {
 	h := &fakeHost{}
 	m := newFakeManager(h)
 	for name, st := range map[string]protocol.SysboxStatus{"status": m.Status(t.Context()), "install": m.Install(t.Context())} {
-		if st.State != protocol.SysboxOff || !strings.Contains(st.Reason, "sudo aether-server sysbox install") {
+		if st.State != protocol.SysboxOff || !strings.Contains(st.Reason, "sudo cloudfield-server sysbox install") {
 			t.Errorf("%s = %+v, want off naming the manual command", name, st)
 		}
 	}

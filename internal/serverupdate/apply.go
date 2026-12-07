@@ -6,18 +6,30 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // maxRetries is how many consecutive retryable failures a pending update
 // gets before it is recorded failed.
 const maxRetries = 3
+
+// retryPause is how long a scheduled update waits before its next attempt
+// after one was taken back for a session that was starting or for room
+// that writes under way have booked, doubling with each in a row up to
+// retryPauseMax, so a server that launches or writes all the time does not
+// download the release every poll.
+const (
+	retryPause    = 5 * time.Minute
+	retryPauseMax = time.Hour
+)
 
 // Tick is the idle poll: the scheduler calls it once per poll interval. A
 // pending update applies the first time the server is idle, and applying
@@ -34,10 +46,15 @@ func (s *Service) Tick(ctx context.Context) {
 	if state.Pending == nil {
 		return
 	}
-	// With release checks off the server applies nothing it scheduled
-	// itself; a member's update still applies.
-	if state.Pending.RequestedBy == ServerActor && !s.checks() {
-		return
+	// With release checks or automatic updates off the server applies
+	// nothing it scheduled itself; a member's update still applies, when
+	// the server is idle.
+	rule := ""
+	if state.Pending.RequestedBy == ServerActor {
+		if !s.checks() || state.AutoUpdate == store.AutoUpdateOff {
+			return
+		}
+		rule = state.AutoUpdate
 	}
 	// A pending update can only be scheduled by a capable server, but the
 	// row outlives the process: an install moved to unprivileged mode
@@ -48,12 +65,15 @@ func (s *Service) Tick(ctx context.Context) {
 		s.retire(ctx, *state.Pending, reason)
 		return
 	}
-	if busy := s.busyNow(ctx); !busy.Idle() {
+	s.mu.Lock()
+	paused := sameRequest(s.pausedFor, *state.Pending) && s.cfg.Now().Before(s.pausedUntil)
+	s.mu.Unlock()
+	if paused || holds(s.busyNow(ctx), rule) {
 		return
 	}
-	restart, err := s.apply(ctx, *state.Pending, false, true)
+	restart, err := s.apply(ctx, *state.Pending, false, true, rule)
 	if err != nil {
-		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errNoLongerPending) {
+		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) && !bookedOnly(err) {
 			slog.Error("serverupdate: scheduled update failed", "version", state.Pending.Version, "error", err)
 		}
 		return
@@ -67,8 +87,28 @@ func (s *Service) Tick(ctx context.Context) {
 func (s *Service) retire(ctx context.Context, pending store.PendingServerUpdate, reason string) {
 	detail := "this server can no longer update itself: " + reason
 	slog.Error("serverupdate: retiring a pending update", "version", pending.Version, "reason", reason)
-	s.record(ctx, pending.Version, store.ServerUpdateFailed, detail)
-	s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, detail)
+	s.decideMu.Lock()
+	retired, err := s.cfg.Store.RetirePendingServerUpdate(ctx, pending, store.ServerUpdateAttempt{
+		Version: pending.Version, Outcome: store.ServerUpdateFailed, Detail: detail, Rule: s.rule(ctx, pending.RequestedBy), At: s.cfg.Now().UTC(),
+	})
+	s.decideMu.Unlock()
+	if err != nil {
+		slog.Error("serverupdate: record update outcome", "outcome", store.ServerUpdateFailed, "error", err)
+	}
+	if retired {
+		s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, detail)
+	}
+}
+
+// holds reports whether busy keeps back a scheduled update applying under
+// rule. An update the server scheduled under AutoUpdateAvailable waits only
+// for a session that is starting, which a restart fails; every other one
+// waits for an idle server.
+func holds(busy domain.ServerBusy, rule string) bool {
+	if rule == store.AutoUpdateAvailable {
+		return busy.Unknown || busy.Starting > 0
+	}
+	return !busy.Idle()
 }
 
 // busyNow asks the run engine what it is doing. A deployment wired without
@@ -84,12 +124,13 @@ func (s *Service) busyNow(ctx context.Context) domain.ServerBusy {
 // which re-executes the server and never returns on success. The update is
 // pending until the swap is recorded, so a process that dies mid-download
 // retries it at the next idle moment; a scheduled update whose preflight
-// or download fails on the network is retried up to maxRetries polls, and
+// or download fails on the network, or whose database copy has no room, is
+// retried up to maxRetries polls, and
 // one that finds the server busy again after the download is undone and
 // waits for the next idle moment. Any other failure leaves the running
 // binaries untouched, clears the pending row, and is reported as `last` on
 // server.update_status.
-func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, allowDowngrade, scheduled bool) (func(), error) {
+func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, allowDowngrade, scheduled bool, rule string) (func(), error) {
 	// The invariant every caller depends on, checked where it is used
 	// rather than at each call site: nothing downloads a release or
 	// replaces a binary on a server that cannot restart onto it.
@@ -110,7 +151,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		return nil, err
 	}
 	s.mu.Lock()
-	s.unlock = unlock
+	s.unlock, s.applyRule = unlock, rule
 	s.mu.Unlock()
 	// The trial of the last update has not committed: a new swap record
 	// would be overwritten by that Commit. Checked under the lock, so
@@ -135,6 +176,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}
 	s.publish(ctx, pending.RequestedBy, events.ServerUpdatePreflight, pending.Version, "")
 	plan := s.plan(pending)
+	plan.Rule = rule
 	m, err := preflight(ctx, plan, pending.Version, allowDowngrade)
 	if err == nil && scheduled && !s.stillPending(ctx, pending) {
 		s.release()
@@ -155,37 +197,91 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	if err != nil {
 		return nil, s.failOrRetry(ctx, pending, scheduled, err)
 	}
+	s.mu.Lock()
+	s.unbook = rec.unbook
+	s.mu.Unlock()
 	slog.Info("serverupdate: binaries replaced", "version", pending.Version, "paths", rec.Binaries)
 	if _, err := s.cfg.Host.LinkUnit(); err != nil {
 		slog.Warn("serverupdate: link the unit's second name", "error", err)
 	}
-	if scheduled && !s.busyNow(ctx).Idle() {
+	held := ""
+	if scheduled && s.cfg.Hold != nil {
+		held = s.cfg.Hold()
+	}
+	if held != "" {
+		if err := unswap(s.cfg.StateDir, rec); err != nil {
+			return nil, s.undoFailed(ctx, pending, fmt.Errorf("%s, and undoing the swap failed: %w", held, err))
+		}
+		s.release()
+		if s.stillPending(ctx, pending) {
+			s.publish(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, held)
+		}
+		return nil, fmt.Errorf("%w: %s", ErrHeld, held)
+	}
+	// From here no launch or wake is admitted: the restart would cut it. A
+	// scheduled update that a first look already holds back closes nothing.
+	var busy domain.ServerBusy
+	if scheduled {
+		busy = s.busyNow(ctx)
+	}
+	if !holds(busy, rule) {
+		busy = s.closeStarts(context.WithoutCancel(ctx), !scheduled)
+	}
+	if scheduled && holds(busy, rule) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("a session started during the download, and undoing the swap failed: %w", err))
 		}
 		s.release()
-		if s.stillPending(ctx, pending) {
-			s.publish(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, errBecameBusy.Error())
+		became := errBecameBusy
+		if rule == store.AutoUpdateAvailable {
+			s.pause(pending)
+			became = errStarting
 		}
-		return nil, errBecameBusy
+		// The feed said applying; this takes it back.
+		if s.stillPending(ctx, pending) {
+			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, became.Error(), rule)
+		}
+		return nil, became
 	}
-	if !s.takePending(ctx, pending, scheduled) {
+	if !s.takePending(ctx, pending, scheduled, rule, m) {
 		if err := unswap(s.cfg.StateDir, rec); err != nil {
 			return nil, s.undoFailed(ctx, pending, fmt.Errorf("the update was cancelled or replaced during the download, and undoing the swap failed: %w", err))
 		}
 		s.release()
+		// The row is still there when only the setting or the channel
+		// changed: the feed said applying, and the next poll judges it.
+		if s.stillPending(ctx, pending) {
+			s.publish(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, "the automatic-updates setting or the release channel changed during the download")
+		}
 		return nil, errNoLongerPending
 	}
 	// Until here the record says swapping, so a crash before the update
 	// was committed puts the previous binaries back at the next start.
 	if err := commitSwap(s.cfg.StateDir, rec); err != nil {
-		return nil, s.fail(ctx, pending, err)
+		return nil, s.fail(ctx, pending, false, err)
 	}
 	// The restart runs after the RPC response has been written, by which
 	// point the request context may be on its way out; the restarting
 	// phase still has to reach the feed, so it is detached from it.
 	restartCtx := context.WithoutCancel(ctx)
-	return func() { s.restart(restartCtx, pending, rec) }, nil
+	return func() {
+		if !scheduled {
+			s.awaitStarts(restartCtx)
+		}
+		s.restart(restartCtx, pending, rec)
+	}, nil
+}
+
+// pause holds back the next scheduled attempt at pending.
+func (s *Service) pause(pending store.PendingServerUpdate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !sameRequest(s.pausedFor, pending) {
+		s.pausedFor, s.pauses = pending, 0
+	}
+	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
+	s.pauses++
+	s.pausedUntil = s.cfg.Now().Add(pause)
 }
 
 // errNoLongerPending is a scheduled update cancelled or replaced during
@@ -196,18 +292,41 @@ var errNoLongerPending = errors.New("the scheduled update was cancelled or repla
 // being idle while the release downloaded.
 var errBecameBusy = errors.New("a session started while the release downloaded; the update applies at the next idle moment")
 
-// retryable marks a failure of the network or the release host, which a
+// errStarting is an update under AutoUpdateAvailable undone because a
+// session was starting once the release had downloaded.
+var errStarting = errors.New("a session was starting when the release had downloaded; the server tries again by itself")
+
+// retryable marks a failure of the network or the release host, or a
+// database copy with no room while other writes hold some, which a
 // scheduled update retries at a later idle poll.
 type retryable struct{ error }
 
 func (r retryable) Unwrap() error { return r.error }
 
 // failOrRetry records err, except that a scheduled update whose failure is
-// retryable stays pending for the next idle poll, up to maxRetries times.
+// retryable stays pending for the next idle poll, up to maxRetries times. A
+// database copy refused only for what writes under way have booked counts
+// toward none of them: the room is booked, not missing. Its
+// attempt is taken back on the feed as scheduled, with the refusal, and
+// the next one waits out a pause.
 func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
-	if scheduled && errors.As(err, new(retryable)) {
+	switch booked := bookedOnly(err); {
+	case booked && scheduled:
+		s.pause(pending)
+		err = fmt.Errorf("%w; the server tries again by itself", err)
+		slog.Info("serverupdate: scheduled update waits for writes under way", "version", pending.Version, "error", err)
+		rule := s.rule(ctx, pending.RequestedBy)
+		s.release()
+		// The feed said applying; this takes it back.
+		if s.stillPending(ctx, pending) {
+			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, err.Error(), rule)
+		}
+		return err
+	case booked:
+		err = fmt.Errorf("%w; update again then", err)
+	case scheduled && errors.As(err, new(retryable)):
 		s.mu.Lock()
-		if s.retrying.Version != pending.Version || !s.retrying.RequestedAt.Equal(pending.RequestedAt) {
+		if !sameRequest(s.retrying, pending) {
 			s.retrying, s.retries = pending, 0
 		}
 		s.retries++
@@ -220,11 +339,25 @@ func (s *Service) failOrRetry(ctx context.Context, pending store.PendingServerUp
 		}
 	}
 	if scheduled && !errors.Is(err, errNotTaken) {
-		if derr := s.decline(ctx, s.resolve(ctx, pending.Version)); derr != nil {
-			slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
+		// Declined only while the row is still this update's, as one
+		// decision: a setting change that retired it declines nothing.
+		r := s.resolve(ctx, pending.Version)
+		s.decideMu.Lock()
+		if s.stillPendingLocked(ctx, pending) {
+			if _, derr := raiseDeclined(ctx, s.cfg.Store, r); derr != nil {
+				slog.Error("serverupdate: a failed scheduled update stays eligible", "version", pending.Version, "error", derr)
+			}
 		}
+		s.decideMu.Unlock()
 	}
-	return s.fail(ctx, pending, err)
+	return s.fail(ctx, pending, scheduled, err)
+}
+
+// bookedOnly reports whether err is a write refused only for what writes
+// under way have booked: it would fit with nothing booked.
+func bookedOnly(err error) bool {
+	var short *disk.Shortage
+	return errors.As(err, &short) && short.Lacking() == 0
 }
 
 // ensureSettled refuses while the last update's trial has not committed:
@@ -252,8 +385,15 @@ func ensureSettled(dir string) error {
 // the swap record the next start reads. Before the first rename the record
 // says swapping, so a start after a crash mid-swap puts the previous
 // binaries back. When the release migrates the database the record names
-// the snapshot the restart takes. A failure restores whatever it replaced.
-func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swapRecord, error) {
+// the snapshot the restart takes, whose room is booked before anything is
+// replaced. A failure restores whatever it replaced.
+func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *swapRecord, err error) {
+	unbook := func() {}
+	defer func() {
+		if err != nil {
+			unbook()
+		}
+	}()
 	rec := &swapRecord{
 		Phase:       recordSwapping,
 		FromVersion: version.Version,
@@ -261,6 +401,7 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 		ToBuild:     m.Build,
 		ToHotfix:    m.Hotfix,
 		RequestedBy: p.RequestedBy,
+		Rule:        p.Rule,
 		Binaries:    []string{p.Self},
 		At:          p.Now().UTC(),
 	}
@@ -273,8 +414,16 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 	}
 	if p.Database != "" && m.StoreSchema > schema {
 		snap := snapshotPath(p.StateDir)
-		if err = os.Remove(snap); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
+		for _, last := range []string{snap, oldSnapshotPath(p.StateDir)} {
+			if err = os.Remove(last); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("remove the last database snapshot: %w", err)
+			}
+		}
+		if p.Ledger != nil {
+			if unbook, err = bookSnapshot(p, tag, snap, "Nothing was replaced or stopped"); err != nil {
+				unbook = func() {}
+				return nil, retryable{err}
+			}
 		}
 		rec.Database, rec.Snapshot, rec.SchemaBefore = p.Database, snap, schema
 	}
@@ -294,7 +443,33 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (*swap
 	if err := linkBinaries(rec.Binaries); err != nil {
 		slog.Warn("serverupdate: give the binaries their second names", "error", err)
 	}
+	rec.unbook = unbook
 	return rec, nil
+}
+
+// bookSnapshot books the copy of the database a migrating release rolls
+// back to, at most the database file with its write-ahead log: a copy that
+// does not fit is never started. after says what a refusal leaves done.
+func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
+	var size uint64
+	for _, file := range []string{p.Database, p.Database + "-wal"} {
+		if info, err := os.Stat(file); err == nil {
+			size += uint64(info.Size())
+		}
+	}
+	release, err := p.Ledger.Book(disk.Optional, size, "the database copy an update rolls back to")
+	var short *disk.Shortage
+	switch {
+	case bookedOnly(err):
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end",
+			tag, snap, err, after)
+	case errors.As(err, &short):
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free at least %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
+			tag, snap, err, after, short.Lacking())
+	case err != nil:
+		return nil, fmt.Errorf("%s migrates the database, and the room for its copy (%s) could not be checked: %w", tag, snap, err)
+	}
+	return release, nil
 }
 
 // linkBinaries is selfupdate.LinkAll, a variable so a test can make it
@@ -316,17 +491,18 @@ func commitSwap(dir string, rec *swapRecord) error {
 // than running the release as a trial. The pending row is retired only
 // while it is still this update's, so a member's replacement stays.
 func (s *Service) undoFailed(ctx context.Context, pending store.PendingServerUpdate, err error) error {
+	rule := s.rule(ctx, pending.RequestedBy)
 	s.release()
 	msg := err.Error()
 	s.decideMu.Lock()
 	_, rerr := s.cfg.Store.RetirePendingServerUpdate(ctx, pending, store.ServerUpdateAttempt{
-		Version: pending.Version, Outcome: store.ServerUpdateFailed, Detail: msg, At: s.cfg.Now().UTC(),
+		Version: pending.Version, Outcome: store.ServerUpdateFailed, Detail: msg, Rule: rule, At: s.cfg.Now().UTC(),
 	})
 	s.decideMu.Unlock()
 	if rerr != nil {
 		slog.Error("serverupdate: record a swap that could not be undone", "version", pending.Version, "error", rerr)
 	}
-	s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, msg)
+	s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, msg, rule)
 	return err
 }
 
@@ -350,13 +526,31 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// fail records a failed attempt, which clears the pending row, and frees
-// the applying slot.
-func (s *Service) fail(ctx context.Context, pending store.PendingServerUpdate, err error) error {
+// fail records a failed attempt and frees the applying slot. The record
+// clears the pending row; for a scheduled update only while it is still
+// that update's, so one a member scheduled meanwhile stays.
+func (s *Service) fail(ctx context.Context, pending store.PendingServerUpdate, scheduled bool, err error) error {
 	msg := err.Error()
-	s.release()
-	s.record(ctx, pending.Version, store.ServerUpdateFailed, msg)
-	s.publish(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, msg)
+	rule := s.rule(ctx, pending.RequestedBy)
+	// Released after the record: until then nothing can be scheduled, so
+	// the record clears no member's update.
+	defer s.release()
+	if scheduled {
+		s.mu.Lock()
+		s.retries = 0
+		s.mu.Unlock()
+		s.decideMu.Lock()
+		_, rerr := s.cfg.Store.RetirePendingServerUpdate(ctx, pending, store.ServerUpdateAttempt{
+			Version: pending.Version, Outcome: store.ServerUpdateFailed, Detail: msg, Rule: rule, At: s.cfg.Now().UTC(),
+		})
+		s.decideMu.Unlock()
+		if rerr != nil {
+			slog.Error("serverupdate: record update outcome", "outcome", store.ServerUpdateFailed, "error", rerr)
+		}
+	} else {
+		s.record(ctx, pending.Version, store.ServerUpdateFailed, msg, rule)
+	}
+	s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateFailed, pending.Version, msg, rule)
 	return err
 }
 
@@ -398,10 +592,55 @@ func (s *Service) setPhase(phase string) {
 func (s *Service) release() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.applying, s.committed, s.phase, s.target = false, false, "", ""
+	s.applying, s.committed, s.phase, s.target, s.applyRule = false, false, "", "", ""
 	if s.unlock != nil {
 		s.unlock()
 		s.unlock = nil
+	}
+	if s.unbook != nil {
+		s.unbook()
+		s.unbook = nil
+	}
+	if s.reopen != nil {
+		s.reopen()
+		s.reopen = nil
+	}
+}
+
+// startsBound is how long an update a member applies now waits for the
+// launches and wakes that were under way when it committed. One that takes
+// longer is cut by the restart.
+const startsBound = 2 * time.Minute
+
+// closeStarts stops launches and wakes being admitted and returns what the
+// server is doing. A scheduled update closes them only while nothing is
+// starting; one applied now closes them whatever is.
+func (s *Service) closeStarts(ctx context.Context, force bool) domain.ServerBusy {
+	if s.cfg.CloseStarts == nil {
+		return s.busyNow(ctx)
+	}
+	busy, reopen := s.cfg.CloseStarts(ctx, force)
+	s.mu.Lock()
+	s.reopen, s.closedAt = reopen, time.Now()
+	s.mu.Unlock()
+	return busy
+}
+
+// awaitStarts waits until no launch or wake admitted before the update
+// committed is still starting, and no longer than startsBound after
+// admission closed.
+func (s *Service) awaitStarts(ctx context.Context) {
+	s.mu.Lock()
+	deadline := s.closedAt.Add(startsBound)
+	s.mu.Unlock()
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	for busy := s.busyNow(ctx); busy.Starting > 0 || busy.Unknown; busy = s.busyNow(ctx) {
+		if !time.Now().Before(deadline) {
+			slog.Warn("serverupdate: restarting with a session still starting", "starting", busy.Starting, "waited", startsBound)
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -460,18 +699,18 @@ func (s *Service) undo(ctx context.Context, pending store.PendingServerUpdate, r
 	if err := saveRecord(s.cfg.StateDir, rec); err != nil {
 		slog.Error("serverupdate: write the swap record", "error", err)
 	}
-	s.release()
 	if pending.RequestedBy == ServerActor {
 		if err := s.decline(ctx, selfupdate.Release{Version: rec.ToVersion, Build: rec.ToBuild, Hotfix: rec.ToHotfix}); err != nil {
 			slog.Error("serverupdate: a rolled-back update stays eligible", "version", rec.ToVersion, "error", err)
 		}
 	}
-	s.record(ctx, pending.Version, store.ServerUpdateRolledBack, detail)
-	s.publish(ctx, pending.RequestedBy, events.ServerUpdateRolledBack, pending.Version, detail)
+	s.record(ctx, pending.Version, store.ServerUpdateRolledBack, detail, rec.Rule)
+	s.release()
+	s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateRolledBack, pending.Version, detail, rec.Rule)
 }
 
 // record stores the attempt's outcome, which also clears the pending row.
-func (s *Service) record(ctx context.Context, version, outcome, detail string) {
+func (s *Service) record(ctx context.Context, version, outcome, detail, rule string) {
 	s.mu.Lock()
 	s.retries = 0
 	s.mu.Unlock()
@@ -479,6 +718,7 @@ func (s *Service) record(ctx context.Context, version, outcome, detail string) {
 		Version: version,
 		Outcome: outcome,
 		Detail:  detail,
+		Rule:    rule,
 		At:      s.cfg.Now().UTC(),
 	}); err != nil {
 		slog.Error("serverupdate: record update outcome", "outcome", outcome, "error", err)
@@ -486,9 +726,33 @@ func (s *Service) record(ctx context.Context, version, outcome, detail string) {
 }
 
 func (s *Service) publish(ctx context.Context, actor domain.MemberID, phase events.ServerUpdatePhase, target, detail string) {
+	s.publishRule(ctx, actor, phase, target, detail, s.rule(ctx, actor))
+}
+
+func (s *Service) publishRule(ctx context.Context, actor domain.MemberID, phase events.ServerUpdatePhase, target, detail, rule string) {
 	publish(ctx, s.cfg.Store, s.cfg.Bus, events.ServerUpdatePayload{
-		Phase: phase, Version: target, FromVersion: version.Version, ActorID: actor, Detail: detail,
+		Phase: phase, Version: target, FromVersion: version.Version, ActorID: actor, Detail: detail, Rule: rule,
 	})
+}
+
+// rule is the automatic-updates setting behind what the server does by
+// itself, "" for a member's act: the one the update being applied was
+// decided under, else the stored one, "" when it cannot be read.
+func (s *Service) rule(ctx context.Context, actor domain.MemberID) string {
+	if actor != ServerActor {
+		return ""
+	}
+	s.mu.Lock()
+	applying, rule := s.applying, s.applyRule
+	s.mu.Unlock()
+	if applying {
+		return rule
+	}
+	state, err := s.cfg.Store.GetServerUpdate(ctx)
+	if err != nil {
+		return ""
+	}
+	return state.AutoUpdate
 }
 
 // publish stamps one phase into every workspace's timeline. A server

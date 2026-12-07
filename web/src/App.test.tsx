@@ -1,7 +1,10 @@
+import { Profiler } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { AetherDesktop } from '@/components/shell/window-bar'
 import type * as apiModule from '@/lib/api'
 import { App } from '@/App'
+import { preloadChunks } from '@/components/lazy-chunk'
+import type * as lazyChunkModule from '@/components/lazy-chunk'
 import { forgetHandedLink } from '@/lib/url-state'
 import { useStore } from '@/store'
 import { StubSocket } from '@/test/stub-socket'
@@ -10,6 +13,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
   const { fakeApi } = await import('@/test/fixtures')
   return { ...actual, api: fakeApi(), API_BASE: '/api/v1', ApiError: Error }
+})
+vi.mock('@/components/lazy-chunk', async (importOriginal) => {
+  const actual = await importOriginal<typeof lazyChunkModule>()
+  return { ...actual, preloadChunks: vi.fn(actual.preloadChunks) }
 })
 // The shell opens the event stream on mount; keep it off the network.
 beforeAll(() => {
@@ -22,8 +29,8 @@ afterAll(() => vi.unstubAllGlobals())
  * Renders the app and acknowledges its subscription, which is what releases
  * the hydration fetch.
  */
-async function mount() {
-  render(<App />)
+async function mount(ui = <App />) {
+  render(ui)
   await vi.waitFor(() => expect(StubSocket.opened.length).toBeGreaterThan(0))
   const socket = StubSocket.last()
   act(() => {
@@ -41,6 +48,7 @@ describe('App', () => {
   it('renders the shell and fills it from the server for a member who completed onboarding', async () => {
     useStore.getState().setOnboarded(true)
     await mount()
+    expect(preloadChunks).not.toHaveBeenCalled()
 
     // Sidebar, from workspace.list + run.list: the scope on top, its runs
     // below.
@@ -50,9 +58,10 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Workspace: main-repo' })).toBeDefined()
     // Completed members keep the default board route. By role: the sidebar
     // nav entry carries the same words.
-    expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeDefined()
+    expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeDefined()
     // The footer, from server.info.
     expect(screen.getByRole('button', { name: /^Alice, / })).toBeDefined()
+    expect(preloadChunks).toHaveBeenCalledTimes(1)
   })
 
   it('opens a sidebar row on the run\'s Terminal view', async () => {
@@ -152,6 +161,28 @@ describe('App', () => {
     }
   })
 
+  it('keeps Link another server on screen while the saved server cannot answer, and the error page where the gateway cannot answer either', async () => {
+    const previous = useStore.getState()
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } }, hydrated: false, gatewayRestarting: false, paletteDialog: null })
+    const app = render(<App />)
+
+    try {
+      act(() => useStore.setState({ hydrationError: 'dial tcp: connection refused', unreachable: 'server' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Onboarding' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
+
+      act(() => useStore.setState({ unreachable: 'gateway' }))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+
+      act(() => useStore.setState({ unreachable: 'server' }))
+      act(() => useStore.getState().navigate('board'))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+    } finally {
+      app.unmount()
+      useStore.setState(previous, true)
+    }
+  })
+
   it('puts the required-update gate in place of the connection error the refusal causes', async () => {
     const previous = useStore.getState()
     useStore.setState({ hydrated: false, gatewayRestarting: false, paletteDialog: null })
@@ -175,5 +206,25 @@ describe('App', () => {
       app.unmount()
       useStore.setState(previous, true)
     }
+  })
+
+  it('warns before leaving with an unsaved file, without re-rendering on each edit to it', async () => {
+    let commits = 0
+    await mount(<Profiler id="app" onRender={() => commits++}><App /></Profiler>)
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(leave()).toBe(false)
+
+    act(() => useStore.getState().updateDraft('notes.md', 'a'))
+    expect(leave()).toBe(true)
+    commits = 0
+    act(() => useStore.getState().updateDraft('notes.md', 'ab'))
+    expect(commits).toBe(0)
+
+    act(() => useStore.getState().updateDraft('notes.md', ''))
+    expect(leave()).toBe(false)
   })
 })

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/store/storetest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // A service built the way anything but cmd/aether-server builds it - no
@@ -48,7 +48,7 @@ func TestServiceWithoutAHostCannotTouchTheMachine(t *testing.T) {
 	if svc.cfg.Host.Exec != nil || svc.cfg.Host.Restart != nil || svc.cfg.Host.UnderSystemd != nil {
 		t.Fatalf("a service built with no Host has host controls: %+v", svc.cfg.Host)
 	}
-	if svc.Capable() {
+	if svc.incapableReason() == "" {
 		t.Fatal("a service with no host controls reports itself capable")
 	}
 	for _, when := range []string{protocol.ServerUpdateNow, protocol.ServerUpdateIdle} {
@@ -127,7 +127,7 @@ func TestPartialHostIsNoHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if svc.Capable() {
+	if svc.incapableReason() == "" {
 		t.Fatal("a Host with only Exec set reports itself capable")
 	}
 }
@@ -161,7 +161,7 @@ func TestUnresolvableBinaryDisablesRatherThanFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New returned an error instead of degrading: %v", err)
 	}
-	if svc.Capable() {
+	if svc.incapableReason() == "" {
 		t.Fatal("a service that could not resolve its binary reports itself capable")
 	}
 	status, err := svc.Status(t.Context(), protocol.ServerUpdateStatusParams{})
@@ -215,7 +215,7 @@ func TestApplyRefusesOnAnIncapableServer(t *testing.T) {
 	}
 	restart, err := svc.apply(t.Context(), store.PendingServerUpdate{
 		Version: "v0.2.0", RequestedBy: "mem_a", RequestedAt: svc.cfg.Now(),
-	}, false, false)
+	}, false, false, "")
 	if !errors.Is(err, ErrIncapable) {
 		t.Fatalf("apply error = %v, want ErrIncapable", err)
 	}
@@ -228,5 +228,32 @@ func TestApplyRefusesOnAnIncapableServer(t *testing.T) {
 	}
 	if body, rerr := os.ReadFile(self); rerr != nil || string(body) != "the installed binary" {
 		t.Fatalf("aether-server = %q (%v), want it untouched", body, rerr)
+	}
+}
+
+func TestRetireKeepsAMembersReplacementWrittenAfterTheRead(t *testing.T) {
+	e := newEnv(t, false)
+	e.svc.incapable = noHost
+	ctx := t.Context()
+	read := store.PendingServerUpdate{Version: "v0.1.0", RequestedBy: "mem_a", RequestedAt: e.now}
+	replacement := store.PendingServerUpdate{Version: "v0.2.0", RequestedBy: "mem_b", RequestedAt: e.now.Add(time.Minute)}
+	if err := e.db.SetPendingServerUpdate(ctx, &read); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.cfg.Store = &hookStore{Store: e.db, afterGet: func() {
+		if err := e.db.SetPendingServerUpdate(ctx, &replacement); err != nil {
+			t.Error(err)
+		}
+	}}
+	e.svc.Tick(ctx)
+	state, err := e.db.GetServerUpdate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending == nil || state.Pending.Version != replacement.Version || state.Pending.RequestedBy != replacement.RequestedBy {
+		t.Fatalf("pending = %+v, want the member's replacement kept", state.Pending)
+	}
+	if state.Last != nil {
+		t.Fatalf("last = %+v, want nothing recorded for an update that was replaced", state.Last)
 	}
 }

@@ -4,25 +4,25 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 func init() {
 	register(command{
 		name:    "pull",
 		short:   "fetch a session's branches into the linked clones (no merge)",
-		usage:   "aether pull <session-id>",
-		example: "aether pull run-d6ay38tj8j",
+		usage:   "cloudfield pull <session-id>",
+		example: "cloudfield pull run-d6ay38tj8j",
 		run:     runPull,
 	})
 }
 
 func runPull(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: aether pull <session>")
+		return errors.New(named("usage: cloudfield pull <session>"))
 	}
 	cfg, err := cli.Load()
 	if err != nil {
@@ -65,7 +65,7 @@ func runPull(args []string) error {
 		repo, repoErr := localops.RepoFor(cfg, pull.WorkspaceID)
 		if repo == "" {
 			missing := fmt.Errorf("no clone of workspace %s is linked; in your clone of it run: %s",
-				pull.WorkspaceID, linkRepoCommand(cfg, pull.WorkspaceID, "."))
+				pull.WorkspaceID, linkRepoCommand(cli.SelfCommand(), cfg, pull.WorkspaceID, "."))
 			if repoErr != nil {
 				missing = fmt.Errorf("%w; %w", repoErr, missing)
 			}
@@ -76,7 +76,7 @@ func runPull(args []string) error {
 			}
 			continue
 		}
-		result, pullErr := localops.Pull(repo, cfg.User, cfg.GitHost(), pull)
+		result, pullErr := localops.Pull(cfg, repo, pull)
 		switch {
 		case pullErr != nil:
 			errs = append(errs, fmt.Errorf("%s%w", prefix, pullErr))

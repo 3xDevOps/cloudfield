@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/3xDevOps/Aether/internal/syncd"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/syncd"
 )
 
 // InstallDaemonUnit renders the user-service definition for the sync
@@ -24,9 +25,9 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	exe, err := os.Executable()
+	exe, err := cli.SelfPath()
 	if err != nil {
-		return "", "", fmt.Errorf("resolve aether binary path: %w", err)
+		return "", "", err
 	}
 
 	runArgs := []string{"daemon", "run"}
@@ -46,7 +47,7 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 	if cfg.User != "aether" && cfg.User != "" {
 		runArgs = append(runArgs, "--user", cfg.User)
 	}
-	if cfg.Remote != "aether" && cfg.Remote != "" {
+	if cfg.Remote != "" {
 		runArgs = append(runArgs, "--remote", cfg.Remote)
 	}
 	if cfg.BaseBranch != "main" && cfg.BaseBranch != "" {
@@ -83,7 +84,7 @@ func InstallDaemon(link syncd.Config) (unitPath, note string, err error) {
 	if link.RepoPath == "" {
 		link.RepoPath = "."
 	}
-	link.User, link.Remote, link.BaseBranch = "aether", "aether", "main"
+	link.User, link.Remote, link.BaseBranch = "aether", "", "main"
 	path, activate, err := InstallDaemonUnit(link)
 	if err != nil {
 		return "", "", err

@@ -5,7 +5,7 @@ import { surfaces } from '@/lib/surfaces'
 import type { Event, MemoryItem, MemorySearchParams } from '@/lib/types'
 import { MemoryRoute } from '@/routes/memory'
 import { useStore } from '@/store'
-import { capability } from '@/store/hooks'
+import { capability } from '@/lib/capability'
 import { applyEvent } from '@/store/sync'
 import { alice, bob, fakeApi, memoryItem, otherWorkspace, vera, workspace } from '@/test/fixtures'
 import {
@@ -340,7 +340,7 @@ describe('memory page', () => {
   it('is in navigation only where the server serves memory.search', () => {
     const names = (methods: string[]) => surfaces(capability({ gateway: 'remote', methods, ws: [] })).filter((s) => s.place === 'nav').map((s) => s.name)
     expect(names(['insights.get'])).not.toContain('memory')
-    expect(names(['insights.get', 'memory.search'])).toEqual(['board', 'insights', 'memory'])
+    expect(names(['insights.get', 'memory.search'])).toEqual(['board', 'memory', 'insights'])
   })
 })
 

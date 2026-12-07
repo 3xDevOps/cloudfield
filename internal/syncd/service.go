@@ -50,7 +50,7 @@ func systemdUnit(exe string, args []string) ServiceFile {
 		words = append(words, systemdQuote(a))
 	}
 	content := `[Unit]
-Description=Aether git sync daemon
+Description=Cloudfield git sync daemon
 After=network-online.target
 
 [Service]
@@ -120,7 +120,7 @@ func scheduledTask(exe string, args []string) ServiceFile {
 	content := `<?xml version="1.0" encoding="UTF-8"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Aether git sync daemon</Description>
+    <Description>Cloudfield git sync daemon</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

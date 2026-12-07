@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Cli,
+    [Parameter(Mandatory = $true)][string]$Playwright,
     # Install the desktop from this prebuilt zip instead of building it.
     [string]$DesktopZip,
     [switch]$WithoutNode
@@ -36,8 +37,8 @@ $installer = Join-Path $PSScriptRoot 'install.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('Aether smoke & ' + [guid]::NewGuid().ToString('N'))
 $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs, [Environment+SpecialFolderOption]::DoNotVerify)
 if ([string]::IsNullOrWhiteSpace($programs)) { throw 'The current-user Programs Known Folder could not be resolved.' }
-$shortcut = Join-Path $programs 'Aether.lnk'
-$shortcutBackup = Join-Path $root 'Aether.lnk.backup'
+$shortcut = Join-Path $programs 'Cloudfield.lnk'
+$shortcutBackup = Join-Path $root 'Cloudfield.lnk.backup'
 $shortcutCaptured = $false
 $shortcutRestored = $true
 $hadShortcut = $false
@@ -108,7 +109,7 @@ function Write-ShellDiagnostics {
         Write-Host "Explorer: PID=$($explorer.Id); SessionId=$($explorer.SessionId); MainWindowHandle=$($explorer.MainWindowHandle)"
     }
     Write-Host "Shell paths: LOCALAPPDATA=$env:LOCALAPPDATA; Programs=$programs; Target=$desktop; FixtureRoot=$root"
-    Write-Host "AppsFolder: Count=$catalogueCount; AetherCandidateCount=$candidateCount; Showing=$($candidates.Count)"
+    Write-Host "AppsFolder: Count=$catalogueCount; CloudfieldCandidateCount=$candidateCount; Showing=$($candidates.Count)"
     foreach ($candidate in $candidates) { Write-Host "AppsFolder candidate: $candidate" }
 }
 
@@ -186,7 +187,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
     $sentinel = Join-Path $cliDir 'unrelated.txt'
     'preserve this file' | Set-Content -LiteralPath $sentinel
     $installed = Join-Path $cliDir 'aether.exe'
-    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Aether Desktop\aether-desktop.exe'
+    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\aether-desktop.exe'
 
     # The CLI is a development build, so install.ps1's own gui build builds
     # the desktop from source. The third round installs over that desktop
@@ -205,7 +206,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
         }
         if ((Get-Content -LiteralPath $sentinel) -ne 'preserve this file') { throw 'An unrelated file changed.' }
         if (-not (Test-Path -LiteralPath $desktop)) { throw 'The desktop executable was not installed.' }
-        if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "The Programs Known Folder has no Aether shortcut: $programs" }
+        if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "The Programs Known Folder has no Cloudfield shortcut: $programs" }
         $link = $shortcutShell.CreateShortcut($shortcut)
         if ($link.TargetPath -ine $desktop) { throw "The Start Menu shortcut targets $($link.TargetPath), not $desktop." }
         if ($link.WorkingDirectory -ine (Split-Path -Parent $desktop)) {
@@ -249,31 +250,31 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
         $catalogueCount = $items.Count
         foreach ($item in $items) {
             $target = [string]$item.ExtendedProperty('System.Link.TargetParsingPath')
-            if ($item.Name -inotlike '*Aether*' -and $target -inotlike '*Aether*') { continue }
+            if ($item.Name -inotlike '*Cloudfield*' -and $target -inotlike '*Cloudfield*') { continue }
             $candidateCount++
             if ($candidates.Count -lt 10) {
                 $appId = [string]$item.ExtendedProperty('System.AppUserModel.ID')
                 $candidates += "Name=$($item.Name); Path=$($item.Path); AppUserModelID=$appId; System.Link.TargetParsingPath=$target"
             }
-            if ($null -eq $discovered -and $item.Name -ieq 'Aether' -and [Environment]::ExpandEnvironmentVariables($target) -ieq $desktop) {
+            if ($null -eq $discovered -and $item.Name -ieq 'Cloudfield' -and [Environment]::ExpandEnvironmentVariables($target) -ieq $desktop) {
                 $discovered = $item
             }
         }
         if ($null -ne $discovered) { break }
         if ([DateTime]::UtcNow -ge $deadline) {
             Write-ShellDiagnostics
-            throw "Aether was not discovered in the shell AppsFolder catalogue for target $desktop."
+            throw "Cloudfield was not discovered in the shell AppsFolder catalogue for target $desktop."
         }
         Start-Sleep -Milliseconds 250
     } while ($true)
     # Resolve the matching shortcut too for the separate instrumented launch.
     $programsFolder = $shell.NameSpace($programs)
     if ($null -eq $programsFolder) { throw "The shell Programs folder is unavailable: $programs" }
-    $discoveredShortcut = $programsFolder.ParseName('Aether.lnk')
-    if ($null -eq $discoveredShortcut) { throw "The shell cannot resolve the catalogued Aether shortcut in $programs." }
+    $discoveredShortcut = $programsFolder.ParseName('Cloudfield.lnk')
+    if ($null -eq $discoveredShortcut) { throw "The shell cannot resolve the catalogued Cloudfield shortcut in $programs." }
     $link = $shortcutShell.CreateShortcut($discoveredShortcut.Path)
     if ($link.TargetPath -ine $desktop -or $link.WorkingDirectory -ine (Split-Path -Parent $desktop)) {
-        throw 'The catalogued Aether shortcut no longer identifies the installed desktop and its working directory.'
+        throw 'The catalogued Cloudfield shortcut no longer identifies the installed desktop and its working directory.'
     }
     if ($link.Arguments -cne $catalogueArguments) { throw 'The catalogued shortcut lost its isolated Electron data directory.' }
     Write-Host "Discovered shell catalogue entry: Name=$($discovered.Name); Path=$($discovered.Path); Target=$($link.TargetPath); Programs=$programs"
@@ -343,8 +344,9 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
     $verifyScript = Join-Path $root 'verify-desktop.cjs'
     @'
 const { chromium } = require(process.argv[2])
+const endpoint = process.argv[3]
 ;(async () => {
-  const browser = await chromium.connectOverCDP(process.argv[3])
+  const browser = await chromium.connectOverCDP(endpoint, { timeout: 30000 })
   try {
     const context = browser.contexts()[0]
     const page = context.pages()[0] || await context.waitForEvent('page')
@@ -357,14 +359,25 @@ const { chromium } = require(process.argv[2])
   } finally {
     await browser.close()
   }
-})().catch(error => { console.error(error); process.exitCode = 1 })
+})()
+  .catch(async (error) => {
+    console.error(error)
+    process.exitCode = 1
+    const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
+      .then((response) => response.json())
+      .then(
+        (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title.replace(/\?.*/, ''), url: t.url.replace(/\?.*/, '') }))),
+        (error) => `${error.name}: ${error.message}`,
+      )
+    console.error(`CDP targets from /json/list: ${targets}`)
+  })
+  .finally(() => process.exit())
 '@ | Set-Content -LiteralPath $verifyScript -Encoding UTF8
-    $playwright = Join-Path $PSScriptRoot '..\web\node_modules\playwright'
-    & $node $verifyScript $playwright $endpoint (Join-Path $env:RUNNER_TEMP 'windows-desktop.png')
+    & $node $verifyScript $Playwright $endpoint (Join-Path $env:RUNNER_TEMP 'windows-desktop.png')
     if ($LASTEXITCODE -ne 0) { throw 'The installed desktop did not render onboarding.' }
     if (-not $app.WaitForExit(15000)) { throw 'The desktop did not exit after closing its window.' }
     if (-not $appChild.WaitForExit(15000)) { throw 'The instrumented desktop left its CLI sidecar running.' }
-    Write-Host 'The shell-catalogued Aether shortcut found the CLI without an updated PATH and loaded its dashboard.'
+    Write-Host 'The shell-catalogued Cloudfield shortcut found the CLI without an updated PATH and loaded its dashboard.'
 
     $preferences = Get-MpPreference
     if ((Get-MpComputerStatus).RealTimeProtectionEnabled -ne $true -or $preferences.MAPSReporting -ne 2 -or $preferences.DisableRealtimeMonitoring -or $preferences.DisableIOAVProtection -or $preferences.DisableBehaviorMonitoring) {

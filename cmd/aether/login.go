@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,32 +11,39 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 func init() {
 	register(command{
 		name:    "login",
 		short:   "sign in to an edge to reach servers without SSH or network setup",
-		usage:   "aether login [--edge <url>] [--label <name>] [--json]",
-		example: "aether login --json",
+		usage:   "cloudfield login [--edge <url>] [--label <name>] [--json]",
+		example: "cloudfield login --json",
 		flags:   true,
 		run:     runLogin,
 	})
 }
 
-const edgeFlagUsage = "edge URL (default: the one edge you are signed in to, else " + edgeclient.DefaultURL + ")"
+const edgeFlagUsage = "edge URL (default: the one edge you are signed in to, else the project's edge at the address you are signed in to or linked through, else " +
+	edgeclient.DefaultURL + ")"
 
-// edgeClient is the client for the --edge flag's value. Without one it is
-// the only edge this machine is signed in to, or the project's edge.
+// edgeClient is the client for the --edge flag's value, or the edge
+// edgeclient.Choose picks without one.
 func edgeClient(edgeURL string) (*edgeclient.Client, error) {
 	dir, err := cli.Dir()
 	if err != nil {
 		return nil, err
 	}
-	return edgeclient.Choose(dir, edgeURL)
+	var linked []string
+	if edgeURL == "" {
+		if linked, err = cli.LinkedEdges(); err != nil {
+			return nil, err
+		}
+	}
+	return edgeclient.Choose(dir, edgeURL, linked)
 }
 
 func runLogin(args []string) error {
@@ -47,7 +55,7 @@ func runLogin(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: aether login [--edge <url>] [--label <name>] [--json]")
+		return errors.New(named("usage: cloudfield login [--edge <url>] [--label <name>] [--json]"))
 	}
 	client, err := edgeClient(*edgeURL)
 	if err != nil {
@@ -123,7 +131,7 @@ func loginJSON(ctx context.Context, w io.Writer, client *edgeclient.Client, logi
 // credentialLifetimes says how long what aether login leaves on this
 // machine lasts, and what ends it. tokens is the file the token is in.
 func credentialLifetimes(tokens string) string {
-	return "the device token in " + tokens + " does not expire and is not refreshed. aether logout revokes it at\n" +
+	return "the device token in " + tokens + " does not expire and is not refreshed. " + cli.SelfCommand() + " logout revokes it at\n" +
 		"the edge and deletes it here; the edge's Devices page and deleting the account revoke it too. Your links stay:\n" +
 		"the edge path refuses with the edge's reason, and a link's --addr still reaches the server with this device's\n" +
 		"key until the account is deleted, which removes the account's devices on every server. SSH keys and tailnet\n" +

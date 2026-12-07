@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/assistant/tools"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func wait(t *testing.T, done <-chan error) error {
@@ -32,7 +32,7 @@ func newCardService(t *testing.T) (*Service, *member) {
 	t.Helper()
 	svc := New(Config{Dir: t.TempDir(), Store: newMemStore(), Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
 	t.Cleanup(func() { _ = svc.Close() })
-	return svc, svc.member("m1")
+	return svc, inTurn(svc.member("m1"))
 }
 
 func askCard(svc *Service, m *member, ctx context.Context) <-chan error {
@@ -134,7 +134,7 @@ func TestConnectorTurnPassesOnlyWhatItsScopesCover(t *testing.T) {
 	}})
 	t.Cleanup(func() { _ = svc.Close() })
 	m := svc.member("m1")
-	m.origin = ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"read", "write"})
+	m.running, m.origin = "entry-1", ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"read", "write"})
 	if err := svc.approver(m)(t.Context(), protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Summary: "Launch claude"}); err != nil {
 		t.Fatalf("launch in a connector turn with write = %v, want auto-approved", err)
 	}
@@ -161,7 +161,7 @@ func TestConnectorTurnPassesNoRuleItsScopesDoNotCover(t *testing.T) {
 		t.Fatal(err)
 	}
 	kill := protocol.AssistantConfirmation{Method: protocol.MethodRunKill, Summary: "Stop session run-1", Params: json.RawMessage(`{"run_id":"run-1"}`)}
-	m.origin = ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"read", "write"})
+	m.running, m.origin = "entry-1", ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"read", "write"})
 	err := svc.approver(m)(t.Context(), kill)
 	if pe := (*protocol.Error)(nil); !errors.As(err, &pe) || !strings.HasPrefix(pe.Message, "Waiting for approval as card ") {
 		t.Fatalf("stop in a write-only connector turn with a matching rule = %v, want a parked card", err)
@@ -202,7 +202,7 @@ func answerCard(t *testing.T, svc *Service, m *member, c protocol.AssistantConfi
 func TestApproverPassesWithoutACardOnlyWhileAutoApprovalIsOn(t *testing.T) {
 	svc := New(Config{Dir: t.TempDir(), Store: newMemStore()})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	approve := svc.approver(m)
 	c := protocol.AssistantConfirmation{Method: protocol.MethodRunKill, Summary: "Stop session r1"}
 	on, off := true, false
@@ -250,7 +250,7 @@ func TestApproverRefusesACallItCannotRecord(t *testing.T) {
 	st.settings["m1"] = store.AssistantSettings{AutoApprove: true}
 	svc := New(Config{Dir: t.TempDir(), Store: st})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	m.removing = true
 	err := svc.approver(m)(t.Context(), protocol.AssistantConfirmation{Method: protocol.MethodEnvSave, Summary: "Save"})
 	if !errors.Is(err, ErrRemoving) || !strings.Contains(err.Error(), "record the approval") {
@@ -263,7 +263,7 @@ func TestAutoApprovalRefusesACallWhoseSessionEndedWhileItWaited(t *testing.T) {
 	st.settings["m1"] = store.AssistantSettings{AutoApprove: true}
 	svc := New(Config{Dir: t.TempDir(), Store: st})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	ctx, cancel := context.WithCancel(t.Context())
 	m.op.Lock()
 	done := make(chan error, 1)
@@ -300,7 +300,7 @@ func TestAutoApprovalStillAsksForAnotherMembersRunAndUnlistedMethods(t *testing.
 	st.settings["m1"] = store.AssistantSettings{AutoApprove: true}
 	svc := New(Config{Dir: t.TempDir(), Store: st})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	for _, c := range []protocol.AssistantConfirmation{
 		{Method: protocol.MethodRunInject, Summary: `Send to run r1, owned by Grace: "hi"`, OtherMember: true},
 		{Method: protocol.MethodRunKill, Summary: "Stop session r1, owned by Grace", OtherMember: true},
@@ -322,7 +322,7 @@ func TestSuggestionFollowsManualApprovals(t *testing.T) {
 	st := newMemStore()
 	svc := New(Config{Dir: t.TempDir(), Store: st})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	c := protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Summary: "Launch claude"}
 	suggested := func() bool {
 		t.Helper()
@@ -500,7 +500,7 @@ func TestSettingsWritesKeepViewSharingAndTheSuggestion(t *testing.T) {
 	st := newMemStore()
 	svc := New(Config{Dir: t.TempDir(), Store: st})
 	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
+	m := inTurn(svc.member("m1"))
 	ctx := t.Context()
 	if err := svc.SetShareView(ctx, "m1", false); err != nil {
 		t.Fatal(err)

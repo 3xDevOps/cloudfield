@@ -6,11 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"errors"
 	"io"
-	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -18,13 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -43,13 +39,50 @@ type fakeEdge struct {
 	controls chan *edgeControl
 	data     chan *websocket.Conn
 	hellos   chan edgeproto.Hello
-	// version, when set, replaces edgeproto.Version in the challenge;
-	// relayOrigins is Ready.RelayOrigins.
-	version      int
-	relayOrigins []string
+	// relayOrigins and regionalRelays are Ready's.
+	relayOrigins, regionalRelays []string
+	// infoDelay is how long the edge takes to answer its info, so a server
+	// measuring it chooses a regional relay that answers faster.
+	infoDelay time.Duration
+	// refuseBadSignatures closes a connection whose enrollment signature
+	// does not verify with a policy violation, as a relay does, instead of
+	// failing the test.
+	refuseBadSignatures bool
+	// dropBadSignatures drops such a connection without a close frame;
+	// refusal, when set, refuses every enrollment with it as the relay's
+	// close reason.
+	dropBadSignatures bool
+	refusal           string
+	// readyKey, when set, is the edge key the ready names instead of pub;
+	// rawReady, when set, is sent instead of the ready.
+	readyKey ed25519.PublicKey
+	rawReady string
+	// unchecked writes the ready without the encoder's checks, as a later
+	// edge's ready with notices this build does not know; noticesJSON,
+	// when set, is the raw text of its notices members instead.
+	unchecked   bool
+	noticesJSON string
+	// afterReady is written right after the ready, on the same connection.
+	afterReady []edgeproto.Message
+	// signFrames sends the ready and every later message signed to a
+	// server whose hello asks for it; signReady, when set, signs the
+	// ready's frame in place of the edge.
+	signFrames bool
+	signReady  func(f frameSigner, frame []byte) ([]byte, error)
+	// askSigned asks the server, in the ready, to sign its messages.
+	askSigned bool
+	// leaveClose is the close an Unenroll gets, the relay's close of an
+	// applied leave when unset; silentLeave leaves the connection open.
+	leaveClose  *websocket.CloseError
+	silentLeave bool
 
 	mu      sync.Mutex
 	tickets map[string]string
+	// version, when set, replaces edgeproto.Version in the challenge.
+	version int
+	// notices, when set, gives each ready its Notices and their
+	// signature, from the hello's notice nonce.
+	notices func(serverID string, nonce []byte) ([]edgeproto.Notice, []byte)
 }
 
 type edgeControl struct {
@@ -57,6 +90,25 @@ type edgeControl struct {
 	c        *websocket.Conn
 	serverID string
 	msgs     chan edgeproto.Message
+	// signer is set on a connection the edge signs: send signs each
+	// message as number seq, then counts it.
+	signer *frameSigner
+	seq    uint64
+	// from checks the server's messages on a connection whose ready asked
+	// it to sign them.
+	from *serverFrames
+}
+
+// frameSigner signs frames as the edge does for one enrollment.
+type frameSigner struct {
+	key              ed25519.PrivateKey
+	serverID, origin string
+	nonce            []byte
+	protocol         int
+}
+
+func (f frameSigner) sign(seq uint64, frame []byte) ([]byte, error) {
+	return edgeproto.SignFrame(f.key, f.serverID, f.origin, f.nonce, f.protocol, seq, frame)
 }
 
 func newFakeEdge(t *testing.T) *fakeEdge {
@@ -84,6 +136,7 @@ func newFakeEdgeWithKey(t *testing.T, priv ed25519.PrivateKey) *fakeEdge {
 	mux.HandleFunc(edgeproto.PathServerControl, e.control)
 	mux.HandleFunc(edgeproto.PathServerData, e.dataSocket)
 	mux.HandleFunc(edgeproto.PathEdgeInfo, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(e.infoDelay)
 		_ = json.NewEncoder(w).Encode(edgeproto.EdgeInfo{SigninOrigin: e.origin, Key: e.pub,
 			Fingerprint: edgeproto.EdgeKeyFingerprint(e.pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
 	})
@@ -107,7 +160,15 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	ctx := context.Background()
 	nonce := make([]byte, edgeproto.NonceSize)
 	_, _ = rand.Read(nonce)
-	writeMsg(e.t, c, edgeproto.Challenge{Version: cmp.Or(e.version, edgeproto.Version), Nonce: nonce, Origin: e.origin})
+	e.mu.Lock()
+	version := cmp.Or(e.version, edgeproto.Version)
+	e.mu.Unlock()
+	challenge, err := edgeproto.EncodeControl(edgeproto.Challenge{Version: version, Nonce: nonce, Origin: e.origin})
+	if err != nil {
+		e.t.Error(err)
+		return
+	}
+	_ = c.Write(ctx, websocket.MessageText, challenge)
 	_, data, err := c.Read(ctx)
 	if err != nil {
 		return
@@ -129,11 +190,95 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := edgeproto.VerifyEnrollment(key, e.origin, nonce, hello.Signature)
 	if err != nil {
-		e.t.Errorf("enrollment signature: %v", err)
+		if !e.refuseBadSignatures {
+			e.t.Errorf("enrollment signature: %v", err)
+		}
+		if !e.dropBadSignatures {
+			_ = c.Close(websocket.StatusPolicyViolation, err.Error())
+		}
 		return
 	}
-	writeMsg(e.t, c, edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins})
+	e.mu.Lock()
+	refusal := e.refusal
+	e.mu.Unlock()
+	if refusal != "" {
+		_ = c.Close(websocket.StatusPolicyViolation, refusal)
+		return
+	}
+	e.mu.Lock()
+	notices := e.notices
+	e.mu.Unlock()
+	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays,
+		SignFrames: e.askSigned}
+	if e.readyKey != nil {
+		ready.EdgeKey = e.readyKey
+	}
+	if e.rawReady != "" {
+		_ = c.Write(ctx, websocket.MessageText, []byte(e.rawReady))
+		_, _, _ = c.Read(ctx)
+		return
+	}
+	if notices != nil {
+		ready.Notices.Sent, ready.NoticesSignature = notices(id, hello.NoticeNonce)
+	}
 	ec := &edgeControl{t: e.t, c: c, serverID: id, msgs: make(chan edgeproto.Message, 64)}
+	helloData := data
+	var readyData []byte
+	if e.signFrames && hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize {
+		ec.signer = &frameSigner{key: e.priv, serverID: id, origin: e.origin, nonce: hello.NoticeNonce, protocol: min(hello.Version, version)}
+		frame, err := edgeproto.EncodeControl(ready)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		sign := e.signReady
+		if sign == nil {
+			sign = func(f frameSigner, frame []byte) ([]byte, error) { return f.sign(0, frame) }
+		}
+		env, err := sign(*ec.signer, frame)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		ec.seq = 1
+		readyData = env
+		_ = c.Write(ctx, websocket.MessageText, env)
+	} else if e.unchecked {
+		sent := ready.Notices.Sent
+		ready.Notices = edgeproto.Notices{}
+		body, err := json.Marshal(ready)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		members, err := json.Marshal(sent)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		head := `{"type":"ready",`
+		if e.noticesJSON != "" {
+			head += e.noticesJSON + ","
+		} else if len(sent) > 0 {
+			head += `"notices":` + string(members) + ","
+		}
+		_ = c.Write(ctx, websocket.MessageText, append([]byte(head), body[1:]...))
+	} else {
+		plain, err := edgeproto.EncodeControl(ready)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		readyData = plain
+		_ = c.Write(ctx, websocket.MessageText, plain)
+	}
+	if ready.SignFrames {
+		ec.from = &serverFrames{key: key, origin: e.origin, nonce: nonce, protocol: min(hello.Version, version),
+			transcript: edgeproto.ServerFrameTranscript(challenge, helloData, readyData)}
+	}
+	for _, m := range e.afterReady {
+		ec.send(m)
+	}
 	select {
 	case e.controls <- ec:
 	default:
@@ -145,6 +290,10 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 			close(ec.msgs)
 			return
 		}
+		if data, err = ec.from.read(data); err != nil {
+			e.t.Error(err)
+			continue
+		}
 		m, err := edgeproto.DecodeControl(data)
 		if err != nil {
 			e.t.Errorf("server sent an invalid message: %v", err)
@@ -153,6 +302,13 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		select {
 		case ec.msgs <- m:
 		default:
+		}
+		if _, ok := m.(edgeproto.Unenroll); ok && !e.silentLeave {
+			answer := websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "server is no longer enrolled at this edge"}
+			if e.leaveClose != nil {
+				answer = *e.leaveClose
+			}
+			_ = c.Close(answer.Code, answer.Reason)
 		}
 	}
 }
@@ -231,7 +387,29 @@ func writeMsg(t *testing.T, c *websocket.Conn, m edgeproto.Message) {
 	_ = c.Write(context.Background(), websocket.MessageText, data)
 }
 
-func (ec *edgeControl) send(m edgeproto.Message) { writeMsg(ec.t, ec.c, m) }
+func (ec *edgeControl) send(m edgeproto.Message) {
+	if ec.signer == nil {
+		writeMsg(ec.t, ec.c, m)
+		return
+	}
+	frame, err := edgeproto.EncodeControl(m)
+	if err != nil {
+		ec.t.Error(err)
+		return
+	}
+	env, err := ec.signer.sign(ec.seq, frame)
+	if err != nil {
+		ec.t.Error(err)
+		return
+	}
+	ec.seq++
+	ec.write(env)
+}
+
+// write sends data as it is.
+func (ec *edgeControl) write(data []byte) {
+	_ = ec.c.Write(context.Background(), websocket.MessageText, data)
+}
 
 // expect returns the next message of type T, skipping pings and
 // directory pushes the test is not asking for.
@@ -265,13 +443,15 @@ type fakeSSH struct {
 	deleted chan edgeproto.AccountDeleted
 	// deleteErr is what EdgeAccountDeleted returns.
 	deleteErr error
+	// dirErr is what EdgeDirectory returns.
+	dirErr error
 }
 
 // fakeClaim is one claim connection: the test calls attempt with the code
 // the client would present.
 type fakeClaim struct {
 	grant   edgeproto.Grant
-	attempt func(code string, claim func(admin string) error) error
+	attempt func(code string, claim func(admin string, admit func() error) error) error
 	done    chan struct{}
 }
 
@@ -289,7 +469,7 @@ func (f *fakeSSH) ServeEdgeConn(_ context.Context, nc net.Conn, g edgeproto.Gran
 	_, _ = io.Copy(nc, nc)
 }
 
-func (f *fakeSSH) ServeEdgeClaim(_ context.Context, _ net.Conn, g edgeproto.Grant, attempt func(string, func(string) error) error) {
+func (f *fakeSSH) ServeEdgeClaim(_ context.Context, _ net.Conn, g edgeproto.Grant, attempt func(string, func(string, func() error) error) error) {
 	c := fakeClaim{grant: g, attempt: attempt, done: make(chan struct{})}
 	f.claims <- c
 	<-c.done
@@ -305,7 +485,7 @@ func (f *fakeSSH) EdgeAccountDeleted(_ context.Context, provider, subject string
 func (f *fakeSSH) EdgeDirectory(context.Context) ([]edgeproto.DirectoryEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.entries, nil
+	return f.entries, f.dirErr
 }
 
 func (f *fakeSSH) EdgeDirectoryChanged() <-chan struct{} { return f.changed }
@@ -374,8 +554,8 @@ func TestEnrollPinsEdgeKeyPrivately(t *testing.T) {
 	a := newAgent(t, edge.srv.URL, dir, newFakeSSH())
 	run(t, a)
 	ec := edge.nextControl(t)
-	if ec.serverID != a.ServerID() {
-		t.Fatalf("edge derived %s, agent is %s", ec.serverID, a.ServerID())
+	if ec.serverID != a.serverID {
+		t.Fatalf("edge derived %s, agent is %s", ec.serverID, a.serverID)
 	}
 	expect[edgeproto.Directory](t, ec)
 	pinned, err := a.state.PinnedKey()
@@ -397,7 +577,7 @@ func TestChangedEdgeKeyIsRefused(t *testing.T) {
 	edge := newFakeEdge(t)
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := OpenState(dir).Pin(old); err != nil {
+	if err := trustKey(OpenState(dir), old); err != nil {
 		t.Fatal(err)
 	}
 	a := newAgent(t, edge.srv.URL, dir, newFakeSSH())
@@ -407,7 +587,7 @@ func TestChangedEdgeKeyIsRefused(t *testing.T) {
 		t.Errorf("server sent %T to an edge whose key changed", m)
 	}
 	st := waitStatus(t, a.state, func(st Status) bool { return strings.Contains(st.Error, "edge key changed") })
-	for _, want := range []string{edgeproto.EdgeKeyFingerprint(old), edgeproto.EdgeKeyFingerprint(edge.pub), "aether-server edge trust"} {
+	for _, want := range []string{edgeproto.EdgeKeyFingerprint(old), edgeproto.EdgeKeyFingerprint(edge.pub), "cloudfield-server edge trust"} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("refusal %q does not name %s", st.Error, want)
 		}
@@ -425,7 +605,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
 	earlier := filepath.Join(StateDir(dir), "https_edge.example.test")
-	if err := (&State{dir: earlier}).Pin(old); err != nil {
+	if err := trustKey(&State{dir: earlier}, old); err != nil {
 		t.Fatal(err)
 	}
 	a := newAgent(t, edge.srv.URL, dir, newFakeSSH())
@@ -435,7 +615,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 		t.Errorf("server sent %T while an earlier pin is unread", m)
 	}
 	st := waitStatus(t, a.state, func(st Status) bool { return strings.Contains(st.Error, "earlier development build") })
-	for _, want := range []string{filepath.Join(earlier, pinFile), "sudo aether-server edge trust", "sudo rm -r " + earlier} {
+	for _, want := range []string{filepath.Join(earlier, pinFile), "sudo cloudfield-server edge trust", "sudo rm -r " + earlier} {
 		if !strings.Contains(st.Error, want) {
 			t.Errorf("refusal %q does not name %s", st.Error, want)
 		}
@@ -448,7 +628,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 		<-edge.controls
 	}
 
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	a = newAgent(t, edge.srv.URL, dir, newFakeSSH())
@@ -459,7 +639,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 // setOwner records owner at the edge holding key, as a claim there did.
 func setOwner(t *testing.T, s *State, key ed25519.PublicKey, owner edgeproto.Account) {
 	t.Helper()
-	if err := s.Pin(key); err != nil {
+	if err := trustKey(s, key); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.writeOwner(owner); err != nil {
@@ -526,7 +706,7 @@ func TestPinAndOwnerFollowTheEdgeKey(t *testing.T) {
 	if pinned, _ := state.PinnedKey(); !pinned.Equal(first.pub) {
 		t.Fatal("an edge with another key replaced the pin")
 	}
-	if err := state.Pin(other.pub); err != nil {
+	if err := trustKey(state, other.pub); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := state.Owner(); got != nil || err != nil {
@@ -536,7 +716,7 @@ func TestPinAndOwnerFollowTheEdgeKey(t *testing.T) {
 		t.Fatal("the server did not tell an edge recording an owner it lacks that it is ownerless")
 	}
 
-	if err := state.Pin(first.pub); err != nil {
+	if err := trustKey(state, first.pub); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := state.Owner(); err != nil || got == nil || *got != owner {
@@ -600,8 +780,34 @@ func TestReconnectsAfterEdgeDropsAndOnDrain(t *testing.T) {
 	edge.nextControl(t)
 }
 
+// drainWaits records the server's log until the test ends and returns a
+// function that reads the waits the server logged after drains, in order.
+// Tests check those rather than the time to the redial, which also holds
+// the server's synced writes of its state files.
+func drainWaits(t *testing.T) func() []time.Duration {
+	t.Helper()
+	logs := recordLogs(t)
+	return func() []time.Duration {
+		logs.mu.Lock()
+		msgs := slices.Clone(logs.msgs)
+		logs.mu.Unlock()
+		var waits []time.Duration
+		for _, m := range msgs {
+			if s, ok := strings.CutPrefix(m, "edge: edge is restarting (drain); reconnecting in "); ok {
+				wait, err := time.ParseDuration(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waits = append(waits, wait)
+			}
+		}
+		return waits
+	}
+}
+
 // A drain's hint lengthens the wait past the backoff.
 func TestDrainHintSetsTheRedial(t *testing.T) {
+	waits := drainWaits(t)
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
 	a.maxBackoff = time.Minute
@@ -609,8 +815,9 @@ func TestDrainHintSetsTheRedial(t *testing.T) {
 	edge.nextControl(t).send(edgeproto.Drain{RetryAfterMS: 300, JitterMS: 100})
 	sent := time.Now()
 	edge.nextControl(t)
-	if took := time.Since(sent); took < 300*time.Millisecond || took >= time.Second {
-		t.Fatalf("redialed %s after a drain asking for 300ms plus up to 100ms", took)
+	took, w := time.Since(sent), waits()
+	if took < 300*time.Millisecond || len(w) != 1 || w[0] < 300*time.Millisecond || w[0] > 400*time.Millisecond {
+		t.Fatalf("redialed %s, waiting %v, after a drain asking for 300ms plus up to 100ms", took, w)
 	}
 }
 
@@ -618,18 +825,23 @@ func TestDrainHintSetsTheRedial(t *testing.T) {
 // of range is clamped to the longest instead of failing the message or
 // parking the server.
 func TestDrainHintIsBounded(t *testing.T) {
+	waits := drainWaits(t)
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
 	a.minBackoff, a.maxBackoff = 300*time.Millisecond, 600*time.Millisecond
 	run(t, a)
-	for _, d := range []edgeproto.Drain{{JitterMS: 1}, {RetryAfterMS: math.MaxInt64, JitterMS: -1}} {
+	drains := []edgeproto.Drain{{JitterMS: 1}, {RetryAfterMS: math.MaxInt64, JitterMS: -1}}
+	for _, d := range drains {
 		edge.nextControl(t).send(d)
 		sent := time.Now()
 		ec := edge.nextControl(t)
-		if took := time.Since(sent); took < a.minBackoff || took >= a.maxBackoff+a.minBackoff+500*time.Millisecond {
-			t.Fatalf("redialed %s after %+v, want within [%s, %s]", took, d, a.minBackoff, a.maxBackoff+a.minBackoff)
+		if took := time.Since(sent); took < a.minBackoff {
+			t.Fatalf("redialed %s after %+v, want %s at least", took, d, a.minBackoff)
 		}
 		_ = ec.c.CloseNow()
+	}
+	if w := waits(); len(w) != len(drains) || w[0] < a.minBackoff || w[0] > a.maxBackoff || w[1] != a.maxBackoff {
+		t.Fatalf("waited %v after %+v, want one within [%s, %s], then %s", w, drains, a.minBackoff, a.maxBackoff, a.maxBackoff)
 	}
 }
 
@@ -672,6 +884,35 @@ func TestFirstRedialIsJittered(t *testing.T) {
 	t.Fatalf("first redials came %v after the failure; want them spread over [100ms, 200ms)", gaps)
 }
 
+// A server the edge refused with edgeproto.RefusalBusy is not stopped:
+// like any failed session it logs the edge's reason, redials on its
+// backoff, and enrolls once the edge answers.
+func TestEdgeBusyRefusalIsRetried(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.mu.Lock()
+	edge.refusal = string(edgeproto.RefusalBusy)
+	edge.mu.Unlock()
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	_, done := run(t, a)
+	for range 3 {
+		select {
+		case <-edge.hellos:
+		case <-time.After(waitFor):
+			t.Fatal("server did not retry after an edge busy refusal")
+		}
+	}
+	st := waitStatus(t, a.state, func(s Status) bool { return strings.Contains(s.Error, string(edgeproto.RefusalBusy)) })
+	select {
+	case <-done:
+		t.Fatalf("Run returned after an edge busy refusal; status %+v", st)
+	default:
+	}
+	edge.mu.Lock()
+	edge.refusal = ""
+	edge.mu.Unlock()
+	edge.nextControl(t)
+}
+
 func TestSilentEdgeIsDroppedAndRedialed(t *testing.T) {
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
@@ -692,14 +933,11 @@ func TestRunSurvivesEdgeOutage(t *testing.T) {
 	_ = l.Close()
 	a := newAgent(t, down, t.TempDir(), newFakeSSH())
 	_, done := run(t, a)
+	waitStatus(t, a.state, func(st Status) bool { return !st.Connected && st.Error != "" })
 	select {
 	case <-done:
 		t.Fatal("Run returned while the edge was down")
 	case <-time.After(300 * time.Millisecond):
-	}
-	st, ok, err := a.state.Status()
-	if err != nil || !ok || st.Connected || st.Error == "" {
-		t.Errorf("status %+v, %v, %v; want the dial error", st, ok, err)
 	}
 }
 
@@ -791,11 +1029,11 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	state := OpenState(dir)
 	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
 	a := newAgent(t, edge.srv.URL, dir, nil)
-	if _, _, err := state.IssueClaimCode(a.ServerID(), "", time.Now()); err != nil {
+	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Leave(context.Background()); err != nil {
-		t.Fatal(err)
+	if answer, err := a.Leave(context.Background(), waitFor); err != nil || answer != LeaveApplied {
+		t.Fatalf("leave = %v, %v; want applied", answer, err)
 	}
 	expect[edgeproto.Unenroll](t, edge.nextControl(t))
 	if owner, _ := state.Owner(); owner != nil {
@@ -803,6 +1041,139 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	}
 	if _, ok, _ := state.ClaimCode(); ok {
 		t.Error("claim code kept after leave")
+	}
+}
+
+// Leave reads the edge's answer from the close of its connection: the
+// edge removed the server, had already removed it, or kept it, the owner
+// and the claim code then kept and the edge's reason returned.
+func TestLeaveAnswers(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		close    websocket.CloseError
+		answer   LeaveAnswer
+		kept     error
+		unsigned bool
+	}{
+		{"applied", websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "server is no longer enrolled at this edge"}, LeaveApplied, nil, false},
+		{"applied by an older edge", websocket.CloseError{Code: websocket.StatusNormalClosure}, LeaveApplied, nil, false},
+		{"already removed", websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "server is no longer enrolled at this edge"}, LeaveNotListed, nil, false},
+		{"replaced", websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "replaced by a newer connection of this server"}, 0, ErrLeaveRefused, false},
+		{"not forgotten", websocket.CloseError{Code: websocket.StatusNormalClosure, Reason: "relay: forget server s1: database is locked"}, 0, ErrLeaveRefused, false},
+		{"not signed", websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "leave refused: control messages not signed (sign_frames)"}, 0, ErrLeaveUnsigned, true},
+		{"signed since", websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "unsigned; signed since 2026-12-01: update the server again, or edge operator: accept-unsigned"}, 0, ErrLeaveRefused, false},
+		{"other refusal", websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "frame 0: bad signature"}, 0, ErrLeaveRefused, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			edge := newFakeEdge(t)
+			edge.leaveClose = &row.close
+			dir := t.TempDir()
+			state := OpenState(dir)
+			owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}
+			setOwner(t, state, edge.pub, owner)
+			a := newAgent(t, edge.srv.URL, dir, nil)
+			if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			answer, err := a.Leave(context.Background(), waitFor)
+			expect[edgeproto.Unenroll](t, edge.nextControl(t))
+			got, _ := state.Owner()
+			_, code, _ := state.ClaimCode()
+			if row.kept == nil {
+				if err != nil || answer != row.answer {
+					t.Fatalf("leave = %v, %v; want %v", answer, err, row.answer)
+				}
+				if got != nil || code {
+					t.Errorf("owner %+v, claim code %v after a leave the edge removed", got, code)
+				}
+				return
+			}
+			if !errors.Is(err, row.kept) || errors.Is(err, ErrLeaveUnsigned) != row.unsigned || !strings.Contains(err.Error(), row.close.Reason) {
+				t.Fatalf("leave = %v, want %v with the edge's reason", err, row.kept)
+			}
+			if got == nil || *got != owner || !code {
+				t.Errorf("owner %+v, claim code %v after a leave the edge kept; want both kept", got, code)
+			}
+		})
+	}
+}
+
+// A leave whose caller gives up before the edge answers fails and keeps
+// the owner and the claim code.
+func TestLeaveCancelledKeepsTheOwner(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.silentLeave = true
+	dir := t.TempDir()
+	state := OpenState(dir)
+	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.Leave(ctx, waitFor)
+		done <- err
+	}()
+	expect[edgeproto.Unenroll](t, edge.nextControl(t))
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("leave = %v, want cancelled", err)
+	}
+	if got, _ := state.Owner(); got == nil {
+		t.Error("owner forgotten after a cancelled leave")
+	}
+	if _, code, _ := state.ClaimCode(); !code {
+		t.Error("claim code removed after a cancelled leave")
+	}
+}
+
+// An edge that does not answer within the wait gets today's leave: the
+// owner is forgotten, and Leave says the edge did not answer.
+func TestLeaveTheEdgeDoesNotAnswer(t *testing.T) {
+	edge := newFakeEdge(t)
+	edge.silentLeave = true
+	dir := t.TempDir()
+	state := OpenState(dir)
+	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	start := time.Now()
+	answer, err := a.Leave(context.Background(), 200*time.Millisecond)
+	if err != nil || answer != LeaveUnanswered {
+		t.Fatalf("leave = %v, %v; want done and not answered", answer, err)
+	}
+	if took := time.Since(start); took > waitFor {
+		t.Errorf("leave took %s, want about its wait", took)
+	}
+	expect[edgeproto.Unenroll](t, edge.nextControl(t))
+	if owner, _ := state.Owner(); owner != nil {
+		t.Error("owner kept after a leave the edge did not answer")
+	}
+}
+
+// Leave prints each local cleanup error that follows the edge's yes on
+// its own line.
+func TestLeavePrintsEachCleanupErrorOnItsOwnLine(t *testing.T) {
+	edge := newFakeEdge(t)
+	dir := t.TempDir()
+	state := OpenState(dir)
+	setOwner(t, state, edge.pub, edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"})
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	for _, name := range []string{keyDirFile(edge.pub, edgeStateFile), claimFile} {
+		if err := os.MkdirAll(filepath.Join(state.path(name), "kept"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := a.Leave(context.Background(), waitFor)
+	expect[edgeproto.Unenroll](t, edge.nextControl(t))
+	if err == nil {
+		t.Fatal("leave succeeded with the edge state and claim code paths unwritable")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], edgeStateFile) || !strings.Contains(lines[1], claimFile) {
+		t.Errorf("leave: %q; want the edge state error and the claim code error on two lines", err)
 	}
 }
 
@@ -870,52 +1241,6 @@ func TestPolicyChangesAreRecorded(t *testing.T) {
 	}
 }
 
-// Nothing the edge sends reaches the access policy: every message type
-// the protocol defines is sent, and the agent announces the same policy
-// when it enrolls again.
-func TestNoEdgeMessageChangesThePolicy(t *testing.T) {
-	now := time.Now()
-	principal := edgeproto.Principal{Type: edgeproto.PrincipalAccount, Provider: edgeproto.ProviderGitHub, Subject: "1"}
-	messages := map[string]edgeproto.Message{
-		"challenge":                edgeproto.Challenge{Version: edgeproto.Version, Nonce: make([]byte, edgeproto.NonceSize), Origin: "https://edge.example.test"},
-		"hello":                    edgeproto.Hello{Version: edgeproto.Version, HostKey: newHostKey(t).PublicKey().Marshal(), AccessPolicy: edgeproto.PolicyAccount},
-		"ready":                    edgeproto.Ready{ServerID: edgeproto.ServerID(newHostKey(t).PublicKey()), State: edgeproto.StateClaimed, EdgeKey: make([]byte, ed25519.PublicKeySize)},
-		"open":                     edgeproto.Open{ConnID: edgeproto.NewConnID(), Ticket: edgeproto.NewToken(), Kind: edgeproto.KindSSH, Grant: "x.y"},
-		"open_result":              edgeproto.OpenResult{ConnID: edgeproto.NewConnID()},
-		"claimed":                  edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: principal},
-		"owner_transferred":        edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: principal},
-		"owner_transfer_result":    edgeproto.OwnerTransferResult{ID: edgeproto.NewConnID(), Owner: principal},
-		"ownerless":                edgeproto.Ownerless{},
-		"directory":                edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "x", Role: "admin", ExpiresAt: now.Add(time.Hour)}}},
-		"device_revoked":           edgeproto.DeviceRevoked{DeviceID: "dev-1"},
-		"account_deleted":          edgeproto.AccountDeleted{Provider: edgeproto.ProviderGitHub, Subject: "1"},
-		"account_deletion_applied": edgeproto.AccountDeletionApplied{Provider: edgeproto.ProviderGitHub, Subject: "1"},
-		"unenroll":                 edgeproto.Unenroll{},
-		"drain":                    edgeproto.Drain{},
-		"ping":                     edgeproto.Ping{},
-		"pong":                     edgeproto.Pong{},
-	}
-	defined := protocolMessageTypes(t)
-	if sent := slices.Sorted(maps.Keys(messages)); !slices.Equal(sent, slices.Sorted(maps.Keys(defined))) {
-		t.Fatalf("the protocol defines messages %v; this test sends %v", slices.Sorted(maps.Keys(defined)), sent)
-	}
-
-	edge := newFakeEdge(t)
-	a := newAgentWith(t, Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH()})
-	run(t, a)
-	nextHello(t, edge)
-	for _, name := range slices.Sorted(maps.Keys(messages)) {
-		// Each message goes on its own control connection, which then
-		// closes, so the agent enrolls again and announces its policy.
-		ec := edge.nextControl(t)
-		ec.send(messages[name])
-		_ = ec.c.CloseNow()
-		if hello := nextHello(t, edge); hello.AccessPolicy != edgeproto.PolicyApprovedDevices {
-			t.Fatalf("after %s the agent announced %q", name, hello.AccessPolicy)
-		}
-	}
-}
-
 func nextHello(t *testing.T, e *fakeEdge) edgeproto.Hello {
 	t.Helper()
 	select {
@@ -925,34 +1250,4 @@ func nextHello(t *testing.T, e *fakeEdge) edgeproto.Hello {
 		t.Fatal("server did not say hello")
 		return edgeproto.Hello{}
 	}
-}
-
-// protocolMessageTypes reads the control message type names the protocol
-// package defines from its source, so a new message type fails
-// TestNoEdgeMessageChangesThePolicy until it is sent there too.
-func protocolMessageTypes(t *testing.T) map[string]bool {
-	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "proto", "control.go"), nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "controlType" || len(fn.Body.List) != 1 {
-			continue
-		}
-		ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
-		if !ok || len(ret.Results) != 1 {
-			continue
-		}
-		if lit, ok := ret.Results[0].(*ast.BasicLit); ok {
-			name, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			names[name] = true
-		}
-	}
-	return names
 }

@@ -23,8 +23,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // The three tools, as an agent sees them.
@@ -67,18 +67,23 @@ func main() {
 	}
 }
 func coordinate(ctx context.Context) error {
-	dir := coordtransport.MountDir
 	command := coordtransport.BinaryPath
 	args := []string{"mcp"}
 	say("assets:manual-mcp")
-	if err := reportDir(dir); err != nil {
-		return err
-	}
-	if err := reportMount(dir); err != nil {
-		return err
-	}
-	if err := reportReadOnly(dir); err != nil {
-		return err
+	for _, dir := range []string{coordtransport.MountDir, coordtransport.CloudfieldMountDir} {
+		if err := reportDir(dir); err != nil {
+			return err
+		}
+		if err := reportMount(dir); err != nil {
+			return err
+		}
+		if err := reportReadOnly(dir); err != nil {
+			return err
+		}
+		if _, err := os.ReadFile(filepath.Join(dir, "co-authors")); err != nil {
+			return err
+		}
+		say("read:%s/co-authors", dir)
 	}
 	if err := reportMode(command); err != nil {
 		return err

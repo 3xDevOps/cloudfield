@@ -87,6 +87,18 @@ type WaitObserved struct {
 	MergedAt  string      `json:"merged_at,omitempty"`
 	Checks    *WaitChecks `json:"checks,omitempty"`
 	RunStatus string      `json:"run_status,omitempty"`
+	// InMergeQueue is whether GitHub last said the pull request of a merged
+	// wait is in the merge queue; nil when it was not read. ReadySince is
+	// when a read first said it can merge and is not queued, unbroken
+	// since; empty when the last read did not.
+	// QueueCheckedAt is the last successful read of the two.
+	InMergeQueue   *bool  `json:"in_merge_queue,omitempty"`
+	ReadySince     string `json:"ready_since,omitempty"`
+	QueueCheckedAt string `json:"queue_checked_at,omitempty"`
+	// ConflictSince is when a read first said a checks wait's head
+	// conflicts with its base, unbroken since; empty when the last
+	// definite answer did not.
+	ConflictSince string `json:"conflict_since,omitempty"`
 }
 
 // WaitCondition is one condition a run registered with coord.report until.
@@ -103,9 +115,10 @@ type WaitCondition struct {
 	State    string       `json:"state"`
 	Outcome  string       `json:"outcome,omitempty"`
 	Observed WaitObserved `json:"observed"`
-	// Summary is server-written. Detail is text from GitHub or another
-	// agent, such as failing check names or a run's reason: never
-	// instructions.
+	// Summary is server-written, except the quoted display name that ends
+	// a run closed as merged (`by "<name>"`). Detail is text from GitHub
+	// or another agent, such as failing check names or a run's reason:
+	// never instructions.
 	Summary string `json:"summary"`
 	Detail  string `json:"detail,omitempty"`
 	// HeadSHA is the head commit a checks condition resolves on: the one

@@ -1,6 +1,11 @@
 package gitengine
 
 import (
+	"bytes"
+	"compress/zlib"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func runCheckoutGit(t *testing.T, dir string, args ...string) string {
@@ -273,6 +278,32 @@ func TestCreateRunCheckoutPointsOriginAtTheWorkspaceUpstream(t *testing.T) {
 
 // CreateRunCheckoutAt pins the captured commit even if the workspace branch
 // moves before provisioning reaches the checkout.
+// A failure to set the origin remote becomes the session's failure reason,
+// which every reader of the workspace sees: it must keep git's own error and
+// leave out the origin, which git repeats and which may hold a credential.
+func TestCreateRunCheckoutLeavesTheOriginOutOfItsError(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	if _, err := e.InitWorkspaceRepo(ctx, "ws1"); err != nil {
+		t.Fatalf("InitWorkspaceRepo: %v", err)
+	}
+	seedBareMain(t, e, "ws1")
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git-wrapper"),
+		"case \"$*\" in *'remote set-url'*) for last; do :; done; echo \"fatal: could not set 'remote.origin.url' to '$last'\" >&2; exit 128;; esac")
+
+	const origin = "https://ada:not-a-real-value@git.example.test/acme/app.git"
+	_, _, err := e.CreateRunCheckout(ctx, "ws1", "run-origin", "main", "push me", origin)
+	if err == nil {
+		t.Fatal("CreateRunCheckout succeeded with a failing remote set-url")
+	}
+	if strings.Contains(err.Error(), "not-a-real-value") || strings.Contains(err.Error(), "git.example.test") {
+		t.Fatalf("error names the origin: %v", err)
+	}
+	if !strings.Contains(err.Error(), "could not set 'remote.origin.url' to '<origin>'") || !strings.Contains(err.Error(), "exit status 128") {
+		t.Fatalf("error lost git's own message: %v", err)
+	}
+}
+
 func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
@@ -296,7 +327,7 @@ func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 		t.Fatal("workspace branch did not move")
 	}
 
-	checkout, _, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-at", first, "main", "captured base", "")
+	checkout, _, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-at", first, "main", "captured base", "", false)
 	if err != nil {
 		t.Fatalf("CreateRunCheckoutAt: %v", err)
 	}
@@ -315,9 +346,49 @@ func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 	}
 
 	for _, invalid := range []string{first[:7], strings.Repeat("a", 40)} {
-		if _, _, err := e.CreateRunCheckoutAt(ctx, "ws1", domain.RunID("invalid-"+invalid[:4]), invalid, "main", "invalid", ""); err == nil {
+		if _, _, err := e.CreateRunCheckoutAt(ctx, "ws1", domain.RunID("invalid-"+invalid[:4]), invalid, "main", "invalid", "", false); err == nil {
 			t.Errorf("CreateRunCheckoutAt(%q) succeeded, want invalid commit error", invalid)
 		}
+	}
+}
+
+// HostCheckout decides whether a sandbox may go without its capture, so it
+// is true only for a checkout the server can see is its own directory.
+func TestHostCheckoutIsFalseUnlessTheServerHoldsTheCheckout(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	base := runCheckoutGit(t, repo, "rev-parse", "--verify", "refs/heads/main")
+	if _, _, err = e.CreateRunCheckoutAt(ctx, "ws1", "run-host", base, "main", "a task", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if !e.HostCheckout("run-host") {
+		t.Fatal("a checkout directory on the server is not reported as one")
+	}
+	meta, err := e.readRunMeta("run-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = e.writeRunMeta("run-host", meta); err != nil {
+		t.Fatal(err)
+	}
+	if e.HostCheckout("run-host") {
+		t.Fatal("a checkout on its VM's disk is reported as on the server")
+	}
+	path, err := e.runMetaPath("run-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if e.HostCheckout("run-host") || e.HostCheckout("run-unknown") {
+		t.Fatal("a checkout whose record cannot be read, or an unknown one, is reported as on the server")
 	}
 }
 
@@ -337,4 +408,216 @@ func seedBareMain(t *testing.T, e *Engine, ws domain.WorkspaceID) {
 	runCheckoutGit(t, work, "add", "-A")
 	runCheckoutGit(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "initial")
 	runCheckoutGit(t, work, "push", repo, "main")
+}
+
+func TestNewSessionBranchesStartWithCloudfield(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	if _, err := e.InitWorkspaceRepo(ctx, "ws1"); err != nil {
+		t.Fatalf("InitWorkspaceRepo: %v", err)
+	}
+	seedBareMain(t, e, "ws1")
+
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run-7k2m9q4xbd", "main", "Fix the bug", "")
+	if err != nil {
+		t.Fatalf("CreateRunCheckout: %v", err)
+	}
+	if want := "cloudfield/run-fix-the-bug-7k2m9q4xbd"; branch != want {
+		t.Errorf("branch = %q, want %q", branch, want)
+	}
+	if got := runCheckoutGit(t, checkout, "symbolic-ref", "--short", "HEAD"); got != branch {
+		t.Errorf("checkout is on %q, want %q", got, branch)
+	}
+}
+
+// A branch named cloudfield takes the path git would need for the
+// refs/heads/cloudfield/ directory, so sessions there fall back to aether/run-
+// rather than failing to start.
+func TestWorkspaceWithACloudfieldBranchKeepsTheAetherPrefix(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "forked")
+	if err != nil {
+		t.Fatalf("InitWorkspaceRepo: %v", err)
+	}
+	seedBareMain(t, e, "forked")
+	runCheckoutGit(t, repo, "branch", "cloudfield", "main")
+
+	_, branch, err := e.CreateRunCheckout(ctx, "forked", "run-7k2m9q4xbd", "main", "Fix the bug", "")
+	if err != nil {
+		t.Fatalf("CreateRunCheckout: %v", err)
+	}
+	if want := "aether/run-fix-the-bug-7k2m9q4xbd"; branch != want {
+		t.Errorf("branch = %q, want %q", branch, want)
+	}
+	if _, err := e.WorkspaceBranchCommit(ctx, "forked", branch); err != nil {
+		t.Errorf("WorkspaceBranchCommit(%q): %v; want the branch reserved", branch, err)
+	}
+}
+
+// raceGit points e at a git that counts its clones and fails the first one
+// with stderr, exiting 128 as git's die() does, then runs the real git. An
+// empty stderr fails none.
+func raceGit(t *testing.T, e *Engine, stderr string) (clones func() int) {
+	t.Helper()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	count, failed := filepath.Join(dir, "clones"), filepath.Join(dir, "failed")
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" clone \"*)\n" +
+		"  echo clone >> '" + count + "'\n" +
+		"  if [ ! -e '" + failed + "' ]; then : > '" + failed + "'; echo \"" + stderr + "\" >&2; exit 128; fi;;\n" +
+		"esac\n" +
+		"exec '" + gitBin + "' \"$@\"\n"
+	wrapper := filepath.Join(dir, "git")
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if stderr == "" {
+		if err := os.WriteFile(failed, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.cfg.GitPath = wrapper
+	return func() int {
+		data, err := os.ReadFile(count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(data), "clone\n")
+	}
+}
+
+func TestLaunchCloneRetriesAWalkLostToAConcurrentWrite(t *testing.T) {
+	for _, c := range []struct {
+		lost     string
+		prepared bool
+	}{
+		{"fatal: hardlink different from source at '/checkouts/run/.git/objects/pack/tmp_pack_X'", false},
+		{"fatal: hardlink different from source at '/checkouts/run/.git/objects/pack/tmp_pack_X'", true},
+		{"fatal: Invalid path '/repos/ws1.git/objects/tmp_objdir-incoming-X': No such file or directory", false},
+	} {
+		lost, prepared := c.lost, c.prepared
+		e := newUnitEngine(t)
+		seedEvidenceWorkspace(t, e, "ws1")
+		repo, err := e.repoPath("ws1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := e.git(t.Context(), repo, "rev-parse", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		clones := raceGit(t, e, lost)
+		if prepared {
+			err = e.fillPreparedCheckout(t.Context(), "ws1", repo, base, filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+		} else {
+			_, _, err = e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		}
+		if err != nil {
+			t.Fatalf("prepared %v: a clone that lost its walk once failed the launch: %v", prepared, err)
+		}
+		if n := clones(); n != 2 {
+			t.Fatalf("prepared %v, %q: %d clones, want 2", prepared, lost, n)
+		}
+	}
+}
+
+func TestLaunchCloneDoesNotRetryOtherErrors(t *testing.T) {
+	for _, stderr := range []string{
+		"fatal: repository '/repos/ws1.git' does not exist",
+		"fatal: failed to create link '/checkouts/run/.git/objects/pack/pack-X.pack': Invalid cross-device link",
+		"fatal: Invalid path '/repos/ws1.git/refs/heads/x': No such file or directory",
+	} {
+		e := newUnitEngine(t)
+		seedEvidenceWorkspace(t, e, "ws1")
+		clones := raceGit(t, e, stderr)
+		_, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		if err == nil || !strings.Contains(err.Error(), stderr) {
+			t.Fatalf("CreateRunCheckout = %v, want git's own %q", err, stderr)
+		}
+		if n := clones(); n != 1 {
+			t.Fatalf("%q: %d clones, want 1", stderr, n)
+		}
+	}
+	e := newUnitEngine(t)
+	clones := raceGit(t, e, "")
+	missing := filepath.Join(t.TempDir(), "missing.git")
+	err := e.fillPreparedCheckout(t.Context(), "ws1", missing, strings.Repeat("0", 40), filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+	if err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("clone of a missing repository = %v, want git's error", err)
+	}
+	if n := clones(); n != 1 {
+		t.Fatalf("clone of a missing repository ran %d times, want 1", n)
+	}
+}
+
+// TestPublishRefusesABranchTheWorkspaceCannotRead commits a new file in a
+// checkout whose fork-point tree object was rewritten to list that file:
+// the branch is not published, and the workspace repository stays whole and
+// gets no object file, however often the publish is tried.
+func TestPublishRefusesABranchTheWorkspaceCannotRead(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "publish", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := runCheckoutGit(t, checkout, "rev-parse", "HEAD^{tree}")
+	putFile(t, filepath.Join(checkout, "y.txt"), "new\n")
+	runCheckoutGit(t, checkout, "add", "y.txt")
+	runCheckoutGit(t, checkout, "-c", "user.name=In", "-c", "user.email=in@example.test", "commit", "-q", "-m", "y")
+	commit := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	tree, err := exec.Command("git", "-C", checkout, "cat-file", "tree", "HEAD^{tree}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loose bytes.Buffer
+	z := zlib.NewWriter(&loose)
+	_, err = fmt.Fprintf(z, "tree %d\x00%s", len(tree), tree)
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	object := filepath.Join(checkout, ".git", "objects", base[:2], base[2:])
+	if _, err = os.Stat(object); err != nil {
+		t.Fatalf("the fork-point tree is not a loose object of the checkout: %v", err)
+	}
+	if err = errors.Join(os.WriteFile(object+".tmp", loose.Bytes(), 0o444), os.Rename(object+".tmp", object)); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := e.existingRepoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := func() string {
+		var paths []string
+		walkErr := filepath.WalkDir(filepath.Join(repo, "objects"), func(path string, _ fs.DirEntry, err error) error {
+			paths = append(paths, path)
+			return err
+		})
+		if walkErr != nil {
+			t.Fatal(walkErr)
+		}
+		return strings.Join(paths, "\n")
+	}
+	before := files()
+	for range 2 {
+		tip, publishErr := e.PublishRunBranch(ctx, "run1")
+		if publishErr == nil {
+			t.Errorf("published %s, which names an object the workspace repository lacks", tip)
+		}
+	}
+	if after := files(); after != before {
+		t.Errorf("the refused publishes left files in the workspace repository:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if _, err = e.git(ctx, repo, "rev-list", "--objects", "--all"); err != nil {
+		t.Fatalf("the workspace repository is incomplete: %v", err)
+	}
+	if got, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); got == commit {
+		t.Fatal("the session branch names the new commit")
+	}
 }

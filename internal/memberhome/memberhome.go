@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // Manager owns persistent member homes and separately reclaimable cache pools.
@@ -25,6 +25,18 @@ type Manager struct {
 	// archived holds the members whose home Archive moved, so a write
 	// that passed its checks before the move cannot create a new home.
 	archived map[domain.MemberID]bool
+	// apiKeyLogins caches claudeAPIKeyLogin by the file it read.
+	apiKeyLogins map[domain.MemberID]apiKeyLoginRead
+	// definedLogins are the login paths of server-wide agent definitions,
+	// set by GuardLoginPaths before the manager serves.
+	definedLogins []string
+}
+
+// GuardLoginPaths adds home-relative login paths that sessions mount, those
+// of the server-wide agent definitions, to the ones Files refuses to replace,
+// move or delete. Call it before the manager serves.
+func (m *Manager) GuardLoginPaths(paths []string) {
+	m.definedLogins = append(m.definedLogins, paths...)
 }
 
 // New creates a manager with separate home and cache roots. Neither root is

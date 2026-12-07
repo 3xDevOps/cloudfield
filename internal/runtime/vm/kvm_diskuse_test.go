@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // TestKVMDiskUseFollowsWhatTheGuestKeeps writes to a VM's raw data disk and
@@ -86,7 +86,7 @@ func TestKVMHoldStopsAWriterThatLeftTheFrozenSession(t *testing.T) {
 	key := fmt.Sprintf("run-vmhold-%x", time.Now().Unix())
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), domain.RunID(key)) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "")
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

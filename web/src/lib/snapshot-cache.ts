@@ -1,5 +1,6 @@
 import type { GatewayCapabilities, MemberList, Run, ServerInfo, Workspace } from '@/lib/types'
 import type { RootStore } from '@/store'
+import type { RunsLeft, SubsessionsLeft } from '@/store/runs'
 
 // docs/privacy.md#what-the-app-stores-on-the-phone says what this holds.
 const keyPrefix = 'aether.snapshot.v1:'
@@ -10,7 +11,10 @@ interface Saved {
   identity: string
   info: Omit<ServerInfo, 'disk' | 'diskError'>
   workspaces: Omit<Workspace, 'origin'>[]
-  runs: Run[]
+  /** Each with what the server counted under it past the runs saved here. */
+  runs: (Run & { subsessionsLeft?: SubsessionsLeft })[]
+  /** Absent from an entry saved before lists were paged. */
+  runsLeft?: Record<string, RunsLeft>
   members: MemberList
   capabilities: GatewayCapabilities | null
 }
@@ -71,6 +75,7 @@ export function saveSnapshot(store: RootStore): void {
       // An estimate is not the server's time; painting derives it again.
       status_changed_at: stateChangedAtEstimated ? undefined : stateChangedAt,
     })),
+    runsLeft: s.runsLeft,
     members,
     capabilities: s.capabilities,
   }
@@ -120,6 +125,11 @@ export function paintSnapshot(store: RootStore): void {
   s.setMemberList(saved.members)
   // Display only: a live snapshot must replace these whatever their order.
   s.setRuns(saved.runs.map((run) => ({ ...run, status_seq: 0 })))
+  // The saved runs are a part of what the server held: its counts of the rest paint with them.
+  store.setState((painted) => ({
+    runsLeft: saved.runsLeft ?? {},
+    runs: Object.fromEntries(saved.runs.flatMap((run) => (painted.runs[run.id] ? [[run.id, { ...painted.runs[run.id], subsessionsLeft: run.subsessionsLeft }]] : []))),
+  }))
   s.seedPaused(Object.fromEntries(saved.runs.filter((r) => r.paused !== undefined).map((r) => [r.id, r.paused === true])))
   store.setState({ hydrated: true, staleSince: saved.savedAt })
 }

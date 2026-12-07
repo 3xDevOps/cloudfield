@@ -3,17 +3,18 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/harness"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func writeHomeFile(t *testing.T, home, rel, content string) {
@@ -52,7 +53,7 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		writeHomeFile(t, memberHome, rel, content)
 	}
 
-	cid, err := e.sched.createAssistantContainer(ctx, e.member.ID)
+	cid, _, err := e.sched.createAssistantContainer(ctx, e.member.ID, assistantCreationKey(e.member.ID))
 	if err != nil {
 		t.Fatalf("createAssistantContainer: %v", err)
 	}
@@ -61,6 +62,9 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := c.spec
+	if want := "assistant-" + string(e.member.ID); spec.Name != want {
+		t.Fatalf("assistant container name %q, want %q, which the runtime prefixes with cloudfield-run-", spec.Name, want)
+	}
 	if spec.Image != e.cfg.StandardImage || spec.TTY || spec.NestedDocker {
 		t.Fatalf("spec image %q tty %v nested docker %v, want the standard image without either", spec.Image, spec.TTY, spec.NestedDocker)
 	}
@@ -73,8 +77,8 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		home:                             {HostPath: AssistantHomeDir(assistantDir, e.member.ID), ContainerPath: home},
 		AssistantCwd:                     {HostPath: AssistantInstructionsDir(assistantDir, e.member.ID), ContainerPath: AssistantCwd, ReadOnly: true},
 		AssistantInstallPath:             {HostPath: filepath.Join(member, "install"), ContainerPath: AssistantInstallPath, ReadOnly: true},
-		"/etc/claude-code":               {HostPath: filepath.Join(member, "policy"), ContainerPath: "/etc/claude-code", ReadOnly: true},
-		"/etc/codex":                     {HostPath: filepath.Join(member, "policy"), ContainerPath: "/etc/codex", ReadOnly: true},
+		"/etc/claude-code":               {HostPath: filepath.Join(member, "policy", "claude-code"), ContainerPath: "/etc/claude-code", ReadOnly: true},
+		"/etc/codex":                     {HostPath: filepath.Join(member, "policy", "codex"), ContainerPath: "/etc/codex", ReadOnly: true},
 		coordtransport.AssistantMountDir: {HostPath: AssistantSocketDir(assistantDir, e.member.ID), ContainerPath: coordtransport.AssistantMountDir, ReadOnly: true},
 	}
 	for _, m := range spec.Mounts {
@@ -102,6 +106,26 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("missing mounts %+v", want)
+	}
+	for dir, files := range map[string]map[string]string{
+		filepath.Join(member, "policy", "claude-code"): {"managed-settings.json": `{"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}`},
+		filepath.Join(member, "policy", "codex"):       {},
+	} {
+		entries, readErr := os.ReadDir(dir)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		got := map[string]string{}
+		for _, entry := range entries {
+			b, fileErr := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if fileErr != nil {
+				t.Fatal(fileErr)
+			}
+			got[entry.Name()] = string(b)
+		}
+		if !maps.Equal(got, files) {
+			t.Errorf("managed settings in %s = %q, want %q", dir, got, files)
+		}
 	}
 	if found, loginErr := e.sched.AssistantLoginFound(e.member.ID, "claude"); loginErr != nil || found {
 		t.Errorf("the member's own sign-in made the assistant ready: %v, %v", found, loginErr)
@@ -318,7 +342,7 @@ func TestDiscardAssistantStateKeepsOnlyTheSignIns(t *testing.T) {
 		}
 	})
 	withCoordination(t, e)
-	cid, err := e.sched.createAssistantContainer(t.Context(), e.member.ID)
+	cid, _, err := e.sched.createAssistantContainer(t.Context(), e.member.ID, assistantCreationKey(e.member.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,6 +446,9 @@ func TestAssistantInstallsOnlyWhenMissing(t *testing.T) {
 	}
 	if want := []runtime.Mount{{HostPath: AssistantInstallDir(assistantDir, e.member.ID, "claude"), ContainerPath: AssistantInstallPath + "/claude"}}; !slices.Equal(installer.Mounts, want) {
 		t.Fatalf("installer mounts %+v, want only the install writable", installer.Mounts)
+	}
+	if want := "assistant-install-" + string(e.member.ID); installer.Name != want {
+		t.Fatalf("install container name %q, want %q", installer.Name, want)
 	}
 	if _, err = e.rt.get(runs[0].id); err == nil {
 		t.Error("the install container still exists")

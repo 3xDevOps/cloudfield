@@ -1,33 +1,34 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 
-	"github.com/3xDevOps/Aether/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/cli"
 )
 
 func init() {
 	register(command{
 		name:  "ssh",
 		short: "open a shell or run a command in a session, through the system ssh",
-		usage: "aether ssh [ssh options] <session-id> [command]",
-		example: "aether ssh run-d6ay38tj8j\n" +
-			"aether ssh run-d6ay38tj8j git status",
+		usage: "cloudfield ssh [ssh options] <session-id> [command]",
+		example: "cloudfield ssh run-d6ay38tj8j\n" +
+			"cloudfield ssh run-d6ay38tj8j git status",
 		run: runSSH,
 	})
 	register(command{
 		name:    "ssh-config",
 		short:   "let ssh, scp and editors reach every session as <session-id>" + cli.RunHostSuffix,
-		usage:   "aether ssh-config",
-		example: "aether ssh-config",
+		usage:   "cloudfield ssh-config",
+		example: "cloudfield ssh-config",
 		run:     runSSHConfig,
 	})
 }
 
-const sshUsage = "usage: aether ssh [ssh options] <session> [command]"
+const sshUsage = "usage: cloudfield ssh [ssh options] <session> [command]"
 
 // runSSH runs the system ssh against a run with the options aether
 // ssh-config would have written, so it needs no ~/.ssh/config. With --stdio
@@ -41,7 +42,7 @@ func runSSH(args []string) error {
 		return err
 	}
 	if _, err = exec.LookPath("ssh"); err != nil {
-		return fmt.Errorf("aether ssh runs the system ssh client: %w", err)
+		return fmt.Errorf(named("cloudfield ssh runs the system ssh client: %w"), err)
 	}
 	// Ctrl-C belongs to ssh, which shares this terminal: without a handler
 	// here the default action would end this process before ssh reported
@@ -51,7 +52,7 @@ func runSSH(args []string) error {
 	code := systemSSH(argv, os.Stdin, os.Stdout, os.Stderr)
 	signal.Stop(interrupts)
 	if code != 0 {
-		os.Exit(code)
+		return exitCode(code)
 	}
 	return nil
 }
@@ -62,7 +63,7 @@ func runSSH(args []string) error {
 func sshArgv(args []string) ([]string, error) {
 	parsed, err := cli.ParseSSHArgs(args)
 	if err != nil {
-		return nil, fmt.Errorf("%w\n%s", err, sshUsage)
+		return nil, fmt.Errorf("%w\n%s", err, named(sshUsage))
 	}
 	run, err := cli.RunHostID(parsed.Host)
 	if err != nil {
@@ -108,7 +109,7 @@ func sshStdio(host string) error {
 		return fmt.Errorf("ssh into %s: %w", run, err)
 	}
 	defer func() { _ = stream.Close() }()
-	if err = cli.TrustRunHostKey(hostKey); err != nil {
+	if err = cli.TrustRunHostKey(hostKey, os.Stderr); err != nil {
 		return err
 	}
 	return copyRawStreams(stream, os.Stdin, os.Stdout, 0)
@@ -116,7 +117,7 @@ func sshStdio(host string) error {
 
 func runSSHConfig(args []string) error {
 	if len(args) != 0 {
-		return fmt.Errorf("usage: aether ssh-config")
+		return errors.New(named("usage: cloudfield ssh-config"))
 	}
 	result, err := cli.InstallSSHConfig()
 	if err != nil {

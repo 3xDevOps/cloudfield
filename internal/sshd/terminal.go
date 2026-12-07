@@ -13,10 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 )
 
 func init() {
@@ -26,6 +27,7 @@ func init() {
 	registerMethod(protocol.MethodTerminalExec, (*Server).terminalExec)
 	registerMethod(protocol.MethodEnvSave, (*Server).environmentSave)
 	registerMethod(protocol.MethodEnvReset, (*Server).environmentReset)
+	registerGuarded(protocol.MethodEnvDraft, permissions.Launch, nil, (*Server).environmentDraft)
 }
 
 func terminalHistoryTarget(s *Server, ctx context.Context, params json.RawMessage) (permissions.Target, *protocol.Error) {
@@ -210,10 +212,14 @@ func (s *Server) serveTerminal(ctx context.Context, member domain.MemberID, st *
 		cols, rows = 80, 24
 	}
 
+	if req.AssistantLogin != "" && req.AgentLogin != "" {
+		_ = writeJSONLine(ch, protocol.TerminalResponse{Code: protocol.CodeInvalidParams, Error: "assistant_login and agent_login cannot both be set"})
+		return
+	}
 	key := ptyhost.TerminalSession(member, tab)
 	s.authorizationMu.Lock()
 	admissionErr := s.checkMember(ctx, member)
-	if admissionErr == nil && req.AssistantLogin == "" {
+	if admissionErr == nil && req.AssistantLogin == "" && req.AgentLogin == "" {
 		if _, admissionErr = s.cfg.Runs.EnsureTerminal(ctx, member); admissionErr == nil {
 			admissionErr = s.cfg.Runs.EnsureTerminalTab(ctx, member, tab, cols, rows)
 		}
@@ -223,6 +229,17 @@ func (s *Server) serveTerminal(ctx context.Context, member domain.MemberID, st *
 	// the assistant's own lock orders it with the member's removal.
 	if admissionErr == nil && req.AssistantLogin != "" {
 		admissionErr = s.startAssistantLogin(ctx, member, req.AssistantLogin, cols, rows, &key)
+	}
+	if admissionErr == nil && req.AgentLogin != "" {
+		if perr := signInInPerson(ctx, "agent sign-in terminal"); perr != nil {
+			admissionErr = perr
+		} else if signIns, perr := s.loginSignIns(); perr != nil {
+			admissionErr = perr
+		} else if perr = s.mayLaunch(ctx, member, "agent sign-in"); perr != nil {
+			admissionErr = perr
+		} else {
+			key, admissionErr = signIns.StartLoginSignIn(ctx, member, domain.LoginID(req.AgentLogin), cols, rows)
+		}
 	}
 	if admissionErr != nil {
 		e := rpcError(admissionErr)
@@ -359,4 +376,21 @@ func (s *Server) environmentReset(ctx context.Context, member domain.MemberID, _
 		return nil, rpcError(err)
 	}
 	return struct{}{}, nil
+}
+
+func (s *Server) environmentDraft(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if _, perr := decodeParams[protocol.EnvDraftParams](params); perr != nil {
+		return nil, perr
+	}
+	draft, err := s.cfg.Runs.DraftEnvironment(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return homeCall(s, params, func(homes *memberhome.Manager, p protocol.EnvDraftParams) (protocol.EnvDraftResult, error) {
+		err := homes.HomeUpload(member, protocol.EnvRecipePath, []byte(draft), p.Overwrite, 0o755)
+		if !p.Overwrite && errors.Is(err, memberhome.ErrConfigConflict) {
+			return protocol.EnvDraftResult{Draft: draft}, nil
+		}
+		return protocol.EnvDraftResult{Draft: draft, Written: err == nil}, err
+	})
 }

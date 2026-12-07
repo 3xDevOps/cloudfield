@@ -5,22 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestSaveEnvironmentRefusesWithoutARunningTerminal(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	_, err := e.sched.SaveEnvironment(t.Context(), e.member.ID)
-	if !errors.Is(err, ErrTerminalNotRunning) || !strings.Contains(err.Error(), "open it with `aether terminal`") {
-		t.Fatalf("SaveEnvironment with no terminal open = %v, want ErrTerminalNotRunning naming aether terminal", err)
+	if !errors.Is(err, ErrTerminalNotRunning) || !strings.Contains(err.Error(), "open it with `cloudfield terminal`") {
+		t.Fatalf("SaveEnvironment with no terminal open = %v, want ErrTerminalNotRunning naming cloudfield terminal", err)
 	}
 	if calls := e.rt.commitCalls(); len(calls) != 0 {
 		t.Fatalf("commit calls = %+v, want none", calls)
@@ -325,4 +326,57 @@ func TestKeptTerminalTheHostCannotStartIsKept(t *testing.T) {
 	if err != nil || reopened.ContainerID != first.ContainerID {
 		t.Fatalf("reopen = %+v, %v, want the kept terminal %q", reopened, err, first.ContainerID)
 	}
+}
+
+func TestSaveRecordsTheStandardImageAndCarriesItForward(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*Config){
+		"export check": nil,
+		"boot check":   func(cfg *Config) { cfg.Runtime = &bootChecker{fakeRuntime: cfg.Runtime.(*fakeRuntime)} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, mutate)
+			if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+				t.Fatalf("EnsureTerminal: %v", err)
+			}
+			first, err := e.sched.SaveEnvironment(t.Context(), e.member.ID)
+			if err != nil {
+				t.Fatalf("SaveEnvironment: %v", err)
+			}
+			want := map[string]string{previousImageLabel: "", standardImageLabel: "busybox:1.36", standardImageIDLabel: "id-of-busybox:1.36"}
+			if labels, labelErr := e.rt.ImageLabels(t.Context(), first); labelErr != nil || !maps.Equal(labels, want) {
+				t.Fatalf("labels of a save from the standard image = %v, %v, want %v", labels, labelErr, want)
+			}
+			if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+				t.Fatalf("StopTerminal: %v", err)
+			}
+			e.destroyStoppedTerminal(t)
+			terminal, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
+			if err != nil || terminal.Image != first {
+				t.Fatalf("EnsureTerminal = %+v, %v, want it on %q", terminal, err, first)
+			}
+			second, err := e.sched.SaveEnvironment(t.Context(), e.member.ID)
+			if err != nil {
+				t.Fatalf("second SaveEnvironment: %v", err)
+			}
+			want[previousImageLabel] = first
+			if labels, err := e.rt.ImageLabels(t.Context(), second); err != nil || !maps.Equal(labels, want) {
+				t.Fatalf("labels of a save from a saved image = %v, %v, want %v", labels, err, want)
+			}
+		})
+	}
+}
+
+// destroyStoppedTerminal retries while the terminal's supervisor, ending,
+// still holds the lock DestroyStoppedTerminal only tries.
+func (e *testEnv) destroyStoppedTerminal(t *testing.T) {
+	t.Helper()
+	waitFor(t, "the stopped terminal destroyed", func() bool {
+		destroyed, err := e.sched.DestroyStoppedTerminal(t.Context(), e.member.ID)
+		if err != nil {
+			t.Fatalf("DestroyStoppedTerminal: %v", err)
+		}
+		return destroyed
+	})
 }

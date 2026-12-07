@@ -15,7 +15,7 @@ describe.runIf(process.env.RUN_PERF === '1')('store under an event burst', () =>
   it(`applies ${events} events over ${runs} sessions in a few notifications`, async () => {
     const store = createRootStore()
     const seeded = Array.from({ length: runs }, (_, i) => run({ id: `run_${i}` }))
-    const stop = connect(store, fakeApi({ runList: vi.fn(async () => seeded) }))
+    const stop = connect(store, fakeApi({ runList: vi.fn(async () => ({ runs: seeded })) }))
     try {
       await vi.waitFor(() => expect(StubSocket.opened.length).toBeGreaterThan(0))
       const socket = StubSocket.last()

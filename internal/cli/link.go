@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,16 +11,89 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/version"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
+
+var selfFile = sync.OnceValues(func() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(self)
+})
+
+var selfCommand = sync.OnceValue(func() string {
+	self, err := selfFile()
+	if err != nil {
+		return "aether"
+	}
+	return selfupdate.CommandName(self)
+})
+
+// SelfCommand is the name a message gives for the command that runs this
+// binary on this machine: selfupdate.CommandName of the running file, as
+// the first call in the process finds it.
+func SelfCommand() string { return selfCommand() }
+
+// SelfRunsAs reports whether name runs this binary on this machine, by
+// selfupdate.RunsAs.
+func SelfRunsAs(name string) bool {
+	self, err := selfFile()
+	return err == nil && selfupdate.RunsAs(self, name)
+}
+
+// LinkCommand is the `<name> link` command that links cfg's server
+// again: with --name for a named profile, whose key the link then uses
+// and which it saves into, with --edge for an edge link whenever a link
+// by server id alone would pick another edge, and with --addr for an edge
+// link that also has a direct address. With no server it names a
+// placeholder for one.
+func LinkCommand(name string, cfg Config) string {
+	target := "<server-address-or-id>"
+	if server := cmp.Or(cfg.ServerID, cfg.Addr); server != "" {
+		target = shellquote.Quote(server)
+	}
+	command := name + " link " + target
+	if cfg.Active != "" {
+		command += " --name " + shellquote.Quote(cfg.Active)
+	}
+	if cfg.ServerID != "" && !SameEdge(defaultEdge(), cfg.EdgeURL) {
+		command += " --edge " + shellquote.Quote(cfg.EdgeURL)
+	}
+	if cfg.ServerID != "" && cfg.Addr != "" {
+		command += " --addr " + shellquote.Quote(cfg.Addr)
+	}
+	return command
+}
+
+// defaultEdge is the edge `cloudfield link <server-id>` picks without
+// --edge, "" when it cannot be told.
+func defaultEdge() string {
+	dir, err := Dir()
+	if err != nil {
+		return ""
+	}
+	linked, err := LinkedEdges()
+	if err != nil {
+		return ""
+	}
+	client, err := edgeclient.Choose(dir, "", linked)
+	if err != nil {
+		return ""
+	}
+	return client.URL()
+}
 
 // LinkOptions controls one server link operation.
 type LinkOptions struct {
@@ -109,12 +183,27 @@ func linkConfig(cfg, prev Config, name string) Config {
 		cfg.Repo = prev.Repo
 	}
 	cfg.Links, cfg.Repos = prev.Links, prev.Repos
-	// Git remotes of an edge link name only its server id, and edge-ssh
-	// finds the link by that id: a replaced edge default stays, named by
-	// its server id.
-	if prev.ServerID != "" && prev.ServerID != cfg.ServerID &&
-		!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.ServerID == prev.ServerID }) {
-		cfg = UpsertLink(cfg, namedLink(prev.ServerID, prev))
+	// A replaced default stays saved, named by its server id or address, so
+	// linking another server never forgets one. Git remotes of an edge link
+	// name only its server id, and edge-ssh finds the link by that id.
+	// A link the person named for that server is left alone; the copy this
+	// saved earlier is refreshed, so it carries the key last linked with.
+	kept := cmp.Or(prev.ServerID, prev.Addr)
+	replaced := false
+	switch {
+	case prev.ServerID != "":
+		replaced = prev.ServerID != cfg.ServerID &&
+			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.Name != kept && l.ServerID == prev.ServerID })
+	case prev.Addr != "":
+		replaced = (cfg.ServerID != "" || cfg.Addr != prev.Addr) &&
+			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.Name != kept && l.ServerID == "" && l.Addr == prev.Addr })
+	}
+	if replaced {
+		link := namedLink(kept, prev)
+		if i := slices.IndexFunc(prev.Links, func(l NamedLink) bool { return l.Name == kept }); i >= 0 && link.Repo == "" {
+			link.Repo = prev.Links[i].Repo
+		}
+		cfg = UpsertLink(cfg, link)
 	}
 	if name == "" {
 		return cfg
@@ -201,6 +290,11 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	if samePrev {
 		prev.ServerID = cfg.ServerID
 	}
+	// The same server at a new address moves its link; it is not a second
+	// server to keep.
+	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr != prev.Addr && prev.accepts(conn.hostKey) {
+		prev.Addr = cfg.Addr
+	}
 	return LinkResult{Config: linkConfig(cfg, prev, opts.Name), Conn: conn, Info: info, KeyGenerated: keyGenerated}, nil
 }
 
@@ -212,7 +306,7 @@ func UpgradeRequired(info protocol.ServerInfoResult) *protocol.Error {
 	if !selfupdate.Ahead(floor, selfupdate.Running()) {
 		return nil
 	}
-	return protocol.UpgradeRequired(version.Version, info.ServerVersion, info.MinClientVersion)
+	return protocol.UpgradeRequired(version.Version, info.ServerVersion, info.MinClientVersion, SelfCommand()+" update")
 }
 
 // serverInfoTimeout bounds the server.info call that ends a link. Past
@@ -236,6 +330,17 @@ func serverInfo(ctx context.Context, conn *Conn) (protocol.ServerInfoResult, err
 		return info, fmt.Errorf("cli: %s: %w", protocol.MethodServerInfo, ctx.Err())
 	}
 	return info, err
+}
+
+// accepts reports whether known_hosts already holds key for the address
+// of c. It reads the file as the dial does, so a file the dial took never
+// fails a link that has already connected.
+func (c Config) accepts(key ssh.PublicKey) bool {
+	if c.Addr == "" {
+		return false
+	}
+	check, err := knownhosts.New(c.knownHostsPath())
+	return err == nil && check(c.Addr, &net.TCPAddr{}, key) == nil
 }
 
 // pins reports whether the direct dial to the address of c would accept

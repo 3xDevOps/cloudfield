@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MissingRun } from '@/components/missing-run'
+import { api, ApiError } from '@/lib/api'
 import { useStore } from '@/store'
+import { run } from '@/test/fixtures'
 
 const gone = 'This session is not on the server. It may have been deleted.'
 
@@ -65,5 +67,30 @@ describe('missing run', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to board' }))
 
     expect(useStore.getState().route.name).toBe('board')
+  })
+
+  // The store holds the open sessions and the newest finished ones, so an older one is not missing until the server says so.
+  it('reads a session the store does not hold before calling it gone', async () => {
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false, runs: {} })
+    const old = run({ id: 'run_old', status: 'merged' })
+    const runGet = vi.spyOn(api, 'runGet').mockResolvedValueOnce(old).mockRejectedValueOnce(new ApiError(404, 'session not found'))
+    const first = render(<MissingRun runId="run_old" />)
+
+    expect(screen.queryByText(gone)).toBeNull()
+    await waitFor(() => expect(useStore.getState().runs.run_old?.status).toBe('merged'))
+    first.unmount()
+
+    render(<MissingRun runId="run_deleted" />)
+    expect(await screen.findByText(gone)).toBeDefined()
+    expect(runGet).toHaveBeenLastCalledWith('run_deleted')
+  })
+
+  it('shows why the read of an unheld session failed', async () => {
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false, runs: {} })
+    vi.spyOn(api, 'runGet').mockRejectedValueOnce(new ApiError(500, 'store: get session: disk I/O error'))
+    render(<MissingRun runId="run_old" />)
+
+    expect(await screen.findByText(/disk I\/O error/)).toBeDefined()
+    expect(screen.queryByText(gone)).toBeNull()
   })
 })

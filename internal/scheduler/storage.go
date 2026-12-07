@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // RetentionInfo describes execution ownership without probing or mutating the
@@ -16,6 +19,11 @@ type RetentionInfo struct {
 	RetainedUntil  *time.Time
 	CleanupPending bool
 	CleanupError   string
+	// BootError is CleanupError when it names a failed boot of the VM to
+	// commit its work and a close acknowledging it gives the capture up,
+	// or a sleeping session's error of a saved memory a wake could not
+	// load, which a close acknowledging it discards.
+	BootError string
 }
 
 // Retention uses the live owner first, because its latest sidecar write may
@@ -23,6 +31,29 @@ type RetentionInfo struct {
 func (s *Scheduler) Retention(run *domain.Run) (RetentionInfo, error) {
 	info, _, err := s.retention(run)
 	return info, err
+}
+
+// Owned lists the runs the scheduler holds runtime state for: the ones it
+// supervises and the ones whose sidecar it has yet to remove. A finished
+// run among them still has a container, or cleanup that waits, and
+// Retention says which. It reads names only, never a sidecar.
+func (s *Scheduler) Owned() ([]domain.RunID, error) {
+	entries, err := os.ReadDir(s.cfg.StateDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("scheduler: list storage ownership: %w", err)
+	}
+	owned := make(map[domain.RunID]struct{}, len(entries))
+	for _, entry := range entries {
+		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok && !entry.IsDir() {
+			owned[domain.RunID(name)] = struct{}{}
+		}
+	}
+	s.mu.Lock()
+	for id := range s.runs {
+		owned[id] = struct{}{}
+	}
+	s.mu.Unlock()
+	return slices.Collect(maps.Keys(owned)), nil
 }
 
 func (s *Scheduler) StorageRetention(ctx context.Context, run domain.RunID) (*time.Time, string, error) {
@@ -79,6 +110,16 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 		CleanupPending: finalizing || sc.EvidencePending || sc.DestroyPending || sc.CleanupError != "",
 		CleanupError:   publicCleanupError(sc.CleanupError),
 	}
+	if live && entry.closesOverBootError() {
+		info.BootError = info.CleanupError
+	}
+	switch {
+	case live && entry.loadErr != "" && !entry.asleepSince.IsZero() && !entry.retained:
+		info.BootError = entry.loadErr
+	// A sleeping session recovery has yet to adopt: a close adopts it.
+	case !live && !run.Status.Terminal() && sc.AsleepSince != nil:
+		info.BootError = sc.LoadError
+	}
 	// A reopened row can precede clearing its old sidecar. Its stale deadline
 	// must not appear as an expiry of active work.
 	if run.Status.Terminal() {
@@ -92,7 +133,7 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 	case sc.DestroyPending:
 		return info, "Execution cleanup pending; files protected", nil
 	case !run.Status.Terminal():
-		return RetentionInfo{}, "Active session", nil
+		return RetentionInfo{BootError: info.BootError}, "Active session", nil
 	case sc.ContainerID != "":
 		if sc.RetainedUntil != nil && !time.Now().Before(*sc.RetainedUntil) {
 			info.CleanupPending = true

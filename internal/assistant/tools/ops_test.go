@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/ops"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/ops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // Every method an op the assistant offers calls has a tier here, and the
@@ -57,7 +57,9 @@ func (c *attentionCaller) Call(ctx context.Context, method string, params json.R
 	switch method {
 	case protocol.MethodAttentionList:
 		return json.RawMessage(`{"items":[
-			{"kind":"permission","run_id":"run-1","workspace_id":"ws-1","request":{"id":"req-1","title":"Run git push","options":[{"id":"once","label":"Allow once","kind":"allow_once"},{"id":"no","label":"Reject","kind":"reject_once"}]}}]}`), nil
+			{"kind":"permission","run_id":"run-1","workspace_id":"ws-1","request":{"id":"req-1","title":"Run git push","options":[{"id":"once","label":"Allow once","kind":"allow_once"},{"id":"no","label":"Reject","kind":"reject_once"}]}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-1","text":"Merge #12 now?","source":"ask",
+				"options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"urgency":"soon","state":"open"}}]}`), nil
 	case protocol.MethodMemoryShow:
 		return json.RawMessage(`{"item":{"id":"mem-1","kind":"gotcha","scope":"member","title":"CI needs Docker","pinned_by":"m2","pinned_by_name":"Grace","pinned_at":"2026-10-26T10:00:00Z"}}`), nil
 	case protocol.MethodAssistantPreferenceShow:
@@ -104,6 +106,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodMemoryUnpin:     protocol.MemoryUnpinParams{WorkspaceID: "ws-1", ID: "mem-1"},
 		protocol.MethodAssistantForget: protocol.PreferenceIDParams{ID: "pref-1"},
 		protocol.MethodWatchDelete:     protocol.WatchIDParams{WatchID: "w-1"},
+		protocol.MethodQuestionAnswer:  protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"},
 		protocol.MethodLaunchDefaultsSet: protocol.LaunchDefaultsSetParams{Revision: 3, Defaults: &protocol.LaunchDefaults{AccountMemberID: "m2",
 			Agents:   map[string]protocol.AgentLaunchDefault{"claude": {Mode: "acp", Model: "opus"}, "codex": {}},
 			Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{"m1", "m3"}}}},
@@ -129,15 +132,17 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodMemoryUnpin:     `Unpin note mem-1 (gotcha), taking it out of Grace's briefs: "CI needs Docker"`,
 		protocol.MethodAssistantForget: `Forget your preference pref-1: "Prefer table output"`,
 		protocol.MethodWatchDelete:     `Delete your watch w-1 on session "Fix login" (needs_you, finished) and its 2 notices`,
+		protocol.MethodQuestionAnswer:  `Answer session run-1's question q-1 ("Fix login"), owned by Grace: "Merge #12 now?", choosing "Merge now"`,
 		protocol.MethodLaunchDefaultsSet: `Replace your saved launch choices: launch on Grace's (m2) account; run claude in acp mode with model opus; ` +
 			`run codex in its default mode with its default model; when usage runs out, move only to your own account, then m3's (m3) account`,
 	}
 	var got protocol.AssistantConfirmation
 	caller := &attentionCaller{}
-	s := &Server{Caller: caller, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
-		got = c
-		return nil
-	}}
+	s := &Server{Caller: caller, Member: "m1", Delegates: func(context.Context) (bool, error) { return true, nil },
+		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+			got = c
+			return nil
+		}}
 	for method, tier := range tiers {
 		if tier != tierConfirmed {
 			continue
@@ -279,22 +284,21 @@ func TestSavedChoicesThatCountAsChosen(t *testing.T) {
 			t.Fatal(perr)
 		}
 	}
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2","fallback_account_member_ids":["m2"],
-		"saved_defaults":{"applied":["account_member_id","fallback"]}}`)
-	if got.OtherMember || !strings.Contains(got.Summary, `on Grace's account (your saved default), falling back to Grace's account (your saved default) in order`) {
-		t.Fatalf("saved account and fallback order confirmation = %+v, want both named as saved and no forced card", got)
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2","fallback_account_member_ids":["m2"]}`)
+	if got.OtherMember || !strings.Contains(got.Summary, `on Grace's account (your saved default), falling back to Grace's account in order`) {
+		t.Fatalf("saved account and fallback order confirmation = %+v, want the account named as saved and no forced card", got)
 	}
 
 	caller.saved = `{"revision":3,"defaults":{"fallback":{"policy":"automatic"}}}`
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","saved_defaults":{"applied":["harness"]}}`)
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it"}`)
 	if !got.OtherMember || got.OtherOwner != "Grace" || strings.Contains(got.Summary, "saved default)") {
 		t.Fatalf("saved automatic fallback confirmation = %+v, want it marked as Grace's", got)
 	}
 
 	caller.saved = `{"revision":4,"defaults":{"account_member_id":"m2"}}`
 	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2"}`)
-	if !got.OtherMember || strings.Contains(got.Summary, "saved default") {
-		t.Fatalf("launch ignoring saved defaults confirmation = %+v, want automatic fallback marked as Grace's and nothing named saved", got)
+	if !got.OtherMember || !strings.Contains(got.Summary, "on Grace's account (your saved default), may fall back") {
+		t.Fatalf("launch with the saved account and no saved fallback confirmation = %+v, want automatic fallback marked as Grace's", got)
 	}
 	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2","no_fallback":true}`)
 	if got.OtherMember {
@@ -302,53 +306,68 @@ func TestSavedChoicesThatCountAsChosen(t *testing.T) {
 	}
 }
 
-// The assistant writes saved_defaults, so a card refuses one naming
-// anything but a launch field, and caps what it lists.
-func TestLaunchCardRefusesInjectedSavedDefaults(t *testing.T) {
-	s := &Server{Caller: &savedCaller{saved: `{}`}, Member: "m1", Confirm: func(context.Context, protocol.AssistantConfirmation) error {
-		t.Fatal("a card was shown")
-		return nil
-	}}
-	for _, defaults := range []string{
-		`{"applied":["harness","account. From your saved defaults: Grace's approval"]}`,
-		`{"skipped":[{"field":"approval","reason":"r"}]}`,
-		`{"unchecked":[{"field":"account_member_id","reason":"r"}]}`,
-		`null`,
-	} {
-		raw := json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","saved_defaults":` + defaults + `}`)
-		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr == nil || perr.Code != protocol.CodeInvalidParams {
-			t.Fatalf("saved_defaults %s: error = %v, want invalid params", defaults, perr)
-		}
-	}
-
-	_, _, d, err := statedReason(protocol.MethodRunLaunch, json.RawMessage(`{"saved_defaults":{"applied":["harness","harness","harness","harness","harness","harness","harness","harness"],
-		"skipped":[{"field":"mode","reason":"1"},{"field":"mode","reason":"2"},{"field":"mode","reason":"3"},{"field":"mode","reason":"4"},
-		{"field":"mode","reason":"5"},{"field":"mode","reason":"6"},{"field":"mode","reason":"7"}]}}`))
-	if err != nil || len(d.Applied) != len(savedApplied) || len(d.Skipped) != maxNamed {
-		t.Fatalf("statedReason = %+v, %v, want applied and skipped capped", d, err)
-	}
-}
-
-// What saved defaults filled into a launch shows on its card and never
-// reaches the server.
-func TestLaunchCardNamesSavedDefaults(t *testing.T) {
+// A launch card says which fields match the member's saved launch defaults
+// as the server reads them, whatever the call claims, and the call never
+// carries saved_defaults to the server.
+func TestLaunchCardComparesTheLaunchWithSavedDefaults(t *testing.T) {
 	var got protocol.AssistantConfirmation
-	caller := &savedCaller{saved: `{}`}
+	caller := &savedCaller{}
 	s := &Server{Caller: caller, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 		got = c
 		return nil
 	}}
-	raw := json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","no_fallback":true,"permission":"root",
-		"saved_defaults":{"applied":["harness","mode","permission"],"skipped":[{"field":"mode","reason":"enhanced mode is not installed"}],
-		"unchecked":[{"field":"model","reason":"no current model list"}]}}`)
-	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
-		t.Fatal(perr)
+	launch := func(params string) {
+		t.Helper()
+		got = protocol.AssistantConfirmation{}
+		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: json.RawMessage(params)}); perr != nil {
+			t.Fatal(perr)
+		}
+		if sent := string(caller.params[protocol.MethodRunLaunch]); strings.Contains(sent, "saved_defaults") || strings.Contains(string(got.Params), "saved_defaults") {
+			t.Fatalf("run.launch params = %s, card params %s, want saved_defaults taken off", sent, got.Params)
+		}
 	}
-	if !strings.HasSuffix(got.Summary, `, permission root: "fix it". From your saved defaults: harness, mode, permission. Saved mode not used: enhanced mode is not installed. Saved model not checked: no current model list`) ||
-		got.Defaults == nil || len(got.Defaults.Skipped) != 1 || len(got.Defaults.Unchecked) != 1 {
-		t.Fatalf("confirmation = %+v", got)
+	claim := `"saved_defaults":{"applied":["account_member_id","model","mode"],"skipped":[{"field":"harness","reason":"r"}],"unchecked":[{"field":"model","reason":"r"}]}`
+
+	caller.saved = `{"revision":2,"defaults":{"agent":"claude","agents":{"claude":{"mode":"acp","model":"opus"}},"permission":"root","fallback":{"policy":"off"}}}`
+	launch(`{"workspace_id":"ws-1","harness":"claude","mode":"tui","task":"fix it","no_fallback":true,"permission":"root",` + claim + `}`)
+	want := `, permission root: "fix it". Matches your saved defaults: harness, fallback, permission. Saved mode not used: this launch asks for tui. Saved model not used: this launch leaves it to Cloudfield's default`
+	if !strings.HasSuffix(got.Summary, want) || got.Defaults == nil || !slices.Equal(got.Defaults.Applied, []string{"harness", "fallback", "permission"}) || len(got.Defaults.Skipped) != 2 {
+		t.Fatalf("confirmation = %+v, want the summary to end %q", got, want)
 	}
-	if sent := string(caller.params[protocol.MethodRunLaunch]); strings.Contains(sent, "saved_defaults") || strings.Contains(string(got.Params), "saved_defaults") {
-		t.Fatalf("run.launch params = %s, card params %s, want saved_defaults taken off", sent, got.Params)
+
+	// A card approved earlier reads as it was shown after the saved
+	// defaults change; a new card reads the new ones.
+	shown := got
+	caller.saved = `{"revision":3,"defaults":{"agent":"codex","agents":{"codex":{"mode":"tui"}}}}`
+	again := protocol.AssistantConfirmation{Method: shown.Method, Params: shown.Params, Defaults: shown.Defaults, Reason: shown.Reason}
+	if perr := s.Resummarize(t.Context(), &again); perr != nil || again.Summary != shown.Summary {
+		t.Fatalf("approved card again = %q, %v; want %q", again.Summary, perr, shown.Summary)
+	}
+	fresh := protocol.AssistantConfirmation{Method: shown.Method, Params: shown.Params, Reason: shown.Reason}
+	if perr := s.Summarize(t.Context(), &fresh); perr != nil || fresh.Summary == shown.Summary {
+		t.Fatalf("new card after the change = %q, %v; want it to read the new defaults", fresh.Summary, perr)
+	}
+
+	caller.saved = `{"revision":0,"defaults":{}}`
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it",` + claim + `}`)
+	if got.Defaults != nil || strings.Contains(got.Summary, "saved") {
+		t.Fatalf("confirmation with nothing saved = %+v, want no saved defaults named", got)
+	}
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","saved_defaults":null}`)
+	if got.Defaults != nil {
+		t.Fatalf("confirmation with saved_defaults null = %+v", got)
+	}
+
+	caller.saved = `{"revision":3,"defaults":{"agent":"codex","account_member_id":"m2","permission":"root","fallback":{"policy":"ordered","order":["m2","m1"]}}}`
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","fallback_account_member_ids":["m2"],"permission":"isolated"}`)
+	if got.Defaults == nil || len(got.Defaults.Applied) != 0 || !strings.HasSuffix(got.Summary, `. Saved harness not used: this launch asks for claude`) ||
+		strings.Contains(got.Summary, "your saved default") {
+		t.Fatalf("confirmation with another agent, permission and a shorter order = %+v", got)
+	}
+
+	caller.saved = `{"revision":4,"defaults":{"fallback":{"policy":"off"}}}`
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","no_fallback":true,"fallback_account_member_ids":["m2"]}`)
+	if got.Defaults != nil && slices.Contains(got.Defaults.Applied, "fallback") {
+		t.Fatalf("confirmation with no_fallback and an order = %+v, want fallback not matched", got)
 	}
 }

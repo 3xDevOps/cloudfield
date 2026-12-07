@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
 const (
@@ -72,7 +72,8 @@ type Window struct {
 // Service reads quota for member homes. Credential bytes are never retained in
 // this object; only a digest identifies the credential used for a cache entry.
 type Service struct {
-	homes *memberhome.Manager
+	homes  *memberhome.Manager
+	logins *memberhome.Logins
 
 	mu     sync.Mutex
 	cache  map[cacheKey]cacheState
@@ -97,15 +98,20 @@ type cacheState struct {
 }
 
 type readFlight struct {
-	done      chan struct{}
+	done    chan struct{}
+	refresh bool
+	// cached: a provider's row came from the cache, not the vendor.
+	cached    bool
 	providers []Provider
 	err       error
 }
 
-// New returns a quota service using homes for read-only credential access.
-func New(homes *memberhome.Manager) *Service {
+// New returns a quota service using homes and logins for read-only
+// credential access.
+func New(homes *memberhome.Manager, logins *memberhome.Logins) *Service {
 	return &Service{
 		homes:  homes,
+		logins: logins,
 		cache:  make(map[cacheKey]cacheState),
 		flight: make(map[string]*readFlight),
 		now:    time.Now,
@@ -120,7 +126,9 @@ type credential struct {
 	plan      string
 	expired   bool
 	// signedOut: the file holds an OAuth login the agent cannot sign in with.
-	signedOut   bool
+	signedOut bool
+	// absent: the file holds no OAuth login the server can read.
+	absent      bool
 	fingerprint string
 }
 
@@ -131,30 +139,61 @@ type credentials struct {
 
 // Read returns both supported provider rows, including explicit rows for
 // missing, unsupported, unavailable, or malformed credentials. Calls for an
-// account are coalesced, and every caller, the first included, returns when
-// its ctx is done without cancelling the shared read.
+// account are coalesced, a fresh one only with another fresh one, and
+// every caller, the first included, returns when its ctx is done without
+// cancelling the shared read.
 func (s *Service) Read(ctx context.Context, account domain.MemberID, refresh bool) ([]Provider, error) {
+	return s.read(ctx, domain.AccountOf(account), refresh)
+}
+
+// ReadLogin is Read for any of a member's logins of Claude Code. An added
+// login has no Codex row of its own.
+func (s *Service) ReadLogin(ctx context.Context, account domain.Account, refresh bool) ([]Provider, error) {
+	if account.Login.Added() && (s == nil || s.logins == nil) {
+		return nil, errors.New("quota: added logins are not configured")
+	}
+	return s.read(ctx, account, refresh)
+}
+
+func (s *Service) read(ctx context.Context, account domain.Account, refresh bool) ([]Provider, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if s == nil || s.homes == nil {
 		return nil, errors.New("quota: member homes are not configured")
 	}
-	if account == "" {
+	if account.Member == "" {
 		return nil, errors.New("quota: account is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	key := string(account)
+	key := account.String()
 
 	s.mu.Lock()
 	flight := s.flight[key]
-	if flight == nil {
-		flight = &readFlight{done: make(chan struct{})}
+	var waited *readFlight
+	if refresh && flight != nil && !flight.refresh {
+		// A vendor read it makes starts the request floor, which would
+		// answer this one from the cache; this one takes that read, or
+		// reads after one the cache answered.
+		s.mu.Unlock()
+		select {
+		case <-flight.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		s.mu.Lock()
+		waited, flight = flight, s.flight[key]
+	}
+	switch {
+	case waited != nil && !waited.cached:
+		flight = waited
+	case flight == nil || (refresh && !flight.refresh):
+		flight = &readFlight{done: make(chan struct{}), refresh: refresh}
 		s.flight[key] = flight
-		go s.lead(key, account, refresh, flight)
+		go s.lead(key, account, flight)
 	}
 	s.mu.Unlock()
 	select {
@@ -173,13 +212,13 @@ func (s *Service) Read(ctx context.Context, account domain.MemberID, refresh boo
 
 // lead performs one coalesced read on its own deadline, so a caller that
 // stops waiting never cancels it and its result still fills the cache.
-func (s *Service) lead(key string, account domain.MemberID, refresh bool, flight *readFlight) {
+func (s *Service) lead(key string, account domain.Account, flight *readFlight) {
 	requestCtx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 	defer cancel()
 	creds, readErr := s.readCredentials(requestCtx, account)
 	var providers []Provider
 	if readErr == nil {
-		providers, readErr = s.readLeader(requestCtx, account, creds, refresh)
+		providers, readErr = s.readLeader(requestCtx, account, creds, flight)
 	}
 	if readErr == nil {
 		latest, latestErr := s.readCredentials(requestCtx, account)
@@ -192,60 +231,105 @@ func (s *Service) lead(key string, account domain.MemberID, refresh bool, flight
 	flight.providers = cloneProviders(providers)
 	flight.err = readErr
 	s.mu.Lock()
-	delete(s.flight, key)
+	if s.flight[key] == flight {
+		delete(s.flight, key)
+	}
 	s.mu.Unlock()
 	close(flight.done)
 }
 
-func (s *Service) readLeader(ctx context.Context, account domain.MemberID, creds credentials, refresh bool) ([]Provider, error) {
-	claude, err := s.readProvider(ctx, account, creds.claude, "claude", refresh)
+func (s *Service) readLeader(ctx context.Context, account domain.Account, creds credentials, flight *readFlight) ([]Provider, error) {
+	claude, err := s.readProvider(ctx, account, creds.claude, "claude", flight)
 	if err != nil {
 		return nil, err
 	}
-	codex, err := s.readProvider(ctx, account, creds.codex, "codex", refresh)
+	codex, err := s.readProvider(ctx, account, creds.codex, "codex", flight)
 	if err != nil {
 		return nil, err
 	}
 	return []Provider{claude, codex}, nil
 }
 
-func (s *Service) readCredentials(ctx context.Context, account domain.MemberID) (credentials, error) {
+func (s *Service) readCredentials(ctx context.Context, account domain.Account) (credentials, error) {
 	if err := ctx.Err(); err != nil {
 		return credentials{}, err
 	}
-	claudeBytes, claudeErr := s.homes.ReadCredential(account, claudeCredentialFile, maxCredentialBytes)
+	if account.Login.Added() {
+		return s.loginCredentials(account), nil
+	}
+	claudeBytes, claudeErr := s.homes.ReadCredential(account.Member, claudeCredentialFile, maxCredentialBytes)
 	if err := ctx.Err(); err != nil {
 		return credentials{}, err
 	}
-	codexBytes, codexErr := s.homes.ReadCredential(account, codexCredentialFile, maxCredentialBytes)
+	codexBytes, codexErr := s.homes.ReadCredential(account.Member, codexCredentialFile, maxCredentialBytes)
 	if err := ctx.Err(); err != nil {
 		return credentials{}, err
 	}
 	return credentials{
-		claude: parseClaudeCredential(claudeBytes, claudeErr, s.now()),
+		claude: s.consoleCredential(account.Member, parseClaudeCredential(claudeBytes, claudeErr, s.now())),
 		codex:  parseCodexCredential(codexBytes, codexErr, s.now()),
 	}, nil
+}
+
+// loginCredentials reads an added login of Claude Code from its own
+// directory. A keyless Console login is billed by the API and has no usage
+// windows.
+func (s *Service) loginCredentials(account domain.Account) credentials {
+	codex := credential{status: "unsupported", err: "added logins are Claude Code's only", fingerprint: fingerprint("codex-added-login")}
+	identity, err := s.logins.Identity(account.Member, "claude", account.Login)
+	if err != nil {
+		return credentials{claude: credential{status: "unavailable", err: "credential file unavailable", fingerprint: fingerprint("claude-read-error")}, codex: codex}
+	}
+	if identity.Kind == memberhome.LoginConsole {
+		return credentials{claude: credential{status: "unsupported", err: "an Anthropic Console sign-in is billed by the API and has no usage windows", fingerprint: fingerprint("claude-console-login")}, codex: codex}
+	}
+	data, readErr := s.logins.ReadCredential(account.Member, "claude", account.Login, maxCredentialBytes)
+	return credentials{claude: parseClaudeCredential(data, readErr, s.now()), codex: codex}
+}
+
+// consoleCredential replaces a missing or signed-out subscription login
+// with the Anthropic Console sign-in Claude Code then uses, which the API
+// bills and no usage window measures. A sign-in the server cannot read
+// leaves what the login file says; the row is read by everyone the account
+// is shared with, so it does not carry the error.
+func (s *Service) consoleCredential(account domain.MemberID, cred credential) credential {
+	if !cred.absent && !cred.signedOut {
+		return cred
+	}
+	own, err := s.homes.OwnerLogin(account, "claude")
+	switch {
+	case err != nil:
+		cred.err += "; a sign-in outside the login file cannot be read"
+		return cred
+	case own == nil:
+		return cred
+	}
+	return credential{
+		status:      "unsupported",
+		err:         "Anthropic Console sign-in (~/" + own.File + ") is billed by the API and has no usage windows",
+		fingerprint: fingerprint("claude-console", own.File, own.Stamp),
+	}
 }
 
 func (c credentials) fingerprints() [2]string {
 	return [2]string{c.claude.fingerprint, c.codex.fingerprint}
 }
 
-func (s *Service) readProvider(ctx context.Context, account domain.MemberID, cred credential, provider string, refresh bool) (Provider, error) {
+func (s *Service) readProvider(ctx context.Context, account domain.Account, cred credential, provider string, flight *readFlight) (Provider, error) {
 	now := s.now().UTC()
-	key := cacheKey{account: string(account), provider: provider}
+	key := cacheKey{account: account.String(), provider: provider}
 	state := s.prepareState(key, cred.fingerprint)
 	if cred.status != "ok" {
 		s.clearState(key, cred.fingerprint)
 		return credentialProvider(provider, cred, now), nil
 	}
-
 	if state.success && !state.retryAt.IsZero() {
 		if now.Before(state.retryAt) {
 			return staleProvider(state.provider, now, state.failureError, state.retryAt), nil
 		}
 	}
-	if state.success && state.retryAt.IsZero() && !refresh && now.Sub(state.fetchedAt) < cacheTTL && !windowsExpired(state.provider.Windows, now) {
+	if state.success && state.retryAt.IsZero() && !flight.refresh && now.Sub(state.fetchedAt) < cacheTTL && !windowsExpired(state.provider.Windows, now) {
+		flight.cached = true
 		return cloneProvider(state.provider), nil
 	}
 	if state.success && windowsExpired(state.provider.Windows, now) && now.Sub(state.lastAttempt) < requestFloor {
@@ -395,6 +479,13 @@ func cachedOrUnavailable(state cacheState, provider string, cred credential, now
 		return staleProvider(state.provider, now, reason, retryAt)
 	}
 	return failedProvider(provider, cred.plan, "unavailable", now, retryAt, reason)
+}
+
+// Recent reports whether p holds what the vendor reported less than the
+// request floor before now, which a fresh read within the floor is answered
+// with as a stale row.
+func Recent(p Provider, now time.Time) bool {
+	return p.Status == "ok" || p.Status == "stale" && p.UpdatedAt != nil && now.Sub(*p.UpdatedAt) < requestFloor
 }
 
 func staleProvider(cached Provider, now time.Time, reason string, retryAt time.Time) Provider {

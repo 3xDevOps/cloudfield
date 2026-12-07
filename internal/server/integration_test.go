@@ -25,11 +25,12 @@ import (
 	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // agentScript is the deterministic e2e agent, committed to the seed repo
@@ -57,7 +58,11 @@ func TestIntegrationEndToEnd(t *testing.T) {
 
 	rt, _, verifyNoLeaks := pickRuntime(t)
 	// A not-yet-existing data dir proves first-run startup: New must create
-	// the directory itself before opening the store.
+	// the directory itself and build the schema in it, which store.Open
+	// does and the migrated copy every other test starts on does not.
+	prev := openStore
+	openStore = store.Open
+	t.Cleanup(func() { openStore = prev })
 	dataDir := filepath.Join(t.TempDir(), "data")
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt,
@@ -130,7 +135,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	if run.Status != string(domain.RunRunning) {
 		t.Fatalf("launched run status = %q, want running", run.Status)
 	}
-	if run.Branch == "" || !strings.HasPrefix(run.Branch, "aether/run-") {
+	if run.Branch == "" || !strings.HasPrefix(run.Branch, "cloudfield/run-") {
 		t.Fatalf("launched run branch = %q", run.Branch)
 	}
 	runID := domain.RunID(run.ID)
@@ -175,7 +180,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	// A clean TUI harness exit leaves the supervisor's login shell alive;
 	// it does not complete the run automatically. Prove the shell is usable
 	// before asking the scheduler to close the run.
-	att.waitOutput(t, "[aether] harness exited with code 0")
+	att.waitOutput(t, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: run.ID, Message: "printf 'e2e-login-shell-ready\\n'", IdempotencyKey: "integration-login",
 	}, nil); err != nil {
@@ -218,7 +223,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	if got := runGit(t, seedDir, gitEnv, "show", "FETCH_HEAD:result.txt"); got != "hello-from-agent\n" {
 		t.Fatalf("result.txt at branch tip = %q", got)
 	}
-	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%s", "FETCH_HEAD")); got != "aether: integration e2e" {
+	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%s", "FETCH_HEAD")); got != "cloudfield: integration e2e" {
 		t.Fatalf("branch tip subject = %q", got)
 	}
 

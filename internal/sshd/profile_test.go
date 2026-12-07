@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func withProfiles(t *testing.T) func(*Config) {
@@ -258,6 +258,21 @@ func TestProfileErrorMapping(t *testing.T) {
 		if got := profileError(tt.err); got.Code != tt.code {
 			t.Errorf("profileError(%v) = %d, want %d", tt.err, got.Code, tt.code)
 		}
+	}
+}
+
+func TestProfilePushRefusesSecretBehindAllowMarker(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, withProfiles(t))
+	c := controlClient(t, e)
+	secret := []byte("token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow")
+	err := c.Call(protocol.MethodProfilePush, protocol.ProfilePushParams{
+		Harness: "claude",
+		Files:   []protocol.ProfileFile{{Path: "settings.json", Mode: 0o644, Content: secret}},
+	}, nil)
+	var rpc *protocol.Error
+	if !errors.As(err, &rpc) || rpc.Code != protocol.CodeDenied {
+		t.Fatalf("secret behind an allow marker: err=%v, want denied", err)
 	}
 }
 

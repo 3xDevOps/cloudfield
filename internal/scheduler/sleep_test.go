@@ -1,9 +1,13 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -12,12 +16,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/Aether/internal/acphost/acpmock"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func TestIdleSince(t *testing.T) {
@@ -74,13 +78,42 @@ func (e *testEnv) sleepRun(t *testing.T, run domain.RunID) {
 	})
 }
 
+// closeFrozen closes run with the close's stop failing: its container stays
+// frozen, and the run stays awake for the sleep sweep to stop.
+func (e *testEnv) closeFrozen(t *testing.T, run domain.RunID) {
+	t.Helper()
+	e.rt.stopErr = errors.New("docker: stop timed out")
+	err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged)
+	e.rt.stopErr = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state := e.sched.Sleep(run); state.AsleepSince != nil || containerState(e.container(t, run)) != "paused" {
+		t.Fatalf("a closed session whose stop failed is %+v in a %s container, want awake and frozen", state, containerState(e.container(t, run)))
+	}
+}
+
 // restartACP closes the scheduler and starts another over the same state,
 // store and runtime, as a server restart does.
 func (e *testEnv) restartACP(t *testing.T) *Scheduler {
 	t.Helper()
+	return e.restartAfter(t, func() {})
+}
+
+// restartAfter is restartACP with down run while no server does.
+func (e *testEnv) restartAfter(t *testing.T, down func()) *Scheduler {
+	t.Helper()
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	down()
+	return e.startNextACP(t)
+}
+
+// startNextACP starts the scheduler a server restart starts, once the one
+// before it is closed.
+func (e *testEnv) startNextACP(t *testing.T) *Scheduler {
+	t.Helper()
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
@@ -92,6 +125,22 @@ func (e *testEnv) restartACP(t *testing.T) *Scheduler {
 	startScheduler(t, s2)
 	<-s2.RecoveryReady()
 	return s2
+}
+
+// awaitStartupSweep returns a wait for the end of the first cache sweep of
+// the next scheduler started from e.cfg. The sweep holds each member's cache
+// lock in turn, and a launch that finds it held leaves or misses the spare.
+func (e *testEnv) awaitStartupSweep(t *testing.T) func() {
+	swept := make(chan struct{})
+	e.cfg.cachesSwept = sync.OnceFunc(func() { close(swept) })
+	return func() {
+		t.Helper()
+		select {
+		case <-swept:
+		case <-time.After(waitTimeout):
+			t.Fatal("the next server's first cache sweep did not end")
+		}
+	}
 }
 
 func (e *testEnv) container(t *testing.T, run domain.RunID) *fakeContainer {
@@ -207,6 +256,7 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	e.rt.startErr = errors.New("no space left on device")
+	attempted := time.Now()
 	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "no space left on device") || !errors.Is(err, domain.ErrPromptNotSent) {
 		t.Fatalf("Inject = %v, want the start's error and the prompt not sent", err)
@@ -215,12 +265,239 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	if state.AsleepSince == nil || !strings.Contains(state.WakeError, "no space left on device") {
 		t.Fatalf("sleep state after a failed wake = %+v", state)
 	}
+	first := state.WakeErrorSince
+	if first == nil || first.Before(attempted) {
+		t.Fatalf("wakes fail since %v, want the time of the first failed wake, after %v", first, attempted)
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the second wake did not fail")
+	}
+	if since := e.sched.Sleep(run.ID).WakeErrorSince; since == nil || !since.Equal(*first) {
+		t.Fatalf("wakes fail since %v after a second failure, want the first failure's %v", since, first)
+	}
 	e.rt.startErr = nil
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
 		t.Fatalf("the next prompt: %v", err)
 	}
 	if state := e.sched.Sleep(run.ID); state.AsleepSince != nil || state.WakeError != "" {
 		t.Fatalf("sleep state after a wake = %+v", state)
+	}
+	e.sleepRun(t, run.ID)
+	e.rt.startErr = errors.New("no space left on device")
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake of the second sleep did not fail")
+	}
+	if since := e.sched.Sleep(run.ID).WakeErrorSince; since == nil || !since.After(*first) {
+		t.Fatalf("wakes fail since %v after a wake succeeded in between, want later than %v", since, first)
+	}
+}
+
+// A wake logs its steps, then each part of taking up the saved VM's agent
+// again. A failed wake puts its steps on its failure line, at INFO only for
+// the first failure since an owed wake is retried without a bound, and each
+// counts the wakes tried since the session fell asleep.
+func TestAWakeLogsItsStepsAndAFailedOneOnItsFailureLine(t *testing.T) {
+	e, _, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	logs := captureLog(t)
+	sr.saveMu.Lock()
+	sr.restoreErr = errors.New("restore: monitor exited")
+	sr.saveMu.Unlock()
+	for range 2 {
+		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+			t.Fatal("the wake did not fail")
+		}
+	}
+	sr.saveMu.Lock()
+	sr.restoreErr = nil
+	sr.saveMu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
+		t.Fatalf("the wake after the failures: %v", err)
+	}
+	for i, failed := range []struct{ msg, level string }{
+		{"scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds", "INFO"},
+		{"scheduler: wake a sleeping session", "DEBUG"},
+	} {
+		lines := logs.of(failed.msg, run.ID)
+		if len(lines) != 1 || !strings.Contains(lines[0], " level="+failed.level+" ") || !strings.Contains(lines[0], fmt.Sprintf(" attempt=%d ", i+1)) ||
+			!strings.Contains(lines[0], "monitor exited") || !strings.Contains(lines[0], " admission_ms=") {
+			t.Errorf("failed wake %d logged %q as %q, want one line at %s with its attempt, error and steps", i+1, lines, failed.msg, failed.level)
+		}
+	}
+	lines := logs.of("scheduler: wake steps", run.ID)
+	if len(lines) != 1 {
+		t.Fatalf("three wakes, two of them failed, logged %d steps lines: %q", len(lines), lines)
+	}
+	at := 0
+	for _, want := range []string{" attempt=3 ", " admission_ms=", " reattach_ms=", " vm_resume_ms=", " attach_ms=", " agent_prep_ms=",
+		" keeper_recover_ms=", " bridge_ms=", " adopt_ms=", " diff_watch_ms=", " terminals_ms=", " terminals=0"} {
+		i := strings.Index(lines[0][at:], want)
+		if i < 0 {
+			t.Fatalf("the wake logged %q, which lacks %q after what comes before it", lines[0], want)
+		}
+		at += i
+	}
+	if strings.Contains(lines[0], " error=") {
+		t.Errorf("the wake that succeeded logged an error: %q", lines[0])
+	}
+}
+
+// logLines is the server's log as text, for a test that reads it.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func captureLog(t *testing.T) *logLines {
+	l := &logLines{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(l, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return l
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// of is the lines logged as msg for run, oldest first.
+func (l *logLines) of(msg string, run domain.RunID) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var lines []string
+	for line := range strings.Lines(l.buf.String()) {
+		if strings.Contains(line, fmt.Sprintf(" msg=%q ", msg)) && strings.Contains(line, " run="+string(run)+" ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// When wakes began to fail is not kept across a server restart, and a later
+// failure does not date them from the restart, also when the shutdown cut a
+// wake short.
+func TestAWakeFailingSinceBeforeARestartClaimsNoTime(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	e.rt.startErr = errors.New("no space left on device")
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake did not fail")
+	}
+	// The count of failed wakes after it is this server process's.
+	failed, _, _ := strings.Cut(e.sched.Sleep(run.ID).WakeError, ". Failed wakes in a row")
+	e.sched.mu.Lock()
+	e.sched.superCancel()
+	e.sched.mu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+		t.Fatal("the wake during the shutdown did not fail")
+	}
+	s2 := e.restartACP(t)
+	for _, when := range []string{"after the restart", "after the next failed wake"} {
+		if state := s2.Sleep(run.ID); !strings.HasPrefix(state.WakeError, failed) || state.WakeErrorSince != nil {
+			t.Fatalf("sleep state %s = %+v, want the failed wake's error %q and no time", when, state, failed)
+		}
+		if _, err := s2.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Fatalf("the wake after the restart = %v, want the start's error", err)
+		}
+	}
+}
+
+// A sleep dates from when it began: a delivery during its probe waits for a
+// wake.
+func TestASleepDatesFromBeforeItsProbe(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	var mu sync.Mutex
+	var probed time.Time
+	e.onForegroundProbe(func() (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		probed = time.Now()
+		return "", nil
+	})
+	e.sleepRun(t, run.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	if since := e.sched.Sleep(run.ID).AsleepSince; since == nil || !since.Before(probed) {
+		t.Fatalf("asleep since %v, want before the sleep's probe at %v", since, probed)
+	}
+}
+
+// A wake that cannot be recorded leaves the session asleep since its sleep
+// began, not since the wake.
+func TestAWakeThatCannotBeRecordedKeepsWhenTheSleepBegan(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a directory whatever its mode")
+	}
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	slept := e.sched.Sleep(run.ID).AsleepSince
+	if err := os.Chmod(e.cfg.StateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil)
+	if cerr := os.Chmod(e.cfg.StateDir, 0o700); cerr != nil {
+		t.Fatal(cerr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "record the wake") {
+		t.Fatalf("Inject = %v, want the wake's record to fail", err)
+	}
+	if since := e.sched.Sleep(run.ID).AsleepSince; since == nil || !since.Equal(*slept) {
+		t.Fatalf("asleep since %v after the failed wake, want the sleep's %v", since, slept)
+	}
+	page, err := e.sched.ACPHistory(run.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noticed("Woke from sleep", "")(page.Items) {
+		t.Fatal("a wake that failed posted the wake's notice")
+	}
+}
+
+// A wake waits for the session's other operation only as long as the wake
+// itself may take, which a shutdown ends at once.
+func TestAWakeGivesUpWaitingForTheSessionsOtherOperation(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+
+	entry.lifecycleMu.Lock()
+	woke := make(chan error, 1)
+	go func() { woke <- e.sched.WakeRun(t.Context(), run.ID, e.member.ID) }()
+	waitFor(t, "the wake to start", func() bool { return e.sched.Sleep(run.ID).Waking })
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.Close() }()
+	select {
+	case err := <-woke:
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), string(run.ID)) {
+			t.Errorf("the wake = %v, want the shutdown's error naming session %s", err, run.ID)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the wake still waited for the session's other operation after the shutdown")
+	}
+	entry.lifecycleMu.Unlock()
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || state.Waking || state.WakeError != "" {
+		t.Fatalf("sleep state after the wake gave up = %+v, want asleep with no failed wake", state)
 	}
 }
 
@@ -250,6 +527,82 @@ func TestSleepingRunSurvivesARestart(t *testing.T) {
 		t.Fatalf("woke with %v, want session/resume", methods)
 	}
 	waitItems(t, s2, run.ID, "a turn after the restart", turnEnded("end_turn", 2))
+}
+
+// A closed session's container created for Enhanced stops at the close,
+// whatever its agent, and is kept 30 days; Relaunch starts it, and an agent
+// that cannot restore its conversation starts a new one. A Standard one,
+// or one created for Standard and switched to Enhanced since, would run its
+// task again on a start, so it stays frozen with its memory and is kept 7
+// days.
+func TestAClosedContainerStopsUnlessOnlyItsTaskCouldStartIt(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	rt := e.rt
+	enhanced, switched := e.launchACP(t, "say pong"), e.launchACP(t, "say pong")
+	for _, run := range []*domain.Run{enhanced, switched} {
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	}
+	sc := e.container(t, switched.ID)
+	sc.mu.Lock()
+	delete(sc.spec.Env, coordtransport.EnhancedEnv)
+	sc.mu.Unlock()
+	standard := e.launch(t, "fix the flaky test", domain.LaunchTUI)
+	c := e.container(t, standard.ID)
+	waitFor(t, "the Standard container running", func() bool { return containerState(c) == "running" })
+	forgetConversations(rt)
+	for _, run := range []*domain.Run{enhanced, switched, standard} {
+		if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := func(run domain.RunID) time.Duration {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return time.Until(*e.sched.runs[run].retainedUntil).Round(time.Hour)
+	}
+	if state, days := containerState(e.container(t, enhanced.ID)), kept(enhanced.ID); state != "stopped" || days != DefaultRunContainerTTL {
+		t.Fatalf("a closed Enhanced container is %s and kept %v, want stopped and kept 30 days", state, days)
+	}
+	for _, run := range []*domain.Run{switched, standard} {
+		if state, days := containerState(e.container(t, run.ID)), kept(run.ID); state != "paused" || days != defaultFrozenTTL {
+			t.Fatalf("a closed container created for Standard is %s and kept %v, want frozen and kept 7 days", state, days)
+		}
+	}
+	if _, err := e.sched.Relaunch(t.Context(), enhanced.ID, e.member.ID); err != nil {
+		t.Fatalf("Relaunch: %v", err)
+	}
+	execs := rt.all()
+	if methods := execs[len(execs)-1].agent.Methods(); containerState(e.container(t, enhanced.ID)) != "running" || !slices.Contains(methods, acp.AgentMethodSessionNew) {
+		t.Fatalf("the relaunched container is %s and its agent called %v, want running on session/new", containerState(e.container(t, enhanced.ID)), methods)
+	}
+	waitItems(t, e.sched, enhanced.ID, "the new conversation's notice", noticed("Started a new agent conversation", "could not be restored"))
+	waitItems(t, e.sched, enhanced.ID, "the relaunch's notice", noticed("Relaunched", "restores its conversation if it can"))
+}
+
+// A close whose stop reports an error after the container stopped anyway,
+// as one dockerd finishes after the request gave up, leaves the session
+// asleep and relaunchable rather than taking the exit for the session's
+// end.
+func TestAClosedContainerThatStoppedDespiteAnErrorStaysRelaunchable(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	c := e.container(t, run.ID)
+	e.rt.stopErr, e.rt.stopHook = errors.New("docker: context canceled"), func() { c.endProcess(137) }
+	err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged)
+	e.rt.stopErr, e.rt.stopHook = nil, nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || e.rt.byName(string(run.ID)) == nil {
+		t.Fatalf("the closed session is %+v, container kept %v; want it asleep with its container", state, e.rt.byName(string(run.ID)) != nil)
+	}
+	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Relaunch: %v", err)
+	}
 }
 
 func TestClosedRunSleepsWithoutLosingItsContainer(t *testing.T) {
@@ -318,7 +671,7 @@ func TestARestartFinishesAnInterruptedSleep(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -363,13 +716,11 @@ func TestARestartFinishesAnInterruptedClosedSleep(t *testing.T) {
 	e, _ := newSleepEnv(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
+	e.closeFrozen(t, run.ID)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -624,13 +975,11 @@ func TestRecoveryStopsAFrozenSleeperAFailedRelaunchAdopted(t *testing.T) {
 	e, _ := newSleepEnv(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
+	e.closeFrozen(t, run.ID)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.sched.Close(); err != nil {
@@ -682,13 +1031,11 @@ func TestRelaunchFinishesAnInterruptedClosedSleep(t *testing.T) {
 	e, rt := newSleepEnv(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
+	e.closeFrozen(t, run.ID)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	c := e.container(t, run.ID)
@@ -731,7 +1078,7 @@ func TestAWakeAfterAnInterruptedSleepEndsItsOldTerminals(t *testing.T) {
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
-	if err := e.sched.markAsleep(entry); err != nil {
+	if err := e.sched.markAsleep(entry, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	s2 := e.restartACP(t)
@@ -849,4 +1196,24 @@ func TestACPCallsInsideControlAdmissionDoNotWaitForASleep(t *testing.T) {
 	entry.sleeping = false
 	close(entry.sleepDone)
 	e.sched.mu.Unlock()
+}
+
+// A wake stops waiting on a container that exited under it, and says so.
+func TestAWakeStopsWaitingOnAContainerThatExited(t *testing.T) {
+	t.Parallel()
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	c := e.container(t, run.ID)
+	ctx, stop := e.sched.untilExit(t.Context(), c.id)
+	defer stop()
+	c.exitNow(3)
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait outlived the container")
+	}
+	if cause := context.Cause(ctx); !strings.Contains(cause.Error(), "exited with status 3") {
+		t.Fatalf("cause = %v, want the container's exit", cause)
+	}
 }

@@ -12,11 +12,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/memberhome"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/signing"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func addMember(t *testing.T, e *testEnv, name string, role domain.Role, pending bool) (ssh.Signer, *domain.Member) {
@@ -226,6 +226,10 @@ func TestMemberRemoveCleansTerminalAndHome(t *testing.T) {
 	want := "terminal-stop:" + string(target.ID)
 	if len(calls) == 0 || calls[len(calls)-1] != want {
 		t.Fatalf("RunController calls = %v, want final %q", calls, want)
+	}
+	// The member's spare session, which nobody can stop, goes first.
+	if drop := "drop-spares:" + string(target.ID) + ":true"; calls[0] != drop {
+		t.Fatalf("RunController calls = %v, want %q first", calls, drop)
 	}
 }
 

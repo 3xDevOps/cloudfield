@@ -5,8 +5,11 @@ import { AppShell } from '@/components/shell/app-shell'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import type { AssistantConfirmation, AssistantSettings, AssistantStatus } from '@/lib/assistant-types'
+import { AskAssistantButton } from '@/components/assistant/ask'
 import { stopTimeout } from '@/components/assistant/composer'
 import { hearBack } from '@/components/assistant/launch-summary'
+import { capability } from '@/lib/capability'
+import { boardCommands } from '@/lib/commands'
 import { useStore, createRootStore } from '@/store'
 import { loadWholeItem } from '@/store/session-stream'
 import { viewSyncDelay } from '@/store/view-context'
@@ -64,6 +67,7 @@ beforeEach(() => {
   localStorage.clear()
   useStore.setState({
     ...useStore.getInitialState(),
+    assistantStatus: status(),
     info: serverInfo,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },
@@ -92,7 +96,7 @@ function assistantSocket(): ScriptedSession {
 
 async function openPanel() {
   render(<AppShell />)
-  await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Assistant' }))
   return panel()
 }
 
@@ -212,6 +216,7 @@ describe('entry points', () => {
 
 describe('states', () => {
   it('explains setup and lists each agent with its reason', async () => {
+    useStore.setState({ assistantStatus: null })
     vi.mocked(api.assistantStatus).mockResolvedValue(status({
       state: 'setup',
       agent: undefined,
@@ -252,9 +257,9 @@ describe('states', () => {
       socket.onmessage?.({ data: JSON.stringify({ ok: true, has_control: true, cols: 80, rows: 24, replay: 0 }) })
       socket.onmessage?.({ data: new TextEncoder().encode(`visit: \x1b]8;;${url}\x07\x1b[94m${url}\x1b[39m\x1b]8;;\x07\r\nPaste code here if prompted > `).buffer })
     })
-    expect((await within(region).findByRole('link', { name: 'Open Claude sign-in' })).getAttribute('href')).toBe(url)
-    await userEvent.type(within(region).getByLabelText('Paste the code'), 'code-123#state')
-    await userEvent.click(within(region).getByRole('button', { name: 'Send code' }))
+    expect((await within(region).findByRole('link', { name: 'Open sign-in page' })).getAttribute('href')).toBe(url)
+    await userEvent.type(within(region).getByLabelText('Paste code'), 'code-123#state')
+    await userEvent.click(within(region).getByRole('button', { name: 'Send' }))
     expect(socket.frames().filter((frame) => (frame as { type?: string }).type === 'input')).toEqual([
       { type: 'input', data: 'code-123#state' },
       { type: 'input', data: '\r' },
@@ -268,7 +273,7 @@ describe('states', () => {
     expect(signIns()).toHaveLength(1)
   })
 
-  it("offers Codex's link after a saved screen, and stops the sign-in when the member chooses another agent", async () => {
+  it("offers Codex's link after a saved screen, shows its terminal for the code, and stops the sign-in when the member chooses another agent", async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({
       state: 'setup', agent: undefined, sign_in_recorded: false,
       agents: [{ name: 'codex', display_name: 'Codex', ready: false, reason: 'Not signed in for the assistant' }],
@@ -283,7 +288,8 @@ describe('states', () => {
       socket.onmessage?.({ data: screen.buffer })
       socket.onmessage?.({ data: new TextEncoder().encode('1. Open this link\r\n   https://auth.openai.com/codex/device\r\n\r\n2. Enter this one-time code\r\n   WXYZ-12345\r\n').buffer })
     })
-    expect((await within(region).findByRole('link', { name: 'Open Codex sign-in' })).getAttribute('href')).toBe('https://auth.openai.com/codex/device')
+    expect((await within(region).findByRole('link', { name: 'Open sign-in page' })).getAttribute('href')).toBe('https://auth.openai.com/codex/device')
+    expect(region.querySelector('.xterm')).not.toBeNull()
     await userEvent.click(within(region).getByRole('button', { name: 'Choose another agent' }))
     expect(socket.frames().filter((frame) => (frame as { type?: string }).type === 'input')).toEqual([{ type: 'input', data: '\x03' }])
     expect(await within(aside).findByRole('list', { name: 'Agents' })).toBeDefined()
@@ -502,7 +508,7 @@ describe('queue', () => {
     await userEvent.type(box, 'then the docs')
     expect(within(aside).getByRole('button', { name: 'Stop' })).toBeDefined()
     await userEvent.click(within(aside).getByRole('button', { name: /^Queue/ }))
-    expect(api.assistantPrompt).toHaveBeenCalledWith('then the docs', expect.any(String), expect.anything(), undefined, expect.any(AbortSignal))
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledWith('then the docs', expect.any(String), expect.anything(), undefined, expect.any(AbortSignal)))
     session.send({ status: status({ state: 'running', queue: [
       { id: 'turn-1', state: 'running', text: 'Install Rust', origin: { door: 'dashboard' }, created_at: at },
       { id: 'turn-2', state: 'queued', text: 'then the docs', origin: { door: 'phone' }, created_at: at },
@@ -545,7 +551,17 @@ describe('queue', () => {
     session.send({ status: status({ queue: [
       { id: 'turn-1', state: 'done', text: 'What is running?', origin: { door: 'connector', client: 'ChatGPT', connector_id: 'con_1' }, message_id: 'u1', created_at: at },
     ] }) })
-    expect(await within(aside).findByText(/via ChatGPT/)).toBeDefined()
+    expect(await within(aside).findByText('(ChatGPT connector)')).toBeDefined()
+  })
+
+  it('names a phone as the door a past prompt came through', async () => {
+    const aside = await openPanel()
+    const session = acpOpen([say(1, 'user', 'What is running?', 'u1'), say(1, 'assistant', 'Two sessions.', 'a1')])
+    session.send({ status: status({ queue: [
+      { id: 'turn-1', state: 'done', text: 'What is running?', origin: { door: 'phone' }, message_id: 'u1', created_at: at },
+    ] }) })
+    expect(await within(aside).findByText(/via phone$/)).toBeDefined()
+    expect(within(aside).queryByText(/connector/)).toBeNull()
   })
 })
 
@@ -555,7 +571,7 @@ describe('confirmations', () => {
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test…"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
       { ...stop, id: 'm', method: 'run.inject', summary: 'Message a session', params: { run_id: 'run_9', message: 'Please stop and summarise' } },
     ] }) })
     const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api on "Bob"'s account/ })
@@ -577,23 +593,34 @@ describe('confirmations', () => {
     expect(within(inject).getByText('Please stop and summarise')).toBeDefined()
   })
 
-  it('says which launch choices came from saved defaults, which saved ones were skipped or unchecked, and why', async () => {
+  it('names a fallback of your own account alone your logins only', async () => {
     useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account (your saved default), no fallback: "Add the export"',
-        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', account_member_id: 'mem_bob', no_fallback: true, task: 'Add the export' },
-        defaults: { applied: ['harness', 'mode', 'account_member_id', 'fallback', 'model'], skipped: [{ field: 'mode', reason: 'enhanced mode is not installed' },
-          { field: 'fallback_account_member_ids', reason: 'mem_ada: not shared' }, { field: 'fallback_account_member_ids', reason: 'mem_cy: not shared' }],
-          unchecked: [{ field: 'model', reason: 'no current model list' }] } },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api: "Add the export"',
+        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', fallback_account_member_ids: [alice.id], task: 'Add the export' }, defaults: { applied: ['fallback'] } },
     ] }) })
     const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude/ })
     const rows = Object.fromEntries(within(launch).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]))
-    expect(rows['From your saved defaults']).toBe('agent, mode, account, fallback, model')
-    expect(rows['Saved mode not used']).toBe('enhanced mode is not installed')
-    expect(Object.values(rows).filter((v) => v?.includes('not shared'))).toEqual(['mem_ada: not shared; mem_cy: not shared'])
-    expect(rows['Saved model not checked']).toBe('no current model list')
+    expect(rows.Fallback).toBe('Your logins only')
+  })
+
+  it('says which launch choices match saved defaults and what the launch asks for instead of a saved one', async () => {
+    useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
+    const aside = await openPanel()
+    acpOpen()
+    assistantSocket().send({ status: status({ confirmations: [
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (tui) in api on "Bob"\'s account (your saved default), no fallback: "Add the export"',
+        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'tui', account_member_id: 'mem_bob', no_fallback: true, task: 'Add the export' },
+        defaults: { applied: ['harness', 'account_member_id', 'fallback'], skipped: [{ field: 'mode', reason: 'this launch asks for tui' },
+          { field: 'model', reason: "this launch leaves it to Cloudfield's default" }] } },
+    ] }) })
+    const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude/ })
+    const rows = Object.fromEntries(within(launch).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]))
+    expect(rows['Matches your saved defaults']).toBe('agent, account, fallback')
+    expect(rows['Saved mode not used']).toBe('this launch asks for tui')
+    expect(rows['Saved model not used']).toBe("this launch leaves it to Cloudfield's default")
     expect(rows.Account).toBe("Bob's account, shared with you")
   })
 
@@ -932,6 +959,7 @@ describe('on a phone', () => {
 
 describe('while closed', () => {
   it('badges the button and keeps the stream up while an approval is pending', async () => {
+    useStore.setState({ assistantStatus: null })
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ confirmations: [stop] }))
     render(<AppShell />)
     expect(await screen.findByRole('button', { name: 'Assistant, 1 request waiting' })).toBeDefined()
@@ -954,6 +982,7 @@ describe('while closed', () => {
   })
 
   it('stays disconnected while idle with nothing pending', async () => {
+    useStore.setState({ assistantStatus: null })
     render(<AppShell />)
     await waitFor(() => expect(api.assistantStatus).toHaveBeenCalledTimes(1))
     expect(StubSocket.opened).toHaveLength(0)
@@ -1266,5 +1295,56 @@ describe('approval rules', () => {
     acpOpen()
     await within(aside).findByRole('region', { name: 'Suggestions' })
     expect(within(aside).queryByRole('group', { name: 'How should your assistant act?' })).toBeNull()
+  })
+})
+
+describe('with Use the Assistant off', () => {
+  const off = () => status({ use_assistant: false })
+  const assistantCommands = () => boardCommands({ cap: capability(useStore.getState().capabilities), self: { id: alice.id, role: 'collaborator' } })
+    .filter((command) => command.id.startsWith('assistant'))
+
+  it('shows no button, panel, shortcut, ask button or palette command, and starts nothing', async () => {
+    useStore.setState({ assistantStatus: off(), assistantOpen: true })
+    vi.mocked(api.assistantStatus).mockResolvedValue(off())
+    render(<><AppShell /><AskAssistantButton ask={{ draft: 'Fix this' }}>Fix this</AskAssistantButton></>)
+    await waitFor(() => expect(api.assistantStatus).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix this' })).toBeNull()
+    await userEvent.keyboard('{Control>}{Shift>} {/Shift}{/Control}')
+    expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull()
+    expect(assistantCommands()).toEqual([])
+    expect(api.assistantStart).not.toHaveBeenCalled()
+    expect(StubSocket.opened).toHaveLength(0)
+  })
+
+  it('follows a switch turned elsewhere when the window comes back, keeping the draft', async () => {
+    useStore.setState({ assistantOpen: true })
+    render(<AppShell />)
+    const box = await within(await panel()).findByRole('textbox')
+    await userEvent.type(box, 'Why is the build red?')
+    vi.mocked(api.assistantStatus).mockResolvedValue(off())
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(useStore.getState().assistantDraft).toBe('Why is the build red?')
+    vi.mocked(api.assistantStatus).mockResolvedValue(status())
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(await within(await screen.findByRole('complementary', { name: 'Assistant' })).findByDisplayValue('Why is the build red?')).toBeDefined()
+  })
+
+  it('hides every surface until the first status read says the switch is on', async () => {
+    useStore.setState({ assistantStatus: null })
+    let answer: (s: AssistantStatus) => void = () => {}
+    vi.mocked(api.assistantStatus).mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    render(<><AppShell /><AskAssistantButton ask={{ draft: 'Fix this' }}>Fix this</AskAssistantButton></>)
+    await waitFor(() => expect(api.assistantStatus).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fix this' })).toBeNull()
+    act(() => answer(status()))
+    expect(await screen.findByRole('button', { name: 'Assistant' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Fix this' })).toBeDefined()
+    expect(assistantCommands().map((command) => command.id)).toEqual(['assistant', 'assistant-page'])
+    expect(api.assistantStart).not.toHaveBeenCalled()
   })
 })

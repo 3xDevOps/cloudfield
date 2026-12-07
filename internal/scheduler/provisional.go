@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // provisionalGrace is how long a child run's turn end waits for the next
@@ -27,6 +27,12 @@ func (s *Scheduler) TurnEnded(run domain.RunID, message string) {
 	}
 	started := entry.turnStartedAt
 	s.mu.Unlock()
+	s.forwardTurnEnd(entry, started, message)
+}
+
+// forwardTurnEnd is TurnEnded for the turn of entry that started at started.
+func (s *Scheduler) forwardTurnEnd(entry *supervised, started time.Time, message string) {
+	run := entry.runID
 	if !s.hasParent(run) {
 		return
 	}

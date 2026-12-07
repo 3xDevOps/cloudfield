@@ -69,14 +69,20 @@ function Get-AetherPowerShellExecutable {
 
 function Invoke-AetherPowerShellFile {
     param(
-        [Parameter(Mandatory = $true)][string] $ScriptPath,
+        [string] $ScriptPath,
         [string[]] $Arguments = @(),
-        [hashtable] $Environment = @{}
+        [hashtable] $Environment = @{},
+        [string] $PipedUrl
     )
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = Get-AetherPowerShellExecutable
     $start.WorkingDirectory = $root
-    $argumentText = @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+    $argumentText = if ($PipedUrl) {
+        @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', (Quote-AetherProcessArgument ('irm {0} | iex' -f $PipedUrl)))
+    }
+    else {
+        @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+    }
     foreach ($argument in $Arguments) {
         $argumentText += (Quote-AetherProcessArgument ([string]$argument))
     }
@@ -361,6 +367,10 @@ import (
 )
 
 func main() {
+    if len(os.Args) == 3 && os.Args[1] == "launched" {
+        _ = os.WriteFile(os.Args[2], []byte("launched"), 0644)
+        return
+    }
     logPath := os.Getenv("AETHER_FIXTURE_LOG")
     if logPath != "" {
         _ = os.WriteFile(logPath, []byte("invoked"), 0644)
@@ -370,6 +380,9 @@ func main() {
         os.Exit(64)
     }
     fmt.Println("fixture stdout progress")
+    if launcher := os.Getenv("AETHER_FIXTURE_LAUNCHER"); launcher != "" {
+        fmt.Println("launcher " + launcher)
+    }
     fmt.Fprintln(os.Stderr, "fixture stderr progress")
     if os.Getenv("CLOUDFIELD_BIN") != "" {
         fmt.Fprintln(os.Stderr, "CLOUDFIELD_BIN reached the build")
@@ -435,7 +448,7 @@ func main() {
     # Under -File the error is printed once, without a PowerShell error record.
     $errorLines = @($result.Stderr -split "`r?`n" | Where-Object { $_ -ne '' })
     Assert-AetherEqual 1 $errorLines.Count ("bad checksum printed more than one error line: " + $result.Stderr)
-    Assert-AetherTest ($errorLines[0].StartsWith('aether install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
+    Assert-AetherTest ($errorLines[0].StartsWith('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
     Assert-AetherEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'bad checksum replaced the existing CLI'
     Assert-AetherEqual $beforePath (Get-AetherTestUserPath) 'bad checksum changed user PATH'
     Assert-AetherTest (-not (Test-Path -LiteralPath $checksumLog)) 'bad checksum executed the fixture'
@@ -459,7 +472,7 @@ func main() {
             AETHER_BASE_URL = $baseUrl
         }
         Assert-AetherTest ($result.ExitCode -ne 0) 'locked CLI replacement was reported as success'
-        Assert-AetherTest ($result.Stderr.Contains('aether install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('Nothing was changed.') -and $result.Stderr.Contains("Then rerun: & '" + $installer + "' -Version '" + $version + "'")) ("locked CLI did not give the rerun command: " + $result.Output)
     } finally {
         $lockedFile.Dispose()
@@ -527,12 +540,12 @@ func main() {
         AETHER_BASE_URL = $baseUrl
         LOCALAPPDATA = $freshLocal
         AETHER_FIXTURE_LOG = $freshLog
-        AETHER_DESKTOP_TARGET = (Join-Path $freshLocal 'Programs\Aether Desktop\aether-desktop.exe')
+        AETHER_DESKTOP_TARGET = (Join-Path $freshLocal 'Programs\Cloudfield Desktop\aether-desktop.exe')
         AETHER_BIN = 'caller-sentinel'
     }
     $freshBin = Join-Path $freshLocal 'Programs\Aether'
     $freshCli = Join-Path $freshBin 'aether.exe'
-    $freshDesktop = Join-Path $freshLocal 'Programs\Aether Desktop\aether-desktop.exe'
+    $freshDesktop = Join-Path $freshLocal 'Programs\Cloudfield Desktop\aether-desktop.exe'
     Assert-AetherEqual 0 $result.ExitCode ("fresh default install failed: " + $result.Output)
     Assert-AetherTest (Get-AetherTestBytesEqual $fixture $freshCli) 'fresh install did not retain the CLI executable'
     Assert-AetherTest (Test-Path -LiteralPath $freshDesktop -PathType Leaf) 'GUI build did not create the sibling desktop executable'
@@ -540,14 +553,130 @@ func main() {
             '[3/3] installing the desktop app (the build output follows)',
             'fixture stdout progress',
             ('      installed {0}' -f $freshDesktop),
+            '  open Cloudfield from the Start menu, or link from a new terminal:',
             'aether link <server-host>      # on a tailnet: the server''s tailnet name',
             'aether link --claim <code>     # with the claim link server setup printed',
-            ('done: Aether {0} installed in ' -f $version))) {
+            ('done: Cloudfield {0} installed in ' -f $version))) {
         Assert-AetherTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
     }
+    # Its console is redirected, so nobody is there to see the app.
+    foreach ($unexpected in @('Cloudfield is starting', 'did not open')) {
+        Assert-AetherTest (-not $result.Output.Contains($unexpected)) ("redirected install tried to open the app: " + $result.Output)
+    }
+
+    # Every installer run here has a redirected console, so the launch is
+    # tested on the installer's own functions. The shortcut starts the fixture,
+    # which records that it ran and exits: no app is left running.
+    $installerAst = [Management.Automation.Language.Parser]::ParseFile($installer, [ref]$null, [ref]$null)
+    foreach ($name in @('Invoke-AetherGuiBuild', 'Test-AetherElevated', 'Test-AetherHighIntegrity', 'Test-AetherSomeoneToSee', 'Open-AetherDesktop')) {
+        $definition = $installerAst.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+        Assert-AetherTest ($null -ne $definition) ("install.ps1 has no function {0}" -f $name)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    # Each gate is checked on its own: CI is cleared or set alone, and the
+    # runner's elevated token is stood in for by one that is not, so neither
+    # can answer for the gate under test.
+    $realElevated = ${function:Test-AetherElevated}
+    ${function:Test-AetherElevated} = { $false }
+    $oldCI = $env:CI
+    try {
+        if ([Console]::IsOutputRedirected) {
+            $env:CI = $null
+            Assert-AetherTest (-not (Test-AetherSomeoneToSee)) 'a redirected console counted as someone to see the app'
+        }
+        else {
+            $env:CI = 'true'
+            Assert-AetherTest (-not (Test-AetherSomeoneToSee)) 'CI counted as someone to see the app'
+        }
+    }
+    finally {
+        $env:CI = $oldCI
+        ${function:Test-AetherElevated} = $realElevated
+    }
+
+    # A token Windows treats as Administrator is elevated, so its label is
+    # High; a hosted runner's is. An operator token can be elevated without
+    # Administrators, so only this direction holds.
+    $principal = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        # Unreadable labels also answer elevated, so first prove this one reads.
+        $label = & (Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe') /groups /fo csv /nh
+        Assert-AetherTest (@(@($label) -match '"S-1-16-(12288|16384)"').Count -gt 0) ("an Administrator token has no High or System label: " + ($label -join "`n"))
+        $global:LASTEXITCODE = 7
+        Assert-AetherTest (Test-AetherElevated) 'an Administrator token was not read as elevated'
+    }
+    else {
+        $global:LASTEXITCODE = 7
+        [void](Test-AetherElevated)
+    }
+    Assert-AetherEqual 7 $global:LASTEXITCODE 'the elevation check changed LASTEXITCODE'
+    # The Actions step exits with whatever LASTEXITCODE is left.
+    $global:LASTEXITCODE = 0
+    $users = '"BUILTIN\Users","Alias","S-1-5-32-545","Mandatory group, Enabled by default, Enabled group"'
+    foreach ($case in @(
+            @{ Label = 'S-1-16-8192'; Elevated = $false },
+            @{ Label = 'S-1-16-8448'; Elevated = $false },
+            @{ Label = 'S-1-16-12288'; Elevated = $true },
+            @{ Label = 'S-1-16-16384'; Elevated = $true },
+            @{ Label = 'S-1-16-20480'; Elevated = $true })) {
+        $groups = @($users, ('"Mandatory Label\Some Level","Label","{0}",""' -f $case.Label))
+        Assert-AetherEqual $case.Elevated (Test-AetherHighIntegrity $groups) ("integrity label {0}" -f $case.Label)
+    }
+    Assert-AetherTest (Test-AetherHighIntegrity @($users)) 'a token with no integrity label was not treated as elevated'
+    Assert-AetherTest (Test-AetherHighIntegrity $null) 'no whoami output was not treated as elevated'
+    $launchCase = Join-Path $root 'launch-case'
+    New-Item -ItemType Directory -Path $launchCase -Force | Out-Null
+    # A profile path outside the console code page reaches the installer intact.
+    $env:AETHER_FIXTURE_LAUNCHER = Join-Path $launchCase ("J{0}rg {1}\Cloudfield.lnk" -f [char]0x00F6, [char]0x6771)
+    try {
+        $printedLauncher = Invoke-AetherGuiBuild $fixture
+    }
+    finally {
+        $expectedLauncher = $env:AETHER_FIXTURE_LAUNCHER
+        Remove-Item -LiteralPath 'Env:AETHER_FIXTURE_LAUNCHER' -ErrorAction SilentlyContinue
+    }
+    # Only a process with a console can switch its code page; a person
+    # running the installer always has one.
+    $hasConsole = $true
+    try { [Console]::OutputEncoding = [Console]::OutputEncoding } catch { $hasConsole = $false }
+    if ($hasConsole) {
+        Assert-AetherEqual $expectedLauncher $printedLauncher 'a non-ASCII launcher path did not survive the build output'
+    }
+    else {
+        Write-Host 'install-test: no console, so the non-ASCII launcher path is not checked'
+    }
+    $launchShortcut = Join-Path $launchCase 'Cloudfield.lnk'
+    $env:AETHER_FIXTURE_LAUNCHER = $launchShortcut
+    try {
+        $printedLauncher = Invoke-AetherGuiBuild $fixture
+    }
+    finally {
+        Remove-Item -LiteralPath 'Env:AETHER_FIXTURE_LAUNCHER' -ErrorAction SilentlyContinue
+    }
+    Assert-AetherEqual $launchShortcut $printedLauncher 'the installer did not read the launcher gui build printed'
+    $launched = Join-Path $launchCase 'launched.txt'
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($launchShortcut)
+    $link.TargetPath = $fixture
+    $link.Arguments = 'launched "{0}"' -f $launched
+    $link.WorkingDirectory = $launchCase
+    $link.Save()
+    Assert-AetherEqual $null (Open-AetherDesktop $launchShortcut) 'the shortcut did not start'
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not (Test-Path -LiteralPath $launched) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Assert-AetherTest (Test-Path -LiteralPath $launched) 'the shortcut did not start its target'
+    $missingFailure = Open-AetherDesktop (Join-Path $launchCase 'missing.lnk')
+    Assert-AetherTest (-not [string]::IsNullOrWhiteSpace($missingFailure)) 'a missing shortcut was reported as started'
+    Assert-AetherEqual '`aether gui build` printed no launcher' (Open-AetherDesktop $null) 'no launcher was not reported'
+
     Assert-AetherTest ($result.Stderr.Contains('fixture stderr progress')) ("desktop build stderr did not reach the console: " + $result.Output)
     Assert-AetherTest (-not $result.Stderr.Contains('NativeCommandError')) ("desktop build stderr became an error record: " + $result.Stderr)
     Assert-AetherTest ((Get-AetherTestUserPath).StartsWith($freshUserPath)) 'fresh install altered unrelated PATH entries'
+    # The same cloudfield.cmd the updater writes (internal/selfupdate.writeShim).
+    $shimText = '@"%~dp0aether.exe" %*' + "`r`n"
+    $freshShim = Join-Path $freshBin 'cloudfield.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'fresh install did not write the cloudfield.cmd shim'
+    $freshCfd = Join-Path $freshBin 'cfd.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'fresh install did not write the cfd.cmd shim'
     Assert-AetherTest ([Environment]::GetEnvironmentVariable('Path', 'User').StartsWith([Environment]::ExpandEnvironmentVariables($freshUserPath))) 'fresh install stopped expanding PATH tokens'
 
     # Reinstall twice: unrelated files survive and a case/trailing-slash PATH
@@ -572,16 +701,49 @@ func main() {
     Assert-AetherTest ($result.Stdout.Contains(('[2/2] CLI {0} is already installed' -f $version))) ("unchanged reinstall did not say so: " + $result.Output)
     Assert-AetherTest (-not ([IO.File]::ReadAllText($requestLog).Contains('aether-windows-amd64.exe'))) 'unchanged reinstall downloaded the CLI again'
     Assert-AetherEqual 'unrelated user file' ([IO.File]::ReadAllText($unrelated)) 'reinstall deleted an unrelated file'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'reinstall changed cloudfield.cmd'
+    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'reinstall changed cfd.cmd'
+    Assert-AetherTest (-not $result.Output.Contains('cfd.cmd')) ("reinstall called its own cfd.cmd another's: " + $result.Output)
     $finalUserPath = Get-AetherTestUserPath
     Assert-AetherTest ($finalUserPath.Contains('%SystemRoot%\System32')) 'reinstall lost an expandable PATH token'
     $normalizedEntries = @($finalUserPath -split ';' | ForEach-Object { Get-AetherNormalizedPathEntry $_ })
     $normalizedBin = Get-AetherNormalizedPathEntry $freshBin
     Assert-AetherEqual 1 (@($normalizedEntries | Where-Object { $_ -eq $normalizedBin }).Count) 'reinstall duplicated the install directory in PATH'
 
+    # The documented one-line install pipes the script into Invoke-Expression:
+    # options come from the environment, and a failure must not exit the
+    # caller's session, so PowerShell's own error record follows the error line.
+    $pipedBin = Join-Path $root 'piped-bin'
+    $pipedCli = Join-Path $pipedBin 'aether.exe'
+    $servedScripts = Join-Path $releaseRoot 'scripts'
+    New-Item -ItemType Directory -Path $servedScripts -Force | Out-Null
+    Copy-Item -LiteralPath $installer -Destination $servedScripts
+    $pipedUrl = $baseUrl + '/scripts/install.ps1'
+    $pipedEnv = @{
+        AETHER_BASE_URL = $baseUrl
+        CLOUDFIELD_VERSION = $version
+        CLOUDFIELD_ROLE = 'none'
+        CLOUDFIELD_BIN_DIR = $pipedBin
+    }
+    Write-AetherRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
+    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-AetherEqual 1 $result.ExitCode ("piped install with a bad checksum did not fail: " + $result.Output)
+    Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
+    Assert-AetherTest (-not (Test-Path -LiteralPath $pipedCli)) 'piped install with a bad checksum installed the CLI'
+    Write-AetherRelease $releaseRoot $version $fixture $fixture
+    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-AetherEqual 0 $result.ExitCode ("piped install failed: " + $result.Output)
+    Assert-AetherTest (Get-AetherTestBytesEqual $fixture $pipedCli) 'piped install did not install the release CLI'
+
     # -Role none permits historical releases without invoking the fixture/build.
     $noneBin = Join-Path $root 'none-bin'
     $noneLog = Join-Path $root 'none.log'
     New-Item -ItemType Directory -Path $noneBin -Force | Out-Null
+    # A cloudfield.cmd the installer did not write is left as it is.
+    $takenShim = Join-Path $noneBin 'cloudfield.cmd'
+    [IO.File]::WriteAllText($takenShim, 'not ours')
+    $takenCfd = Join-Path $noneBin 'cfd.cmd'
+    [IO.File]::WriteAllText($takenCfd, 'not ours')
     Write-AetherRelease $releaseRoot 'v0.4.0-alpha.6' $fixture $fixture
     $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.4.0-alpha.6', '-Role', 'none', '-BinDir', $noneBin) @{
         AETHER_BASE_URL = $baseUrl
@@ -589,6 +751,10 @@ func main() {
     }
     Assert-AetherEqual 0 $result.ExitCode ("CLI-only install failed: " + $result.Output)
     Assert-AetherTest (Test-Path -LiteralPath (Join-Path $noneBin 'aether.exe') -PathType Leaf) 'CLI-only install did not install the CLI'
+    Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenShim)) 'install replaced a cloudfield.cmd it did not write'
+    Assert-AetherTest (-not $result.Output.Contains('cloudfield.cmd')) ("install warned about a cloudfield.cmd that is not its own: " + $result.Output)
+    Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenCfd)) 'install replaced a cfd.cmd it did not write'
+    Assert-AetherTest ($result.Stdout.Contains(("{0} is not Cloudfield's, so it was left as it is; type aether" -f $takenCfd))) ("install did not say it left a cfd.cmd that is not its own: " + $result.Output)
     Assert-AetherTest (-not (Test-Path -LiteralPath $noneLog)) 'CLI-only opt out invoked GUI build'
 
     # CLOUDFIELD_X wins over AETHER_X; a blank one falls back.
@@ -647,7 +813,7 @@ catch {
         }
         Assert-AetherEqual 0 $result.ExitCode ("wrapper under {0} failed: {1}" -f $operator, $result.Output)
         Assert-AetherTest ($result.Stdout.Contains('caller caught: aether gui build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('aether install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('fixture desktop failure')) ("desktop failure output did not reach the console: " + $result.Output)
         Assert-AetherEqual 1 ([regex]::Matches($result.Stderr, 'exited with code 23').Count) ("desktop failure under {0} printed the error more than once: {1}" -f $operator, $result.Stderr)
         Assert-AetherTest (Test-Path -LiteralPath (Join-Path $failureBin 'aether.exe') -PathType Leaf) 'desktop failure lost the installed CLI'

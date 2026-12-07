@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
-	"github.com/3xDevOps/Aether/internal/templates"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/templates"
 )
 
 // Templates are workspace configuration, so creating, changing, and
@@ -96,12 +96,12 @@ func (s *Server) templateSave(ctx context.Context, member domain.MemberID, param
 		Params:      p.Params,
 		BudgetUSD:   p.BudgetUSD,
 	}
-	if validator, ok := s.cfg.Runs.(LaunchValidator); ok && (p.Model != "" || p.Effort != "") {
+	if p.Model != "" || p.Effort != "" {
 		mode := t.Mode
 		if mode == "" {
 			mode = domain.LaunchHeadless
 		}
-		if err := validator.ValidateLaunch(ctx, member, member, t.Harness, mode, t.Model, t.Effort); err != nil {
+		if err := s.cfg.Runs.ValidateLaunch(ctx, member, member, t.Harness, mode, t.Model, t.Effort); err != nil {
 			return nil, invalidParams(err.Error())
 		}
 	}

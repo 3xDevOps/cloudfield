@@ -73,6 +73,43 @@ func isLoopback(host string) bool {
 	return err == nil && addr.IsLoopback()
 }
 
+// CanonicalOrigin is a valid origin in the form every spelling of it
+// shares: lowercase, an IP address in its standard form, and no port when
+// it is the scheme's default.
+func CanonicalOrigin(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return origin
+	}
+	return u.Scheme + "://" + canonicalHostPort(u)
+}
+
+// canonicalHostPort is u's host as CanonicalOrigin writes it, with its port
+// as a number unless it is the default of u's scheme.
+func canonicalHostPort(u *url.URL) string {
+	host := CanonicalHost(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	p := u.Port()
+	if n, err := strconv.Atoi(p); err == nil {
+		p = strconv.Itoa(n)
+	}
+	if p != "" && (u.Scheme != "https" || p != "443") && (u.Scheme != "http" || p != "80") {
+		host += ":" + p
+	}
+	return host
+}
+
+// CanonicalHost is a host name in lowercase, or an IP address in its
+// standard form.
+func CanonicalHost(host string) string {
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.String()
+	}
+	return strings.ToLower(host)
+}
+
 // EnrollmentMessage is what a server's host key signs to enroll:
 // "aether-edge-enroll-v1\x00" || origin || "\x00" || server id || "\x00" || nonce.
 // With a canonical origin, a valid server id and a NonceSize nonce it is
@@ -111,7 +148,15 @@ func SignEnrollment(signer ssh.Signer, origin string, nonce []byte) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	return signWithHostKey(signer, "enrollment", msg)
+}
+
+// signWithHostKey signs msg, the message of what, with a host key of any
+// type and returns the SSH wire-format signature: RSA as rsa-sha2-256,
+// never ssh-rsa (SHA-1).
+func signWithHostKey(signer ssh.Signer, what string, msg []byte) ([]byte, error) {
 	var sig *ssh.Signature
+	var err error
 	if signer.PublicKey().Type() == ssh.KeyAlgoRSA {
 		algSigner, ok := signer.(ssh.AlgorithmSigner)
 		if !ok {
@@ -122,10 +167,28 @@ func SignEnrollment(signer ssh.Signer, origin string, nonce []byte) ([]byte, err
 		sig, err = signer.Sign(rand.Reader, msg)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("edgeproto: sign enrollment: %w", err)
+		return nil, fmt.Errorf("edgeproto: sign %s: %w", what, err)
 	}
 	return ssh.Marshal(sig), nil
 }
+
+// parseHostKeySignature parses signature, the SSH wire-format signature
+// of what, and refuses ssh-rsa (SHA-1).
+func parseHostKeySignature(what string, signature []byte) (*ssh.Signature, error) {
+	var sig ssh.Signature
+	if err := ssh.Unmarshal(signature, &sig); err != nil {
+		return nil, fmt.Errorf("edgeproto: parse %s signature: %w", what, err)
+	}
+	if sig.Format == ssh.KeyAlgoRSA {
+		return nil, fmt.Errorf("edgeproto: %s signature uses ssh-rsa (SHA-1), want rsa-sha2-256", what)
+	}
+	return &sig, nil
+}
+
+// ErrEnrollmentSignature is a hello whose signature does not verify for
+// the origin the edge expects; a relay's refusal names it in its close
+// reason.
+var ErrEnrollmentSignature = errors.New("edgeproto: enrollment signature")
 
 // VerifyEnrollment checks a hello's signature against the challenge the
 // edge sent and returns the server id derived from hostKey.
@@ -138,15 +201,12 @@ func VerifyEnrollment(hostKey ssh.PublicKey, origin string, nonce, signature []b
 	if err != nil {
 		return "", err
 	}
-	var sig ssh.Signature
-	if err := ssh.Unmarshal(signature, &sig); err != nil {
-		return "", fmt.Errorf("edgeproto: parse enrollment signature: %w", err)
+	sig, err := parseHostKeySignature("enrollment", signature)
+	if err != nil {
+		return "", err
 	}
-	if sig.Format == ssh.KeyAlgoRSA {
-		return "", errors.New("edgeproto: enrollment signature uses ssh-rsa (SHA-1), want rsa-sha2-256")
-	}
-	if err := hostKey.Verify(msg, &sig); err != nil {
-		return "", fmt.Errorf("edgeproto: enrollment signature: %w", err)
+	if err := hostKey.Verify(msg, sig); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrEnrollmentSignature, err)
 	}
 	return serverID, nil
 }

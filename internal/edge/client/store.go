@@ -12,11 +12,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/shellquote"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // Files in the Aether config directory.
@@ -50,6 +51,10 @@ type Session struct {
 type stored struct {
 	Token string `json:"token"`
 	Session
+	// RegionalFailed is when a regional relay this edge named last failed
+	// this machine's connection; for regionalRetry after it the client
+	// asks the edge for none.
+	RegionalFailed time.Time `json:"regional_relay_failed,omitzero"`
 }
 
 type tokensFile struct {
@@ -73,7 +78,7 @@ func deviceSignerLocked(dir string) (ssh.Signer, error) {
 	path := deviceKeyPath(dir)
 	raw, err := readPrivate(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no device key at %s; sign in with: aether login", path)
+		return nil, fmt.Errorf("no device key at %s; sign in with: cloudfield login", path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read device key: %w", err)
@@ -209,10 +214,10 @@ func (c *Client) session() (stored, error) {
 	}
 	s, ok := f.Edges[c.origin]
 	if !ok {
-		return stored{}, fmt.Errorf("%w to %s; run: aether login --edge %s", ErrNotSignedIn, c.host, c.origin)
+		return stored{}, fmt.Errorf("%w to %s; run: cloudfield login --edge %s", ErrNotSignedIn, c.host, c.origin)
 	}
 	if origin, err := edgeproto.Origin(s.SigninOrigin); !edgeproto.ValidToken(s.Token) || err != nil || origin != s.SigninOrigin {
-		return stored{}, fmt.Errorf("the device token for %s in %s is malformed; run: aether login --edge %s",
+		return stored{}, fmt.Errorf("the device token for %s in %s is malformed; run: cloudfield login --edge %s",
 			c.host, tokensPath(c.dir), c.origin)
 	}
 	return s, nil

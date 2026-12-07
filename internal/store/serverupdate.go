@@ -1,14 +1,19 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // ServerUpdateStore persists the server's own self-update state: the one
@@ -32,6 +37,14 @@ type ServerUpdateStore interface {
 	// pending row in the same write, so a finished attempt can never be
 	// retried by the next idle tick.
 	SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) error
+	// RecordServerUpdateOutcome records the outcome of an attempt the next
+	// start of the server found, clearing the pending row only when it is
+	// for that same release and was requested no later than swapped, when
+	// the attempt replaced the binaries: an update scheduled since, or kept
+	// across a host upgrade, stays. An attempt that did not apply clears
+	// only the request of by, who asked for it: another member's request
+	// for that release was not served.
+	RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt, swapped time.Time, by domain.MemberID) error
 	// SchemaVersion is the highest migration applied to this database.
 	SchemaVersion(ctx context.Context) (int, error)
 	// RaiseDeclinedServerUpdate records declined as the build the server
@@ -49,7 +62,36 @@ type ServerUpdateStore interface {
 	// ChooseReleaseChannel saves channel only while none is chosen, and
 	// returns the channel in effect, so a choice made meanwhile stands.
 	ChooseReleaseChannel(ctx context.Context, channel string) (string, error)
+	// SetAutoUpdate saves when the server applies updates by itself, one of
+	// the AutoUpdate values, and clears the note a server from before the
+	// setting keeps for its admins. AutoUpdateOff clears, in the same
+	// write, a pending update the server scheduled itself.
+	SetAutoUpdate(ctx context.Context, mode string) error
+	// SetPromptedServerUpdate records the release the server last prompted
+	// its admins about, so each release prompts once.
+	SetPromptedServerUpdate(ctx context.Context, version string) error
 }
+
+// When the server applies a release its check finds by itself.
+const (
+	// AutoUpdateOff: never; it prompts its admins.
+	AutoUpdateOff = "off"
+	// AutoUpdateIdle: once no session is working, no terminal is attached
+	// and no SSH connection into a session is open.
+	AutoUpdateIdle = "idle"
+	// AutoUpdateAvailable: as soon as it finds the release.
+	AutoUpdateAvailable = "available"
+)
+
+// Values of ServerUpdate.AutoUpdateNote.
+const (
+	// AutoUpdateNoteOff: this server updated itself when idle before the
+	// setting existed, and no admin has chosen since.
+	AutoUpdateNoteOff = 1
+	// AutoUpdateNoteDropped: as AutoUpdateNoteOff, and the update it had
+	// scheduled itself was dropped by the upgrade.
+	AutoUpdateNoteDropped = 2
+)
 
 // Outcome values of ServerUpdateAttempt.
 const (
@@ -62,11 +104,15 @@ const (
 	ServerUpdateRolledBack = "rolled_back"
 )
 
-// ServerUpdate is the whole state. Each field is nil when unset.
+// ServerUpdate is the whole state. Each pointer is nil when unset.
+// AutoUpdate is never empty: a server that has not chosen reads off.
 type ServerUpdate struct {
-	Pending  *PendingServerUpdate
-	Last     *ServerUpdateAttempt
-	Declined *DeclinedServerUpdate
+	Pending         *PendingServerUpdate
+	Last            *ServerUpdateAttempt
+	Declined        *DeclinedServerUpdate
+	AutoUpdate      string
+	AutoUpdateNote  int
+	PromptedVersion string
 }
 
 // DeclinedServerUpdate is the build the server no longer schedules by
@@ -85,11 +131,14 @@ type PendingServerUpdate struct {
 	RequestedAt time.Time
 }
 
-// ServerUpdateAttempt is the outcome of one update attempt.
+// ServerUpdateAttempt is the outcome of one update attempt. Rule is the
+// AutoUpdate value that applied an update the server scheduled itself, ""
+// for a member's.
 type ServerUpdateAttempt struct {
 	Version string
 	Outcome string
 	Detail  string
+	Rule    string
 	At      time.Time
 }
 
@@ -103,19 +152,25 @@ func (d *DB) GetServerUpdate(ctx context.Context) (ServerUpdate, error) {
 		detail               string
 		lastAt               int64
 		declined             DeclinedServerUpdate
+		rule                 string
 	)
 	err := d.db.QueryRowContext(ctx,
 		`SELECT pending_version, pending_requested_by, pending_requested_at,
 		        last_version, last_outcome, last_detail, last_at,
-		        declined_version, declined_build, declined_hotfix
+		        declined_version, declined_build, declined_hotfix,
+		        auto_update, auto_update_note, prompted_version, last_rule
 		 FROM server_update_state WHERE id = 1`,
 	).Scan(&pendingVersion, &pendingBy, &pendingAt, &lastVersion, &outcome, &detail, &lastAt,
-		&declined.Version, &declined.Build, &declined.Hotfix)
+		&declined.Version, &declined.Build, &declined.Hotfix,
+		&out.AutoUpdate, &out.AutoUpdateNote, &out.PromptedVersion, &rule)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ServerUpdate{}, nil
+		return ServerUpdate{AutoUpdate: AutoUpdateOff}, nil
 	}
 	if err != nil {
 		return ServerUpdate{}, fmt.Errorf("store: read server update state: %w", err)
+	}
+	if out.AutoUpdate == "" {
+		out.AutoUpdate = AutoUpdateOff
 	}
 	if pendingVersion != "" {
 		out.Pending = &PendingServerUpdate{
@@ -132,10 +187,35 @@ func (d *DB) GetServerUpdate(ctx context.Context) (ServerUpdate, error) {
 			Version: lastVersion,
 			Outcome: outcome,
 			Detail:  detail,
+			Rule:    rule,
 			At:      decodeTime(lastAt),
 		}
 	}
 	return out, nil
+}
+
+func (d *DB) SetAutoUpdate(ctx context.Context, mode string) error {
+	if mode != AutoUpdateOff && mode != AutoUpdateIdle && mode != AutoUpdateAvailable {
+		return fmt.Errorf("store: automatic updates are %q, %q or %q, not %q", AutoUpdateOff, AutoUpdateIdle, AutoUpdateAvailable, mode)
+	}
+	if _, err := d.db.ExecContext(ctx,
+		`INSERT INTO server_update_state (id, auto_update) VALUES (1, ?)
+		 ON CONFLICT (id) DO UPDATE SET auto_update = excluded.auto_update, auto_update_note = 0,
+		   pending_version = CASE WHEN excluded.auto_update = 'off' AND pending_requested_by = 'server' THEN '' ELSE pending_version END,
+		   pending_requested_at = CASE WHEN excluded.auto_update = 'off' AND pending_requested_by = 'server' THEN 0 ELSE pending_requested_at END,
+		   pending_requested_by = CASE WHEN excluded.auto_update = 'off' AND pending_requested_by = 'server' THEN '' ELSE pending_requested_by END`, mode); err != nil {
+		return fmt.Errorf("store: write automatic updates: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) SetPromptedServerUpdate(ctx context.Context, version string) error {
+	if _, err := d.db.ExecContext(ctx,
+		`INSERT INTO server_update_state (id, prompted_version) VALUES (1, ?)
+		 ON CONFLICT (id) DO UPDATE SET prompted_version = excluded.prompted_version`, version); err != nil {
+		return fmt.Errorf("store: write prompted server update: %w", err)
+	}
+	return nil
 }
 
 func (d *DB) SetPendingServerUpdate(ctx context.Context, pending *PendingServerUpdate) error {
@@ -199,10 +279,10 @@ func (d *DB) RetirePendingServerUpdate(ctx context.Context, pending PendingServe
 	}
 	res, err := d.db.ExecContext(ctx,
 		`UPDATE server_update_state SET
-		   last_version = ?, last_outcome = ?, last_detail = ?, last_at = ?,
+		   last_version = ?, last_outcome = ?, last_detail = ?, last_at = ?, last_rule = ?,
 		   pending_version = '', pending_requested_by = '', pending_requested_at = 0
 		 WHERE id = 1 AND pending_version = ? AND pending_requested_by = ? AND pending_requested_at = ?`,
-		last.Version, last.Outcome, last.Detail, stamp, pending.Version, string(pending.RequestedBy), at)
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule, pending.Version, string(pending.RequestedBy), at)
 	if err != nil {
 		return false, fmt.Errorf("store: retire server update: %w", err)
 	}
@@ -249,17 +329,53 @@ func (d *DB) SetLastServerUpdate(ctx context.Context, last ServerUpdateAttempt) 
 		return fmt.Errorf("store: server update attempt: %w", err)
 	}
 	_, err = d.db.ExecContext(ctx,
-		`INSERT INTO server_update_state (id, last_version, last_outcome, last_detail, last_at)
-		 VALUES (1, ?, ?, ?, ?)
+		`INSERT INTO server_update_state (id, last_version, last_outcome, last_detail, last_at, last_rule)
+		 VALUES (1, ?, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET
 		   last_version = excluded.last_version,
 		   last_outcome = excluded.last_outcome,
 		   last_detail = excluded.last_detail,
 		   last_at = excluded.last_at,
+		   last_rule = excluded.last_rule,
 		   pending_version = '',
 		   pending_requested_by = '',
 		   pending_requested_at = 0`,
-		last.Version, last.Outcome, last.Detail, stamp)
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule)
+	if err != nil {
+		return fmt.Errorf("store: write server update attempt: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) RecordServerUpdateOutcome(ctx context.Context, last ServerUpdateAttempt, swapped time.Time, by domain.MemberID) error {
+	if last.Outcome == "" {
+		return errors.New("store: server update attempt requires an outcome")
+	}
+	stamp, err := encodeTime(last.At)
+	if err != nil {
+		return fmt.Errorf("store: server update attempt: %w", err)
+	}
+	// A swap record from before records carried a time clears as it did.
+	if swapped.IsZero() {
+		swapped = last.At
+	}
+	before, err := encodeTime(swapped)
+	if err != nil {
+		return fmt.Errorf("store: server update attempt: %w", err)
+	}
+	_, err = d.db.ExecContext(ctx,
+		`INSERT INTO server_update_state (id, last_version, last_outcome, last_detail, last_at, last_rule)
+		 VALUES (1, ?, ?, ?, ?, ?)
+		 ON CONFLICT (id) DO UPDATE SET
+		   last_version = excluded.last_version,
+		   last_outcome = excluded.last_outcome,
+		   last_detail = excluded.last_detail,
+		   last_at = excluded.last_at,
+		   last_rule = excluded.last_rule,
+		   pending_requested_by = CASE WHEN pending_version = excluded.last_version AND pending_requested_at <= ?6 AND (excluded.last_outcome = 'applied' OR pending_requested_by = ?7) THEN '' ELSE pending_requested_by END,
+		   pending_version = CASE WHEN pending_version = excluded.last_version AND pending_requested_at <= ?6 AND (excluded.last_outcome = 'applied' OR pending_requested_by = ?7) THEN '' ELSE pending_version END,
+		   pending_requested_at = CASE WHEN pending_version = excluded.last_version AND pending_requested_at <= ?6 AND (excluded.last_outcome = 'applied' OR pending_requested_by = ?7) THEN 0 ELSE pending_requested_at END`,
+		last.Version, last.Outcome, last.Detail, stamp, last.Rule, before, string(by))
 	if err != nil {
 		return fmt.Errorf("store: write server update attempt: %w", err)
 	}
@@ -387,17 +503,92 @@ func (d *DB) SchemaVersion(ctx context.Context) (int, error) {
 // SnapshotFile writes a consistent copy of the database at db to path,
 // which must not exist, without opening it as a store. An update takes one
 // once the server has closed the store and before a release migrates the
-// schema, so a rollback can restore it.
-func SnapshotFile(db, path string) error {
+// schema, so a rollback can restore it. The server is down while it runs,
+// so where the filesystem clones files the copy shares the database's
+// blocks. Anywhere else, or while another process has the database open,
+// SQLite writes every page of it again. The copy has the database file's
+// mode.
+func SnapshotFile(db, path string) (err error) {
+	cloneErr := cloneSnapshot(db, path)
+	if cloneErr == nil {
+		return nil
+	}
+	slog.Info("store: copying the whole database for the snapshot, because it could not be cloned", "database", db, "error", cloneErr)
+	info, err := os.Stat(db)
+	if err != nil {
+		return fmt.Errorf("store: snapshot %s: %w", db, err)
+	}
+	// VACUUM INTO writes into an empty file and leaves its mode alone.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	if err = errors.Join(f.Chmod(info.Mode().Perm()), f.Close()); err != nil {
+		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
+	}
 	conn, err := sql.Open("sqlite", "file:"+url.PathEscape(db)+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return fmt.Errorf("store: open %s: %w", db, err)
 	}
 	defer conn.Close() //nolint:errcheck // read-only
-	if _, err := conn.Exec(`VACUUM INTO ?`, path); err != nil {
+	if _, err = conn.Exec(`VACUUM INTO ?`, path); err != nil {
 		return fmt.Errorf("store: snapshot %s to %s: %w", db, path, err)
 	}
 	return nil
+}
+
+// cloneSnapshot clones the database file to path while it holds the
+// database to itself, with the write-ahead log emptied into the file
+// first. The clone gets its name only once it is on disk, so a snapshot
+// that exists is whole.
+func cloneSnapshot(db, path string) (err error) {
+	pool, err := sql.Open("sqlite", "file:"+url.PathEscape(db)+"?mode=rw&_pragma=busy_timeout(5000)&_pragma=locking_mode(EXCLUSIVE)")
+	if err != nil {
+		return err
+	}
+	defer pool.Close() //nolint:errcheck // nothing was written
+	ctx := context.Background()
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close() //nolint:errcheck // nothing was written
+	var busy, logged, checkpointed int
+	if err = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logged, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return errors.New("the write-ahead log could not be emptied")
+	}
+	tmp := path + ".clone"
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if out, cerr := exec.Command("cp", "--reflink=always", "--preserve=mode", "--", db, tmp).CombinedOutput(); cerr != nil {
+		return fmt.Errorf("%w: %s", cerr, bytes.TrimSpace(out))
+	}
+	if err = syncPath(tmp); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncPath(filepath.Dir(path))
+}
+
+func syncPath(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // ReadSchemaVersion reads the schema version of the database at path

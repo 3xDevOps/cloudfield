@@ -11,11 +11,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // States of the gateway's edge sign-in.
@@ -119,14 +119,20 @@ func (e *edgeLogin) forget(origin string) {
 	}
 }
 
-// chooseEdge is the client for the edge a verb names, or for the only
-// edge this machine is signed in to, else the project's edge.
+// chooseEdge is the client for the edge a verb names, or the one
+// edgeclient.Choose picks without one.
 func chooseEdge(edgeURL string) (*edgeclient.Client, *protocol.Error) {
 	dir, err := cli.Dir()
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}
-	client, err := edgeclient.Choose(dir, edgeURL)
+	var linked []string
+	if edgeURL == "" {
+		if linked, err = cli.LinkedEdges(); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
+		}
+	}
+	client, err := edgeclient.Choose(dir, edgeURL, linked)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	}
@@ -155,6 +161,13 @@ type edgePath struct {
 	Online   []edgeproto.ServerInfo `json:"online,omitempty"`
 }
 
+// retiredAddress is the error data "retired": the edge refused because
+// the address dialed is retired, and Replacement is the address it named.
+// The refusal's own text is in "refusal".
+type retiredAddress struct {
+	Replacement string `json:"replacement"`
+}
+
 // refusalData is the error data of a failure on the edge path, nil for
 // any other: "refusal", an *edgeproto.Refused, when the server, the edge
 // or this client refused, and "edge_path" when the failure is a
@@ -165,6 +178,7 @@ func refusalData(err error) json.RawMessage {
 		data struct {
 			Refusal  *edgeproto.Refused `json:"refusal,omitempty"`
 			EdgePath *edgePath          `json:"edge_path,omitempty"`
+			Retired  *retiredAddress    `json:"retired,omitempty"`
 		}
 		edgeRefused *edgeclient.RefusedError
 		path        *cli.EdgePathError
@@ -173,6 +187,9 @@ func refusalData(err error) json.RawMessage {
 	case errors.As(err, &data.Refusal):
 	case errors.As(err, &edgeRefused):
 		data.Refusal = edgeproto.RefusedBy(edgeproto.Refusal(edgeRefused.Message))
+		if edgeRefused.Retired != "" {
+			data.Retired = &retiredAddress{Replacement: edgeRefused.Retired}
+		}
 	case errors.Is(err, edgeclient.ErrNotSignedIn):
 		data.Refusal = &edgeproto.Refused{Kind: edgeproto.RefusedNotSignedIn}
 	}
@@ -224,9 +241,21 @@ type signedInEdge struct {
 	Account      *edgeproto.AccountInfo `json:"account,omitempty"`
 	Device       *edgeproto.Device      `json:"device,omitempty"`
 	Error        string                 `json:"error,omitempty"`
+	Retiring     *edgeNotice            `json:"retiring,omitempty"`
 }
 
-func (g *Gateway) localEdgeStatus(*http.Request, []byte) (any, *protocol.Error) {
+// localEdgeStatus answers the edges signed in to and the sign-in this
+// gateway runs. The sign-in is read first: one that ends meanwhile still
+// shows as pending, so its edge is never reported signed in without its
+// entry. With notices it asks each edge for its retiring notice.
+func (g *Gateway) localEdgeStatus(r *http.Request, body []byte) (any, *protocol.Error) {
+	var params struct {
+		Notices bool `json:"notices"`
+	}
+	if perr := decodeParams(body, &params); perr != nil {
+		return nil, perr
+	}
+	login := g.local.edge.view()
 	dir, err := cli.Dir()
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
@@ -246,10 +275,13 @@ func (g *Gateway) localEdgeStatus(*http.Request, []byte) (any, *protocol.Error) 
 		}
 		edges = append(edges, entry)
 	}
+	if params.Notices {
+		addNotices(r.Context(), g.local.notices, dir, edges)
+	}
 	return struct {
 		Edges []signedInEdge `json:"edges"`
 		Login *loginView     `json:"login,omitempty"`
-	}{Edges: edges, Login: g.local.edge.view()}, nil
+	}{Edges: edges, Login: login}, nil
 }
 
 func sessionOn(dir, origin string) (edgeclient.Session, error) {
@@ -272,7 +304,7 @@ func (g *Gateway) localEdgeLogout(r *http.Request, body []byte) (any, *protocol.
 		return nil, perr
 	}
 	g.local.edge.forget(client.URL())
-	if err := client.Logout(r.Context()); err != nil {
+	if _, err := client.Logout(r.Context()); err != nil {
 		return nil, edgeError(err)
 	}
 	return struct {
@@ -425,7 +457,7 @@ func (g *Gateway) linkEdge(opts cli.LinkOptions) (*edgeLinked, *protocol.Error) 
 	linked := &edgeLinked{ServerID: cfg.ServerID, Edge: cfg.EdgeURL, Addr: cfg.Addr, User: cfg.User, Member: result.Info.Member}
 	_, moveErr := localops.MoveRemote(prev, cfg, &out, &out)
 	if moveErr != nil {
-		linked.RemoteError = fmt.Sprintf("the link is saved, but the clone's aether remote was not updated: %v: %s", moveErr, strings.TrimSpace(out.String()))
+		linked.RemoteError = fmt.Sprintf("the link is saved, but the clone's git remote was not updated: %v: %s", moveErr, strings.TrimSpace(out.String()))
 	}
 	// MoveRemote compares prev with the saved link, so after an update it
 	// can no longer tell the remote moved: move it before the refusal.

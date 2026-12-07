@@ -7,17 +7,24 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
-	"github.com/3xDevOps/Aether/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
-// CheckoutDisks gives the disk of the session checkout whose server path a
-// worktree mount names, which the VM mounts at target, its files owned by
-// uid:gid. ok is false for a checkout the VM shares from the server
-// instead.
-type CheckoutDisks func(ctx context.Context, path, target string, uid, gid int) (qcow2 string, checkout guest.Checkout, ok bool, err error)
+// CheckoutDisks is the server's record of the session checkouts that live
+// on disks of their VMs.
+type CheckoutDisks interface {
+	// VMCheckoutDisk gives the disk of the session checkout whose server
+	// path a worktree mount names, which the VM mounts at target, its files
+	// owned by uid:gid. ok is false for a checkout the VM shares from the
+	// server instead.
+	VMCheckoutDisk(ctx context.Context, path, target string, uid, gid int) (qcow2 string, checkout guest.Checkout, ok bool, err error)
+	// VMCheckout is who the checkout key is now. ok is false for one the
+	// server records no longer.
+	VMCheckout(key domain.RunID, uid, gid int) (checkout guest.Checkout, ok bool, err error)
+}
 
 // checkoutDisk is a worktree mount whose checkout lives on its own disk.
 type checkoutDisk struct {
@@ -38,7 +45,7 @@ func (e *engine) checkoutDisks(ctx context.Context, spec runtime.Spec) (disks []
 		return nil, nil, err
 	}
 	for _, m := range all {
-		disk, checkout, ok, err := e.cfg.CheckoutDisks(ctx, m.HostPath, m.ContainerPath, uid, gid)
+		disk, checkout, ok, err := e.cfg.CheckoutDisks.VMCheckoutDisk(ctx, m.HostPath, m.ContainerPath, uid, gid)
 		if err != nil {
 			return nil, nil, fmt.Errorf("vm runtime: checkout disk for %s: %w", m.ContainerPath, err)
 		}
@@ -71,18 +78,40 @@ func numericOwner(user string) (int, int, error) {
 
 func checkoutSerial(i int) string { return "repo" + strconv.Itoa(i) }
 
-func (rec *record) checkoutIdentities() []guest.Checkout {
-	out := make([]guest.Checkout, len(rec.CheckoutDisks))
-	for i, c := range rec.CheckoutDisks {
-		out[i] = c.Checkout
+// checkoutIdentities returns who each checkout on a disk of rec's VM is for
+// the guest to record, asked of the server again at every boot: a claim
+// moves a spare session's checkout to another base and branch after its VM
+// was made, and the guest's diffs count from the base its last boot named.
+// rec keeps what was answered.
+func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
+	uid, gid, err := numericOwner(rec.User)
+	if err != nil {
+		return nil, err
 	}
-	return out
+	out, moved := make([]guest.Checkout, len(rec.CheckoutDisks)), false
+	for i, c := range rec.CheckoutDisks {
+		now, ok, err := e.cfg.CheckoutDisks.VMCheckout(domain.RunID(c.Checkout.Key), uid, gid)
+		if err != nil {
+			return nil, fmt.Errorf("vm runtime: checkout at %s: %w", c.Target, err)
+		}
+		if ok && now != c.Checkout {
+			rec.CheckoutDisks[i].Checkout, moved = now, true
+		}
+		out[i] = rec.CheckoutDisks[i].Checkout
+	}
+	if moved {
+		return out, e.store(rec)
+	}
+	return out, nil
 }
 
 // Git returns the git service of the session VM of run, which serves while
 // the VM runs, also after the session's main process exited.
 func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error) {
 	key := string(run)
+	if v, ok := r.remote.on(key); ok {
+		return r.remote.gitClient(ctx, v)
+	}
 	if err := checkKey(key); err != nil {
 		return nil, err
 	}
@@ -97,8 +126,12 @@ func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error)
 	if err != nil {
 		return nil, err
 	}
-	// A halted guest answers nothing until it resumes.
-	if !up || rec.Saved || r.vms.halted(ctx, key) {
+	// A halted guest answers nothing until it resumes, and one booting for
+	// capture until BootForCapture returns. Until EndCapture, only the
+	// capture's own calls reach it: a write after the capture staged the
+	// tree would be in no commit.
+	captured := r.vms.flag(r.vms.captured, key) && !runtime.IsForCapture(ctx)
+	if !up || rec.Saved || r.vms.flag(r.vms.capture, key) || captured || r.vms.halted(ctx, key) {
 		return nil, fmt.Errorf("vm runtime: VM %s: %w", key, guest.ErrVMNotRunning)
 	}
 	return r.vms.gitClient(key)

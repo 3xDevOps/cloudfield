@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/timeline"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/timeline"
 )
 
 func init() {
@@ -46,6 +46,7 @@ func (s *Server) workspaceTimeline(ctx context.Context, member domain.MemberID, 
 		Member:    domain.MemberID(p.MemberID),
 		Reader:    member,
 		Types:     types,
+		NoRereads: p.NoRereads,
 		Scope:     s.eventScope(ctx, actor),
 	}
 	var page timeline.Page
@@ -62,6 +63,9 @@ func (s *Server) workspaceTimeline(ctx context.Context, member domain.MemberID, 
 		NextSeq:  page.NextSeq,
 		More:     page.More,
 		OlderSeq: page.OlderSeq,
+	}
+	if !page.OlderTime.IsZero() {
+		out.OlderTime = page.OlderTime.UTC().Format(time.RFC3339Nano)
 	}
 	for _, ev := range page.Events {
 		payload, merr := json.Marshal(ev.Payload)

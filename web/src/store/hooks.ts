@@ -1,12 +1,14 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
-import { deviceNeeds, type DeviceNeed, type StateContext } from '@/lib/needs-you'
+import { deviceNeeds, needsYou, type DeviceNeed, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { isSudo } from '@/lib/run-requests'
-import { presentRun, type PresentationState, type RunPresentation } from '@/lib/status'
-import type { GatewayCapabilities, Member, Run, RunStatusCause, RunWait, ServerInfo } from '@/lib/types'
+import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
+import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
+import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
 import { useStore } from '@/store'
@@ -68,9 +70,19 @@ export function useRunPresentation(run: RunRecord): RunPresentation {
     return JSON.stringify([shown.state, shown.reason, shown.next, shown.cause, shown.wait])
   })
   return useMemo(() => {
-    const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, RunStatusCause | undefined, RunWait | undefined]
+    const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, StateCause | undefined, RunWait | undefined]
     return { state, reason, ...(next !== undefined && { next }), ...(cause !== undefined && { cause }), ...(wait && { wait }) }
   }, [key])
+}
+
+/** When the state `run` shows began; a need counts as its sidebar row does. */
+export function useRunSince(run: RunRecord, state: PresentationState): string {
+  const now = useClock()
+  const since = useStore((s) => {
+    const ctx = stateContextOf(s, now)
+    return needsYou(run, ctx)?.since(run, ctx)
+  })
+  return since ?? (state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt)
 }
 
 /** Which of these runs need the viewer; stable while that set is. */
@@ -138,60 +150,17 @@ export function useListedRuns(workspace: string): RunRow[] {
 
 const workspaceAccessFeature = 'workspace-access'
 
-export interface Capability {
-  hasMethod: (method: string) => boolean
-  hasLocal: (verb: string) => boolean
-  hasWS: (name: string) => boolean
-}
-
-/** For a gateway whose /capabilities did not answer: the read-and-steer set
- * every gateway serves, so an unknown gateway degrades to monitoring. */
-const LEGACY_REMOTE_METHODS: Record<string, true> = {
-  'server.info': true,
-  'workspace.list': true,
-  'workspace.get': true,
-  'member.list': true,
-  'run.launch': true,
-  'run.list': true,
-  'run.get': true,
-  'run.kill': true,
-  'run.pause': true,
-  'run.resume': true,
-  'run.inject': true,
-  'run.close': true,
-  'run.handoff': true,
-  'presence.roster': true,
-  'presence.heartbeat': true,
-  'presence.typing': true,
-  'workspace.timeline': true,
-  'cost.report': true,
-  'budget.get': true,
-  'run.overlaps': true,
-  'template.list': true,
-  'template.launch': true,
-}
-
-/** Null means a legacy remote monitor that predates /capabilities: the
- * fallback allowlist, both sockets, no local verbs. "*" means every method. */
-export function capability(caps: GatewayCapabilities | null): Capability {
-  if (caps === null) {
-    return {
-      hasMethod: (method) => LEGACY_REMOTE_METHODS[method] === true,
-      hasLocal: () => false,
-      hasWS: (name) => name === 'events' || name === 'attach',
-    }
-  }
-  const every = caps.methods.includes('*')
-  return {
-    hasMethod: (method) => every || caps.methods.includes(method),
-    hasLocal: (verb) => (caps.local ?? []).includes(verb),
-    hasWS: (name) => caps.ws.includes(name),
-  }
-}
-
 export function useCapability(): Capability {
   const caps = useStore((s) => s.capabilities)
-  return useMemo(() => capability(caps), [caps])
+  const linearConnected = useStore((s) => s.linear?.connected === true)
+  // A painted snapshot may be out of date about the switch; only live state offers the page.
+  const knowledgeOn = useStore((s) => s.hydrated && s.staleSince === null && Object.values(s.workspaces).some((w) => w.knowledge === true))
+  return useMemo(() => ({ ...capability(caps), linearConnected, knowledgeOn }), [caps, linearConnected, knowledgeOn])
+}
+
+/** The client command for text a person runs on this machine; see commandName. */
+export function useCommandName(): ReturnType<typeof commandName> {
+  return useStore((s) => commandName(s.update))
 }
 
 /** Null before hydration. An admin affordance needs this as well as the
@@ -231,6 +200,21 @@ export function useWorkspaceAccessServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes(workspaceAccessFeature))
 }
 
+/** Whether the server keeps added logins: it serves agent.login.* and honours login on run.launch. */
+export function useLoginsServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins'))
+}
+
+/** Whether the server adds a login billed per use with Use for shares off; an older one adds every login shared. */
+export function usePerUseUnsharedServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-per-use-unshared'))
+}
+
+/** Whether the server honours `shared` on agent.login.add and remembers it; an older one adds a subscription login shared. */
+export function useShareChoiceServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-share-choice'))
+}
+
 export function useIsSuperAdmin(): boolean {
   return useStore((s) => administersServer(s.info))
 }
@@ -263,4 +247,16 @@ export function useHeaderPrimary(shown: boolean) {
 /** A saved snapshot is on screen: what it shows may be answered already, so nothing may act on it. */
 export function useStale(): boolean {
   return useStore((s) => s.staleSince !== null)
+}
+
+function subscribeResize(notify: () => void) {
+  window.addEventListener('resize', notify)
+  return () => window.removeEventListener('resize', notify)
+}
+
+/** The width of `main` with nothing docked beside it. */
+export function useMainWidth(): number {
+  const sidebar = useStore((s) => (s.sidebarCollapsed ? 0 : s.sidebarWidth))
+  const innerWidth = useSyncExternalStore(subscribeResize, () => window.innerWidth)
+  return innerWidth - sidebar
 }

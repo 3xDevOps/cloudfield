@@ -7,11 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 func TestSnapshotRevertRetainsEveryChangedTree(t *testing.T) {
@@ -27,7 +28,7 @@ func TestSnapshotRevertRetainsEveryChangedTree(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(content+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		tree, err := e.writeSnapshotTree(ctx, "run1", checkout)
+		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,8 +156,10 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 		t.Fatalf("evidence lost during snapshot publication: %+v, %v", patch, err)
 	}
 	inflight, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/inflight/")
-	if err != nil || len(strings.Fields(inflight)) != 2 {
-		t.Fatalf("inflight interval is not bounded to two pins: %q, %v", inflight, err)
+	pinned := strings.Fields(inflight)
+	slices.Sort(pinned)
+	if err != nil || len(slices.Compact(pinned)) != 2 {
+		t.Fatalf("inflight interval does not pin exactly its two trees: %q, %v", inflight, err)
 	}
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
@@ -230,7 +233,7 @@ func TestSnapshotGapSurvivesEventLogAppendFailure(t *testing.T) {
 			e.mu.Lock()
 			e.registry["run1"] = runInfo{workspace: "ws1", branch: meta.Branch}
 			e.mu.Unlock()
-			w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
+			w := &diffWatch{e: e, ctx: t.Context(), run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
 			write := func(body string) {
 				t.Helper()
 				if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(body+"\n"), 0o600); err != nil {

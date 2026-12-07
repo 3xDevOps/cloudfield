@@ -10,32 +10,48 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"golang.org/x/term"
 )
 
 func init() {
 	register(command{
 		name:  "agent",
-		short: "manage agents: add, list, models, login, remove",
-		usage: "aether agent list [--json]\n" +
-			"aether agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
-			"aether agent login <name>\n" +
-			"aether agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]\n" +
-			"aether agent remove <name>",
-		example: "aether agent list --json\n" +
-			"aether agent models claude --refresh\n" +
-			"aether agent login claude\n" +
-			"aether agent add codex --enhanced\n" +
-			"aether agent remove codex",
+		short: "manage agents: add, list, models, login, logins, remove",
+		usage: "cloudfield agent list [--json]\n" +
+			"cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
+			"cloudfield agent login <name> [--console] [--as <login>]\n" +
+			"cloudfield agent login <name> --attach <login-id>\n" +
+			"cloudfield agent logins [<agent>] [--json]\n" +
+			"cloudfield agent logins rename <login> <new-name>\n" +
+			"cloudfield agent logins remove <login> [--yes]\n" +
+			"cloudfield agent logins order <login> [<login> ...]\n" +
+			"cloudfield agent logins auto <login> on|off\n" +
+			"cloudfield agent logins share <login> on|off\n" +
+			"cloudfield agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]\n" +
+			"cloudfield agent remove <name>",
+		example: "cloudfield agent list --json\n" +
+			"cloudfield agent models claude --refresh\n" +
+			"cloudfield agent login claude\n" +
+			"cloudfield agent login claude --as work\n" +
+			"cloudfield agent login claude --console\n" +
+			"cloudfield agent logins\n" +
+			"cloudfield agent logins order work default\n" +
+			"cloudfield agent add codex --enhanced\n" +
+			"cloudfield agent remove codex",
+		guides: map[string]string{
+			"agent login":  "docs/agents.md#several-logins",
+			"agent logins": "docs/agents.md#several-logins",
+		},
 		run: runAgent,
 	})
 }
 
 func runAgent(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: aether agent <add|list|models|login|remove>")
+		return errors.New(named("usage: cloudfield agent <add|list|models|login|logins|remove>"))
 	}
 	switch args[0] {
 	case "add":
@@ -46,6 +62,8 @@ func runAgent(args []string) error {
 		return agentModels(args[1:])
 	case "login":
 		return agentLogin(args[1:])
+	case "logins":
+		return agentLogins(args[1:])
 	case "remove":
 		return agentRemove(args[1:])
 	default:
@@ -55,7 +73,7 @@ func runAgent(args []string) error {
 
 func agentRemove(args []string) error {
 	if len(args) != 1 || args[0] == "" {
-		return fmt.Errorf("usage: aether agent remove <name>")
+		return errors.New(named("usage: cloudfield agent remove <name>"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var result protocol.AgentRemoveResult
@@ -78,7 +96,7 @@ func agentRemove(args []string) error {
 func agentList(args []string) error {
 	jsonOut := len(args) == 1 && args[0] == "--json"
 	if len(args) > 0 && !jsonOut {
-		return fmt.Errorf("usage: aether agent list [--json]")
+		return errors.New(named("usage: cloudfield agent list [--json]"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var list protocol.AgentListResult
@@ -96,7 +114,7 @@ func agentList(args []string) error {
 }
 
 // printAgents labels the login column for what agent.list checks: a login
-// file in the home, not whether the vendor accepts it. A login the server
+// in the home, not whether the vendor accepts it. A login the server
 // knows cannot sign the agent in is listed under the table with the way
 // back in.
 func printAgents(w io.Writer, agents []protocol.AgentInfo) error {
@@ -105,7 +123,7 @@ func printAgents(w io.Writer, agents []protocol.AgentInfo) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "AGENT\tSOURCE\tINSTALLED\tENHANCED\tLOGIN FILE")
+	_, _ = fmt.Fprintln(tw, "AGENT\tSOURCE\tINSTALLED\tENHANCED\tLOGIN")
 	for _, a := range agents {
 		installed, enhanced, login := "no", "none", "-"
 		if a.Installed {
@@ -142,9 +160,9 @@ func printAgents(w io.Writer, agents []protocol.AgentInfo) error {
 }
 
 func agentModels(args []string) error {
-	const usage = "usage: aether agent models <name> [--account <member-id>] [--refresh] [--json]"
+	const usage = "usage: cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]"
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	params := protocol.AgentModelsParams{Name: args[0]}
 	fs := newFlagSet("agent models")
@@ -155,7 +173,7 @@ func agentModels(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New(usage)
+		return errors.New(named(usage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var result protocol.AgentModelsResult
@@ -233,13 +251,13 @@ func parseAgentAdd(args []string) (agentAddOptions, error) {
 	var login stringList
 	fs.Var(&login, "login", "file whose presence shows the agent is logged in, such as ~/.cursor/auth.json (repeatable)")
 	enhanced := fs.Bool("enhanced", false, "also install the shipped agent's enhanced-mode adapter")
-	const usage = "usage: aether agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]"
+	const usage = "usage: cloudfield agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]"
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return agentAddOptions{}, fmt.Errorf("%w\n%s", err, usage)
+		return agentAddOptions{}, fmt.Errorf("%w\n%s", err, named(usage))
 	}
 	if name == "" {
-		return agentAddOptions{}, errors.New(usage)
+		return agentAddOptions{}, errors.New(named(usage))
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for i, path := range login {
@@ -316,7 +334,7 @@ func agentAdd(args []string) error {
 			return fmt.Errorf("agent %s has no enhanced mode", opts.name)
 		}
 		if interactive {
-			err = typeInTerminal(agentInstallScript(selected, opts.enhanced))
+			err = installInOwnTab(os.Stdout, selected, opts.enhanced)
 		} else {
 			err = installShippedAgent(os.Stdout, selected, opts.enhanced)
 		}
@@ -329,7 +347,7 @@ func agentAdd(args []string) error {
 			}
 		}
 		if !interactive {
-			_, err = fmt.Fprintf(os.Stdout, "sign in with: aether agent login %s\n", selected.Name)
+			_, err = fmt.Fprintf(os.Stdout, named("sign in with: cloudfield agent login %s\n"), selected.Name)
 		}
 		return err
 	}
@@ -398,35 +416,19 @@ func installShippedAgent(w io.Writer, agent protocol.AgentInfo, enhanced bool) e
 	return err
 }
 
-// typeInTerminal needs a person at this terminal: it leaves them in the
-// Environment's shell.
-func typeInTerminal(command string) error {
-	cfg, err := cli.Load()
-	if err != nil {
-		return terminalGuidanceError("load config", err, command)
+// installInOwnTab runs the install script in a terminal tab of its own and
+// attaches this terminal to it until the tab closes. sh -c runs it as the
+// server's agent.install does. Only a successful install exits the tab: the
+// server reports every closed tab as exit status 0, so a failed one stays at
+// its shell with the error on screen.
+func installInOwnTab(out io.Writer, agent protocol.AgentInfo, enhanced bool) error {
+	script := agentInstallScript(agent, enhanced)
+	again := cli.SelfCommand() + " agent add " + shellquote.Quote(agent.Name)
+	if enhanced {
+		again += " --enhanced"
 	}
-	conn, err := cli.Dial(cfg)
-	if err != nil {
-		return terminalGuidanceError("connect", err, command)
-	}
-	defer func() { _ = conn.Close() }()
-
-	cols, rows := termSize()
-	stream, _, err := conn.TerminalStream(protocol.TerminalRequest{
-		Cols: cols,
-		Rows: rows,
-	})
-	if err != nil {
-		return terminalGuidanceError("open the environment terminal", err, command)
-	}
-	defer func() { _ = stream.Close() }()
-
-	if _, err := io.WriteString(stream, command+"\n"); err != nil {
-		return err
-	}
-	// A member terminal is the member's own and records no steerer, so
-	// there is no replay window to mute.
-	return describeTerminalEnd(copyRaw(stream, 0))
+	return runInOwnTab(out, newAgentTab("install", agent.Name), "install", script, "sh -c "+shellquote.Quote(script)+" && exit",
+		". The tab closes when the install succeeds; if it fails, the tab stays open at its shell with the error, and exit closes it", again)
 }
 
 func agentInstallScript(agent protocol.AgentInfo, enhanced bool) string {
@@ -437,8 +439,4 @@ func agentInstallScript(agent protocol.AgentInfo, enhanced bool) string {
 		return agent.InstallScript
 	}
 	return fmt.Sprintf("install %s into ~/.local/bin", agent.Name)
-}
-
-func terminalGuidanceError(step string, err error, command string) error {
-	return fmt.Errorf("%s: %w; run `aether terminal`, then paste:\n%s", step, err, command)
 }

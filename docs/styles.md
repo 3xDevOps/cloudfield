@@ -2,11 +2,19 @@
 
 ## Workbench language
 
-The dashboard is a dense developer workbench on graphite surfaces with one
-teal accent. Adjoining panes are flat and quiet. Elevation is restrained:
-cards and secondary buttons carry a light shadow, floating surfaces a deeper
-one, panes none. Do not add saturated colours, gradients or backdrop blur.
-The desktop launch splash is an intentional original-animation exception;
+The dashboard is a dense developer workbench on neutral surfaces. Both themes
+use the [Catppuccin](https://catppuccin.com/palette) palette. The dark theme,
+the default, is Mocha on surfaces one step darker than stock Mocha: text
+`#cdd6f4`, sky `#89dceb` as the accent, and one warm colour, peach `#fab387`,
+for the primary button and for what needs a person. The light theme is Latte
+with its text and colours darkened for contrast, which
+`web/src/design-system.test.ts` checks. [Semantic palette](#semantic-palette)
+lists the values that are not stock Catppuccin.
+Adjoining panes are flat and quiet. Elevation is restrained: cards and
+secondary buttons carry a light shadow, floating surfaces a deeper one, panes
+none. Do not add saturated colours beyond the tokens, gradients or backdrop
+blur.
+The desktop launch splash is the exception: it plays the website's opening;
 see [Session state and motion](#session-state-and-motion).
 
 ### Surface the common actions
@@ -30,10 +38,9 @@ Fonts ship in the bundle; nothing is fetched from Google.
 | Face | Use | Source |
 | --- | --- | --- |
 | DM Sans (variable, Latin subset) | All UI text | `@fontsource-variable/dm-sans`, one WOFF2 |
-| Saira (variable, Latin subset) | `text-title` only | `web/public/fonts/saira-latin.woff2` |
-| VT323 (Latin subset, 400) | Launch-splash wordmark | `web/public/fonts/vt323-latin.woff2` |
-| JetBrainsMono NFM | xterm primary font; UI private-use symbols through `Aether Nerd Symbols` | `web/public/fonts/jetbrains-mono-nfm-*.woff2` |
-| Noto Sans Symbols 2 | Braille and geometric symbols through `Aether Symbols` | `web/public/fonts/noto-sans-symbols-2-spinners.woff2` |
+| Open Sans (variable, Latin subset) | `text-title` only | `@fontsource-variable/open-sans`, one WOFF2 |
+| JetBrainsMono NFM | xterm primary font; UI private-use symbols through `Aether Nerd Symbols` | `web/src/fonts/jetbrains-mono-nfm-*.woff2` |
+| Noto Sans Symbols 2 | Braille and geometric symbols through `Aether Symbols` | `web/src/fonts/noto-sans-symbols-2-spinners.woff2` |
 | `ui-monospace, 'SF Mono', Menlo, Consolas, monospace` | Code, paths and SHAs (`font-code`), after symbol fallbacks | system |
 
 DM Sans loads with `font-display: swap` behind `DM Sans Fallback`, Arial
@@ -47,19 +54,20 @@ Other scripts and symbols outside those ranges still use platform fallbacks.
 The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
-The header shows the Cloudfield logo at 32px tall:
-`web/public/cloudfield-logo-small.svg`, the c and single-line letters, in the
-dark theme, and `cloudfield-logo-for-light-backgrounds.svg`, the c and
-three-line letters, in the light one; the set has no light single-line file.
-Where the navigation's destinations do not all fit beside the 162px logo, the
-32px `cloudfield-favicon.svg` tile replaces it, and the navigation still counts
-90px, the old brand's width, when it decides what fits, so it collapses at the
-same widths as before and the spare space falls at the row's empty right end.
-The launch splash shows `cloudfield-mark.svg` at `clamp(150px, 22vw, 260px)`
-wide, with no glow, above the wordmark: lowercase `cloudfield` in
-`--font-pixel`, in the logo's Cream `#f7f0e4`, at its original
-`clamp(32px, 4vw, 48px)` size and `0.12em` letter spacing; other headings stay
-Saira.
+The header shows the Cloudfield mark at its right end, 24px square with no
+tile behind it, beside the server's release tag, `v0.9.0` (or `dev` for a
+build from no tag), cut to 112px, with the whole version on hover; the
+desktop app's window controls follow past a seam.
+The mark is `web/public/cloudfield-mark.svg`,
+white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
+black, in the light one. Both draw
+the c with nine outer and seven inner segments, alternating solid and hollow,
+around a centre dot. The dot is the centre of the file, so centring the image
+in the header row puts it on the navigation buttons' centre line.
+The launch splash draws `cloudfield-logo-small.svg`, the mark with the name
+beside it, at
+`clamp(260px, 38vw, 520px)` wide; see
+[Session state and motion](#session-state-and-motion).
 
 The type scale, in `web/src/index.css`:
 
@@ -69,7 +77,7 @@ The type scale, in `web/src/index.css`:
 | `text-ui-sm` | 12/16 | Supporting copy, section labels |
 | `text-ui` | 13/20 | Default UI text; the body is 13px |
 | `text-prose` | 14/22 | Agent prose and rendered markdown |
-| `text-title` | 16/24, Saira 600 | Pane, dialog, step and empty-state headings |
+| `text-title` | 16/24, Open Sans 600 | Pane, dialog, step and empty-state headings |
 | `text-stat` | 24/28, 500 | The figure in a `StatTile` only |
 
 `text-avatar` (10px) is reserved for avatar initials. **Settings >
@@ -101,28 +109,43 @@ the system theme over the native error and update panels.
 
 | Token | Utility | Light | Dark | Use |
 | --- | --- | --- | --- | --- |
-| `--canvas` | `bg-canvas` | `#ffffff` | `#141516` | Main view, fields |
-| `--chrome` | `bg-chrome` | `#f7f7f7` | `#1b1c1d` | Sidebar, app header, toolbars, code, browser chrome |
-| `--hover` | `bg-hover` | `#f3f3f3` | `#1d1e1f` | Hovered rows and cards on canvas |
-| `--hover-chrome` | `bg-hover-chrome` | `#ececec` | `#262728` | Hover on chrome and raised surfaces: sidebar and list rows, menu items, ghost and secondary buttons |
-| `--raised` | `bg-raised` | `#ffffff` | `#222324` | Floating surfaces, secondary buttons |
-| `--seam` | `border-seam` | black 8% | white 8% | Every border; the default border colour |
-| `--control-border` | `border-control` | `#8a8a8a` | `#767676` | Fields, checkboxes, radios |
+| `--canvas` | `bg-canvas` | `#eff1f5` | `#181825` | Main view, fields |
+| `--chrome` | `bg-chrome` | `#e6e9ef` | `#11111b` | Sidebar, app header, toolbars, code, browser chrome |
+| `--hover` | `bg-hover` | `#e2e5ec` | `#252536` | Hovered rows and cards on canvas |
+| `--hover-chrome` | `bg-hover-chrome` | `#dce0e8` | `#2a2b3c` | Hover on chrome and raised surfaces: sidebar and list rows, menu items, ghost and secondary buttons |
+| `--raised` | `bg-raised` | `#eff1f5` | `#222233` | Floating surfaces, secondary buttons |
+| `--seam` | `border-seam` | `#4c4f69` 12% | `#cdd6f4` 10% | Every border; the default border colour |
+| `--control-border` | `border-control` | `#797c8f` | `#8c91a8` | Fields, checkboxes, radios |
 | `--scrim` | `bg-scrim` | black 56% | black 56% | Dialogs and sheets |
 | `--scrim-strong` | `bg-scrim-strong` | black 85% | black 85% | ACP image viewer |
-| `--text` | `text-text` | `#1f1f1f` | `#e8e8e8` | Text |
-| `--text-muted` | `text-muted` | `#6b6b6b` | `#9a9a9a` | Placeholders, timestamps, meta |
-| `--icon-faint` | `text-icon-faint` | `#8a8a8a` | `#7a7a7a` | Disabled text, decorative icons, scrollbar thumbs, tree connectors |
-| `--accent-fill` | `bg-accent`, `border-accent` | `#367f77` | `#367f77` | The one primary button, control outline |
-| `--focus-ring` | `outline-focus` | `#367f77` | `#5fb3a8` | Keyboard focus ring; 3:1 on every surface and on the selected row in both themes |
-| `--accent-text` | `text-accent` | `#306f69` | `#5fb3a8` | Links, accent text |
-| `--on-accent` | `text-on-accent` | `#ffffff` | `#ffffff` | Text on `bg-accent` |
-| `--selection` | `bg-selection` | `#dfebe9` | `#17413d` | Selected rows |
+| `--text` | `text-text` | `#303246` | `#cdd6f4` | Text |
+| `--text-muted` | `text-muted` | `#5c5f77` | `#a6adc8` | Placeholders, timestamps, meta |
+| `--icon-faint` | `text-icon-faint` | `#7c7f93` | `#7f849c` | Disabled text, decorative icons, scrollbar thumbs, tree connectors |
+| `--accent-fill` | `bg-action` | `#a44007` | `#fab387` | The one primary button |
+| `--accent-mark` | `bg-accent`, `border-accent`, `outline-accent` | `#0375a3` | `#89dceb` | What is selected or active: checked controls, the current tab, progress, control outlines |
+| `--focus-ring` | `outline-focus` | `#0375a3` | `#89dceb` | Keyboard focus ring; 3:1 on every surface and on the selected row in both themes |
+| `--accent-text` | `text-accent` | `#03668e` | `#89dceb` | Links, accent text |
+| `--on-accent` | `text-on-accent` | `#eff1f5` | `#11111b` | Text on `bg-action` and `bg-accent` |
+| `--selection` | `bg-selection` | `#cee6f3` | `#314351` | Selected rows |
+
+These values are not stock Catppuccin, so do not reset them to it. Dark:
+`--canvas` and `--chrome` are Mocha mantle and crust, one step darker than
+stock; `--hover`, `--hover-chrome`, `--raised` and `--control-border` are
+set between Mocha steps. Light: sky, peach, the state colours, and the chart
+series and agent colours that need it, are the Latte colour darkened until
+the contrast test passes, which leaves the light primary a rust rather than
+a pastel peach; `--text` is Latte text darkened until it stands 2:1 from
+`--text-muted` (Latte subtext 1); `--hover` is set between Latte steps and
+`--control-border` is darkened until it holds 3:1 on a hovered row. In both
+themes `--selection` is a sky tint of the canvas, 22% in dark so a selected
+row stands apart from a hovered one.
 
 `accent` is a fill for backgrounds and borders but the link colour for text;
-`bg-accent-hover` darkens the fill for a hovered primary button. The accent
-marks selection, focus, the one primary button per view, links and the
-Finished: review state, nothing else. Inside a selected row, secondary text uses `text-text`. A floating
+`bg-action` is the primary button's own fill and `bg-action-hover` darkens it
+under the pointer. In both themes the primary button is peach and the accent
+is sky: the accent marks
+selection, focus, links and the Finished: review state, nothing else, and
+peach is on the one primary button per view and on Needs you. Inside a selected row, secondary text uses `text-text`. A floating
 surface is `bg-raised`, a 1px seam and `shadow-overlay`; dialogs, the
 palette and sheets take `shadow-dialog` and sit over `bg-scrim`.
 [Geometry](#geometry-and-responsive-behavior) lists every shadow.
@@ -131,40 +154,56 @@ The session states (see
 [dashboard-frontend.md](dashboard-frontend.md#session-state)), used on dots,
 state lines, badges, callouts and request cards. Finished: review, a reported
 success awaiting its owner, takes the accent and a filled check circle; it
-asks nothing, so it is never amber. A subsession's success, which is for
-its parent agent only, draws the done check in `icon-faint` (the `held` tone):
+asks nothing, so it never takes the needs-you colour. That colour, also the
+dashboard's warning colour, is peach, also the primary button's fill; a warning is an outlined
+chip, a ring or text with an icon, never a filled button. A subsession's
+success, which is for its
+parent agent only, draws the done check in `icon-faint` (the `held` tone):
 
 | State | Utility | Light | Dark |
 | --- | --- | --- | --- |
-| Needs you | `state-needs-you` | `#8a5d00` | `#e0a52a` |
-| Working | `state-working` | `#1b65c2` | `#4a9eff` |
-| Paused | `state-paused` | `#6e6e6e` | `#8a8a8a` |
-| Done | `state-done` | `#1a7a36` | `#45c26a` |
-| Failed | `state-failed` | `#c8321f` | `#f05c4a` |
-| Finished: review | `text-accent`, `bg-accent-soft` (`review` tone) | `#306f69` | `#5fb3a8` |
+| Needs you | `state-needs-you` | `#a44007` | `#fab387` |
+| Working | `state-working` | `#7a33d7` | `#cba6f7` |
+| Paused | `state-paused` | `#5d5f73` | `#9399b2` |
+| Done | `state-done` | `#2c6e1d` | `#a6e3a1` |
+| Failed | `state-failed` | `#bb0d33` | `#f38ba8` |
+| Finished: review | `text-accent`, `bg-accent-soft` (`review` tone) | `#03668e` | `#89dceb` |
 
 Each state has a `-soft` fill (`bg-state-failed-soft`) at 8% light, 12% dark;
 `bg-accent-soft` likewise. `text-on-failed` is the text on a `bg-state-failed`
 fill, and `text-on-done` on a `bg-state-done` fill. Diffs use `text-diff-add`/`text-diff-del` (the done and failed colours)
-and `bg-diff-add-bg`/`bg-diff-del-bg` at 8% light, 10% dark.
+and `bg-diff-add-bg`/`bg-diff-del-bg` at 8% light, 10% dark. A state's
+colour is text on its own soft fill, over canvas and over chrome, so the
+contrast test holds each of those pairs to 4.5:1.
 
-Agent vendor colours (`text-agent-claude`, `-pi`, `-omp`, `-cursor`,
-`-gemini`, `-antigravity`) appear only on the Agents page, the launch picker
-and the head of a Board card, through `AgentGlyph colored`. Codex, OpenCode
-and Copilot glyphs take `text-text` there instead: OpenAI, OpenCode and GitHub
-forbid recolouring their marks.
+Agent vendor colours (`text-agent-claude`, `-pi`, `-omp`, `-cursor`) appear
+only on the Agents page, the launch picker and the head of a Board card,
+through `AgentGlyph colored`. Codex, OpenCode and Copilot glyphs take
+`text-text` there instead: OpenAI, OpenCode and GitHub forbid recolouring
+their marks. Gemini CLI and Antigravity CLI show Google's full-colour icon
+files there, unchanged. No agent colour equals a state, accent or primary
+colour: Claude is flamingo, Pi lavender, OMP teal and Cursor yellow. Teal
+sits near sky and lavender near mauve, so judge a new agent colour beside
+the status dots; the test only rejects an exact match.
+
+The chart series (`--series-1` to `-8`) are Catppuccin hues in a fixed
+order. Peach is slot 6. The line charts and mail marks name slots 1 to 5
+and 8, so none draws in the primary button's colour; only the resources
+donut, which hands the slots out in order, reaches peach, at its sixth
+session.
 
 Member colours are the only arbitrary server data applied inline: avatar
 rings, the owner rail in session lists, the owner mark on sidebar session rows and
 member names on conflict chips.
-Identity colour never replaces run-state colour.
+Identity colour never replaces session-state colour.
 
 ## Primitives
 
 `web/src/components/ui/` holds the shared primitives: `Button`, `Input`,
 `Textarea`, `Select`, `Checkbox`, `Radio`, `Label`, `FormField`, `Menu`,
 `Popover`, `Tooltip`, `Dialog`, `AlertDialog`, `Command`, `Tabs`,
-`SlidingIndicator`, `Collapsible`, `Card`, `ListRow`, `PageBody`, `InsetList`,
+`SlidingIndicator`, `Splitter`, `Collapsible`, `Card`, `ListRow`, `PageBody`,
+`InsetList`,
 `PaneHeader`, `SectionLabel`, `EmptyState`, `IconTile`, `StatTile`, `Callout`,
 `Badge`, `CountBadge`, `RadioPills`, `FadeStrip`, `RequestCard`, `StatusDot`
 and `StateLine`, `Avatar`, `AgentGlyph`, `Code` and `CodeBlock`, `Kbd`,
@@ -179,11 +218,11 @@ than restyling it.
 
 | Variant | Look | Use |
 | --- | --- | --- |
-| `primary` (default) | `bg-accent`, `text-on-accent` | The one primary action in a view |
+| `primary` (default) | `bg-action`, `text-on-accent` | The one primary action in a view |
 | `secondary` | Seam border on `bg-raised`, `shadow-button` | Other actions |
 | `ghost` | Muted text, `bg-hover-chrome` on hover | Toolbar and icon buttons |
 | `danger` | `bg-state-failed`, `text-on-failed` | Confirming a destructive action |
-| `confirm` | `bg-state-done`, `text-on-done` | Approve, beside a `danger` Deny |
+| `confirm` | `bg-state-done`, `text-on-done` | Approve, beside a `danger` Deny; Type it now, beside a `secondary` Dismiss |
 | `link` | Accent text, underline on hover | Inline actions that read as links |
 | `quiet` | Muted text; `text-text` and an underline on hover | Inline secondary actions inside muted copy |
 
@@ -231,7 +270,9 @@ The other primitives with motion or a fixed size:
 - `RadioPills` is a single choice as a row of 28px pills with seam borders,
   one tab stop: arrows move and select, Home and End select the ends, and the
   checked pill sits on a `SlidingIndicator` (`bg-hover-chrome`, seam ring).
-  A pill may carry a muted count. Memory's filters and kinds use it.
+  A pill may carry a muted count. Memory's filters and kinds use it. The
+  composer's effort row is the exception: a choice there is a request to the
+  agent, so its keys only move and Space, Enter or a click chooses.
 - `FadeStrip` scrolls a row sideways with no scrollbar and masks whichever
   edge hides content over 22px, so the fade matches any surface.
 - `CountBadge` is an 18px chip of tabular figures; a count changes at once.
@@ -270,7 +311,7 @@ The other primitives with motion or a fixed size:
   shows three rows, then **N more**, whose rows fade in 30ms apart; a row
   that opens its detail takes a `bg-hover` fill on hover. The card's focus
   outline sits inside its border, so a scrolling parent never clips it, and
-  the Session dock draws the frame on its scroll box so the frame stays
+  the Chat dock draws the frame on its scroll box so the frame stays
   closed around the sticky footer. `RequestFooter` (`request-choice.tsx`) is the `bg-chrome` band that sticks
   to the bottom of a scrolling parent; `RequestPills` are its 26px **How
   long** pills (34px coarse) on a `bg-hover-chrome` track, the chosen one
@@ -278,8 +319,8 @@ The other primitives with motion or a fixed size:
   `TextSwap` and shows its answer digit as a `Kbd` on a fine pointer.
   Answers split a narrow card in halves and sit at their own width on the
   right of a wide one. `RequestTimeBar` drains 2px of needs-you toward a
-  deadline. Amber appears only in the dot and that bar; accent only on the
-  primary answer.
+  deadline. The needs-you colour appears only in the dot and that bar; the
+  primary fill only on the primary answer.
 - `Spinner` draws a ring: a track at `--opacity-track` under a quarter arc
   turning every 900ms.
 - `Skeleton` sweeps a `bg-hover-chrome` band across `bg-chrome`. A page that
@@ -304,9 +345,9 @@ Insights > System charts use recharts through `ChartContainer` in
 `web/src/components/ui/chart.tsx`, with recharts' animation off. Marks use
 `fill-*` and `stroke-*` token utilities or `currentColor`, never inline
 colours. Outcomes use the session state tokens (`state-done`, `state-failed`,
-`state-paused`). A neutral count such as sessions launched is outlined in
-`stroke-icon-faint` on `fill-chrome`, so it never reads as the solid paused
-grey. A sequential scale steps one hue: `fill-accent` at 25%, 50%, 75% and
+`state-paused`). A neutral count such as sessions launched is a
+`fill-icon-faint` bar on a `fill-chrome` track, so it never reads as the solid
+paused grey. A sequential scale steps one hue: `fill-accent` at 25%, 50%, 75% and
 100% over `fill-chrome` for zero. Every colour has a text legend, and every
 mark is named by its own label or a summary, so nothing depends on colour
 alone. Axis and legend text stays at `text-ui-xs` or `text-ui-sm` in
@@ -322,10 +363,10 @@ bars take the `-soft` fill and border of `state-working`, `state-failed`,
 with a seam border, holding `icon-faint` model time and accent tool density
 at 50%, 75% and 100% for one, two and three or more calls at once. The session's
 own bar is its state history in the `-soft` state fills. A running bar
-carries `trace-live`, the live shimmer's band in working blue; history that
+carries `trace-live`, the live shimmer's band in the working colour; history that
 is not loaded is hatched (`trace-unknown`). A duration that would run past
 the track sits inside the bar's end, on the bar's own fill. The **Slowest**
-pill is neutral, `bg-hover-chrome` and muted, because amber means Needs you.
+pill is neutral, `bg-hover-chrome` and muted: it is not a warning.
 
 ## Lanes
 
@@ -423,10 +464,16 @@ buttons still has one. The test also fails
 when a listed file already complies, so the lists only shrink.
 
 The same file checks contrast in both themes: `text` and `text-muted` on
-every surface, `text` on `selection`, accent text on canvas and chrome,
-`on-accent` on the accent fill, `on-failed` and `on-done` on their fills, and the
-states and diff colours on canvas at 4.5:1; control borders, `icon-faint`
-and the agent colours on canvas at 3:1. It also checks that every `text-*`
+every surface and on `selection`, accent text on canvas and chrome,
+`on-accent` on the primary fill and on the accent mark, `on-failed` and `on-done` on their fills, and the
+states and diff colours on canvas at 4.5:1; each state and the accent text
+on its own soft fill over canvas and chrome, and the sticky note's text and
+name on the note, at 4.5:1; control borders on canvas, raised and both
+hover fills, `icon-faint` and the chart series on canvas, and the agent
+colours on every surface and on `selection`, at 3:1. It fails when `text`
+is under 1.5:1 from `text-muted`, when an agent colour equals a state,
+accent or primary colour, or when a chart series the code names (1 to 5 and 8)
+equals the primary fill. It also checks that every `text-*`
 and `bg-*` class in `components/ui/` names a token defined in `index.css`.
 
 ## Icons
@@ -435,8 +482,11 @@ Icons come from `web/src/components/icons.ts`, which re-exports the lucide
 icons the dashboard uses at stroke width 1.75. Add a name there rather than
 importing `lucide-react`. The same module holds the agent marks `AgentGlyph`
 draws, filled in the text colour rather than stroked, each in a viewBox that
-fits the mark as its source draws it, never stretched. Gemini CLI and Antigravity CLI show their
-initial, because Google allows its product icons only on request.
+fits the mark as its source draws it, never stretched. Gemini CLI and
+Antigravity CLI are Google's icons, which may not be altered: `AgentGlyph
+colored` shows Google's full-colour file from `web/public/agents/` as an
+image, and a one-colour glyph draws the path of Google's one-colour file in
+the file's own viewBox, so both sit the same.
 [notices.md](notices.md) lists where each mark comes from.
 
 ## Geometry and responsive behavior
@@ -444,11 +494,16 @@ initial, because Google allows its product icons only on request.
 Use compact workbench geometry rather than landing-page ornament:
 
 - A branded header with horizontal navigation; destinations that do not fit
-  move into **More navigation**, except Board. One sidebar, 260px
+  move into **More navigation**, except Home. One sidebar, 260px
   by default and resizable from 220px to 400px; under 768px it is a side
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
-- 44px view headers (`PaneHeader`), 56px for a session's header, 32px terminal
+- 44px view headers (`PaneHeader`), 32px terminal
   toolbars, 28px list rows and menu items (44px coarse).
+- A session tile is two 32px rows (44px coarse) over its view: the strip of
+  session tabs, then the session's header row. A tile is at least 420 by
+  400px. Under 560px of tile width the strip uses icons for words; the
+  header row measures itself and uses an icon view switch under 800px and
+  drops the reason under 560px.
 - 28px fields and buttons, 24px small and toolbar icon buttons (44px on a
   coarse pointer), 12px form gaps, 4px label gaps, 16px content gutters and
   12px compact gutters. `Label` captions are block-level, so stacked
@@ -457,7 +512,9 @@ Use compact workbench geometry rather than landing-page ornament:
   keys, inline code and checkboxes; `--radius-control` 8px (`rounded-sm`,
   `rounded-control`) for buttons, fields, rows, menu items and tooltips;
   `--radius-panel` 12px (`rounded-md` and up, `rounded-panel`) for cards,
-  callouts, dialogs, menus, popovers, toasts and the palette; and
+  callouts, dialogs, menus, popovers, toasts and the palette (the asleep
+  notice sits in the bar stack above the composer and takes the bars' 8px);
+  and
   `--radius-composer` 14px (`rounded-composer`) for the session composer and
   Board's column wells. A radius nested
   in another is the outer one minus the inset: a 12px menu with 4px padding
@@ -500,7 +557,7 @@ Use compact workbench geometry rather than landing-page ornament:
   slot and the action). A Needs you reason reads in the text colour, the
   others in `muted`, never with a second dot or a **New** pill. From 365px
   of card width (`@container`) the description and footer indent under the
-  title. See [Dashboard SPA: Board](dashboard-frontend.md#board).
+  title. See [Dashboard SPA: Home page](dashboard-frontend.md#home-page).
 - Board's **Map** draws its own compact cards (288×128 by default, larger
   for the larger text sizes, 20px taller on a coarse pointer) on a
   `bg-chrome` canvas: `bg-canvas` with `shadow-card`, a 22px `bg-chrome` agent
@@ -522,15 +579,14 @@ regions use `min-h-0` and vertical overflow.
 
 The session Browser view has one `bg-chrome` toolbar row over the page: ghost
 icon buttons for **Back**, **Forward** and **Reload**, the address field,
-**Ports** with its count, **Viewport**, the beside-or-tab toggle and
+**Ports** with its count, **Viewport** and
 **Browser actions**, then who is driving. A listening port is a `secondary`
 button, its address in `font-code` and its process name muted, with a ghost
 icon button beside it. A second page adds a row of small tab buttons. Messages are laid
 over the top of the page on a floating surface and never take a row. A page
 that does not fill its pane is centred on `bg-chrome` and never enlarged, and
-the page that has the keyboard wears a 1px inset accent outline. Beside
-another view the Browser is a pane with a seam and a resize handle like the
-sidebar's. [Browser view](dashboard-frontend.md#browser-view) has the
+the page that has the keyboard wears a 1px inset accent outline.
+[Browser view](dashboard-frontend.md#browser-view) has the
 behaviour.
 
 The terminal toolbar holds the terminal tabs, **Tools** (a menu; a bottom
@@ -542,10 +598,11 @@ control** or **Release** ([terminal.md](terminal.md)). A session shell adds
 ## Shell, palette and focus
 
 The shell has a branded navigation header above one sidebar and the content
-view, with no icon rail or status bar. The Cloudfield logo sits at its
-left; Board through Templates follow as horizontal `ListRow`s. Measure
+view, with no icon rail or status bar. Home through Activity start it as
+horizontal `ListRow`s; the Cloudfield logo and the server's version in
+`text-ui-xs` muted sit at its right end. Measure
 available width rather than assuming every label fits a breakpoint, and
-keep Board outside the overflow menu. The header and sidebar use
+keep Home outside the overflow menu. The header and sidebar use
 `bg-chrome` with seams against the content; navigation rows have muted icons
 and the open page in `bg-selection`. **New session** at the sidebar's top is the
 only filled button in the shell.
@@ -575,8 +632,8 @@ medium and **Search**. A `bg-chrome` tab bar along the bottom holds Needs you,
 Sessions, New, Assistant and More: 56px tall, a 20px icon in the same 28 ×
 44px box over a 12px label, muted at rest and accent when current, with a 2px
 accent bar along the top edge. Counts over 99 read 99+. The Needs you count is
-an amber chip with `text-canvas` figures, the one place amber fills a count,
-because it is the needs-you signal. **New** is an accent pill unless the page
+a needs-you chip with `text-canvas` figures, the one place that colour fills a count,
+because it is the needs-you signal. **New** is a primary pill unless the page
 has its own primary action, so the screen keeps one filled button. More opens
 as a bottom sheet. Content views draw `PaneHeader`: the title in `text-title`,
 one optional muted line under it, and actions on the right. A connection
@@ -601,23 +658,42 @@ the highlight. Preserve readable placeholders, disabled and read-only states,
 menu roving focus, typeahead, portalling and viewport flipping. Shared
 primitives retain their props, events, refs and accessibility contracts.
 
-The session header shows one primary action for the session's state, a **Details**
+The desktop session page is a set of tiles
+([Session tiles](dashboard-frontend.md#session-tiles)). The focused tile has
+its strip on `--canvas`, a 2px accent bar under its active tab and, with two
+or more tiles on screen, a 1px inset accent outline; an unfocused strip is on
+`--chrome` with no bar. Focus never dims a tile: no opacity. A tile whose
+view an arrow points at wears the same outline dashed. Seams between tiles
+are 1px `--seam` lines with a 7px grab reach. A sidebar row whose session is
+on screen has a 2px accent bar down its left edge and square left corners.
+A drag shows a 1px accent border over an `--accent-soft` fill where the drop
+lands, and a raised chip by the pointer that names the action in accent.
+
+The session header row leads with the view switch (Chat, Trace on an
+Enhanced session, Terminal, Changes, Files, Browser), a segmented tab list,
+then the state and its reason, then one primary action for the session's
+state, presence, a **Details**
 toggle and **More**; destructive verbs stay last in **More**, behind their
-existing gates and confirmations. The view switch (Session, Trace on an
-Enhanced session, Terminal, Changes, Files, Browser) is a segmented tab list. A session with a pull request ends
-that row with its number as a muted link and its check state as a ghost
-button led by a `StatusDot`: failed, working, done or neutral. Details is a 320px side panel at
-1280px and wider, a side sheet below that and a bottom sheet on phones; it
+existing gates and confirmations. Every `primary` button is filled only in the
+focused tile and drawn as `secondary` in any other, so the screen keeps one filled
+button. A session with a pull request shows
+its number as a muted link and its check state as a ghost
+button led by a `StatusDot`: failed, working, done or neutral. Details is a
+side panel, 320px to 560px wide, in a tile that is alone on screen and wide
+enough, a side sheet otherwise and a bottom sheet on phones; it
 never overlays the terminal on wide screens. Standard sessions keep control in
-the terminal toolbar; Enhanced sessions keep a compact **Multiplayer** strip
-below the view switch on every view. Names and member avatars identify the
+the terminal toolbar, or on a line under a terminal this tab does not
+control. On a desktop an Enhanced session shows watchers as avatars in the
+header row and rings the controller's in accent; on a phone it keeps a
+compact **Multiplayer** strip
+below the view switch. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
 the controls fit beside a 6rem roster and otherwise wraps them to a second
 line. The roster scrolls horizontally, and below 34rem watchers show as avatars and
 below 30rem **Multiplayer** as its icon.
 Takeover progress uses `state-failed` with `on-failed` text in both themes.
 One session-owned holder decision dialog sits above every sheet and dialog.
-Request cards are neutral, with a needs-you dot in the header; the Session
+Request cards are neutral, with a needs-you dot in the header; the Chat
 transcript column is 736px wide with no row borders and no card around a
 block of steps. In it a person's message is a `bg-chrome` bubble at the
 right, at most 85% wide, with `rounded-composer`; everything the agent wrote
@@ -668,7 +744,7 @@ literal time or curve.
   session's details box wipes in from the row it docks to.
 - `Collapsible` bodies glide their height, clipped only while they move, and
   unmount once shut.
-- The Session request dock fades a request that left `pending` out over
+- The Chat request dock fades a request that left `pending` out over
   200ms, then glides its height (`--duration-glide`) to the next card, which
   fades in over 250ms, or to nothing. A preview that arrives late glides the
   card open; nothing animates on hydration.
@@ -678,9 +754,12 @@ literal time or curve.
   so the two never double up. A sidebar group turns its chevron and fades its
   list back in when the viewer reopens it; it never glides its height, since
   a group can hold hundreds of rows.
+- The first-load placeholder, the Cloudfield mark prerendered by
+  `web/src/app/page.tsx`, fades in over 200ms after a 300ms delay, then holds
+  still; under reduced motion it cuts in when the fade would end (500ms).
 - Only rows added after the first render enter: `animate-entrance` fades in
   and rises 4px. `playEntrance` staggers a burst by `--stagger-row` (30ms) up
-  to the eighth row; the rest arrive with it. The Session list plays it only
+  to the eighth row; the rest arrive with it. The Chat list plays it only
   for rows new since its last render: a streamed burst of at most eight, or
   the steps a viewer just opened, never a first load, replay or history page.
   A streaming answer's new Markdown blocks fade in from `--blur-fade` over
@@ -692,7 +771,29 @@ literal time or curve.
 - `web/src/lib/flip.ts` glides reordered items, translating only, for short
   lists the viewer reorders; never a virtualized list. The one store-driven
   use is Board moving at most eight cards between columns; see
-  [Board](dashboard-frontend.md#board).
+  [Home page](dashboard-frontend.md#home-page).
+- Session tiles glide their rectangle, position and size, on
+  `--duration-glide` / `--ease-glide` when a split, close, move, maximize or
+  restore changes the layout. A tile's body takes its final width at once and
+  the gliding tile clips it, so nothing rewraps on the way, and a strip that
+  grows does the same, so it picks its controls once; the body's height follows
+  the tile, unless a terminal or Browser is on show, which takes the final
+  height too and is sized once, not on every frame. A glide starts its clock two
+  frames after the change, past the frame that paints what the change
+  mounted. A new tile grows from the
+  edge it opens on, sharing one moving seam with the tile it split from, as
+  an empty pane: a bare strip row over `--canvas`, so the edge it grows from
+  cuts no tab or button. Its tabs, controls and body fade in over 200ms on
+  `--ease-enter` when it has landed, which is when a session that was not on
+  screen mounts; a session dragged out of another tile stays on show under
+  the bare strip. A
+  parked or closed tile stays painted under the tile that takes its room
+  until the glide ends, and a gliding tile is ringed by a 1px `--control-border` line,
+  so its moving edge reads as a pane edge over that tile. A seam drag and a window
+  resize never glide, and the focus outline, the tab bar and the sidebar's
+  on-screen bar move at once. A whole-tile drop preview and the tab line ease their position and size
+  on the hover duration, and a split's preview moves at once with its scrims; the drag chip and the dashed slot a
+  lifted view or tab leaves appear at once. The preview is `--color-accent-soft` over the tile, and a split's lays 80% `--canvas` under it so what lands reads over what leaves. The parked-tiles pill fades in.
 - The Map repacks with motion: units and cards glide from their old layout
   coordinates on `--duration-glide` / `--ease-glide` (never DOM-measured,
   since the world is scaled), new cards rise 6px and fade in over 220ms after
@@ -743,34 +844,63 @@ shimmer leaves plain muted text, the spinner shows a still arc and a
 skeleton a flat fill. Holds and timers do not change. `useReducedMotion()` and `prefersReducedMotion()` in
 `web/src/lib/hooks.ts` answer the query in scripts.
 
-The desktop launch splash deliberately retains its original animation,
-independent of these workbench motion tokens: the grain, three drifting cloud
-layers, stepped starfield and coloured stars, satellites and shooting stars,
-700ms logo entrance and 260ms fade. Its status dot uses the local
-`launch-status-pulse`: the original 1.8s `ease-in-out` loop from opacity 1
-to 0.4 and back, not the shared `state-pulse`. The splash's original
-palette and keyframes stay scoped to `launch-splash` in `web/src/index.css`;
-do not restyle them to match the workbench. Only the logo follows the
-Cloudfield set: its mark, and the wordmark in the set's Cream. Reduced motion skips the splash
-entirely, and its CSS stops animation if the preference changes while it is
-visible. [Launch splash](dashboard-frontend.md#launch-splash) defines the
+The desktop launch splash plays the website's opening on `#181825` in every
+theme. Its keyframes are scoped to `launch-splash` in `web/src/index.css`.
+`web/src/components/launch-splash-opening.tsx` inlines
+`web/public/cloudfield-logo-small.svg` at build time and splits it into the
+parts that move when the splash mounts, so a new logo file changes the splash
+with no code edit. A file it cannot split shows as a plain image. The lockup
+is `clamp(260px, 38vw, 520px)` wide, raised 3vh above centre. Times are from
+the splash's first paint:
+
+| Time | What happens |
+| --- | --- |
+| 30ms, then every 30ms | An outer-ring dash of the c draws in over 120ms |
+| 170ms, then every 30ms | An inner-ring dash draws in over 120ms |
+| 420ms | The c's centre dot appears |
+| 450ms, then every 40ms | A letter rises 26 units over 150ms |
+| With its letter, 24ms apart | Each line of the letter draws over 200ms |
+| 820ms | The field wakes outward from the c's centre over 620ms |
+
+The field is the website's slope field: one stroke per 12px lattice point,
+turned along four drifting vortices and coloured in six Mocha hues:
+mauve `#cba6f7` at the top left through `#b4befe`,
+`#89b4fa`, `#74c7ec` and `#89dceb` to teal `#94e2d5` at the bottom right, the run
+stretched about its middle so the mauve and teal ends reach the corners. On a window
+large enough for more than 15,000 strokes the lattice widens to stay under
+that. Until it wakes, every stroke is a short flat dash at 2/6 opacity, drawn
+once; the frame loop starts at the wake.
+Awake, the field runs at 0.85 opacity, and within 95px of the lockup strokes
+shorten by up to half and dim to 0.46, so the name stays the brightest thing
+on screen. The c's dashes and the letters take their colours from the logo
+file; the field's colours are constants in the same TypeScript file.
+
+When the splash leaves, whatever the opening has not drawn yet appears at
+once, so the whole name dissolves: the lockup fades out over
+the first 140ms of the 260ms fade, so the logo never shows over the app's own
+header mark. Reduced motion skips the splash entirely; if the preference turns
+on while it is visible, the lockup stops animating and the field holds its
+last frame. [Launch splash](dashboard-frontend.md#launch-splash) defines the
 session and startup timing.
 
-The bar that holds **Take control** and **Release** shows who steers: the
-Enhanced Multiplayer strip, or the agent terminal's toolbar in a Standard
-session. Its background is a grid of 2px round dots on a 6px pitch, behind the
+The bar that holds **Take control** and **Release** shows who steers: a
+phone's Enhanced Multiplayer strip, or the agent terminal's toolbar in a
+Standard session. A desktop Enhanced session has no such bar: a teammate's
+hold is a 2px `state-failed` line along the header row's bottom edge. The
+bar's background is a grid of 2px round dots on a 6px pitch, behind the
 bar's text and controls. The dots are neutral, `--text` at 24%, until this
 tab has live, acknowledged writable control; then they turn
-`--control-light`, the accent teal in light theme and a brighter teal in
-dark. A lost takeover and an occupied hold turn them `--state-failed`.
+`--control-light`, the primary button's colour in both themes. A lost
+takeover and an occupied hold turn them `--state-failed`.
 Colored dots sit at `--control-dots` opacity (100% light, 70% dark), scaled
 by a strength of 70% while they move or turn red. Once acquisition settles
 the strength dims to half over 1.2s, then breathes between 42% and 60% on
 an 8-second cycle. The dots fade out around each group of text and
 buttons on the bar, to 10% under them over about 20px, and the bar's text
 uses `--text`, not `--text-muted`. `src/design-system.test.ts` checks text
-over the faded teal and red dots at full strength. **Release**, shown while you
-control, has the accent fill; **Take control** is a secondary button. The matrix is pointer-transparent and does not change
+over the faded `--control-light` and red dots at full strength. **Release**,
+shown while you control, is a primary button; **Take control** is a secondary
+button. The matrix is pointer-transparent and does not change
 layout. Terminal replay and history reading return it to neutral; reading
 earlier Enhanced items does not disable the composer or clear its color.
 The right end, under **Take control** and **Release**, is the color's
@@ -779,8 +909,8 @@ drains it back to the right, each over 720ms and decelerating toward the
 endpoint. A control-lost takeover turns the dots red over 540ms and drains
 them to the right over 1440ms. An occupied three-second hold fills **Take
 control** and the holder's **Release** diagonally in red and spreads red
-dots leftward from the right end of the holder's bar, blending into the
-teal over 4rem; text on either side of the fill edge keeps its own contrast.
+dots leftward from the right end of the holder's bar, blending into
+`--control-light` over 4rem; text on either side of the fill edge keeps its own contrast.
 The fill decelerates (logarithmic) while the countdown stays linear. A
 seven-second holder decision follows. Under
 `prefers-reduced-motion: reduce`, ownership changes are instant, settled

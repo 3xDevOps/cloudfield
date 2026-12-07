@@ -80,7 +80,7 @@ func readHost(procRoot, sysRoot string, at time.Time) (hostReading, error) {
 		return r, err
 	}
 	for i, name := range [...]string{"cpu", "memory", "io"} {
-		v, err := readPressure(filepath.Join(procRoot, "pressure", name), "avg10")
+		v, err := readPressure(filepath.Join(procRoot, "pressure", name), "some", "avg10")
 		if err != nil {
 			return r, err
 		}
@@ -91,11 +91,17 @@ func readHost(procRoot, sysRoot string, at time.Time) (hostReading, error) {
 
 // MemoryAvailable is the host's MemAvailable from /proc/meminfo.
 func MemoryAvailable() (uint64, error) {
+	_, available, err := HostMemory("/proc")
+	return available, err
+}
+
+// HostMemory is MemTotal and MemAvailable from procRoot's meminfo.
+func HostMemory(procRoot string) (total, available uint64, err error) {
 	var r hostReading
-	if err := r.readMeminfo("/proc"); err != nil {
-		return 0, err
+	if err := r.readMeminfo(procRoot); err != nil {
+		return 0, 0, err
 	}
-	return r.sample.MemoryAvailableBytes, nil
+	return r.info.MemoryTotalBytes, r.sample.MemoryAvailableBytes, nil
 }
 
 func readProc(path string) ([]byte, error) {
@@ -283,13 +289,106 @@ func (r *hostReading) readDisk(procRoot, sysRoot string) error {
 // (memory.pressure, "some avg60"). It is nil when the kernel does not expose
 // pressure for that cgroup.
 func CgroupMemoryPressure(dir string) (*float64, error) {
-	return readPressure(filepath.Join(dir, "memory.pressure"), "avg60")
+	return readPressure(filepath.Join(dir, "memory.pressure"), "some", "avg60")
 }
 
-// readPressure returns the "some" line's avg field (avg10, avg60), or nil when
-// the kernel has no pressure file. A kernel booted with psi=0 keeps the files
-// but fails reads with EOPNOTSUPP.
-func readPressure(path, avg string) (*float64, error) {
+// CgroupWorkingSet is the cgroup v2 directory dir's memory.current less its
+// inactive_file, as the kubelet and docker stats count a container's.
+func CgroupWorkingSet(dir string) (uint64, error) {
+	current, err := os.ReadFile(filepath.Join(dir, "memory.current"))
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(current)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse memory.current: %w", err)
+	}
+	stat, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	if err != nil {
+		return 0, err
+	}
+	for line := range strings.SplitSeq(string(stat), "\n") {
+		if v, ok := strings.CutPrefix(line, "inactive_file "); ok {
+			inactive, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("parse memory.stat: %w", err)
+			}
+			return n - min(inactive, n), nil
+		}
+	}
+	return 0, errors.New("memory.stat has no inactive_file")
+}
+
+// CgroupCPUStat is a cgroup v2 directory's CPU counters since it was made.
+// Periods and Throttled stay 0 without the cpu controller,
+// PressureSomeUsec is nil without pressure, and QuotaCores is 0 with no
+// limit.
+type CgroupCPUStat struct {
+	UsageUsec, Periods, Throttled, ThrottledUsec uint64
+	// PressureSomeUsec is cpu.pressure's "some total": the time at least
+	// one of the cgroup's tasks waited for a CPU.
+	PressureSomeUsec *float64
+	QuotaCores       float64
+}
+
+// CgroupCPU reads dir's cpu.stat, cpu.pressure and cpu.max.
+func CgroupCPU(dir string) (CgroupCPUStat, error) {
+	var st CgroupCPUStat
+	stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	if err != nil {
+		return st, err
+	}
+	fields := map[string]*uint64{"usage_usec": &st.UsageUsec, "nr_periods": &st.Periods, "nr_throttled": &st.Throttled, "throttled_usec": &st.ThrottledUsec}
+	for line := range strings.SplitSeq(string(stat), "\n") {
+		key, value, _ := strings.Cut(line, " ")
+		if field := fields[key]; field != nil {
+			if *field, err = strconv.ParseUint(strings.TrimSpace(value), 10, 64); err != nil {
+				return st, fmt.Errorf("parse %s: %w", filepath.Join(dir, "cpu.stat"), err)
+			}
+		}
+	}
+	if st.PressureSomeUsec, err = readPressure(filepath.Join(dir, "cpu.pressure"), "some", "total"); err != nil {
+		return st, err
+	}
+	limit, err := os.ReadFile(filepath.Join(dir, "cpu.max"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	quota, period, _ := strings.Cut(strings.TrimSpace(string(limit)), " ")
+	if quota == "max" {
+		return st, nil
+	}
+	q, qErr := strconv.ParseFloat(quota, 64)
+	p, pErr := strconv.ParseFloat(period, 64)
+	if qErr != nil || pErr != nil || p <= 0 {
+		return st, fmt.Errorf("parse %s: %q", filepath.Join(dir, "cpu.max"), limit)
+	}
+	st.QuotaCores = q / p
+	return st, nil
+}
+
+// HostMemoryStall is the percentage of the last 10 seconds in which every
+// non-idle task on the host stalled on memory at once (procRoot's
+// pressure/memory, "full avg10"), the figure systemd-oomd acts on. It is nil
+// when the kernel does not expose pressure.
+func HostMemoryStall(procRoot string) (*float64, error) {
+	return readPressure(filepath.Join(procRoot, "pressure", "memory"), "full", "avg10")
+}
+
+// HostCPUWait is the percentage of the last 10 seconds in which at least
+// one task on the host waited for a CPU (procRoot's pressure/cpu, "some
+// avg10"). It is nil when the kernel does not expose pressure.
+func HostCPUWait(procRoot string) (*float64, error) {
+	return readPressure(filepath.Join(procRoot, "pressure", "cpu"), "some", "avg10")
+}
+
+// readPressure returns the avg field (avg10, avg60, total) of the "some" or "full"
+// line, or nil when the kernel has no pressure file. A kernel booted with
+// psi=0 keeps the files but fails reads with EOPNOTSUPP.
+func readPressure(path, kind, avg string) (*float64, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EOPNOTSUPP) {
 		return nil, nil
@@ -299,7 +398,7 @@ func readPressure(path, avg string) (*float64, error) {
 	}
 	for line := range strings.SplitSeq(string(b), "\n") {
 		f := strings.Fields(line)
-		if len(f) < 2 || f[0] != "some" {
+		if len(f) < 2 || f[0] != kind {
 			continue
 		}
 		for _, field := range f[1:] {
@@ -312,7 +411,7 @@ func readPressure(path, avg string) (*float64, error) {
 			}
 		}
 	}
-	return nil, fmt.Errorf("parse %s: no \"some %s=\" line", path, avg)
+	return nil, fmt.Errorf("parse %s: no \"%s %s=\" line", path, kind, avg)
 }
 
 // sampleSince turns two readings into one interval. A counter that went backwards

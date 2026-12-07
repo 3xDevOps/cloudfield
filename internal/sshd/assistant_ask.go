@@ -12,11 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/assistant"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // askWait is how long assistant.ask waits for its turn to end before
@@ -84,17 +85,24 @@ func (s *Server) assistantAsk(ctx context.Context, member domain.MemberID, raw j
 	if err != nil {
 		return nil, assistantError(err)
 	}
-	for !settled(entry.State) && time.Now().Before(deadline) {
+	// A call ended before its wait is over, as a connector's is when the
+	// server runs too many long ones, still answers with the turn to poll.
+	for !settled(entry.State) && time.Now().Before(deadline) && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			return nil, assistantError(ctx.Err())
+			continue
 		case <-time.After(askPoll):
 		}
-		if entry, err = svc.Entry(ctx, member, entry.ID); err != nil {
+		next, err := svc.Entry(ctx, member, entry.ID)
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
 			return nil, assistantError(err)
 		}
+		entry = next
 	}
-	return s.askResult(ctx, svc, member, id, entry)
+	return s.askResult(context.WithoutCancel(ctx), svc, member, id, entry)
 }
 
 // grantEntry is the member's queue entry id when grant's connector sent
@@ -196,7 +204,7 @@ func (s *Server) cardRefusal(ctx context.Context, id connIdentity, c assistant.C
 	if perr := s.connectorCardRefusal(ctx, id, c.Method, c.Params); perr != nil {
 		return perr
 	}
-	if !c.Origin.Covers(c.Method, ConnectorScopes) {
+	if !grants.Covers(c.Origin.ForGrant(true), c.Method, ConnectorScopes) {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s is outside the scopes %s held when its turn ran", c.Method, ConnectorLabel(id.connectorClient, id.connector))}
 	}
 	return nil

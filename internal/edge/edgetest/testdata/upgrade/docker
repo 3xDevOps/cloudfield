@@ -9,7 +9,9 @@
 # answered here instead: release <tag> signs the digest in
 # $QUALIFY_RELEASES/<tag>, and --keep-manifests keeps
 # $QUALIFY_RELEASES/<tag>.json and .sig when the test signed them, or a
-# placeholder.
+# placeholder. With $QUALIFY_CONTAINER set, docker exec aether-edge execs
+# into that container: the regional relay beside the test's edge, which
+# cannot share its fixed name.
 set -eu
 from=ghcr.io/3xdevops/aether-edge
 to=$QUALIFY_IMAGE
@@ -69,6 +71,11 @@ if [ "$check" = 1 ]; then
 	fi
 	printf '{"version":"%s","hold":false,"reasons":[],"applicable_steps":[]}\n' "$tag"
 	exit 0
+fi
+
+if [ "$1" = exec ] && [ "$2" = aether-edge ] && [ -n "${QUALIFY_CONTAINER:-}" ]; then
+	shift 2
+	exec "$QUALIFY_DOCKER" exec "$QUALIFY_CONTAINER" "$@"
 fi
 
 if [ "$1" = image ] && [ "$2" = inspect ]; then

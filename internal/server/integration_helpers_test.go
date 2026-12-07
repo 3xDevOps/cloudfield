@@ -6,18 +6,21 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func waitCoordSocket(t *testing.T, dir string) string {
@@ -100,6 +103,43 @@ func pacedCall(ctx context.Context, socket, method string, params, result any) e
 	case <-timer.C:
 		return coordtransport.Call(ctx, socket, method, params, result)
 	}
+}
+
+var sendRateRefusal = regexp.MustCompile(`: rate limit exceeded \(burst \d+, 1 message per (\d+)s\)$`)
+
+// sendAsLead sends params from socket's run the way a lead with many
+// workers must: when the sender's send rate limit refuses it, it waits the
+// interval the refusal states and sends again.
+func sendAsLead(ctx context.Context, t *testing.T, socket string, params protocol.CoordSendParams) error {
+	t.Helper()
+	for {
+		err := pacedCall(ctx, socket, protocol.MethodCoordSend, params, nil)
+		wait := sendRateWait(err)
+		if wait == 0 {
+			return err
+		}
+		t.Logf("waiting %s for the sender's rate limit: %v", wait, err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+	}
+}
+
+// sendRateWait is the interval a refusal by the send rate limit states, or
+// 0 for any other outcome.
+func sendRateWait(err error) time.Duration {
+	var rpcErr *protocol.Error
+	if !errors.As(coordtransport.ProtocolError(err), &rpcErr) || rpcErr.Code != protocol.CodeConflict {
+		return 0
+	}
+	m := sendRateRefusal.FindStringSubmatch(rpcErr.Message)
+	if m == nil {
+		return 0
+	}
+	seconds, _ := strconv.Atoi(m[1])
+	return time.Duration(seconds) * time.Second
 }
 
 func waitTurns(ctx context.Context, t *testing.T, srv *Server, run domain.RunID, n int) []acphost.Item {

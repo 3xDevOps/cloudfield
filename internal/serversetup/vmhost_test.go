@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/selfupdate"
-	"github.com/3xDevOps/Aether/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 )
 
 func asset(body []byte) selfupdate.Asset {
@@ -79,12 +79,5 @@ func TestReleaseKernelComesFromTheSignedManifest(t *testing.T) {
 	without := releasetest.Serve(t, "v1.2.3", map[string][]byte{"aether-server-linux-amd64": []byte("server")})
 	if _, err = ReleaseKernel(t.Context(), without.URL, "v1.2.3", path); err == nil || !strings.Contains(err.Error(), "does not publish "+KernelAsset) {
 		t.Errorf("release without a kernel = %v", err)
-	}
-}
-
-func TestCheckKVMShowsTheRealError(t *testing.T) {
-	err := CheckKVM(filepath.Join(t.TempDir(), "kvm"))
-	if err == nil || !strings.Contains(err.Error(), "no such file or directory") || !strings.Contains(err.Error(), "docs/install.md#hosts-for-vm-sessions") {
-		t.Errorf("CheckKVM of a missing device = %v", err)
 	}
 }

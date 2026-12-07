@@ -17,13 +17,14 @@ import (
 	"sync"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/version"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/version"
 	"golang.org/x/crypto/ssh"
 )
 
-// DefaultURL is the edge the project runs.
-const DefaultURL = "https://edge.onaether.dev"
+// DefaultURL is the edge the project runs, as new setups name it.
+const DefaultURL = edgeclient.DefaultURL
 
 // SSH is the part of the SSH server the agent hands relayed connections
 // and the edge's notices to. *sshd.Server implements it.
@@ -34,8 +35,11 @@ type SSH interface {
 	// ServeEdgeClaim serves one relayed connection whose claim grant the
 	// agent verified. attempt checks the claim code the client presents
 	// inside SSH and, when it matches, runs claim with the admin member
-	// the code names, empty for none.
-	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string) error) error)
+	// the code names, empty for none, and admit, which claim must call
+	// and see succeed right before it binds or admits the account: admit
+	// refuses without a live control connection, and destroys a code that
+	// names an admin.
+	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin string, admit func() error) error) error)
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error
@@ -50,9 +54,16 @@ type Config struct {
 	// DataDir is the server data directory; the agent keeps its state in
 	// OpenState(DataDir).
 	DataDir string
-	// HostKey is the server's SSH host key. It derives the server id and
-	// signs enrollment.
+	// HostKey is the server's SSH host key. It derives the server id,
+	// signs enrollment, and signs the control messages to an edge that
+	// asks, unless it is a DSA key.
 	HostKey ssh.Signer
+	// Committed reports whether this start is committed: an update's
+	// trial start is not until it commits, and may still roll back. Once
+	// it is, the agent sends Signing on every connection whose messages
+	// it signs, and the edge refuses unsigned ones from then on. Nil is a
+	// start that is not a trial.
+	Committed func() bool
 	// SSH receives relayed connections and the edge's notices. Leave
 	// needs none.
 	SSH SSH
@@ -94,6 +105,8 @@ type Agent struct {
 	pingInterval, idleTimeout time.Duration
 	attachDeadline            time.Duration
 	directoryRefresh          time.Duration
+	homeInterval              time.Duration
+	carriedGrace              time.Duration
 
 	// slots holds one entry per relayed SSH or claim connection, and
 	// httpSlots one per http connection.
@@ -104,6 +117,11 @@ type Agent struct {
 	runCtx context.Context
 	conns  map[*relayConn]struct{}
 	seen   map[string]time.Time
+	// relayed holds, by connection id, what closes each connection an
+	// open had the server attach at a regional relay, from that open
+	// until the connection ended. grace, when set, closes them all.
+	relayed map[string]context.CancelFunc
+	grace   *time.Timer
 	// live is the enrolled control connection, nil between connections.
 	live *session
 	// edgeState is the edge's last reported state for this server,
@@ -159,16 +177,20 @@ func New(cfg Config) (*Agent, error) {
 		idleTimeout:      edgeproto.ControlIdleTimeout,
 		attachDeadline:   edgeproto.AttachDeadline,
 		directoryRefresh: directoryRefresh,
+		homeInterval:     edgeproto.RegionalMeasureInterval,
+		carriedGrace:     edgeproto.CarriedGrace,
 		slots:            make(chan struct{}, edgeproto.MaxSSHConnsPerServer),
 		httpSlots:        make(chan struct{}, edgeproto.MaxHTTPConnsPerServer),
 		conns:            make(map[*relayConn]struct{}),
 		seen:             make(map[string]time.Time),
+		relayed:          make(map[string]context.CancelFunc),
 		edgeState:        edgeState,
 	}, nil
 }
 
-// ServerID is this server's id at the edge.
-func (a *Agent) ServerID() string { return a.serverID }
+func (a *Agent) committed() bool {
+	return a.cfg.Committed == nil || a.cfg.Committed()
+}
 
 // Run keeps the control connection until ctx is done, reconnecting with
 // jittered exponential backoff. It never gives up: an unreachable or
@@ -195,9 +217,18 @@ func (a *Agent) Run(ctx context.Context) {
 			down = time.Now()
 		}
 		a.state.writeStatus(Status{Edge: a.origin, Error: err.Error(), Since: down})
+		window := backoff
+		a.mu.Lock()
+		if a.grace != nil {
+			// Half the grace is left for the enrollment that brings the
+			// Carried, so the backoff alone never closes the connections
+			// at regional relays.
+			window = min(window, a.carriedGrace/2-a.minBackoff)
+		}
+		a.mu.Unlock()
 		// The window is never empty, so servers an edge restart dropped
 		// together do not redial together.
-		wait := a.minBackoff + rand.N(backoff)
+		wait := a.minBackoff + rand.N(window)
 		var drain drained
 		if errors.As(err, &drain) {
 			// The hint only lengthens the wait: an edge that drains on
@@ -222,6 +253,9 @@ func (a *Agent) stop() {
 	for rc := range a.conns {
 		conns = append(conns, rc)
 	}
+	if a.grace != nil {
+		a.grace.Stop()
+	}
 	a.mu.Unlock()
 	for _, rc := range conns {
 		_ = rc.Close()
@@ -231,7 +265,7 @@ func (a *Agent) stop() {
 
 // firstUse records a grant's connection id and refuses one already
 // recorded. An id stays recorded for as long as any grant naming it could
-// still verify.
+// still verify, and for as long as its connection is in a.relayed.
 func (a *Agent) firstUse(id string, now time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -240,7 +274,7 @@ func (a *Agent) firstUse(id string, now time.Time) error {
 			delete(a.seen, k)
 		}
 	}
-	if _, ok := a.seen[id]; ok {
+	if _, ok := a.seen[id]; ok || a.relayed[id] != nil {
 		return fmt.Errorf("grant for %s was already used", id)
 	}
 	if len(a.seen) >= maxSeenGrants {
@@ -266,6 +300,6 @@ func (a *Agent) logPolicy() {
 }
 
 func pinMismatch(pinned, offered ed25519.PublicKey) error {
-	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`",
+	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`",
 		edgeproto.EdgeKeyFingerprint(pinned), edgeproto.EdgeKeyFingerprint(offered))
 }

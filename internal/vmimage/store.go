@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -25,7 +26,8 @@ import (
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // rootSize is the size of every root filesystem. Disks are sparse and the
@@ -48,9 +50,27 @@ type Store struct {
 	dir    string
 	kernel string
 	docker DockerImages
+	// ledger books what the store's builds and copies write to its
+	// filesystem, the data directory's.
+	ledger *disk.Ledger
+	// Aliases are the session images whose Legacy name a pull of their Name
+	// at their digest also tags. Set before first use.
+	Aliases []runtime.ImageAlias
 
 	mu     sync.Mutex
 	builds singleflight.Group
+	// programs runs one program build at a time.
+	programs sync.Mutex
+	// helper is the helper binary HelperDisk last hashed, guarded by mu. The
+	// sweep keeps its disk, so a host without VMs does not rebuild it.
+	helper helperDigest
+	// promoting is whether a cache promotion is copying, guarded by mu.
+	promoting bool
+}
+
+type helperDigest struct {
+	info os.FileInfo
+	sum  string
 }
 
 // DockerImages streams `docker save` of a local image. It supplies the
@@ -77,10 +97,12 @@ type ImageConfig struct {
 	Labels     map[string]string `json:"labels,omitempty"`
 }
 
-// Disk is a disk file and its Cloud Hypervisor image_type.
+// Disk is a disk file and its Cloud Hypervisor image_type. Backing is the
+// link to the raw base a qcow2 disk reads through.
 type Disk struct {
-	Path   string
-	Format string
+	Path    string
+	Format  string
+	Backing string `json:",omitempty"`
 }
 
 type record struct {
@@ -90,9 +112,9 @@ type record struct {
 
 // Open opens the store at dir, creating it, and removes what an interrupted
 // build left behind. kernel is the guest kernel Kernel returns. docker may
-// be nil.
-func Open(dir, kernel string, docker DockerImages) (*Store, error) {
-	s := &Store{dir: dir, kernel: kernel, docker: docker}
+// be nil. ledger is the data filesystem's, which dir must be on.
+func Open(dir, kernel string, docker DockerImages, ledger *disk.Ledger) (*Store, error) {
+	s := &Store{dir: dir, kernel: kernel, docker: docker, ledger: ledger}
 	if err := os.RemoveAll(s.tmpDir()); err != nil {
 		return nil, fmt.Errorf("vmimage: clear %s: %w", s.tmpDir(), err)
 	}
@@ -144,22 +166,60 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
-	img, cleanup, err := s.resolve(ctx, ref)
+	a, aliased := runtime.ImageAliasOf(s.Aliases, ref)
+	id, served, err := s.fetch(ctx, ref, ref)
+	var unread sourceError
+	if aliased && errors.As(err, &unread) {
+		cause := err
+		var legacy string
+		if legacy, err = a.LegacyAtDigest(); err == nil {
+			id, served, err = s.fetch(ctx, legacy, ref)
+		}
+		if err != nil {
+			return a.BothFailed(cause, err)
+		}
+		slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
+	} else if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tags, err := s.readTags()
 	if err != nil {
 		return err
+	}
+	tags[ref] = id
+	// A later start that cannot read the release manifest asks for the
+	// Legacy name of the same image.
+	if a, ok := runtime.ImageAliasOf(s.Aliases, ref); ok && served == a.Digest && tags[a.Legacy] == "" {
+		tags[a.Legacy] = id
+	}
+	return s.writeTags(tags)
+}
+
+// sourceError is a failure to read an image from where it comes from, as
+// opposed to a failure to build its disk.
+type sourceError struct{ error }
+
+func (e sourceError) Unwrap() error { return e.error }
+
+// fetch builds the base disk of src, whose config digest is its id, unless
+// one exists, and tags it ref.
+func (s *Store) fetch(ctx context.Context, src, ref string) (id, served string, err error) {
+	img, served, cleanup, err := s.resolve(ctx, src)
+	if err != nil {
+		return "", "", sourceError{err}
 	}
 	defer cleanup()
 	digest, err := img.ConfigName()
 	if err != nil {
-		return fmt.Errorf("vmimage: image %s: %w", ref, err)
+		return "", "", sourceError{fmt.Errorf("vmimage: image %s: %w", src, err)}
 	}
-	id := digest.String()
+	id = digest.String()
 	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
-		return fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
+		return "", "", fmt.Errorf("vmimage: base disk for %s: %w", src, err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.tagLocked(ref, id)
+	return id, served, nil
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;
@@ -178,19 +238,18 @@ func (s *Store) LookupBase(ref string) (Base, error) {
 	return s.load(id)
 }
 
-// NewRootDisk creates a root disk at path made from base, replacing any disk
-// already there: a qcow2 disk over a base the server built, or a raw copy of
-// any other, which no qcow2 disk ever backs onto. Either way path keeps a hard
-// link to base named path.<base id>.base, so the base stays for the next
-// rebuild until the link is deleted with the session's files; path must be
-// on the store's filesystem. A failed rebuild leaves the previous root disk
-// and its base as they were.
+// NewRootDisk creates a qcow2 disk at path over base, replacing any disk
+// already there. path keeps a hard link to base named path.<base id>.base,
+// which the disk's header names, so the base stays for the next rebuild
+// until the link is deleted with the session's files; path must be on the
+// store's filesystem. A failed rebuild leaves the previous root disk and its
+// base as they were.
 func (s *Store) NewRootDisk(ctx context.Context, base Base, path string) (Disk, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return Disk{}, fmt.Errorf("vmimage: root disk: %w", err)
 	}
-	pin := rootPin(path, base.ID)
+	pin := RootPin(path, base.ID)
 	_, statErr := os.Lstat(pin)
 	made := statErr != nil
 	if err = s.pin(base.Path, pin); err != nil {
@@ -207,31 +266,20 @@ func (s *Store) NewRootDisk(ctx context.Context, base Base, path string) (Disk, 
 	if err = removeIfExists(tmp); err != nil {
 		return failed(err)
 	}
-	disk := Disk{Path: path, Format: FormatRaw}
-	if base.serverBuilt() {
-		disk.Format = FormatQcow2
-		err = newOverlay(ctx, pin, tmp)
-	} else {
-		err = copyDisk(ctx, pin, tmp)
-	}
-	if err != nil {
+	if err = newOverlay(ctx, pin, tmp); err != nil {
 		return failed(errors.Join(err, removeIfExists(tmp)))
 	}
 	if err = os.Rename(tmp, path); err != nil {
 		return failed(fmt.Errorf("vmimage: root disk %s: %w", path, err))
 	}
-	return disk, prunePins(path, pin)
-}
-
-// serverBuilt reports whether the server wrote every byte of base with
-// mkfs.ext4, which leaves the first 1024 bytes zero: an image's base or a
-// prepared checkout. A session wrote a saved base's, first bytes included.
-func (b Base) serverBuilt() bool {
-	return strings.HasPrefix(b.ID, "sha256:") || strings.HasPrefix(b.ID, preparedPrefix)
+	return Disk{Path: path, Format: FormatQcow2, Backing: pin}, prunePins(path, pin)
 }
 
 // newOverlay creates a qcow2 disk at path over the raw disk backing. The
-// header names backing and its format; -u keeps qemu-img from opening it.
+// header names backing and pins its format to raw, which Cloud Hypervisor
+// and qemu-img follow instead of probing it, so a base whose bytes a session
+// wrote reads as data even when it starts like an image header. -u keeps
+// qemu-img from opening backing.
 func newOverlay(ctx context.Context, backing, path string) error {
 	info, err := os.Stat(backing)
 	if err != nil {
@@ -240,8 +288,8 @@ func newOverlay(ctx context.Context, backing, path string) error {
 	return run(ctx, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", backing, "-u", path, strconv.FormatInt(info.Size(), 10))
 }
 
-// rootPin is the hard link to base id that the disk at path is made from.
-func rootPin(path, id string) string { return path + "." + dirName(id) + ".base" }
+// RootPin is the hard link to base id that the disk at path is made from.
+func RootPin(path, id string) string { return path + "." + dirName(id) + ".base" }
 
 // prunePins removes the base links next to the root disk at path but keep.
 func prunePins(path, keep string) error {
@@ -262,15 +310,14 @@ func prunePins(path, keep string) error {
 }
 
 // NewDataDisk creates an empty ext4 data disk of size bytes at path, labelled
-// aether-data. It refuses to replace a disk already there.
-func (s *Store) NewDataDisk(ctx context.Context, path string, size int64) (Disk, error) {
+// aether-data, that keeps rootPercent of its blocks for root. It refuses to
+// replace a disk already there.
+func (s *Store) NewDataDisk(ctx context.Context, path string, size int64, rootPercent int) (Disk, error) {
 	tmp := path + ".tmp"
 	if err := removeIfExists(tmp); err != nil {
 		return Disk{}, err
 	}
-	// The new file reads as zeros, so the journal needs no writing, and
-	// keeps its holes; the session's users get every block.
-	if err := mkfs(ctx, tmp, size, "aether-data", "", "-E", "lazy_journal_init=1", "-m", "0"); err != nil {
+	if err := mkfs(ctx, tmp, size, "aether-data", "", "-m", strconv.Itoa(rootPercent)); err != nil {
 		return Disk{}, errors.Join(err, removeIfExists(tmp))
 	}
 	err := os.Link(tmp, path)
@@ -280,11 +327,26 @@ func (s *Store) NewDataDisk(ctx context.Context, path string, size int64) (Disk,
 	return Disk{Path: path, Format: FormatRaw}, nil
 }
 
-// SaveBase saves disk, a copy of a root disk made from base, as a new base
-// disk tagged ref, and takes the copy: a raw one moves into the store, and a
-// qcow2 one is read over base, never over the backing file its header names.
-// The new base keeps base's image configuration, with labels replacing those
-// of the same keys.
+// BookSave books what saving root, a root disk made from base, as a new
+// base writes before SaveBase has stored it: a copy of root, and for a qcow2
+// one a copy of base with root's blocks again.
+func (s *Store) BookSave(root Disk, base Base) (release func(), err error) {
+	under := ""
+	if root.Format == FormatQcow2 {
+		under = base.Path
+	}
+	need, err := copyNeed(root.Path, under)
+	if err != nil {
+		return nil, fmt.Errorf("vmimage: save %s: %w", root.Path, err)
+	}
+	return s.ledger.Book(disk.Optional, need, "saving an environment")
+}
+
+// SaveBase saves disk, a copy no VM uses of a root disk made from base, as
+// a new base disk tagged ref, and takes the copy: a raw one moves into the
+// store, and a qcow2 one is flattened over base, never over the backing file
+// its header names. The new base keeps base's image configuration, with
+// labels replacing those of the same keys.
 func (s *Store) SaveBase(ctx context.Context, disk Disk, base Base, ref string, labels map[string]string) (Base, error) {
 	work, err := os.MkdirTemp(s.tmpDir(), "save-")
 	if err != nil {
@@ -298,7 +360,7 @@ func (s *Store) SaveBase(ctx context.Context, disk Disk, base Base, ref string, 
 			return Base{}, fmt.Errorf("vmimage: save %s: %w", disk.Path, err)
 		}
 	case FormatQcow2:
-		if err = run(ctx, "qemu-img", "convert", "-q", "-O", "raw", "--image-opts", qcow2Over(disk.Path, base.Path), saved); err != nil {
+		if err = flatten(ctx, disk.Path, base.Path, saved); err != nil {
 			return Base{}, err
 		}
 	default:
@@ -317,12 +379,20 @@ func (s *Store) SaveBase(ctx context.Context, disk Disk, base Base, ref string, 
 	return s.commit(work, record{ID: id, Config: cfg}, ref)
 }
 
-// qcow2Over names, as qemu-img --image-opts, the qcow2 disk at path over the
-// raw backing file backing.
-func qcow2Over(path, backing string) string {
+// flatten writes the qcow2 disk at path, read over the raw file backing and
+// never over the backing file its header names, to dst as a sparse raw disk:
+// a copy of backing, cloned where the filesystem can, with path's clusters
+// committed into it, so only those take new blocks. qemu-img commit opens
+// path for writing and repairs it when its dirty bit is set, so path must be
+// a file no VM uses.
+func flatten(ctx context.Context, path, backing, dst string) error {
+	if err := copyDisk(ctx, backing, dst); err != nil {
+		return err
+	}
 	escape := strings.NewReplacer(",", ",,").Replace
-	return "driver=qcow2,file.driver=file,file.filename=" + escape(path) +
-		",backing.driver=raw,backing.file.driver=file,backing.file.filename=" + escape(backing)
+	return run(ctx, "qemu-img", "commit", "-q", "-d", "--image-opts",
+		"driver=qcow2,file.driver=file,file.filename="+escape(path)+
+			",backing.driver=raw,backing.file.driver=file,backing.file.filename="+escape(dst))
 }
 
 // Tag points target at the base source is tagged to.
@@ -377,8 +447,8 @@ func (s *Store) Tags(repo string) ([]string, error) {
 }
 
 // Sweep deletes base disks that have no tag and no root disk, helper disks
-// no session links to, and caches that are neither a pool's newest nor
-// linked to by a session.
+// of an older binary that no session links to, and caches that are neither
+// a pool's newest nor linked to by a session.
 func (s *Store) Sweep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -401,7 +471,7 @@ func (s *Store) sweepLocked() error {
 			return fmt.Errorf("vmimage: sweep: %w", err)
 		}
 		for _, e := range entries {
-			if tagged[e.Name()] && d.dir == s.basesDir() {
+			if tagged[e.Name()] && d.dir == s.basesDir() || e.Name() == s.helper.sum && d.dir == s.helpersDir() {
 				continue
 			}
 			dir := filepath.Join(d.dir, e.Name())
@@ -415,12 +485,14 @@ func (s *Store) sweepLocked() error {
 			}
 		}
 	}
-	pools, poolsErr := os.ReadDir(s.cachesDir())
-	if poolsErr != nil && !errors.Is(poolsErr, fs.ErrNotExist) {
-		errs = append(errs, poolsErr)
-	}
-	for _, pool := range pools {
-		errs = append(errs, s.sweepCachesLocked(filepath.Join(s.cachesDir(), pool.Name())))
+	for _, dir := range []string{s.cachesDir(), s.programsDir()} {
+		pools, poolsErr := os.ReadDir(dir)
+		if poolsErr != nil && !errors.Is(poolsErr, fs.ErrNotExist) {
+			errs = append(errs, poolsErr)
+		}
+		for _, pool := range pools {
+			errs = append(errs, s.sweepCachesLocked(filepath.Join(dir, pool.Name())))
+		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("vmimage: sweep: %w", err)
@@ -550,6 +622,7 @@ func (s *Store) tmpDir() string      { return filepath.Join(s.dir, "tmp") }
 func (s *Store) basesDir() string    { return filepath.Join(s.dir, "bases") }
 func (s *Store) helpersDir() string  { return filepath.Join(s.dir, "helpers") }
 func (s *Store) preparedDir() string { return filepath.Join(s.dir, "prepared") }
+func (s *Store) keptDir() string     { return filepath.Join(s.dir, "kept") }
 func (s *Store) tagsPath() string    { return filepath.Join(s.dir, "tags.json") }
 
 func dirName(id string) string { return strings.ReplaceAll(id, ":", "-") }

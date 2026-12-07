@@ -18,8 +18,12 @@ const (
 	// body without a connection yet, including those one is being opened
 	// for.
 	MaxHTTPWaitersPerServer = 2 * MaxHTTPConnsPerServer
-	MaxConnsPerDevice       = 16
-	MaxUnclaimedPerAddress  = 3
+	// MaxHTTPLongCallsPerServer bounds a server's connector tool calls
+	// that run past HTTPShortCall, so calls that wait leave the rest of
+	// its KindHTTP connections to short ones. The server enforces it.
+	MaxHTTPLongCallsPerServer = MaxHTTPConnsPerServer / 2
+	MaxConnsPerDevice         = 16
+	MaxUnclaimedPerAddress    = 3
 	// UnclaimedTTL is how long an unclaimed registration is kept.
 	UnclaimedTTL = 30 * time.Minute
 	// AttachDeadline is how long the edge waits for a data socket after
@@ -30,6 +34,12 @@ const (
 	// longer than AttachDeadline, so a connection being opened for it
 	// attaches or fails first.
 	HTTPConnWait = 15 * time.Second
+	// HTTPShortCall is how long a connector tool call runs before it
+	// counts toward MaxHTTPLongCallsPerServer; one past that bound is
+	// ended then. It is well inside HTTPConnWait, so a request waiting for
+	// a connection gets one such a call gave up. The edge also sends it as
+	// Retry-After with the 503 of HTTPConnWait.
+	HTTPShortCall = 5 * time.Second
 	// HTTPReturnWait is how long after a claimed server's control channel
 	// ended the edge holds a request to it, among the server's
 	// MaxHTTPWaitersPerServer, for the server to enroll again, as it does
@@ -45,6 +55,18 @@ const (
 	ControlIdleTimeout  = 60 * time.Second
 	ReconnectMinBackoff = 1 * time.Second
 	ReconnectMaxBackoff = 60 * time.Second
+	// MaxRegionalRelays bounds the regional relays an edge lists, and the
+	// entries of Ready.RegionalRelays a server keeps.
+	MaxRegionalRelays = 16
+	// RegionalMeasureInterval is how often a server measures again, within
+	// one control connection, which of its edge and the regional relays the
+	// edge listed answers it fastest.
+	RegionalMeasureInterval = 10 * time.Minute
+	// CarriedGrace is how long a connection at a regional relay outlives
+	// the control channel of its server: the server closes those it holds
+	// unless the edge sends Carried within it, and the edge forgets those
+	// of a server that has not enrolled again within it.
+	CarriedGrace = 30 * time.Second
 )
 
 // Credential lifetimes.

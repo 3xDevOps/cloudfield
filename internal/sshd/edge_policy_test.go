@@ -18,10 +18,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func mallory() edgeproto.Account {
@@ -367,7 +368,7 @@ func TestLinkedIdentityCreatesNoDevice(t *testing.T) {
 
 // withDevice is the context of a connection that signed in with dev.
 func withDevice(member domain.MemberID, dev *domain.Device) context.Context {
-	return context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: member, device: dev.ID, deviceKey: dev.Credential})
+	return context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: member, device: dev.ID})
 }
 
 // Under approved-devices a connection whose only credential is a device
@@ -573,7 +574,14 @@ type fakeEdgeOwner struct {
 	state string
 	// issuedFor is the admin of the last IssueClaimCode.
 	issuedFor domain.MemberID
+	// notices and noticesErr are what Notices returns.
+	notices    edgeagent.StoredNotices
+	noticesErr error
 }
+
+func (f *fakeEdgeOwner) Notices() (edgeagent.StoredNotices, error) { return f.notices, f.noticesErr }
+
+func (f *fakeEdgeOwner) ConnectorOrigins() []string { return nil }
 
 func (f *fakeEdgeOwner) IssueClaimCode(admin domain.MemberID) (string, time.Time, error) {
 	f.mu.Lock()
@@ -680,7 +688,7 @@ func TestOwnerTransferDuringAClaim(t *testing.T) {
 	m := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, octo, newSigner(t), "laptop")))
 	key := newSigner(t)
 	e.srv.SetEdgeOwner(lockedEdgeOwner{fakeEdgeOwner: &fakeEdgeOwner{}, claim: func() error {
-		_, err := e.srv.claimServer(context.Background(), claimGrantFor(octo, key), key.PublicKey(), "")
+		_, err := e.srv.claimServer(context.Background(), claimGrantFor(octo, key), key.PublicKey(), "", func() error { return nil })
 		return err
 	}})
 	if err := controlClient(t, e).Call(protocol.MethodServerOwnerTransfer, protocol.ServerOwnerTransferParams{MemberID: m.ID}, nil); err != nil {

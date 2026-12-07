@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/agentstatus"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // reportWait bounds how long a report waits for its run to leave
@@ -32,12 +33,20 @@ var errProvisioning = errors.New("the session is still provisioning")
 // The agent starts before its launch marks the run running, so a report that
 // arrives while the run is provisioning waits for that, up to reportWait.
 func (s *Scheduler) ReportAgentState(ctx context.Context, run domain.RunID, report agentstatus.Report) error {
-	if report.UsageLimit && s.continueTerminalRun(ctx, run, report) {
-		return nil
+	return s.reportAgentStateIf(ctx, run, report, nil)
+}
+
+// reportAgentStateIf is ReportAgentState that applies nothing unless
+// current, if set, holds for the run's entry under the same lock.
+func (s *Scheduler) reportAgentStateIf(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) error {
+	if report.UsageLimit {
+		if taken, err := s.continueTerminalRun(ctx, run, report, current); taken {
+			return err
+		}
 	}
 	deadline := time.Now().Add(reportWait)
 	for {
-		newSession, err := s.applyAgentReport(ctx, run, report)
+		newSession, err := s.applyAgentReportIf(ctx, run, report, current)
 		if newSession != nil {
 			s.recordAgentSession(ctx, newSession)
 		}
@@ -93,10 +102,12 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if entry.status == domain.RunProvisioning {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: %w", run, errProvisioning)
 	}
+	// The replacement's agent can report before the move lets the run go.
 	if (entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention) ||
-		entry.exitObserved || entry.finalizing || entry.retained || entry.destroyPending {
+		entry.exitObserved || entry.finalizing && !entry.replacing || entry.retained || entry.destroyPending {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: the session is no longer active (%s)", run, entry.status)
 	}
+	entry.usageReplay = nil
 	// The start notice of the turn a stall parked, or of an earlier one, can
 	// arrive after the park. It says nothing new, so it neither releases the
 	// run nor counts as activity.
@@ -113,6 +124,18 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		return nil, err
 	}
 	inputsChanged := len(report.InputUpdates) != 0 && !slices.Equal(pending, entry.pendingInputs)
+	if inputsChanged {
+		now := time.Now().UTC()
+		switch {
+		case entry.inputRestored == nil:
+		case entry.inputRestoredUntil.IsZero():
+			// The replay begins whenever the adopted session connects.
+			entry.inputRestoredUntil = now.Add(inputReplayWindow)
+		case !now.Before(entry.inputRestoredUntil):
+			entry.inputRestored = nil
+		}
+		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, now, entry.pendingInputs, pending)
+	}
 	execution := entry.agentReport
 	if report.State != "" {
 		execution = agentstatus.Report{State: report.State, Reason: report.Reason, Tools: report.Tools, UsageLimit: report.UsageLimit}
@@ -162,6 +185,10 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			next.TurnStartedAt = &turnAt
 		}
 		next.PendingInputs = pending
+		next.InputOpenedAt = nil
+		for _, request := range pending {
+			next.InputOpenedAt = append(next.InputOpenedAt, entry.inputOpened[request])
+		}
 		next.InputPublishPending = entry.inputPublishPending || inputsChanged
 		next.InputStartedAt = nil
 		if len(pending) != 0 || next.InputPublishPending {
@@ -240,6 +267,13 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		}
 		return nil, transitionErr
 	}
+	if inputsChanged {
+		// A restored time serves its request's replay once, and a replay
+		// that failed is made again.
+		for _, request := range pending {
+			delete(entry.inputRestored, request)
+		}
+	}
 	switch report.State {
 	case agentstatus.Working:
 		// A repeated working report remains a no-write heartbeat for the stall
@@ -248,8 +282,26 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		if !held {
 			entry.parkedAt, entry.postParkActivity = time.Time{}, time.Time{}
 		}
+		if turnStarts {
+			// A held stop's continuation starts no turn. A prompt does,
+			// typed into it or after Esc ended it with no idle report, and
+			// that turn's end forwards its own message.
+			entry.heldMessage = ""
+		}
 	case agentstatus.Idle:
-		entry.stopHeld = false
+		// An Enhanced run's session forwards its own turn ends. A session's
+		// end is none: it follows a stop, or a turn cut off with no report.
+		// Neither is the idle report of a turn that was cut off, nor one that
+		// arrives during a mode switch, which cuts the turn off. A held
+		// stop's turn did end, so its message is forwarded even when the
+		// reminder's turn is cut off or fails.
+		// forwardTurnEnd reads the store, so it runs off s.mu, for the turn
+		// that ends here.
+		if entry.launchMode == domain.LaunchTUI && entry.switching == "" && priorReport.State == agentstatus.Working &&
+			!report.SessionEnd && (entry.heldMessage != "" || turnEnd(execution) && !report.Interrupted) {
+			go s.forwardTurnEnd(entry, entry.turnStartedAt, cmp.Or(entry.heldMessage, report.LastMessage))
+		}
+		entry.stopHeld, entry.heldMessage = false, ""
 		if !finishes {
 			entry.parkedAt, entry.postParkActivity = time.Now().UTC(), time.Time{}
 		}
@@ -266,9 +318,16 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		s.startReportedFinishLocked(entry)
 	}
 	refreshErr := s.refreshActivityLocked(ctx, entry)
+	if clearsIdle && strings.HasPrefix(priorIdle, needsInputReasonPrefix) {
+		refreshErr = errors.Join(refreshErr, s.inputAnswered(ctx, run, entry.workspaceID))
+	}
 	var newSession *supervised
 	if s.recordReportedSessionLocked(entry, report.SessionID) {
 		newSession = entry
+	}
+	// The end of a move publishes its replacement's requests.
+	if entry.finalizing {
+		return newSession, refreshErr
 	}
 	return newSession, errors.Join(refreshErr, s.publishPendingInputLocked(ctx, entry))
 }
@@ -316,13 +375,27 @@ func (s *Scheduler) publishPendingInputLocked(ctx context.Context, entry *superv
 // PendingInputs decorates API snapshots from the current supervised lifetime.
 // The caller owns the returned slice; no request can survive a terminal row.
 func (s *Scheduler) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	inputs, _ := s.InputState(run)
+	return inputs
+}
+
+// InputState is PendingInputs and whether the run's needs are held back:
+// while it is paused, and from its agent's exit or a move's claim until the
+// scheduler writes its row again, nobody can answer and the row can still
+// read as needing a member.
+func (s *Scheduler) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.retained || entry.destroyPending {
-		return []domain.RunInputRequest{}
+	if entry == nil || entry.status.Terminal() {
+		return []domain.RunInputRequest{}, false
 	}
-	return entry.inputs()
+	held := entry.paused && entry.asleepSince.IsZero() ||
+		entry.exitObserved || entry.exitYielded || entry.finalizing || entry.retained || entry.destroyPending
+	if entry.exitObserved || entry.retained || entry.destroyPending {
+		return []domain.RunInputRequest{}, held
+	}
+	return entry.inputs(), held
 }
 
 // inputs is a new slice of the run's sudo requests, then its agent's. The
@@ -333,6 +406,57 @@ func (e *supervised) inputs() []domain.RunInputRequest {
 		out = append(out, request.input)
 	}
 	return append(out, e.pendingInputs...)
+}
+
+// inputReplayWindow is how long after a restart an adopted Enhanced
+// session's replay of its open requests is taken for the requests the
+// restart restored.
+const inputReplayWindow = 2 * time.Minute
+
+// stampInputs is when each request of current and next opened: one of
+// current keeps the time it has, and one new in next opened now, or when
+// restored says. It keeps both sets, since the report that brings next can
+// still be rolled back to current; a request in neither is forgotten, so
+// one that closes and opens again is a new one, as is one a rolled-back
+// report brought and a retry brings again.
+func stampInputs(opened, restored map[domain.RunInputRequest]time.Time, now time.Time, current, next []domain.RunInputRequest) map[domain.RunInputRequest]time.Time {
+	out := make(map[domain.RunInputRequest]time.Time, len(current)+len(next))
+	for _, request := range current {
+		if at, ok := opened[request]; ok {
+			out[request] = at
+		}
+	}
+	for _, request := range next {
+		if _, ok := out[request]; ok {
+			continue
+		}
+		out[request] = now
+		if at, ok := restored[request]; ok {
+			out[request] = at
+		}
+	}
+	return out
+}
+
+// InputOpened is when each request PendingInputs returns for run opened.
+func (s *Scheduler) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.retained || entry.destroyPending ||
+		len(entry.sudo)+len(entry.pendingInputs) == 0 {
+		return nil
+	}
+	out := make(map[domain.RunInputRequest]time.Time, len(entry.sudo)+len(entry.pendingInputs))
+	for _, request := range entry.sudo {
+		out[request.input] = request.opened
+	}
+	for _, request := range entry.pendingInputs {
+		if at, ok := entry.inputOpened[request]; ok {
+			out[request] = at
+		}
+	}
+	return out
 }
 
 // reduceRunInputs never mutates the stored set. Small bounded sets keep exact

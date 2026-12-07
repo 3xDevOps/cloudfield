@@ -11,16 +11,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acphost"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/permissions"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const agentDeliveryTimeout = 10 * time.Second
 
 func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, force bool, approver domain.MemberID, claimAdmission func(func() error) error, steer bool) (Result, error) {
+	if msg.Via == domain.ViaAgentMail {
+		return s.deliverWake(ctx, msg, approver, claimAdmission)
+	}
 	var (
 		claimed bool
 		stored  *store.RoomMessage
@@ -54,10 +57,7 @@ func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, act
 	// Do not publish the uncertain claim before attempting PTY delivery. A
 	// publication outage must never turn an otherwise unattempted steer into
 	// a durable "uncertain" result.
-	receipt, outcome, failure, deliveryErr := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), steer)
-	if deliveryErr != nil {
-		return Result{}, deliveryErr
-	}
+	receipt, outcome, failure := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), steer)
 	// The terminal may already hold the message, so recording it must not
 	// depend on the caller staying connected.
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
@@ -94,7 +94,7 @@ func (s *Service) deliveryAdmission(run domain.RunID) func(func() error) error {
 
 // deliver rechecks mutable membership and workspace policy inside admit. The
 // callback must not call back into Control.
-func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, admit func(func() error) error, steer bool) (Receipt, string, *store.RoomMessageFailure, error) {
+func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, admit func(func() error) error, steer bool) (Receipt, string, *store.RoomMessageFailure) {
 	var attempted bool
 	var revoked *store.RoomMessageFailure
 	var outcome string
@@ -126,39 +126,46 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 	}
 	err := admit(accept)
 	if revoked != nil {
-		return ReceiptNotSent, "", revoked, nil
+		return ReceiptNotSent, "", revoked
 	}
 	if err != nil {
 		if !attempted && errors.Is(err, control.ErrStale) {
-			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "control_changed", Message: "control of the session changed before delivery: " + err.Error()}, nil
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "control_changed", Message: "control of the session changed before delivery: " + err.Error()}
 		}
 		if !attempted {
-			return "", "", nil, err
+			// The message is claimed and nothing reached the agent.
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not get to deliver it: " + err.Error()}
 		}
 		if ClassifyReceipt(err) != ReceiptNotSent {
-			return ReceiptUncertain, "", nil, nil
+			return ReceiptUncertain, "", nil
 		}
-		code := "session_unavailable"
-		switch {
-		case errors.Is(err, acphost.ErrUnsupportedImage):
-			code = "unsupported_image"
-		case errors.Is(err, domain.ErrPromptNotSent):
-			code = "prompt_not_sent"
-		}
-		message := err.Error()
-		// Every workspace viewer reads the failure; an attached file's error
-		// names its host path.
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			message = strings.ReplaceAll(message, pathErr.Path, path.Base(pathErr.Path))
-		}
-		return ReceiptNotSent, "", &store.RoomMessageFailure{Code: code, Message: message}, nil
+		return ReceiptNotSent, "", handoffFailure(err)
 	}
-	return ReceiptSent, outcome, nil, nil
+	return ReceiptSent, outcome, nil
+}
+
+// handoffFailure is the failure of a message the server could not hand to the
+// agent.
+func handoffFailure(err error) *store.RoomMessageFailure {
+	code := "session_unavailable"
+	switch {
+	case errors.Is(err, acphost.ErrUnsupportedImage):
+		code = "unsupported_image"
+	case errors.Is(err, domain.ErrPromptNotSent):
+		code = "prompt_not_sent"
+	}
+	message := err.Error()
+	// Every workspace viewer reads the failure; an attached file's error
+	// names its host path.
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		message = strings.ReplaceAll(message, pathErr.Path, path.Base(pathErr.Path))
+	}
+	return &store.RoomMessageFailure{Code: code, Message: message}
 }
 
 func (s *Service) inject(ctx context.Context, msg *store.RoomMessage, actor *domain.Member, run *domain.Run, steer bool) (string, error) {
-	prompt := domain.AgentPrompt{Text: msg.Body, Attachments: msg.Attachments, MessageID: msg.ID}
+	prompt := domain.AgentPrompt{Text: msg.Body, Attachments: msg.Attachments, MessageID: msg.ID, Via: msg.Via}
 	if s.cfg.Inject == nil {
 		return "", ErrNoInjector
 	}
@@ -179,10 +186,30 @@ func (s *Service) agentDelivered(ctx context.Context, id string, deliveryErr err
 		failure = notSent.failure
 	case errors.Is(deliveryErr, acphost.ErrClosed):
 		failure = &store.RoomMessageFailure{Code: "agent_disconnected", Message: deliveryErr.Error()}
+	// A message held while the agent started, which the server then could
+	// not hand over.
+	case deliveryErr != nil && ClassifyReceipt(deliveryErr) == ReceiptNotSent:
+		failure = handoffFailure(deliveryErr)
 	case deliveryErr != nil:
 		failure = &store.RoomMessageFailure{Code: "agent_refused", Message: deliveryErr.Error()}
 	}
-	changed, err := s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, id, failure)
+	var changed, settled bool
+	var err error
+	if errors.Is(deliveryErr, acphost.ErrPromptUnaccepted) {
+		if changed, err = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, id, failure); err == nil && !changed {
+			// Deliver now may have stored the same doubt first. A row
+			// uncertain without a failure is a send still being recorded.
+			var stored *store.RoomMessage
+			if stored, err = s.cfg.Store.GetRoomMessage(ctx, id); err == nil {
+				settled = stored.State == store.RoomMessageUncertain && stored.Failure != nil
+			}
+		}
+	}
+	// A row the room has not recorded as queued yet would be overwritten by
+	// that record, so it settles as before.
+	if err == nil && !changed && !settled {
+		changed, err = s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, id, failure)
+	}
 	if err == nil && changed {
 		var stored *store.RoomMessage
 		if stored, err = s.cfg.Store.GetRoomMessage(ctx, id); err == nil {
@@ -239,14 +266,16 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 	if err != nil {
 		return true, errors.Join(append(errs, fmt.Errorf("collab: list messages queued before the restart: %w", err))...)
 	}
-	undecided := false
+	// A run's later messages wait behind one left undecided, to keep their
+	// order.
+	undecided := map[domain.RunID]bool{}
 	for _, msg := range queued {
-		if settled[msg.ID] {
+		if settled[msg.ID] || undecided[msg.RunID] {
 			continue
 		}
 		delivered, state := s.cfg.Reattached(msg.RunID)
 		if state == Undecided {
-			undecided = true
+			undecided[msg.RunID] = true
 			continue
 		}
 		settled[msg.ID] = true
@@ -266,7 +295,7 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 			errs = append(errs, err)
 		}
 	}
-	return undecided || len(unsaved) > 0, errors.Join(errs...)
+	return len(undecided) > 0 || len(unsaved) > 0, errors.Join(errs...)
 }
 
 // redeliver sends a steer that never reached the agent to its adopted
@@ -283,7 +312,7 @@ func (s *Service) redeliver(ctx context.Context, msg *store.RoomMessage) (bool, 
 	var outcome string
 	var failure *store.RoomMessageFailure
 	if err == nil {
-		receipt, outcome, failure, err = s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), false)
+		receipt, outcome, failure = s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), false)
 	}
 	switch {
 	case err != nil:

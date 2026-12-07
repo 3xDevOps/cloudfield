@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useXterm } from '@/components/xterm-host'
 import { TerminalPane } from '@/components/terminal-pane'
+import { useStore } from '@/store'
 
 vi.mock('@xterm/xterm', () => {
   class MockTerminal {
@@ -39,6 +40,10 @@ vi.mock('@xterm/xterm', () => {
     }
 
     attachCustomKeyEventHandler() {}
+
+    onSelectionChange() {
+      return { dispose() {} }
+    }
 
     onData() {
       return { dispose() {} }
@@ -126,6 +131,7 @@ async function releaseFonts(resolveFonts: () => void, fontsReady: Promise<void>)
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', NoResizeObserver)
+  useStore.setState({ hydrated: true })
 })
 
 afterEach(() => {

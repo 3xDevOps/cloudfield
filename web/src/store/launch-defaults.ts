@@ -5,7 +5,8 @@ import { api, ApiError, type Api } from '@/lib/api'
 import { errorSentence, message } from '@/lib/format'
 import type { LaunchDefaultsResult, LaunchMode, SavedLaunchDefaults } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
-import { capability, useCapability } from '@/store/hooks'
+import { capability } from '@/lib/capability'
+import { useCapability } from '@/store/hooks'
 
 const codeConflict = -32003
 
@@ -24,13 +25,39 @@ let changes = 0
 // an older answer never replaces a newer one.
 let saving: Promise<unknown> = Promise.resolve()
 
-function read(client: Api): Promise<void> {
+/** The result this read installed; undefined when it failed or a newer read or change superseded it. */
+function read(client: Api): Promise<LaunchDefaultsResult | undefined> {
   const same = sameIdentity()
   const mine = ++changes
   return client.launchDefaultsGet().then(
-    (result) => { if (same() && changes === mine) useLaunchDefaults.setState({ result, error: null }) },
-    (err: unknown) => { if (same() && changes === mine) useLaunchDefaults.setState({ error: errorSentence(err) }) },
+    (result) => {
+      if (!same() || changes !== mine) return undefined
+      useLaunchDefaults.setState({ result, error: null })
+      return result
+    },
+    (err: unknown) => {
+      if (same() && changes === mine) useLaunchDefaults.setState({ error: errorSentence(err) })
+      return undefined
+    },
   )
+}
+
+let mounting: { client: Api; identity: string | null; read: Promise<unknown> } | undefined
+
+/** Mounts that start together, such as several Needs you cards, share one read; a refresh after a change never does. */
+function mountRead(client: Api): Promise<unknown> {
+  const identity = useStore.getState().identityKey
+  if (mounting?.client === client && mounting.identity === identity) return mounting.read
+  const pending = read(client).finally(() => {
+    if (mounting?.read === pending) mounting = undefined
+  })
+  mounting = { client, identity, read: pending }
+  return pending
+}
+
+/** Reads the saved choices again, for a change made elsewhere such as the member's Always allow setting. */
+export function refreshLaunchDefaults(client: Api = api): Promise<LaunchDefaultsResult | undefined> {
+  return read(client)
 }
 
 /** The mode and model last chosen for `name`: saved on the server when it keeps them, else on this browser. */
@@ -58,7 +85,9 @@ export function useLaunchDefaultsRead(client: Api = api, attempt = 0): LaunchDef
     if (!readable) return
     let live = true
     setFresh(false)
-    void read(client).finally(() => { if (live) setFresh(true) })
+    void saving.then(() => {
+      if (live) return mountRead(client)
+    }).finally(() => { if (live) setFresh(true) })
     return () => { live = false }
   }, [client, readable, identity, attempt])
   return readable ? { result, error, fresh } : { result: null, error: null, fresh: true }

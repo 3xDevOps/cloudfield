@@ -84,6 +84,7 @@ const (
 	transcriptsDir = "transcripts"
 	reposDir       = "repos"
 	databaseFile   = "aether.db"
+	newDatabase    = "cloudfield.db"
 	vmDir          = "vm"
 	schedulerDir   = "scheduler"
 	vmDatabasesDir = "vm-databases"
@@ -91,14 +92,6 @@ const (
 	// links, so it is measured before anything that links them.
 	vmImagesDir = vmDir + "/images"
 )
-
-func Measure(dataDir string) (Usage, error) {
-	u, err := filesystem(dataDir)
-	if err != nil {
-		return Usage{}, err
-	}
-	return u.withComponents(components(dataDir)), nil
-}
 
 func components(dataDir string) Usage {
 	var u Usage
@@ -265,7 +258,7 @@ func componentOwner(name string) (kind, key string) {
 			return "vm-db", run
 		}
 		return "other", ""
-	case databaseFile, databaseFile + "-wal", databaseFile + "-shm":
+	case databaseFile, databaseFile + "-wal", databaseFile + "-shm", newDatabase, newDatabase + "-wal", newDatabase + "-shm":
 		return "database", ""
 	default:
 		return "other", ""

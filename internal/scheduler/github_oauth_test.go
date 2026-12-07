@@ -14,9 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Only the runtime/provider boundary is fake. The scheduler creates/adopts the
@@ -150,12 +150,15 @@ func (e *githubOAuthTestExec) Detach() error {
 	return nil
 }
 
-func newGitHubOAuthTestEnv(t *testing.T) (*testEnv, *githubOAuthTestRuntime, *atomic.Value) {
+func newGitHubOAuthTestEnv(t *testing.T, wrap ...func(*githubOAuthTestRuntime) runtime.Runtime) (*testEnv, *githubOAuthTestRuntime, *atomic.Value) {
 	t.Helper()
 	var rt *githubOAuthTestRuntime
 	e := newTestEnv(t, func(cfg *Config) {
 		rt = &githubOAuthTestRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), started: make(chan *githubOAuthTestExec, 16)}
 		cfg.Runtime = rt
+		for _, w := range wrap {
+			cfg.Runtime = w(rt)
+		}
 		withSigning(t)(cfg)
 	})
 	status := &atomic.Value{}
@@ -892,9 +895,11 @@ func (r *githubOAuthFinishingRuntime) Exec(ctx context.Context, id runtime.ID, a
 func TestGitHubOAuthTerminalStopInterruptsConnectionCompletion(t *testing.T) {
 	t.Parallel()
 	requireSSHKeygen(t)
-	e, rt, auth := newGitHubOAuthTestEnv(t)
-	completion := &githubOAuthFinishingRuntime{githubOAuthTestRuntime: rt, finishing: make(chan struct{})}
-	e.sched.cfg.Runtime = completion
+	var completion *githubOAuthFinishingRuntime
+	e, _, auth := newGitHubOAuthTestEnv(t, func(rt *githubOAuthTestRuntime) runtime.Runtime {
+		completion = &githubOAuthFinishingRuntime{githubOAuthTestRuntime: rt, finishing: make(chan struct{})}
+		return completion
+	})
 	auth.Store(ghStatusLoggedIn)
 	startGitHubOAuthTest(t, e, e.member.ID)
 	select {

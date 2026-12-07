@@ -5,7 +5,7 @@
 # release` also builds the dashboard, which needs Bun and Node, and the
 # Android APK, which needs Docker.
 
-MODULE  := github.com/3xDevOps/Aether
+MODULE  := github.com/3xDevOps/cloudfield
 # Both reach shell command lines - the linker flags here, the Windows resource
 # arguments in `release` - and a git tag may legally contain a quote, a
 # semicolon or a $. CI builds a pull request's own head with its own tags, so
@@ -74,9 +74,9 @@ INTEGRATION_PKGS = $(filter-out $(INTEGRATION_SKIP),$(shell \
 # Every package, minus TEST_SKIP. Assigned lazily - only `test` reads it.
 TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|.|'))
 
-# Race detector for `test`. The SQLite driver is transpiled C, which the
-# detector slows ten to twenty times, so a pull request in CI sets this empty
-# and the merge queue and main keep -race. -parallel 16 lets the tests that
+# Race detector for `test`, which CI runs with it on every event. The SQLite driver is
+# transpiled C, which the detector slows ten to twenty times; set this empty
+# for a quick local pass. -parallel 16 lets the tests that
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
@@ -124,6 +124,7 @@ WIN_PATCH   = $(word 3,$(subst ., ,$(WIN_VERSION)))
 ANDROID_IMAGE       := ghcr.io/cirruslabs/android-sdk@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31
 ANDROID_GRADLE_HOME ?= $(HOME)/.cache/aether/android-gradle
 ANDROID_APKSIGNER   := /opt/android-sdk-linux/build-tools/36.0.0/apksigner
+ANDROID_AAPT2       := /opt/android-sdk-linux/build-tools/36.0.0/aapt2
 
 # The container runs as the invoking user so build outputs are not root-owned,
 # which leaves HOME unwritable - Gradle needs both HOME and GRADLE_USER_HOME
@@ -169,8 +170,8 @@ ANDROID_JNILIBS  := android/app/src/main/jniLibs
 # crashes running Next's TypeScript step, so Next runs on Node like the CI
 # dashboard job: the Bun binary is copied out of its image into the Node one.
 # Their module and build caches live outside the tree, like Gradle's.
-ANDROID_GO_VERSION  := 1.26.10
-ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:24a707af49702fa44f02785475d02fb752f6982d3e9c0afb7696e1f0204e7ce9
+ANDROID_GO_VERSION  := 1.26.11
+ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5
 ANDROID_BUN_VERSION := 1.3.14
 ANDROID_BUN_IMAGE   := oven/bun:$(ANDROID_BUN_VERSION)@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4
 ANDROID_NODE_IMAGE  := node:22@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8
@@ -190,16 +191,18 @@ ANDROID_SIGNING := -v '$(ANDROID_KEYSTORE_FILE)':/keystore:ro \
 	-e ANDROID_KEYSTORE_FILE=/keystore \
 	-e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD
 ANDROID_APK   := aether-android.apk
+ANDROID_APK_NEW := cloudfield-android.apk
 ANDROID_AAB   := aether-android.aab
-ANDROID_BUILT := app-release.apk
+ANDROID_BUILT := release.apk
 else
 ANDROID_SIGNING :=
 ANDROID_APK   := aether-android-unsigned.apk
+ANDROID_APK_NEW := cloudfield-android-unsigned.apk
 ANDROID_AAB   := aether-android-unsigned.aab
-ANDROID_BUILT := app-release-unsigned.apk
+ANDROID_BUILT := release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-store test-agents test-integration test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -225,32 +228,79 @@ browser-smoke:
 	$(BROWSER_RUN) /opt/aether-browser/smoke.mjs
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
-test:
-	go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR)) -parallel 16 -timeout 20m $(TEST_PKGS)
+GO_TEST = go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
-# internal/store under the race detector, as CI's store-tests job runs it.
+test:
+	$(GO_TEST) $(TEST_PKGS)
+
+# `make test` in four processes, for packages where one is slow: a test
+# that does not call t.Parallel runs alone in its process, on one CPU however
+# many there are. `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs
+# the four at once. Each process takes the tests whose names end in a letter
+# of one TEST_SHARDS range; the last skips every range instead, so a test of
+# any name runs in exactly one of them. The last letter, because a third of
+# internal/scheduler's test time is in names that start with A.
+# test-shards-1of2 and test-shards-2of2 are half of the processes each, for
+# two machines.
+TEST_SHARDS = a-e f-n o-s
+empty :=
+space := $(empty) $(empty)
+TEST_SHARD_TARGETS = $(TEST_SHARDS:%=test-shard-%) test-shard-rest
+test-shards: $(TEST_SHARD_TARGETS)
+test-shards-1of2: $(wordlist 1,2,$(TEST_SHARD_TARGETS))
+test-shards-2of2: $(wordlist 3,$(words $(TEST_SHARD_TARGETS)),$(TEST_SHARD_TARGETS))
+test-shard-rest:
+	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS))]$$' $(TEST_PKGS)
+test-shard-%:
+	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
+
+# internal/store under the race detector, as the two halves of CI's
+# store-tests job run it between them.
 test-store:
-	go test -race $(SQLITE_NOCHECKPTR) -parallel 16 -timeout 20m ./internal/store
+	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 
 # The `integration`-tagged tests (real Docker, real git), in the packages that
 # carry them - the unit tests are `make test`'s job. CI shards it with
 # INTEGRATION_PKGS, INTEGRATION_SKIP, INTEGRATION_RUN, and
 # INTEGRATION_SKIP_PATTERN. The run and skip patterns are optional; they are
 # quoted so the shell does not interpret their metacharacters.
-# A non-empty INTEGRATION_NORACE turns the race detector off.
+# A non-empty INTEGRATION_NORACE turns the race detector off; with it on,
+# checkptr is off for the SQLite library's packages, as in `test`.
+# INTEGRATION_SHARDS is a number of processes to spread each package's tests
+# over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
+# it too.
+INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
+INTEGRATION_GO_TEST = go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
+
+# The watchdog test re-executes systemd, which fails container starts in the
+# other packages, so unless INTEGRATION_RUN picks tests it runs alone, after.
+WATCHDOG_TEST = ^TestRootWatchdogFreezes
+WATCHDOG_APART = $(if $(INTEGRATION_RUN),,$(filter ./internal/hostfreeze,$(INTEGRATION_PKGS)))
+INTEGRATION_SKIP_ALL = $(INTEGRATION_SKIP_PATTERN)$(if $(WATCHDOG_APART),$(if $(INTEGRATION_SKIP_PATTERN),|)$(WATCHDOG_TEST))
+
 test-integration:
-	go test $(if $(INTEGRATION_NORACE),,-race) -timeout=30m -tags integration $(INTEGRATION_PKGS) \
+	$(INTEGRATION_GO_TEST) $(INTEGRATION_PKGS) \
 		$(if $(INTEGRATION_RUN),-run '$(INTEGRATION_RUN)') \
-		$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)')
+		$(if $(INTEGRATION_SKIP_ALL),-skip '$(INTEGRATION_SKIP_ALL)')$(if $(WATCHDOG_APART),; status=$$?; \
+		$(INTEGRATION_GO_TEST) ./internal/hostfreeze -run '$(WATCHDOG_TEST)' \
+			$(if $(INTEGRATION_SKIP_PATTERN),-skip '$(INTEGRATION_SKIP_PATTERN)') || status=1; \
+		exit $$status)
+
+# One package's integration tests, each top-level test in a process of its
+# own, one per CPU and at most six at once (scripts/go-test-apart.sh), for tests that wait on
+# containers more than they compute. INTEGRATION_PKGS names the one package
+# and INTEGRATION_RUN the tests.
+test-integration-apart:
+	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race) -tags integration
 
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
 
-# Real Claude Code and Codex runs in AGENTS_IMAGE against a mock model. It
+# Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race) -count=1 -timeout=15m -tags integration \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes)$$' -v ./internal/server
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `aether gui` gateway and a real aether-server, so it runs on
@@ -263,7 +313,8 @@ test-e2e: build
 # TestEdgeUpgrade updates real edge containers with scripts/edge-update.sh,
 # from the previous release through failed and migrating test builds of this
 # tree (docs/testing.md, "Edge upgrade qualification"). It needs root,
-# Docker with Compose and buildx, jq, curl, and git history with tags.
+# Docker Engine 27 or later with Compose 2.19 or later and buildx, jq,
+# curl, and git history with tags.
 test-edge-upgrade:
 	go test -count=1 -timeout=25m -tags edgeupgrade -run '^TestEdgeUpgrade$$' -v ./internal/edge/edgetest/
 
@@ -274,6 +325,8 @@ test-edge-upgrade:
 test-scripts:
 	cd desktop && node --test
 	sh scripts/install-test.sh
+	sh scripts/go-test-apart-test.sh
+	sh scripts/kvm-shards-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
@@ -282,6 +335,7 @@ test-scripts:
 	sh scripts/nightly-plan-test.sh
 	sh scripts/nightly-prune-test.sh
 	sh scripts/create-release-tag-test.sh
+	sh scripts/release-tag-commit-test.sh
 	sh scripts/edge-attestation-test.sh
 	sh scripts/edge-channel-takes-test.sh
 	sh scripts/require-admin-test.sh
@@ -293,6 +347,7 @@ test-scripts:
 	sh scripts/ci-classify-areas-test.sh
 	sh scripts/ci-queue-verdict-test.sh
 	sh scripts/ci-reap-queue-runs-test.sh
+	sh scripts/go-test-shards-test.sh
 	sh scripts/edge-go-version-test.sh
 	sh scripts/bump-agent-pins-test.sh
 	sh scripts/edge-nginx-test.sh
@@ -327,6 +382,20 @@ lint:
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	$(MAKE) vet-client
+
+# The client ships for Windows and macOS too. Before the push to main, whose
+# Windows job vets and tests it there and whose release build compiles it
+# for both, nothing type-checks it or its tests for either: a test that
+# builds on Linux alone fails the Windows job after it has merged. The packages are listed for the system they are vetted for, under the
+# toolchain go.mod pins, as the linter runs, and without cgo, as the release
+# is built. Only the system changes: a file for one of the arm64 builds alone
+# is first compiled by that push's release build.
+vet-client:
+	set -e; for os in windows darwin; do \
+		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go vet $$pkgs; \
+	done
 
 lint-workflows:
 	@command -v shellcheck >/dev/null 2>&1 || { \
@@ -341,13 +410,16 @@ lint-workflows:
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
-# The VM helper's API code (internal/guest/guestpb). buf compiles the .proto
-# in Go, so this needs no protoc; every tool is pinned here.
-BUF_TEMPLATE = {"version":"v2","plugins":[ \
-  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}, \
-  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"internal/guest/guestpb","opt":"paths=source_relative"}]}
+# The generated API code of the VM helper (internal/guest/guestpb) and of
+# the link between a host and its primary (internal/hostproto/hostpb). buf
+# compiles the .proto in Go, so this needs no protoc; every tool is pinned
+# here.
+buf_template = {"version":"v2","plugins":[ \
+  {"local":["go","run","google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"],"out":"$(1)","opt":"paths=source_relative"}, \
+  {"local":["go","run","google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"],"out":"$(1)","opt":"paths=source_relative"}]}
 proto:
-	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(BUF_TEMPLATE)' internal/guest/guestpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/guest/guestpb)' internal/guest/guestpb
+	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,internal/hostproto/hostpb)' internal/hostproto/hostpb
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
@@ -358,10 +430,13 @@ public-audit:
 # The server binary embeds web/dist (web/embed.go), so the static dashboard
 # export is built before Go compiles. Bun installs dependencies; Node runs the
 # Next build.
-# The Android shell's unit tests, release APK and app bundle, built in the
-# pinned SDK container around the CLI that android-cli builds first. The APK
-# is for direct installs; the bundle is what Google Play takes
-# (docs/install.md). Both are signed with the same key.
+# The Android shell's unit tests, two release APKs and an app bundle, built in
+# the pinned SDK container around the CLI that android-cli builds first. The
+# APKs are for direct installs: cloudfield-android.apk is ai.cloudfield.android
+# and aether-android.apk is the same source as io.aether.android, the id the
+# app had before the rename. The bundle is what Google Play takes
+# (docs/install.md) and is ai.cloudfield.android only. All are signed with the
+# same key.
 # scripts/android-verify-signature.sh runs in the same container, which is
 # where apksigner, jarsigner and keytool live, and is given the keystore the
 # build was handed so it can check who actually signed the two artifacts.
@@ -373,20 +448,30 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain test assembleRelease bundleRelease \
+		./gradlew --console=plain test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
 			'-PaetherVersionName=$(ANDROID_VERSION_NAME)' -PaetherVersionCode=$(ANDROID_VERSION_CODE)
-	cp android/app/build/outputs/apk/release/$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
-	cp android/app/build/outputs/bundle/release/app-release.aab $(DIST)/$(ANDROID_AAB)
-	@for pair in $(ANDROID_CLI_ABIS); do \
-		lib=lib/$${pair%%:*}/libaether.so; \
-		unzip -l $(DIST)/$(ANDROID_APK) | grep -q " $$lib$$" || { \
-			echo "make android: $(DIST)/$(ANDROID_APK) does not contain $$lib" >&2; exit 1; }; \
+	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
+	cp android/app/build/outputs/apk/aether/release/app-aether-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
+	cp android/app/build/outputs/bundle/cloudfieldRelease/app-cloudfield-release.aab $(DIST)/$(ANDROID_AAB)
+	@for apk in $(ANDROID_APK_NEW) $(ANDROID_APK); do \
+		for pair in $(ANDROID_CLI_ABIS); do \
+			lib=lib/$${pair%%:*}/libaether.so; \
+			unzip -l $(DIST)/$$apk | grep -q " $$lib$$" || { \
+				echo "make android: $(DIST)/$$apk does not contain $$lib" >&2; exit 1; }; \
+		done; \
+	done
+	@for pair in $(ANDROID_APK_NEW):ai.cloudfield.android $(ANDROID_APK):io.aether.android; do \
+		got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
+			$(ANDROID_AAPT2) dump packagename /dist/$${pair%%:*}) || exit 1; \
+		[ "$$got" = "$${pair#*:}" ] || { \
+			echo "make android: $(DIST)/$${pair%%:*} is package $$got, not $${pair#*:}" >&2; exit 1; }; \
 	done
 	@if [ -n '$(ANDROID_SIGNING)' ]; then \
-		docker run --rm -v '$(CURDIR)/$(DIST)':/dist:ro \
+		docker run --rm -v '$(abspath $(DIST))':/dist:ro \
 			-v '$(CURDIR)/scripts':/scripts:ro $(ANDROID_SIGNING) \
 			-e APKSIGNER=$(ANDROID_APKSIGNER) $(ANDROID_IMAGE) \
-			sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB) || exit 1; \
+			sh -c 'sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK_NEW) /dist/$(ANDROID_AAB) && \
+				sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB)' || exit 1; \
 	else \
 		echo 'make android: no ANDROID_KEYSTORE_FILE in the environment, so $(DIST)/$(ANDROID_APK) and $(DIST)/$(ANDROID_AAB) are unsigned and cannot be installed or released'; \
 	fi
@@ -398,8 +483,8 @@ android: android-cli
 # See docs/dashboard-frontend.md.
 android-debug: android-cli
 	@mkdir -p $(DIST) '$(ANDROID_GRADLE_HOME)'
-	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleDebug
-	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/aether-android-debug.apk
+	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleAetherDebug
+	cp android/app/build/outputs/apk/aether/debug/app-aether-debug.apk $(DIST)/aether-android-debug.apk
 	@echo 'built $(DIST)/aether-android-debug.apk; install it with: adb install -r $(DIST)/aether-android-debug.apk'
 
 android-cli:

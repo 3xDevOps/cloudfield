@@ -20,19 +20,45 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
-// DefaultURL is the relay origin of the edge the project runs.
-const DefaultURL = "https://edge.onaether.dev"
+// DefaultURL is the relay origin new setups use for the edge the project
+// runs. FormerURL is that edge's first relay origin, which it keeps
+// serving for the servers and clients set up there.
+const (
+	DefaultURL = "https://edge.cloudfield.ai"
+	FormerURL  = "https://edge.onaether.dev"
+)
+
+// Hosted reports whether edgeURL names a relay origin of the edge the
+// project runs. That edge relays a client at either origin to a server
+// enrolled at either.
+func Hosted(edgeURL string) bool {
+	o, err := Canonical(edgeURL)
+	return err == nil && (o == DefaultURL || o == FormerURL)
+}
+
+// Canonical is edgeURL as an edgeproto.Origin without the default https
+// port, the form an edge announces its relay origins in.
+func Canonical(edgeURL string) (string, error) {
+	o, err := edgeproto.Origin(edgeURL)
+	if err != nil {
+		return "", err
+	}
+	if rest, ok := strings.CutPrefix(o, "https://"); ok {
+		o = "https://" + strings.TrimSuffix(rest, ":443")
+	}
+	return o, nil
+}
 
 const (
 	requestTimeout  = 30 * time.Second
-	tcpDialTimeout  = 10 * time.Second
-	tlsTimeout      = 10 * time.Second
+	stageTimeout    = 10 * time.Second
 	maxResponseSize = 1 << 20
 	// maxShownText bounds the refusal text an error quotes.
 	maxShownText = 1024
@@ -49,38 +75,73 @@ type Client struct {
 	host   string
 	dir    string
 	http   *http.Client
+
+	// seen is whether the notices of this client's answers go to Seen.
+	seen bool
+
+	mu sync.Mutex
+	// retiring is the notice of the edge's latest answer.
+	retiring *Retiring
 }
 
 // New returns a client for the edge whose relay origin is edgeURL. dir is
 // the Aether config directory, which holds the device key and the device
 // tokens.
 func New(dir, edgeURL string) (*Client, error) {
+	c, err := NewWith(dir, edgeURL, HTTPClient())
+	if err == nil {
+		c.seen = true
+	}
+	return c, err
+}
+
+// HTTPClient is a client for edge requests: the edge client's transport,
+// and redirects refused.
+func HTTPClient() *http.Client {
+	return &http.Client{Transport: newTransport(stageTimeout, nil), CheckRedirect: noRedirect}
+}
+
+// NewWith is New with hc, an HTTPClient its caller shares between
+// clients and closes, for a reader of its own: the notices of its
+// client's answers do not go to Seen.
+func NewWith(dir, edgeURL string, hc *http.Client) (*Client, error) {
 	origin, err := edgeproto.Origin(edgeURL)
 	if err != nil {
 		return nil, fmt.Errorf("edge URL %q: %w", edgeURL, err)
 	}
-	return &Client{
-		origin: origin,
-		host:   HostOf(origin),
-		dir:    dir,
-		http:   &http.Client{Transport: newTransport(nil), CheckRedirect: noRedirect},
-	}, nil
+	return &Client{origin: origin, host: HostOf(origin), dir: dir, http: hc}, nil
 }
 
 // Choose returns the client for edgeURL. An empty edgeURL means the only
-// edge dir holds a device token for, else DefaultURL.
-func Choose(dir, edgeURL string) (*Client, error) {
+// edge dir holds a device token for; else the project's edge at the
+// origin dir holds a token for, DefaultURL before FormerURL; else at the
+// origin one of linked, the edge URLs of the stored links, names; else
+// DefaultURL. So a machine set up at FormerURL stays there.
+func Choose(dir, edgeURL string, linked []string) (*Client, error) {
 	if edgeURL == "" {
-		edgeURL = DefaultURL
 		signedIn, err := SignedIn(dir)
 		if err != nil {
 			return nil, err
 		}
-		if len(signedIn) == 1 {
-			edgeURL = signedIn[0]
-		}
+		edgeURL = chooseHosted(signedIn, linked)
 	}
 	return New(dir, edgeURL)
+}
+
+func chooseHosted(signedIn, linked []string) string {
+	if len(signedIn) == 1 {
+		return signedIn[0]
+	}
+	for _, set := range [][]string{signedIn, linked} {
+		for _, hosted := range []string{DefaultURL, FormerURL} {
+			for _, u := range set {
+				if o, err := Canonical(u); err == nil && o == hosted {
+					return u
+				}
+			}
+		}
+	}
+	return DefaultURL
 }
 
 // URL is the edge's canonical relay origin, "https://host[:port]".
@@ -100,10 +161,11 @@ func HostOf(origin string) string {
 }
 
 // newTransport is the transport of every edge request. It honours
-// HTTPS_PROXY and NO_PROXY. onDial, when set, sees each connection the
-// transport opens.
-func newTransport(onDial func(net.Conn)) *http.Transport {
-	dialer := &net.Dialer{Timeout: tcpDialTimeout}
+// HTTPS_PROXY and NO_PROXY. stage bounds the TCP connect, and apart from it
+// the TLS handshake. onDial, when set, sees each connection the transport
+// opens.
+func newTransport(stage time.Duration, onDial func(net.Conn)) *http.Transport {
+	dialer := &net.Dialer{Timeout: stage}
 	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -113,7 +175,7 @@ func newTransport(onDial func(net.Conn)) *http.Transport {
 			}
 			return conn, err
 		},
-		TLSHandshakeTimeout:   tlsTimeout,
+		TLSHandshakeTimeout:   stage,
 		ResponseHeaderTimeout: requestTimeout,
 	}
 }
@@ -124,8 +186,8 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // RefusedError is a request the edge refused, with the edge's own words.
 type RefusedError struct {
-	// Edge is the host name that refused: the relay's or the sign-in
-	// origin's.
+	// Edge is the host name that refused: the relay origin's, the sign-in
+	// origin's or a regional relay's.
 	Edge string
 	// URL is the edge's relay origin, which aether login takes.
 	URL string
@@ -139,12 +201,16 @@ type RefusedError struct {
 	// protocol version. Without either it came from something in
 	// between, such as a captive portal, a proxy or a firewall.
 	FromEdge bool
+	// Retired is the replacement relay origin a 410 from a retired
+	// address named, empty unless the answer carried the edge's protocol
+	// version and the origin is a printable notice origin.
+	Retired string
 }
 
 func (e *RefusedError) Error() string {
 	msg := fmt.Sprintf("%s: %s refused: %s (HTTP %d)", e.Op, e.Edge, e.Message, e.Status)
 	if e.Status == http.StatusUnauthorized {
-		msg += "; sign in again with: aether login --edge " + e.URL
+		msg += "; sign in again with: cloudfield login --edge " + e.URL
 	}
 	return msg
 }
@@ -163,7 +229,8 @@ func (c *Client) refusal(op, origin string, resp *http.Response, body []byte) *R
 	status := resp.StatusCode
 	msg := http.StatusText(status)
 	fromEdge := resp.Header.Get(edgeproto.HeaderVersion) != ""
-	if json.Unmarshal(body, &eb) == nil && eb.Error != "" {
+	decoded := json.Unmarshal(body, &eb) == nil
+	if decoded && eb.Error != "" {
 		msg, fromEdge = eb.Error, true
 	} else if shown := strings.TrimSpace(string(body)); shown != "" {
 		msg += ": " + shown
@@ -171,15 +238,21 @@ func (c *Client) refusal(op, origin string, resp *http.Response, body []byte) *R
 	if len(msg) > maxShownText {
 		msg = msg[:maxShownText] + "..."
 	}
-	return &RefusedError{Edge: HostOf(origin), URL: c.origin, Op: op, Status: status, Message: clean(msg), FromEdge: fromEdge}
+	var retired string
+	if status == http.StatusGone && decoded && resp.Header.Get(edgeproto.HeaderVersion) != "" && eb.Retired != nil && Clean(eb.Retired.Replacement) == eb.Retired.Replacement && edgeproto.NoticeOrigin(eb.Retired.Replacement) {
+		retired = eb.Retired.Replacement
+	}
+	return &RefusedError{Edge: HostOf(origin), URL: c.origin, Op: op, Status: status, Message: Clean(msg), FromEdge: fromEdge, Retired: retired}
 }
 
-// clean replaces control characters and invalid UTF-8 in text the edge
-// sent before it reaches a terminal.
-func clean(s string) string {
+// Clean replaces control and format characters, line and paragraph
+// separators and invalid UTF-8 in text an edge, a server behind one or a
+// TLS error supplied, before it reaches a terminal or a page. It is the
+// only such cleaner: the server's edge agent uses it too.
+func Clean(s string) string {
 	s = strings.ToValidUTF8(s, "?")
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return '?'
 		}
 		return r
@@ -197,7 +270,7 @@ func checkVersion(host string, resp *http.Response) error {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		return fmt.Errorf("%s sent protocol version %q", host, clean(v))
+		return fmt.Errorf("%s sent protocol version %q", host, Clean(v))
 	}
 	if err := edgeproto.CheckVersion(n); err != nil {
 		return fmt.Errorf("%s speaks edge protocol %d: %w", host, n, err)
@@ -236,6 +309,7 @@ func (c *Client) call(ctx context.Context, op, method, origin, path, token strin
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	c.observe(resp)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	if err != nil {
 		return fmt.Errorf("%s: read %s answer: %w", op, host, err)
@@ -275,7 +349,7 @@ func (c *Client) metadata(ctx context.Context) (edgeproto.EdgeInfo, error) {
 		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s speaks edge protocol %d: %w", op, c.host, info.Version, err)
 	}
 	if edgeproto.Version < info.MinVersion {
-		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this aether speaks %d; upgrade aether",
+		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this cloudfield speaks %d; upgrade cloudfield",
 			op, c.host, info.MinVersion, edgeproto.Version)
 	}
 	return info, nil
@@ -315,5 +389,5 @@ func (c *Client) Servers(ctx context.Context) ([]edgeproto.ServerInfo, error) {
 // printable reports whether text from the edge is safe to print: short,
 // valid UTF-8, and free of control characters.
 func printable(s string) bool {
-	return len(s) <= 256 && clean(s) == s
+	return len(s) <= 256 && Clean(s) == s
 }

@@ -7,20 +7,23 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/guest"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
 	defaultStopGrace = 10 * time.Second
 	killGrace        = 5 * time.Second
-	powerOffTimeout  = 15 * time.Second
+	// endTimeout bounds the wait for systemd to see a killed unit gone.
+	endTimeout      = 10 * time.Second
+	powerOffTimeout = 15 * time.Second
 	// helperCallTimeout bounds one short call to the helper, whose client
 	// otherwise waits for a guest that may never answer again.
 	helperCallTimeout = 5 * time.Second
@@ -35,6 +38,10 @@ const (
 	// had to kill.
 	killedExitCode = 137
 	waitPoll       = 200 * time.Millisecond
+	// powerOffPoll is short: a guest told to power off is gone about 0.2 s
+	// later, and the stop, destroy or restart waiting for it holds the VM's
+	// lock.
+	powerOffPoll = 25 * time.Millisecond
 	// lingerTimeout bounds how long a VM stays up after its main process
 	// exited: long enough for the server to finish the session's checkout,
 	// which is on the VM's disk.
@@ -62,10 +69,15 @@ func (e *engine) requireRunning(ctx context.Context, key, action string) (*recor
 }
 
 // stop ends Main as docker stop ends a container's main process, and a
-// saved VM's saved state with it. Every helper call is bounded, so a guest
-// that stopped answering is killed instead of holding the VM's lock.
+// saved VM's saved state with it, as the memory file a woken guest was
+// mapped from goes once its monitor has ended. Every helper call is
+// bounded, so a guest that stopped answering is killed instead of holding
+// the VM's lock; a wait for that lock ends with ctx.
 func (e *engine) stop(ctx context.Context, key string, grace time.Duration) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
@@ -79,22 +91,28 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 		return nil
 	}
 	if !up {
-		if !rec.Saved {
-			return nil
+		if err = e.dropSnapshots(key, true); err != nil || !rec.Saved {
+			return err
 		}
-		if err = os.RemoveAll(e.path(key, snapshotDir)); err != nil {
-			return fmt.Errorf("vm runtime: discard saved state: %w", err)
-		}
-		rec.Saved = false
+		rec.Saved, rec.Resumed = false, nil
 		if err = e.store(rec); err != nil {
 			return err
 		}
-		e.promoteCache(ctx, rec)
-		return nil
+		e.retireCache(rec)
+		return errors.Join(e.releasePrograms(rec), e.store(rec))
 	}
+	// Up, a saved VM is a guest a wake resumed, which runs past its saved
+	// state and is mapped from its memory file until it is down.
+	if rec.Saved {
+		rec.Saved, rec.Resumed = false, nil
+		if err = e.store(rec); err != nil {
+			return err
+		}
+	}
+	_ = e.thaw(key)
 	api := newCHAPI(e.path(key, apiSocket))
 	if state, stateErr := api.state(ctx); stateErr == nil && state == "Paused" {
-		if err = api.resume(ctx); err != nil {
+		if err = e.resumeGuest(ctx, rec); err != nil {
 			return fmt.Errorf("vm runtime: resume before stop: %w", err)
 		}
 	}
@@ -115,7 +133,23 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 		return err
 	}
 	// A guest that never confirmed Main's end serves no git work either.
-	return e.shutDown(ctx, rec)
+	return e.shutDown(ctx, rec, true)
+}
+
+// signal has the helper, which runs as root, signal Main: an exec runs as
+// the session user, who may not signal the helper.
+func (e *engine) signal(ctx context.Context, key string, sig syscall.Signal) error {
+	if _, err := e.requireRunning(ctx, key, "signal"); err != nil {
+		return err
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+		return fmt.Errorf("vm runtime: signal the main process of VM %s: %w", key, err)
+	}
+	return nil
 }
 
 // endMain ends Main and reports its exit code, and whether the helper
@@ -161,24 +195,27 @@ func (e *engine) finish(ctx context.Context, rec *record, code int) error {
 		return err
 	}
 	if len(rec.CheckoutDisks) == 0 {
-		return e.shutDown(ctx, rec)
+		return e.shutDown(ctx, rec, true)
 	}
 	e.endLinger(rec.Key, rec.Boots, lingerTimeout)
 	return nil
 }
 
-// shutDown powers the VM off and, when it went down clean, makes its cache
-// its pool's newest.
-func (e *engine) shutDown(ctx context.Context, rec *record) error {
+// shutDown powers the VM off, lets go of its program disks, of the memory
+// file a woken guest was mapped from and, when retire is set, of its cache
+// disk, which becomes its pool's newest cache if the VM went down clean.
+func (e *engine) shutDown(ctx context.Context, rec *record, retire bool) error {
 	clean, err := e.powerOff(ctx, rec)
-	if err != nil || !clean {
+	if err != nil {
 		return err
 	}
-	rec.CacheSynced = true
-	if err = e.store(rec); err != nil {
+	rec.CacheSynced = clean
+	if err = errors.Join(e.dropSnapshots(rec.Key, true), e.releasePrograms(rec), e.store(rec)); err != nil {
 		return err
 	}
-	e.promoteCache(ctx, rec)
+	if retire {
+		e.retireCache(rec)
+	}
 	return nil
 }
 
@@ -191,45 +228,71 @@ func (e *engine) endLinger(key string, boot int, d time.Duration) {
 		if err != nil || !rec.Exited || rec.Boots != boot {
 			return
 		}
-		if err = e.shutDown(context.Background(), rec); err != nil {
+		if err = e.shutDown(context.Background(), rec, true); err != nil {
 			slog.Warn("vm runtime: power off a VM whose session ended", "vm", key, "error", err)
 		}
 	})
 }
 
-// lingering schedules the end of every VM that was lingering when the
-// server stopped.
-func (e *engine) lingering(ctx context.Context) {
+// settle schedules the end of every VM that was lingering when the server
+// stopped, removes the cache disk an earlier server left with a stopped
+// one, and lowers the CPU weight of a VM whose start that server never
+// ended. It promotes none: a server start must not copy every such disk at
+// once, nor put one that stopped long ago over its pool's newest cache.
+func (e *engine) settle(ctx context.Context) {
 	keys, err := e.keys()
 	if err != nil {
 		slog.Warn("vm runtime: list VMs", "error", err)
 		return
 	}
 	for _, key := range keys {
-		rec, err := e.load(key)
-		if err != nil || !rec.Exited || rec.Saved {
-			continue
-		}
-		if up, err := e.running(ctx, key); err == nil && up {
-			e.endLinger(key, rec.Boots, max(0, lingerTimeout-time.Since(rec.ExitedAt)))
-		}
+		e.lowerLeftCPUWeight(key)
+		e.settleVM(ctx, key)
+	}
+}
+
+func (e *engine) settleVM(ctx context.Context, key string) {
+	unlock := e.lock(key)
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil || !rec.Exited || rec.Saved {
+		return
+	}
+	switch up, err := e.running(ctx, key); {
+	case err != nil:
+	case up:
+		e.endLinger(key, rec.Boots, max(0, lingerTimeout-time.Since(rec.ExitedAt)))
+	default:
+		e.dropCache(rec)
 	}
 }
 
 // powerOff reports a VM that powered itself off, which flushes its disks,
-// as clean; one the unit's stop had to kill is not.
+// as clean; one the unit's stop had to kill is not. The caller's ctx
+// cancelling it does not cut it short; its deadline does, unitStopTimeout
+// bounding the unit's stop when it has none.
 func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), powerOffTimeout)
+	caller := ctx
+	stop := func() error {
+		stopCtx, cancel := withCallerDeadline(caller, unitStopTimeout)
+		defer cancel()
+		return e.units.Stop(stopCtx, unitName(rec.Key))
+	}
+	ctx, cancel := withCallerDeadline(caller, powerOffTimeout)
 	defer cancel()
+	_ = e.thaw(rec.Key)
 	h, err := e.helper(rec.Key)
 	if err == nil {
 		offCtx, offCancel := context.WithTimeout(ctx, helperCallTimeout)
+		if rec.Cache.Path != "" {
+			rec.CacheUse = e.cacheUse(offCtx, rec.Key)
+		}
 		err = h.PowerOff(offCtx)
 		offCancel()
 	}
 	e.forgetHelper(rec.Key)
 	if err != nil {
-		return false, e.units.Stop(context.WithoutCancel(ctx), unitName(rec.Key))
+		return false, stop()
 	}
 	for {
 		up, err := e.running(ctx, rec.Key)
@@ -238,15 +301,90 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return false, e.units.Stop(context.WithoutCancel(ctx), unitName(rec.Key))
-		case <-time.After(waitPoll):
+			return false, stop()
+		case <-time.After(powerOffPoll):
 		}
 	}
 }
 
+// withCallerDeadline is a context that ctx cancelling does not end, which
+// ends after d or at ctx's deadline, whichever is first.
+func withCallerDeadline(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(d)
+	if at, ok := ctx.Deadline(); ok && at.Before(deadline) {
+		deadline = at
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
+}
+
+// kill thaws first, as stop, powerOff and destroy do: a frozen unit handles
+// no SIGTERM, and would hold the stop for its whole TimeoutStopSec.
 func (e *engine) kill(ctx context.Context, key string) {
 	e.forgetHelper(key)
+	_ = e.thaw(key)
 	_ = e.units.Stop(ctx, unitName(key))
+}
+
+// end kills every process of key's unit by its cgroup.kill, which works in
+// a frozen unit and a frozen slice: systemctl stop sends a SIGTERM no frozen
+// process handles and waits out the unit's stop timeout, and a graceful stop
+// first runs the guest again. A VM with no unit, or no record, is only
+// waited for.
+func (e *engine) end(ctx context.Context, key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	// The lock may be held by a boot stuck in its guest, which only the
+	// kill ends. That call may start the unit again while the first kill
+	// waits, so it is the kill under the lock that answers.
+	_ = e.cut(ctx, key)
+	unlock := e.lock(key)
+	defer unlock()
+	e.forgetHelper(key)
+	if err := e.cut(ctx, key); err != nil {
+		return err
+	}
+	rec, err := e.load(key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return nil
+	}
+	if err != nil || rec.Exited || !rec.Booted {
+		return err
+	}
+	rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, killedExitCode, time.Now(), false
+	return errors.Join(e.releasePrograms(rec), e.store(rec))
+}
+
+// cut kills every process of key's unit and waits until systemd has seen
+// the unit go.
+func (e *engine) cut(ctx context.Context, key string) error {
+	cgroup := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	if err := writeCgroup(filepath.Join(cgroup, "cgroup.kill"), "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: end VM %s: %w", key, err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, endTimeout)
+	defer cancel()
+	for {
+		// A deactivating unit reads as inactive but still holds its name,
+		// and its cgroup, until systemd has seen every process go.
+		up, err := e.running(waitCtx, key)
+		if err == nil && !up {
+			if _, err = os.Stat(cgroup); errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err == nil {
+				err = fmt.Errorf("its unit %s is still deactivating", unitName(key))
+			}
+		}
+		select {
+		case <-waitCtx.Done():
+			if err == nil {
+				err = fmt.Errorf("its unit %s is still active", unitName(key))
+			}
+			return fmt.Errorf("vm runtime: end VM %s after killing its processes: %w (%w)", key, err, waitCtx.Err())
+		case <-time.After(powerOffPoll):
+		}
+	}
 }
 
 // wait blocks until Main of the current boot exits, the VM is saved, or a
@@ -316,6 +454,7 @@ func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool)
 		return rec.ExitCode, true
 	}
 	if gone {
+		slog.Warn("vm runtime: the guest restarted on its own, which ends its VM", "vm", key, "logs", e.logTail(key))
 		e.kill(context.WithoutCancel(ctx), key)
 		rec.Exited, rec.ExitCode = true, lostExitCode
 		return lostExitCode, e.store(rec) == nil
@@ -385,8 +524,9 @@ func (e *engine) lost(ctx context.Context, key string) (int, error) {
 	return lostExitCode, e.store(rec)
 }
 
-// destroy removes the VM and every file it had; a missing VM is not an
-// error. The key's lock stays: a caller may be waiting on it.
+// destroy removes the VM, every file it had and the shared disks only it
+// read through; a missing VM is not an error. The key's lock stays: a caller
+// may be waiting on it.
 func (e *engine) destroy(ctx context.Context, key string) error {
 	if checkKey(key) != nil {
 		return nil
@@ -403,6 +543,15 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		return err
 	}
 	rec, loadErr := e.load(key)
+	_ = e.thaw(key)
+	// A lingering VM stops for good here: if it powers off clean, its cache
+	// is promoted below as a stopped VM's is.
+	if up && loadErr == nil && rec.Exited {
+		if err = e.shutDown(ctx, rec, false); err != nil {
+			return err
+		}
+		up = false
+	}
 	// The session's database disk outlives this VM, as when an account move
 	// replaces it: the guest's unwritten data goes to it first. A paused VM
 	// cannot sync, and is destroyed only with its session, and the disk; a
@@ -410,16 +559,24 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 	if up && loadErr == nil && rec.State.Path != "" {
 		syncCtx, cancel := context.WithTimeout(ctx, destroySyncTimeout)
 		if state, stateErr := newCHAPI(e.path(key, apiSocket)).state(syncCtx); stateErr == nil && state != "Paused" {
-			e.syncGuest(syncCtx, key)
+			e.syncGuest(syncCtx, key, 0)
 		}
 		cancel()
 	}
 	e.forgetHelper(key)
-	if err = e.units.Stop(ctx, unitName(key)); err != nil {
+	// The record goes only once no process holds its unit id.
+	if err = e.stopUnit(ctx, key); err != nil {
 		return err
 	}
 	if loadErr == nil && !up {
-		e.promoteCache(ctx, rec)
+		e.retireCache(rec)
+	}
+	// The copy goes first and the directory last: a destroy cut short
+	// leaves either the VM whole or a directory with no record.
+	for _, path := range []string{e.path(key, recordFile), e.recordPath(key)} {
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
+		}
 	}
 	if err = os.RemoveAll(e.dir(key)); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
@@ -428,6 +585,10 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 	delete(e.fresh, key)
 	delete(e.events, key)
 	e.mu.Unlock()
+	// The VM is gone either way; the hourly sweep retries what this one left.
+	if err = e.cfg.Images.Sweep(); err != nil {
+		slog.Warn("vm runtime: delete the disks only a removed VM used", "vm", key, "error", err)
+	}
 	return nil
 }
 
@@ -437,19 +598,66 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 // paused session. Any other VM's vCPUs stop. The guest keeps its memory
 // either way.
 func (e *engine) pause(ctx context.Context, key string) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.requireRunning(ctx, key, "pause")
 	if err != nil {
 		return err
 	}
 	if len(rec.CheckoutDisks) == 0 {
-		err = newCHAPI(e.path(key, apiSocket)).pause(ctx)
+		// As in save: a pause that lands is not left behind an error.
+		err = newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx))
 	} else {
 		err = e.freezeSession(ctx, rec)
 	}
 	if err != nil {
 		return fmt.Errorf("vm runtime: pause VM %s: %w", key, err)
+	}
+	return nil
+}
+
+// halt stops the vCPUs of key's VM through Cloud Hypervisor, which tells
+// the guest kernel it was stopped; under a cgroup freeze of minutes the
+// guest logs RCU stalls. The monitor runs on, so the unit's memory, the
+// helper's connection and every stream through it stay as they are.
+func (e *engine) halt(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if _, err := e.requireRunning(ctx, key, "halt"); err != nil {
+		return err
+	}
+	// As in save: a pause that lands is not left behind an error.
+	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("vm runtime: halt VM %s: %w", key, err)
+	}
+	return nil
+}
+
+// unhalt runs the vCPUs of key's VM again and sets the guest's clock, and
+// starts no process on the host. A VM the memory brake froze meanwhile is
+// thawed first: a frozen monitor answers nothing.
+func (e *engine) unhalt(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if e.frozen(key) {
+		if err := e.thaw(key); err != nil {
+			return err
+		}
+	}
+	if err := newCHAPI(e.path(key, apiSocket)).resume(ctx); err != nil {
+		return fmt.Errorf("vm runtime: unhalt VM %s: %w", key, err)
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	defer cancel()
+	if err = h.SyncClock(ctx, time.Now()); err != nil {
+		return fmt.Errorf("vm runtime: set the clock of VM %s: %w", key, err)
 	}
 	return nil
 }
@@ -463,7 +671,7 @@ func (e *engine) resume(ctx context.Context, key string) error {
 	}
 	// A frozen VM can also be halted, as after a failed save.
 	if !rec.Frozen || e.halted(ctx, key) {
-		err = newCHAPI(e.path(key, apiSocket)).resume(ctx)
+		err = e.resumeGuest(ctx, rec)
 	}
 	if err == nil && rec.Frozen {
 		err = e.thawSession(ctx, rec)
@@ -475,9 +683,9 @@ func (e *engine) resume(ctx context.Context, key string) error {
 }
 
 // freezeSession records the freeze first, so a server that dies mid-call
-// reads the session as paused and Resume thaws it. A freeze that fails is
-// thawed back, as runc thaws a failed pause, so the session runs on; only a
-// thaw that fails too leaves it read as paused.
+// reads the session as paused and Resume thaws it. A freeze the guest did
+// not answer is thawed back, as runc thaws a failed pause, so the session
+// runs on; only a thaw that fails too leaves it read as paused.
 func (e *engine) freezeSession(ctx context.Context, rec *record) error {
 	h, err := e.helper(rec.Key)
 	if err != nil {
@@ -490,6 +698,12 @@ func (e *engine) freezeSession(ctx context.Context, rec *record) error {
 	freezeCtx, cancel := context.WithTimeout(ctx, sessionFreezeTimeout)
 	err = h.FreezeSession(freezeCtx, true)
 	cancel()
+	if errors.Is(err, guest.ErrNotFrozen) {
+		// No thaw can fail this back into a session that reads paused,
+		// which nothing could resume: the scheduler takes it for running.
+		rec.Frozen = false
+		return errors.Join(err, e.store(rec))
+	}
 	if err != nil {
 		return errors.Join(err, e.thawSession(context.WithoutCancel(ctx), rec))
 	}
@@ -514,23 +728,44 @@ func (e *engine) thawSession(ctx context.Context, rec *record) error {
 
 // inspect answers from the record and the unit, never from the guest.
 func (e *engine) inspect(ctx context.Context, key string) (runtime.ContainerInfo, error) {
-	rec, err := e.load(key)
+	rec, err := e.current(ctx, key)
 	if err != nil {
 		return runtime.ContainerInfo{}, err
+	}
+	info := runtime.ContainerInfo{
+		Image: rec.Image, ImageID: rec.Base.ID, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: mountTargets(rec),
+		Fingerprint: rec.Fingerprint, Exited: rec.Exited,
+	}
+	if rec.Exited {
+		info.ExitCode = rec.ExitCode
+	}
+	return info, nil
+}
+
+// current is key's record with a booted VM whose unit is gone recorded as
+// lost.
+func (e *engine) current(ctx context.Context, key string) (*record, error) {
+	rec, err := e.load(key)
+	if err != nil {
+		return nil, err
 	}
 	if rec.Booted && !rec.Exited && !e.flag(e.booting, key) {
 		up, err := e.running(ctx, key)
 		if err != nil {
-			return runtime.ContainerInfo{}, err
+			return nil, err
 		}
 		if !up {
 			if code, err := e.lost(ctx, key); err != nil {
-				return runtime.ContainerInfo{}, err
+				return nil, err
 			} else if code >= 0 {
 				rec.Exited, rec.ExitCode = true, code
 			}
 		}
 	}
+	return rec, nil
+}
+
+func mountTargets(rec *record) []string {
 	var targets []string
 	for _, m := range append(slices.Clone(rec.Checkouts), rec.Mounts...) {
 		targets = append(targets, m.ContainerPath)
@@ -538,14 +773,7 @@ func (e *engine) inspect(ctx context.Context, key string) (runtime.ContainerInfo
 	for _, c := range rec.CheckoutDisks {
 		targets = append(targets, c.Target)
 	}
-	info := runtime.ContainerInfo{
-		Image: rec.Image, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: targets,
-		Fingerprint: rec.Fingerprint, Exited: rec.Exited,
-	}
-	if rec.Exited {
-		info.ExitCode = rec.ExitCode
-	}
-	return info, nil
+	return targets
 }
 
 func (e *engine) find(key string) (runtime.ID, error) {

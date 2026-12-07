@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useAssistantAvailable } from '@/components/assistant/button'
+import { useAssistantAllowed } from '@/components/assistant/button'
 import { Brain } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -15,10 +15,12 @@ import { errorSentence } from '@/lib/format'
 import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
 import { type Restore, restorePreference } from '@/lib/preferences'
 import type { Preference } from '@/lib/types'
+import { PortableSection } from '@/routes/settings/memory-portable'
 import { forgetWarning, PreferenceRow, type Scope, ScopePills } from '@/routes/settings/memory-row'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
+import { useCapability } from '@/store/hooks'
 
 export const preferencesLabel = 'Use my preferences in the assistant'
 
@@ -39,7 +41,8 @@ export function MemorySection({ client }: { client: Api }) {
 }
 
 function MemoryBody({ client }: { client: Api }) {
-  const assistant = useAssistantAvailable()
+  const assistant = useAssistantAllowed()
+  const portable = useCapability().hasMethod('member.export')
   const entry = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
   const workspaces = useStore((s) => s.workspaces)
   const activeWorkspace = useStore((s) => s.activeWorkspace)
@@ -189,8 +192,8 @@ function MemoryBody({ client }: { client: Api }) {
             label={preferencesLabel}
             labelFor="settings-preferences-enabled"
             help={enabled === false
-              ? "Off. The assistant doesn't read or save your preferences. They stay here until you turn this on."
-              : 'On. The assistant reads these when they fit and saves new ones when you ask it to remember.'}
+              ? "Off. The assistant doesn't read or save your preferences. They stay here until you turn this on. This setting applies only while Use the Assistant (Settings → Assistant) is on."
+              : 'On. The assistant reads these when they fit and saves new ones when you ask it to remember. This setting applies only while Use the Assistant (Settings → Assistant) is on.'}
             control={(
               <Checkbox
                 id="settings-preferences-enabled"
@@ -274,6 +277,7 @@ function MemoryBody({ client }: { client: Api }) {
           </EmptyState>
         )}
       </section>
+      {portable && <PortableSection client={client} onImported={() => setAttempt((n) => n + 1)} />}
     </div>
   )
 }

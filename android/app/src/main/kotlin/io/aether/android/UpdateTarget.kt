@@ -26,7 +26,7 @@ private val PLAY_INSTALLERS = setOf(PLAY_PACKAGE, "com.google.android.feedback")
 private const val RELEASE_CERT_SHA256 = "2d7e0777aa8a24ac0090dcdd4c620910c9ef13c7775b1576ed69230f1dd37c3a"
 
 private const val RELEASES = "https://github.com/3xDevOps/cloudfield/releases/tag/"
-private const val DOWNLOADS = "https://github.com/3xDevOps/cloudfield/releases/download/"
+const val DOWNLOADS = "https://github.com/3xDevOps/cloudfield/releases/download/"
 
 // selfupdate.ValidTag: nothing else is built into a URL.
 private val TAG = Regex("""v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?""")
@@ -39,6 +39,12 @@ fun isReleaseTag(tag: String): Boolean = TAG.matches(tag)
  */
 fun installSourceFor(installer: String?, releaseSigned: Boolean): InstallSource =
     if (installer !in PLAY_INSTALLERS && releaseSigned) InstallSource.RELEASE else InstallSource.PLAY
+
+private const val CLOUDFIELD_PACKAGE = "ai.cloudfield.android"
+
+/** Each app updates only from its own file: the other id's APK never installs over it. */
+fun releaseApkFor(packageName: String): String =
+    if (packageName == CLOUDFIELD_PACKAGE) "cloudfield-android.apk" else "aether-android.apk"
 
 /** A page to open, in the app [packageName] when it is set. */
 data class UpdateTarget(val url: String, val packageName: String? = null)
@@ -59,7 +65,7 @@ fun updateTargets(source: InstallSource, packageName: String, tag: String): List
                 UpdateTarget("market://details?id=$packageName", PLAY_PACKAGE),
                 UpdateTarget("https://play.google.com/store/apps/details?id=$packageName"),
             )
-        InstallSource.RELEASE -> listOf(UpdateTarget("$DOWNLOADS$tag/aether-android.apk"))
+        InstallSource.RELEASE -> listOf(UpdateTarget("$DOWNLOADS$tag/${releaseApkFor(packageName)}"))
     }
 }
 

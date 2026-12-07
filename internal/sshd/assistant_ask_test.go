@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/assistant"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // askAssistant holds one queue entry per key, which runs until done is
@@ -23,6 +23,9 @@ type askAssistant struct {
 	keys    map[string]string
 	prompts int
 	sent    []string
+
+	slowIn, slowDeadline time.Time
+	slowReads            int
 }
 
 func (a *askAssistant) Prompt(ctx context.Context, _ domain.MemberID, text, key string, _ *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error) {
@@ -37,6 +40,11 @@ func (a *askAssistant) Prompt(ctx context.Context, _ domain.MemberID, text, key 
 		a.mu.Lock()
 	}
 	if text == "slow start" {
+		var ok bool
+		a.slowIn = time.Now()
+		if a.slowDeadline, ok = ctx.Deadline(); !ok {
+			return assistant.Entry{}, errors.New("prompt sent without the ask's deadline")
+		}
 		a.mu.Unlock()
 		<-ctx.Done()
 		a.mu.Lock()
@@ -70,6 +78,9 @@ func (a *askAssistant) GrantTurn(_ context.Context, _ domain.MemberID, grant, te
 func (a *askAssistant) Entry(_ context.Context, _ domain.MemberID, id string) (assistant.Entry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if id == "turn-slow" {
+		a.slowReads++
+	}
 	e, ok := a.entries[id]
 	if !ok {
 		return assistant.Entry{}, fmt.Errorf("%w: %s", assistant.ErrNoEntry, id)
@@ -85,6 +96,26 @@ func (a *askAssistant) finish(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.entries[id].State, a.entries[id].Reply = protocol.AssistantQueueDone, "all done"
+}
+
+// An assistant.ask whose caller gives up before the wait is over answers
+// with the turn it started, so the caller polls it instead of asking again.
+func TestAssistantAskEndedEarlyNamesItsTurn(t *testing.T) {
+	svc := &askAssistant{entries: map[string]*assistant.Entry{}, keys: map[string]string{}}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	con := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-a", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite})
+	raw, _ := json.Marshal(protocol.AssistantAskParams{Prompt: "fix the login test"})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*askPoll)
+	defer cancel()
+	start := time.Now()
+	result, perr := con.Call(ctx, protocol.MethodAssistantAsk, raw)
+	var got protocol.AssistantAskResult
+	if perr == nil {
+		_ = json.Unmarshal(result, &got)
+	}
+	if perr != nil || got.TurnID != "turn-1" || got.State != protocol.AssistantAskRunning || time.Since(start) > askWait/2 {
+		t.Fatalf("an ask ended early = %+v, %v after %s, want turn-1 running at once", got, perr, time.Since(start))
+	}
 }
 
 // A turn still running when assistant.ask stops waiting returns its
@@ -164,8 +195,14 @@ func TestAssistantAskWaitsThenPolls(t *testing.T) {
 	}
 	start := time.Now()
 	if got, perr = ask(conA, protocol.AssistantAskParams{Prompt: "slow start"}); perr != nil || got.TurnID != "turn-slow" ||
-		got.State != protocol.AssistantAskQueued || time.Since(start) > 10*askWait {
-		t.Fatalf("prompt whose start outlasts the wait = %+v, %v after %s, want it queued within the wait", got, perr, time.Since(start))
+		got.State != protocol.AssistantAskQueued {
+		t.Fatalf("prompt whose start outlasts the wait = %+v, %v, want it queued", got, perr)
+	}
+	if svc.slowDeadline.Before(start.Add(askWait)) || svc.slowDeadline.After(svc.slowIn.Add(askWait)) {
+		t.Fatalf("Prompt's deadline was %s after the ask began, want the ask's wait of %s", svc.slowDeadline.Sub(start), askWait)
+	}
+	if svc.slowReads != 0 {
+		t.Fatalf("the ask read turn-slow %d times after Prompt used up its wait, want none", svc.slowReads)
 	}
 	if _, perr = ask(conA, protocol.AssistantAskParams{Prompt: "x", TurnID: "turn-1"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("two modes = %v, want invalid params", perr)

@@ -1,15 +1,23 @@
 {
-  "store_schema": 1,
+  "store_schema": 4,
   "store_compat_floor": 1,
   "protocol": {
-    "version": 6,
+    "version": 7,
     "min_version": 1
   },
   "files": {
-    "images/edge/Dockerfile": "15026a9980e72bc76033388125d11b9e4d585b7a286ab969feb5cb4cf7dce6d0",
-    "packaging/edge/aether-edge.env.example": "c0d4cd39b200619c1e40ddc84a0e32c7f5c246789f1ab448eff7956769802b34",
-    "packaging/systemd/aether-edge.service": "b52874c3db752d911ca613deff45200a28165c1b86331fe00dee457605c8e20e"
+    "images/edge/Dockerfile": "1dd8444db9a4e16b8e26a896a5a7f2c927eeedf0b80e23dbf51aaf39beaef90f",
+    "packaging/edge/aether-edge.env.example": "990833c21067fe042dc1891c1bb8c97b97b2a94844c60c9264f86e035f1723b0",
+    "packaging/systemd/aether-edge.service": "14e5ec0236caaf1a9db630b9253a68b453175d44aa3610ab433dfae345b25374"
   },
   "min_upgrade_from": "v0.5.2-alpha.4",
-  "manual_steps": []
+  "manual_steps": [
+    {
+      "id": "signed-claims",
+      "since": "v0.11.0-beta.3",
+      "summary": "every server that must stay claimable, re-claimable or able to leave through this edge runs a release whose server signs its control messages (sign_frames) and has a host key that is not DSA, which never signs; any other server cannot be claimed, re-claimed or leave through this edge until it is updated or given a host key of another type, its owner can still remove it with Remove on the edge's Servers page, and claimed servers keep working",
+      "doc_url": "https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#update-servers-that-must-stay-claimable-first",
+      "blocking": true
+    }
+  ]
 }

@@ -4,7 +4,7 @@ import { agoLabel, tickStep, ticks, widerWindow, windowSpan } from '@/routes/boa
 import { laneEdges, mailOf, type LaneEdge } from '@/routes/board/lanes/edges'
 import { addLiveMail, liveMailCap, liveShapes, type Arrival } from '@/routes/board/lanes/live-mail'
 import { bundleWords, conversationWords, conversationsByLane, mailMarks } from '@/routes/board/lanes/mail'
-import { buildLanes, layoutLanes, fineMetrics, type LanesInput, type FamilyLane, type RunLane } from '@/routes/board/lanes/model'
+import { buildLanes, layoutLanes, fineMetrics, type LanesInput, type FamilyLane, type RunLane, type SummaryLane } from '@/routes/board/lanes/model'
 import { runSegments, segmentTone, statusChanges, strongest } from '@/routes/board/lanes/segments'
 import { mapRuns } from '@/routes/board/selectors'
 import { toRecord } from '@/store/runs'
@@ -26,6 +26,7 @@ function ctxOf(runs: Run[], over: Partial<StateContext> = {}): StateContext {
     roomMessages: {},
     roomStatus: {},
     pausedRuns: {},
+    startingRuns: {},
     now,
     ...over,
   }
@@ -48,6 +49,8 @@ function input(ctx: StateContext, over: Partial<LanesInput> = {}): LanesInput {
     agents: {},
     canShowAgents: () => false,
     archived: false,
+    hideFinished: false,
+    unread: { rows: 0, mine: 0 },
     ...over,
   }
 }
@@ -57,7 +60,7 @@ describe('runSegments', () => {
 
   it('draws a starting prefix, then each status change, and the viewer\'s state since the last one', () => {
     const changes = statusChanges([status('r', 10, 'running', 'needs-attention', 'needs-you'), status('r', 20, 'needs-attention', 'running', 'working')]).get('r')!
-    const segments = runSegments({ run: { ...live, stateChangedAt: at(20) }, shown: 'working', changes, now, floor: -Infinity })
+    const segments = runSegments({ run: { ...live, stateChangedAt: at(20) }, shown: 'working', since: at(20), changes, now, floor: -Infinity })
     expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
       ['starting', 0, 2],
       ['running', 2, 10],
@@ -73,12 +76,79 @@ describe('runSegments', () => {
     }
     const changes = statusChanges([status('r', 10, 'running', 'needs-attention', 'waiting-ci'), reread(20), reread(30)]).get('r')!
     expect(changes).toHaveLength(1)
-    const segments = runSegments({ run: { ...live, status: 'needs-attention', stateChangedAt: at(10) }, shown: 'needs-you', changes, now, floor: -Infinity })
+    const segments = runSegments({ run: { ...live, status: 'needs-attention', stateChangedAt: at(10) }, shown: 'needs-you', since: at(10), changes, now, floor: -Infinity })
     expect(segments.at(-1)).toEqual({ state: 'needs-you', start: t0 + 10 * min, end: now })
   })
 
+  it('starts a request\'s Needs you when the request opened, and the turn keeps its own state until then', () => {
+    const asked = { ...live, stateChangedAt: at(10), needs_you_since: at(50) }
+    const segments = runSegments({ run: asked, shown: 'needs-you', since: at(50), changes: [], now, floor: -Infinity })
+    expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
+      ['starting', 0, 2],
+      ['working', 2, 50],
+      ['needs-you', 50, 60],
+    ])
+    expect(runSegments({ run: { ...asked, needs_you_since: undefined }, shown: 'needs-you', since: at(10), changes: [], now, floor: -Infinity }).at(-1))
+      .toEqual({ state: 'needs-you', start: t0 + 2 * min, end: now })
+    expect(runSegments({ run: { ...asked, status: 'completed', finished_at: at(55) }, shown: 'completed', since: at(10), changes: [], now, floor: -Infinity }).at(-1))
+      .toEqual({ state: 'running', start: t0 + 2 * min, end: t0 + 55 * min })
+  })
+
+  it('draws the turn before its first request from the run\'s status, not from the request', () => {
+    const asking = { ...live, state: 'needs-you' as const, stateChangedAt: at(2), needs_you_since: at(59) }
+    expect(runSegments({ run: asking, shown: 'needs-you', since: at(59), changes: [], now, floor: -Infinity }).map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min]))
+      .toEqual([
+        ['starting', 0, 2],
+        ['running', 2, 59],
+        ['needs-you', 59, 60],
+      ])
+  })
+
+  it('draws an open request as one Needs you to now, over the history that follows it', () => {
+    const changes = statusChanges([status('r', 30 + 0.05 / 60, 'running', 'running', 'working', 1), status('r', 40, 'running', 'needs-attention', 'needs-you', 2)]).get('r')!
+    const parked = { ...live, status: 'needs-attention' as const, state: 'needs-you' as const, stateChangedAt: at(40), needs_you_since: at(30) }
+    const segments = runSegments({ run: parked, shown: 'needs-you', since: at(30), changes, now, floor: -Infinity })
+    expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
+      ['starting', 0, 2],
+      ['running', 2, 30],
+      ['needs-you', 30, 60],
+    ])
+    expect(runSegments({ run: parked, shown: 'needs-you', since: at(30), changes, now, floor: t0 + 45 * min }).map((s) => [s.state, (s.start - t0) / min]))
+      .toEqual([['unloaded', 0], ['needs-you', 45]])
+  })
+
+  it('keeps what history recorded before the open request', () => {
+    const changes = statusChanges([status('r', 10, 'running', 'needs-attention', 'needs-you')]).get('r')!
+    const second = { ...live, status: 'needs-attention' as const, state: 'needs-you' as const, stateChangedAt: at(10), needs_you_since: at(30) }
+    const segments = runSegments({ run: second, shown: 'needs-you', since: at(30), changes, now, floor: -Infinity })
+    expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
+      ['starting', 0, 2],
+      ['running', 2, 10],
+      ['needed-attention', 10, 30],
+      ['needs-you', 30, 60],
+    ])
+  })
+
+  it('keeps an earlier request\'s recorded attention when a later one is open', () => {
+    const changes = statusChanges([status('r', 10, 'running', 'running', 'needs-you')]).get('r')!
+    const second = { ...live, state: 'needs-you' as const, stateChangedAt: at(2), needs_you_since: at(12) }
+    expect(runSegments({ run: second, shown: 'needs-you', since: at(12), changes, now, floor: -Infinity }).map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min]))
+      .toEqual([
+        ['starting', 0, 2],
+        ['running', 2, 10],
+        ['needed-attention', 10, 12],
+        ['needs-you', 12, 60],
+      ])
+  })
+
+  it('dates Needs you by the card\'s own request, not the run\'s earliest one', () => {
+    const steered = { ...live, stateChangedAt: at(10), needs_you_since: at(55) }
+    expect(runSegments({ run: steered, shown: 'needs-you', since: at(59), changes: [], now, floor: -Infinity }).slice(-2).map((s) => [s.state, (s.start - t0) / min]))
+      .toEqual([['working', 2], ['needs-you', 59]])
+  })
+
   it('leaves the span before the read history unloaded, even when the last status change is older', () => {
-    const segments = runSegments({ run: { ...live, stateChangedAt: at(40) }, shown: 'working', changes: [], now, floor: t0 + 50 * min })
+    const segments = runSegments({ run: { ...live, stateChangedAt: at(40) }, shown: 'working', since: at(40), changes: [], now, floor: t0 + 50 * min })
     expect(segments.map((s) => s.state)).toEqual(['unloaded', 'working'])
     expect(segments[0].end).toBe(t0 + 50 * min)
   })
@@ -134,14 +204,28 @@ describe('buildLanes', () => {
     ])
     const { lanes, inWindow, drawn } = buildLanes(input(ctx))
     expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'section' || l.kind === 'summary' ? l.label : l.kind))).toEqual([
-      'Working', 'w2', 'w1', 'Finished', '2 finished · 1 failed',
+      'Working', 'w2', 'w1', 'Finished', '1 finished · 1 failed',
     ])
     expect(inWindow).toBe(4)
-    expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, open: false })
+    expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, beforeAtLeast: false, open: false })
     expect(drawn.get('done')).toBe('section:finished:summary')
   })
 
-  it('groups a run with its child runs as a family, open while live and folded on request', () => {
+  // The store holds a page of finished rows: the ones the server left out all ended before the window, as did a lead's unread subsessions.
+  it('counts the sessions the server holds past the pages read as ended before the window', () => {
+    const lead = run({ id: 'lead', task: 'lead', created_at: at(5), started_at: at(5) })
+    const ctx = ctxOf([lead, run({ id: 'old', task: 'long gone', status: 'merged', state: undefined, created_at: at(-200), finished_at: at(-100) })])
+    ctx.runs.lead = { ...ctx.runs.lead, subsessionsLeft: { finished: 290, failed: 3, read: false } }
+    const sections = (group: LanesInput['group']) => buildLanes(input(ctx, { group, unread: { rows: 961, mine: 400 } })).lanes.filter((l) => l.kind === 'section')
+
+    expect(sections('status')).toMatchObject([
+      { label: 'Working', before: 290, beforeAtLeast: false },
+      { label: 'Finished', before: 962, beforeAtLeast: true },
+    ])
+    expect(sections('owner')).toMatchObject([{ before: 291 + 400, beforeAtLeast: true }])
+  })
+
+  it('groups a run with its child runs as a family, open while live with its finished ones folded, and folded on request', () => {
     const ctx = ctxOf([
       run({ id: 'parent', task: 'parent work', created_at: at(5), started_at: at(5) }),
       run({ id: 'c1', parent_run_id: 'parent', task: 'first', created_at: at(10), started_at: at(10) }),
@@ -150,9 +234,12 @@ describe('buildLanes', () => {
     ])
     const { lanes } = buildLanes(input(ctx))
     expect(lanes.map((l) => l.kind === 'section' ? l.label : l.kind === 'run' ? [l.card.run.id, l.level] : l.kind)).toEqual([
-      'Needs you', 'family', ['parent', 3], ['c1', 3], ['c2', 3], ['g1', 3],
+      'Needs you', 'family', ['parent', 3], ['c1', 3], ['g1', 3], 'summary',
     ])
     const header = lanes.find((l): l is FamilyLane => l.kind === 'family')!
+    expect(lanes.at(-1)).toMatchObject({ key: `${header.key}:finished`, label: '1 finished', open: false, level: 3, parentKey: header.key })
+    const unfolded = buildLanes(input(ctx, { open: new Map([[`${header.key}:finished`, true]]) })).lanes
+    expect(unfolded.slice(-2).map((l) => (l.kind === 'run' ? [l.card.run.id, l.level, l.parentKey] : l.kind === 'summary' ? [l.kind, l.open] : l.kind))).toEqual([['summary', true], ['c2', 4, `${header.key}:finished`]])
     expect(header).toMatchObject({ open: true, parentID: 'parent', detail: '3 subsessions · 1 needs you · 1 working · 1 finished' })
     const folded = buildLanes(input(ctx, { open: new Map([[header.key, false]]) })).lanes
     expect(folded.filter((l) => l.kind === 'run').map((l) => (l as RunLane).card.run.id)).toEqual(['g1'])
@@ -234,6 +321,70 @@ describe('buildLanes', () => {
     ])
     const { lanes } = buildLanes(input(ctx, { group: 'owner' }))
     expect(lanes.filter((l) => l.kind === 'section').map((l) => l.kind === 'section' && l.label)).toEqual([`${alice.display_name} (you)`, bob.display_name])
+  })
+
+  it('folds each owner\'s finished sessions into one lane, and a folded owner still lists who needs you', () => {
+    const ctx = ctxOf([
+      run({ id: 'a', member_id: alice.id, created_at: at(20) }),
+      run({ id: 'ask', member_id: alice.id, status: 'needs-attention', state: 'needs-you', created_at: at(25), started_at: at(25) }),
+      run({ id: 'd1', member_id: alice.id, status: 'merged', state: undefined, created_at: at(10), finished_at: at(30) }),
+      run({ id: 'd2', member_id: alice.id, status: 'failed', state: undefined, created_at: at(12), finished_at: at(15) }),
+    ])
+    const key = 'section:' + alice.id
+    const { lanes, drawn } = buildLanes(input(ctx, { group: 'owner' }))
+    expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'summary' ? l.label : l.kind))).toEqual(['section', 'ask', 'a', '1 finished · 1 failed'])
+    expect(drawn.get('d1')).toBe(`${key}:finished`)
+    const open = buildLanes(input(ctx, { group: 'owner', open: new Map([[`${key}:finished`, true]]) })).lanes
+    expect(open.filter((l): l is RunLane => l.kind === 'run' && l.parentKey === `${key}:finished`).map((l) => [l.card.run.id, l.level])).toEqual([['d2', 3], ['d1', 3]])
+    const folded = buildLanes(input(ctx, { group: 'owner', open: new Map([[key, false]]) })).lanes
+    expect(folded.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'ask'])
+  })
+
+  it('leaves finished sessions out when they are hidden, and counts only what a wider window would bring back', () => {
+    const ctx = ctxOf([
+      run({ id: 'parent', task: 'parent work', created_at: at(5), started_at: at(5) }),
+      run({ id: 'c1', parent_run_id: 'parent', task: 'first', created_at: at(10), started_at: at(10) }),
+      run({ id: 'c2', parent_run_id: 'parent', task: 'second', status: 'completed', state: undefined, created_at: at(12), finished_at: at(20) }),
+      run({ id: 'c3', parent_run_id: 'parent', task: 'third', status: 'completed', state: undefined, created_at: at(-50), finished_at: at(-40) }),
+      run({ id: 'done', status: 'merged', state: undefined, created_at: at(10), finished_at: at(20) }),
+      run({ id: 'review', status: 'completed', state: undefined, review: 'ready', created_at: at(-50), finished_at: at(-40) }),
+    ])
+    ctx.runs.parent = { ...ctx.runs.parent, subsessionsLeft: { finished: 7, failed: 0, read: false } }
+    const model = buildLanes(input(ctx, { hideFinished: true, unread: { rows: 30, mine: 30 } }))
+    expect(model.lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'section' ? [l.label, l.before] : l.kind))).toEqual([
+      ['Finished: review', 1], ['Working', 0], 'family', 'parent', 'c1',
+    ])
+    expect(model.hidden).toBe(2)
+    expect(model.inWindow).toBe(2)
+  })
+
+  it('lists a live family\'s ended parent as itself when no subsession reaches the window', () => {
+    const ctx = ctxOf([
+      run({ id: 'parent', status: 'completed', state: undefined, created_at: at(0), started_at: at(0), finished_at: at(30) }),
+      run({ id: 'c1', parent_run_id: 'parent', created_at: at(20), started_at: at(20) }),
+    ])
+    const window = { start: t0 - 10 * min, end: t0 + 10 * min }
+    expect(buildLanes(input(ctx, { window })).lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'parent'])
+    expect(buildLanes(input(ctx, { window, hideFinished: true }))).toMatchObject({ lanes: [], hidden: 1, inWindow: 0 })
+  })
+
+  it('draws reported subsessions on a family\'s finished strip, below Done', () => {
+    const family = [
+      run({ id: 'parent', created_at: at(0), started_at: at(0) }),
+      run({ id: 'c1', parent_run_id: 'parent', state: 'finished', review: 'ready', created_at: at(10), started_at: at(10) }),
+    ]
+    const ctx = ctxOf(family)
+    const summary = buildLanes(input(ctx)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
+    expect(summary.label).toBe('1 finished')
+    expect(summary.strip.map((s) => s.tone)).toEqual(['held'])
+    const sibling = ctxOf([
+      ...family,
+      run({ id: 'c2', parent_run_id: 'parent', status: 'completed', state: undefined, created_at: at(20), started_at: at(20), finished_at: at(30) }),
+    ])
+    const both = buildLanes(input(sibling)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
+    expect(both.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
+    const folded = buildLanes(input(sibling, { open: new Map([['family:run:' + workspace.id + ':parent', false]]) })).lanes.find((l): l is FamilyLane => l.kind === 'family')!
+    expect(folded.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
   })
 
   it('lays lanes out from fixed heights', () => {

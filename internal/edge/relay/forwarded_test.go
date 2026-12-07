@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
 // echoAddr answers with the client address the handler sees.
@@ -98,7 +99,7 @@ func TestForwardedRefusesWhatTheProxyDidNotSay(t *testing.T) {
 // limit on open connections counts each client, not the proxy.
 func TestForwardedLimitsOpenRequestsPerClient(t *testing.T) {
 	e := newEnv(t)
-	e.r.maxConnsPerAddress = 1
+	e.r.addrs = addrlimit.New(1)
 	entered, release := make(chan struct{}), make(chan struct{})
 	held := e.r.Forwarded(nil, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		close(entered)

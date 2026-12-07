@@ -11,14 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/acpkeeper"
-	"github.com/3xDevOps/Aether/internal/control"
-	"github.com/3xDevOps/Aether/internal/coordcli"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/ptyhost"
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/coordcli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // terminalKeeper is how a server process reattaches to a development
@@ -40,7 +39,7 @@ func (s *Scheduler) startKeptTerminal(ctx context.Context, managed runtime.Manag
 	}
 	socket := path.Join(acpkeeper.SocketRoot, strings.ToLower(rand.Text()), "keeper.sock")
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
-		Argv:        acpkeeper.TermArgv(coordtransport.CLIPath, socket, normalizeRecoveryRunUser(info.User), envHome(live.Env), spec.Cols, spec.Rows, spec.Argv),
+		Argv:        acpkeeper.TermArgv(s.keeperCLI(info), socket, normalizeRecoveryRunUser(info.User), envHome(live.Env), spec.Cols, spec.Rows, spec.Argv),
 		User:        keeperUser,
 		WorkingDir:  spec.WorkingDir,
 		CreationKey: spec.CreationKey,
@@ -115,15 +114,11 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 	if err := s.persistRunTerminalsLocked(run, set); err != nil {
 		return fmt.Errorf("record the keeper generation: %w", err)
 	}
-	bridge, err := managed.StartExecPipe(ctx, terminal.Identity.ContainerID, runtime.ExecSpec{
-		Argv:        acpkeeper.AttachArgv(coordtransport.CLIPath, next.Socket),
-		User:        keeperUser,
-		CreationKey: "terminal-attach-" + rand.Text(),
-	})
+	conn, bridge, _, err := s.dialKeeper(ctx, managed, terminal.Identity.ContainerID, next.Socket, "terminal-attach-"+rand.Text(), nil)
 	if err != nil {
-		return fmt.Errorf("start the keeper bridge: %w", err)
+		return fmt.Errorf("connect to the keeper: %w", err)
 	}
-	client, err := acpkeeper.AttachTerm(ctx, bridgeConn{bridge.Attachment()}, acpkeeper.Hello{Gen: next.Gen, Token: next.Token}, 0)
+	client, err := acpkeeper.AttachTerm(ctx, conn, acpkeeper.Hello{Gen: next.Gen, Token: next.Token}, 0)
 	if err == nil {
 		state := client.State()
 		key := ptyhost.RunShellSession(run, terminal.ID)
@@ -141,6 +136,9 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 		}
 		_ = client.Close()
 	}
+	if bridge == nil {
+		return err
+	}
 	stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if _, stopErr := bridge.Stop(stopCtx, 0); stopErr != nil {
@@ -155,7 +153,9 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 func releaseTerminal(terminal *runTerminal) error {
 	if terminal.Client != nil {
 		_ = terminal.Client.Close()
-		_ = terminal.Bridge.Detach()
+		if terminal.Bridge != nil {
+			_ = terminal.Bridge.Detach()
+		}
 		terminal.Client, terminal.Bridge = nil, nil
 	}
 	if terminal.Exec != nil {

@@ -1,0 +1,21 @@
+name: CI ready
+
+# The four integration jobs and dashboard-e2e of ci-suite.yml on one branch,
+# started by hand: `gh workflow run ci-ready.yml --ref <branch>`. The merge
+# queue runs these jobs on every entry, so nothing starts this by itself.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    uses: ./.github/workflows/ci-suite.yml
+    with:
+      full: false
+      vm: false

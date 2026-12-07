@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 var terminalTabName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -18,13 +18,13 @@ func init() {
 	register(command{
 		name:  "terminal",
 		short: "open or manage your Environment terminal, or run one command in it",
-		usage: "aether terminal [--tab <name>]\n" +
-			"aether terminal status\n" +
-			"aether terminal stop\n" +
-			"aether terminal exec <command>...",
-		example: "aether terminal\n" +
-			"aether terminal status\n" +
-			"aether terminal exec git status",
+		usage: "cloudfield terminal [--tab <name>]\n" +
+			"cloudfield terminal status\n" +
+			"cloudfield terminal stop\n" +
+			"cloudfield terminal exec <command>...",
+		example: "cloudfield terminal\n" +
+			"cloudfield terminal status\n" +
+			"cloudfield terminal exec git status",
 		run: runTerminal,
 	})
 }
@@ -78,7 +78,7 @@ func runTerminal(args []string) error {
 }
 
 func terminalUsage() error {
-	return errors.New("usage: aether terminal [--tab <name>] [status|stop|exec <command>...]")
+	return errors.New(named("usage: cloudfield terminal [--tab <name>] [status|stop|exec <command>...]"))
 }
 
 func terminalStatus() error {
@@ -117,7 +117,7 @@ func terminalExec(args []string) error {
 		return err
 	}
 	if result.ExitCode != 0 {
-		os.Exit(result.ExitCode)
+		return exitCode(result.ExitCode)
 	}
 	return nil
 }

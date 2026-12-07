@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
 
@@ -77,6 +79,39 @@ func TestEnrollmentRefused(t *testing.T) {
 	}
 	if m := e.r.Metrics(); m.Servers+m.UnclaimedServers != 0 {
 		t.Fatalf("refused servers registered: %+v", m)
+	}
+}
+
+// An enrollment whose write the edge's database could not start in time
+// closes with edgeproto.RefusalBusy and counts as "edge busy", not as an
+// enrollment refused.
+func TestEnrollmentBusyIsRefusedBusy(t *testing.T) {
+	var logged lockedLog
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(previous)
+	e := newEnv(t)
+	e.dir.enrollErr = edgeproto.RefusalBusy
+	ws := dialControl(t, e)
+	send(t, ws, helloFor(t, newSigner(t), e.origin, challenge(t, ws).Nonce))
+	err := waitClosed(t, ws)
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != websocket.StatusPolicyViolation || closed.Reason != string(edgeproto.RefusalBusy) {
+		t.Fatalf("closed with %v, want policy violation %q", err, edgeproto.RefusalBusy)
+	}
+	m := e.r.Metrics()
+	if m.Refusals["edge busy"] != 1 || m.Refusals["enrollment refused"] != 0 {
+		t.Fatalf("refusals %v, want one %q and no enrollment refused", m.Refusals, "edge busy")
+	}
+	// A shutdown within the second logs the pending count once.
+	if err := e.r.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, after := range []string{"at shutdown", "a second later"} {
+		if got := strings.Count(logged.String(), "enrollments refused in the last second"); got != 1 || !strings.Contains(logged.String(), "refused=1") {
+			t.Fatalf("busy log lines %s = %d, want one with refused=1:\n%s", after, got, logged.String())
+		}
+		time.Sleep(1500 * time.Millisecond)
 	}
 }
 
@@ -211,7 +246,10 @@ func TestOpenFollowsARegistrationReplacedBeforeTheSend(t *testing.T) {
 func unready(e *env, serverID string) chan struct{} {
 	e.r.mu.Lock()
 	defer e.r.mu.Unlock()
-	twin := *e.r.servers[serverID]
+	g := e.r.servers[serverID]
+	g.writing <- struct{}{}
+	twin := *g
+	<-g.writing
 	twin.ready = make(chan struct{})
 	e.r.servers[serverID] = &twin
 	return twin.ready
@@ -226,7 +264,7 @@ func TestUnenrollWaitsForReady(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		e.r.Unenroll(a.id)
+		e.r.unenroll(t.Context(), a.id)
 		close(done)
 	}()
 	select {
@@ -239,6 +277,36 @@ func TestUnenrollWaitsForReady(t *testing.T) {
 	close(ready)
 	next[edgeproto.Unenroll](t, a)
 	<-done
+}
+
+// TestRemoveEndsWithinItsContext has the owner remove a server the relay
+// published but has not sent Ready to yet, and the removal's context end
+// once the server is removed: the removal returns without waiting for
+// Ready and still ends the registration and its control channel.
+func TestRemoveEndsWithinItsContext(t *testing.T) {
+	e := newEnv(t)
+	a := claimedAgent(t, e)
+	ready := unready(e, a.id)
+	defer close(ready)
+	e.r.mu.Lock()
+	reg := e.r.servers[a.id]
+	e.r.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	e.dir.mu.Lock()
+	e.dir.removedHook = cancel
+	e.dir.mu.Unlock()
+
+	removed := make(chan error, 1)
+	go func() { removed <- e.r.Remove(ctx, a.id, account("owner")) }()
+	if err := removalResult(t, removed); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if cause := context.Cause(reg.ctx); !errors.Is(cause, errUnenrolled) {
+		t.Fatalf("registration after the removal: %v, want %v", cause, errUnenrolled)
+	}
+	if err := a.closedWith(t); !strings.Contains(err.Error(), errUnenrolled.Error()) {
+		t.Fatalf("control channel closed with %v, want %v", err, errUnenrolled)
+	}
 }
 
 // TestOpenWaitsForReady opens a connection on a registration the relay
@@ -290,7 +358,7 @@ func TestUnclaimedServerIsNotRelayed(t *testing.T) {
 	}
 	// A server asserting its own owner, with no claim connection behind
 	// it, is refused and stays unclaimed.
-	send(t, a.ws, edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(acct)})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), "ownership report refused: connection") {
 		t.Fatalf("self-asserted owner: %v", err)
 	}
@@ -324,13 +392,19 @@ func TestClaimConnection(t *testing.T) {
 
 	// The server accepts the code: it pushes its directory, then reports
 	// the claim. The directory waits for the claim to be recorded.
-	send(t, a.ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 		{Kind: edgeproto.EntryMember, Provider: acct.Provider, Subject: acct.Subject, Role: "admin"},
 	}})
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	eventually(t, "claim recorded", func() bool { return e.r.Online(a.id) })
 	if owner, ok := e.dir.owner(a.id); !ok || owner != edgeproto.AccountPrincipal(acct) {
 		t.Fatalf("owner %+v", owner)
+	}
+	e.dir.mu.Lock()
+	enrollments := slices.Clone(e.dir.enrollments)
+	e.dir.mu.Unlock()
+	if want := a.id + " " + e.origin + " test"; !slices.Equal(enrollments, []string{want, want}) {
+		t.Fatalf("enrollment and claim recorded %q, want the relay origin and build twice", enrollments)
 	}
 	eventually(t, "directory stored", func() bool {
 		e.dir.mu.Lock()
@@ -341,7 +415,7 @@ func TestClaimConnection(t *testing.T) {
 	e.connect(t, a, token)
 
 	// A report is good once.
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), "ownership report refused") {
 		t.Fatalf("repeated report: %v", err)
 	}
@@ -357,11 +431,11 @@ func TestClaimConnectionOutlivesAnOlderDirectory(t *testing.T) {
 	go a.run()
 	acct := account("8")
 	_, token := e.addDevice(t, acct, "dev-8")
-	send(t, a.ws, edgeproto.Directory{})
+	a.send(t, edgeproto.Directory{})
 
 	client, server := e.connectPath(t, a, edgeproto.ClaimConnectPath(a.id), token)
 	open := next[edgeproto.Open](t, a)
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	eventually(t, "claim recorded", func() bool { return e.r.Online(a.id) })
 	eventually(t, "the older directory stored", func() bool {
 		e.dir.mu.Lock()
@@ -429,12 +503,12 @@ func TestClaimReportNeedsTheServersOwnClaimConnection(t *testing.T) {
 	open := claimOpen(t, e, a, claimant)
 
 	// b reports a's claim connection.
-	send(t, b.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(claimant)})
+	b.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(claimant)})
 	if err := b.closedWith(t); !strings.Contains(err.Error(), "is not to this server") {
 		t.Fatalf("report of another server's claim: %v", err)
 	}
 	// a names an owner other than the connection's account.
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(account("8"))})
+	a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(account("8"))})
 	if err := a.closedWith(t); !strings.Contains(err.Error(), "is not the account connection") {
 		t.Fatalf("report naming another owner: %v", err)
 	}
@@ -452,7 +526,7 @@ func TestClaimReportNotRecorded(t *testing.T) {
 		want string
 	}{
 		{"refused", edgeproto.RefusalAccountBlocked, "ownership report refused: " + string(edgeproto.RefusalAccountBlocked)},
-		{"failed", errors.New("disk I/O error at /var/lib/aether-edge/edge.db"), "ownership report refused: internal error"},
+		{"failed", errors.New("disk I/O error at /var/lib/aether-edge/edge.db"), "ownership report refused: disk I/O error at /var/lib/aether-edge/edge.db"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -465,7 +539,7 @@ func TestClaimReportNotRecorded(t *testing.T) {
 			e.dir.mu.Lock()
 			e.dir.recordErr = tt.err
 			e.dir.mu.Unlock()
-			send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+			a.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 			if err := a.closedWith(t); !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("closed with %v, want %q", err, tt.want)
 			}
@@ -488,7 +562,7 @@ func TestOwnershipReports(t *testing.T) {
 	e.dir.recordErr = edgeproto.Refusal("github:9 has no account at this edge")
 	e.dir.mu.Unlock()
 	refused := edgeproto.NewConnID()
-	send(t, a.ws, edgeproto.OwnerTransferred{ID: refused, Owner: heir})
+	a.send(t, edgeproto.OwnerTransferred{ID: refused, Owner: heir})
 	if got := next[edgeproto.OwnerTransferResult](t, a); got.ID != refused || got.Owner != heir ||
 		!strings.Contains(got.Error, "ownership report refused: github:9 has no account") {
 		t.Fatalf("refused transfer answered %+v", got)
@@ -501,14 +575,14 @@ func TestOwnershipReports(t *testing.T) {
 	e.dir.recordErr = nil
 	e.dir.mu.Unlock()
 	recorded := edgeproto.NewConnID()
-	send(t, a.ws, edgeproto.OwnerTransferred{ID: recorded, Owner: heir})
+	a.send(t, edgeproto.OwnerTransferred{ID: recorded, Owner: heir})
 	if got := next[edgeproto.OwnerTransferResult](t, a); got != (edgeproto.OwnerTransferResult{ID: recorded, Owner: heir}) {
 		t.Fatalf("transfer answered %+v, want it recorded", got)
 	}
 	if p, ok := e.dir.owner(a.id); !ok || p != heir {
 		t.Fatalf("owner after the transfer: %+v", p)
 	}
-	send(t, a.ws, edgeproto.Ownerless{})
+	a.send(t, edgeproto.Ownerless{})
 	eventually(t, "owner dropped", func() bool { _, ok := e.dir.owner(a.id); return !ok })
 	if !e.r.Online(a.id) {
 		t.Fatal("an ownerless server stopped relaying for its members")
@@ -516,8 +590,8 @@ func TestOwnershipReports(t *testing.T) {
 
 	u := enroll(t, e, newSigner(t))
 	go u.run()
-	send(t, u.ws, edgeproto.Ownerless{})
-	send(t, u.ws, edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: heir})
+	u.send(t, edgeproto.Ownerless{})
+	u.send(t, edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: heir})
 	if got := next[edgeproto.OwnerTransferResult](t, u); !strings.Contains(got.Error, "never claimed at this edge") {
 		t.Fatalf("transfer by an unclaimed server answered %+v", got)
 	}
@@ -550,7 +624,7 @@ func TestAccountDeletionsAreDelivered(t *testing.T) {
 	if got := next[edgeproto.AccountDeleted](t, a); got != deleted {
 		t.Fatalf("sent again %+v", got)
 	}
-	send(t, a.ws, edgeproto.AccountDeletionApplied(deleted))
+	a.send(t, edgeproto.AccountDeletionApplied(deleted))
 	eventually(t, "applied deletion forgotten", func() bool {
 		owed, _ := e.dir.PendingDeletions(t.Context(), id)
 		return len(owed) == 0
@@ -642,8 +716,8 @@ func TestDirectoryStoresArePaced(t *testing.T) {
 	e.dir.owners[id] = true
 	e.dir.mu.Unlock()
 	a := enroll(t, e, signer)
-	push := func(ws *websocket.Conn, login string) {
-		send(t, ws, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
+	push := func(a *agent, login string) {
+		a.send(t, edgeproto.Directory{Entries: []edgeproto.DirectoryEntry{
 			{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: login, Role: "viewer",
 				ExpiresAt: time.Now().Add(time.Hour)},
 		}})
@@ -661,10 +735,10 @@ func TestDirectoryStoresArePaced(t *testing.T) {
 		return func() bool { got, _ := stored(); return got == login }
 	}
 
-	push(a.ws, "first")
+	push(a, "first")
 	eventually(t, "the first push stored at once", storedAs("first"))
 	for i := range 20 {
-		push(a.ws, fmt.Sprintf("burst-%d", i))
+		push(a, fmt.Sprintf("burst-%d", i))
 	}
 	eventually(t, "the last push of a burst stored", storedAs("burst-19"))
 	if _, writes := stored(); writes != 2 {
@@ -673,7 +747,7 @@ func TestDirectoryStoresArePaced(t *testing.T) {
 
 	// Reconnecting does not skip the wait.
 	again := enroll(t, e, signer)
-	push(again.ws, "reconnected")
+	push(again, "reconnected")
 	time.Sleep(e.r.directoryInterval / 4)
 	if got, _ := stored(); got != "burst-19" {
 		t.Fatalf("a push right after reconnecting was stored at once: %q", got)
@@ -724,7 +798,7 @@ func TestBlockedServerCannotEnroll(t *testing.T) {
 func TestServerLeaves(t *testing.T) {
 	e := newEnv(t)
 	a := claimedAgent(t, e)
-	send(t, a.ws, edgeproto.Unenroll{})
+	a.send(t, edgeproto.Unenroll{})
 	eventually(t, "server forgotten", func() bool {
 		e.dir.mu.Lock()
 		defer e.dir.mu.Unlock()

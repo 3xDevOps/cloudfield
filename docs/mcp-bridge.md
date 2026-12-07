@@ -3,17 +3,26 @@
 Cloudfield's MCP bridge is an in-container MCP server for six coordination
 tools and two team memory tools, registered automatically for Enhanced sessions
 and manually elsewhere. The canonical agent interface is the
-`aether-internal` CLI, which is automatically available in every managed
-container and can load a version-matched skill on demand. The bridge does not mirror the whole `aether-internal` surface.
+`cloudfield-internal` CLI (`aether-internal` in containers created before the
+rename and in micro VM sessions), which is available in every managed
+container and can load a version-matched skill on demand. The bridge does not mirror the whole `cloudfield-internal` surface.
 
 When coordination assets are available, the server stages verified executable
 bytes read-only at the in-container paths used by the existing surfaces:
 
 ```
 /opt/aether/aether-server             optional MCP entry point and lifecycle hook
+/opt/cloudfield/cloudfield-server     the same binary; containers created before this release lack it
 /usr/local/bin/aether-internal        canonical agent-facing coordination CLI
 /usr/local/bin/cloudfield-internal    the same CLI; containers created before this release lack it
 ```
+
+`/opt/aether/aether-server` stays in every session container and micro VM.
+Codex's app-server and its bridge run from `/opt/cloudfield/cloudfield-server`
+where the container or micro VM has that path, and from
+`/opt/aether/aether-server` in one an older server created. Everything else
+the server starts or configures, including the MCP entry below and the
+lifecycle hooks, names `/opt/aether/aether-server`.
 
 The session coordination directory carries the session socket and related server
 assets:
@@ -23,8 +32,16 @@ assets:
 /run/aether/co-authors            server-generated commit trailers
 ```
 
+A Docker session created by this release, and a session micro VM booted by
+it, also shows the same directory at `/run/cloudfield`; a container an
+older server created and a VM saved before the update have only
+`/run/aether`, so a configuration that names `/run/cloudfield` must fall
+back to `/run/aether`.
+
 These are Cloudfield-owned surfaces, not caller-provided mounts. Caller mounts
-cannot shadow the coordination directory or either executable. If verified
+cannot shadow the coordination directory, `/opt/aether`, `/opt/cloudfield` or
+either CLI path; a workspace mount targeting one is refused with
+`target ... is reserved for Cloudfield`. If verified
 staging fails, Cloudfield refuses to create the managed container; it does not
 silently launch a container without the canonical CLI or bridge binary.
 
@@ -59,18 +76,19 @@ The bridge's MCP `instructions` are the session's role card (see
 [Agent instructions](coordination.md#agent-instructions)). When
 `AETHER_ROLE_CARD=1`, which Cloudfield sets on the bridge when the ACP system
 prompt already carries the card, they are only a brief of under 512 bytes:
-report success or failure when the work the agent owns is done or cannot be
-done, needs-input only for a question a human must answer (Background
+report answered when it replied and nothing is pending (left out for a
+Background session), success or failure when the work the agent owns is done
+or cannot be done, needs-input only for a question a human must answer (Background
 sessions are told never to), blocked when a human must intervene,
 and waiting when it ends its turn to await agents, CI or a process, or, where nothing resumes an idle session, never waiting but waiting
 for mail in the turn with `aether_inbox`; never report while still working;
 subagents and spawned workflows never report. Both come from `coord.status`,
 asked once with a 2-second limit: without `coord.report` in its
 capabilities there is no brief and the card has no report lines, and
-without an answer the instructions only point at `aether-internal skill`.
+without an answer the instructions only point at `cloudfield-internal skill`.
 
 The canonical CLI remains available without MCP. A shell-capable agent can
-invoke `aether-internal` directly and request its live, version-matched skill
+invoke `cloudfield-internal` directly and request its live, version-matched skill
 on demand. A container or terminal without a session identity can use general
 help or the non-session skill guidance, but status, messaging and reporting return unavailable. Lack of manual MCP registration is not
 an overlap-only or notice-only mode.
@@ -91,13 +109,13 @@ surface.
 | --- | --- | --- | --- |
 | `aether_status` | `coord.status` | none | v3 identity, assignment, messageable peers, unread count, capabilities |
 | `aether_send` | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
-| `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds` | `messages`, `ack_token` |
-| `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key` | `question_id`, `recipient_status` |
+| `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` (acknowledge without reading the next batch) | `messages`, `ack_token` |
+| `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"` with `options`, `default` and optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person` | `question_id`; `recipient_status` for a peer |
 | `aether_reply` | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
-| `aether_report` | `coord.report` | `outcome`, `summary`, optional `evidence_refs`, optional `waiting_for`, optional `until`, `idempotency_key` | durable `report_id`, outcome, summary, next action, evidence references, automatic `evidence_ref` |
+| `aether_report` | `coord.report` | `outcome`, `summary`, optional `evidence_refs`, optional `waiting_for`, optional `until`, optional `questions` (at most 3), `idempotency_key` | durable `report_id`, outcome, summary, next action, evidence references, automatic `evidence_ref`, `question_ids`, `hint` |
 | `aether_memory_search` | `memory.search`, or `memory.show` with `id` | optional `query`, `id`, `kind`, `file`, `all` | up to 10 `items`, best first; with `id`, that note as the one item and its supersede `chain` |
-| `aether_memory_add` | `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` | the stored `item`, `duplicate`, up to 3 `similar` live notes |
-| `aether_subsession_options` | `child.options` | optional `harness` | `allowed`, the refusal `reason`, `scope`, `limits`, `busy`, `queued`, `total`, each `choice` with its `status`; with `harness`, its `models` and a failed discovery's `models_error` |
+| `aether_memory_add` | `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` | the stored `item`, `duplicate`, up to 3 `similar` live notes, `warnings` naming what failed after the note was stored |
+| `aether_subsession_options` | `child.options` | optional `harness` | `allowed`, the refusal `reason`, `owner_member_id`, `limits`, `busy`, `queued`, each `choice` with its `status`; with `harness`, its `models` and a failed discovery's `models_error` |
 | `aether_subsession_start` | `child.start` | `harness`, `purpose`, `task`, `idempotency_key`, optional `model`, `mode`, `account_member_id` | the subsession and `next` |
 | `aether_subsessions` | `child.list` | optional `run_id` | `children` |
 | `aether_subsession_cancel` | `child.cancel` | `run_id` | the subsession |
@@ -126,7 +144,7 @@ notes.
 
 `aether_status` lists every capability of the session, including `dev.*` methods
 that have no MCP tool. Its tool description tells the agent to run
-`aether-internal skill` for those.
+`cloudfield-internal skill` for those.
 
 `aether_status` lists the peers described in
 [Wire v3](coordination.md#wire-v3); a peer's `run_id` is the `to_run_id` for
@@ -157,16 +175,22 @@ failed response write, or bridge process exit does not promote a staged token,
 so the batch is delivered again. `wait_seconds` requests one bounded server
 wait; it is not an unbounded poll.
 
-`aether_ask` returns a durable `question_id`. `aether_reply` takes that ID
+`aether_ask` with `to: "owner"` asks the session's owner and returns at once;
+[Ask the owner and keep working](coordination.md#ask-the-owner-and-keep-working)
+covers defaults, deadlines and answers. At the session's launch the bridge
+offers `aether_report`'s `questions` when `coord.status` lists
+`coord.report.questions` (the workspace has questions on), and `to` with its
+fields when it lists `coord.ask.owner` (also mail wakes the session). With `to_run_id`, `aether_ask` returns a
+durable `question_id`. `aether_reply` takes that ID
 instead of a target session ID and routes only to the original question sender.
 The question establishes the reply relationship; it cannot authorize an
 unrelated message or cross a workspace boundary.
 
-`aether_report` accepts only `success`, `failure`, `blocked`, `needs-input`
-and `waiting`, which its input schema enumerates, and requires a non-empty
+`aether_report` accepts only `success`, `failure`, `blocked`, `needs-input`,
+`waiting` and `answered`, which its input schema enumerates, and requires a non-empty
 summary. Every coordination tool field has a schema description, and the
 `aether_report` description leads with the rule that subagents and spawned
-workflows never report. `needs-input` and `waiting` take no `evidence_refs`.
+workflows never report. `needs-input`, `waiting` and `answered` take no `evidence_refs`.
 `waiting` marks a turn the agent ends while work it started goes on; the
 next turn clears it. `waiting_for` is `agents` (the default), `ci` or
 `process`, which the schema enumerates, and is valid only with `waiting`;
@@ -208,14 +232,14 @@ terminal hook.
 ## `run.report` is not `coord.report`
 
 `aether_report` is the MCP spelling of durable `coord.report`, and has the
-same evidence-before-acceptance behavior as `aether-internal report`.
+same evidence-before-acceptance behavior as `cloudfield-internal report`.
 
 The staged binary at `/opt/aether/aether-server` also retains the separate
 agent lifecycle command:
 
 ```sh
 printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude
-/opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
+/opt/aether/aether-server report pi --json '{"state":"waiting","turn_end":"done"}'
 /opt/aether/aether-server report opencode --json '{"state":"working","input_updates":[{"operation":"replace","requests":[]}]}'
 ```
 
@@ -242,7 +266,7 @@ and MCP assets through a server restart. When the container is destroyed,
 Cloudfield releases the coordination directory and mailbox after required
 evidence capture.
 The coordination disable setting remains effective. When it is off, no session
-socket or usable MCP bridge is provided: bridge calls and run-bound CLI
+socket or usable MCP bridge is provided: bridge calls and session-bound CLI
 operations return unavailable. Every newly created managed container still
 receives the staged CLI, but without a session socket it can provide only general
 help or non-session skill guidance. Existing mounted assets become inert; the
@@ -267,10 +291,11 @@ with `mine` filters to the socket's member.
 | Reversible | `aether_pause_session`, `aether_resume_session`, `aether_watch` |
 | Confirmed | `aether_launch_session`, `aether_message_session`, `aether_answer`, `aether_decide_approval`, `aether_stop_session`, `aether_save_environment`, `aether_save_launch_defaults`, `aether_session_lifecycle`, `aether_switch_session_mode`, `aether_handoff_session`, `aether_pr_create`, `aether_pr_merge`, `aether_memory_add`, `aether_memory_pin`, `aether_unwatch` |
 
-A confirmed call blocks until the member approves it in the dashboard, or sessions
+A confirmed call blocks until the member approves it in the dashboard, or runs
 at once when the member turned on [auto-approval](assistant.md#auto-approval),
 except that a message to or stop of another member's session always waits for a
-click, and an answer, an approval decision, a template launch,
+click (a stop without `outcome` and without `acknowledge` is refused before any
+card, with what a kill loses), and an answer, an approval decision, a template launch,
 and a launch with automatic fallback (no `fallback_account_member_ids` and no
 `no_fallback`) while any account is shared with the member always do: the
 card's `other_member` and `other_owner` name the accounts' owners. A launch

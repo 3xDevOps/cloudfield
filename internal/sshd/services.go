@@ -1,6 +1,6 @@
 package sshd
 
-import "github.com/3xDevOps/Aether/internal/fallback"
+import "github.com/3xDevOps/cloudfield/internal/fallback"
 
 // Services carries the team-feature service seams the control-channel
 // handlers reach. Every field is optional: a handler whose service is nil
@@ -24,6 +24,8 @@ type Services struct {
 	Disk DiskReader
 	// System reads live host and per-container resource usage.
 	System SystemReader
+	// Held reads what held a session's VM back for CPU.
+	Held HeldReader
 	// Files reads workspace trees and run checkouts without exposing host paths.
 	Files FileReader
 	// ServerUpdate replaces the server's own binaries and restarts ().
@@ -58,12 +60,17 @@ type Services struct {
 	// Slack is the server's Slack bot, which members link their Slack
 	// accounts to.
 	Slack SlackService
+	// Linear keeps each member's personal Linear API key and reads their
+	// issues with it.
+	Linear LinearService
 	// Memory is team memory: notes, pins and the launch brief.
 	Memory MemoryService
 	// Watches keeps each member's watches and notification preferences.
 	Watches WatchService
 	// Preferences keeps each member's private assistant preferences.
 	Preferences PreferenceService
-	// Dictation transcribes recorded clips.
+	// Dictation turns recorded clips and live speech into text.
 	Dictation DictationService
+	// Questions keeps the questions sessions ask their owners.
+	Questions QuestionService
 }

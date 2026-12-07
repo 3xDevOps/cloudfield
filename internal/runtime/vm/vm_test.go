@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -9,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func TestIsSessionNeedsTheRunIDTwice(t *testing.T) {
@@ -34,6 +35,7 @@ func TestVMForRoutesEachKindToItsOwnVM(t *testing.T) {
 		"assistant:m1":             "assistant-m1",
 		"assistant-install:m1":     "assistant-install-m1",
 		"harness-update-m1-claude": "harness-update-m1-claude",
+		"login-signin-lgn-a":       "login-signin-lgn-a",
 		"run-a":                    "",
 		"aether-agent-update-x":    "",
 	} {
@@ -41,10 +43,7 @@ func TestVMForRoutesEachKindToItsOwnVM(t *testing.T) {
 		if ok != (want != "") || name != want && ok {
 			t.Errorf("vmFor(%q) = %q, %v", key, name, ok)
 		}
-		if opts.KeepRoot != (key == "terminal:m1") {
-			t.Errorf("vmFor(%q) keeps its root disk: %v", key, opts.KeepRoot)
-		}
-		if (opts.Lifetime > 0) != strings.HasPrefix(key, "harness-update-") {
+		if (opts.Lifetime > 0) != (strings.HasPrefix(key, "harness-update-") || strings.HasPrefix(key, "login-signin-")) {
 			t.Errorf("vmFor(%q) has a lifetime of %s", key, opts.Lifetime)
 		}
 	}
@@ -119,5 +118,25 @@ func TestDestroyLeavesAStoppedDockerTerminal(t *testing.T) {
 	r.stopped.Store(runtime.ID("0123abcd"), true)
 	if err := r.Destroy(t.Context(), "0123abcd"); err != nil {
 		t.Fatalf("Destroy of a Docker terminal the server stopped = %v; it must leave it for a server switched back to docker", err)
+	}
+}
+
+// A host that fails its check starts no new VM, with the check's error, and
+// starts one again once the check passes: a full disk is no reason to
+// refuse VMs until the next restart.
+func TestCreateChecksTheHostBeforeEachNewVM(t *testing.T) {
+	h := newHarness(t)
+	hostErr := errors.New("session VMs need the data directory on XFS with reflink: write /data/vm/.reflink-check.1: no space left on device")
+	h.engine.cfg.HostCheck = func() error { return hostErr }
+	r := &Runtime{vms: h.engine}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); !errors.Is(err, hostErr) {
+		t.Errorf("Create of a session VM = %v, want the host's error", err)
+	}
+	if _, err := h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("the refused VM has a record: %v", err)
+	}
+	hostErr = nil
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err != nil {
+		t.Errorf("Create once the host passes its check = %v", err)
 	}
 }

@@ -26,10 +26,13 @@ export type SessionRow =
       /** Container paths of attached files that are not images. */
       files?: string[]
       authorID?: string
-      /** The connector client, such as ChatGPT, the author sent it through. */
+      /** The room message's via: a connector client such as ChatGPT, `the Assistant` or `agent mail`. */
       via?: string
+      /** The Assistant transcript's door a prompt came through when not a named connector, such as phone. */
+      door?: string
       delivery?: Delivery
       deliverAfter?: string
+      behindTurnSince?: string
       failure?: string
       /** The session item's row id, when a room message's id replaced it. */
       itemID?: string
@@ -64,9 +67,10 @@ export type SessionRow =
       title: string
       body?: string
       authorID?: string
-      reply?: { authorID: string; body: string }
+      via?: string
+      reply?: { authorID: string; via?: string; body: string }
     }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
 
@@ -76,9 +80,9 @@ export interface Turn {
   closed: boolean
 }
 
-const inboxWake = /^Aether has \d+ unacknowledged inbox item\(s\)\./
+const inboxWake = /^(?:Aether|Cloudfield) has \d+ unacknowledged inbox item\(s\)\./
 
-/** What Aether's own wake-up prompt reads as, or undefined for a person's message. */
+/** What the server's own wake-up prompt reads as, or undefined for a person's message. */
 export function wakeText(prompt: string): string | undefined {
   if (inboxWake.test(prompt)) return 'Woken by new agent messages'
   return undefined
@@ -132,7 +136,7 @@ function lookupTarget(call: SessionToolCall): string | undefined {
 
 const builtInKinds = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode'])
 
-function toolResult(call: SessionToolCall): unknown {
+export function toolResult(call: SessionToolCall): unknown {
   const text = (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n')
   return text || call.raw_output
 }
@@ -303,6 +307,10 @@ export function turnRows(turn: Turn): SessionRow[] {
             text: item.notice.title,
             detail: item.notice.description,
             tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'needs-you' : 'neutral',
+            // Codex writes the questions it lists (internal/acphost/conn.go
+            // elicitation): the reason before them must not be cut off or
+            // folded into later work, and the questions are not links.
+            ...(dismissedQuestions.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
           } })
         }
         break
@@ -378,6 +386,8 @@ export function turnRows(turn: Turn): SessionRow[] {
 }
 
 const frozen = new WeakMap<Turn, SessionRow[]>()
+
+const dismissedQuestions = /^Codex questions? dismissed$/
 
 export function rowsOfTurn(turn: Turn): SessionRow[] {
   if (!turn.closed) return turnRows(turn)

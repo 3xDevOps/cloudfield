@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/Aether/internal/edge/proto"
-	edgestore "github.com/3xDevOps/Aether/internal/edge/store"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -127,7 +127,17 @@ func (s *Service) pendingDevice(r *http.Request, v visitor) (edgestore.DeviceAut
 	a, err := s.store.PendingDeviceAuth(r.Context(), edgeproto.HashToken(code), s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return edgestore.DeviceAuth{}, "", pageErr(http.StatusNotFound,
-			"no sign-in is waiting for code %s; codes expire after %s, so run aether login again", code, deviceCodeTTL)
+			"no sign-in is waiting for code %s; codes expire after %s, so run cloudfield login or aether login again", code, deviceCodeTTL)
+	}
+	if p := s.pair(r); err == nil && !startedAt(a, p) && sameOrigin(a.SigninOrigin, p.signin) {
+		return edgestore.DeviceAuth{}, "", pageErr(http.StatusForbidden,
+			"code %s is for a sign-in started for the relay origin %s, which this sign-in origin no longer signs devices in for; "+
+				"start it again with: cloudfield login --edge %s or aether login --edge %s", code, a.RelayOrigin, p.relay, p.relay)
+	}
+	if p := s.pair(r); err == nil && !startedAt(a, p) {
+		return edgestore.DeviceAuth{}, "", pageErr(http.StatusForbidden,
+			"code %s is for a sign-in started at %s, not at %s for %s; enter it at %s/device",
+			code, startedWhere(a), p.signin, p.relay, a.SigninOrigin)
 	}
 	return a, code, err
 }
@@ -140,7 +150,7 @@ func (s *Service) deviceDecide(w http.ResponseWriter, r *http.Request, v visitor
 	approve := r.PostForm.Get("decision") == "approve"
 	err = s.store.DecideDeviceAuth(r.Context(), a.UserCodeHash, v.AccountID, approve, s.now())
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return pageErr(http.StatusNotFound, "the sign-in for code %s ended before you confirmed it; run aether login again", code)
+		return pageErr(http.StatusNotFound, "the sign-in for code %s ended before you confirmed it; run cloudfield login or aether login again", code)
 	}
 	if err != nil {
 		return err
@@ -177,10 +187,9 @@ func (s *Service) serverRemove(w http.ResponseWriter, r *http.Request, v visitor
 	if srv.Owner == nil || srv.Owner.Provider != v.Account.Provider || srv.Owner.Subject != v.Account.Subject {
 		return pageErr(http.StatusForbidden, "only the owner of %s can remove it", id)
 	}
-	if err := s.RemoveServer(r.Context(), id); err != nil {
+	if err := s.link.Remove(r.Context(), id, v.Account.Account); err != nil {
 		return err
 	}
-	s.link.Unenroll(id)
 	http.Redirect(w, r, "/servers", http.StatusSeeOther)
 	return nil
 }

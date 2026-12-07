@@ -8,12 +8,14 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/attribution"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // timelinePageSize is how much history one request asks for; the command
@@ -24,8 +26,8 @@ func init() {
 	register(command{
 		name:    "timeline",
 		short:   "show a workspace's history, filterable and exportable as JSONL",
-		usage:   "aether timeline [<session-id>] [--workspace <name>] [--member <member>] [--type <types>] [--limit <n>] [--jsonl]",
-		example: "aether timeline run-d6ay38tj8j --limit 50",
+		usage:   "cloudfield timeline [<session-id>] [--workspace <name>] [--member <member>] [--type <types>] [--limit <n>] [--jsonl]",
+		example: "cloudfield timeline run-d6ay38tj8j --limit 50",
 		flags:   true,
 		run:     runTimeline,
 	})
@@ -49,7 +51,7 @@ func runTimeline(args []string) error {
 	positional = append(positional, fs.Args()...)
 	switch {
 	case len(positional) > 1, len(positional) == 1 && *run != "":
-		return errors.New("usage: aether timeline [<session-id>] [flags]; name the session once, as an argument or with --run")
+		return errors.New(named("usage: cloudfield timeline [<session-id>] [flags]; name the session once, as an argument or with --run"))
 	case len(positional) == 1:
 		*run = positional[0]
 	}
@@ -152,12 +154,8 @@ func printTimeline(c *protocol.Client, params protocol.WorkspaceTimelineParams, 
 	_, _ = fmt.Fprintln(tw, "SEQ\tTIME\tACTOR\tRUN\tTYPE\tDETAIL")
 	err := eachTimelinePage(c, params, want, func(page []protocol.Event) error {
 		for _, ev := range page {
-			actor := ""
-			if ev.ActorID != "" {
-				actor = name(ev.ActorID)
-			}
 			_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n",
-				ev.Seq, shortTime(ev.Time), actor, ev.RunID, ev.Type, printable(timelineDetail(ev, name)))
+				ev.Seq, shortTime(ev.Time), timelineActor(ev, name), ev.RunID, ev.Type, printable(timelineDetail(ev, name)))
 		}
 		return nil
 	})
@@ -167,12 +165,12 @@ func printTimeline(c *protocol.Client, params protocol.WorkspaceTimelineParams, 
 	return tw.Flush()
 }
 
-// printable neutralizes control characters (the class internal/sshd's
-// hasControlChars guards against) so agent-authored event text cannot
-// drive the operator's terminal or break the table.
+// printable neutralizes control characters so agent-authored text cannot
+// drive the operator's terminal or break a table. That includes C1
+// (U+0080-U+009F), which some terminals act on when it arrives as UTF-8.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
@@ -185,6 +183,35 @@ func shortTime(stamp string) string {
 		return stamp
 	}
 	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+// timelineActor names who sent a room message, or the steer that delivered
+// one, with domain.Sender's words. The via is chosen before printable
+// rewrites it. A resolution is the resolver's act and a mail wake notice no
+// person's, so neither has a via.
+func timelineActor(ev protocol.Event, name func(string) string) string {
+	if ev.ActorID == "" {
+		return ""
+	}
+	actor := name(ev.ActorID)
+	var via string
+	if p, err := events.DecodePayload(events.Type(ev.Type), ev.Payload); err == nil {
+		switch v := p.(type) {
+		case events.RoomMessagePayload:
+			if v.Resolution == "" && string(v.ActorID) == ev.ActorID {
+				via = v.Via
+			}
+		case events.TimelinePayload:
+			if v.Kind == events.TimelineSteer {
+				via = v.Via
+			}
+		}
+	}
+	switch via {
+	case "", domain.ViaAgentMail, domain.ViaAssistant:
+		return domain.Sender(actor, via)
+	}
+	return domain.ConnectorSender(actor, printable(via))
 }
 
 // timelineDetail renders one entry's payload as a single line. Payload
@@ -209,6 +236,9 @@ func timelineDetail(ev protocol.Event, name func(string) string) string {
 			if v.Cause != "" {
 				detail += " by " + string(v.Cause)
 			}
+		}
+		if v.Warning != "" {
+			detail += " · warning: " + v.Warning
 		}
 		return detail
 	case events.TimelinePayload:
@@ -235,6 +265,10 @@ func timelineDetail(ev protocol.Event, name func(string) string) string {
 			return "unmetered"
 		}
 		return fmt.Sprintf("%d in / %d out tokens, $%.4f", v.InputTokens, v.OutputTokens, v.CostUSD)
+	case events.RunDiffPayload:
+		if v.NotCurrent != nil {
+			return "diff not current since " + v.NotCurrent.Since.Local().Format("2006-01-02 15:04:05") + ": " + firstLine(v.NotCurrent.Error)
+		}
 	}
 	return string(ev.Payload)
 }

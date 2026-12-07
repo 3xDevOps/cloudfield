@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -35,7 +35,8 @@ type Options struct {
 }
 
 // Owner.Kind is "run", "browser" (a run's browser sidecar), "member" (a
-// member's environment) or empty for a container with no owner.
+// member's environment), "spare" (a spare session, which names no member
+// or run) or empty for a container with no owner.
 type Owner struct {
 	Kind        string
 	ID          string
@@ -63,6 +64,7 @@ type ContainerUsage struct {
 	BrowserRunContainer string
 	CPULimitCores       float64
 	MemoryBytes         uint64
+	HostMemoryBytes     uint64
 	MemoryLimitBytes    uint64
 	Pids                uint64
 	PidsLimit           uint64
@@ -263,6 +265,7 @@ func containerUsage(cur, prev runtime.ContainerStat) ContainerUsage {
 		BrowserRunContainer: cur.BrowserRunContainer,
 		CPULimitCores:       cur.CPULimitCores,
 		MemoryBytes:         cur.MemoryBytes,
+		HostMemoryBytes:     cur.HostMemoryBytes,
 		MemoryLimitBytes:    cur.MemoryLimitBytes,
 		Pids:                cur.Pids,
 		PidsLimit:           cur.PidsLimit,

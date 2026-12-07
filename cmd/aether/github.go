@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const githubUsage = "usage: aether github connect"
+const githubUsage = "usage: cloudfield github connect"
 
 // githubLoginCommand is what github.oauth.start runs in the Environment. gh
 // always asks for repo, read:org and gist, and adds the scopes named here.
@@ -31,15 +31,15 @@ func init() {
 	register(command{
 		name:    "github",
 		short:   "connect your Environment to GitHub",
-		usage:   "aether github connect",
-		example: "aether github connect",
+		usage:   "cloudfield github connect",
+		example: "cloudfield github connect",
 		run:     runGitHub,
 	})
 }
 
 func runGitHub(args []string) error {
 	if len(args) != 1 || args[0] != "connect" {
-		return errors.New(githubUsage)
+		return errors.New(named(githubUsage))
 	}
 	return withControl(func(c *protocol.Client) error { return githubConnect(c, os.Stdout) })
 }
@@ -75,7 +75,7 @@ func githubDeviceConnect(c *protocol.Client, out io.Writer) error {
 	if err := c.Call(protocol.MethodGitHubOAuthStart, struct{}{}, &r); err != nil {
 		var perr *protocol.Error
 		if errors.As(err, &perr) && perr.Code == protocol.CodeDenied {
-			return fmt.Errorf("%w\nrun this in aether terminal, then aether github connect again:\n  %s", err, githubLoginCommand)
+			return fmt.Errorf(named("%w\nrun this in cloudfield terminal, then cloudfield github connect again:\n  %s"), err, githubLoginCommand)
 		}
 		return err
 	}
@@ -99,11 +99,11 @@ func githubDeviceConnect(c *protocol.Client, out io.Writer) error {
 			}
 		case "connected":
 			if r.Connection == nil {
-				return fmt.Errorf("github: logged in to github.com as %s, but the server returned no connection; run aether github connect again", r.Login)
+				return fmt.Errorf(named("github: logged in to github.com as %s, but the server returned no connection; run cloudfield github connect again"), r.Login)
 			}
 			return printGitHubConnection(out, *r.Connection)
 		case "expired":
-			return fmt.Errorf("%s\nrun aether github connect for a new code", r.Error)
+			return fmt.Errorf(named("%s\nrun cloudfield github connect for a new code"), r.Error)
 		default:
 			if r.Error == "" {
 				return fmt.Errorf("github: authorization ended %s", r.State)

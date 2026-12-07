@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitview"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
 // scratchGitMu serializes first-time initialization of server-owned scratch
@@ -133,7 +133,9 @@ func (e *Engine) syncCheckoutExclude(workTree, gitDir string) error {
 const (
 	maxCheckoutConfigBytes     = 1 << 20
 	maxCheckoutExcludeBytes    = 1 << 20
-	maxCheckoutHeadBytes       = 128
+	maxCheckoutHeadBytes       = 4096
+	maxCheckoutMergeHeadBytes  = 64 << 10
+	maxCheckoutShallowBytes    = 1 << 20
 	maxCheckoutRefBytes        = 128
 	maxCheckoutPackedRefsBytes = 8 << 20
 )
@@ -188,39 +190,65 @@ func (e *Engine) openCheckoutGitFile(checkout, name string) (*os.File, error) {
 // when its loose ref is absent. The returned object id is still validated by
 // the caller against the server-owned scratch repository.
 func (e *Engine) resolveCheckoutHEAD(checkout string) (string, error) {
-	data, err := e.readCheckoutGitFile(checkout, "HEAD", maxCheckoutHeadBytes)
-	if err != nil {
-		return "", fmt.Errorf("gitengine: read checkout HEAD: %w", err)
+	_, head, err := e.checkoutHEADRef(checkout)
+	return head, err
+}
+
+// checkoutHEADRef is resolveCheckoutHEAD that also names the ref HEAD points
+// at: "HEAD" itself when it is detached.
+func (e *Engine) checkoutHEADRef(checkout string) (ref, head string, err error) {
+	return resolveHEAD(e.checkoutGitReader(checkout))
+}
+
+// gitFileReader reads at most limit bytes of the file name in one Git
+// directory, as inert data.
+type gitFileReader func(name string, limit int64) ([]byte, error)
+
+func (e *Engine) checkoutGitReader(checkout string) gitFileReader {
+	return func(name string, limit int64) ([]byte, error) {
+		return e.readCheckoutGitFile(checkout, name, limit)
 	}
-	head := strings.TrimSpace(string(data))
+}
+
+// resolveHEAD is checkoutHEADRef for the Git directory read reads.
+func resolveHEAD(read gitFileReader) (ref, head string, err error) {
+	data, err := read("HEAD", maxCheckoutHeadBytes)
+	if err != nil {
+		return "", "", fmt.Errorf("gitengine: read checkout HEAD: %w", err)
+	}
+	ref, head = "HEAD", strings.TrimSpace(string(data))
 	if strings.HasPrefix(head, "ref:") {
-		ref := strings.TrimSpace(strings.TrimPrefix(head, "ref:"))
+		ref = strings.TrimSpace(strings.TrimPrefix(head, "ref:"))
 		if !strings.HasPrefix(ref, "refs/heads/") || !validCheckoutRef(ref) {
-			return "", fmt.Errorf("gitengine: checkout HEAD has invalid ref %q", ref)
+			return "", "", fmt.Errorf("gitengine: checkout HEAD has invalid ref %q", ref)
 		}
-		head, err = e.resolveCheckoutRef(checkout, ref)
+		head, err = resolveRef(read, ref)
 		if err != nil {
-			return "", fmt.Errorf("gitengine: checkout HEAD ref: %w", err)
+			return "", "", fmt.Errorf("gitengine: checkout HEAD ref: %w", err)
 		}
 	}
 	if !validObjectID(head) {
-		return "", fmt.Errorf("gitengine: checkout HEAD is not a full object id")
+		return "", "", fmt.Errorf("gitengine: checkout HEAD is not a full object id")
 	}
-	return head, nil
+	return ref, head, nil
 }
 
 // resolveCheckoutRef reads one ref of the checkout as inert data: the loose
 // file first, then packed-refs. ref must satisfy validCheckoutRef. A ref in
 // neither wraps os.ErrNotExist. The value is not validated.
 func (e *Engine) resolveCheckoutRef(checkout, ref string) (string, error) {
-	loose, err := e.readCheckoutGitFile(checkout, ref, maxCheckoutRefBytes)
+	return resolveRef(e.checkoutGitReader(checkout), ref)
+}
+
+func resolveRef(read gitFileReader, ref string) (string, error) {
+	loose, err := read(ref, maxCheckoutRefBytes)
 	if err == nil {
 		return strings.TrimSpace(string(loose)), nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read %s: %w", ref, err)
 	}
-	packed, err := e.readCheckoutGitFile(checkout, "packed-refs", maxCheckoutPackedRefsBytes)
+	packed, err := read("packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", ref, err)
 	}
@@ -269,7 +297,7 @@ func (e *Engine) checkoutHead(ctx context.Context, run domain.RunID, checkout st
 	if err != nil {
 		return "", err
 	}
-	if _, objectsErr := scratchObjects(store, checkout, run); objectsErr != nil {
+	if _, objectsErr := e.scratchObjects(ctx, store, checkout, run); objectsErr != nil {
 		return "", objectsErr
 	}
 	if ensureErr := e.ensureScratchGitDir(ctx, store, checkout); ensureErr != nil {
@@ -331,31 +359,9 @@ func (e *Engine) attributeSource(ctx context.Context, workTree, gitDir, objects 
 // fsmonitor, filters, external diff, textconv, pagers, and inherited Git
 // command variables cannot influence the process.
 func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
-	return e.gitWorktreeObjects(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"), limit, args...)
-}
-
-// gitWorktreeObjects is gitWorktree writing to a caller-selected object
-// database, for the one caller whose objects must outlive the scratch
-// directory.
-func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index, objects string, limit int, args ...string) (string, bool, error) {
-	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
-		return "", false, err
-	}
-	if err := e.syncCheckoutExclude(workTree, gitDir); err != nil {
-		return "", false, err
-	}
-	attributes, err := e.attributeSource(ctx, workTree, gitDir, objects)
+	call, err := e.worktreeGit(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"))
 	if err != nil {
 		return "", false, err
-	}
-	argv := []string{
-		"--git-dir", gitDir,
-		"--work-tree", workTree,
-		"-c", "safe.directory=*",
-		"-c", "core.quotePath=false",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.fsmonitor=false",
-		"-c", "diff.external=",
 	}
 	if len(args) > 0 && args[0] == "diff" {
 		args = append([]string{"diff", "--no-ext-diff"}, args[1:]...)
@@ -363,35 +369,43 @@ func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index
 	// The two commands that walk the worktree for untracked files leave
 	// linked worktrees out by pathspec, which no ignore rule in the
 	// checkout can negate.
+	var worktrees []string
 	if len(args) > 0 && (args[0] == "add" || args[0] == "ls-files") {
-		worktrees, worktreesErr := e.linkedWorktreeDirs(workTree)
-		if worktreesErr != nil {
-			return "", false, worktreesErr
+		if worktrees, err = e.linkedWorktreeDirs(workTree); err != nil {
+			return "", false, err
 		}
-		if len(worktrees) > 0 {
-			args = slices.Clone(args)
-			if !slices.Contains(args, "--") {
-				args = append(args, "--")
-			}
-			if args[len(args)-1] == "--" {
-				args = append(args, ":(top)")
-			}
-			for _, dir := range worktrees {
-				args = append(args, ":(top,exclude,literal)"+dir)
-			}
+		args = excludePathspecs(args, worktrees)
+	}
+	var gitlinks []string
+	if len(args) > 0 && args[0] == "add" {
+		if args, gitlinks, err = e.leaveOutGitlinks(ctx, workTree, call, worktrees, args); err != nil {
+			return "", false, err
 		}
 	}
-	argv = append(argv, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
-	cmd.Env = append(e.gitEnv(),
-		"GIT_INDEX_FILE="+index,
-		"GIT_OBJECT_DIRECTORY="+objects,
-		"GIT_ATTR_SOURCE="+attributes,
-		"GIT_PAGER=cat",
-		"PAGER=cat",
-		"GIT_EDITOR=/bin/false",
-		"GIT_SEQUENCE_EDITOR=/bin/false",
-	)
+	out, over, err := e.runGitWith(ctx, call, nil, limit, args...)
+	if err == nil {
+		err = e.recordGitlinks(ctx, call, gitlinks)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return out, over, nil
+}
+
+// gitCall is the leading arguments, environment and view a git runs with.
+type gitCall struct {
+	argv, env []string
+	view      *gitview.View
+}
+
+// runGitWith runs git as call says, with standard input input, keeping
+// limit bytes of its output as gitWorktree does.
+func (e *Engine) runGitWith(ctx context.Context, call gitCall, input []byte, limit int, args ...string) (string, bool, error) {
+	cmd := e.gitCommand(ctx, call.view, slices.Concat(call.argv, args)...)
+	cmd.Env = call.env
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	out := &boundedBuffer{limit: limit}
 	var stderr bytes.Buffer
 	cmd.Stdout = out
@@ -401,6 +415,49 @@ func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index
 			strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out.buf), out.over, nil
+}
+
+// worktreeGit prepares gitDir for a git command over workTree and returns
+// how gitWorktree runs git, in a view of workTree.
+func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objects string) (gitCall, error) {
+	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
+		return gitCall{}, err
+	}
+	if err := e.syncCheckoutExclude(workTree, gitDir); err != nil {
+		return gitCall{}, err
+	}
+	attributes, err := e.attributeSource(ctx, workTree, gitDir, objects)
+	if err != nil {
+		return gitCall{}, err
+	}
+	view, err := e.checkoutView(workTree, gitDir, objects, index)
+	if err != nil {
+		return gitCall{}, err
+	}
+	argv := []string{
+		"--git-dir", gitDir,
+		"--work-tree", workTree,
+		"-c", "safe.directory=*",
+		"-c", "core.quotePath=false",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "core.splitIndex=false",
+		"-c", "diff.external=",
+		"-c", "diff.ignoreSubmodules=dirty",
+		"-c", "submodule.recurse=false",
+	}
+	env := append(e.gitEnv(),
+		"GIT_INDEX_FILE="+index,
+		"GIT_OBJECT_DIRECTORY="+objects,
+		"GIT_ATTR_SOURCE="+attributes,
+		"GIT_PAGER=cat",
+		"PAGER=cat",
+		"GIT_EDITOR=/bin/false",
+		"GIT_SEQUENCE_EDITOR=/bin/false",
+		"GIT_EXEC_PATH="+e.noExecDir,
+		"PATH="+e.noExecDir,
+	)
+	return gitCall{argv: argv, env: env, view: view}, nil
 }
 
 // gitCheckout is the read-only form used by diff watching and checkout file
@@ -416,12 +473,43 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if err != nil {
 		return "", false, err
 	}
-	if _, objectsErr := scratchObjects(store, checkout, run); objectsErr != nil {
+	if _, objectsErr := e.scratchObjects(ctx, store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	index := filepath.Join(checkout, ".git", "index")
-	out, over, err := e.gitWorktree(ctx, checkout, store, index, limit, args...)
-	return out, over, err
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return "", false, err
+	}
+	index, _, release, err := e.checkoutIndexCopy(ctx, run, checkout)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
+}
+
+// checkoutGit is gitCheckoutBounded's setup: the arguments and environment
+// it runs git with, over a copy of the checkout's index that release
+// removes.
+func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout string) (call gitCall, release func(), err error) {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return gitCall{}, nil, err
+	}
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
+		return gitCall{}, nil, err
+	}
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return gitCall{}, nil, err
+	}
+	index, _, release, err := e.checkoutIndexCopy(ctx, run, checkout)
+	if err != nil {
+		return gitCall{}, nil, err
+	}
+	if call, err = e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects")); err != nil {
+		release()
+		return gitCall{}, nil, err
+	}
+	return call, release, nil
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,
@@ -456,7 +544,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
-	rel, err := filepath.Rel(e.cfg.CheckoutsDir, checkout)
+	rel, err := relToCheckouts(e.cfg.CheckoutsDir, checkout)
 	if err != nil || rel == "." || strings.ContainsRune(rel, filepath.Separator) {
 		return "", ErrCheckoutNotFound
 	}
@@ -464,4 +552,89 @@ func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
 		return "", fmt.Errorf("gitengine: checkout path has invalid session id: %w", err)
 	}
 	return domain.RunID(rel), nil
+}
+
+// writeCheckoutRef sets ref in a checkout's opened .git to commit without
+// git, as a loose ref file written never through a link. It fails when the
+// ref's value is not old, or the ref exists while old is empty. ref is a ref
+// under refs/, or HEAD when it is detached. check, when set, runs under the
+// ref's lock right before the ref is put in place. No reflog entry is
+// written.
+func writeCheckoutRef(gitDir *os.Root, ref, commit, old string, check func() error) (err error) {
+	if (ref != "HEAD" && !validCheckoutRef(ref)) || !validObjectID(commit) || (old != "" && !validObjectID(old)) {
+		return fmt.Errorf("gitengine: write checkout ref %q: %w", ref, ErrInvalidObjectID)
+	}
+	dir, err := rootfs.OpenRoot(gitDir, ".")
+	if err != nil {
+		return err
+	}
+	parts := strings.Split(ref, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if mkErr := dir.Mkdir(part, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			_ = dir.Close()
+			return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, mkErr)
+		}
+		next, openErr := rootfs.OpenRoot(dir, part)
+		_ = dir.Close()
+		if openErr != nil {
+			return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, openErr)
+		}
+		dir = next
+	}
+	defer func() { _ = dir.Close() }()
+	name := parts[len(parts)-1]
+	lock, err := dir.OpenFile(name+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("gitengine: lock checkout ref %s: %w", ref, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = lock.Close()
+			_ = dir.Remove(name + ".lock")
+		}
+	}()
+	current, err := resolveRefIn(gitDir, ref)
+	if errors.Is(err, os.ErrNotExist) {
+		current, err = "", nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: read checkout ref %s: %w", ref, err)
+	}
+	if current != old {
+		return fmt.Errorf("gitengine: checkout ref %s is %q, expected %q", ref, current, old)
+	}
+	if _, err = lock.WriteString(commit + "\n"); err != nil {
+		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
+	}
+	if err = lock.Close(); err != nil {
+		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
+	}
+	if check != nil {
+		if err = check(); err != nil {
+			return err
+		}
+	}
+	if err = dir.Rename(name+".lock", name); err != nil {
+		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
+	}
+	return nil
+}
+
+// resolveRefIn is resolveCheckoutRef in a checkout's opened .git.
+func resolveRefIn(gitDir *os.Root, ref string) (string, error) {
+	loose, err := readGitFile(gitDir, ref, maxCheckoutRefBytes)
+	if err == nil {
+		return strings.TrimSpace(string(loose)), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
+	if err != nil {
+		return "", err
+	}
+	if value := packedRefValue(string(packed), ref); value != "" {
+		return value, nil
+	}
+	return "", fmt.Errorf("%s is unavailable: %w", ref, os.ErrNotExist)
 }

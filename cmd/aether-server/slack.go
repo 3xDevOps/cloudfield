@@ -11,11 +11,11 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/Aether/internal/serversetup"
-	"github.com/3xDevOps/Aether/internal/slack"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/slack"
 )
 
-const slackUsage = "usage: aether-server slack <setup|remove> [--config <file>]"
+const slackUsage = "usage: cloudfield-server slack <setup|remove> [--config <file>]"
 
 func slackCmd(args []string) error {
 	if len(args) == 0 {
@@ -84,6 +84,6 @@ func slackSetup(ctx context.Context, w io.Writer, stdin io.Reader, dir string) e
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "Slack bot %s in workspace %s; its tokens are in %s\napply it with:\n  %s\n", name, team, dir, serversetup.RestartCommand)
-	_, _ = fmt.Fprintln(w, "then each member links their Slack account with: aether slack link")
+	_, _ = fmt.Fprintln(w, "then each member links their Slack account with: cloudfield slack link")
 	return nil
 }

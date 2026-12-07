@@ -5,16 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
+	"time"
 
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 )
+
+// updateResponseWait is how long a committed update waits for its response
+// to reach the caller before it restarts regardless.
+var updateResponseWait = 30 * time.Second
 
 func init() {
 	registerMethod(protocol.MethodServerUpdate, (*Server).serverUpdate)
 	registerMethod(protocol.MethodServerUpdateStatus, (*Server).serverUpdateStatus)
 	registerMethod(protocol.MethodServerReleaseChannelSet, (*Server).serverReleaseChannelSet)
+	registerMethod(protocol.MethodServerAutoUpdateSet, (*Server).serverAutoUpdateSet)
 }
 
 // ServerUpdateService is the control channel's view of the server
@@ -31,6 +38,8 @@ type ServerUpdateService interface {
 	// SetChannel saves the release channel, or with DryRun only reports
 	// what saving it would do.
 	SetChannel(ctx context.Context, actor domain.MemberID, p protocol.ServerReleaseChannelSetParams) (protocol.ServerReleaseChannelSetResult, error)
+	// SetAutoUpdate saves when the server applies updates by itself.
+	SetAutoUpdate(ctx context.Context, actor domain.MemberID, p protocol.ServerAutoUpdateSetParams) (protocol.ServerAutoUpdateSetResult, error)
 }
 
 func (s *Server) updates() (ServerUpdateService, *protocol.Error) {
@@ -82,9 +91,19 @@ func (s *Server) serverUpdate(ctx context.Context, member domain.MemberID, param
 		// The binaries are already swapped. Restarting here would drop
 		// this connection before the client could read the result, so it
 		// waits until the response line has been written.
-		if !deferUntilResponded(ctx, restart) {
+		// A caller that never reads its response must not hold back a
+		// committed update, which has closed the server to launches.
+		var once sync.Once
+		bounded := func() { once.Do(restart) }
+		if !deferUntilResponded(ctx, bounded) {
 			slog.Warn("sshd: server.update has no response hook; restarting immediately")
 			restart()
+		} else {
+			time.AfterFunc(updateResponseWait, func() {
+				if s.authCtx().Err() == nil {
+					bounded()
+				}
+			})
 		}
 	}
 	return res, nil
@@ -107,6 +126,30 @@ func (s *Server) serverReleaseChannelSet(ctx context.Context, member domain.Memb
 	}
 	out, err := svc.SetChannel(ctx, member, p)
 	if errors.Is(err, serverupdate.ErrBadChannel) {
+		return nil, invalidParams(err.Error())
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return out, nil
+}
+
+// serverAutoUpdateSet decides whether the server restarts itself for an
+// update, so it is super admin only like the release channel.
+func (s *Server) serverAutoUpdateSet(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if err := s.requireSuperAdmin(ctx, member, protocol.MethodServerAutoUpdateSet); err != nil {
+		return nil, err
+	}
+	svc, perr := s.updates()
+	if perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.ServerAutoUpdateSetParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	out, err := svc.SetAutoUpdate(ctx, member, p)
+	if errors.Is(err, serverupdate.ErrBadAutoUpdate) {
 		return nil, invalidParams(err.Error())
 	}
 	if err != nil {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	edgeclient "github.com/3xDevOps/Aether/internal/edge/client"
-	"github.com/3xDevOps/Aether/internal/protocol"
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // nonLoopback returns an IPv4 address of this machine that is not
@@ -44,9 +44,10 @@ func nonLoopback(t *testing.T) netip.Addr {
 // and forwards each client's address.
 func newHarnessBehind(t *testing.T, addr netip.Addr) *harness {
 	t.Helper()
-	h := &harness{t: t, github: newFakeGitHub(t), edgeDir: t.TempDir(), proxy: newProxy(),
+	h := &harness{t: t, github: newFakeGitHub(t), edgeDir: t.TempDir(),
 		frontAddr: "127.0.0.1:0", backAddr: netip.AddrPortFrom(addr, 0).String(),
 		proxies: []netip.Prefix{netip.PrefixFrom(addr, addr.BitLen())}}
+	h.proxy = newProxy(t, filepath.Join(h.edgeDir, "edge_key"))
 	h.startEdge()
 	t.Cleanup(h.stopEdge)
 	return h

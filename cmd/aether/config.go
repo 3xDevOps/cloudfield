@@ -15,33 +15,34 @@ import (
 	"slices"
 	"strings"
 
-	profilesvc "github.com/3xDevOps/Aether/internal/profile"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/secretscan"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
 func init() {
 	register(command{
 		name:  "config",
 		short: "list and upload agent configuration",
-		usage: "aether config ls\n" +
-			"aether config ls [-r] <agent> [path]\n" +
-			"aether config cat <agent> <path>\n" +
-			"aether config push [--dry-run] [--overwrite] <agent> <path>...\n" +
-			"aether config push [--dry-run] [--overwrite] <agent> <path> --from <file>",
-		example: "aether config ls\n" +
-			"aether config ls -r claude\n" +
-			"aether config cat claude settings.json\n" +
-			"aether config push --dry-run claude settings.json",
+		usage: "cloudfield config ls\n" +
+			"cloudfield config ls [-r] <agent> [path]\n" +
+			"cloudfield config cat <agent> <path>\n" +
+			"cloudfield config push [--dry-run] [--overwrite] <agent> <path>...\n" +
+			"cloudfield config push [--dry-run] [--overwrite] <agent> <path> --from <file>",
+		example: "cloudfield config ls\n" +
+			"cloudfield config ls -r claude\n" +
+			"cloudfield config cat claude settings.json\n" +
+			"cloudfield config push --dry-run claude settings.json",
 		run: runConfig,
 	})
 }
 
-const configUsage = "usage: aether config ls\n" +
-	"   or: aether config ls [-r] <agent> [path]\n" +
-	"   or: aether config cat <agent> <path>\n" +
-	"   or: aether config push [--dry-run] [--overwrite] <agent> <path>...\n" +
-	"   or: aether config push [--dry-run] [--overwrite] <agent> <path> --from <file>\n" +
+const configUsage = "usage: cloudfield config ls\n" +
+	"   or: cloudfield config ls [-r] <agent> [path]\n" +
+	"   or: cloudfield config cat <agent> <path>\n" +
+	"   or: cloudfield config push [--dry-run] [--overwrite] <agent> <path>...\n" +
+	"   or: cloudfield config push [--dry-run] [--overwrite] <agent> <path> --from <file>\n" +
 	"each path is a file or directory inside the agent's directory, relative to it; . is the whole directory\n" +
 	"ls and cat read the server's copy; push uploads this computer's, or with --from uploads <file> as <path>\n" +
 	"push never replaces a server file that differs unless --overwrite is given"
@@ -62,11 +63,11 @@ type configPushOptions struct {
 
 func runConfig(args []string) error {
 	if len(args) == 0 {
-		return errors.New(configUsage)
+		return errors.New(named(configUsage))
 	}
 	switch args[0] {
 	case "help":
-		fmt.Println(configUsage)
+		fmt.Println(named(configUsage))
 		return nil
 	case "ls":
 		var recursive bool
@@ -76,7 +77,7 @@ func runConfig(args []string) error {
 			case arg == "-r":
 				recursive = true
 			case strings.HasPrefix(arg, "-"):
-				return fmt.Errorf("unknown flag %s\n%s", arg, configUsage)
+				return fmt.Errorf("unknown flag %s\n%s", arg, named(configUsage))
 			default:
 				positional = append(positional, arg)
 			}
@@ -93,10 +94,10 @@ func runConfig(args []string) error {
 				return configTree(c, os.Stdout, positional[0], dir, recursive)
 			})
 		}
-		return errors.New(configUsage)
+		return errors.New(named(configUsage))
 	case "cat":
 		if len(args) != 3 {
-			return errors.New(configUsage)
+			return errors.New(named(configUsage))
 		}
 		return withControl(func(c *protocol.Client) error { return configCat(c, os.Stdout, args[1], args[2]) })
 	case "push":
@@ -112,19 +113,19 @@ func runConfig(args []string) error {
 				opts.from = rest[1]
 				rest = rest[1:]
 			case strings.HasPrefix(arg, "-"):
-				return fmt.Errorf("unknown flag %s\n%s", arg, configUsage)
+				return fmt.Errorf("unknown flag %s\n%s", arg, named(configUsage))
 			default:
 				positional = append(positional, arg)
 			}
 		}
 		if len(positional) < 2 || (opts.from != "" && len(positional) != 2) {
-			return errors.New(configUsage)
+			return errors.New(named(configUsage))
 		}
 		return withControl(func(c *protocol.Client) error {
 			return configPush(c, os.Stdout, positional[0], positional[1:], opts)
 		})
 	}
-	return fmt.Errorf("unknown config command %q\n%s", args[0], configUsage)
+	return fmt.Errorf("unknown config command %q\n%s", args[0], named(configUsage))
 }
 
 func configRoots(c *protocol.Client) ([]protocol.ConfigRoot, error) {
@@ -145,7 +146,7 @@ func configRoot(c *protocol.Client, agent string) (protocol.ConfigRoot, error) {
 			return root, nil
 		}
 	}
-	return protocol.ConfigRoot{}, fmt.Errorf("aether holds no configuration for agent %q; aether config ls lists the agents it does", agent)
+	return protocol.ConfigRoot{}, fmt.Errorf("cloudfield holds no configuration for agent %q; %s config ls lists the agents it does", agent, cli.SelfCommand())
 }
 
 func configLocalDir(root protocol.ConfigRoot) (string, error) {
@@ -258,7 +259,7 @@ func configCat(c *protocol.Client, out io.Writer, agent, file string) error {
 		return err
 	}
 	if result.Binary || result.Truncated {
-		return fmt.Errorf("%s is %d bytes that are not text; aether config cat prints text files of up to 64 MiB", rel, result.Size)
+		return fmt.Errorf(named("%s is %d bytes that are not text; cloudfield config cat prints text files of up to 64 MiB"), rel, result.Size)
 	}
 	_, err = io.WriteString(out, result.Content)
 	return err
@@ -410,7 +411,7 @@ args:
 }
 
 func configTooLarge(size int64) string {
-	return fmt.Sprintf("%d bytes is over the 64 MiB upload limit; copy it onto the server from aether terminal", size)
+	return fmt.Sprintf(named("%d bytes is over the 64 MiB upload limit; copy it onto the server from cloudfield terminal"), size)
 }
 
 // configRead reads f through local, which refuses a file swapped for a
@@ -541,7 +542,7 @@ func configPush(c *protocol.Client, out io.Writer, agent string, paths []string,
 			if err := c.Call(protocol.MethodConfigStat, protocol.ConfigStatParams{Harness: root.Harness, Paths: statPaths}, &stat); err != nil {
 				var rpc *protocol.Error
 				if errors.As(err, &rpc) && rpc.Code == protocol.CodeMethodNotFound {
-					return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with aether server update", err)
+					return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with cloudfield server update", err)
 				}
 				return err
 			}
@@ -586,7 +587,7 @@ func configPush(c *protocol.Client, out io.Writer, agent string, paths []string,
 		if len(send) > 0 {
 			var result protocol.ConfigImportResult
 			if err := c.Call(protocol.MethodConfigImport, protocol.ConfigImportParams{Harness: root.Harness, Files: send, Overwrite: opts.overwrite}, &result); err != nil {
-				stopped = fmt.Errorf("config.import: %w; the %d unconfirmed files may or may not be on the server, and later files were not sent; aether config ls -r %s shows what the server has", err, len(send), root.Harness)
+				stopped = fmt.Errorf(named("config.import: %w; the %d unconfirmed files may or may not be on the server, and later files were not sent; cloudfield config ls -r %s shows what the server has"), err, len(send), root.Harness)
 				for i := range batch {
 					if batch[i].sent {
 						batch[i].state = "unconfirmed"
@@ -670,7 +671,7 @@ func configPush(c *protocol.Client, out io.Writer, agent string, paths []string,
 	_, _ = fmt.Fprintf(out, "created %d, replaced %d, skipped %d identical, refused %d, left out %d in %s (%d bytes uploaded)\n",
 		counts[pushCreated], counts[pushReplaced], counts[pushSkipped], counts[pushRefused], counts[pushLeftOut], root.Path, uploadBytes)
 	if counts[pushRefused] > 0 {
-		return fmt.Errorf("refused %d: the server has a different file at each of those paths; read it with aether config cat %s <path>, then push with --overwrite to replace it", counts[pushRefused], root.Harness)
+		return fmt.Errorf(named("refused %d: the server has a different file at each of those paths; read it with cloudfield config cat %s <path>, then push with --overwrite to replace it"), counts[pushRefused], root.Harness)
 	}
 	return nil
 }

@@ -14,13 +14,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/Aether/internal/coord"
-	"github.com/3xDevOps/Aether/internal/coordtransport"
-	"github.com/3xDevOps/Aether/internal/domain"
-	"github.com/3xDevOps/Aether/internal/events"
-	"github.com/3xDevOps/Aether/internal/overlap"
-	"github.com/3xDevOps/Aether/internal/protocol"
-	"github.com/3xDevOps/Aether/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // TestCoordWireV3ErrorsGolden pins testdata/coord-v3/errors.ndjson to the
@@ -100,7 +100,7 @@ func TestCoordWireV3ErrorsGolden(t *testing.T) {
 	runs.del("run_09")
 	got = append(got, call(2, protocol.MethodCoordSend, send("run_09", "ping", "unknown-2")))
 	// 3: an authorized peer that has finished.
-	runs.set(domain.Run{ID: "run_02", WorkspaceID: "ws_01", MemberID: "mem_02", Status: domain.RunFailed})
+	runs.set(domain.Run{ID: "run_02", WorkspaceID: "ws_01", MemberID: "mem_02", Status: domain.RunFailed, Reason: "agent exited 1", Branch: "aether/run-run_02"})
 	got = append(got, call(3, protocol.MethodCoordSend, send("run_02", "ping", "finished-3")))
 	// 4: the peer is back, but its inbox is at the depth cap.
 	runs.set(domain.Run{ID: "run_02", WorkspaceID: "ws_01", MemberID: "mem_02", Status: domain.RunRunning})

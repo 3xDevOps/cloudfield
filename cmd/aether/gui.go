@@ -12,21 +12,21 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/Aether/internal/cli"
-	"github.com/3xDevOps/Aether/internal/envname"
-	"github.com/3xDevOps/Aether/internal/localgw"
-	"github.com/3xDevOps/Aether/internal/localops"
-	"github.com/3xDevOps/Aether/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/localgw"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 func init() {
 	register(command{
 		name:  "gui",
 		short: "serve the dashboard locally with full SSH authority; `gui build` installs the desktop app",
-		usage: "aether gui [--port <port>] [--url] [--json] [--server <name>]\n" +
-			"aether gui build [--build-dir <dir>] [--json] [--source] [--zip <file>]",
-		example: "aether gui --url\n" +
-			"aether gui build",
+		usage: "cloudfield gui [--port <port>] [--url] [--json] [--server <name>]\n" +
+			"cloudfield gui build [--build-dir <dir>] [--json] [--source] [--zip <file>]",
+		example: "cloudfield gui --url\n" +
+			"cloudfield gui build",
 		flags: true,
 		run:   runGUI,
 	})
@@ -44,7 +44,7 @@ func runGUI(args []string) error {
 	port := fs.Int("port", 0, "loopback port to bind (0 picks an ephemeral one)")
 	urlOnly := fs.Bool("url", false, "print the gateway URL instead of opening a browser")
 	jsonOut := fs.Bool("json", false, "print one JSON line with the URL and address, then keep serving")
-	server := fs.String("server", "", "named server profile from aether link --name (default: the top-level link)")
+	server := fs.String("server", "", "named server profile from cloudfield link --name (default: the top-level link)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func runGUI(args []string) error {
 				names[i] = l.Name
 			}
 			if len(names) == 0 {
-				return fmt.Errorf("no server named %q; no named links saved (aether link --name)", *server)
+				return fmt.Errorf("no server named %q; no named links saved (%s link --name)", *server, cli.SelfCommand())
 			}
 			return fmt.Errorf("no server named %q; available: %s", *server, strings.Join(names, ", "))
 		}
@@ -132,7 +132,7 @@ func runGUI(args []string) error {
 		_ = os.Stdout.Sync()
 		// stdout is the shell's protocol; the next start retries.
 		if err := retireLegacyDesktop(runtime.GOOS, shellExe); err != nil {
-			fmt.Fprintf(os.Stderr, "aether gui: %v\n", err)
+			fmt.Fprintf(os.Stderr, named("cloudfield gui: %v\n"), err)
 		}
 	} else {
 		fmt.Println(url)
@@ -151,10 +151,8 @@ func runGUI(args []string) error {
 		// the shell has to relaunch itself instead of respawning this
 		// sidecar into the window running the old app.
 		// localgw.ExitUpdaterRestarts: a detached helper installs the app
-		// and restarts it, so the shell only quits. The deferred Close
-		// does not run past os.Exit, so drain the gateway first.
-		_ = gw.Close()
-		os.Exit(code)
+		// and restarts it, so the shell only quits.
+		return exitCode(code)
 	}
 	return nil
 }
