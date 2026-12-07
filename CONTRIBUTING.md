@@ -518,7 +518,8 @@ Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
 affects in the same pull request. An agent working inside a Cloudfield session ends
 every pull request description with `Opened from Cloudfield session <session id>`, using
-the `run_id` that `cloudfield-internal status` reports.
+the `run_id` that `cloudfield-internal status` reports, so the server records the
+pull request for that session.
 
 A pull request description follows `.github/pull_request_template.md`: the
 goal in one sentence, `What it looks like` for a change to what a person

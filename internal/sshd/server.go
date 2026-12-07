@@ -190,6 +190,10 @@ type Server struct {
 	landedRefreshed map[domain.WorkspaceID]time.Time
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
+	// prSearched holds the sessions whose pull requests were searched for
+	// in the last prSearchEvery, and prSearches each member's
+	// *rate.Limiter of those searches.
+	prSearched, prSearches sync.Map
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a
 	// flood relayed by an edge cannot shed direct and tailnet clients.
 	handshakes     chan struct{}
@@ -554,6 +558,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer s.wg.Done()
 		s.replayHandoffOutbox(serveCtx, outbox, rooms, evidenceCapture)
 	}()
+	s.followReports(serveCtx)
 	s.mu.Unlock()
 
 	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
@@ -650,7 +655,8 @@ func (s *Server) isClosed() bool {
 }
 
 // authCtx is the context the publickey callback derives its store lookup
-// from: the Serve context once serving, Background before.
+// from, and a pull request search its GitHub calls: the Serve context once
+// serving, Background before.
 func (s *Server) authCtx() context.Context {
 	s.mu.Lock()
 	defer s.mu.Unlock()

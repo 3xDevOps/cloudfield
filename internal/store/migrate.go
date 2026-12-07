@@ -1735,8 +1735,8 @@ CREATE TABLE assistant_settings (
 	// v67: share_view sends the assistant the member's dashboard view context.
 	`ALTER TABLE assistant_settings ADD COLUMN share_view INTEGER NOT NULL DEFAULT 1;`,
 	// v68: insights. Every run status or reason change is kept as a
-	// transition, and every pull request a run opened through run.pr.create
-	// with the state Aether last observed; both go with their run.
+	// transition, and every pull request a run opened with the state Aether
+	// last observed; both go with their run.
 	// swarm_run marks a swarm's worker and integrator runs on the run itself,
 	// so they stay out of top-level counts after their swarm is deleted.
 	`

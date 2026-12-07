@@ -13,7 +13,7 @@ export type ScopedRun = Run & { repo?: string }
 
 const prKey = (run: ScopedRun) => (run.repo ? `${run.id}:${run.repo}` : run.id)
 
-/** The server stores no pull request: every answer here is read from GitHub through the run's own `gh`. */
+/** Every answer here is read from GitHub through the run's own `gh`, not from the pull requests the server records for the run. */
 export interface TrackedPR {
   /** The target a member published to in the Publish dialog, when the checkout's own default would not find it. */
   chosen?: RunPRTarget

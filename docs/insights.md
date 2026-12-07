@@ -55,8 +55,10 @@ A session you stop yourself is abandoned.
 
 A session succeeds when its status is `merged`, a pull request it opened is merged, or its owner chose **Mark complete**.
 
-Only pull requests opened through Cloudfield count. A pull request an agent
-opens with `gh` directly is not counted. A merge is counted only after
+A pull request counts once Cloudfield records it: one opened through
+Cloudfield, or one an agent opened with `gh` whose description ends with
+`Opened from Cloudfield session <session id>`
+([how](coordination.md#native-git-and-pull-requests)). A merge is counted only after
 Cloudfield has seen it. On load, the page checks up to 10 open pull requests
 from your finished sessions against GitHub, so a pull request merged after its
 session finished appears within a moment. An older one can stay `open` until its

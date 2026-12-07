@@ -589,7 +589,10 @@ the same capability and member-authorization checks regardless of transport.
 `run.get` adds `pull_requests`: each pull request the session opened, newest
 first, as the server last recorded it (`repo`, `repository`, `number`, `url`,
 `state`, `merged_at`, `checked_at`), without asking GitHub. `run.pr.status`
-refreshes that record.
+refreshes that record. A pull request the agent opened with `gh` is recorded
+once the server finds it by the session line in its description, after a
+report of the agent or on a `run.close_check`
+([coordination.md](coordination.md#native-git-and-pull-requests)).
 
 `account_member_id` on a session snapshot is the account the session uses.
 `requested_account_member_id` appears only when [usage
@@ -1190,7 +1193,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `kind` | When |
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
-| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not ask GitHub. |
+| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not wait on GitHub: it starts the search for pull requests the agent opened with `gh`, at most once a minute, and a later check reads what it records. |
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
@@ -1949,9 +1952,9 @@ reviewed. The host is explicit, as in every other read, so a `GH_HOST` in
 the session's environment cannot send the merge elsewhere. With `expected_base`
 it first reads the pull request and refuses, without merging, when it now
 targets another base branch: a retarget leaves the head unchanged.
-Without `repository` and `number` it merges the pull request the session most
-recently opened through `run.pr.create`, and fails with `-32602` when there
-is none. A pull request an agent opened with native `gh` must be named.
+Without `repository` and `number` it merges the pull request recorded for the
+session (`run.get` `pull_requests`) that was opened last, and fails with
+`-32602` when there is none.
 It first reads the GitHub login `gh` uses (`identity`) and, like
 `run.pr.create`, refuses when it differs from `expected_login`.
 Afterwards the server reads the pull request from GitHub, also when the
@@ -3404,8 +3407,9 @@ These tell a client what to re-read; none carries the full state.
   ```
 
 - `run.pr`: a pull request recorded for the session was opened through
-  `run.pr.create`, or a `run.pr.status` or `run.pr.merge` read found its
-  state or `merged_at` changed. A read that changes nothing, and a pull
+  `run.pr.create` or found as one its agent opened with `gh`, or a
+  `run.pr.status`, `run.pr.merge` or that search found its state or
+  `merged_at` changed. A read that changes nothing, and a pull
   request the session has no record of, publish nothing. `merged_at` is present
   once GitHub reports the merge. Re-read `run.pr.feedback`.
 

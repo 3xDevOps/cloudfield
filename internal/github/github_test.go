@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
@@ -439,5 +442,90 @@ func TestRepositoryRejectsInvalidOrMismatchedMetadata(t *testing.T) {
 		if err == nil || account != (Account{}) || repo != (Repository{}) {
 			t.Fatal("invalid repository metadata exposed")
 		}
+	}
+}
+
+func TestSessionPullRequestsKeepsTheLoginsPullRequestsWithTheWholeLine(t *testing.T) {
+	item := func(repo string, number int, login, state, pr, body string) string {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"number":%d,"html_url":"https://github.com/%s/pull/%d","state":%q,"repository_url":"https://api.github.com/repos/%s","body":%s,"created_at":"2026-11-30T09:00:00Z","user":{"login":%q}%s}`,
+			number, repo, number, state, repo, encoded, login, pr)
+	}
+	const open, marked = `,"pull_request":{"merged_at":null}`, "Fixes the login.\r\n\r\nOpened from Cloudfield session run-abc\r\n"
+	items := []string{
+		item("Acme/App", 1, "OctoCat", "open", open, marked),
+		item("acme/app", 2, "octocat", "closed", open, marked),
+		item("acme/app", 3, "octocat", "closed", `,"pull_request":{"merged_at":"2026-12-01T10:00:00Z"}`, marked),
+		item("acme/app", 4, "mallory", "open", open, marked),
+		item("acme/app", 5, "octocat", "open", open, "Opened from Cloudfield session run-abcd"),
+		item("acme/app", 6, "octocat", "open", open, "Not opened from Cloudfield session run-abc"),
+		item("acme/app", 7, "octocat", "open", "", marked),
+	}
+	s, _ := newTestService(t, nativeCredentials(), func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Fatal("search without the member's token")
+		}
+		if r.URL.Path == "/user" {
+			return accountResponse(), nil
+		}
+		query := r.URL.Query()
+		if r.URL.Path != "/search/issues" || query.Get("q") != `is:pr author:octocat in:body "Opened from Cloudfield session run-abc"` ||
+			query.Get("sort") != "created" || query.Get("order") != "asc" || query.Get("per_page") != "100" {
+			t.Fatalf("unexpected search %s", r.URL.Redacted())
+		}
+		return jsonResponse(http.StatusOK, `{"total_count":7,"incomplete_results":false,"items":[`+strings.Join(items, ",")+`]}`), nil
+	})
+	got, err := s.SessionPullRequests(context.Background(), "member-1", "run-abc")
+	opened, merged := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	want := []SessionPullRequest{
+		{Repository: "acme/app", Number: 1, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/Acme/App/pull/1", State: "open"}},
+		{Repository: "acme/app", Number: 2, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/acme/app/pull/2", State: "closed"}},
+		{Repository: "acme/app", Number: 3, CreatedAt: opened, PullRequest: PullRequest{URL: "https://github.com/acme/app/pull/3", State: "merged", MergedAt: &merged}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("session pull requests = %+v, %v; want the login's pull requests with the whole line %+v", got, err, want)
+	}
+}
+
+func TestSessionPullRequestsErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response *http.Response
+		is       func(error) bool
+	}{
+		{"rate limit", func() *http.Response {
+			r := jsonResponse(http.StatusForbidden, `{"message":"API rate limit exceeded"}`)
+			r.Header.Set("X-RateLimit-Remaining", "0")
+			return r
+		}(), func(err error) bool {
+			var limited *RateLimitError
+			return errors.As(err, &limited) && strings.Contains(err.Error(), "github: API rate limit: HTTP 403 Forbidden")
+		}},
+		{"server error", jsonResponse(http.StatusBadGateway, ""), func(err error) bool {
+			var api *APIError
+			return errors.As(err, &api) && err.Error() == "github: API request: HTTP 502 Bad Gateway"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestService(t, nativeCredentials(), func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/user" {
+					return accountResponse(), nil
+				}
+				return tc.response, nil
+			})
+			if prs, err := s.SessionPullRequests(context.Background(), "member-1", "run-abc"); prs != nil || !tc.is(err) {
+				t.Fatalf("search answered %s = %+v, %v", tc.name, prs, err)
+			}
+		})
+	}
+	s, _ := newTestService(t, "", func(*http.Request) (*http.Response, error) {
+		t.Fatal("searched without a login")
+		return nil, nil
+	})
+	if _, err := s.SessionPullRequests(context.Background(), "member-1", "run-abc"); !errors.Is(err, ErrNoLogin) {
+		t.Fatalf("search without a login = %v, want ErrNoLogin", err)
 	}
 }
