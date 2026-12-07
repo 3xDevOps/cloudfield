@@ -1,14 +1,17 @@
-import type { ReactNode } from 'react'
-import { CircleAlert, CloudOff, Hourglass, KeyRound, LogIn, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
+import { useState, type ReactNode } from 'react'
+import { CircleAlert, CloudOff, Hourglass, KeyRound, LoaderCircle, LogIn, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { edgeHost } from '@/lib/format'
+import { api, type Api } from '@/lib/api'
+import { edgeHost, message } from '@/lib/format'
+import { savedServers, switchServer } from '@/lib/saved-servers'
 import { isApprovalCode, shellQuote } from '@/lib/shell'
-import { useCommandName } from '@/store/hooks'
+import { useStore } from '@/store'
+import { useCapability, useCommandName } from '@/store/hooks'
 import type { UnreachableKind } from '@/store/server'
 type ConnectionErrorProps = {
   kind: UnreachableKind | null
@@ -23,6 +26,7 @@ type ConnectionErrorProps = {
   /** The edge address dialed refused as retired; the error carries its text. */
   retired?: boolean
   onRetry: () => void
+  client?: Api
 }
 
 type ErrorCopy = {
@@ -302,8 +306,28 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
  * rather than sitting inside it: an empty sidebar and an empty board around
  * a toast tell the user nothing about what broke or what to do next.
  */
-export function ConnectionError({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry }: ConnectionErrorProps) {
+export function ConnectionError({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry, client = api }: ConnectionErrorProps) {
   const cli = useCommandName()
+  const caps = useCapability()
+  const link = useStore((s) => s.linkStatus)
+  const [switching, setSwitching] = useState<string | null>(null)
+  const [switchError, setSwitchError] = useState<string | null>(null)
+  // Switching goes through the local gateway, which a dead token or a stopped gateway cannot reach.
+  const local = !dead && kind !== 'gateway'
+  const servers = local && caps.hasLocal('link.switch') ? savedServers(link) : []
+  const current = servers.find((server) => server.active)
+  const others = servers.filter((server) => !server.active)
+
+  const switchTo = async (name: string) => {
+    setSwitchError(null)
+    setSwitching(name)
+    try {
+      await switchServer(client, name)
+    } catch (err) {
+      setSwitchError(message(err))
+      setSwitching(null)
+    }
+  }
   const content = copyFor({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry }, cli)
   const Icon = content.icon
 
@@ -324,6 +348,9 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
             <h1 id="connection-error-title" className="text-title leading-5">
               {content.title}
             </h1>
+            {current && others.length > 0 && (
+              <p className="mt-0.5 truncate text-ui-sm text-muted">{current.addr ? `${current.label} · ${current.addr}` : current.label}</p>
+            )}
           </div>
         </header>
 
@@ -334,10 +361,37 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
 
           {content.action && (
             <div>
-              <Button type="button" size="sm" variant={content.quietAction ? 'secondary' : 'primary'} onClick={onRetry}>
+              <Button type="button" size="sm" variant={content.quietAction ? 'secondary' : 'primary'} disabled={switching !== null} onClick={onRetry}>
                 <RefreshCw aria-hidden />
                 {content.action}
               </Button>
+            </div>
+          )}
+
+          {others.length > 0 && (
+            <div className="min-w-0 border-t border-seam pt-3">
+              <h2 className="text-ui font-medium">Use another server</h2>
+              <ul aria-label="Other saved servers" className="flex min-w-0 flex-col">
+                {others.map((server) => (
+                  <li key={server.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
+                    <span className="shrink-0">{server.label}</span>
+                    <span className="min-w-0 flex-1 truncate text-muted">{server.addr}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="shrink-0"
+                      aria-label={`Switch to ${server.label}`}
+                      disabled={switching !== null}
+                      onClick={() => void switchTo(server.name)}
+                    >
+                      {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
+                      {switching === server.name ? 'Switching…' : 'Switch'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              {switchError && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed select-text">{switchError}</p>}
             </div>
           )}
 

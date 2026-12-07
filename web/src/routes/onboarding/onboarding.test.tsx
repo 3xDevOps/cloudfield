@@ -309,6 +309,19 @@ describe('onboarding wizard', () => {
     expect(await screen.findByText(/^Linked to/)).toBeDefined()
   })
 
+  it('does not call a saved server that is not answering connected', async () => {
+    const client = fakeApi({
+      localLinkStatus: vi.fn(async () => ({ server_configured: true, linked: false, addr: 'home:2222', user: 'alice', repo: '' })),
+    })
+    seed({ unreachable: 'server' })
+    onTestFinished(() => void useStore.setState({ unreachable: null }))
+    render(<OnboardingRoute params={{ link: 'another' }} client={client} />)
+
+    const callout = (await screen.findByText(/^Linked to/)).closest('[data-slot="callout"]')
+    expect(callout?.textContent).toContain('Linked, but not answering')
+    expect(screen.queryByText('Connected')).toBeNull()
+  })
+
   it('shows a configured server without a repository and opens the repository choice', async () => {
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => ({
