@@ -174,9 +174,10 @@ Run these before you open a pull request:
 pinned toolchain can flag files CI accepts. Check with the pinned one:
 `"$(GOTOOLCHAIN=go1.26.11 go env GOROOT)/bin/gofmt" -l .`
 
-Then run the suites for what you changed: `make test-integration` (real
-Docker and git) for server work that touches containers, git or storage, and
-`make test-e2e` for dashboard flows.
+The slower suites run in CI, so you need not run them before you open a
+pull request. Run one locally to reproduce or debug a failure:
+`make test-integration` (real Docker and git) for server work that touches
+containers, git or storage, and `make test-e2e` for dashboard flows.
 [docs/testing.md](docs/testing.md#which-suite-to-run) maps each kind of
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 

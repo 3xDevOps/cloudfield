@@ -1,4 +1,4 @@
-<!-- First line: the goal, in one sentence. Over about 400 changed lines: why it cannot be split. -->
+<!-- First line: the goal, in one sentence. One task, one pull request. -->
 
 ## What it looks like
 
@@ -11,7 +11,7 @@ Commands: docs/testing.md, "Pictures for a pull request". A CLI change: a termin
 | Desktop | | |
 | Phone | | |
 
-<!-- A flow: one GIF, at most 20 seconds, recorded from its end-to-end spec. -->
+<!-- Optional for a flow: one GIF, at most 20 seconds, recorded from its end-to-end spec. -->
 
 <!-- Two lines of plain words: what a person can now do. -->
 
