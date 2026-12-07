@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { ArrowUpCircle, Keyboard, Plus, User } from '@/components/icons'
+import { ArrowUpCircle, ChevronsUpDown, Keyboard, Plus, User } from '@/components/icons'
 import { ConnectionDot, useConnectionWord } from '@/components/shell/connection'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -90,7 +90,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
           <Button
             variant="ghost"
             hint={word}
-            aria-label={shown ? `${name}, ${word}, server ${shown.label}` : `${name}, ${word}`}
+            aria-label={shown ? `${name}, server ${shown.label}, ${word}` : `${name}, ${word}`}
             className={cn('w-full justify-start', shown && 'h-auto py-1')}
           >
             {self ? (
@@ -104,6 +104,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
               <span className="truncate text-text">{name}</span>
               {shown && <span className="truncate text-ui-sm text-muted">{shown.label}</span>}
             </span>
+            {shown && servers.length > 1 && <ChevronsUpDown className="text-muted" />}
             <ConnectionDot />
           </Button>
         </MenuTrigger>

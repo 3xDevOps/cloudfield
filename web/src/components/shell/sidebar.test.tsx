@@ -983,7 +983,7 @@ describe('update notice and footer', () => {
     })
     afterEach(() => vi.unstubAllGlobals())
     const open = async () => {
-      fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, Connecting, server lab' }), { key: 'Enter' })
+      fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }), { key: 'Enter' })
       return within(await screen.findByRole('menu'))
     }
 

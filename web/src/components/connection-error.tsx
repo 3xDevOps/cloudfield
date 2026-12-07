@@ -371,28 +371,26 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
           {others.length > 0 && (
             <div className="min-w-0 border-t border-seam pt-3">
               <h2 className="text-ui font-medium">Use another server</h2>
-              {others.length > 0 && (
-                <ul aria-label="Other saved servers" className="flex min-w-0 flex-col">
-                  {others.map((server) => (
-                    <li key={server.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
-                      <span className="shrink-0">{server.label}</span>
-                      <span className="min-w-0 flex-1 truncate text-muted">{server.addr}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="shrink-0"
-                        aria-label={`Switch to ${server.label}`}
-                        disabled={switching !== null}
-                        onClick={() => void switchTo(server.name)}
-                      >
-                        {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
-                        {switching === server.name ? 'Switching…' : 'Switch'}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <ul aria-label="Other saved servers" className="flex min-w-0 flex-col">
+                {others.map((server) => (
+                  <li key={server.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
+                    <span className="shrink-0">{server.label}</span>
+                    <span className="min-w-0 flex-1 truncate text-muted">{server.addr}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="shrink-0"
+                      aria-label={`Switch to ${server.label}`}
+                      disabled={switching !== null}
+                      onClick={() => void switchTo(server.name)}
+                    >
+                      {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
+                      {switching === server.name ? 'Switching…' : 'Switch'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
               {switchError && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed select-text">{switchError}</p>}
             </div>
           )}
