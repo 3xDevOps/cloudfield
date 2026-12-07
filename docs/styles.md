@@ -54,9 +54,13 @@ Other scripts and symbols outside those ranges still use platform fallbacks.
 The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
-The header shows the Cloudfield mark alone, 28px square with no tile behind
-it: `web/public/cloudfield-mark.svg`, white, in the dark theme and
-`cloudfield-mark-for-light-backgrounds.svg`, black, in the light one. Both draw
+The header shows the Cloudfield mark at its right end, 24px square with no
+tile behind it, beside the server's release tag, `v0.9.0` (or `dev` for a
+build from no tag), cut to 112px, with the whole version on hover; the
+desktop app's window controls follow past a seam.
+The mark is `web/public/cloudfield-mark.svg`,
+white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
+black, in the light one. Both draw
 the c with nine outer and seven inner segments, alternating solid and hollow,
 around a centre dot. The dot is the centre of the file, so centring the image
 in the header row puts it on the navigation buttons' centre line.
@@ -490,7 +494,7 @@ the file's own viewBox, so both sit the same.
 Use compact workbench geometry rather than landing-page ornament:
 
 - A branded header with horizontal navigation; destinations that do not fit
-  move into **More navigation**, except Board. One sidebar, 260px
+  move into **More navigation**, except Home. One sidebar, 260px
   by default and resizable from 220px to 400px; under 768px it is a side
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
 - 44px view headers (`PaneHeader`), 32px terminal
@@ -553,7 +557,7 @@ Use compact workbench geometry rather than landing-page ornament:
   slot and the action). A Needs you reason reads in the text colour, the
   others in `muted`, never with a second dot or a **New** pill. From 365px
   of card width (`@container`) the description and footer indent under the
-  title. See [Dashboard SPA: Board](dashboard-frontend.md#board).
+  title. See [Dashboard SPA: Home page](dashboard-frontend.md#home-page).
 - Board's **Map** draws its own compact cards (288×128 by default, larger
   for the larger text sizes, 20px taller on a coarse pointer) on a
   `bg-chrome` canvas: `bg-canvas` with `shadow-card`, a 22px `bg-chrome` agent
@@ -594,10 +598,11 @@ control** or **Release** ([terminal.md](terminal.md)). A session shell adds
 ## Shell, palette and focus
 
 The shell has a branded navigation header above one sidebar and the content
-view, with no icon rail or status bar. The Cloudfield logo sits at its
-left; Board through Templates follow as horizontal `ListRow`s. Measure
+view, with no icon rail or status bar. Home through Activity start it as
+horizontal `ListRow`s; the Cloudfield logo and the server's version in
+`text-ui-xs` muted sit at its right end. Measure
 available width rather than assuming every label fits a breakpoint, and
-keep Board outside the overflow menu. The header and sidebar use
+keep Home outside the overflow menu. The header and sidebar use
 `bg-chrome` with seams against the content; navigation rows have muted icons
 and the open page in `bg-selection`. **New session** at the sidebar's top is the
 only filled button in the shell.
@@ -766,7 +771,7 @@ literal time or curve.
 - `web/src/lib/flip.ts` glides reordered items, translating only, for short
   lists the viewer reorders; never a virtualized list. The one store-driven
   use is Board moving at most eight cards between columns; see
-  [Board](dashboard-frontend.md#board).
+  [Home page](dashboard-frontend.md#home-page).
 - Session tiles glide their rectangle, position and size, on
   `--duration-glide` / `--ease-glide` when a split, close, move, maximize or
   restore changes the layout. A tile's body takes its final width at once and

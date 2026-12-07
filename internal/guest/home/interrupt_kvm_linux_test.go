@@ -60,7 +60,7 @@ func TestKVMSignalDuringACallDoesNotFailIt(t *testing.T) {
 	t.Cleanup(g.Stop)
 	if err = Mount(mnt, func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = unix.Unmount(mnt, unix.MNT_DETACH) })

@@ -566,6 +566,26 @@ text also after the session changed hands; a pack recorded without its member go
 to the session's owner only if the session was never handed off. Either
 reads it only when they may read everything it named.
 
+Removing a note takes it out of everything the server holds and out of
+every session's files and unsent messages; it cannot take it out of what
+an agent has already read. A handoff, a switch-off or a removed note
+does not make a running agent forget what it received: what was given
+to a session stays with that session, in its agent's context, its launch
+command and its recordings, until the session is deleted with
+`cfd delete <session-id>`. A pack's record stays after a switch-off or a
+handoff, readable as above. What an agent was given, such as an
+Enhanced Claude Code session's system prompt or a session VM's saved
+memory, is the agent's own state, like its conversation. For an agent
+whose instructions ride the task (Gemini, Cursor, Antigravity or a
+custom command), the pack is part of the command that starts the agent
+and is not stored in the session's task. A Standard
+session's terminal recording, which every member with View on the
+session reads, can show a pack that rode the task or that the agent's
+interface printed. Transcripts and terminal recordings of sessions that
+already received a note keep it until the session is deleted with
+`cfd delete <session-id>`
+([what removing a note reaches](knowledge.md#what-removing-a-note-reaches)).
+
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an

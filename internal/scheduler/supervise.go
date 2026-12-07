@@ -933,7 +933,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				if lifecycle != nil {
 					lifecycle.lifecycleMu.Unlock()
 				}
-				s.cleanupFailed(r.ID, *fresh.FinishedAt, gcErr)
+				s.cleanupFailed(ctx, fresh, gcErr)
 				continue
 			}
 			s.mu.Lock()

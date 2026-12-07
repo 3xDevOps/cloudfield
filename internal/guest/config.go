@@ -113,6 +113,9 @@ type Mount struct {
 	Target   string
 	ReadOnly bool
 	Overlay  bool
+	// Pinned, for a home mount of one file over its own path, has the
+	// helper hold a truncate to zero of it until the first write.
+	Pinned bool
 	// Seed, for a state mount, names files under Target that the helper
 	// copies into Source at every boot, from what Target shows before this
 	// mount covers it; a file missing there is removed from Source.
@@ -176,6 +179,8 @@ func (c Config) KernelArgs(base string) (string, error) {
 			arg += ",ro"
 		case m.Overlay:
 			arg += ",overlay"
+		case m.Pinned:
+			arg += ",pinned"
 		}
 		args = append(args, arg)
 		for _, f := range m.Seed {
@@ -261,8 +266,8 @@ func (c *Config) parseArg(key, value string) error {
 	case "aether.search":
 		c.network().Search = fields
 	case "aether.mount":
-		if len(fields) != 3 && (len(fields) != 4 || (fields[3] != "ro" && fields[3] != "overlay")) {
-			return errors.New("want <volume>,<source>,<target>[,ro|,overlay]")
+		if len(fields) != 3 && (len(fields) != 4 || (fields[3] != "ro" && fields[3] != "overlay" && fields[3] != "pinned")) {
+			return errors.New("want <volume>,<source>,<target>[,ro|,overlay|,pinned]")
 		}
 		source, err := url.PathUnescape(fields[1])
 		if err != nil {
@@ -276,7 +281,7 @@ func (c *Config) parseArg(key, value string) error {
 		if len(fields) == 4 {
 			option = fields[3]
 		}
-		c.Mounts = append(c.Mounts, Mount{Volume: Volume(fields[0]), Source: source, Target: target, ReadOnly: option == "ro", Overlay: option == "overlay"})
+		c.Mounts = append(c.Mounts, Mount{Volume: Volume(fields[0]), Source: source, Target: target, ReadOnly: option == "ro", Overlay: option == "overlay", Pinned: option == "pinned"})
 	case "aether.seed":
 		if len(fields) != 2 {
 			return errors.New("want <target>,<file>")

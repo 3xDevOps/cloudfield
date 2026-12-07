@@ -573,7 +573,7 @@ published once the bound is raised. Every copy of a VM's commits, into that
 store, on into the workspace repository, or for the final commit, brings at
 most 4 GiB whatever the bound, `0` included, and must leave 128 MiB of the
 data disk free. A copy into the store over that fails with its own error in
-the server log, and cleanup does not wait for that HEAD. A publish from the
+the server log, and cleanup keeps the checkout disk for that HEAD. A publish from the
 store over it fails with its own error and the commits stay in the store. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):

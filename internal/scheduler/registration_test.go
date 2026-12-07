@@ -25,6 +25,8 @@ type recordingCoordinator struct {
 
 	mu    sync.Mutex
 	files map[domain.RunID]map[string][]byte
+	// onProvision, when set, runs once a run's files are written.
+	onProvision func()
 }
 
 func (r *recordingCoordinator) Provision(ctx context.Context, run domain.RunID, files map[string][]byte) (string, error) {
@@ -39,6 +41,9 @@ func (r *recordingCoordinator) Provision(ctx context.Context, run domain.RunID, 
 		if err := os.WriteFile(filepath.Join(dir, name), body, 0o444); err != nil {
 			return "", err
 		}
+	}
+	if r.onProvision != nil {
+		r.onProvision()
 	}
 	return dir, nil
 }
