@@ -304,7 +304,10 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	if cleanup != nil {
 		// cleanup removes the checkout: its work must be on the run branch.
 		req.Uncaptured = func(ctx context.Context, refusal error) error {
-			if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil {
+			commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
+			_, commitErr := s.commitAll(commitCtx, run, "wip: "+taskLine(r.Task))
+			cancel()
+			if commitErr != nil {
 				return fmt.Errorf("scheduler: commit uncaptured checkout: %w", commitErr)
 			}
 			// Not the ordinary publish: the session has ended, and a member may
@@ -344,7 +347,10 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		// No retry can capture a checkout that is gone. Extra repositories
 		// may still hold work, so it is published before what remains of
 		// the run is removed.
-		if _, commitErr := s.commitAll(ctx, run, "wip: "+taskLine(r.Task)); commitErr != nil && !onlyCheckoutNotFound(commitErr) {
+		commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
+		_, commitErr := s.commitAll(commitCtx, run, "wip: "+taskLine(r.Task))
+		cancel()
+		if commitErr != nil && !onlyCheckoutNotFound(commitErr) {
 			return fmt.Errorf("scheduler: commit extra repositories: %w", commitErr)
 		}
 		if publishErr := s.cfg.Git.PublishKept(ctx, run); publishErr != nil {

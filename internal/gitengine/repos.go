@@ -218,6 +218,7 @@ func (e *Engine) RemoveRunHistory(ctx context.Context, run domain.RunID) error {
 
 // FetchRunBranch copies branch of workspace ws into run into's checkout as
 // ref, and returns the commit. The branch outlives the run that made it.
+// It waits, within ctx, for the check of the checkout's objects.
 func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error) {
 	dst, err := e.readRunMeta(into)
 	if err != nil {
@@ -268,8 +269,10 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	copies := objectCopies{dir: filepath.Join(scratch, "copies")}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(reader, "objects"), &copies); err != nil {
+	if err = e.untilChecked(ctx, into, func() error {
+		_, readerErr := e.scratchObjects(ctx, reader, checkout, into)
+		return readerErr
+	}); err != nil {
 		return "", err
 	}
 	shallow, err := checkoutShallow(gitDir)
@@ -313,7 +316,10 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = same(); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	if err = linkCheckoutObjects(ctx, objects, filepath.Join(check, "objects"), &copies); err != nil {
+	if err = e.untilChecked(ctx, into, func() error {
+		_, readerErr := e.scratchObjects(ctx, check, checkout, into)
+		return readerErr
+	}); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	if _, err = e.git(ctx, check, "cat-file", "-e", commit+"^{tree}"); err != nil {

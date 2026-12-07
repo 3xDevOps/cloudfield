@@ -192,6 +192,59 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 	}
 }
 
+// untilChecked runs read again each time it fails with ErrObjectsChecking,
+// until ctx ends: once run's pack check ended, once a check turn came to
+// run, or, when neither is awaited, after a pause that doubles up to a
+// second. A check that ended with an error gives that error. A check ends
+// by its own limit. Under the engine locks it waits for nothing.
+func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func() error) error {
+	c := e.objectCheckOf(run)
+	pause := 50 * time.Millisecond
+	var seen chan struct{}
+	for {
+		err := read()
+		if !errors.Is(err, ErrObjectsChecking) || holdsEngineLocks(ctx) {
+			return err
+		}
+		c.mu.Lock()
+		done := c.done
+		c.mu.Unlock()
+		e.checkTurns.mu.Lock()
+		place := c.place
+		e.checkTurns.mu.Unlock()
+		// A turn given and not yet taken stays closed until it passes on.
+		if place != nil && place == seen {
+			select {
+			case <-place:
+				place = nil
+			default:
+			}
+		}
+		seen = place
+		var paused <-chan time.Time
+		if done == nil && place == nil {
+			paused = time.After(pause)
+			pause = min(2*pause, time.Second)
+		}
+		select {
+		case <-done:
+			c.mu.Lock()
+			checkErr := c.err
+			c.mu.Unlock()
+			if checkErr != nil {
+				return checkErr
+			}
+		case <-place:
+		case <-paused:
+		case <-ctx.Done():
+			if errors.Is(err, ctx.Err()) {
+				return err
+			}
+			return fmt.Errorf("%w: %w", err, ctx.Err())
+		}
+	}
+}
+
 // checkPacks records each pack that passed or was refused, a check past its
 // limit as a refusal; any other error fails only this check.
 func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) error {
