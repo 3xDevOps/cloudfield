@@ -418,6 +418,16 @@ mounted. It is package `internal/guest/home`, API
   inside the writing VM, which see the file empty while the truncate is
   held, and Docker servers. Sessions on another machine mount no home
   files.
+
+  A reader outside the writing VM can still get the new bytes followed by
+  the old tail, or a short read, while the rewrite is in progress.
+  Measured on a KVM test machine with one VM rewriting a pinned file
+  about 40 times a second, alternating 182,160 and 120,000 bytes, and two
+  readers reading in a loop: no empty read in 3,385,404; on the host
+  2,439 mixed and 4,742 short reads in 3,042,678; in another VM 31 mixed
+  and 42 short in 342,726. Without the held truncate the same run found
+  the file empty in 2,435,397 of 2,997,929 host reads and 8,466 of 80,517
+  reads in another VM.
 - A VM created before its server marked pinned logins gets the mark at its
   next cold start, when no handle of the file is alive in it: the start
   marks, in the VM's stored record, each mount a plan made now would mark

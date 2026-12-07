@@ -1988,7 +1988,9 @@ everything that reads it: your other sessions and Environment terminal,
 sessions on your shared account, and the server.
 
 When the new content is shorter, a reader outside the VM can read the new
-bytes followed by the end of the old content for a moment.
+bytes followed by the end of the old content for a moment. A read can also
+come back short; [vm-guest.md](vm-guest.md#the-file-service) has the measured
+rates.
 
 - An agent that reads it then can act as signed out until it reads the file
   again, while other sessions on the same login keep working.
