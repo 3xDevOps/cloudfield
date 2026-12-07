@@ -631,9 +631,8 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			var vmHead string
 			if vmHead, err = g.Head(ctx, string(run)); err != nil {
 				err = fmt.Errorf("ask its VM for its HEAD: %w", vmErr(err))
-			} else if _, err = e.publishVMHead(ctx, run, meta, vmHead); errors.Is(err, ErrSnapshotStorageLimit) {
-				// The stored state decides: no copy can bring this HEAD.
-				err = nil
+			} else {
+				_, err = e.publishVMHead(ctx, run, meta, vmHead)
 			}
 		}
 	}
@@ -642,6 +641,9 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		store, head, reported, err = e.stagedHead(ctx, run, meta)
 		if err == nil && reported != "" && reported != head {
 			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
+		}
+		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
+			err = errors.New(string(refused))
 		}
 		if failed, readErr := os.ReadFile(filepath.Join(store, vmCommitRefusedFile)); err == nil && readErr == nil {
 			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
@@ -931,8 +933,16 @@ func recordVMHead(run domain.RunID, store, head string) error {
 	if err := os.WriteFile(filepath.Join(store, vmReportedFile), []byte(head+"\n"), 0o600); err != nil {
 		return fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
 	}
+	if err := os.Remove(filepath.Join(store, vmCopyRefusedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("gitengine: forget the refused copy of session %s: %w", run, err)
+	}
 	return nil
 }
+
+// vmCopyRefusedFile, in a VM session's store, holds the error of a copy of
+// the VM's HEAD over what one copy may bring. That HEAD is on the VM's disk
+// alone, which cleanup keeps until the VM reports another.
+const vmCopyRefusedFile = "copy-refused"
 
 // publishStaged publishes, from the session's store alone, the HEAD a VM's
 // last publish staged there, when it is ahead of the run branch: the VM may

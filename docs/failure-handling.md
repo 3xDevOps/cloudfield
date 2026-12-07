@@ -2665,9 +2665,10 @@ A commit of a running VM's changes that fails, such as the session's final
 commit, writes its error to `checkouts/<run-id>.diffsnap/commit-refused`,
 and the disk is kept until a later commit succeeds, with the error `the
 server's commit of its VM's changes failed, so they are on the VM's disk
-alone: <error>`. A HEAD over the 4 GiB one copy from a VM may bring is not waited for
-([Push and publish bounds](teams.md#push-and-publish-bounds)), and its disk
-goes. The first time after a server start that a removal keeps the
+alone: <error>`. A HEAD over the 4 GiB one copy from a VM may bring
+([Push and publish bounds](teams.md#push-and-publish-bounds)) writes that
+copy's error to `checkouts/<run-id>.diffsnap/copy-refused`, and the disk is
+kept with that error until the VM reports another HEAD. The first time after a server start that a removal keeps the
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. Deleting the session frees such a disk.
 

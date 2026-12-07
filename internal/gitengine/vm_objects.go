@@ -29,10 +29,10 @@ import (
 // into the session's store or on into the workspace repository, whatever
 // the workspace's bound. Each copy reserves its cap of the free disk up
 // front, so a bound of its own, unlimited included, must not size it.
-const (
-	maxVMPackBytes    = MaxSnapshotInputBytes
-	maxVMHistoryBytes = 4 << 30
-)
+const maxVMPackBytes = MaxSnapshotInputBytes
+
+// maxVMHistoryBytes is a variable only so a test can reach it without 4 GiB.
+var maxVMHistoryBytes int64 = 4 << 30
 
 // guestReceiveAllocLimit caps a single allocation in any git command that
 // indexes objects a VM sent. index-pack streams a blob larger than it rather
