@@ -2060,8 +2060,9 @@ memory checks as a launch, and a saved VM must fit its saved memory
 needs 1 GiB free but not what a launch keeps free
 ([Recover from disk pressure](#recover-from-disk-pressure)). A refused or
 failed wake returns its
-error to the request that caused it, keeps the session asleep and shows the
-error under **Asleep since**. A container's wake never starts a new
+error to the request that caused it, keeps the session asleep and shows a
+one-row **Wake failed** notice on the session's page with the start of the
+error; select the row for the whole error. A container's wake never starts a new
 conversation: when the agent cannot restore its own, every wake fails with
 the agent's error; launch a new session on the session's branch, which is
 kept with its checkout.
@@ -2076,7 +2077,7 @@ the wake for unread mail or a met wait condition, which the server asks for
 every 30 seconds, the memory guard's wake of a VM it saved and the wake
 that closes a session idle for days. A wake you ask for is always tried at
 once: a message, **Wake**, `cfd resume`, `cfd ssh`, a terminal
-or a model change. The error under **Asleep since**, and `wake failed` in
+or a model change. The whole error under **Wake failed**, and `wake failed` in
 `cfd sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
 not wake the session on its own again before <time>; a message, or a wake
 you ask for, tries at once.` Mail and wait notices stay unread in the

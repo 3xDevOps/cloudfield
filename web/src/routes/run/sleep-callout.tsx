@@ -63,9 +63,10 @@ export function SleepCallout({ run }: { run: RunRecord }) {
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <WorkGroup
-              summary={<><span className={cn('font-medium', toneClasses('failed').text)}>Wake failed</span>{!open && <> · {failure}</>}</>}
+              summary={<span className="line-clamp-2"><span className={cn('font-medium', toneClasses('failed').text)}>Wake failed</span>{!open && <> · {failure}</>}</span>}
               expanded={open}
               controls={aboutID}
+              wrap
               onToggle={() => setOpen(!open)}
             />
           </div>
