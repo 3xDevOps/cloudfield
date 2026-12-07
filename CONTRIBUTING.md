@@ -157,7 +157,9 @@ The server needs Linux, Docker and systemd; see
 
 ## Test your change
 
-Run these before you open a pull request:
+Pull request CI runs these. Before you open a pull request, run the ones
+that cover what you changed, narrowed to your own tests (`go test -run`)
+where you can:
 
 | Command | Catches |
 | --- | --- |

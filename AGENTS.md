@@ -165,8 +165,9 @@ ignores it, so copy it and fill in the copy:
 
 - The first line states the goal in one sentence. The change does not grow
   past that goal. One task ships as one pull request; more than one needs
-  the go-ahead of the person who gave the task. Size alone is no reason to
-  split.
+  the go-ahead of the person who gave the task, and a plan they approved is
+  that go-ahead for the cut it names. A brief that names two unrelated
+  changes is two tasks. Size alone is no reason to split.
 - A change to what a person sees has `## What it looks like` as its first
   heading: dark-mode screenshots at desktop and phone width, before and
   after where there was a before, shown inline; then two lines of plain
@@ -207,14 +208,18 @@ Many sessions share the same CI runners.
   (`make vet-client`); the Windows client tests themselves run only on
   the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
-- Locally, run the narrowest check that proves your change: `go test -run`
-  on the tests you added or touched, `make public-audit` for docs
-  ([docs/testing.md](docs/testing.md) maps each area to its checks). Pull
-  request CI and the merge queue run the full suites on faster machines;
-  run one locally only to reproduce a failure CI reported. Where a failure
-  in the queue would hold up the entries behind yours, as for a change to
-  the integration suites themselves, `gh workflow run ci-ready.yml --ref
-  <branch>` runs the integration and end-to-end jobs on your branch first.
+- Locally, run the check [docs/testing.md](docs/testing.md#which-suite-to-run)
+  maps to your change, narrowed to the tests you added or touched
+  (`go test -run`) where it can be. Skip a full suite that pull request CI
+  or the merge queue runs for you (Go unit tests, integration, dashboard
+  end-to-end, VM tests); run one locally only to reproduce a failure CI
+  reported. No job before `main` runs the Assistant eval, the Session
+  prompt eval, `make android`, the edge image or the Windows client tests,
+  so run the one your change touches. Where a failure in the queue would
+  hold up the entries behind yours, as for a change to the integration
+  suites themselves,
+  `gh workflow run ci-ready.yml --ref <branch>` runs the integration and
+  end-to-end jobs on your branch first.
 - Mark the pull request ready (`gh pr ready <n>`) only when it is done;
   then the merge gate applies.
 - The merge gate, with no review bot to wait for:
@@ -223,10 +228,13 @@ Many sessions share the same CI runners.
     request, not the author's reasoning). Fix each real finding in this
     pull request, not in a new one, and answer the rest with a reason in
     the pull request description.
-  - A second fresh reviewer from another model family joins round 1 only
-    for a change to concurrency, authorization, stored data, or message or
-    wake delivery, or a diff over about 400 lines. Every other pull request
-    has one reviewer.
+  - A second fresh reviewer from another model family, such as an `omp` or
+    `codex` subsession on an OpenAI model
+    ([docs/teams.md](docs/teams.md#subsessions)), joins round 1 only for a
+    change to concurrency, authorization, stored data, or message or wake
+    delivery, or a diff over about 400 lines. Where no such agent is
+    available, a second fresh Opus reviewer takes its place. Every other
+    pull request has one reviewer.
   - A finding is real only when it has all three: a failing scenario traced
     in the code or text the pull request changes (the inputs, then the
     wrong outcome); it is inside the pull request's stated goal, or is a
