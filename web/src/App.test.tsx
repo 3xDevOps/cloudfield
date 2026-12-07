@@ -161,6 +161,24 @@ describe('App', () => {
     }
   })
 
+  it('keeps Link another server on screen while the saved server cannot answer, and the error page everywhere else', async () => {
+    const previous = useStore.getState()
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } }, hydrated: false, gatewayRestarting: false, paletteDialog: null })
+    const app = render(<App />)
+
+    try {
+      act(() => useStore.setState({ hydrationError: 'dial tcp: connection refused', unreachable: 'server' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Onboarding' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
+
+      act(() => useStore.getState().navigate('board'))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+    } finally {
+      app.unmount()
+      useStore.setState(previous, true)
+    }
+  })
+
   it('puts the required-update gate in place of the connection error the refusal causes', async () => {
     const previous = useStore.getState()
     useStore.setState({ hydrated: false, gatewayRestarting: false, paletteDialog: null })

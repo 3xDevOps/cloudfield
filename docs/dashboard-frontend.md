@@ -472,8 +472,17 @@ top to bottom:
    Its menu holds **Profile** (a dialog: display name, colour, git identity
    and agent account sharing; see [Members, devices and
    Profile](#members-devices-and-profile)), **Keyboard shortcuts**, **Theme**,
-   **Check for updates…**, and a **Team** line with who is online
-   and the spend against workspace budgets.
+   **Check for updates…**, on the local gateway a **Server** group, and a
+   **Team** line with who is online and the spend against workspace
+   budgets. **Server** lists every saved server once (`savedServers` in
+   `web/src/lib/saved-servers.ts`: a server saved both as the top-level
+   link and under a name is one row with the name as its label, and an
+   unnamed one is labelled by its address), with the one the gateway is on
+   checked. Choosing another calls `link.switch` and reloads the
+   dashboard; a refusal is a toast with the gateway's words. **Link
+   another server** opens onboarding's Connect step where the gateway
+   serves `edge.link`. The group stays in reach while the server is
+   unreachable, because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
@@ -1628,7 +1637,13 @@ Removal also repairs the selection and open route before any refresh awaits.
   through an edge and client-to-server on a direct SSH link.
 - **A total failure replaces the shell with one error page.** When nothing has
   hydrated and an error is recorded, `ConnectionError` takes the window
-  instead of an empty sidebar and an empty board behind a toast. Which hop
+  instead of an empty sidebar and an empty board behind a toast. On the
+  local gateway it is never a dead end: under **Use another server** it
+  lists every other saved server with **Switch** (`link.switch`, which
+  dials the server it moves to, so the stopped one is not asked), and
+  **Link another server** opens onboarding's Connect step, which `App`
+  shows without a hydrated server. Neither is offered for an expired
+  dashboard token or a stopped gateway, which cannot answer them. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
   the selected transport, `gateway` says the local `cfd gui` process
@@ -8736,8 +8751,8 @@ Categories:
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the
-  default link, then named ones) with **Switch**, which calls `link.switch`
-  and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
+  same list as the sidebar footer menu's **Server** group) with **Switch**,
+  which calls `link.switch` and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
   **Mirror session files**, which starts and stops a live session's sync overlay
   (`sync.status`). Each row says in one sentence what it does and prefills
   its target read-only: the daemon the linked server and repository, the
@@ -9800,8 +9815,8 @@ that runs a newer release than a client refuses that client
   - **Copy details** copies the versions, the message, the manual command
     and the last error;
   - **Reload**;
-  - **Switch to <name>** for every other server saved with `cfd link
-    --name`, through `link.switch`.
+  - **Switch to <name>** for every other saved server, through
+    `link.switch`.
 
   A dashboard served by the server itself is never gated. It reloads
   instead when the server comes back on a different version, since its

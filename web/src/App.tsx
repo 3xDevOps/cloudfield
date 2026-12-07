@@ -43,6 +43,7 @@ export function App() {
   const resetConnection = useStore((s) => s.resetConnection)
   const dirty = useStore((s) => Object.values(s.drafts).some((draft) => draft.content !== draft.baseContent || draft.saving))
   const onboardingRoute = useStore((s) => s.route.name === 'onboarding')
+  const linkingAnother = useStore((s) => s.route.name === 'onboarding' && s.route.params.link === 'another')
   // The server enforces the floor; this only explains it, and it outranks
   // every other screen because the server refuses everything else.
   const gated = useStore((s) => s.updateRequired !== null || s.update?.client_update_required === true)
@@ -111,8 +112,9 @@ export function App() {
 
   // An in-app update restarts the gateway on purpose, so it is not a total failure.
   // A handed link's Connect step talks only to the local gateway, so a saved
-  // server that cannot answer must not hide it.
-  const blocked = !hydrated && hydrationError !== null && !gatewayRestarting && !(handed && onboardingRoute)
+  // server that cannot answer must not hide it. Linking another server is
+  // the way out when the saved one cannot answer.
+  const blocked = !hydrated && hydrationError !== null && !gatewayRestarting && !(handed && onboardingRoute) && !linkingAnother
 
   useEffect(() => {
     if (!hydrationError || blocked || gated) return

@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ConnectionError } from '@/components/connection-error'
 import { useStore } from '@/store'
-import { updateStatus } from '@/test/fixtures'
+import { fakeApi, updateStatus } from '@/test/fixtures'
 
 describe('ConnectionError', () => {
   it('explains that the Aether server is offline and offers retry', () => {
@@ -217,6 +217,82 @@ describe('ConnectionError', () => {
         screen.getByRole('heading', { name: 'This computer is waiting for approval' }),
       ).toBeDefined()
       expect(screen.getByText(/aether device approve ABCD-EFGH/)).toBeDefined()
+    })
+  })
+
+  describe('with other saved servers', () => {
+    const reload = vi.fn()
+    const local = (verbs: string[]) => ({ gateway: 'local' as const, methods: ['*'], ws: [], local: verbs })
+    beforeEach(() => {
+      reload.mockClear()
+      vi.stubGlobal('location', { ...window.location, reload })
+      useStore.setState({
+        capabilities: local(['link.status', 'link.switch', 'edge.link']),
+        linkStatus: {
+          server_configured: true,
+          linked: false,
+          addr: 'home:2222',
+          user: 'alice',
+          repo: '',
+          default: { name: '', addr: 'home:2222' },
+          links: [{ name: 'lab', addr: 'lab:2222' }],
+        },
+      })
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      useStore.setState({ capabilities: null, linkStatus: null, route: { name: 'board', params: {} } })
+    })
+
+    it('switches to another saved server and reloads onto it', async () => {
+      const client = fakeApi({ localLinkSwitch: vi.fn(async () => ({ active: 'lab' })) })
+      render(<ConnectionError kind="server" dead={false} error={null} onRetry={vi.fn()} client={client} />)
+
+      const others = within(screen.getByRole('list', { name: 'Other saved servers' }))
+      expect(others.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['lablab:2222Switch'])
+      fireEvent.click(others.getByRole('button', { name: 'Switch to lab' }))
+
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+      expect(client.localLinkSwitch).toHaveBeenCalledWith('lab')
+    })
+
+    it('keeps the page and shows the reason when the other server refuses too', async () => {
+      const client = fakeApi({
+        localLinkSwitch: vi.fn(async () => {
+          throw new Error('server unreachable: dial lab:2222: connection refused')
+        }),
+      })
+      render(<ConnectionError kind="server" dead={false} error={null} onRetry={vi.fn()} client={client} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to lab' }))
+
+      expect(await screen.findByText('server unreachable: dial lab:2222: connection refused')).toBeDefined()
+      expect(reload).not.toHaveBeenCalled()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Switch to lab' }).disabled).toBe(false)
+    })
+
+    it('opens the Connect step from Link another server', () => {
+      render(<ConnectionError kind="server" dead={false} error={null} onRetry={vi.fn()} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Link another server' }))
+
+      expect(useStore.getState().route).toEqual({ name: 'onboarding', params: { link: 'another' } })
+    })
+
+    it('offers neither where the gateway cannot answer: a dead token, a stopped gateway, a server-hosted dashboard', () => {
+      const none = () => {
+        expect(screen.queryByRole('list', { name: 'Other saved servers' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Link another server' })).toBeNull()
+      }
+      const dead = render(<ConnectionError kind={null} dead error="a valid gateway token is required" onRetry={vi.fn()} />)
+      none()
+      dead.unmount()
+      const gateway = render(<ConnectionError kind="gateway" dead={false} error={null} onRetry={vi.fn()} />)
+      none()
+      gateway.unmount()
+      useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: [] } })
+      render(<ConnectionError kind="tailnet" dead={false} error={null} onRetry={vi.fn()} />)
+      none()
     })
   })
 })
