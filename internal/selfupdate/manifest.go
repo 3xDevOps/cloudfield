@@ -211,11 +211,26 @@ func (m Manifest) AssetURL(name string) string {
 	return base + "/releases/download/" + m.Version + "/" + name
 }
 
+// Published is the file m publishes under the cloudfield-* name: name
+// itself, else the aether-* name every release from before the rename
+// used. A release that lists neither answers name, so an error names the
+// file a new release publishes.
+func (m Manifest) Published(name string) string {
+	rest, ok := strings.CutPrefix(name, "cloudfield-")
+	if _, listed := m.Assets[name]; listed || !ok {
+		return name
+	}
+	if _, listed := m.Assets["aether-"+rest]; listed {
+		return "aether-" + rest
+	}
+	return name
+}
+
 // DesktopAssetName names the prebuilt Windows desktop app for goarch:
 // electron-builder's win-unpacked directory, zipped with its contents at the
 // root.
 func DesktopAssetName(goarch string) string {
-	return "aether-desktop-windows-" + goarch + ".zip"
+	return "cloudfield-desktop-windows-" + goarch + ".zip"
 }
 
 // Download streams the asset name into f, checks it against the size and

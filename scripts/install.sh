@@ -345,19 +345,19 @@ server) names="aether-server" ;;
 both) names="aether aether-server" ;;
 *) die "unknown component set ${COMPONENTS}" ;;
 esac
-assets=""
-for name in $names; do assets="${assets:+$assets }${name}-${os}-${arch}"; done
 
 curl_get() {
 	curl -sS --fail -L --proto =https --proto-redir =https --connect-timeout 20 --retry 3 "$@"
 }
 
 # get URL FILE saves URL to FILE. It returns 1 only for a 404, an asset that
-# is not published; any other failure is fatal, never a reason to fall back.
+# is not published, and, when the third argument is 403, for a 403, which an
+# object store that hides its listing answers for a file it does not hold.
+# Any other failure is fatal, never a reason to fall back.
 get() {
 	http_status="$(curl_get -o "$2" -w '%{http_code}' "$1" 2>"$tmp/curl.err")" && return 0
 	rc=$?
-	[ "$rc" = 22 ] && [ "$http_status" = 404 ] && return 1
+	case "$rc:$http_status:${3:-}" in 22:404:* | 22:403:403) return 1 ;; esac
 	cat "$tmp/curl.err" >&2
 	if [ "$rc" = 22 ]; then
 		die "cannot download $1: HTTP ${http_status}"
@@ -369,7 +369,8 @@ get() {
 # release CDN catches up.
 get_binary() {
 	tries=0
-	until get "$1" "$2"; do
+	until get "$1" "$2" "${3:-}"; do
+		[ "$http_status" = 404 ] || return 1
 		tries=$((tries + 1))
 		[ "$tries" -le 3 ] || return 1
 		sleep 2
@@ -517,7 +518,7 @@ nightly_refusal() {
 	' "$1"
 }
 
-# verify_signature DIR TAG checks DIR/aether-release.json.sig against
+# verify_signature DIR TAG checks DIR/$mf.sig against
 # RELEASE_KEYS, then, only when TAG is the tag the person named, against
 # NIGHTLY_KEYS. It returns 1, having said why, when this machine has no
 # OpenSSL 3 to check it with; a signature that does not verify is fatal.
@@ -526,16 +527,16 @@ verify_signature() {
 	if [ -z "$major" ] || [ "$major" -lt 3 ]; then
 		found="no openssl"
 		command -v openssl >/dev/null 2>&1 && found="$(openssl version 2>&1 | head -1)"
-		say "warning: aether-release.json.sig not verified: that needs OpenSSL 3 (found: ${found}); checking downloads against checksums.txt and aether-release.json only"
+		say "warning: ${mf}.sig not verified: that needs OpenSSL 3 (found: ${found}); checking downloads against checksums.txt and ${mf} only"
 		return 1
 	fi
-	if ! openssl base64 -d -A -in "$1/aether-release.json.sig" -out "$1/sig.bin" 2>/dev/null ||
+	if ! openssl base64 -d -A -in "$1/${mf}.sig" -out "$1/sig.bin" 2>/dev/null ||
 		[ "$(wc -c <"$1/sig.bin")" -ne 64 ]; then
-		die "aether-release.json.sig for $2 is not a base64 ed25519 signature; not installing it"
+		die "${mf}.sig for $2 is not a base64 ed25519 signature; not installing it"
 	fi
 	for key in $RELEASE_KEYS; do
 		if signed_with "$key" "$1" "$2"; then
-			say "verified aether-release.json.sig for $2 against release key ${key}"
+			say "verified ${mf}.sig for $2 against release key ${key}"
 			return 0
 		fi
 	done
@@ -543,103 +544,155 @@ verify_signature() {
 	[ "$2" != "$named" ] || nightly="$NIGHTLY_KEYS"
 	for key in $nightly; do
 		signed_with "$key" "$1" "$2" || continue
-		why="$(nightly_refusal "$1/aether-release.json" "$2")" ||
-			die "aether-release.json for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
-		say "verified aether-release.json.sig for $2 against nightly key ${key}"
+		why="$(nightly_refusal "$1/${mf}" "$2")" ||
+			die "${mf} for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
+		say "verified ${mf}.sig for $2 against nightly key ${key}"
 		return 0
 	done
-	die "aether-release.json for $2 is not signed by a trusted release key; not installing it"
+	die "${mf} for $2 is not signed by a trusted release key; not installing it"
 }
 
-# signed_with KEY DIR TAG is true when KEY signed DIR/aether-release.json.
+# signed_with KEY DIR TAG is true when KEY signed DIR/$mf.
 # Any failure other than a signature that does not verify is fatal.
 signed_with() {
 	printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$1" >"$2/key.pem"
 	if err="$(openssl pkeyutl -verify -pubin -inkey "$2/key.pem" -rawin \
-		-in "$2/aether-release.json" -sigfile "$2/sig.bin" 2>&1)"; then
+		-in "$2/${mf}" -sigfile "$2/sig.bin" 2>&1)"; then
 		return 0
 	fi
 	case "$err" in
 	*"Signature Verification Failure"*) return 1 ;;
 	esac
-	die "cannot check aether-release.json.sig for $3 with $(openssl version): ${err}"
+	die "cannot check ${mf}.sig for $3 with $(openssl version): ${err}"
 }
 
-# prepare TAG downloads and verifies every asset this install needs from TAG
-# into $tmp/TAG. It returns 1, with the absent file in $missing and a reason
-# in $why, when TAG is not fully published. Integrity failures are fatal.
+# asset_of NAME sets asset to the file the release publishes the binary NAME
+# as, by its checksums.txt: the cloudfield-* name when it lists it, else the
+# aether-* name of a release from before the rename, and the cloudfield-*
+# name when it lists neither.
+asset_of() {
+	asset="cloudfield${1#aether}-${os}-${arch}"
+	if [ -z "$(checksum_of "$dir/checksums.txt" "$asset")" ] &&
+		[ -n "$(checksum_of "$dir/checksums.txt" "$1-${os}-${arch}")" ]; then
+		asset="$1-${os}-${arch}"
+	fi
+}
+
+# fetch_asset NAME downloads $asset into $dir/NAME and checks it against
+# checksums.txt and the signed manifest. It returns 1 when $asset is not
+# served: a 404, or a 403 for a cloudfield-* file, which a mirror that
+# copied only the aether-* files answers.
+fetch_asset() {
+	want="$(checksum_of "$dir/checksums.txt" "$asset")"
+	[ "$(printf '%s\n' "$want" | wc -l)" -eq 1 ] ||
+		die "checksums.txt for ${tag} lists ${asset} more than once"
+	case "$want" in
+	*[!0-9a-f]*) die "checksums.txt for ${tag} has a malformed entry for ${asset}" ;;
+	esac
+	[ "${#want}" -eq 64 ] || die "checksums.txt for ${tag} has a malformed entry for ${asset}"
+	size=""
+	if [ "$signed" = yes ]; then
+		[ "$(manifest_field "$dir/$mf" "$asset" sha256)" = "$want" ] ||
+			die "${mf} and checksums.txt for ${tag} disagree about ${asset}; not installing it"
+		size="$(manifest_field "$dir/$mf" "$asset" size)"
+	fi
+	say "downloading ${asset} ${tag}"
+	forbidden=""
+	case "$asset" in cloudfield-*) forbidden=403 ;; esac
+	get_binary "$url/$asset" "$dir/$1" "$forbidden" || return 1
+	if [ -n "$size" ]; then
+		got="$(wc -c <"$dir/$1" | tr -d ' ')"
+		[ "$got" = "$size" ] ||
+			die "size mismatch for ${asset} ${tag}: expected ${size} bytes, got ${got} (truncated download?)"
+	fi
+	got="$(sha256_of "$dir/$1")"
+	[ "$want" = "$got" ] || die "checksum mismatch for ${asset} ${tag}: expected ${want}, got ${got}"
+}
+
+# prepare TAG downloads and verifies every binary this install needs from
+# TAG into $tmp/TAG, each under its installed name. It returns 1, with the
+# absent file in $missing and a reason in $why, when TAG is not fully
+# published. Integrity failures are fatal.
 prepare() {
 	tag="$1"
 	dir="$tmp/$1"
 	url="${BASE_URL}/$1"
-	missing="" why=""
+	missing="" why="" fetched=""
 	mkdir -p "$dir" || die "cannot create ${dir}"
 	if ! get "$url/checksums.txt" "$dir/checksums.txt"; then
 		missing="checksums.txt" why="no checksums.txt"
 		return 1
 	fi
-	signed=no
-	get "$url/aether-release.json" "$dir/aether-release.json" && signed=manifest
-	if get "$url/aether-release.json.sig" "$dir/aether-release.json.sig"; then
-		[ "$signed" = manifest ] || { missing="aether-release.json" why="no aether-release.json"; return 1; }
-		signed=yes
-	elif [ "$signed" = manifest ]; then
-		missing="aether-release.json.sig" why="no aether-release.json.sig"
-		return 1
-	elif signing_required "$tag"; then
-		missing="aether-release.json" why="no aether-release.json"
-		return 1
+	# A release with cloudfield-* binaries also publishes its signed pair as
+	# cloudfield-release.json. That copy is used only when both files
+	# answer 200; anything else, such as a mirror's 403, reads the
+	# aether-release.json pair every signed release keeps.
+	signed=no mf=aether-release.json
+	twin=no
+	for name in $names; do
+		[ -z "$(checksum_of "$dir/checksums.txt" "cloudfield${name#aether}-${os}-${arch}")" ] || twin=yes
+	done
+	if [ "$twin" = yes ] &&
+		curl_get -o "$dir/cloudfield-release.json" "$url/cloudfield-release.json" 2>/dev/null &&
+		curl_get -o "$dir/cloudfield-release.json.sig" "$url/cloudfield-release.json.sig" 2>/dev/null; then
+		signed=yes mf=cloudfield-release.json
+	else
+		get "$url/aether-release.json" "$dir/aether-release.json" && signed=manifest
+		if get "$url/aether-release.json.sig" "$dir/aether-release.json.sig"; then
+			[ "$signed" = manifest ] || { missing="aether-release.json" why="no aether-release.json"; return 1; }
+			signed=yes
+		elif [ "$signed" = manifest ]; then
+			missing="aether-release.json.sig" why="no aether-release.json.sig"
+			return 1
+		elif signing_required "$tag"; then
+			missing="aether-release.json" why="no aether-release.json"
+			return 1
+		fi
 	fi
 	if [ "$signed" = yes ]; then
-		[ "$(manifest_top "$dir/aether-release.json" schema)" = 1 ] ||
-			die "aether-release.json for ${tag} is not schema 1; this installer reads schema 1"
-		[ "$(manifest_top "$dir/aether-release.json" version)" = "$tag" ] ||
-			die "aether-release.json fetched for ${tag} describes $(manifest_top "$dir/aether-release.json" version); not installing it"
+		[ "$(manifest_top "$dir/$mf" schema)" = 1 ] ||
+			die "${mf} for ${tag} is not schema 1; this installer reads schema 1"
+		[ "$(manifest_top "$dir/$mf" version)" = "$tag" ] ||
+			die "${mf} fetched for ${tag} describes $(manifest_top "$dir/$mf" version); not installing it"
 		if verify_signature "$dir" "$tag"; then
-			verified="the signed aether-release.json and checksums.txt"
+			verified="the signed ${mf} and checksums.txt"
 		else
-			verified="aether-release.json and checksums.txt, without a signature check"
+			verified="${mf} and checksums.txt, without a signature check"
 		fi
 	else
 		say "${tag} has no signed aether-release.json (it predates release signing); verifying SHA-256 against checksums.txt only"
 		verified="checksums.txt only"
 	fi
-	for asset in $assets; do
+	for name in $names; do
+		asset_of "$name"
 		[ -z "$(checksum_of "$dir/checksums.txt" "$asset")" ] || continue
-		if [ "$signed" = yes ] && [ -n "$(manifest_field "$dir/aether-release.json" "$asset" sha256)" ]; then
-			die "aether-release.json for ${tag} lists ${asset} but checksums.txt does not; not installing it"
+		if [ "$signed" = yes ]; then
+			for listed in "$asset" "${name}-${os}-${arch}"; do
+				[ -z "$(manifest_field "$dir/$mf" "$listed" sha256)" ] ||
+					die "${mf} for ${tag} lists ${listed} but checksums.txt does not; not installing it"
+			done
 		fi
 		missing="$asset" why="checksums.txt does not list $asset"
 		return 1
 	done
-	for asset in $assets; do
-		want="$(checksum_of "$dir/checksums.txt" "$asset")"
-		[ "$(printf '%s\n' "$want" | wc -l)" -eq 1 ] ||
-			die "checksums.txt for ${tag} lists ${asset} more than once"
-		case "$want" in
-		*[!0-9a-f]*) die "checksums.txt for ${tag} has a malformed entry for ${asset}" ;;
-		esac
-		[ "${#want}" -eq 64 ] || die "checksums.txt for ${tag} has a malformed entry for ${asset}"
-		size=""
-		if [ "$signed" = yes ]; then
-			[ "$(manifest_field "$dir/aether-release.json" "$asset" sha256)" = "$want" ] ||
-				die "aether-release.json and checksums.txt for ${tag} disagree about ${asset}; not installing it"
-			size="$(manifest_field "$dir/aether-release.json" "$asset" size)"
+	for name in $names; do
+		asset_of "$name"
+		old="${name}-${os}-${arch}"
+		if ! fetch_asset "$name"; then
+			if [ "$asset" = "$old" ] || [ -z "$(checksum_of "$dir/checksums.txt" "$old")" ]; then
+				missing="$asset" why="no $asset"
+				return 1
+			fi
+			say "${url}/${asset} answered HTTP ${http_status}; downloading ${old} instead"
+			asset="$old"
+			if ! fetch_asset "$name"; then
+				missing="$asset" why="no $asset"
+				return 1
+			fi
 		fi
-		say "downloading ${asset} ${tag}"
-		if ! get_binary "$url/$asset" "$dir/$asset"; then
-			missing="$asset" why="no $asset"
-			return 1
-		fi
-		if [ -n "$size" ]; then
-			got="$(wc -c <"$dir/$asset" | tr -d ' ')"
-			[ "$got" = "$size" ] ||
-				die "size mismatch for ${asset} ${tag}: expected ${size} bytes, got ${got} (truncated download?)"
-		fi
-		got="$(sha256_of "$dir/$asset")"
-		[ "$want" = "$got" ] || die "checksum mismatch for ${asset} ${tag}: expected ${want}, got ${got}"
+		fetched="${fetched:+$fetched, }$asset"
 	done
-	say "verified $(echo "$assets" | sed 's/ /, /g') against ${verified}"
+	say "verified ${fetched} against ${verified}"
 }
 
 valid_tag() {
@@ -809,7 +862,10 @@ else
 			[ "$tag" != "$latest" ] || continue
 			valid_tag "$tag" || continue
 			ready=yes
-			for file in checksums.txt $assets; do listed "$file" || ready=no; done
+			listed checksums.txt || ready=no
+			for name in $names; do
+				listed "${name}-${os}-${arch}" || listed "cloudfield${name#aether}-${os}-${arch}" || ready=no
+			done
 			signed=no sig=no
 			! listed aether-release.json || signed=yes
 			! listed aether-release.json.sig || sig=yes
@@ -836,7 +892,7 @@ fi
 for name in $names; do
 	stage="${BIN_DIR}/.${name}.install.$$"
 	staged=yes
-	$sudo cp "$tmp/$VERSION/${name}-${os}-${arch}" "$stage" || die "cannot write into ${BIN_DIR}"
+	$sudo cp "$tmp/$VERSION/$name" "$stage" || die "cannot write into ${BIN_DIR}"
 	$sudo chmod 0755 "$stage" || die "cannot set the mode of ${stage}"
 done
 # The server goes first: a new CLI next to an old server is refused by it,

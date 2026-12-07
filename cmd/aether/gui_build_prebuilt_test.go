@@ -91,7 +91,7 @@ func TestPrebuiltDesktopFallsBackWhenTheReleaseHasNoApp(t *testing.T) {
 		t.Fatalf("prebuiltDesktop = %v, %v; want a source build", src != nil, err)
 	}
 	// docs/install.md quotes this line.
-	if want := "release v1.2.3 does not publish aether-desktop-windows-" + runtime.GOARCH + ".zip; building the desktop app from source\n"; notes.String() != want {
+	if want := "release v1.2.3 does not publish cloudfield-desktop-windows-" + runtime.GOARCH + ".zip; building the desktop app from source\n"; notes.String() != want {
 		t.Fatalf("notes = %q, want %q", notes.String(), want)
 	}
 	if len(phases) != 1 || phases[0] != localops.PhaseDownloading {

@@ -177,7 +177,7 @@ tag="v0.2.0"
 url="https://github.com/3xDevOps/Aether/releases/download/$tag"
 view="api repos/3xDevOps/Aether/releases?per_page=100"
 resolve="git ls-remote --tags https://github.com/3xDevOps/Aether.git refs/tags/$tag refs/tags/$tag^{}"
-upload_all="release upload $tag --clobber $dist/aether-linux-amd64 $dist/aether-release.json $dist/aether-release.json.sig $dist/checksums.txt"
+upload_all="release upload $tag --clobber $dist/aether-linux-amd64 $dist/aether-release.json $dist/aether-release.json.sig $dist/checksums.txt $dist/cloudfield-release.json $dist/cloudfield-release.json.sig"
 complete="aether-linux-amd64 checksums.txt aether-release.json aether-release.json.sig"
 expected="$tmp/expected.log"
 
@@ -215,7 +215,9 @@ publish_lines() {
 		"curl $url/aether-linux-amd64" \
 		"curl $url/checksums.txt" \
 		"curl $url/aether-release.json" \
-		"curl $url/aether-release.json.sig"
+		"curl $url/aether-release.json.sig" \
+		"curl $url/cloudfield-release.json" \
+		"curl $url/cloudfield-release.json.sig"
 	reconcile_lines "$@"
 }
 
@@ -326,6 +328,29 @@ PUBLIC="$published" run
 } >"$expected"
 diff -u "$expected" "$log"
 
+# A release published with cloudfield-release.json, the byte copy of its
+# signed pair, reruns the same way once the copy matches the pair.
+cp "$published/aether-release.json" "$published/cloudfield-release.json"
+cp "$published/aether-release.json.sig" "$published/cloudfield-release.json.sig"
+GH_ASSETS="$complete cloudfield-release.json cloudfield-release.json.sig" PUBLIC="$published" run
+{
+	echo "$view"
+	fetched "$tag" v0.1.0
+	printf '%s\n' \
+		"curl $url/aether-release.json" \
+		"curl $url/aether-release.json.sig" \
+		"curl $url/cloudfield-release.json" \
+		"curl $url/cloudfield-release.json.sig" \
+		"curl $url/aether-linux-amd64" \
+		"curl $url/checksums.txt"
+	reconcile_lines "$tag"
+} >"$expected"
+diff -u "$expected" "$log"
+GH_ASSETS="$complete cloudfield-release.json cloudfield-release.json.sig" PUBLIC="$published" CURL_TAMPER=cloudfield-release.json.sig refuses run
+grep -q "$url/cloudfield-release.json.sig differs from its aether-release.json.sig" "$tmp/err"
+not_logged "release edit"
+rm "$published/cloudfield-release.json" "$published/cloudfield-release.json.sig"
+
 # A rerun whose tag was published from another commit fails loudly.
 PUBLIC="$rebuilt" refuses run
 grep -q "tag $tag was published from commit $moved; this run built $built" "$tmp/err"
@@ -357,6 +382,10 @@ grep -q "returning it to a draft" "$tmp/err"
 export GH_STATE=draft
 CURL_TAMPER=aether-linux-amd64 refuses run
 grep -q "$url/aether-linux-amd64 is 9 bytes with sha256 .*; the manifest says 7 bytes with sha256 $sum" "$tmp/err"
+
+# So does a public cloudfield-release.json that is not the signed manifest.
+CURL_TAMPER=cloudfield-release.json refuses run
+grep -q "$url/cloudfield-release.json differs from $dist/cloudfield-release.json" "$tmp/err"
 
 # A GitHub API failure is reported as GitHub gave it, not as a missing release.
 export GH_STATE=error

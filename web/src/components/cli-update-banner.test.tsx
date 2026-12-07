@@ -342,7 +342,7 @@ test('a Windows binary the gateway cannot write gets no sudo, only an elevated t
   const client = fakeApi({
     localUpdateCheck: vi.fn(async () =>
       updateStatus({
-        cli: { ...base.cli, asset: 'aether-windows-amd64.exe' },
+        cli: { ...base.cli, asset: 'cloudfield-windows-amd64.exe' },
         cli_path: 'C:\\Program Files\\Aether\\aether.exe',
         install_method: 'manual',
       }),

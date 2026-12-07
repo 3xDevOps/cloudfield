@@ -37,7 +37,7 @@ func DownloadDesktop(ctx context.Context, baseURL, tag, goarch, dir string, out 
 	if err != nil {
 		return "", fmt.Errorf("localops: %w", err)
 	}
-	name := selfupdate.DesktopAssetName(goarch)
+	name := m.Published(selfupdate.DesktopAssetName(goarch))
 	want, ok := m.Assets[name]
 	if !ok {
 		return "", fmt.Errorf("%w: release %s does not publish %s", ErrNoPrebuiltDesktop, tag, name)
@@ -63,7 +63,7 @@ func DownloadDesktop(ctx context.Context, baseURL, tag, goarch, dir string, out 
 		_ = os.Remove(f.Name())
 		return "", fmt.Errorf("localops: %w", err)
 	}
-	_, _ = fmt.Fprintf(out, "  verified against the signed %s\n", selfupdate.ManifestName)
+	_, _ = fmt.Fprintln(out, "  verified against the release's signed manifest")
 	return f.Name(), nil
 }
 

@@ -104,28 +104,35 @@ grep -q "^NIGHTLY_KEYS=\"$nightly_pub\"\$" "$script" || { echo "install-test: co
 
 platforms="linux-amd64 linux-arm64 darwin-amd64 darwin-arm64"
 
-# make_release TAG writes a complete release: every binary, each stamped with
-# its tag so the installed bytes say which release they came from,
-# checksums.txt, and a manifest in json.MarshalIndent form signed with the
-# test key.
+# make_release TAG [PREFIX...] writes a complete release: every binary under
+# each PREFIX (aether, a release from before the rename, by default), each
+# stamped with its tag and its file name so the installed bytes say which
+# release and file they came from, checksums.txt, and a manifest in
+# json.MarshalIndent form signed with the test key. A release with
+# cloudfield-* binaries also carries cloudfield-release.json, the byte copy
+# of the signed pair.
 make_release() {
 	rel="$fixtures/releases/$1"
+	tag="$1"
+	shift
 	rm -rf "$rel"
 	mkdir -p "$rel"
-	for platform in $platforms; do
-		{ cat "$fixtures/aether"; echo "# release $1 $platform"; } >"$rel/aether-$platform"
-		case "$platform" in linux-*)
-			{ cat "$fixtures/aether-server"; echo "# release $1 $platform"; } >"$rel/aether-server-$platform"
-			;;
-		esac
+	for prefix in "${@:-aether}"; do
+		for platform in $platforms; do
+			{ cat "$fixtures/aether"; echo "# release $tag $platform"; echo "# file $prefix-$platform"; } >"$rel/$prefix-$platform"
+			case "$platform" in linux-*)
+				{ cat "$fixtures/aether-server"; echo "# release $tag $platform"; echo "# file $prefix-server-$platform"; } >"$rel/$prefix-server-$platform"
+				;;
+			esac
+		done
 	done
-	(cd "$rel" && for f in aether-*; do printf '%s  %s\n' "$(sha_of "$f")" "$f"; done) >"$rel/checksums.txt"
+	(cd "$rel" && for f in *-*; do printf '%s  %s\n' "$(sha_of "$f")" "$f"; done) >"$rel/checksums.txt"
 	{
-		printf '{\n  "schema": 1,\n  "version": "%s",\n  "commit": "abc1234",\n' "$1"
+		printf '{\n  "schema": 1,\n  "version": "%s",\n  "commit": "abc1234",\n' "$tag"
 		printf '  "published_at": "2026-10-17T00:00:00Z",\n  "notes_url": "https://example.invalid/notes",\n'
 		printf '  "store_schema": 40,\n  "assets": {\n'
 		first=yes
-		for f in "$rel"/aether-*; do
+		for f in "$rel"/*-*; do
 			[ "$first" = yes ] || printf ',\n'
 			first=no
 			printf '    "%s": {\n      "sha256": "%s",\n      "size": %s\n    }' \
@@ -133,13 +140,19 @@ make_release() {
 		done
 		printf '\n  }\n}\n'
 	} >"$rel/aether-release.json"
-	sign_release "$1" "$tmp/test-key.pem"
+	case " $* " in *" cloudfield "*) : >"$rel/cloudfield-release.json" ;; esac
+	sign_release "$tag" "$tmp/test-key.pem"
 }
 
 sign_release() {
-	openssl pkeyutl -sign -inkey "$2" -rawin -in "$fixtures/releases/$1/aether-release.json" |
-		openssl base64 -A >"$fixtures/releases/$1/aether-release.json.sig"
-	echo >>"$fixtures/releases/$1/aether-release.json.sig"
+	rel="$fixtures/releases/$1"
+	openssl pkeyutl -sign -inkey "$2" -rawin -in "$rel/aether-release.json" |
+		openssl base64 -A >"$rel/aether-release.json.sig"
+	echo >>"$rel/aether-release.json.sig"
+	if [ -e "$rel/cloudfield-release.json" ]; then
+		cp "$rel/aether-release.json" "$rel/cloudfield-release.json"
+		cp "$rel/aether-release.json.sig" "$rel/cloudfield-release.json.sig"
+	fi
 }
 
 # channel_release TAG CHANNEL KEY [AWK] writes a complete release whose
@@ -204,7 +217,9 @@ api v0.0.0-test:
 # cut off mid-transfer (exit 18), STUB_SHORT one that ends early without an
 # error, STUB_404_ONCE an asset the CDN serves on the second try, and
 # STUB_GONE (tag/file) one that the API lists but never serves, and
-# STUB_NO_SIG a mirror that serves no signature at all.
+# STUB_NO_SIG a mirror that serves no signature at all. STUB_MIRROR is a
+# mirror that copied checksums.txt, aether-release.json and the aether-*
+# files, and answers every other file with that HTTP status.
 cat >"$bin/curl" <<'EOF'
 #!/bin/sh
 set -eu
@@ -247,6 +262,11 @@ https://github.com/*/releases/download/*)
 	src="$FIXTURES/releases/$tag/$file"
 	[ "${STUB_GONE:-}" != "$tag/$file" ] || src=""
 	case "$file" in *.sig) [ -z "${STUB_NO_SIG:-}" ] || src="" ;; esac
+	status=404
+	case "$file" in
+	checksums.txt | aether-*) ;;
+	*) [ -z "${STUB_MIRROR:-}" ] || src="" status="$STUB_MIRROR" ;;
+	esac
 	if [ "${STUB_404_ONCE:-}" = "$file" ] && [ ! -e "$FIXTURES/404-once" ]; then
 		: >"$FIXTURES/404-once"
 		src=""
@@ -261,11 +281,11 @@ https://github.com/*/releases/download/*)
 		else
 			cp "$src" "$out"
 		fi
-		printf '200'
+		[ -z "$fmt" ] || printf '200'
 		exit 0
 	fi
-	printf '404'
-	[ "$fail" = no ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+	[ -z "$fmt" ] || printf '%s' "$status"
+	[ "$fail" = no ] || { echo "curl: (22) The requested URL returned error: $status" >&2; exit 22; }
 	exit 0
 	;;
 esac
@@ -1331,6 +1351,9 @@ installed_from() {
 	grep -Fq "# release $1" "$bindir/${3:-aether}" || fail "${3:-aether} is not from $1 $2"
 	grep -Fq "$2" "$bindir/${3:-aether}" || fail "${3:-aether} is not the $2 binary"
 }
+installed_file() {
+	grep -Fqx "# file $2" "$bindir/$1" || fail "$1 is not the release's $2"
+}
 untouched() {
 	[ "$(cat "$bindir/aether")" = "old cli" ] || fail "the existing aether was replaced"
 	[ "$(cat "$bindir/aether-server")" = "old server" ] || fail "the existing aether-server was replaced"
@@ -1469,8 +1492,99 @@ sign_release v0.7.0-alpha.12 "$tmp/test-key.pem"
 set_latest v0.7.0-alpha.12
 api v0.7.0-alpha.12: v0.7.0-alpha.11:
 latest_install || fail "installer exited non-zero"
-printed "v0.7.0-alpha.12 is not fully published yet (checksums.txt does not list aether-server-linux-amd64); installing v0.7.0-alpha.11"
+printed "v0.7.0-alpha.12 is not fully published yet (checksums.txt does not list cloudfield-server-linux-amd64); installing v0.7.0-alpha.11"
 installed_from v0.7.0-alpha.11 linux-amd64 aether-server
+
+# A release from the rename on publishes each binary as cloudfield-*, beside
+# an aether-* copy for the updaters already installed, and its signed pair
+# also as cloudfield-release.json. A new install names only the new files;
+# the installed files keep their names.
+host "a release with both names installs and names only the cloudfield-* files"
+make_release v0.7.0-alpha.12 cloudfield aether
+set_latest v0.7.0-alpha.12
+latest_install || fail "installer exited non-zero"
+printed "downloading cloudfield-linux-amd64 v0.7.0-alpha.12"
+printed "downloading cloudfield-server-linux-amd64 v0.7.0-alpha.12"
+printed "verified cloudfield-release.json.sig for v0.7.0-alpha.12 against release key $test_pub"
+printed "verified cloudfield-linux-amd64, cloudfield-server-linux-amd64 against the signed cloudfield-release.json and checksums.txt"
+not_printed "aether-release.json"
+not_printed "aether-linux"
+not_printed "aether-server-linux"
+installed_file aether cloudfield-linux-amd64
+installed_file aether-server cloudfield-server-linux-amd64
+[ "$(readlink "$bindir/cloudfield")" = aether ] || fail "cloudfield is not a link to aether"
+[ "$(readlink "$bindir/cfd-server")" = aether-server ] || fail "cfd-server is not a link to aether-server"
+not_requested "/aether-release.json"
+not_requested "/aether-linux-amd64"
+not_requested "/aether-server-linux-amd64"
+
+host "a release with only cloudfield-* binaries installs"
+make_release v0.7.0-alpha.12 cloudfield
+set_latest v0.7.0-alpha.12
+latest_install || fail "installer exited non-zero"
+installed_file aether cloudfield-linux-amd64
+installed_file aether-server cloudfield-server-linux-amd64
+
+host "the newest complete release may list only the cloudfield-* binaries"
+make_release v0.7.0-alpha.11 cloudfield
+mkdir -p "$fixtures/releases/v0.7.0-alpha.12"
+set_latest v0.7.0-alpha.12
+api v0.7.0-alpha.12: v0.7.0-alpha.11:
+latest_install || fail "installer exited non-zero"
+printed "v0.7.0-alpha.12 is not fully published yet (no checksums.txt); installing v0.7.0-alpha.11, $complete"
+installed_file aether-server cloudfield-server-linux-amd64
+
+# cloudfield-release.json is read only when both of its files answer 200,
+# each asked for once; a .sig the CDN does not serve yet falls back to the
+# pair every signed release keeps.
+host "a release whose cloudfield-release.json.sig is not served reads aether-release.json"
+make_release v0.7.0-alpha.12 cloudfield aether
+rm "$fixtures/releases/v0.7.0-alpha.12/cloudfield-release.json.sig"
+sh "$script" --role none --version v0.7.0-alpha.12 >"$out" 2>&1 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.7.0-alpha.12 against release key $test_pub"
+printed "verified cloudfield-linux-amd64, cloudfield-server-linux-amd64 against the signed aether-release.json and checksums.txt"
+installed_file aether cloudfield-linux-amd64
+not_ran "sleep"
+
+host "a cloudfield-release.json that is not the signed manifest is refused"
+make_release v0.7.0-alpha.12 cloudfield aether
+sed 's/abc1234/abc1235/' "$fixtures/releases/v0.7.0-alpha.12/aether-release.json" >"$fixtures/releases/v0.7.0-alpha.12/cloudfield-release.json"
+set_latest v0.7.0-alpha.12
+if latest_install; then fail "installed from an unsigned cloudfield-release.json"; fi
+printed "cloudfield-release.json for v0.7.0-alpha.12 is not signed by a trusted release key; not installing it"
+untouched
+
+# A mirror (CLOUDFIELD_BASE_URL) may hold a full copy of a release from
+# before the rename and answer 403, as an object store that hides its
+# listing does, for a file it does not hold: such a release is fetched
+# request for request as before.
+host "a mirror that answers 403 for files it does not hold serves a release from before the rename"
+make_release v0.7.0-alpha.12
+STUB_MIRROR=403 sh "$script" --role none --version v0.7.0-alpha.12 >"$out" 2>&1 || fail "installer exited non-zero"
+installed_file aether aether-linux-amd64
+url="https://github.com/3xDevOps/cloudfield/releases/download/v0.7.0-alpha.12"
+printf '%s\n' "$url/checksums.txt" "$url/aether-release.json" "$url/aether-release.json.sig" \
+	"$url/aether-linux-amd64" "$url/aether-server-linux-amd64" >"$tmp/want"
+diff -u "$tmp/want" "$reqs" || fail "a release from before the rename was not fetched as before"
+
+# A mirror that copied a release with both names but only its aether-*
+# files: each cloudfield-* file that answers 403, or 404 after the CDN
+# retries, falls back to its aether-* copy, checked against the same
+# signed manifest.
+for status in 403 404; do
+	host "a mirror that answers $status for the cloudfield-* files of a release with both names"
+	make_release v0.7.0-alpha.12 cloudfield aether
+	STUB_MIRROR=$status sh "$script" --role none --version v0.7.0-alpha.12 >"$out" 2>&1 || fail "installer exited non-zero"
+	printed "$url/cloudfield-linux-amd64 answered HTTP $status; downloading aether-linux-amd64 instead"
+	printed "verified aether-linux-amd64, aether-server-linux-amd64 against the signed aether-release.json and checksums.txt"
+	installed_file aether aether-linux-amd64
+	installed_file aether-server aether-server-linux-amd64
+	requested "$url/cloudfield-release.json"
+	case $status in
+	403) not_ran "sleep" ;;
+	404) ran "sleep 2" ;;
+	esac
+done
 
 # Readiness is per install: a client install does not need aether-server.
 reset "a client install takes a latest release missing only the server"

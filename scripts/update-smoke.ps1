@@ -58,8 +58,13 @@ foreach ($name in @('LOCALAPPDATA', 'AETHER_CONFIG_DIR', 'HTTPS_PROXY', 'AETHER_
 $releases = @()
 $mirror = $null
 $taskName = 'aether-daemon'
-$exeAsset = "aether-windows-$Arch.exe"
-$zipAsset = "aether-desktop-windows-$Arch.zip"
+# The new and bad releases publish only the names from the rename on, so
+# this build reads them; the old release, the installer's mirror and the
+# real tags below keep the names they were published under.
+$exeAsset = "cloudfield-windows-$Arch.exe"
+$zipAsset = "cloudfield-desktop-windows-$Arch.zip"
+$oldExeAsset = "aether-windows-$Arch.exe"
+$oldZipAsset = "aether-desktop-windows-$Arch.zip"
 $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs, [Environment+SpecialFolderOption]::DoNotVerify)
 $shortcut = Join-Path $programs 'Cloudfield.lnk'
 $legacyShortcut = Join-Path $programs 'Aether.lnk'
@@ -480,8 +485,8 @@ function Wait-NoProcessUnder([string]$Dir, [int]$TimeoutSec = 30) {
 function Start-Mirror {
     $dir = Join-Path $root 'mirror'
     New-Item -ItemType Directory -Path $dir | Out-Null
-    Copy-Item -LiteralPath $OldCli -Destination (Join-Path $dir $exeAsset)
-    [IO.File]::WriteAllText((Join-Path $dir 'checksums.txt'), "$(Get-Hash $OldCli)  $exeAsset`n")
+    Copy-Item -LiteralPath $OldCli -Destination (Join-Path $dir $oldExeAsset)
+    [IO.File]::WriteAllText((Join-Path $dir 'checksums.txt'), "$(Get-Hash $OldCli)  $oldExeAsset`n")
     $script = Join-Path $root 'mirror.cjs'
     @'
 const http = require('node:http')
@@ -499,7 +504,7 @@ const server = http.createServer((req, res) => {
 server.listen(0, '127.0.0.1', () => console.log(server.address().port))
 '@ | Set-Content -LiteralPath $script -Encoding UTF8
     $log = Join-Path $root 'mirror.log'
-    $p = Start-Process -FilePath $node -PassThru -ArgumentList @(('"' + $script + '"'), ('"' + $dir + '"'), $OldVersion, $exeAsset, 'checksums.txt') `
+    $p = Start-Process -FilePath $node -PassThru -ArgumentList @(('"' + $script + '"'), ('"' + $dir + '"'), $OldVersion, $oldExeAsset, 'checksums.txt') `
         -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     $script:mirror = $p
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -543,8 +548,8 @@ try {
         $writer.Dispose()
     } finally { $archive.Dispose() }
     # The old release the real installer installs from: the old desktop, no marker.
-    Copy-Item -LiteralPath $OldCli -Destination (Join-Path $root "old-assets\$exeAsset")
-    Copy-Item -LiteralPath $DesktopZip -Destination (Join-Path $root "old-assets\$zipAsset")
+    Copy-Item -LiteralPath $OldCli -Destination (Join-Path $root "old-assets\$oldExeAsset")
+    Copy-Item -LiteralPath $DesktopZip -Destination (Join-Path $root "old-assets\$oldZipAsset")
     # A release whose CLI asset the system cannot start: signed and listed in
     # the manifest, but not a PE file.
     [IO.File]::WriteAllText((Join-Path $root "bad-assets\$exeAsset"), 'MZ this is not a portable executable')
@@ -818,8 +823,8 @@ exit 1
     Write-Host "=== the $OldShellTag desktop shell with the new CLI ==="
     $oldShellDir = Join-Path $root 'old-shell'
     New-Item -ItemType Directory -Path $oldShellDir -Force | Out-Null
-    $oldShellZip = Join-Path $oldShellDir $zipAsset
-    Get-ReleaseAsset $OldShellTag $zipAsset $oldShellZip
+    $oldShellZip = Join-Path $oldShellDir $oldZipAsset
+    Get-ReleaseAsset $OldShellTag $oldZipAsset $oldShellZip
     $installed = New-Sandbox 'oldshell'
     $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\aether-desktop.exe'
     $appDir = Split-Path -Parent $desktop
@@ -876,9 +881,9 @@ exit 1
     $legacyDir = Join-Path $root 'legacy-name'
     New-Item -ItemType Directory -Path $legacyDir -Force | Out-Null
     $legacyCli = Join-Path $legacyDir 'aether.exe'
-    $legacyZip = Join-Path $legacyDir $zipAsset
-    Get-ReleaseAsset $LegacyNameTag $exeAsset $legacyCli
-    Get-ReleaseAsset $LegacyNameTag $zipAsset $legacyZip
+    $legacyZip = Join-Path $legacyDir $oldZipAsset
+    Get-ReleaseAsset $LegacyNameTag $oldExeAsset $legacyCli
+    Get-ReleaseAsset $LegacyNameTag $oldZipAsset $legacyZip
     $installed = New-Sandbox 'rename'
     $legacyApp = Join-Path $env:LOCALAPPDATA 'Programs\Aether Desktop'
     $legacyDesktop = Join-Path $legacyApp 'aether-desktop.exe'

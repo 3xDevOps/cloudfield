@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,9 +114,28 @@ func TestBehind(t *testing.T) {
 	}
 }
 
-func TestAssetName(t *testing.T) {
-	if got := assetName("linux", "arm64"); got != "aether-linux-arm64" {
-		t.Fatalf("assetName = %q, want aether-linux-arm64", got)
+// A release names this platform's CLI cloudfield-*, beside an aether-*
+// copy, or only aether-* from before the rename; Check reports the file
+// the update would fetch.
+func TestCheckReportsTheAssetTheReleasePublishes(t *testing.T) {
+	setVersion(t, "v1.2.3", "abc1234")
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	for _, c := range []struct{ listed, want string }{
+		{"cloudfield-" + platform + " aether-" + platform, "cloudfield-" + platform},
+		{"aether-" + platform, "aether-" + platform},
+	} {
+		assets := map[string][]byte{}
+		for _, name := range strings.Fields(c.listed) {
+			assets[name] = []byte("binary")
+		}
+		_, srv := newFakeRelease(t, "v1.3.0", assets)
+		got, err := NewChecker(srv.URL, time.Hour).Check(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Asset != c.want {
+			t.Errorf("a release listing %s: asset = %q, want %q", c.listed, got.Asset, c.want)
+		}
 	}
 }
 
@@ -134,8 +154,8 @@ func TestCheckReportsUpdate(t *testing.T) {
 	if got.Version != "v1.2.3" || got.Commit != "abc1234" {
 		t.Errorf("build metadata = %q/%q", got.Version, got.Commit)
 	}
-	if got.Asset != assetName(runtime.GOOS, runtime.GOARCH) {
-		t.Errorf("asset = %q", got.Asset)
+	if got.Asset == "" {
+		t.Error("asset is empty on a binary that updates itself")
 	}
 	if got.ReleaseURL != srv.URL+"/releases/tag/v1.3.0" {
 		t.Errorf("release url = %q", got.ReleaseURL)

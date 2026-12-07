@@ -53,7 +53,7 @@ endif
 
 # What `test-kvm` boots: the guest kernel `make kernel` builds and the image
 # the test VMs run.
-KVM_KERNEL ?= $(CURDIR)/$(DIST)/aether-vmlinux-x86_64
+KVM_KERNEL ?= $(CURDIR)/$(DIST)/cloudfield-vmlinux-x86_64
 KVM_IMAGE  ?= ghcr.io/3xdevops/aether-standard:latest
 
 # apt runs as root in the container; the outputs are handed back to the
@@ -67,9 +67,9 @@ kernel:
 			> /etc/apt/sources.list.d/debian.sources; \
 		apt-get update -qq; \
 		DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends $(KERNEL_PACKAGES) >/dev/null; \
-		sh /src/build.sh /out/aether-vmlinux-x86_64; \
-		chown $(shell id -u):$(shell id -g) /out/aether-vmlinux-x86_64 /cache/*'
-	@echo 'built $(DIST)/aether-vmlinux-x86_64'
+		sh /src/build.sh /out/cloudfield-vmlinux-x86_64; \
+		chown $(shell id -u):$(shell id -g) /out/cloudfield-vmlinux-x86_64 /cache/*'
+	@echo 'built $(DIST)/cloudfield-vmlinux-x86_64'
 
 # The `kvm`-tagged tests boot real Cloud Hypervisor VMs, so they need root
 # on a host with /dev/kvm and `make kernel` first. The test binaries and the

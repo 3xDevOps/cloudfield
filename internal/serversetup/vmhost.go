@@ -19,7 +19,7 @@ import (
 )
 
 // KernelAsset is the release asset holding the guest kernel session VMs boot.
-const KernelAsset = "aether-vmlinux-x86_64"
+const KernelAsset = "cloudfield-vmlinux-x86_64"
 
 // Pinned is a file fetched from a fixed URL and checked against its digest.
 type Pinned struct {
@@ -198,9 +198,10 @@ func ReleaseKernel(ctx context.Context, baseURL, tag, path string) (Pinned, erro
 	if err != nil {
 		return Pinned{}, err
 	}
-	want, ok := m.Assets[KernelAsset]
+	name := m.Published(KernelAsset)
+	want, ok := m.Assets[name]
 	if !ok {
-		return Pinned{}, fmt.Errorf("release %s does not publish %s", tag, KernelAsset)
+		return Pinned{}, fmt.Errorf("release %s does not publish %s", tag, name)
 	}
-	return Pinned{Name: "the " + tag + " guest kernel", URL: m.AssetURL(KernelAsset), Path: path, Mode: 0o644, Asset: want, Release: tag}, nil
+	return Pinned{Name: "the " + tag + " guest kernel", URL: m.AssetURL(name), Path: path, Mode: 0o644, Asset: want, Release: tag}, nil
 }

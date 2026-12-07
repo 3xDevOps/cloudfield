@@ -218,7 +218,7 @@ export function updateStatus(over: Partial<UpdateStatus> = {}): UpdateStatus {
       commit: 'abc1234',
       latest: 'v1.3.0',
       update_available: true,
-      asset: 'aether-linux-amd64',
+      asset: 'cloudfield-linux-amd64',
       release_url: 'https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0',
       dev: false,
       disabled: false,

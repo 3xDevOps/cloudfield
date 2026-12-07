@@ -61,23 +61,31 @@ func TestInstallAllReplacesNothingUnlessEveryFileMatches(t *testing.T) {
 	}
 }
 
+// A release from before the rename publishes its kernel as
+// aether-vmlinux-x86_64; a server rolled back or downgraded to it fetches
+// that one.
 func TestReleaseKernelComesFromTheSignedManifest(t *testing.T) {
 	kernel := []byte("vmlinux")
-	rel := releasetest.Serve(t, "v1.2.3", map[string][]byte{KernelAsset: kernel})
 	path := filepath.Join(t.TempDir(), "lib", "vmlinux")
-	k, err := ReleaseKernel(t.Context(), rel.URL, "v1.2.3", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = InstallAll(t.Context(), []Pinned{k}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(path); !bytes.Equal(got, kernel) || ReleaseOf(path) != "v1.2.3" {
-		t.Errorf("installed kernel = %q from release %q", got, ReleaseOf(path))
+	for _, name := range []string{KernelAsset, "aether-vmlinux-x86_64"} {
+		rel := releasetest.Serve(t, "v1.2.3", map[string][]byte{name: kernel})
+		k, err := ReleaseKernel(t.Context(), rel.URL, "v1.2.3", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = InstallAll(t.Context(), []Pinned{k}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, kernel) || ReleaseOf(path) != "v1.2.3" {
+			t.Errorf("installed kernel %s = %q from release %q", name, got, ReleaseOf(path))
+		}
+		if err = os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	without := releasetest.Serve(t, "v1.2.3", map[string][]byte{"aether-server-linux-amd64": []byte("server")})
-	if _, err = ReleaseKernel(t.Context(), without.URL, "v1.2.3", path); err == nil || !strings.Contains(err.Error(), "does not publish "+KernelAsset) {
+	if _, err := ReleaseKernel(t.Context(), without.URL, "v1.2.3", path); err == nil || !strings.Contains(err.Error(), "does not publish "+KernelAsset) {
 		t.Errorf("release without a kernel = %v", err)
 	}
 }

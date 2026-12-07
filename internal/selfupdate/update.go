@@ -132,11 +132,13 @@ func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]s
 	return updateBinaries(ctx, baseURL, tag, self, "aether", companions, admin)
 }
 
-// UpdateBinaries replaces the binary at self with tag's release asset
-// named primary, along with each companion asset that already sits beside
-// it, and returns the paths it replaced in order. Symlinks are resolved so
-// the real file is swapped rather than the link. It never asks for
-// privileges.
+// UpdateBinaries replaces the binary at self, named primary, with tag's
+// release asset for it, along with each companion binary that already sits
+// beside it, and returns the paths it replaced in order. The asset of
+// aether is cloudfield-<os>-<arch>, of aether-server
+// cloudfield-server-<os>-<arch>, or the release's aether-* name for either
+// (Manifest.Published). Symlinks are resolved so the real
+// file is swapped rather than the link. It never asks for privileges.
 //
 // Every asset is downloaded and verified against tag's signed manifest
 // before any of them is replaced, so a bad tag, an unsigned release, a
@@ -179,7 +181,7 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 	if runtime.GOOS == "windows" {
 		suffix += ".exe"
 	}
-	targets := []struct{ asset, dst string }{{primary + suffix, self}}
+	targets := []struct{ name, dst string }{{primary, self}}
 	for _, name := range companions {
 		path, ok := Beside(self, name)
 		if !ok {
@@ -192,7 +194,7 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 				return nil, err
 			}
 		}
-		targets = append(targets, struct{ asset, dst string }{name + suffix, path})
+		targets = append(targets, struct{ name, dst string }{name, path})
 	}
 
 	m, merr := fetchManifest(ctx, baseURL, tag)
@@ -210,7 +212,8 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 		if !authorize {
 			in = filepath.Dir(t.dst)
 		}
-		s, serr := stageIn(ctx, m, t.asset, t.dst, in)
+		asset := m.Published("cloudfield" + strings.TrimPrefix(t.name, "aether") + suffix)
+		s, serr := stageIn(ctx, m, asset, t.dst, in)
 		if serr != nil {
 			return nil, serr
 		}

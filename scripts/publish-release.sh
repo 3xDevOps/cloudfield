@@ -31,6 +31,12 @@ for file in "$manifest" "$signature" "$dist/checksums.txt"; do
 	fi
 done
 
+# cloudfield-release.json is a byte copy of the signed pair, which the
+# installers fetch first; every other reader keeps aether-release.json.
+cp "$manifest" "$dist/cloudfield-release.json"
+cp "$signature" "$dist/cloudfield-release.json.sig"
+twin="cloudfield-release.json cloudfield-release.json.sig"
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 (cd "$dist" && ls) >"$tmp/expected"
@@ -225,12 +231,25 @@ if [ "$state" = false ]; then
 			built=$(jq -r ".$field" "$manifest")
 			[ "$was" = "$built" ] || fail "tag $tag was published from $field $was; this run built $built"
 		done
+		# A release published before the twin existed has none.
+		published_twin=
+		! grep -qx 'cloudfield-release\.json' "$tmp/names" || published_twin=$twin
 		{
 			jq -r '.assets | keys[]' "$tmp/published.json"
-			printf '%s\n' checksums.txt aether-release.json aether-release.json.sig
+			# Word splitting on purpose: asset names contain no spaces.
+			# shellcheck disable=SC2086
+			printf '%s\n' checksums.txt aether-release.json aether-release.json.sig $published_twin
 		} | sort >"$tmp/signed"
 		sort "$tmp/names" | diff -u "$tmp/signed" - >&2 ||
 			fail "published $tag holds other assets than its aether-release.json lists"
+		if [ -n "$published_twin" ]; then
+			# shellcheck disable=SC2086
+			fetch $twin
+			for ext in json json.sig; do
+				cmp "$tmp/public/aether-release.$ext" "$tmp/public/cloudfield-release.$ext" >&2 ||
+					fail "$public/cloudfield-release.$ext differs from its aether-release.$ext"
+			done
+		fi
 		verify_public "$tmp/published.json"
 		echo "$tag is already published and verified"
 		reconcile_latest
@@ -257,15 +276,18 @@ gh release download "$tag" --dir "$tmp/draft"
 (cd "$tmp/draft" && ls) | diff -u "$tmp/expected" - >&2 ||
 	fail "draft $tag does not hold exactly the assets in $dist"
 verify "$manifest" "$tmp/draft" "draft $tag"
-for name in checksums.txt aether-release.json aether-release.json.sig; do
+# shellcheck disable=SC2086
+for name in checksums.txt aether-release.json aether-release.json.sig $twin; do
 	cmp "$dist/$name" "$tmp/draft/$name" >&2 || fail "draft $tag/$name differs from $dist/$name"
 done
 
 require_tag_commit
 gh release edit "$tag" --draft=false --prerelease="$publish_prerelease" --latest=false
 verify_public "$manifest"
-fetch aether-release.json aether-release.json.sig
-for name in aether-release.json aether-release.json.sig; do
+# shellcheck disable=SC2086
+fetch aether-release.json aether-release.json.sig $twin
+# shellcheck disable=SC2086
+for name in aether-release.json aether-release.json.sig $twin; do
 	cmp "$dist/$name" "$tmp/public/$name" >&2 || fail "$public/$name differs from $dist/$name"
 done
 echo "published $tag"

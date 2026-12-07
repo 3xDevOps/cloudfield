@@ -192,13 +192,13 @@ ANDROID_SIGNING := -v '$(ANDROID_KEYSTORE_FILE)':/keystore:ro \
 	-e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD
 ANDROID_APK   := aether-android.apk
 ANDROID_APK_NEW := cloudfield-android.apk
-ANDROID_AAB   := aether-android.aab
+ANDROID_AAB   := cloudfield-android.aab
 ANDROID_BUILT := release.apk
 else
 ANDROID_SIGNING :=
 ANDROID_APK   := aether-android-unsigned.apk
 ANDROID_APK_NEW := cloudfield-android-unsigned.apk
-ANDROID_AAB   := aether-android-unsigned.aab
+ANDROID_AAB   := cloudfield-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
 
@@ -330,6 +330,7 @@ test-scripts:
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
+	sh scripts/release-assets-test.sh
 	sh scripts/publish-pointer-test.sh
 	sh scripts/promote-plan-test.sh
 	sh scripts/nightly-plan-test.sh
@@ -559,7 +560,7 @@ release-binaries: dashboard
 	pids=""; jobs=""; failed=0; \
 	for platform in $(SERVER_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
-		name=aether-server-$$os-$$arch; out=$(DIST)/$$name; \
+		name=cloudfield-server-$$os-$$arch; out=$(DIST)/$$name; \
 		echo "building $$out"; \
 		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/aether-server \
 			>"$$job_dir/$$name.log" 2>&1 ) & \
@@ -567,7 +568,7 @@ release-binaries: dashboard
 	done; \
 	for platform in $(EDGE_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
-		name=aether-edge-$$os-$$arch; out=$(DIST)/$$name; \
+		name=cloudfield-edge-$$os-$$arch; out=$(DIST)/$$name; \
 		echo "building $$out"; \
 		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/aether-edge \
 			>"$$job_dir/$$name.log" 2>&1 ) & \
@@ -576,7 +577,7 @@ release-binaries: dashboard
 	for platform in $(CLI_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
 		ext=$$([ $$os = windows ] && echo .exe || echo ""); \
-		name=aether-$$os-$$arch$$ext; out=$(DIST)/$$name; \
+		name=cloudfield-$$os-$$arch$$ext; out=$(DIST)/$$name; \
 		echo "building $$out"; \
 		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/aether \
 			>"$$job_dir/$$name.log" 2>&1 ) & \

@@ -430,7 +430,7 @@ describe('applyClientUpdate', () => {
     const s = store()
     const client = fakeApi({
       localUpdateApply: vi.fn(async () => {
-        throw new ApiError(500, 'update.apply: aether-linux-amd64: sha256 mismatch')
+        throw new ApiError(500, 'update.apply: cloudfield-linux-amd64: sha256 mismatch')
       }),
     })
     await applyClientUpdate(s, client)

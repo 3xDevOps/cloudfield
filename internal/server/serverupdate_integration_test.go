@@ -499,7 +499,7 @@ func TestIntegrationServerUpdatePreflightNamesTheMissingClient(t *testing.T) {
 		tamper string
 		want   []string
 	}{
-		"unlisted": {omit: []string{"aether-android.apk"}, want: []string{"v0.2.0 does not publish aether-android.apk"}},
+		"unlisted": {omit: []string{"aether-android.apk"}, want: []string{"v0.2.0 does not publish cloudfield-android.apk"}},
 		"size":     {tamper: "aether-windows-arm64.exe", want: []string{"aether-windows-arm64.exe (", "/releases/download/v0.2.0/aether-windows-arm64.exe): Content-Length is 1"}},
 	} {
 		t.Run(name, func(t *testing.T) {

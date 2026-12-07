@@ -145,8 +145,8 @@ const (
 	releaseTagUnderTest = "v0.2.0"
 )
 
-// releaseServer serves the signed release for tag the way GitHub does.
-// Which assets are corrupted in transit is read per request from e, so a
+// releaseServer serves the signed release for tag the way GitHub does,
+// with the aether-* names of a release from before the rename. Which assets are corrupted in transit is read per request from e, so a
 // test can break one asset alone.
 func (e *env) releaseServer(t *testing.T, tag string) *httptest.Server {
 	t.Helper()
@@ -156,8 +156,9 @@ func (e *env) releaseServer(t *testing.T, tag string) *httptest.Server {
 		"aether" + suffix:        []byte(newCLIBinary),
 	}
 	for _, name := range clientAssets {
-		if _, ok := assets[name]; !ok {
-			assets[name] = []byte("client " + name)
+		old := "aether-" + strings.TrimPrefix(name, "cloudfield-")
+		if _, ok := assets[old]; !ok {
+			assets[old] = []byte("client " + old)
 		}
 	}
 	rel := releasetest.Serve(t, tag, assets)

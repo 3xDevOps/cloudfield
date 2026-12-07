@@ -177,7 +177,9 @@ func TestUpdateRefusesAReleaseWithoutAManifest(t *testing.T) {
 
 // TestUpdateBinariesStagesEveryAssetFromTheManifest drives the whole path:
 // the manifest is fetched and verified, then every binary is streamed,
-// checked against it, and swapped in.
+// checked against it, and swapped in. A release publishes each binary as
+// cloudfield-*, as aether-* from before the rename, or as both, where the
+// cloudfield-* file is the one installed.
 func TestUpdateBinariesStagesEveryAssetFromTheManifest(t *testing.T) {
 	suffix := "-" + runtime.GOOS + "-" + runtime.GOARCH
 	if runtime.GOOS == "windows" {
@@ -186,33 +188,41 @@ func TestUpdateBinariesStagesEveryAssetFromTheManifest(t *testing.T) {
 	realCheck := startCheck
 	startCheck = func(string) error { return nil }
 	t.Cleanup(func() { startCheck = realCheck })
-	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{
-		"aether" + suffix:        []byte("new cli"),
-		"aether-server" + suffix: []byte("new server"),
-	})
-	dir := t.TempDir()
-	self := filepath.Join(dir, "aether")
-	for _, name := range []string{"aether", "aether-server"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	for name, assets := range map[string]map[string][]byte{
+		"aether only": {"aether" + suffix: []byte("new cli"), "aether-server" + suffix: []byte("new server")},
+		"both": {
+			"cloudfield" + suffix: []byte("new cli"), "cloudfield-server" + suffix: []byte("new server"),
+			"aether" + suffix: []byte("aether cli"), "aether-server" + suffix: []byte("aether server"),
+		},
+		"cloudfield only": {"cloudfield" + suffix: []byte("new cli"), "cloudfield-server" + suffix: []byte("new server")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, srv := newFakeRelease(t, "v1.3.0", assets)
+			dir := t.TempDir()
+			self := filepath.Join(dir, "aether")
+			for _, name := range []string{"aether", "aether-server"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	replaced, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", self, "aether", "aether-server")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(replaced) != 2 {
-		t.Fatalf("replaced = %v, want both binaries", replaced)
-	}
-	for name, want := range map[string]string{"aether": "new cli", "aether-server": "new server"} {
-		got, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(got) != want {
-			t.Fatalf("%s = %q, want %q", name, got, want)
-		}
+			replaced, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", self, "aether", "aether-server")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(replaced) != 2 {
+				t.Fatalf("replaced = %v, want both binaries", replaced)
+			}
+			for name, want := range map[string]string{"aether": "new cli", "aether-server": "new server"} {
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != want {
+					t.Fatalf("%s = %q, want %q", name, got, want)
+				}
+			}
+		})
 	}
 }
 

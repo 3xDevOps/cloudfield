@@ -77,7 +77,7 @@ type Check struct {
 }
 
 // assetName names the release asset for one platform.
-func assetName(goos, goarch string) string { return "aether-" + goos + "-" + goarch }
+func assetName(goos, goarch string) string { return "cloudfield-" + goos + "-" + goarch }
 
 // Behind reports whether running is an older release than latest, by semver
 // precedence. A version neither side can parse - "dev", a bare commit from
@@ -313,7 +313,7 @@ func (c *Checker) CheckFresh(ctx context.Context) (Check, error) {
 			out.UpdateAvailable = Newer(m.Release(), Running())
 			out.ReleaseURL = c.baseURL + "/releases/tag/" + m.Version
 			if out.Packaged == "" {
-				out.Asset = assetName(runtime.GOOS, runtime.GOARCH)
+				out.Asset = m.Published(assetName(runtime.GOOS, runtime.GOARCH))
 			}
 		case errors.Is(err, ErrNoRelease):
 			err = nil

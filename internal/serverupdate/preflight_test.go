@@ -1,10 +1,12 @@
 package serverupdate
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -81,10 +83,44 @@ func TestPreflightRefusesAReleaseThatDoesNotPublishAClient(t *testing.T) {
 	})
 	e.svc.cfg.Checker = selfupdate.NewChecker(partial.URL, time.Hour)
 	err := e.updateNow(t, protocol.ServerUpdateParams{})
-	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "v0.2.0 does not publish aether-") {
+	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "v0.2.0 does not publish cloudfield-") {
 		t.Fatalf("err = %v, want the missing client named", err)
 	}
 	e.untouched(t)
+}
+
+// A release that publishes a client under both names is complete only when
+// both download: clients from before the rename fetch the aether-* file.
+func TestPreflightProbesEveryNameOfAClient(t *testing.T) {
+	assets := map[string][]byte{}
+	for _, name := range clientAssets {
+		assets[name] = []byte("new " + name)
+		assets["aether-"+strings.TrimPrefix(name, "cloudfield-")] = []byte("copy of " + name)
+	}
+	rel := releasetest.Serve(t, releaseTagUnderTest, assets)
+	for _, missing := range []string{"", "cloudfield-android.apk", "aether-android.apk", "aether-windows-arm64.exe"} {
+		t.Run(missing, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if path.Base(r.URL.Path) == missing {
+					http.NotFound(w, r)
+					return
+				}
+				rel.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			p := Plan{BaseURL: srv.URL, Schema: func(context.Context) (int, error) { return 0, nil }}
+			_, err := preflight(t.Context(), p, releaseTagUnderTest, true)
+			if missing == "" {
+				if err != nil {
+					t.Fatalf("a complete release was refused: %v", err)
+				}
+				return
+			}
+			if want := missing + " (" + srv.URL + "/releases/download/v0.2.0/" + missing + "): HEAD answered 404 Not Found"; !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want ErrPreflight naming %q", err, want)
+			}
+		})
+	}
 }
 
 func TestPreflightRefusesAReleaseWithoutASignedManifest(t *testing.T) {

@@ -63,12 +63,12 @@ test('Update now applies, shows progress, then says what is left to do', async (
 test('a failed update shows the real error and keeps the button', async () => {
   const client = fakeApi({
     localUpdateApply: vi.fn(async () => {
-      throw new ApiError(500, 'update.apply: aether-linux-amd64: sha256 mismatch')
+      throw new ApiError(500, 'update.apply: cloudfield-linux-amd64: sha256 mismatch')
     }),
   })
   render(<UpdateGate client={client} />)
   fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
-  expect(await screen.findByText('update.apply: aether-linux-amd64: sha256 mismatch')).toBeTruthy()
+  expect(await screen.findByText('update.apply: cloudfield-linux-amd64: sha256 mismatch')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Update now' }).hasAttribute('disabled')).toBe(false)
 })
 

@@ -71,9 +71,13 @@ func TestDownloadDesktopChecksTheSignedManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	archive, err := DownloadDesktop(context.Background(), base, tag, "arm64", dir, io.Discard)
+	var out strings.Builder
+	archive, err := DownloadDesktop(context.Background(), base, tag, "arm64", dir, &out)
 	if err != nil {
 		t.Fatalf("DownloadDesktop: %v", err)
+	}
+	if want := "/cloudfield-desktop-windows-arm64.zip"; !strings.Contains(out.String(), want) || !strings.Contains(out.String(), "verified against the release's signed manifest") {
+		t.Errorf("output = %q, want the %s download verified against the release's signed manifest", out.String(), want)
 	}
 	if _, statErr := os.Stat(interrupted); !os.IsNotExist(statErr) {
 		t.Fatalf("an interrupted download was left behind: %v", statErr)
@@ -91,6 +95,25 @@ func TestDownloadDesktopChecksTheSignedManifest(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
 		t.Fatalf("a rejected download was left behind: %v", left)
+	}
+}
+
+// A release from before the rename publishes the app under its aether-*
+// name; a CLI that downgrades to it builds that release's app.
+func TestDownloadDesktopReadsTheNameOfAReleaseFromBeforeTheRename(t *testing.T) {
+	app := zipped(t, []archiveFile{{name: desktopExe, body: "exe"}})
+	base := releaseServer(t, "v1.2.3", map[string][]byte{"aether-desktop-windows-amd64.zip": app}, func(name string) []byte {
+		if name != "aether-desktop-windows-amd64.zip" {
+			t.Errorf("downloaded %s", name)
+		}
+		return app
+	})
+	archive, err := DownloadDesktop(context.Background(), base, "v1.2.3", "amd64", t.TempDir(), io.Discard)
+	if err != nil {
+		t.Fatalf("DownloadDesktop: %v", err)
+	}
+	if got, readErr := os.ReadFile(archive); readErr != nil || string(got) != string(app) {
+		t.Fatalf("downloaded %d bytes (%v), want the %d the release published", len(got), readErr, len(app))
 	}
 }
 

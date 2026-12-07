@@ -691,14 +691,17 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      # A commit from before the rename builds aether-vmlinux-x86_64.
       - name: Build the guest kernel
         run: |
           make kernel
-          test -s dist/aether-vmlinux-x86_64
+          test -s dist/cloudfield-vmlinux-x86_64 || test -s dist/aether-vmlinux-x86_64
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binaries-kernel
-          path: dist/aether-vmlinux-x86_64
+          path: |
+            dist/cloudfield-vmlinux-x86_64
+            dist/aether-vmlinux-x86_64
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -763,12 +766,15 @@ jobs:
           pattern: binaries-desktop-windows-*
           merge-multiple: true
           path: dist
+      # A commit from before the rename builds aether-* files; the release
+      # job adds the other name to the same bytes.
       - name: Scan both final Windows clients and desktop apps
         shell: powershell
-        run: >-
-          ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts
-          aether-windows-amd64.exe, aether-windows-arm64.exe,
-          aether-desktop-windows-amd64.zip, aether-desktop-windows-arm64.zip
+        run: |
+          $artifacts = foreach ($stem in 'windows-amd64.exe', 'windows-arm64.exe', 'desktop-windows-amd64.zip', 'desktop-windows-arm64.zip') {
+            if (Test-Path -LiteralPath "dist/cloudfield-$stem") { "cloudfield-$stem" } else { "aether-$stem" }
+          }
+          ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts $artifacts
 
   android:
     needs: release-inputs
@@ -824,7 +830,7 @@ jobs:
           make android VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX"
           test -s dist/aether-android.apk
           test -s dist/cloudfield-android.apk
-          test -s dist/aether-android.aab
+          test -s dist/cloudfield-android.aab || test -s dist/aether-android.aab
       - name: Remove the signing keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/aether-android.jks"
@@ -834,6 +840,7 @@ jobs:
           path: |
             dist/aether-android.apk
             dist/cloudfield-android.apk
+            dist/cloudfield-android.aab
             dist/aether-android.aab
           if-no-files-found: error
           overwrite: true
@@ -1262,42 +1269,8 @@ jobs:
         with:
           name: release-values
           path: ${{ runner.temp }}/values
-      - name: Require all sixteen release assets, built from the commit
-        working-directory: ${{ runner.temp }}/dist
-        run: |
-          go_binaries=(
-            aether-server-linux-amd64 aether-server-linux-arm64
-            aether-edge-linux-amd64 aether-edge-linux-arm64
-            aether-linux-amd64 aether-linux-arm64
-            aether-darwin-amd64 aether-darwin-arm64
-            aether-windows-amd64.exe aether-windows-arm64.exe
-          )
-          assets=(
-            "${go_binaries[@]}"
-            aether-desktop-windows-amd64.zip aether-desktop-windows-arm64.zip
-            aether-android.apk cloudfield-android.apk aether-android.aab
-            aether-vmlinux-x86_64
-          )
-          # Reject unsigned Android names, unexpected files/directories and
-          # missing assets rather than globbing a partial build into a release.
-          diff -u <(printf '%s\n' "${assets[@]}" | sort) \
-            <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
-          for asset in "${assets[@]}"; do
-            test -f "$asset" && test -s "$asset" && test ! -L "$asset"
-            size=$(stat -c %s "$asset")
-            if [ "$size" -gt 536870912 ]; then
-              echo "::error::$asset is $size bytes, above the 512 MiB any release asset may be"
-              exit 1
-            fi
-          done
-          # go version -m reads the build info; it does not run the binary.
-          for asset in "${go_binaries[@]}"; do
-            revision=$(go version -m "$asset" | awk '$1 == "build" && $2 ~ /^vcs\.revision=/ { sub(/^vcs\.revision=/, "", $2); print $2 }')
-            if [ "$revision" != "$COMMIT" ]; then
-              echo "::error::$asset was built from ${revision:-an unknown commit}, not $COMMIT"
-              exit 1
-            fi
-          done
+      - name: Require every release asset, built from the commit, under each name it is published as
+        run: sh scripts/release-assets.sh "$RUNNER_TEMP/dist" "$COMMIT"
       - name: Require the release values
         working-directory: ${{ runner.temp }}/values
         env:

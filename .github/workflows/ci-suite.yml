@@ -414,7 +414,7 @@ jobs:
           path: dist
       - name: Scan both Windows clients
         shell: powershell
-        run: ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts aether-windows-amd64.exe, aether-windows-arm64.exe
+        run: ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts cloudfield-windows-amd64.exe, cloudfield-windows-arm64.exe
 
   # Reuse the installer lanes so their verdict is part of CI and therefore
   # the exact-commit CI success required by release authorization.
@@ -470,7 +470,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: binaries-go-windows
-          path: dist/aether-windows-*.exe
+          path: dist/cloudfield-windows-*.exe
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
@@ -478,7 +478,7 @@ jobs:
           name: binaries-go
           path: |
             dist/
-            !dist/aether-windows-*.exe
+            !dist/cloudfield-windows-*.exe
           if-no-files-found: error
           retention-days: 7
       # Both `aether gui build` steps below run npm install, the first with
@@ -618,6 +618,6 @@ jobs:
           path: |
             dist/aether-android-unsigned.apk
             dist/cloudfield-android-unsigned.apk
-            dist/aether-android-unsigned.aab
+            dist/cloudfield-android-unsigned.aab
           if-no-files-found: error
           retention-days: 7

@@ -6,7 +6,7 @@
   PowerShell 5.1 and PowerShell 7 are supported.  There is no elevation,
   execution-policy change, or Defender setting.  Downloads use the Windows
   curl.exe when present, otherwise Invoke-WebRequest; they are written to a
-  temporary directory, checked against checksums.txt and aether-release.json,
+  temporary directory, checked against checksums.txt and the release's signed manifest,
   then copied beside and atomically swapped into the installed CLI path.  The
   desktop app is installed by the new CLI's `gui build`, whose output is shown
   as it runs, and opened from its Start Menu shortcut when the installer runs
@@ -467,7 +467,7 @@ function Format-AetherRequestError {
 }
 
 function Receive-AetherWebFile {
-    param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string] $Path)
+    param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string] $Path, [int[]] $NotFound = @(404))
     # Windows PowerShell's progress bar slows Invoke-WebRequest by an order
     # of magnitude; this local preference ends with the function.
     $ProgressPreference = 'SilentlyContinue'
@@ -477,7 +477,10 @@ function Receive-AetherWebFile {
         }
         catch {
             $status = Get-AetherHttpStatus $_.Exception
-            if ($status -eq 404) { return $false }
+            if ($NotFound -contains $status) {
+                $script:AetherNotFoundStatus = $status
+                return $false
+            }
             $retryable = $null -eq $status -or $status -eq 408 -or $status -ge 500 -or
                 ($status -eq 429 -and -not (Test-AetherRateLimited $_.Exception $status))
             if (-not $retryable -or $attempt -ge 3) {
@@ -504,15 +507,21 @@ function Receive-AetherWebFile {
     }
 }
 
+# The Receive functions return $false, with the status in
+# $script:AetherNotFoundStatus, for an HTTP status in NotFound: a file that is
+# not published. Any other failure throws.
 function Receive-AetherFileOnce {
-    param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string] $Path)
+    param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string] $Path, [int[]] $NotFound = @(404))
     if ($null -eq $script:AetherCurl) {
-        return Receive-AetherWebFile $Uri $Path
+        return Receive-AetherWebFile $Uri $Path $NotFound
     }
     $result = Invoke-AetherCurl $Uri @('-fsSL', '--retry', '3', '--ssl-revoke-best-effort', '-o', $Path, '-w', '%{http_code}')
     if ($result.ExitCode -eq 0) { return $true }
     if ($result.ExitCode -eq 22) {
-        if ($result.Stdout -eq '404') { return $false }
+        if ($NotFound -contains [int]$result.Stdout) {
+            $script:AetherNotFoundStatus = [int]$result.Stdout
+            return $false
+        }
         throw ("{0} returned HTTP {1}: {2}" -f $Uri, $result.Stdout, $result.Stderr)
     }
     # No HTTP answer: a system proxy curl.exe does not read, or a curl.exe
@@ -520,7 +529,7 @@ function Receive-AetherFileOnce {
     $curlError = 'curl.exe exited {0}: {1}' -f $result.ExitCode, $result.Stderr
     $script:AetherCurl = $null
     try {
-        return Receive-AetherWebFile $Uri $Path
+        return Receive-AetherWebFile $Uri $Path $NotFound
     }
     catch {
         throw ("{0} (before that, {1})" -f $_.Exception.Message, $curlError)
@@ -531,17 +540,19 @@ function Receive-AetherFile {
     param(
         [Parameter(Mandatory = $true)][string] $Uri,
         [Parameter(Mandatory = $true)][string] $Path,
-        [int] $NotFoundAttempts = 1
+        [int] $NotFoundAttempts = 1,
+        [int[]] $NotFound = @(404)
     )
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     for ($attempt = 1; ; $attempt++) {
-        if (Receive-AetherFileOnce $Uri $Path) {
+        if (Receive-AetherFileOnce $Uri $Path $NotFound) {
             $size = (Get-Item -LiteralPath $Path -ErrorAction Stop).Length
             Write-AetherDetail ('{0,-34} {1,9}  {2}' -f [IO.Path]::GetFileName($Path), (Format-AetherSize $size), (Format-AetherSeconds $watch))
             return $true
         }
         Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-        if ($attempt -ge $NotFoundAttempts) { return $false }
+        # Only a 404 may be the release CDN catching up.
+        if ($attempt -ge $NotFoundAttempts -or $script:AetherNotFoundStatus -ne 404) { return $false }
         Start-Sleep -Seconds 2
     }
 }
@@ -554,31 +565,32 @@ function Assert-AetherManifest {
         [Parameter(Mandatory = $true)][string] $Expected,
         [Parameter(Mandatory = $true)][string] $BinaryPath
     )
+    $name = [IO.Path]::GetFileName($Path)
     try {
         $manifest = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
-        throw ("aether-release.json of {0} is not valid JSON: {1}" -f $Tag, $_.Exception.Message)
+        throw ("{0} of {1} is not valid JSON: {2}" -f $name, $Tag, $_.Exception.Message)
     }
     if ($manifest.schema -ne 1) {
-        throw ("aether-release.json of {0} has schema {1}; this installer reads schema 1" -f $Tag, $manifest.schema)
+        throw ("{0} of {1} has schema {2}; this installer reads schema 1" -f $name, $Tag, $manifest.schema)
     }
     if ([string]$manifest.version -cne $Tag) {
-        throw ("aether-release.json of {0} names version '{1}'" -f $Tag, $manifest.version)
+        throw ("{0} of {1} names version '{2}'" -f $name, $Tag, $manifest.version)
     }
     $entry = $null
     if ($null -ne $manifest.assets) {
         $entry = $manifest.assets.PSObject.Properties[$Asset]
     }
     if ($null -eq $entry) {
-        throw ("aether-release.json of {0} does not list {1}" -f $Tag, $Asset)
+        throw ("{0} of {1} does not list {2}" -f $name, $Tag, $Asset)
     }
     if ([string]$entry.Value.sha256 -cne $Expected) {
-        throw ("aether-release.json of {0} lists SHA-256 {1} for {2}, but checksums.txt and the download have {3}" -f $Tag, $entry.Value.sha256, $Asset, $Expected)
+        throw ("{0} of {1} lists SHA-256 {2} for {3}, but checksums.txt and the download have {4}" -f $name, $Tag, $entry.Value.sha256, $Asset, $Expected)
     }
     $size = (Get-Item -LiteralPath $BinaryPath -ErrorAction Stop).Length
     if ($null -eq $entry.Value.size -or [int64]$entry.Value.size -ne $size) {
-        throw ("aether-release.json of {0} lists size {1} for {2}, but the download is {3} bytes" -f $Tag, $entry.Value.size, $Asset, $size)
+        throw ("{0} of {1} lists size {2} for {3}, but the download is {4} bytes" -f $name, $Tag, $entry.Value.size, $Asset, $size)
     }
 }
 
@@ -590,7 +602,6 @@ function Read-AetherRelease {
         [Parameter(Mandatory = $true)][string] $Directory,
         [Parameter(Mandatory = $true)][hashtable] $Release
     )
-    $asset = $Wanted.Cli
     $Release.Tag = $Tag
     $Release.Ready = $false
     $Release.Missing = $null
@@ -598,34 +609,60 @@ function Read-AetherRelease {
     $Release.Unchanged = $false
     New-Item -ItemType Directory -Path $Directory -Force -ErrorAction Stop | Out-Null
     Write-AetherDetail ('{0}/{1}/' -f $BaseUrl, $Tag)
-    if (-not (Receive-AetherFile ('{0}/{1}/checksums.txt' -f $BaseUrl, $Tag) (Join-Path $Directory 'checksums.txt'))) {
+    $checksumPath = Join-Path $Directory 'checksums.txt'
+    if (-not (Receive-AetherFile ('{0}/{1}/checksums.txt' -f $BaseUrl, $Tag) $checksumPath)) {
         $Release.Missing = 'checksums.txt'
         $Release.Reason = 'no checksums.txt'
         return
     }
-    $present = @{}
-    foreach ($name in @('aether-release.json', 'aether-release.json.sig')) {
-        $present[$name] = Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $name) (Join-Path $Directory $name)
+    # A release from the rename on lists the CLI as cloudfield-*, beside an
+    # aether-* copy for the updaters already installed, and publishes its
+    # signed pair also as cloudfield-release.json; one from before lists
+    # the aether-* name only. A release that lists neither is reported by
+    # the cloudfield-* name.
+    $old = $Wanted.Cli
+    $asset = 'cloudfield' + $old.Substring('aether'.Length)
+    $listsNew = $null -ne (Get-AetherChecksum $checksumPath $asset)
+    if (-not $listsNew -and $null -ne (Get-AetherChecksum $checksumPath $old)) { $asset = $old }
+    # cloudfield-release.json is read only when both of its files answer 200,
+    # each asked for once; anything else, such as a mirror's 403, reads the
+    # aether-release.json pair every signed release keeps.
+    $manifestName = 'aether-release.json'
+    $signed = $false
+    if ($listsNew -and
+        (Receive-AetherFile ('{0}/{1}/cloudfield-release.json' -f $BaseUrl, $Tag) (Join-Path $Directory 'cloudfield-release.json') -NotFound (400..599)) -and
+        (Receive-AetherFile ('{0}/{1}/cloudfield-release.json.sig' -f $BaseUrl, $Tag) (Join-Path $Directory 'cloudfield-release.json.sig') -NotFound (400..599))) {
+        $manifestName = 'cloudfield-release.json'
+        $signed = $true
     }
-    $signed = $present['aether-release.json']
-    # Releases that predate signing have neither file; exactly one means the
-    # upload is still in progress or was interrupted.
-    if ($signed -ne $present['aether-release.json.sig']) {
-        $Release.Missing = if ($signed) { 'aether-release.json.sig' } else { 'aether-release.json' }
-        $Release.Reason = 'no ' + $Release.Missing
-        return
+    else {
+        $present = @{}
+        foreach ($name in @('aether-release.json', 'aether-release.json.sig')) {
+            $present[$name] = Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $name) (Join-Path $Directory $name)
+        }
+        $signed = $present['aether-release.json']
+        # Releases that predate signing have neither file; exactly one means the
+        # upload is still in progress or was interrupted.
+        if ($signed -ne $present['aether-release.json.sig']) {
+            $Release.Missing = if ($signed) { 'aether-release.json.sig' } else { 'aether-release.json' }
+            $Release.Reason = 'no ' + $Release.Missing
+            return
+        }
+        if (-not $signed -and (Test-AetherSigningRequired $Tag)) {
+            $Release.Missing = 'aether-release.json'
+            $Release.Reason = 'no aether-release.json'
+            return
+        }
     }
-    if (-not $signed -and (Test-AetherSigningRequired $Tag)) {
-        $Release.Missing = 'aether-release.json'
-        $Release.Reason = 'no aether-release.json'
-        return
-    }
-    $expected = Get-AetherChecksum (Join-Path $Directory 'checksums.txt') $asset
+    $manifestPath = Join-Path $Directory $manifestName
+    $expected = Get-AetherChecksum $checksumPath $asset
     if ($null -eq $expected) {
         if ($signed) {
-            $manifest = [System.IO.File]::ReadAllText((Join-Path $Directory 'aether-release.json')) | ConvertFrom-Json -ErrorAction Stop
-            if ($null -ne $manifest.assets -and $null -ne $manifest.assets.PSObject.Properties[$asset]) {
-                throw ("aether-release.json of {0} lists {1} but checksums.txt does not; not installing it" -f $Tag, $asset)
+            $manifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json -ErrorAction Stop
+            foreach ($listed in @($asset, $old)) {
+                if ($null -ne $manifest.assets -and $null -ne $manifest.assets.PSObject.Properties[$listed]) {
+                    throw ("{0} of {1} lists {2} but checksums.txt does not; not installing it" -f $manifestName, $Tag, $listed)
+                }
             }
         }
         $Release.Reason = 'checksums.txt does not list ' + $asset
@@ -642,13 +679,26 @@ function Read-AetherRelease {
         $Release.Unchanged = $true
         Write-AetherDetail ('{0}  not downloaded: {1} has the same SHA-256' -f $asset, $Wanted.Installed)
     }
-    # checksums.txt already lists the binary, so a 404 may be CDN propagation.
-    elseif (-not (Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $asset) $binaryPath 3)) {
-        $Release.Missing = $asset
-        $Release.Reason = 'no ' + $asset
-        return
-    }
     else {
+        # checksums.txt already lists the binary, so a 404 may be CDN
+        # propagation. A mirror that copied only the aether-* files answers
+        # 404 or 403 for the cloudfield-* one; its aether-* copy is the same
+        # release's file, checked the same way.
+        $notFound = if ($asset -cne $old) { @(403, 404) } else { @(404) }
+        $received = Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $asset) $binaryPath 3 $notFound
+        $oldExpected = if ($asset -cne $old) { Get-AetherChecksum $checksumPath $old }
+        if (-not $received -and $null -ne $oldExpected) {
+            Write-AetherDetail ('{0}/{1}/{2} answered HTTP {3}; downloading {4} instead' -f $BaseUrl, $Tag, $asset, $script:AetherNotFoundStatus, $old)
+            $asset = $old
+            $expected = $oldExpected
+            $binaryPath = Join-Path $Directory $asset
+            $received = Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $asset) $binaryPath 3
+        }
+        if (-not $received) {
+            $Release.Missing = $asset
+            $Release.Reason = 'no ' + $asset
+            return
+        }
         $actual = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
         if ($actual -cne $expected) {
             Remove-Item -LiteralPath $binaryPath -Force -ErrorAction SilentlyContinue
@@ -656,8 +706,8 @@ function Read-AetherRelease {
         }
     }
     if ($signed) {
-        Assert-AetherManifest (Join-Path $Directory 'aether-release.json') $Tag $asset $expected $binaryPath
-        Write-AetherDetail ('verified {0} SHA-256 and size against checksums.txt and aether-release.json; aether-release.json.sig is not checked (PowerShell has no ed25519 verifier)' -f $asset)
+        Assert-AetherManifest $manifestPath $Tag $asset $expected $binaryPath
+        Write-AetherDetail ('verified {0} SHA-256 and size against checksums.txt and {1}; {1}.sig is not checked (PowerShell has no ed25519 verifier)' -f $asset, $manifestName)
     }
     else {
         Write-AetherDetail ('verified {0} SHA-256 against checksums.txt only: {1} predates release signing and has no aether-release.json' -f $asset, $Tag)
@@ -728,7 +778,8 @@ function Find-AetherCompleteRelease {
         # A fallback is always older than latest and always signed, so neither
         # a newer tag nor a 404 on every signature can pick it.
         if ($null -eq $latestSemVer -or (Compare-AetherSemVer $candidate.SemVer $latestSemVer) -ge 0 -or
-            $assets -cnotcontains 'checksums.txt' -or $assets -cnotcontains $Wanted.Cli -or
+            $assets -cnotcontains 'checksums.txt' -or
+            ($assets -cnotcontains $Wanted.Cli -and $assets -cnotcontains ('cloudfield' + $Wanted.Cli.Substring('aether'.Length))) -or
             $assets -cnotcontains 'aether-release.json' -or $assets -cnotcontains 'aether-release.json.sig') {
             continue
         }

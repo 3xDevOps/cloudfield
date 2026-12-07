@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
@@ -23,12 +24,14 @@ var ErrPreflight = errors.New("release preflight failed")
 
 // clientAssets are what every client installs from. A server only moves
 // to a release once all of them are published, because a server that is
-// ahead of its clients makes them update before they can work.
+// ahead of its clients makes them update before they can work. A release
+// publishes each under this name, its aether-* name, or both: clients from
+// before the rename and the io.aether.android app fetch the aether-* one.
 var clientAssets = []string{
-	"aether-linux-amd64", "aether-linux-arm64",
-	"aether-darwin-amd64", "aether-darwin-arm64",
-	"aether-windows-amd64.exe", "aether-windows-arm64.exe",
-	"aether-android.apk",
+	"cloudfield-linux-amd64", "cloudfield-linux-arm64",
+	"cloudfield-darwin-amd64", "cloudfield-darwin-arm64",
+	"cloudfield-windows-amd64.exe", "cloudfield-windows-arm64.exe",
+	"cloudfield-android.apk",
 }
 
 // Releases is the signed release feed: the newest release's manifest, and
@@ -124,13 +127,20 @@ func preflight(ctx context.Context, p Plan, tag string, allowDowngrade bool) (se
 			ErrDowngrade, schema, tag, m.StoreSchema)
 	}
 	for _, name := range clientAssets {
-		asset, ok := m.Assets[name]
-		if !ok {
-			return m, fmt.Errorf("%w: %s does not publish %s", ErrPreflight, tag, name)
+		listed := false
+		for _, n := range []string{name, "aether-" + strings.TrimPrefix(name, "cloudfield-")} {
+			asset, ok := m.Assets[n]
+			if !ok {
+				continue
+			}
+			listed = true
+			url := m.AssetURL(n)
+			if err := probeAsset(ctx, url, asset.Size); err != nil {
+				return m, fmt.Errorf("%w: %s (%s): %w", ErrPreflight, n, url, err)
+			}
 		}
-		url := m.AssetURL(name)
-		if err := probeAsset(ctx, url, asset.Size); err != nil {
-			return m, fmt.Errorf("%w: %s (%s): %w", ErrPreflight, name, url, err)
+		if !listed {
+			return m, fmt.Errorf("%w: %s does not publish %s", ErrPreflight, tag, name)
 		}
 	}
 	return m, nil

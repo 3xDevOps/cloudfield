@@ -2,7 +2,7 @@ name: Windows desktop zip
 description: >
   Package the desktop shell for one Windows architecture with
   electron-builder's unpacked target and zip its contents at the archive
-  root as aether-desktop-windows-<arch>.zip, the asset `aether gui build`
+  root as cloudfield-desktop-windows-<arch>.zip, the asset `aether gui build`
   installs, then launch the unpacked app. Entries are sorted, use forward
   slashes and carry a fixed timestamp.
 inputs:
@@ -193,7 +193,7 @@ runs:
       shell: bash
       env:
         APP: ${{ steps.package.outputs.app }}
-        ZIP: ${{ runner.temp }}/aether-desktop-windows-${{ inputs.arch }}.zip
+        ZIP: ${{ runner.temp }}/cloudfield-desktop-windows-${{ inputs.arch }}.zip
       run: |
         python - "$APP" "$ZIP" <<'PY'
         import os, sys, zipfile

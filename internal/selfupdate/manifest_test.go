@@ -363,3 +363,24 @@ func TestCheckBacksOffAfterFailuresInARow(t *testing.T) {
 		t.Fatalf("failures = %d after a success, want 0", c.failures)
 	}
 }
+
+func TestPublishedPrefersTheCloudfieldName(t *testing.T) {
+	for _, c := range []struct {
+		listed     []string
+		name, want string
+	}{
+		{[]string{"cloudfield-linux-amd64", "aether-linux-amd64"}, "cloudfield-linux-amd64", "cloudfield-linux-amd64"},
+		{[]string{"aether-linux-amd64"}, "cloudfield-linux-amd64", "aether-linux-amd64"},
+		{[]string{"cloudfield-linux-amd64"}, "cloudfield-linux-amd64", "cloudfield-linux-amd64"},
+		{[]string{"aether-linux-arm64"}, "cloudfield-linux-amd64", "cloudfield-linux-amd64"},
+		{[]string{"aether-android.apk"}, "aether-android.apk", "aether-android.apk"},
+	} {
+		m := Manifest{Assets: map[string]Asset{}}
+		for _, name := range c.listed {
+			m.Assets[name] = Asset{Size: 1}
+		}
+		if got := m.Published(c.name); got != c.want {
+			t.Errorf("a release listing %v publishes %s as %s, want %s", c.listed, c.name, got, c.want)
+		}
+	}
+}

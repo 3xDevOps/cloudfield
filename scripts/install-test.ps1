@@ -178,7 +178,14 @@ function Start-AetherFixtureServer {
                 }
                 elseif ($relative -match '^[0-9A-Za-z][0-9A-Za-z.+-]*/[0-9A-Za-z][0-9A-Za-z.+-]*$') {
                     $file = Join-Path $Root $relative
-                    if (Test-Path -LiteralPath $file -PathType Leaf) {
+                    # A mirror that copied checksums.txt and the aether-*
+                    # files answers mirror-status.txt for every other name.
+                    $mirrorFile = Join-Path $Root 'mirror-status.txt'
+                    $name = Split-Path -Leaf $relative
+                    if ((Test-Path -LiteralPath $mirrorFile -PathType Leaf) -and $name -cne 'checksums.txt' -and -not $name.StartsWith('aether-')) {
+                        $response.StatusCode = [int][IO.File]::ReadAllText($mirrorFile)
+                    }
+                    elseif (Test-Path -LiteralPath $file -PathType Leaf) {
                         $response.StatusCode = 200
                         $body = [IO.File]::ReadAllBytes($file)
                     }
@@ -234,20 +241,28 @@ function Write-AetherRelease {
         [Parameter(Mandatory = $true)][string] $ArmPayload,
         [bool] $BadAmdChecksum = $false,
         [string] $ManifestVersion = $Tag,
-        [string[]] $Omit = @()
+        [string[]] $Omit = @(),
+        # The names the CLI is published under; with cloudfield, the signed
+        # pair is published also as cloudfield-release.json, as from the
+        # rename on.
+        [string[]] $Names = @('aether')
     )
     $dir = Join-Path $ReleaseRoot $Tag
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $amdPath = Join-Path $dir 'aether-windows-amd64.exe'
-    $armPath = Join-Path $dir 'aether-windows-arm64.exe'
-    Write-AetherPayload $amdPath $AmdPayload
-    Write-AetherPayload $armPath $ArmPayload
-    $amdHash = (Get-FileHash -LiteralPath $amdPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $armHash = (Get-FileHash -LiteralPath $armPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($BadAmdChecksum) { $amdHash = ('0' * 64) }
-    $lines = @(('{0}  aether-windows-amd64.exe' -f $amdHash))
-    $lines += ('{0}  aether-windows-arm64.exe' -f $armHash)
+    $lines = @()
+    $assets = [ordered]@{}
+    foreach ($prefix in $Names) {
+        foreach ($arch in @('amd64', 'arm64')) {
+            $name = '{0}-windows-{1}.exe' -f $prefix, $arch
+            $path = Join-Path $dir $name
+            Write-AetherPayload $path $(if ($arch -eq 'amd64') { $AmdPayload } else { $ArmPayload })
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($BadAmdChecksum -and $arch -eq 'amd64') { $hash = ('0' * 64) }
+            $lines += ('{0}  {1}' -f $hash, $name)
+            $assets[$name] = [ordered]@{ sha256 = $hash; size = (Get-Item -LiteralPath $path).Length }
+        }
+    }
     [IO.File]::WriteAllText((Join-Path $dir 'checksums.txt'), (($lines -join "`r`n") + "`r`n"))
     $manifest = [ordered]@{
         schema = 1
@@ -256,13 +271,14 @@ function Write-AetherRelease {
         published_at = '2026-01-01T00:00:00Z'
         notes_url = 'https://example.invalid/notes'
         store_schema = 1
-        assets = [ordered]@{
-            'aether-windows-amd64.exe' = [ordered]@{ sha256 = $amdHash; size = (Get-Item -LiteralPath $amdPath).Length }
-            'aether-windows-arm64.exe' = [ordered]@{ sha256 = $armHash; size = (Get-Item -LiteralPath $armPath).Length }
-        }
+        assets = $assets
     }
     [IO.File]::WriteAllText((Join-Path $dir 'aether-release.json'), (ConvertTo-Json -InputObject $manifest -Depth 5))
     [IO.File]::WriteAllText((Join-Path $dir 'aether-release.json.sig'), 'dW52ZXJpZmllZA==')
+    if ($Names -contains 'cloudfield') {
+        Copy-Item -LiteralPath (Join-Path $dir 'aether-release.json') -Destination (Join-Path $dir 'cloudfield-release.json')
+        Copy-Item -LiteralPath (Join-Path $dir 'aether-release.json.sig') -Destination (Join-Path $dir 'cloudfield-release.json.sig')
+    }
     foreach ($name in $Omit) {
         Remove-Item -LiteralPath (Join-Path $dir $name) -Force
     }
@@ -877,6 +893,56 @@ catch {
     Assert-AetherTest ($requests.Contains('aether-windows-arm64.exe')) 'architecture test did not request arm64 asset'
     Assert-AetherTest (-not $requests.Contains('aether-windows-amd64.exe')) 'architecture test requested the emulated x86 asset'
 
+    # Each release is read under the names it publishes. A release from
+    # before the rename, or a mirror that copied only its aether-* files,
+    # gets the same requests as before the rename.
+    $namesBin = Join-Path $root 'names-bin'
+    New-Item -ItemType Directory -Path $namesBin -Force | Out-Null
+    $namesCli = Join-Path $namesBin 'aether.exe'
+    $namesTag = 'v0.11.0'
+    $mirrorFile = Join-Path $releaseRoot 'mirror-status.txt'
+    $both = @('aether', 'cloudfield')
+    $newRequests = @('checksums.txt', 'cloudfield-release.json', 'cloudfield-release.json.sig', 'cloudfield-windows-amd64.exe')
+    $mirrorRequests = @('checksums.txt', 'cloudfield-release.json', 'aether-release.json', 'aether-release.json.sig')
+    $nameCases = @(
+        @{ Case = 'a release under both names'; Names = $both; Asset = 'cloudfield-windows-amd64.exe'; Manifest = 'cloudfield-release.json'; Requests = $newRequests },
+        @{ Case = 'a release under the new name only'; Names = @('cloudfield'); Asset = 'cloudfield-windows-amd64.exe'; Manifest = 'cloudfield-release.json'; Requests = $newRequests },
+        @{ Case = 'a release whose cloudfield-release.json.sig is missing'; Names = $both; Omit = @('cloudfield-release.json.sig'); Asset = 'cloudfield-windows-amd64.exe'; Manifest = 'aether-release.json'
+            Requests = @('checksums.txt', 'cloudfield-release.json', 'cloudfield-release.json.sig', 'aether-release.json', 'aether-release.json.sig', 'cloudfield-windows-amd64.exe') },
+        @{ Case = 'an old release on a mirror answering 403'; Names = @('aether'); Mirror = 403; Asset = 'aether-windows-amd64.exe'; Manifest = 'aether-release.json'
+            Requests = @('checksums.txt', 'aether-release.json', 'aether-release.json.sig', 'aether-windows-amd64.exe') },
+        @{ Case = 'a release under both names on a mirror answering 403'; Names = $both; Mirror = 403; Asset = 'aether-windows-amd64.exe'; Manifest = 'aether-release.json'
+            Requests = $mirrorRequests + @('cloudfield-windows-amd64.exe', 'aether-windows-amd64.exe') },
+        @{ Case = 'a release under both names on a mirror answering 404'; Names = $both; Mirror = 404; Asset = 'aether-windows-amd64.exe'; Manifest = 'aether-release.json'
+            Requests = $mirrorRequests + @('cloudfield-windows-amd64.exe', 'cloudfield-windows-amd64.exe', 'cloudfield-windows-amd64.exe', 'aether-windows-amd64.exe') }
+    )
+    foreach ($case in $nameCases) {
+        $omit = if ($case.ContainsKey('Omit')) { $case.Omit } else { @() }
+        Write-AetherRelease $releaseRoot $namesTag 'names cli' 'names arm' -Names $case.Names -Omit $omit
+        if ($case.ContainsKey('Mirror')) { [IO.File]::WriteAllText($mirrorFile, [string]$case.Mirror) }
+        [IO.File]::WriteAllText($namesCli, 'old names CLI')
+        [IO.File]::WriteAllText($requestLog, '')
+        try {
+            $result = Invoke-AetherPowerShellFile $installer @('-Version', $namesTag, '-Role', 'none', '-BinDir', $namesBin) @{ AETHER_BASE_URL = $baseUrl }
+        }
+        finally {
+            Remove-Item -LiteralPath $mirrorFile -Force -ErrorAction SilentlyContinue
+        }
+        Assert-AetherEqual 0 $result.ExitCode ("{0} failed: {1}" -f $case.Case, $result.Output)
+        Assert-AetherEqual 'names cli' ([IO.File]::ReadAllText($namesCli)) ("{0} installed the wrong CLI" -f $case.Case)
+        $verified = 'verified {0} SHA-256 and size against checksums.txt and {1}; {1}.sig is not checked' -f $case.Asset, $case.Manifest
+        Assert-AetherTest ($result.Stdout.Contains($verified)) ("{0} did not say [{1}]: {2}" -f $case.Case, $verified, $result.Output)
+        $want = @($case.Requests | ForEach-Object { '{0}/{1}' -f $namesTag, $_ }) -join ', '
+        Assert-AetherEqual $want (@([IO.File]::ReadAllLines($requestLog)) -join ', ') ("{0} asked for other files" -f $case.Case)
+        if ($case.Manifest -eq 'cloudfield-release.json') {
+            Assert-AetherTest (-not ($result.Output -match 'aether-(windows|release)')) ("{0} named an aether-* file: {1}" -f $case.Case, $result.Output)
+        }
+        if ($case.ContainsKey('Mirror') -and $case.Names -contains 'cloudfield') {
+            $fellBack = '{0}/{1}/cloudfield-windows-amd64.exe answered HTTP {2}; downloading aether-windows-amd64.exe instead' -f $baseUrl, $namesTag, $case.Mirror
+            Assert-AetherTest ($result.Stdout.Contains($fellBack)) ("{0} did not say [{1}]: {2}" -f $case.Case, $fellBack, $result.Output)
+        }
+    }
+
     # Release selection.  Payloads are text because -Role none never runs them,
     # which lets each assertion name the exact release that was installed.
     $selectBin = Join-Path $root 'select-bin'
@@ -1048,6 +1114,14 @@ catch {
     Assert-AetherTest ($result.ExitCode -ne 0) 'a too-old fallback succeeded'
     Assert-AetherTest ($result.Stderr.Contains('no complete release for windows/amd64')) ("too-old fallback was not skipped: " + $result.Output)
     Assert-AetherTest (-not $result.Output.Contains('too old')) ("too-old fallback threw instead of skipping: " + $result.Output)
+
+    # A release that lists the CLI under its cloudfield-* name only is complete.
+    Write-AetherRelease $releaseRoot 'v0.7.0-alpha.7' 'cli v0.7.0-alpha.7' 'arm v0.7.0-alpha.7' -Names @('cloudfield')
+    Write-AetherApi $releaseRoot -Tags @('v0.7.0-alpha.12', 'v0.7.0-alpha.7')
+    [IO.File]::WriteAllText($selectCli, 'old select CLI')
+    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-AetherEqual 0 $result.ExitCode ("fallback to a release under the new name failed: " + $result.Output)
+    Assert-AetherEqual 'cli v0.7.0-alpha.7' ([IO.File]::ReadAllText($selectCli)) 'fallback to a release under the new name installed the wrong CLI'
 
     # curl.exe ignores .curlrc: with one naming a dead proxy and the server
     # dropping every client but curl, the install still succeeds.
