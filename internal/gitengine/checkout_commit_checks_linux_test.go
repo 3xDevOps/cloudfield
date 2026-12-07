@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -288,5 +289,27 @@ func TestASessionEndCommitWaitingForATurnPastItsBudgetFails(t *testing.T) {
 	}
 	if failures := FinalFailures(err); len(failures) != 1 || failures[0].Outcome != domain.PublishCommitFailed {
 		t.Fatalf("CommitAll past its budget gave final failures %v, want one commit-failed", failures)
+	}
+}
+
+// TestACommitWaitingForAPackCheckThatCannotRunGivesItsError commits a
+// checkout, after a snapshot, whose new pack's check fails, each time
+// after longer than checkWait, for a reason other than its content: the
+// commit fails with that check's error, not with a wait for it.
+func TestACommitWaitingForAPackCheckThatCannotRunGivesItsError(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	packLoose(t, checkout, rawObject(t, checkout, "blob", "made-up content\n"))
+	putFile(t, filepath.Join(checkout, "new.txt"), "new content\n")
+	dir := t.TempDir()
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`case "$*" in *"init --bare"*/check-*) sleep %d; echo "made-up init failure" >&2; exit 1;; esac`, int((checkWait+time.Second)/time.Second)))
+	budget, cancel := context.WithTimeout(t.Context(), 4*checkWait)
+	defer cancel()
+	_, err := e.CommitAll(budget, readerRun, "server commit", domain.GitIdentity{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "made-up init failure") {
+		t.Fatalf("CommitAll while the check cannot run = %v, want the check's own error", err)
+	}
+	if failures := FinalFailures(err); len(failures) != 1 || failures[0].Outcome != domain.PublishCommitFailed {
+		t.Fatalf("CommitAll while the check cannot run gave final failures %v, want one commit-failed", failures)
 	}
 }

@@ -195,8 +195,8 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 // untilChecked runs read again each time it fails with ErrObjectsChecking,
 // until ctx ends: once run's pack check ended, once a check turn came to
 // run, or, when neither is awaited, after a pause that doubles up to a
-// second. A check ends by its own limit. Under the engine locks it waits
-// for nothing.
+// second. A check that ended with an error gives that error. A check ends
+// by its own limit. Under the engine locks it waits for nothing.
 func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func() error) error {
 	c := e.objectCheckOf(run)
 	pause := 50 * time.Millisecond
@@ -228,9 +228,18 @@ func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func()
 		}
 		select {
 		case <-done:
+			c.mu.Lock()
+			checkErr := c.err
+			c.mu.Unlock()
+			if checkErr != nil {
+				return checkErr
+			}
 		case <-place:
 		case <-paused:
 		case <-ctx.Done():
+			if errors.Is(err, ctx.Err()) {
+				return err
+			}
 			return fmt.Errorf("%w: %w", err, ctx.Err())
 		}
 	}
