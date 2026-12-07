@@ -81,6 +81,9 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 	}
 	for i := range failed {
 		failed[i].Run, failed[i].Workspace = run, r.WorkspaceID
+		if j := slices.IndexFunc(r.Extras, func(x domain.RunRepo) bool { return x.Key == failed[i].Key }); j >= 0 {
+			failed[i].Workspace = r.Extras[j].WorkspaceID
+		}
 		if failed[i].Branch == "" {
 			failed[i].Branch = r.Branch
 		}

@@ -506,6 +506,77 @@ func TestAnExtraRepositorysFailedPublishIsKeptAndRetriedUnderItsOwnKey(t *testin
 	}
 }
 
+// launchTwoRepos launches a session over e.ws and a second workspace, with
+// work in both checkouts, and returns the second's bare repository.
+func launchTwoRepos(t *testing.T, e *testEnv, seed func(domain.WorkspaceID) string, task string) (*domain.Run, string) {
+	t.Helper()
+	seed(e.ws.ID)
+	api := &domain.Workspace{Name: "api", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), api); err != nil {
+		t.Fatal(err)
+	}
+	apiBare := seed(api.ID)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "fake", domain.LaunchTUI,
+		domain.LaunchOptions{ExtraWorkspaces: []domain.WorkspaceID{api.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{run.Worktree, run.Extras[0].Worktree} {
+		if err = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("work\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return run, apiBare
+}
+
+// holdLock creates the lock file path and returns its removal.
+func holdLock(t *testing.T, path string) func() {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An extra repository's failed publish is kept with that repository's
+// workspace, so a retry after checkout cleanup published the commit and
+// removed the checkout finds it on the extra's branch.
+func TestAnExtraRepositorysFailedPublishKeepsItsOwnWorkspace(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	run, apiBare := launchTwoRepos(t, e, seed, "extra publish fails")
+	extra := run.Extras[0]
+	release := holdLock(t, filepath.Join(apiBare, "refs", "heads", extra.Branch+".lock"))
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	rows := e.refusals(t, run.ID)
+	if len(rows) != 1 || rows[0].Workspace != extra.WorkspaceID {
+		t.Fatalf("rows %+v, want the extra's failed publish in workspace %s", rows, extra.WorkspaceID)
+	}
+	release()
+	runGit(t, apiBare, "fetch", "--quiet", extra.Worktree, "HEAD:refs/heads/"+extra.Branch)
+	if err := e.sched.cfg.Git.RemoveRunCheckout(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	e.retryNow(t, run.ID)
+	if rows = e.refusals(t, run.ID); len(rows) != 0 {
+		t.Fatalf("rows after the retry %+v, want none", rows)
+	}
+	if note := timelineNote(t, sub, run.ID, extra.Branch); !strings.HasPrefix(note, "Cloudfield published branch ") {
+		t.Fatalf("the timeline says %q, want that %s was published", note, extra.Branch)
+	}
+}
+
 // waitTimelineNote waits for a timeline note on run that holds text.
 func waitTimelineNote(t *testing.T, sub events.Subscription, run domain.RunID, text string) {
 	t.Helper()
