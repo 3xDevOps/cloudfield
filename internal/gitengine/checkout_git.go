@@ -328,7 +328,8 @@ func seedIndexCopy(read checkoutIndex, dir string) error {
 // removeOlderIndexCopies removes every index copy directory of store but
 // keep, and, in keep, a git lock file older than snapshotTimeout: a git
 // killed while writing its refresh left it, and it would refuse every
-// later refresh. The caller holds the run's index copy write lock.
+// later refresh. An empty keep removes every copy and sweeps no lock file.
+// The caller holds the run's index copy write lock.
 func removeOlderIndexCopies(store, keep string) error {
 	copies, err := filepath.Glob(filepath.Join(store, checkoutIndexPrefix+"*"))
 	if err != nil {
@@ -340,6 +341,9 @@ func removeOlderIndexCopies(store, keep string) error {
 				return fmt.Errorf("gitengine: remove an older index copy: %w", err)
 			}
 		}
+	}
+	if keep == "" {
+		return nil
 	}
 	locks, err := filepath.Glob(filepath.Join(keep, "*.lock"))
 	if err != nil {
