@@ -114,15 +114,25 @@ func TestSessionSaysWhichBranchesAreNotPublished(t *testing.T) {
 	r := testRun
 	r.Status = "abandoned"
 	r.PublishRefusals = []protocol.PublishRefusal{{Branch: "cloudfield/run-fix-1", Outcome: "publish-failed", Head: "5f3e2a1c9b",
-		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1'", Note: "Cloudfield could not publish commit 5f3e2a1c9b"}}
+		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1'", Note: "Cloudfield could not publish commit 5f3e2a1c9b", Retry: true}}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	text, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
 	rows, _ := out["publish_refusals"].([]any)
 	errs, _ := out["untrusted"].(map[string]any)["publish_errors"].(map[string]any)
-	if !strings.Contains(text, "Cloudfield has not published 1 of its branches") || len(rows) != 1 ||
+	if !strings.Contains(text, "Cloudfield has not published 1 of its branches (publish_refusals); a person can publish them again with Publish again on its page.") || len(rows) != 1 ||
 		rows[0].(map[string]any)["outcome"] != "publish-failed" || rows[0].(map[string]any)["head"] != "5f3e2a1c9b" || rows[0].(map[string]any)["error"] != nil ||
-		errs["cloudfield/run-fix-1"] != "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1'" {
+		rows[0].(map[string]any)["retry"] != true || errs["cloudfield/run-fix-1"] != "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1'" {
 		t.Fatalf("aether_get_session = %q %v, want the failed publish, its error under untrusted", text, out)
+	}
+
+	r.PublishRefusals = []protocol.PublishRefusal{{Branch: "cloudfield/run-fix-1", Outcome: "checkout-kept", Error: "gitengine: keep the checkout: disk full",
+		RetryReason: "Cloudfield keeps the session's checkout"}}
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	text, out = run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
+	rows, _ = out["publish_refusals"].([]any)
+	if strings.Contains(text, "Publish again") || len(rows) != 1 || rows[0].(map[string]any)["retry"] != false ||
+		rows[0].(map[string]any)["retry_reason"] != "Cloudfield keeps the session's checkout" {
+		t.Fatalf("aether_get_session of a kept checkout = %q %v, want why it is not tried and no Publish again", text, out)
 	}
 }
 

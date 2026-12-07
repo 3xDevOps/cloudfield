@@ -49,7 +49,7 @@ func printRepublished(w io.Writer, runID string, refusals []protocol.PublishRefu
 			return err
 		}
 	}
-	if err := printPublishErrors(w, runID, refusals); err != nil {
+	if err := printPublishErrors(w, runID, refusals, true); err != nil {
 		return err
 	}
 	return fmt.Errorf("session %s: %d of its branches not published", runID, len(refusals))

@@ -71,8 +71,9 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 		rows[0].Failure != kept.Error() || rows[0].Branch != row.Branch || rows[0].Workspace != row.WorkspaceID {
 		t.Fatalf("rows after two cleanups of a kept checkout = %+v, want one %s row for branch %s with %q", rows, domain.PublishCheckoutKept, row.Branch, kept.Error())
 	}
-	if shown := e.sched.PublishRefusals(t.Context(), row); len(shown) != 0 {
-		t.Fatalf("the session shows %+v, want no kept checkout yet", shown)
+	if shown := e.sched.PublishRefusals(t.Context(), row); len(shown) != 1 || shown[0].Outcome != string(domain.PublishCheckoutKept) ||
+		shown[0].Branch != row.Branch || shown[0].Error != kept.Error() || shown[0].Retry || shown[0].RetryReason == "" {
+		t.Fatalf("the session shows %+v, want its kept checkout with the error and why Publish again does not try it", shown)
 	}
 	e.sched.retryRefusedPublish(t.Context(), row.ID, rows)
 	if again, _ := e.db.ListPublishRefusals(t.Context(), row.ID); len(again) != 1 {

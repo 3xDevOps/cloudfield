@@ -321,12 +321,13 @@ export interface AutoAllow {
 
 /**
  * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
- * `command` raises the bound enough for it, for a refusal only. `error` is git's error of a failed commit or publish.
- * `note` is the server's words for all of it.
+ * `command` raises the bound enough for it, for a refusal only. `error` is git's error of a failed commit or publish, or
+ * the server's for a kept checkout. `note` is the server's words for all of it. `retry` says Publish again tries it
+ * (older servers leave it out); otherwise `retry_reason` says why not.
  */
 export interface PublishRefusal {
   branch: string
-  outcome: 'refused' | 'branch-moved' | 'branch-deleted' | 'commit-failed' | 'publish-failed'
+  outcome: 'refused' | 'branch-moved' | 'branch-deleted' | 'commit-failed' | 'publish-failed' | 'checkout-kept'
   head: string
   size: number
   whole: boolean
@@ -334,6 +335,8 @@ export interface PublishRefusal {
   command?: string
   error?: string
   note: string
+  retry?: boolean
+  retry_reason?: string
 }
 
 export interface Run {

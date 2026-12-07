@@ -306,6 +306,52 @@ func TestAPersonsRetryPublishesAFailedFinalPublishNow(t *testing.T) {
 	}
 }
 
+// Each unpublished branch says whether Publish again tries it: a session
+// VM's failed commit and a kept checkout are not tried, so they say why,
+// and a person's retry leaves them as they were; a failed commit on the
+// server is tried.
+func TestEachUnpublishedBranchSaysWhetherPublishAgainTriesIt(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "vm session")
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := domain.RepoKey(run.ID, 1)
+	for _, row := range []domain.PublishRefusal{
+		{Run: run.ID, Key: run.ID, Workspace: e.ws.ID, Branch: run.Branch, Outcome: domain.PublishCommitFailed, Failure: "error: pre-commit hook failed", UpdatedAt: time.Now().UTC()},
+		{Run: run.ID, Key: extra, Workspace: e.ws.ID, Branch: run.Branch + "-api", Outcome: domain.PublishCheckoutKept, Failure: keptError(extra).Error(), UpdatedAt: time.Now().UTC()},
+	} {
+		if err = e.db.SetPublishRefusal(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.git.mu.Lock()
+	e.git.vm = true
+	e.git.mu.Unlock()
+	commits, published := len(e.git.commitsFor(run.ID)), e.git.publishedCount(extra)
+	shown, err := e.sched.RetryPublish(t.Context(), ended)
+	if err != nil || len(shown) != 2 ||
+		shown[0].Outcome != string(domain.PublishCommitFailed) || shown[0].Retry || !strings.Contains(shown[0].RetryReason, "VM's disk") ||
+		shown[1].Outcome != string(domain.PublishCheckoutKept) || shown[1].Retry || !strings.Contains(shown[1].RetryReason, "keeps the session's checkout") ||
+		shown[1].Error != keptError(extra).Error() {
+		t.Fatalf("RetryPublish of a VM's failed commit and a kept checkout = %+v, %v; want both, neither tried, each saying why", shown, err)
+	}
+	if len(e.git.commitsFor(run.ID)) != commits || e.git.publishedCount(extra) != published {
+		t.Fatal("RetryPublish committed or published a branch it says it does not try")
+	}
+	e.git.mu.Lock()
+	e.git.vm = false
+	e.git.mu.Unlock()
+	if shown = e.sched.PublishRefusals(t.Context(), ended); len(shown) != 2 || !shown[0].Retry || shown[0].RetryReason != "" || shown[1].Retry {
+		t.Fatalf("on the server's own checkout the session shows %+v; want its failed commit tried and its kept checkout not", shown)
+	}
+}
+
 // A retry of a failed final publish leaves a branch a member moved or
 // deleted meanwhile, as the bound's retry does.
 func TestAFailedFinalPublishRetryLeavesAMovedOrDeletedBranch(t *testing.T) {

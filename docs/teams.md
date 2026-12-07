@@ -505,12 +505,15 @@ The session's page shows each failed commit or publish in the same
 **Branch not published** box, with git's error as it was, and
 `cloudfield sessions <session-id>` lists each unpublished branch on an
 `unpublished` line, git's error below the table, and in
-`publish_refusals` with `--json`. **Publish again** on each box, or
+`publish_refusals` with `--json`. **Publish again** on a box, or
 `cloudfield republish <session-id>`, runs the hourly try now for every
-unpublished branch of the session and shows what is still not
-published; the command exits non-zero while any is. Whoever may close the
+unpublished branch of the session that try covers and shows what is still
+not published; the command exits non-zero while any is. Whoever may close the
 session may ask, from the dashboard or the CLI; a connector and the
-assistant may not. The try runs for at most 5 minutes.
+assistant may not. The try runs for at most 5 minutes. A VM's failed
+commit, and a checkout the server keeps because its commits are not
+published ([failure handling](failure-handling.md#what-stays-after-a-session-ends)), are not in that try:
+their box has no **Publish again** and says why, as does the CLI.
 
 A parent's `aether-internal subsession fetch` of an ended subsession
 publishes the checkout of the branch it fetches as cleanup does, without

@@ -398,14 +398,16 @@ func prOf(p *protocol.RunPullRequest) *pullRequest {
 
 // unpublishedBranch is a branch of an ended session Cloudfield has not
 // published; git's error, which a commit hook can write, is under
-// untrusted.
+// untrusted. Retry says Publish again tries it; RetryReason says why not.
 type unpublishedBranch struct {
-	Branch  string `json:"branch"`
-	Outcome string `json:"outcome"`
-	Head    string `json:"head,omitempty"`
-	Size    int64  `json:"size,omitempty"`
-	Bound   int64  `json:"bound,omitempty"`
-	Command string `json:"command,omitempty"`
+	Branch      string `json:"branch"`
+	Outcome     string `json:"outcome"`
+	Head        string `json:"head,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	Bound       int64  `json:"bound,omitempty"`
+	Command     string `json:"command,omitempty"`
+	Retry       bool   `json:"retry"`
+	RetryReason string `json:"retry_reason,omitempty"`
 }
 
 func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
@@ -495,18 +497,24 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		untrusted["latest_report"] = reps[0]
 	}
 	if len(r.PublishRefusals) > 0 {
-		rows, errs := make([]unpublishedBranch, 0, len(r.PublishRefusals)), map[string]string{}
+		rows, errs, retry := make([]unpublishedBranch, 0, len(r.PublishRefusals)), map[string]string{}, false
 		for _, p := range r.PublishRefusals {
-			rows = append(rows, unpublishedBranch{Branch: p.Branch, Outcome: p.Outcome, Head: p.Head, Size: p.Size, Bound: p.Bound, Command: p.Command})
+			rows = append(rows, unpublishedBranch{Branch: p.Branch, Outcome: p.Outcome, Head: p.Head, Size: p.Size, Bound: p.Bound, Command: p.Command,
+				Retry: p.Retry, RetryReason: p.RetryReason})
 			if p.Error != "" {
 				errs[p.Branch] = clip(p.Error, maxText)
 			}
+			retry = retry || p.Retry
 		}
 		out["publish_refusals"] = rows
 		if len(errs) > 0 {
 			untrusted["publish_errors"] = errs
 		}
-		summary += fmt.Sprintf(" Cloudfield has not published %d of its branches (publish_refusals); a person can publish them again with Publish again on its page.", len(rows))
+		summary += fmt.Sprintf(" Cloudfield has not published %d of its branches (publish_refusals)", len(rows))
+		if retry {
+			summary += "; a person can publish them again with Publish again on its page"
+		}
+		summary += "."
 	}
 	// The built-in assistant's calls have no deadline to keep.
 	slow := c.read

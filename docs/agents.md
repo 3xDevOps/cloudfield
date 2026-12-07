@@ -1056,9 +1056,10 @@ Ask before `cloudfield publish`: it pushes the branch and opens a pull request.
 `--outcome abandoned` closes a session without its result.
 
 When an ended session's branch did not reach its workspace (its final commit
-or publish failed, or the workspace's size bound refused it),
-`cloudfield sessions <session-id>` prints an `unpublished` line per branch,
-then git's error (`publish_refusals` with `--json`).
+or publish failed, the workspace's size bound refused it, or the server
+keeps its checkout), `cloudfield sessions <session-id>` prints an
+`unpublished` line per branch, then the error, and for a branch the retry
+skips, why (`publish_refusals` with `--json`).
 `cloudfield republish <session-id>` tries again now what the server tries
 every hour, prints what is still not published and exits 1 while any is
 ([teams.md](teams.md#push-and-publish-bounds)).

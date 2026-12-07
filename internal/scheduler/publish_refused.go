@@ -277,8 +277,7 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 		})
 	}
 	for _, row := range rows {
-		// Checkout cleanup publishes a kept checkout, and records it.
-		if row.Outcome == domain.PublishCheckoutKept || row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID) {
+		if s.retryReason(r, row) != "" {
 			continue
 		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
@@ -311,9 +310,20 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	}
 }
 
+// retryReason is why neither the hourly pass nor a person's retry tries
+// row of ended r again, or "" when they do.
+func (s *Scheduler) retryReason(r *domain.Run, row domain.PublishRefusal) string {
+	switch {
+	case row.Outcome == domain.PublishCheckoutKept:
+		return "Cloudfield keeps the session's checkout, since its commits are not published, and tries again when it next cleans up checkouts, not when asked to publish again."
+	case row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID):
+		return "The changes are on the session VM's disk, which the server keeps until a commit of them succeeds or the session is deleted; publishing again does not commit a VM's changes."
+	}
+	return ""
+}
+
 // PublishRefusals are the branches of an ended session Cloudfield has not
-// published, as its page shows them; none while it runs. Only the outcomes
-// the dashboard can tell apart go out; the timeline gives the others.
+// published, as its page shows them; none while it runs.
 func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
 	if !run.Status.Terminal() {
 		return nil
@@ -325,15 +335,11 @@ func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []prot
 	}
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
-		switch r.Outcome {
-		case domain.PublishRefused, domain.PublishBranchMoved, domain.PublishBranchDeleted, domain.PublishCommitFailed, domain.PublishFailed:
-		default:
-			continue
-		}
 		shown := protocol.PublishRefusal{
 			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound, Error: r.Failure,
-			Note: s.cfg.Git.PublishRefusalNote(r),
+			Note: s.cfg.Git.PublishRefusalNote(r), RetryReason: s.retryReason(run, r),
 		}
+		shown.Retry = shown.RetryReason == ""
 		if r.Outcome == domain.PublishRefused {
 			shown.Command = s.cfg.Git.PublishRefusalCommand(r)
 		}

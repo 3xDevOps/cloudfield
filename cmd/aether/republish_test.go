@@ -13,18 +13,22 @@ import (
 // says so. The server's refusal is printed as it is.
 func TestRepublishCommand(t *testing.T) {
 	failed := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1", Outcome: "publish-failed", Head: "5f3e2a1c9b",
-		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1':\nUnable to create 'refs/heads/cloudfield/run-fix-1.lock': File exists."}
-	republish := &fakeReply{result: protocol.RunRepublishResult{PublishRefusals: []protocol.PublishRefusal{failed}}}
+		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1':\nUnable to create 'refs/heads/cloudfield/run-fix-1.lock': File exists.", Retry: true}
+	vm := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-api", Outcome: "commit-failed", Error: "error: pre-commit hook failed",
+		RetryReason: "the changes are on the session VM's disk"}
+	republish := &fakeReply{result: protocol.RunRepublishResult{PublishRefusals: []protocol.PublishRefusal{failed, vm}}}
 	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodRunRepublish: republish})
 
 	out, err := captureStdout(t, func() error { return runRepublish([]string{"run-1"}) })
 	var sent protocol.RunIDParams
 	want := named("session run-1: cloudfield/run-fix-1 is not published: the final publish failed, commit 5f3e2a1c9b\n" +
+		"session run-1: cloudfield/run-fix-1-api is not published: the final commit failed\n" +
 		"git's error for cloudfield/run-fix-1:\n" +
 		"  fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1':\n" +
 		"  Unable to create 'refs/heads/cloudfield/run-fix-1.lock': File exists.\n" +
+		"cloudfield/run-fix-1-api is not tried again: the changes are on the session VM's disk\n" +
 		"publish again now: cloudfield republish run-1\n")
-	if err == nil || err.Error() != "session run-1: 1 of its branches not published" || out != want ||
+	if err == nil || err.Error() != "session run-1: 2 of its branches not published" || out != want ||
 		json.Unmarshal(republish.params(), &sent) != nil || sent.RunID != "run-1" {
 		t.Fatalf("republish = %q, %v, sent %s; want\n%s", out, err, republish.params(), want)
 	}

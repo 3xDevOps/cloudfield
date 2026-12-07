@@ -15,7 +15,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 const refused: PublishRefusal = {
   branch: 'cloudfield/run-export-1', outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
-  command: 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384', note: 'server words',
+  command: 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384', note: 'server words', retry: true,
 }
 
 const lockError = "gitengine: git update-ref: exit status 128: fatal: cannot lock ref 'refs/heads/b':\nUnable to create 'refs/heads/b.lock': File exists."
@@ -110,6 +110,30 @@ describe('UnpublishedBranches', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Publish again' })))
     expect(screen.getByRole('alert').textContent).toBe(`Publish again failed: ${refusal}`)
     expect(screen.getByRole('button', { name: 'Publish again' }).getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('says why the server does not try a VM\'s failed commit, with no Publish again', () => {
+    const reason = 'The changes are on the session VM\'s disk, which the server keeps until a commit of them succeeds or the session is deleted.'
+    show([{ ...publishFailed, outcome: 'commit-failed', head: '', error: 'error: pre-commit hook failed', retry: false, retry_reason: reason }])
+    expect(said()).toContain('Cloudfield could not commit the session\'s changes to branch cloudfield/run-export-1. Git said:')
+    expect(said()).toContain(reason)
+    expect(said()).not.toContain('within the hour')
+    expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
+  })
+
+  it('shows a kept checkout with the server\'s error and why it is not tried, with no Publish again', () => {
+    const reason = 'Cloudfield keeps the session\'s checkout, since its commits are not published, and tries again when it next cleans up checkouts.'
+    const error = 'gitengine: keep the checkout of session run_1, whose commits are not published: disk full'
+    show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false, retry_reason: reason }])
+    expect(said()).toContain('Cloudfield did not publish the commits of branch cloudfield/run-export-1. The server said:')
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe(error)
+    expect(said()).toContain(reason)
+    expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
+  })
+
+  it('offers no Publish again for a row the server does not say it tries', () => {
+    show([{ ...publishFailed, retry: undefined }])
+    expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
   })
 
   it('offers Publish again only to whoever may close the session', () => {

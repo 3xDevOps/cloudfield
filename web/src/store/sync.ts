@@ -771,8 +771,10 @@ export async function applyEvent(
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       // Nor does a change to which of an ended session's branches are unpublished, which the record's publish_refusals say.
-      const publishNote = kind === 'note' && ['Cloudfield did not publish branch ', 'Cloudfield published branch ', 'Cloudfield no longer tries to publish branch ',
-        'Cloudfield could not commit the session\'s changes ', 'Cloudfield could not publish commit '].some((start) => message?.startsWith(start))
+      const publishNote = kind === 'note' && [
+        'Cloudfield did not publish branch ', 'Cloudfield published branch ', 'Cloudfield no longer tries to publish branch ',
+        'Cloudfield could not commit the session\'s changes ', 'Cloudfield could not publish commit ', 'Cloudfield keeps this session\'s checkout ',
+      ].some((start) => message?.startsWith(start))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever

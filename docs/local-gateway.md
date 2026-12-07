@@ -861,17 +861,21 @@ another `run.status` completion.
 An ended session's snapshot also carries `publish_refusals` while Cloudfield
 has not published one of its branches, apart from `reason`: one entry per
 repository with `branch`, `outcome` (`refused`, `branch-moved`,
-`branch-deleted`, `commit-failed` or `publish-failed`), `head`, `size` (a
-lower bound unless `whole`), `bound`, `command`, which raises the bound
-enough, for a refusal, `error`, git's error of a failed commit or publish,
-and `note`, the words of [Teams](teams.md). A `workspace.timeline` note
+`branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
+`head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
+raises the bound enough, for a refusal, `error`, git's error of a failed
+commit or publish or the server's for a kept checkout, `note`, the words
+of [Teams](teams.md), and `retry`, true when `run.republish` tries it;
+when false, `retry_reason` says why, as for a VM's failed commit and a
+kept checkout. A `workspace.timeline` note
 starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
 `Cloudfield no longer tries to publish branch `,
-`Cloudfield could not commit the session's changes ` or
-`Cloudfield could not publish commit ` marks a change to it.
+`Cloudfield could not commit the session's changes `,
+`Cloudfield could not publish commit ` or
+`Cloudfield keeps this session's checkout ` marks a change to it.
 
 `run.republish` accepts `{"run_id":"..."}` and tries every such branch of
-the session again now, as the server's hourly try does, then answers
+the session with `retry` again now, as the server's hourly try does, then answers
 `{"publish_refusals":[...]}` with what is still unpublished, `[]` once
 every branch is published. It uses the `Kill` capability, as `run.close`
 does, and only a person calls it: a connector and the assistant are

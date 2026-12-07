@@ -3945,10 +3945,12 @@ An ended session with a branch Cloudfield has not published
 (`publish_refusals`) gets a **Branch not published** box per branch under
 the header (`components/unpublished-branches.tsx`). It names what happened:
 a failed commit, a failed publish of a named commit, the bound's refusal with
-the command that raises it, or a member who moved or deleted the branch. Git's
-error of a failed one is plain text in a wrapped monospace block. Each box
-has **Publish again** for whoever may close the session (`allowed('kill', …)`),
-which calls `run.republish`: while it runs every box's button is disabled
+the command that raises it, a member who moved or deleted the branch, or a
+checkout the server keeps. Git's error of a failed one, and the server's
+for a kept checkout, is plain text in a wrapped monospace block. A box whose
+entry has `retry` has **Publish again** for whoever may close the session
+(`allowed('kill', …)`); one without says the entry's `retry_reason`
+instead. **Publish again** calls `run.republish`: while it runs every box's button is disabled
 and the pressed one reads **Publishing…**; its answer replaces the boxes, and
 a refusal shows under the pressed button as `Publish again failed: <error>`.
 A timeline note that a branch's outcome changed re-reads the session.

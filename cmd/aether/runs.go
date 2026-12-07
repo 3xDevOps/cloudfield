@@ -336,7 +336,7 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if err := printPublishErrors(w, v.ID, v.PublishRefusals); err != nil {
+	if err := printPublishErrors(w, v.ID, v.PublishRefusals, false); err != nil {
 		return err
 	}
 	return printNeeds(w, v.ID, items, v.NeedsYouSince != nil)
@@ -356,24 +356,42 @@ func publishOutcomeWords(outcome string) string {
 		return "a member moved the branch"
 	case domain.PublishBranchDeleted:
 		return "a member deleted the branch"
+	case domain.PublishCheckoutKept:
+		return "the server keeps its checkout"
 	}
 	return outcome
 }
 
-// printPublishErrors prints git's error of each failed commit or publish
-// of refusals, then the command that publishes them again.
-func printPublishErrors(w io.Writer, runID string, refusals []protocol.PublishRefusal) error {
-	if len(refusals) == 0 {
-		return nil
-	}
+// printPublishErrors prints the error of each failed commit or publish and
+// kept checkout of refusals, but not of one a republish just left untried,
+// then why each untried one is not tried, and the command that publishes
+// the others again.
+func printPublishErrors(w io.Writer, runID string, refusals []protocol.PublishRefusal, republished bool) error {
+	retry := false
 	for _, r := range refusals {
-		if r.Error == "" {
+		retry = retry || r.Retry
+		if r.Error == "" || republished && !r.Retry {
 			continue
 		}
+		whose := "git's error"
+		if r.Outcome == string(domain.PublishCheckoutKept) {
+			whose = "the server's error"
+		}
 		indented := "  " + strings.ReplaceAll(printableLines(r.Error), "\n", "\n  ")
-		if _, err := fmt.Fprintf(w, "git's error for %s:\n%s\n", printable(r.Branch), indented); err != nil {
+		if _, err := fmt.Fprintf(w, "%s for %s:\n%s\n", whose, printable(r.Branch), indented); err != nil {
 			return err
 		}
+	}
+	for _, r := range refusals {
+		if r.Retry || r.RetryReason == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s is not tried again: %s\n", printable(r.Branch), printable(r.RetryReason)); err != nil {
+			return err
+		}
+	}
+	if !retry {
+		return nil
 	}
 	_, err := fmt.Fprintf(w, "publish again now: %s republish %s\n", cli.SelfCommand(), runID)
 	return err
