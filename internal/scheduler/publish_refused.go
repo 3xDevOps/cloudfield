@@ -300,7 +300,9 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	if !r.Status.Terminal() || elsewhere(r) {
 		return
 	}
-	if s.cfg.Git.HostCheckout(r.ID) && slices.ContainsFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCommitFailed }) {
+	if slices.ContainsFunc(rows, func(row domain.PublishRefusal) bool {
+		return row.Outcome == domain.PublishCommitFailed && s.cfg.Git.HostCheckout(row.Key)
+	}) {
 		// One commit and publish covers every repository of the run and
 		// records its outcome; only the rows it left untouched remain.
 		s.retryFailedCommit(ctx, r)
