@@ -214,9 +214,9 @@ func (s *Service) deviceRevoke(w http.ResponseWriter, r *http.Request, v visitor
 // invitationID is the shape internal/store gives invitation ids.
 var invitationID = regexp.MustCompile(`^inv-[0-9a-hjkmnp-tv-z]{10}$`)
 
-// joinPage opens a join link in the Aether app. The link's secret is its
+// joinPage opens a join link in the Cloudfield app. The link's secret is its
 // fragment, which the browser never sends: join.js appends it to the
-// aether:// link and to the link shown for copying.
+// cloudfield:// link and to the link shown for copying.
 func (s *Service) joinPage(w http.ResponseWriter, r *http.Request) {
 	server, invitation := r.PathValue("server_id"), r.PathValue("invitation_id")
 	if !edgeproto.ValidServerID(server) || !invitationID.MatchString(invitation) {
@@ -228,7 +228,7 @@ func (s *Service) joinPage(w http.ResponseWriter, r *http.Request) {
 		App  template.URL
 		Link string
 	}{
-		App:  template.URL("aether://join?edge=" + url.QueryEscape(relay) + "&server=" + server + "&invitation=" + invitation),
+		App:  template.URL("cloudfield://join?edge=" + url.QueryEscape(relay) + "&server=" + server + "&invitation=" + invitation),
 		Link: relay + "/join/" + server + "/" + invitation,
 	}))
 }

@@ -72,17 +72,19 @@ view in the query string, so a reload reopens the session. An authorized session
 takes precedence over optional local onboarding. A session the member cannot see
 is replaced, without a history entry (`replaceState`), by the board, or by
 onboarding for a member who has not finished it. This is how both shells
-deliver an `aether://run/<id>` deep link - the desktop shell
+deliver a `cloudfield://run/<id>` deep link - the desktop shell
 (`desktop/main.js`) and the Android app (`android/`) append it to the
 dashboard URL and load that.
 
 The fragment keys `join` and `claim` carry the other two deep links,
-`aether://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`
-and `aether://claim?edge=<relay origin>&server=<server id>#<secret>`
-([edge.md](edge.md#join-page)). The desktop shell and the Android app in Edge
-mode, whose dashboard is a local gateway, handle them; the Android app in
-Tailscale mode loads a server-hosted dashboard and does not. The shell checks every part of the link and refuses any
-other shape, then appends the whole link URL-encoded as
+`cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`
+and `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`
+([edge.md](edge.md#join-page)); every deep link may also be spelled
+`aether://`. The desktop shell and the Android app in Edge mode, whose
+dashboard is a local gateway, handle them; the Android app in Tailscale mode
+loads a server-hosted dashboard and does not. The shell checks every part of
+the link and refuses any other shape, then appends the whole link, spelled
+`aether://` for dashboards before `cloudfield://`, URL-encoded as
 `#join=<link>` or `#claim=<link>`; a browser never sends a fragment to the
 dashboard's server. The dashboard takes the fragment off the address
 (`replaceState`) on first load, or on `hashchange` when the page is
@@ -2764,7 +2766,8 @@ does, with the same files in the config directory:
   sends the code, inside SSH. `addr` is an SSH address tried before the
   edge; a claim never uses it.
 - `edge.join` takes an invitation's link, `https://<edge host>/join/<server
-  id>/<invitation id>#<secret>` or `aether://join?edge=...&server=...&invitation=...#<secret>`;
+  id>/<invitation id>#<secret>` or `cloudfield://join?edge=...&server=...&invitation=...#<secret>`
+  (also spelled `aether://`);
   the edge comes from the link, and a malformed one answers `-32602`. It
   checks the host key against the server id in the link before it sends
   the secret, inside SSH, then saves the link as `edge.link` does. While the

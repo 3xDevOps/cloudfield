@@ -652,9 +652,10 @@ To build from source, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-from-source
 
 The desktop app is a window around the dashboard. It starts `cfd gui`, the
 dashboard server built into the CLI, with the same access the CLI has. While
-open, it notifies you when a session needs attention and opens `aether://run/<id>`
-and edge join and claim links ([edge.md](edge.md#the-dashboard)). Both install
-scripts can install it; to install or rebuild it yourself:
+open, it notifies you when a session needs attention and opens
+`cloudfield://run/<id>` and edge join and claim links
+([edge.md](edge.md#the-dashboard)); links spelled `aether://` open the same
+way. Both install scripts can install it; to install or rebuild it yourself:
 
 ```sh
 cfd gui build
@@ -2186,7 +2187,7 @@ schtasks /Delete /TN aether-daemon /F
 Remove-Item "$env:USERPROFILE\aether-daemon.xml"
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\Cloudfield Desktop", "$env:LOCALAPPDATA\Programs\Aether Desktop", "$env:LOCALAPPDATA\Programs\.aether-*"
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'Cloudfield.lnk'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Aether.lnk')
-Remove-Item -Recurse HKCU:\Software\Classes\aether
+Remove-Item -Recurse HKCU:\Software\Classes\cloudfield, HKCU:\Software\Classes\aether
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\Aether"
 Remove-Item -Recurse -Force "$env:APPDATA\aether", "$env:APPDATA\aether-desktop"
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\aether"
@@ -2202,7 +2203,8 @@ rundll32 'sysdm.cpl,EditEnvironmentVariables'
 - `.aether-*` are app copies an update or that removal set aside.
 - `Cloudfield.lnk` is the Start Menu entry. Folder redirection can move the
   Programs folder, so `GetFolderPath('Programs')` finds it.
-- `HKCU:\Software\Classes\aether` is the `aether://` link handler.
+- `HKCU:\Software\Classes\cloudfield` and `HKCU:\Software\Classes\aether` are
+  the `cloudfield://` and `aether://` link handlers.
 - `%LOCALAPPDATA%\Programs\Aether` is the default CLI directory, with the
   `aether.exe.old*` copies updates leave. With a custom `-BinDir`, delete
   `aether.exe` and `aether.exe.old*` there, and `cloudfield.cmd` and

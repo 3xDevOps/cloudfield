@@ -123,7 +123,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 			return linkOptions{}, errors.New(named("link: --invite, --key and --edge do not apply to a join link, which names its edge and authenticates with the device key from cloudfield login"))
 		}
 		join, addr = addr, ""
-	case strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
+	case strings.HasPrefix(strings.ToLower(addr), "cloudfield://claim"), strings.HasPrefix(strings.ToLower(addr), "aether://claim"):
 		return linkOptions{}, errors.New("link: a claim link goes after --claim: " + verbatimCommand() + " link --claim '<claim link>'")
 	case codeErr == nil:
 		return linkOptions{}, errors.New(named("link: that is a claim code, which goes after --claim: cloudfield link --claim <code>"))

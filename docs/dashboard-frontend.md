@@ -1407,11 +1407,12 @@ and back and forward navigate to the entry's route, so reload, back, `Esc`
 and a shared link agree. Other query parameters and the hash are kept; the
 token is removed on first load as before.
 
-Both shells deliver `aether://run/<id>` as `<dashboard>?run=<id>`. The
-desktop shell alone delivers `aether://join?…#<secret>` and
-`aether://claim?…#<secret>`, as `<dashboard>#join=<link>` and
-`#claim=<link>` with the whole link URL-encoded in the fragment, which
-never reaches the server ([local-gateway.md](local-gateway.md#running-it)).
+Both shells deliver `cloudfield://run/<id>`, or the same link spelled
+`aether://`, as `<dashboard>?run=<id>`. The desktop shell alone delivers
+`cloudfield://join?…#<secret>` and `cloudfield://claim?…#<secret>`, as
+`<dashboard>#join=<link>` and `#claim=<link>` with the whole link
+URL-encoded in the fragment, which never reaches the server
+([local-gateway.md](local-gateway.md#running-it)).
 `handedLink()` in `src/lib/url-state.ts` takes `join` and `claim` off the
 address on first load, `onHandedLink` does the same on `hashchange` for a
 page already open, and the link is held in memory for the Connect step.
