@@ -207,7 +207,7 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 
 // killUnsupervised writes status under s.mu: every scheduler status write
 // holds the lock, so a concurrent terminal transition cannot be overwritten.
-func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) (err error) {
 	r, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
@@ -271,6 +271,13 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		}
 		res := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
 		identity = evidenceCommitIdentity(res.published, res.committed, 137)
+		// The commit came before the stop, so a stop that fails leaves the
+		// agent running past it.
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, s.cfg.Git.ForgetFinalTrees(id))
+			}
+		}()
 	}
 
 	ctx, release, err := s.holdRun(ctx, id)
