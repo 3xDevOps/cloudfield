@@ -946,16 +946,24 @@ func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run dom
 	if err != nil {
 		return "", err
 	}
-	if _, statErr := os.Stat(index); statErr == nil {
-		// A persistent store keeps its own index: re-seeding would throw
-		// away the stat cache every snapshot has been refreshing.
-		return index, nil
-	}
-	// Seeding from the checkout's own index carries git's stat cache over,
-	// so staging costs a scan of the worktree rather than a rehash of every
-	// tracked file. A checkout without one still works.
-	if err := e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	read, err := e.readCheckoutIndex(checkout)
+	if err != nil {
 		return "", err
+	}
+	// A persistent store keeps its own index, with the stat cache every
+	// snapshot refreshes, until the checkout's index changes. The sum is
+	// read before the seed, so a change in between seeds again next time.
+	seeded, sum := filepath.Join(dir, "index-seed"), indexSum(read)
+	if was, readErr := os.ReadFile(seeded); readErr == nil && string(was) == sum {
+		if _, statErr := os.Stat(index); statErr == nil {
+			return index, nil
+		}
+	}
+	if err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+		return "", err
+	}
+	if err = os.WriteFile(seeded, []byte(sum), 0o600); err != nil {
+		return "", fmt.Errorf("gitengine: record the index seed of session %s: %w", run, err)
 	}
 	return index, nil
 }

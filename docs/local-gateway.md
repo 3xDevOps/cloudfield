@@ -2390,8 +2390,10 @@ overlaps read the newest `run.diff` without `not_current`.
   when a requested tree has expired from retained snapshot history (possibly
   before checkout cleanup), or when rendering ran past the engine's 30s
   ceiling (`run.patch: rendering the diff took longer than 30s: ...`) - the
-  same bound a diff snapshot's git work gets on the server's disk, because staging re-hashes every
-  untracked file and a worktree holding a large un-ignored tree would
+  same bound a diff snapshot's git work gets on the server's disk, because
+  staging re-hashes every untracked file, and every tracked one once each
+  time the checkout's git index changes, and a worktree holding a large
+  un-ignored tree would
   otherwise be unbounded. Any other failure returns `run.patch:` followed by
   the engine's error, including the Git command and its output.
 

@@ -1,7 +1,10 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -443,6 +446,121 @@ func TestRemovingAStoreWaitsForAGitReadingIt(t *testing.T) {
 			// before the checkout goes, may set the store up again.
 			if _, err := os.Lstat(store); name == "history" && !os.IsNotExist(err) {
 				t.Fatalf("the store after removal: %v", err)
+			}
+		})
+	}
+}
+
+// replaceIndexBlob points the checkout index's entry for path at blob,
+// keeping the entry's stat data, and seals the index again.
+func replaceIndexBlob(t *testing.T, checkout, path, blob string) {
+	t.Helper()
+	index := filepath.Join(checkout, ".git", "index")
+	data, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(gitOutput(t, checkout, "ls-files", "-s", "--", path))
+	old, err := hex.DecodeString(fields[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := hex.DecodeString(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, old) != 1 {
+		t.Fatalf("the index names %s other than once", fields[1])
+	}
+	data = bytes.Replace(data, old, replacement, 1)
+	sum := sha1.Sum(data[:len(data)-sha1.Size])
+	copy(data[len(data)-sha1.Size:], sum[:])
+	if err = os.WriteFile(index, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whatever the checkout's index says of a file, the live patch, the file
+// diff, a snapshot, evidence and the commit all show the file as it is.
+func TestEverySurfaceShowsTheFileTheCommitLands(t *testing.T) {
+	const want = "one\nthree\n"
+	forge := func(t *testing.T, checkout string) {
+		file := filepath.Join(checkout, "file.txt")
+		writeGitFile(t, file, want)
+		// Older than the index, so git takes the entry's stat data as is.
+		past := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(file, past, past); err != nil {
+			t.Fatal(err)
+		}
+		gitOutput(t, checkout, "add", "file.txt")
+		other := filepath.Join(t.TempDir(), "other")
+		writeGitFile(t, other, "one\nfour\n")
+		replaceIndexBlob(t, checkout, "file.txt", gitOutput(t, checkout, "hash-object", "-w", other))
+	}
+	for name, c := range map[string]struct {
+		before, after func(t *testing.T, checkout string)
+	}{
+		"assume-unchanged, then not": {
+			before: func(t *testing.T, checkout string) {
+				gitOutput(t, checkout, "update-index", "--assume-unchanged", "file.txt")
+				writeGitFile(t, filepath.Join(checkout, "file.txt"), want)
+			},
+			after: func(t *testing.T, checkout string) {
+				gitOutput(t, checkout, "update-index", "--no-assume-unchanged", "file.txt")
+			},
+		},
+		"another blob with the file's stat data": {before: forge, after: func(*testing.T, string) {}},
+		"another blob, then the file's": {
+			before: forge,
+			after: func(t *testing.T, checkout string) {
+				gitOutput(t, checkout, "rm", "-q", "-f", "--cached", "file.txt")
+				gitOutput(t, checkout, "add", "file.txt")
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, checkout := gitFilesCheckout(t, "ws-index", "run-index")
+			c.before(t, checkout)
+			if err := e.writeSnapshotTreeOnce(t, "run-index", checkout); err != nil {
+				t.Fatal(err)
+			}
+			c.after(t, checkout)
+
+			patch, err := e.RunPatch(t.Context(), "run-index", PatchRequest{})
+			if err != nil || !strings.Contains(patch.Text, "+three") {
+				t.Errorf("live patch = %q, %v; want file.txt as it is", patch.Text, err)
+			}
+			diff, err := e.FileDiff(t.Context(), "run-index", "file.txt")
+			if err != nil || !strings.Contains(diff.Text, "+three") {
+				t.Errorf("file diff = %q, %v; want file.txt as it is", diff.Text, err)
+			}
+			if err = e.writeSnapshotTreeOnce(t, "run-index", checkout); err != nil {
+				t.Fatal(err)
+			}
+			store, err := e.snapshotStorePath("run-index")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, store, "show", e.lastSnapshotTree("run-index")+":file.txt"); got+"\n" != want {
+				t.Errorf("snapshot holds %q, want %q", got, want)
+			}
+			revision, err := e.CaptureEvidence(t.Context(), "run-index", "packet-index")
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo, err := e.existingRepoPath("ws-index")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, repo, "show", revision.Tree+":file.txt"); got+"\n" != want {
+				t.Errorf("evidence holds %q, want %q", got, want)
+			}
+			commit, err := e.CommitAll(t.Context(), "run-index", "a commit", domain.GitIdentity{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, checkout, "show", commit+":file.txt"); got+"\n" != want {
+				t.Errorf("commit holds %q, want %q", got, want)
 			}
 		})
 	}

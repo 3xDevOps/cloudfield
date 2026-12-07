@@ -3,6 +3,7 @@ package gitengine
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -186,8 +188,8 @@ func writeIndexCopy(index checkoutIndex, dst string) error {
 }
 
 // checkoutIndexPrefix names the snapshot store's copy directories of the
-// checkout's index, each followed by the SHA-256 of the checkout index it
-// was seeded from and holding index and any shared index beside it. A copy
+// checkout's index, each followed by "checked-" and the SHA-256 of the
+// checkout index it was seeded from and holding index. A copy
 // is reused until the checkout's index changes, so the stat refresh git
 // writes into it carries over from one read to the next.
 const checkoutIndexPrefix = "checkout-index-"
@@ -278,20 +280,15 @@ func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checko
 			return "", false, nil, fmt.Errorf("gitengine: copy the index of %s: %w", run, tempErr)
 		}
 		release = func() { _ = os.RemoveAll(dir) }
-		if err = writeIndexCopy(read, filepath.Join(dir, "index")); err != nil {
+		if err = e.writeCheckedIndexCopy(ctx, checkout, dir, read, filepath.Join(dir, "index")); err != nil {
 			release()
 			return "", false, nil, err
 		}
 		return filepath.Join(dir, "index"), present, release, nil
 	}
-	sum := "none"
-	if present {
-		hash := sha256.Sum256(read.data)
-		sum = hex.EncodeToString(hash[:])
-	}
-	dir := filepath.Join(store, checkoutIndexPrefix+sum)
+	dir := filepath.Join(store, checkoutIndexPrefix+"checked-"+indexSum(read))
 	if _, err = os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err = seedIndexCopy(read, dir); err != nil {
+		if err = e.seedIndexCopy(ctx, checkout, store, read, dir); err != nil {
 			return "", false, nil, err
 		}
 	} else if err != nil {
@@ -308,15 +305,25 @@ func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checko
 	return filepath.Join(dir, "index"), present, locks.copies.RUnlock, nil
 }
 
+// indexSum names the checkout index read: its SHA-256, or "none" for a
+// checkout without one.
+func indexSum(read checkoutIndex) string {
+	if read.data == nil {
+		return "none"
+	}
+	hash := sha256.Sum256(read.data)
+	return hex.EncodeToString(hash[:])
+}
+
 // seedIndexCopy writes read into a new directory and renames it to dir, so
 // a git never finds dir part written.
-func seedIndexCopy(read checkoutIndex, dir string) error {
+func (e *Engine) seedIndexCopy(ctx context.Context, checkout, store string, read checkoutIndex, dir string) error {
 	tmp, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	if err = writeIndexCopy(read, filepath.Join(tmp, "index")); err != nil {
+	if err = e.writeCheckedIndexCopy(ctx, checkout, store, read, filepath.Join(tmp, "index")); err != nil {
 		return err
 	}
 	if err = os.Rename(tmp, dir); err != nil {
@@ -394,10 +401,9 @@ func (e *Engine) holdIndexCopies(ctx context.Context, run domain.RunID) (unlock 
 }
 
 // seedCheckoutIndex copies the checkout's index, by way of its copy that
-// git keeps refreshed, to dst, as a whole index with no shared index: it is
-// staged in a temporary directory beside dst, unsplit there, and renamed to
-// dst, so nothing else is left beside dst. A checkout without an index
-// writes nothing.
+// git keeps refreshed, to dst: it is staged in a temporary directory beside
+// dst and renamed to dst, so nothing else is left beside dst. A checkout
+// without an index leaves no dst.
 func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checkout, dst string) error {
 	src, present, release, err := e.checkoutIndexCopy(ctx, run, checkout)
 	if err != nil {
@@ -406,6 +412,9 @@ func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checko
 	defer release()
 	info, err := os.Stat(src)
 	if errors.Is(err, fs.ErrNotExist) && !present {
+		if err = os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: seed the index of %s: %w", run, err)
+		}
 		return nil
 	}
 	if err != nil {
@@ -415,16 +424,7 @@ func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
 	}
-	hashSize, err := e.indexHashSize(checkout)
-	if err != nil {
-		return err
-	}
-	index := checkoutIndex{data: data, mtime: info.ModTime(), sharedName: sharedIndexName(data, hashSize)}
-	if index.sharedName != "" {
-		if index.shared, err = os.ReadFile(filepath.Join(filepath.Dir(src), index.sharedName)); err != nil {
-			return fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
-		}
-	}
+	index := checkoutIndex{data: data, mtime: info.ModTime()}
 	tmp, err := os.MkdirTemp(filepath.Dir(dst), "seed-index-")
 	if err != nil {
 		return fmt.Errorf("gitengine: seed the index of %s: %w", run, err)
@@ -433,11 +433,6 @@ func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checko
 	staged := filepath.Join(tmp, "index")
 	if err = writeIndexCopy(index, staged); err != nil {
 		return err
-	}
-	if index.sharedName != "" {
-		if _, _, err = e.gitWorktree(ctx, checkout, filepath.Dir(dst), staged, 0, "update-index", "--no-split-index"); err != nil {
-			return err
-		}
 	}
 	if err = os.Rename(staged, dst); err != nil {
 		return fmt.Errorf("gitengine: seed the index of %s: %w", run, err)
@@ -482,37 +477,11 @@ func readIndexFile(gitRoot *os.Root, checkout, name string) ([]byte, time.Time, 
 // split-index link extension naming a shared index, and "" otherwise. An
 // index it cannot walk is left for git to report.
 func sharedIndexName(data []byte, hashSize int) string {
-	if len(data) < 12 || string(data[:4]) != "DIRC" {
+	at := walkIndexEntries(data, hashSize, func(int) {})
+	if at < 0 {
 		return ""
 	}
-	version := binary.BigEndian.Uint32(data[4:8])
-	count := binary.BigEndian.Uint32(data[8:12])
 	end := len(data) - hashSize
-	at := 12
-	for range count {
-		fixed := 40 + hashSize + 2
-		if at+fixed > end {
-			return ""
-		}
-		if version >= 3 && binary.BigEndian.Uint16(data[at+fixed-2:])&0x4000 != 0 {
-			fixed += 2
-		}
-		name := at + fixed
-		if version == 4 {
-			for name < end && data[name]&0x80 != 0 {
-				name++
-			}
-			name++
-		}
-		nul := bytes.IndexByte(data[min(name, end):end], 0)
-		if nul < 0 {
-			return ""
-		}
-		at = name + nul + 1
-		if version != 4 {
-			at = name - fixed + (fixed+nul+8)&^7
-		}
-	}
 	for at+8 <= end {
 		size := int(binary.BigEndian.Uint32(data[at+4 : at+8]))
 		if string(data[at:at+4]) == "link" && size >= hashSize && at+8+hashSize <= end {
@@ -525,6 +494,90 @@ func sharedIndexName(data []byte, hashSize int) string {
 		at += 8 + size
 	}
 	return ""
+}
+
+// walkIndexEntries calls entry with the offset of each entry of the index
+// in data and returns the offset its extensions start at, or -1 for an
+// index it cannot walk.
+func walkIndexEntries(data []byte, hashSize int, entry func(at int)) int {
+	if len(data) < 12+hashSize || string(data[:4]) != "DIRC" {
+		return -1
+	}
+	version := binary.BigEndian.Uint32(data[4:8])
+	count := binary.BigEndian.Uint32(data[8:12])
+	end := len(data) - hashSize
+	at := 12
+	for range count {
+		fixed := 40 + hashSize + 2
+		if at+fixed > end {
+			return -1
+		}
+		entry(at)
+		if version >= 3 && binary.BigEndian.Uint16(data[at+fixed-2:])&0x4000 != 0 {
+			fixed += 2
+		}
+		name := at + fixed
+		if version == 4 {
+			for name < end && data[name]&0x80 != 0 {
+				name++
+			}
+			name++
+		}
+		nul := bytes.IndexByte(data[min(name, end):end], 0)
+		if nul < 0 {
+			return -1
+		}
+		at = name + nul + 1
+		if version != 4 {
+			at = name - fixed + (fixed+nul+8)&^7
+		}
+	}
+	return at
+}
+
+// writeCheckedIndexCopy writes read to index, a copy git checks every
+// entry of against its file once, whatever stat data the checkout's index
+// holds: the copy is unsplit, its entries' stat data but their mode is
+// zeroed, as read-tree leaves it, and git refreshes it in gitDir, keeping
+// assume-unchanged and skip-worktree entries as they are.
+func (e *Engine) writeCheckedIndexCopy(ctx context.Context, checkout, gitDir string, read checkoutIndex, index string) error {
+	if err := writeIndexCopy(read, index); err != nil || read.data == nil {
+		return err
+	}
+	if read.sharedName != "" {
+		if _, _, err := e.gitWorktree(ctx, checkout, gitDir, index, 0, "update-index", "--no-split-index"); err != nil {
+			return err
+		}
+	}
+	hashSize, err := e.indexHashSize(checkout)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(index)
+	if err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
+	}
+	if walkIndexEntries(data, hashSize, func(at int) {
+		clear(data[at : at+24])
+		clear(data[at+28 : at+40])
+	}) < 0 {
+		return fmt.Errorf("gitengine: copy a checkout's index: %s/.git/index is not an index git writes", checkout)
+	}
+	// An index written with index.skipHash has a zero checksum.
+	if sum := data[len(data)-hashSize:]; slices.ContainsFunc(sum, func(b byte) bool { return b != 0 }) {
+		if hashSize == sha1.Size {
+			hash := sha1.Sum(data[:len(data)-hashSize])
+			copy(sum, hash[:])
+		} else {
+			hash := sha256.Sum256(data[:len(data)-hashSize])
+			copy(sum, hash[:])
+		}
+	}
+	if err = os.WriteFile(index, data, 0o600); err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
+	}
+	_, _, err = e.gitWorktree(ctx, checkout, gitDir, index, 0, "update-index", "-q", "--unmerged", "--refresh")
+	return err
 }
 
 // checkedStore returns run's snapshot store, for a reader that resolves
