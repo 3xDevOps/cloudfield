@@ -498,8 +498,11 @@ Use compact workbench geometry rather than landing-page ornament:
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
 - 44px view headers (`PaneHeader`), 32px terminal
   toolbars, 28px list rows and menu items (44px coarse).
-- A session tile is two 32px rows (44px coarse) over its view: the strip of
-  session tabs, then the session's header row. A tile is at least 420 by
+- A session tile is three 32px rows (44px coarse) over its view: the strip
+  of session tabs, the session's header row, then the main view tab, a row
+  whose tab hangs from the header's line at the tile's left edge and picks
+  the main view with two icons (Chat and Trace, or a Standard session's
+  Terminal and Chat). A tile is at least 420 by
   400px. Under 560px of tile width the strip uses icons for words; the
   header row measures itself, drops the reason under 560px, and folds its
   words, then its pull request, then its panel switches, only while it
@@ -520,7 +523,9 @@ Use compact workbench geometry rather than landing-page ornament:
   in another is the outer one minus the inset: a 12px menu with 4px padding
   holds 8px items. Edges that meet another surface stay square: sheets at the
   screen edge, a session's details box where it docks, joined buttons and dock
-  tabs. `rounded-full` is for dots, radios, avatars, meters, switches and the
+  tabs. The main view tab is the one place a line bends into a wall: the
+  header's line meets its right wall along an 8px curve, and its one free
+  corner is 8px. `rounded-full` is for dots, radios, avatars, meters, switches and the
   composer's and the Notes field's send control only. The Context window's
   grid cells and legend swatches are 2px (`rounded-xs`).
 - Elevation: panes and headers have none; cards `shadow-card`, lifting to
@@ -678,18 +683,21 @@ A drag shows a 1px accent border over an `--accent-soft` fill where the drop
 lands, and a raised chip by the pointer that names the action in accent.
 
 The session header row leads with presence on an Enhanced session that
-someone else watches or controls, then the view menu, a ghost button with a chevron that picks the main view (Chat and
-Trace, or a Standard session's Terminal and Chat), then the state and its
+someone else watches or controls, then the state and its
 reason, then one primary action for the session's state, the panel switches
 (Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
 buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
 a **Details** toggle and **More**; destructive verbs stay last in **More**,
 behind their existing gates and confirmations. A row too narrow for all of
-it first folds the view menu to its icon and the state's label to its dot,
+it first folds the state's label to its dot,
 then the pull request into **More**, and only then the switches into one
 ghost **Panels** icon button. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
-button. A session with a pull request shows
+button. Under the header's left end the main view tab holds a 16px icon per
+main view on `--canvas`, muted, the current one in text colour on a
+`bg-raised` pill with a `--seam` border and `shadow-button`, the pressed look
+of a panel switch; hover changes only the icon's colour. The tab has no left
+wall: the tile's edge is its side. A session with a pull request shows
 its number as a muted link and its check state as a ghost
 button led by a `StatusDot`: failed, working, done or neutral. Panels stack
 in a column right of the main view, 480px wide at first and never under
@@ -709,7 +717,7 @@ the controller's avatar ringed in accent, who controls in muted text, one
 secondary button with the action as its label, then the watchers as a ghost
 button of up to three overlapping avatars and **+N** (an eye and a count
 on a tight row, so the words keep their room), and a 1px `--seam`
-line before the view switch; on a phone it keeps a
+line before the state; on a phone it keeps a
 compact **Multiplayer** strip
 below the view tabs. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
@@ -773,8 +781,9 @@ literal time or curve.
   200ms, then glides its height (`--duration-glide`) to the next card, which
   fades in over 250ms, or to nothing. A preview that arrives late glides the
   card open; nothing animates on hydration.
-- A selection that moves between a set of buttons, the header navigation and
-  Settings' categories, is one `SlidingIndicator` that sits beside the list
+- A selection that moves between a set of buttons, the header navigation,
+  Settings' categories and a session's main view tab, is one
+  `SlidingIndicator` that sits beside the list
   and glides on `--duration-glide`; the selected row's own fill is transparent
   so the two never double up. A sidebar group turns its chevron and fades its
   list back in when the viewer reopens it; it never glides its height, since
@@ -810,8 +819,8 @@ literal time or curve.
   an empty pane: a bare strip row over `--canvas`, so the edge it grows from
   cuts no tab or button. One opened by **Open `<view>` in its own tile**
   for the last panel in a column grows instead from the rectangle its panel
-  had, raised by one strip row, so its session header lands on the panel's
-  title row and the view holds still before it travels. Its tabs, controls and
+  had, raised by its strip and header rows, so its main view tab's row lands
+  on the panel's title row and the view holds still before it travels. Its tabs, controls and
   body fade in over 200ms on
   `--ease-enter` when it has landed, which is when a session that was not on
   screen mounts; a session dragged out of another tile, or a panel detached

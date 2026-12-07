@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, ChevronDown, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -12,8 +12,9 @@ import { Badge } from '@/components/ui/badge'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
 import { StatusDot } from '@/components/ui/status-dot'
+import { TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/lib/breakpoints'
 import { memberName } from '@/lib/member-name'
 import { runLoginName, useRunAccountOwner, useRunAccountWords, useRunPayer } from '@/lib/run-account'
@@ -41,7 +42,7 @@ import { requestCardID } from '@/routes/run/requests'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { PanelToggles, arrowHandlers, panelOrder } from '@/routes/run/panels'
-import { isPanelView, isRunView, runViewLabel, type RunView } from '@/routes/run/views'
+import { isPanelView, runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
@@ -171,7 +172,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
   const navigate = useStore((s) => s.navigate)
   const part = 'flex h-full min-w-0 items-center gap-1.5'
   const [reasonRef, reason] = useElementSize<HTMLDivElement>()
-  // Under its 96px floor the reason goes whole, so that it and not the view switch gives way.
+  // Under its 96px floor the reason goes whole, so that it and not the state's label gives way.
   const short = reason.width > 0 && reason.width < 96
   const bare = narrow || (short && !squeeze)
   const name = stateName(presentation)
@@ -282,52 +283,47 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
 }
 
 /**
- * The view that fills the tile, named on a button that drops a menu of the
- * others. A view on screen in another tile carries an arrow there, and
- * picking it goes to that tile.
+ * The tab under the header's left end that picks the view filling the tile. While `uncover` is set the panels cover all of
+ * that view, so no part reads as current and a pick closes them. A view on screen in another tile carries an arrow there.
  */
-function MainViewMenu({ view, views, go, uncover, arrows, onArrow }: {
-  view: RunView
+export function MainViewTab({ views, uncover, arrows, onArrow }: {
   views: RunView[]
-  go: (view: RunView) => void
   uncover?: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
 }) {
-  const Icon = runViewIcon[view]
   return (
-    <Menu onOpenChange={(open) => !open && onArrow(null)}>
-      <MenuTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={`View: ${runViewLabel[view]}`} className="shrink-0 gap-1 px-1.5 aria-expanded:bg-hover-chrome aria-expanded:text-text">
-          <Icon aria-hidden />
-          <span data-fold="text">{runViewLabel[view]}</span>
-          <ChevronDown aria-hidden className="size-3 text-muted" />
-        </Button>
-      </MenuTrigger>
-      <MenuContent align="start">
-        {/* While panels cover all of the main view none is checked, and the one picked comes into sight. */}
-        <MenuRadioGroup
-          value={uncover ? '' : view}
-          onValueChange={(next) => {
-            if (!isRunView(next)) return
-            uncover?.(next)
-            if (next !== view) go(next)
-          }}
-        >
-          {views.map((item) => {
-            const ItemIcon = runViewIcon[item]
-            const arrow = arrows[item]
-            return (
-              <MenuRadioItem key={item} value={item} title={arrow?.where} {...arrowHandlers(arrow, onArrow)}>
-                <ItemIcon aria-hidden />
-                {runViewLabel[item]}
-                {arrow && <ArrowUpRight aria-label={arrow.where} className="ml-auto size-3 text-muted" />}
-              </MenuRadioItem>
-            )
-          })}
-        </MenuRadioGroup>
-      </MenuContent>
-    </Menu>
+    <div className="flex h-8 shrink-0 coarse:h-11">
+      <TabsList
+        look="segmented"
+        aria-label="Main view"
+        indicator="rounded-chip border border-seam bg-raised shadow-button"
+        className="main-view-tab -mt-px h-auto rounded-none rounded-br-control border-r border-b border-seam bg-canvas pt-1 pb-0.5 coarse:h-auto"
+      >
+        {views.map((item) => {
+          const Icon = runViewIcon[item]
+          const arrow = arrows[item]
+          const label = runViewLabel[item]
+          const more = arrow?.where ?? (uncover && 'Closes the panels to show it')
+          return (
+            <Tooltip key={item} side="bottom" content={more ? `${label}\n${more}` : label}>
+              <TabsTrigger
+                value={item}
+                aria-label={arrow ? `${label}, ${arrow.where}` : label}
+                // Radix ignores a press on the selected tab, so the click, which Enter and Space also fire, uncovers.
+                {...(uncover && { 'aria-selected': false, 'data-indicator-key': undefined, onClick: () => uncover(item) })}
+                // Styled from aria-selected: the tooltip's trigger overwrites data-state.
+                className="w-7.5 justify-center px-0 aria-selected:text-text coarse:w-11 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75 [&_svg]:size-4 [&_svg+svg]:size-2.5"
+                {...arrowHandlers(arrow, onArrow)}
+              >
+                <Icon aria-hidden />
+                {arrow && <ArrowUpRight aria-hidden className="absolute top-0.5 right-0.5 text-muted" />}
+              </TabsTrigger>
+            </Tooltip>
+          )
+        })}
+      </TabsList>
+    </div>
   )
 }
 
@@ -383,7 +379,6 @@ export function RunHeader({
   onPanel,
   arrows,
   onArrow,
-  uncover,
   agent,
   nav,
   keyboard,
@@ -415,8 +410,6 @@ export function RunHeader({
   onPanel: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
-  /** While the panels' column covers all of the main view, closes them for a view picked to show in this tile. */
-  uncover?: (view: RunView) => void
   agent: AgentTerminal
   nav: RunNavigation
   /** The phone's soft keyboard is up, so the header folds to one row. */
@@ -426,7 +419,7 @@ export function RunHeader({
   onComment: (returnTo: HTMLElement | null) => void
   onCaptures: (returnTo: HTMLElement | null) => void
   onEvents: (returnTo: HTMLElement | null) => void
-  /** This desktop tile carries the session's controls; its other tiles show the switch and the state alone. */
+  /** This desktop tile carries the session's controls; its other tiles show the state and the panel switches. */
   controls: boolean
   /** Where a right-click opened the session's menu, desktop only. */
   menuAt: MenuPoint | null
@@ -544,7 +537,6 @@ export function RunHeader({
       >
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
         {controls && run.mode === 'acp' && shared && <PresenceControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
-        <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} uncover={uncover} arrows={arrows} onArrow={onArrow} />
         <StateLine run={run} agentName={agentName} narrow={narrow} compact={compact} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
         {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1">

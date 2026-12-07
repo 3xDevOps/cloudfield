@@ -91,7 +91,7 @@ test('comments on the diff reach the agent as one message', async ({ page, aethe
 
   await bar.getByRole('button', { name: 'Open the chat', exact: true }).click()
   const views = new SessionViews(page)
-  await expect(views.menu).toHaveAccessibleName('View: Chat')
+  await expect(views.tab('Chat')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('log', { name: 'Chat' })).toContainText('tighten these')
 
   await views.show('Terminal')

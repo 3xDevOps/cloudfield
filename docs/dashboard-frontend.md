@@ -1552,8 +1552,8 @@ What gives way first:
   ([Session tiles](#session-tiles)).
 - **The session header** is one row sized from its own width: under 560px
   the reason and what follows it leave. A row that still overflows folds the
-  view menu's name and the state's label, then its pull request into **More**,
-  then its panel switches into a **Panels** menu ([Header](#header)).
+  state's label, then its pull request into **More**, then its panel switches
+  into a **Panels** menu ([Header](#header).
   Above that the mode, the permission badge, the **Always allow on** badge
   (while `auto_allow` is set; its title says who turned it on and when; a
   phone's subtitle puts "· Always allow on" after the state instead),
@@ -3750,7 +3750,7 @@ Every way into a session navigates to `run`: board card, sidebar row, session li
 palette, feed entry, approval, conflict chip, template, and the launch and
 onboarding forms. A view the address does not name is the one the member last
 chose for the session, else `defaultView`. On a desktop, choosing a view
-means picking a main view in the [view menu](#header) or with `[` or `]`, or
+means picking a main view in the [Main view tab](#header) or with `[` or `]`, or
 following a link or command that names one; a panel switch, or a link or
 command that names a [panel](#panels) view, such as Review changes or a file
 path, opens the panel and changes no choice. On a phone, picking a tab and
@@ -3864,9 +3864,9 @@ selection follow. A phone (under 768px) shows the route's session alone, with
 no tile control: `TileArea` draws the one tile that shows it, without its
 strip, and the layout still follows the route.
 
-A tile is two 32px rows (44px on a coarse pointer) over the view: the strip
-(`tab-strip.tsx`), then the session's [header row](#header). Neither moves
-when the focus does. The strip is a `tablist` named "Sessions in this tile":
+A session tile is three 32px rows (44px on a coarse pointer) over its view:
+the strip (`tab-strip.tsx`), the session's [header row](#header), and the row
+of its [Main view tab](#header). None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
 
 - Each tab shows the state dot, the agent's glyph, the title and a lock for a
   protected session; its tooltip is the full title, then the state and
@@ -3919,7 +3919,7 @@ foot adds "or drag a session or a view here".
 
 A session shows each view once. A view that another tile shows, as its
 active tab's main view or as a [panel](#panels) beside it, carries an arrow
-in the view menu, the panel switches and the picker, with the tooltip
+in the Main view tab, the panel switches and the picker, with the tooltip
 "On screen in the tile at right" (or left, above, below) or "In a parked
 tile". Hovering or focusing it draws a dashed sky outline on that tile, and
 choosing it focuses that tile. A view held by a background tab has no arrow;
@@ -4038,9 +4038,6 @@ protected session. The row holds, from the left:
 - On an Enhanced session that someone else watches or controls, on the tile
   that carries the session's controls, the
   [multiplayer controls](#multiplayer-controls), then a 1px seam.
-- The view menu: the main view's icon and name, which open a menu of the
-  session's main views, Chat and Trace for Enhanced, Terminal and Chat for
-  Standard.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
   [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
@@ -4084,8 +4081,8 @@ protected session. The row holds, from the left:
   tile; the rest only on the tile that carries the session's controls.
 
 When the row still overflows, it folds one part at a time: first its words,
-so the view menu shows only its icon and the state's label, alone or in the
-Session tree chip, only its dot, both still read out; then the pull request
+so the state's label, alone or in the Session tree chip, shows only its dot,
+still read out; then the pull request
 moves into **More**, as it does under 560px; and only then do the panel
 switches become one **Panels** menu button. The multiplayer controls keep
 their width. What is folded is always the first parts in that order, and a
@@ -4184,9 +4181,19 @@ line, and `not_switchable` hides the item. Every error toast goes through
 package names (`run.mode.switch: scheduler: `) and keeps the server's
 sentence.
 
-The view menu (`MainViewMenu`) is a button named "View: Chat" (or the shown
-view) that drops a radio menu of the main views; `[` and `]` cycle them on a
-desktop tile. A phone has its own header and tabs; see
+The Main view tab (`MainViewTab`) picks the view that fills the tile. It
+sits alone in a 32px row (44px on a coarse pointer) under the header's left
+end, or under the last line between the header and the view, and that line
+opens over it and bends into its right wall along an 8px curve. It is a
+`tablist` named "Main view" with one icon part per main view, in `mainViews`
+order: Chat and Trace on an Enhanced session, Terminal and Chat on a
+Standard one. Each part is named for its view, which its tooltip shows;
+the current part sits on a raised pill that glides to the next one picked.
+Arrow keys move between the parts without switching; Enter, Space or a
+click switches, and the keyboard stays on the part. `[` and `]` cycle the
+main views on a desktop tile. The row is in the layout, so every view
+starts under it and nothing scrolls beneath the tab. A tile whose main view
+is a panel view marks no part. A phone has its own header and tabs; see
 [Phone session](#phone-session).
 
 A session with a pull request shows it before the primary action
@@ -4278,9 +4285,11 @@ main view, raised, with a shadow, leaving at least 240px of it uncovered on its 
 (`uncoveredWidth`, as the floating assistant does) but never under 320px
 wide. Where the tile has no room for those 240px beside 320px, the column
 covers the whole main view, however narrow, and has no "Resize panels",
-rather than leave a strip of it; the covered view is inert, the View menu
-checks no view, and **Reply**, **Answer**, `c` and a view picked in that
-menu to show in this tile close the column's panels to reach it. Details, the Session tree and a subagent's
+rather than leave a strip of it. That column starts under the Main view
+tab's row, its top edge on the tab's lower line; the covered view is inert,
+the tab marks no part and its tooltips add "Closes the panels to show it",
+and **Reply**, **Answer**, `c` and a part of that tab picked to show its
+view in this tile close the column's panels to reach it. Details, the Session tree and a subagent's
 inspector dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at
@@ -6925,7 +6934,7 @@ left a line under the tree and above the trace reads "Older subsessions not
 loaded" with **Show older (n)**
 (`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
-name. Its chip sits after the view menu, on the tile that carries
+name. Its chip sits after any multiplayer controls, on the tile that carries
 the session's controls and in place of the state's dot and label, ends in a tree icon, and
 mirrors the session's state: `● Working · 2 agents running` (subagents and
 workflows running at any depth, a background one included) or

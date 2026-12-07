@@ -5,7 +5,7 @@ import type { RunView } from '@/routes/run/views'
 
 function column(panels: RunView[], asked: RefObject<RunView | null>, kept: RunView[] = [], inset = 0) {
   return (
-    <PanelColumn runId="run_1" panels={panels} kept={kept} areaWidth={1000} minWidth={320} maxWidth={440} overlay={false} inset={inset} beside asked={asked} onClose={() => {}} onDetach={() => {}}>
+    <PanelColumn runId="run_1" panels={panels} kept={kept} areaWidth={1000} minWidth={320} maxWidth={440} overlay={false} covers={false} inset={inset} beside asked={asked} onClose={() => {}} onDetach={() => {}}>
       {(view) => view}
     </PanelColumn>
   )
@@ -65,7 +65,7 @@ describe('the panel column', () => {
     const lifted = () => ['bg-raised', 'border-control'].every((name) => screen.getByRole('region', { name: 'Changes' }).parentElement!.classList.contains(name))
     expect(lifted()).toBe(false)
     rerender(
-      <PanelColumn runId="run_1" panels={['changes']} kept={[]} areaWidth={1000} minWidth={320} maxWidth={440} overlay inset={0} beside asked={{ current: null }} onClose={() => {}} onDetach={() => {}}>
+      <PanelColumn runId="run_1" panels={['changes']} kept={[]} areaWidth={1000} minWidth={320} maxWidth={440} overlay covers={false} inset={0} beside asked={{ current: null }} onClose={() => {}} onDetach={() => {}}>
         {(view) => view}
       </PanelColumn>,
     )

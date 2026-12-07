@@ -22,7 +22,7 @@ import { RawEventsDialog } from '@/routes/run/raw-events'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
-import { RunHeader, type RunNavigation } from '@/routes/run/header'
+import { MainViewTab, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
 import { useKeyboardFold } from '@/routes/run/phone-header'
 import { PanelColumn, panelOrder } from '@/routes/run/panels'
@@ -348,7 +348,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }, [open.length, row.width, covered])
 
   // A desktop tile steps through its main views; the others are panels, with switches of their own.
-  const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))
+  const main = mainViews(run).filter((item) => views.includes(item))
+  const free = (tile ? main : views).filter((item) => !elsewhere.includes(item))
   const step = (delta: number) => free.length && go(free[(free.indexOf(view) + delta + free.length) % free.length]!)
   useKeybindings('run', focused ? {
     ...(!tile && { 'leave-run': () => (agentID ? closeAgent() : navigate('board')) }),
@@ -388,7 +389,6 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         views={views}
         shown={shown}
         onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
-        uncover={covered ? (picked) => !elsewhere.includes(picked) && uncover() : undefined}
         arrows={arrows}
         onArrow={onArrow}
         agent={agent}
@@ -429,8 +429,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       {mobile && run.mode === 'acp' && view !== 'browser' && view !== 'files' && shared && !keyboard && view !== 'terminal' && <MultiplayerControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
+        <div className="flex min-w-0 flex-1 flex-col">
+        {!mobile && <MainViewTab views={main} uncover={covered ? (picked) => !elsewhere.includes(picked) && uncover() : undefined} arrows={arrows} onArrow={onArrow} />}
         {/* A column that covers all of the main view leaves none of it to reach. */}
-        <div className="flex min-w-0 flex-1 flex-col" inert={covered}>
+        <div className="flex min-h-0 flex-1 flex-col" inert={covered}>
         <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
           {visited.has('session') && (
             <TabsContent value="session" aria-label={runViewLabel.session}
@@ -519,6 +521,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           />
         )}
         </div>
+        </div>
         {open.length + kept.length > 0 && measured && (
           <PanelColumn
             runId={run.id}
@@ -528,6 +531,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             minWidth={panelsFill ? area : minRunPanelWidth}
             maxWidth={panelsFill ? area : area - (panelsOver ? uncoveredWidth : minReadableWidth)}
             overlay={panelsOver}
+            covers={panelsFill}
             inset={aside}
             beside={roomBeside}
             asked={asked}

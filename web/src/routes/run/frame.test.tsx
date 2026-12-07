@@ -73,16 +73,17 @@ function wide() {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 1400, height: 800 }))
 }
 
-const viewMenu = () => screen.getByRole('button', { name: /^View: / })
+const mainView = () => within(screen.getByRole('tablist', { name: 'Main view' }))
+/** The view the Main view tab marks as current; none while panels cover it. */
+const current = () => mainView().queryByRole('tab', { selected: true })?.getAttribute('aria-label')
+/** Radix tabs switch on the press. */
+const show = (name: string) => fireEvent.mouseDown(mainView().getByRole('tab', { name }))
 const panelSwitch = (name: string) => within(screen.getByRole('group', { name: 'Panels' })).getByRole('button', { name })
 
-/** The views on offer: the View menu's, then the panel switches'. */
+/** The views on offer: the Main view tab's, then the panel switches'. */
 function offered() {
-  fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
-  const main = screen.getAllByRole('menuitemradio').map((item) => item.textContent)
-  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
   const group = screen.queryByRole('group', { name: 'Panels' })
-  return [...main, ...(group ? within(group).getAllByRole('button').map((button) => button.getAttribute('aria-label')) : [])]
+  return [...mainView().getAllByRole('tab').map((tab) => tab.getAttribute('aria-label')), ...(group ? within(group).getAllByRole('button').map((button) => button.getAttribute('aria-label')) : [])]
 }
 
 beforeAll(() => preloadChunks())
@@ -120,7 +121,7 @@ afterEach(() => {
 describe('run frame', () => {
   it('opens a Standard run on its terminal and names the agent and mode', async () => {
     open()
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Terminal')
+    expect(current()).toBe('Terminal')
     expect(screen.getByRole('heading', { level: 1, name: 'rewrite the checkout flow' })).toBeDefined()
     await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Claude Code · Standard'))
     expect(StubSocket.opened).toHaveLength(1)
@@ -183,9 +184,8 @@ describe('run frame', () => {
     const viewNames = () => {
       const panels = within(screen.getByRole('banner')).getByRole('group', { name: 'Panels' })
       // The switches keep their width: the payer's badge never pushes a view out of sight.
-      expect(viewMenu().className).toContain('shrink-0')
       expect(panels.className).toContain('shrink-0')
-      return [viewMenu().getAttribute('aria-label'), ...within(panels).getAllByRole('button').map((button) => button.getAttribute('aria-label'))]
+      return offered()
     }
     const view = open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     let badge = await within(screen.getByRole('banner')).findByTitle("Billed per use to Bob's account, login console")
@@ -200,7 +200,7 @@ describe('run frame', () => {
     badge = await within(screen.getByRole('banner')).findByTitle('Billed per use to your account, login console')
     expect(within(badge).getByText('Per use · yours')).toBeDefined()
     expect(viewNames()).toEqual(teammate)
-    expect(teammate).toEqual(['View: Terminal', 'Changes', 'Files', 'Browser'])
+    expect(teammate).toEqual(['Terminal', 'Chat', 'Changes', 'Files', 'Browser'])
   })
 
   it('folds the state to its dot when a narrow row is still full, and keeps it for a screen reader', async () => {
@@ -219,7 +219,7 @@ describe('run frame', () => {
     expect(label.getAttribute('role')).toBe('status')
     expect(label.previousElementSibling).not.toBeNull()
     expect(within(banner).getByText("Bob's login work")).toBeDefined()
-    expect(viewMenu()).toBeDefined()
+    expect(current()).toBe('Terminal')
     expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(3)
   })
 
@@ -399,7 +399,7 @@ describe('run frame', () => {
   it('opens an Enhanced run on Session and never attaches an agent terminal', async () => {
     wide()
     open({ mode: 'acp' })
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
+    expect(current()).toBe('Chat')
     fireEvent.click(panelSwitch('Terminal'))
     expect(await within(screen.getByRole('region', { name: 'Terminal' })).findByText('No agent terminal')).toBeDefined()
     expect(StubSocket.opened).toHaveLength(0)
@@ -493,7 +493,7 @@ describe('run frame', () => {
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', main: 'session' })
     expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
     expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('group', { name: 'Changes' })).toBeDefined()
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
+    expect(current()).toBe('Chat')
     expect(screen.getByRole('tabpanel', { name: 'Chat' })).toBeDefined()
 
     fireEvent.click(panelSwitch('Files'))
@@ -528,15 +528,14 @@ describe('run frame', () => {
     expect(document.querySelector('[data-slot=changes-bar]')).not.toBeNull()
   })
 
-  it('switches the main view from the View menu and keeps the panels open', () => {
+  it('switches the main view from the Main view tab and keeps the panels open', () => {
     wide()
     follow({ mode: 'acp', acp: true }, 'changes')
     expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
-    fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
-    expect(screen.getByRole('menuitemradio', { name: 'Chat' }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Trace' }))
+    expect(current()).toBe('Chat')
+    show('Trace')
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'trace' })
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Trace')
+    expect(current()).toBe('Trace')
     expect(screen.getByRole('tree', { name: 'Trace' })).toBeDefined()
     expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
     expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
@@ -551,15 +550,14 @@ describe('run frame', () => {
     fireEvent.click(panelSwitch('Changes'))
     expect(window.location.search).toBe('?run=run_1&view=changes&main=session')
     expect(window.history.length).toBe(entries)
-    fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Trace' }))
+    show('Trace')
     expect(window.history.length).toBe(entries + 1)
 
     act(() => window.history.back())
-    await waitFor(() => expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat'))
+    await waitFor(() => expect(current()).toBe('Chat'))
     expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
     act(() => window.history.forward())
-    await waitFor(() => expect(viewMenu().getAttribute('aria-label')).toBe('View: Trace'))
+    await waitFor(() => expect(current()).toBe('Trace'))
     expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
     expect(window.history.length).toBe(entries + 1)
   })
@@ -628,7 +626,7 @@ describe('run frame', () => {
     const column = screen.getByRole('region', { name: 'Changes' }).parentElement!
     expect([column.style.width, column.style.marginRight]).toEqual(['240px', '400px'])
     expect(screen.queryByRole('separator', { name: 'Resize panels' })).toBeNull()
-    expect(document.querySelector('[aria-label="Chat"]')!.closest('[inert]')).not.toBeNull()
+    expect(document.querySelector('[role=tabpanel][aria-label="Chat"]')!.closest('[inert]')).not.toBeNull()
     expect(column.closest('[inert]')).toBeNull()
   })
 
@@ -682,16 +680,18 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
   })
 
-  it('checks no main view while panels cover it, and brings the one picked back into sight', () => {
+  it('marks no main view while panels cover it, and brings the one picked back into sight, the current one too', () => {
     atViewport(900)
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes')
-    fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
-    expect(screen.getAllByRole('menuitemradio').map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false'])
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Chat' }))
+    expect(mainView().getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false'])
+    expect(document.querySelector('[data-slot=panel-column]')!.className).toContain('top-[31px]')
+    // Radix ignores a press on the tab its value names, Chat here, so the click alone uncovers.
+    fireEvent.click(mainView().getByRole('tab', { name: 'Chat' }))
+    expect(current()).toBe('Chat')
     expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true)
-    expect(document.querySelector('[aria-label="Chat"]')!.closest('[inert]')).toBeNull()
+    expect(document.querySelector('[role=tabpanel][aria-label="Chat"]')!.closest('[inert]')).toBeNull()
   })
 
   it('closes covering panels for a Reply once, so a panel opened after it stays open', () => {
@@ -721,23 +721,23 @@ describe('the Trace view', () => {
   it('is not offered for a Standard run, even by URL', () => {
     open({}, 'trace')
     expect(offered()).not.toContain('Trace')
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Terminal')
+    expect(current()).toBe('Terminal')
   })
 })
 
 describe('the Files view', () => {
   it('sits between Changes and Browser, and stays for a finished run that still has its checkout', () => {
     const live = open()
-    expect(offered()).toEqual(['Chat', 'Terminal', 'Changes', 'Files', 'Browser'])
+    expect(offered()).toEqual(['Terminal', 'Chat', 'Changes', 'Files', 'Browser'])
     live.unmount()
     open({ status: 'completed' })
-    expect(offered()).toEqual(['Chat', 'Terminal', 'Changes', 'Files'])
+    expect(offered()).toEqual(['Terminal', 'Chat', 'Changes', 'Files'])
   })
 
   it('is not offered once the checkout is gone or by a gateway that cannot list files', () => {
     const merged = open({ status: 'merged' }, 'files')
     expect(offered()).not.toContain('Files')
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Terminal')
+    expect(current()).toBe('Terminal')
     merged.unmount()
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.list'], ws: ['events', 'attach'] } })
     open()
@@ -752,7 +752,7 @@ describe('the Files view', () => {
     act(() => openInFiles('run_1', { path: 'notes.md', line: 2 }))
     view.rerender(<View params={useStore.getState().route.params} />)
     expect(panelSwitch('Files').getAttribute('aria-pressed')).toBe('true')
-    expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
+    expect(current()).toBe('Chat')
     const editor = await within(screen.getByRole('region', { name: 'Files' })).findByRole('textbox', { name: 'Edit notes.md' })
     await waitFor(() => expect(document.querySelector('.cm-marked-line')?.textContent).toBe('two'))
 
@@ -765,7 +765,7 @@ describe('the Files view', () => {
     const view = open({ mode: 'acp', member_id: bob.id }, 'session')
     const row = screen.getByRole('banner')
     const presence = within(row).getByRole('group', { name: 'Multiplayer controls' })
-    expect(presence.compareDocumentPosition(viewMenu()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(row.firstElementChild!.nextElementSibling).toBe(presence)
     view.rerender(rerouted('files'))
     expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     expect(row.className).toContain('h-8')
@@ -1681,7 +1681,7 @@ describe('the session composer', () => {
 describe('the desktop header row', () => {
   /**
    * Lays the header row out at `width()` as Chromium would: 500px for what never folds, 300px under 560px where the reason has
-   * gone, 40px for each word of the view menu and the state, 164px for the pull request with its gap, 64px for a Review button,
+   * gone, 40px for each word of the state, 164px for the pull request with its gap, 64px for a Review button,
    * and 118px for the panel switches or 28px for the Panels menu.
    */
   function laidOut(width: () => number) {

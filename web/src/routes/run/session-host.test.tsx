@@ -77,7 +77,8 @@ describe('session host', () => {
         {frame('changes', { ...otherTile, elsewhere: ['terminal'] })}
       </RunSession>,
     )
-    expect(screen.getAllByRole('button', { name: /^View: / }).map((button) => button.getAttribute('aria-label'))).toEqual(['View: Terminal', 'View: Changes'])
+    // The tile whose main view is Changes marks neither of the session's main views.
+    expect(screen.getAllByRole('tablist', { name: 'Main view' }).map((list) => within(list).queryByRole('tab', { selected: true })?.getAttribute('aria-label'))).toEqual(['Terminal', undefined])
     expect(StubSocket.opened).toHaveLength(1)
     expect(document.querySelectorAll('[id="run-agent-panel-run_1"]')).toHaveLength(1)
     await waitFor(() => expect(api.runRoomStatus).toHaveBeenCalledTimes(1))
@@ -108,11 +109,11 @@ describe('session host', () => {
     record()
     render(<View params={{ runId: 'run_1' }} />)
     attached()
-    const before = screen.getByRole('button', { name: /^View: / })
+    const before = screen.getByRole('tablist', { name: 'Main view' })
     act(() => useStore.setState({ terminalCacheEpoch: 1 }))
     expect(StubSocket.opened).toHaveLength(2)
     expect(StubSocket.opened[0]!.closed).toBe(true)
-    expect(screen.getByRole('button', { name: /^View: / })).not.toBe(before)
+    expect(screen.getByRole('tablist', { name: 'Main view' })).not.toBe(before)
   })
 })
 

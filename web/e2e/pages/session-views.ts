@@ -1,6 +1,6 @@
-// The view controls in a desktop session's header: the main view is picked
-// from the `View: <label>` menu, and the views beside it from the Panels
-// switches. A phone keeps its row of view tabs and does not use this.
+// The view controls of a desktop session: the main view is picked from the
+// Main view tab under the header, and the views beside it from the header's
+// Panels switches. A phone keeps its row of view tabs and does not use this.
 
 import { expect, type Locator, type Page } from '@playwright/test'
 
@@ -12,9 +12,14 @@ export class SessionViews {
     this.page = 'page' in scope ? scope.page() : scope
   }
 
-  /** Names the main view and opens the menu of the others. */
-  get menu(): Locator {
-    return this.scope.getByRole('button', { name: /^View: / })
+  /** The tab under the header that picks the main view. */
+  get tabs(): Locator {
+    return this.scope.getByRole('tablist', { name: 'Main view' })
+  }
+
+  /** The Main view tab's part for `name`; a view another tile shows adds where to its name. */
+  tab(name: string): Locator {
+    return this.tabs.getByRole('tab', { name: new RegExp(`^${name}(,|$)`) })
   }
 
   /** The header's switch for a view that opens beside the main view. */
@@ -27,7 +32,7 @@ export class SessionViews {
     return this.scope.getByRole('region', { name, exact: true }).filter({ has: this.page.getByRole('button', { name: `Close ${name}`, exact: true }) })
   }
 
-  /** Puts `name` on screen as a person would: its Panels switch if it has one, else its item in the View menu. */
+  /** Puts `name` on screen as a person would: its Panels switch if it has one, else its part of the Main view tab. */
   async show(name: string): Promise<void> {
     // Every session has a Changes switch; once it is up, the header knows whether Terminal is a panel, as it is only beside an Enhanced session's Chat.
     await expect(this.toggle('Changes')).toBeVisible()
@@ -37,11 +42,9 @@ export class SessionViews {
       await expect(toggle).toHaveAttribute('aria-pressed', 'true')
       return
     }
-    if ((await this.menu.getAttribute('aria-label')) !== `View: ${name}`) {
-      await this.menu.click()
-      await this.page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click()
-    }
-    await expect(this.menu).toHaveAccessibleName(`View: ${name}`)
+    const tab = this.tab(name)
+    if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
   }
 
   async hide(name: string): Promise<void> {
@@ -53,7 +56,7 @@ export class SessionViews {
 
   /** Asserts the main view, and that exactly `panels` are open beside it. */
   async expectShown(main: string, ...panels: string[]): Promise<void> {
-    await expect(this.menu).toHaveAccessibleName(`View: ${main}`)
+    await expect(this.tab(main)).toHaveAttribute('aria-selected', 'true')
     for (const name of panels) await expect(this.toggle(name)).toHaveAttribute('aria-pressed', 'true')
     await expect(this.scope.getByRole('group', { name: 'Panels' }).getByRole('button', { pressed: true })).toHaveCount(panels.length)
   }

@@ -33,10 +33,11 @@ export function Tabs({
 
 export function TabsList({
   look = 'underline',
+  indicator,
   className,
   children,
   ...props
-}: React.ComponentProps<typeof TabsPrimitive.List> & { look?: 'underline' | 'segmented' }) {
+}: React.ComponentProps<typeof TabsPrimitive.List> & { look?: 'underline' | 'segmented'; indicator?: string }) {
   const active = React.useContext(ActiveTab)
   return (
     <TabsPrimitive.List
@@ -52,9 +53,10 @@ export function TabsList({
       <SlidingIndicator
         activeKey={active}
         className={
-          look === 'underline'
+          indicator ??
+          (look === 'underline'
             ? 'after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent'
-            : 'rounded-chip bg-raised ring-1 ring-seam'
+            : 'rounded-chip bg-raised ring-1 ring-seam')
         }
       />
       {children}

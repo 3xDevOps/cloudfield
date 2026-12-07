@@ -365,7 +365,7 @@ describe('dragging a view', () => {
     fireEvent.click(panelSwitch(1, 'Changes'))
     expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('true')
     expect(names()).toEqual([`${first}, Chat`])
-    lift(within(tiles()[0]).getByRole('button', { name: 'View: Chat' }))
+    lift(within(within(tiles()[0]).getByRole('tablist', { name: 'Main view' })).getByRole('tab', { name: 'Chat' }))
     expect(state().tileDrag).toBeNull()
   })
 
