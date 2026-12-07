@@ -433,6 +433,15 @@ top to bottom:
    upstream. One call runs at a time, and after one fails the panel makes no
    more until the workspace changes or the panel is reopened. Nothing is
    shown; the launch reports a source that cannot be fetched.
+   **Needs you** (`needs-you-button.tsx`) sits between **New session** and
+   the **Assistant** button, for every member whose gateway has
+   `attention.list`, so a member who cannot launch keeps the row for it. Its
+   bell carries, in a `CountBadge`, the count the Needs you group below
+   shows, and nothing at zero; its name is "Needs you, N waiting". It opens
+   the `needs-you` route and is current there (`aria-current="page"`,
+   selection fill), where pressing it again does nothing. While the sidebar
+   is hidden it sits in the top bar's first row, before the **Assistant**
+   button.
 3. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
    **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
@@ -460,9 +469,9 @@ top to bottom:
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
    current. Gates come from `src/lib/surfaces.ts`, which also feeds the
    palette's Navigate group; its `palette` entry (Members › Devices) is
-   reached from the palette only, and its `link` entries
-   (the board's Needs you; Onboarding, opened from **Settings › General ›
-   Setup guide**) only from a link.
+   reached from the palette only, and its `link` entry
+   (Onboarding, opened from **Settings › General › Setup guide**) only from
+   a link.
 5. **One update notice row** when a server, CLI or desktop update exists, for
    example "Server 0.5.3 is available · Update"; see
    [Update prompts](#update-prompts).
@@ -625,7 +634,8 @@ square left corners, so the bar meets the selected fill; the selected row
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
 Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
 **Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
-(once the member saved a Linear key) in `nav` "Main navigation". The
+(once the member saved a Linear key) in `nav` "Main navigation", then,
+while the sidebar is hidden, the **Needs you** and **Assistant** buttons. The
 Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
 at its right end, before the desktop
 window controls. The tag is the release `server.info`'s `server_version` is
@@ -807,6 +817,33 @@ refuse with `-32003`. Any other refusal shows the server's error on the card.
 Below the cards, **Finished: review the result** lists the `ready` items as
 plain rows. They never count toward the badge and have no Mark complete;
 opening one opens the session.
+
+On a gateway with `question.history` the page has two tabs under its header:
+**Waiting**, everything above with the number of requests, devices and
+merges it lists, and **History** (`history.tsx`). The tab is the route's
+`tab` param (`/?page=needs-you&tab=history`), so Back and a reload keep it;
+a link with a question id opens **Waiting**. An empty **Waiting** offers
+**See past decisions**. **History** reads `question.history` when it opens
+and again on each `run.question` event while it shows: the closed questions
+of the viewer's sessions, newest closed first, under day headings (Today,
+Yesterday, then the date). Each entry has the agent's glyph, the session's
+title, which opens the session, when the question closed, its text clamped
+to three lines with **Show more**, and one line, led by a status dot, on
+what was decided: "You answered: <label>" (another member's name for
+theirs, the words for an answer in words, "through <connector>" when a
+connector answered it); an answer after the default, with the default it
+took; "Went ahead on its default: <label>"; who dismissed it; superseded,
+in words; any other state as the server names it. "Its pick: <label>"
+follows, muted, when the session picked otherwise. An answer has the done
+tone, a default the review tone, and a question closed without an answer
+the closed tone. There are no answer buttons. **Load more** reads
+the page after the last one's `next`, and a read on an event keeps the
+older pages already loaded. Two skeletons show while the first page loads;
+a failed read is a failed-tone callout with the server's error and
+**Retry**, and a server that answers `-32601` gets "This server does not
+keep past decisions. Update the server to see them." A read that answers
+after the member or server changed is dropped. A gateway without
+`question.history` shows the page as one list, without tabs.
 
 ### Phone session
 

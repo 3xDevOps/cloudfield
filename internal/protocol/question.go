@@ -17,6 +17,53 @@ const MethodQuestionAnswer = "question.answer"
 // which nobody will answer. It needs Steer on that session.
 const MethodQuestionDismiss = "question.dismiss"
 
+// MethodQuestionHistory lists the closed questions of the caller's
+// sessions, the last closed first, with what closed each. It needs View.
+const MethodQuestionHistory = "question.history"
+
+// A question.history page holds QuestionHistoryPage questions unless the
+// call asks for another limit, at most QuestionHistoryMaxPage.
+const (
+	QuestionHistoryPage    = 50
+	QuestionHistoryMaxPage = 100
+)
+
+// QuestionHistoryParams narrows the list to one workspace; empty lists
+// every workspace the caller reaches. Before is the Next of the previous
+// page.
+type QuestionHistoryParams struct {
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	Before      string `json:"before,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+}
+
+// QuestionHistoryResult is one page. Next is set while older questions
+// remain; a page may hold fewer than its limit with Next set.
+type QuestionHistoryResult struct {
+	Items []QuestionHistoryItem `json:"items"`
+	Next  string                `json:"next,omitempty"`
+}
+
+// QuestionHistoryItem is one closed question and how it closed. AskedAt
+// and ClosedAt are RFC 3339. AnswerOption is the option answered or taken
+// as the default, AnswerText an answer in words. AnsweredBy is the member
+// who answered or dismissed it, empty when nobody did. AnsweredThrough
+// names the connector and client that answered, empty for the Cloudfield
+// app and CLI.
+type QuestionHistoryItem struct {
+	RunID           string            `json:"run_id"`
+	WorkspaceID     string            `json:"workspace_id"`
+	Title           string            `json:"title"`
+	Harness         string            `json:"harness"`
+	AskedAt         string            `json:"asked_at"`
+	ClosedAt        string            `json:"closed_at"`
+	Question        AttentionQuestion `json:"question"`
+	AnswerOption    string            `json:"answer_option,omitempty"`
+	AnswerText      string            `json:"answer_text,omitempty"`
+	AnsweredBy      string            `json:"answered_by,omitempty"`
+	AnsweredThrough string            `json:"answered_through,omitempty"`
+}
+
 // QuestionDismissParams names the question to dismiss.
 type QuestionDismissParams struct {
 	QuestionID string `json:"question_id"`

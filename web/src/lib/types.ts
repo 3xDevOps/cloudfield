@@ -135,6 +135,24 @@ export interface QuestionAnswerResult {
   state: string
 }
 
+/** A closed question of one of the caller's sessions, from `question.history`. */
+export interface QuestionHistoryItem {
+  run_id: string
+  workspace_id: string
+  title: string
+  harness: string
+  asked_at: string
+  closed_at: string
+  question: Omit<AttentionQuestion, 'state'> & { state: string }
+  /** The option the stored answer names; `answer_text` holds an answer in words instead. */
+  answer_option?: string
+  answer_text?: string
+  /** The member who answered or dismissed it. */
+  answered_by?: string
+  /** The connector the answer came through; absent for the app and the CLI. */
+  answered_through?: string
+}
+
 /** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
