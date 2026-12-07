@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useAssistantDocked } from '@/components/assistant/panel'
+import { useAssistantDocked, useAssistantFloating } from '@/components/assistant/panel'
 import type { MenuPoint } from '@/components/run-actions'
 import { changeTiles, focusHeading, openToSide } from '@/components/tiles/area'
 import { TileArea } from '@/components/tiles/tile-area'
@@ -38,7 +38,7 @@ import { useStore } from '@/store'
 import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { resolveView, withoutPanel } from '@/store/tiles'
+import { activeTab, resolveView, tileList, withoutPanel } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -111,9 +111,13 @@ export interface FrameTile {
   arrows: Partial<Record<RunView, { tile: string; where: string }>>
   /** Marks a tile while the arrow of the view it shows is pointed at. */
   onArrow: (tileId: string | null) => void
+  /** The tile area has room to split this tile to its right, where `openToSide` opens a panel's view in its own tile. */
+  roomBeside: boolean
+  /** Pixels from the tile's right edge to the tile area's, where the floating assistant lands first. */
+  right: number
 }
 
-const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {} }
+const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function useVisited(views: RunView[], elsewhere: RunView[]) {
   const visited = useRef(new Set<RunView>())
@@ -128,7 +132,7 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  const { panels, focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow } = tile ?? lone
+  const { panels, focused, controls, alone, terminalHost, chatOnScreen, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
   const open = panelOrder.filter((item) => panels.includes(item))
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
@@ -180,7 +184,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const opened = useVisited(open, elsewhere)
   const kept = mobile ? [] : panelOrder.filter((item) => (item === 'changes' || item === 'files') && views.includes(item) && opened.has(item) && !open.includes(item) && !visited.has(item))
   const shown = [view, ...open]
-  const panelParams = useMemo(() => Object.fromEntries(panelOrder.map((item) => [item, { ...params, view: item }])), [params])
+  // A link's file, line or review is for the one panel the route names; Changes elsewhere keeps the repo its tab holds.
+  const named = useStore((s) => (focused ? s.route.params.view : undefined))
+  const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
+  const panelParams = useMemo(
+    () => Object.fromEntries(panelOrder.map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...(item === 'changes' && repo && { repo }) }])),
+    [params, named, run.id, repo],
+  )
   const setShownRunView = useStore((s) => s.setShownRunView)
   useEffect(() => {
     if (focused) setShownRunView(run.id, view)
@@ -227,7 +237,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const detailsWidth = Math.min(preferredDetailsWidth, detailsMaxWidth)
   // The row less the inline asides, known in this render: the column docks or lies over in the very frame an aside gives way to it.
   const work = row.width - (agentInline && agentID ? agentWidth : 0) - (workflowInline && workflowOpen ? workflowWidth : 0) - (inline && detailsOpen ? detailsWidth : 0)
-  const panelsOver = work < minRunPanelWidth + minReadableWidth
+  // The column sits to the left of a floating assistant over the tile, so both show.
+  const aside = Math.max(0, useAssistantFloating() - right)
+  const panelsOver = work - aside < minRunPanelWidth + minReadableWidth
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
     if (inline) setDetailsPreference(open)
@@ -429,6 +441,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
                 shells={shells}
                 switchable={switchable}
                 notesWide={notesWide}
+                changesBeside={open.includes('changes')}
               />
             </TabsContent>
           )}
@@ -482,10 +495,11 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             runId={run.id}
             panels={open}
             kept={kept}
-            areaWidth={work}
-            maxWidth={panelsOver ? Math.max(Math.min(minRunPanelWidth, work), work - uncoveredWidth) : work - minReadableWidth}
+            areaWidth={work - aside}
+            maxWidth={panelsOver ? Math.max(Math.min(minRunPanelWidth, work), work - aside - uncoveredWidth) : work - minReadableWidth}
             overlay={panelsOver}
-            alone={alone}
+            inset={aside}
+            beside={roomBeside}
             asked={asked}
             onClose={(item) => changeTiles((layout) => withoutPanel(layout, run.id, item))}
             onDetach={(item, panel) => {

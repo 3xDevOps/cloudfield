@@ -599,6 +599,8 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                     elsewhere: tiles.flatMap((other) => other.tabs).filter((other) => other.runId === runId && other.id !== tab.id).flatMap((other) => [resolveView(other, run, cap, memory), ...(other.panels ?? [])]),
                     arrows: viewsElsewhere(on, tile.id, runId, ctx),
                     onArrow: link,
+                    roomBeside: !measured || fits(splitTile(stored, tile.id, 'right').root, area),
+                    right: Math.round(((100 - drawn[tile.id].left - drawn[tile.id].width) / 100) * area.width),
                   },
                 }
               })}

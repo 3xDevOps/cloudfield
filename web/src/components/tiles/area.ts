@@ -11,6 +11,7 @@ import {
   splitTile,
   tileList,
   tilesAfter,
+  viewContext,
   visibleTiles,
   type TileLayout,
   type TileSide,
@@ -78,7 +79,7 @@ export function changeTiles(change: (layout: TileLayout, ctx: ViewContext) => Ti
   if (!tab) {
     // An empty tile holds the focus: the route keeps naming the session it was split from while a tile shows it.
     if (!tiles.some((tile) => activeTab(tile)?.runId === s.route.params.runId)) route = { name: 'board', params: {} }
-  } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || (routed !== view && !(isRunView(routed) && tab.panels?.includes(routed)))) {
+  } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || (routed !== view && !(isRunView(routed) && !viewContext(s).phone && tab.panels?.includes(routed)))) {
     route = { name: 'run', params: { runId: tab.runId, ...(view && { view }), ...(tab.repo && { repo: tab.repo }) } }
   }
   if (next.tiles === s.tiles && route === s.route) return

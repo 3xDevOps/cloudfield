@@ -15,6 +15,7 @@ describe('route in the query string', () => {
     [{ name: 'board', params: {} }, ''],
     [{ name: 'run', params: { runId: 'run_1' } }, 'run=run_1'],
     [{ name: 'run', params: { runId: 'run_1', view: 'changes' } }, 'run=run_1&view=changes'],
+    [{ name: 'run', params: { runId: 'run_1', view: 'changes', main: 'trace' } }, 'run=run_1&view=changes&main=trace'],
     [{ name: 'run', params: { runId: 'run_1', view: 'session', agent: 'toolu_1' } }, 'run=run_1&view=session&agent=toolu_1'],
     [{ name: 'settings', params: {} }, 'page=settings'],
     [{ name: 'settings', params: { section: 'connectors' } }, 'page=settings&id=connectors'],
@@ -29,9 +30,11 @@ describe('route in the query string', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
   })
 
-  it('reads the old diff view as Changes and drops a view it does not know', () => {
+  it('reads the old diff view as Changes and drops a view, or a main view, it does not know', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=diff'))).toEqual({ name: 'run', params: { runId: 'run_9', view: 'changes' } })
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=events'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
+    expect(routeFromQuery(new URLSearchParams('run=run_9&main=trace'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
+    expect(routeFromQuery(new URLSearchParams('run=run_9&view=files&main=board'))).toEqual({ name: 'run', params: { runId: 'run_9', view: 'files' } })
   })
 
   it('keeps every other query parameter and the hash', () => {
@@ -89,10 +92,28 @@ describe('bindRouteToUrl', () => {
     act(() => {
       window.history.back()
     })
+    // On a desktop Changes opens beside Chat, and the entry learns that main view in place.
     return vi.waitFor(() => {
-      expect(window.location.search).toBe('?run=run_1&view=changes')
-      expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'changes' } })
+      expect(window.location.search).toBe('?run=run_1&view=changes&main=session')
+      expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'changes', main: 'session' } })
     })
+  })
+
+  it('opens panels of the session on screen, and returns to its main view, in its entry, and pushes a subagent opened there', () => {
+    const store = createRootStore()
+    store.setState({ route: { name: 'settings', params: {} } })
+    const stop = bindRouteToUrl(store)
+    onTestFinished(stop)
+    // jsdom's history keeps the entries earlier tests went back from, so count the dashboard's own pushes.
+    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'changes' }))
+    expect(historyDepth()).toBe(1)
+    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'files' }))
+    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'session' }))
+    expect(window.location.search).toBe('?run=run_1&view=session')
+    expect(historyDepth()).toBe(1)
+    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'changes' }))
+    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'session', agent: 'toolu_1' }))
+    expect(historyDepth()).toBe(2)
   })
 
   it('shows the view an entry names on back without remembering it', () => {

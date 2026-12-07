@@ -1,7 +1,7 @@
 import { clampDockHeight } from '@/components/dock'
 import { clampTerminalFontSize, defaultTerminalFontSize } from '@/lib/term-font'
-import { initialRoute } from '@/lib/url-state'
-import { isRunView, type RunView } from '@/routes/run/views'
+import { hrefFor, initialRoute } from '@/lib/url-state'
+import { isRunRoute, isRunView, type RunView } from '@/routes/run/views'
 import type {
   DaemonInstallResult,
   LaunchMode,
@@ -11,7 +11,7 @@ import type {
   SysboxStatus,
 } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
-import { opensBeside, routeTiles, tilesAfter, viewContext } from '@/store/tiles'
+import { opensBeside, remembered, routeTiles, samePlace, tilesAfter, viewContext, withMain } from '@/store/tiles'
 import type { RootState } from '@/store'
 
 export type Theme = 'light' | 'dark' | 'system'
@@ -133,12 +133,9 @@ function savedLaunch(s: RootState, next: LaunchDefaults): Pick<UiSlice, 'launchD
   return { launchDefaults: next, savedLaunchDefaults: s.identityKey ? { ...s.savedLaunchDefaults, [s.identityKey]: next } : s.savedLaunchDefaults }
 }
 
-const rememberedRuns = 200
-
-/** `runViewMemory` with `view` as `runId`'s newest entry, the oldest dropped past the bound, saved under the signed-in member. */
+/** `runViewMemory` with `view` as `runId`'s newest entry, saved under the signed-in member. */
 function rememberedView(s: RootState, runId: string, view: RunView): Pick<UiSlice, 'runViewMemory' | 'savedRunViews'> {
-  const { [runId]: _, ...others } = s.runViewMemory
-  const next = Object.fromEntries([...Object.entries(others), [runId, view] as const].slice(-rememberedRuns))
+  const next = remembered(s.runViewMemory, runId, view)
   return { runViewMemory: next, savedRunViews: s.identityKey ? { ...s.savedRunViews, [s.identityKey]: next } : s.savedRunViews }
 }
 
@@ -276,7 +273,7 @@ function withEntry(record: Record<string, string>, key: string, value: string | 
   return next
 }
 
-export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
+export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
@@ -395,17 +392,26 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
     set((s) => savedLaunch(s, { ...s.launchDefaults, [agent]: { ...s.launchDefaults[agent], mode, at: s.launchDefaults[agent]?.at ?? 0 } })),
   rememberRunView: (runId, view) => set((s) => rememberedView(s, runId, view)),
   navigate: (name, params = {}, options) => {
-    set((s) => ({
-      route: { name, params },
-      ...(name === 'run' && params.runId ? tilesAfter(s, (layout, ctx) => routeTiles(layout, params, ctx)) : {}),
+    const s = get()
+    const ctx = viewContext(s)
+    const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId])) : undefined
+    const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }
+    // Opening a panel of the session on screen, or naming its main view again, is no step for Back; a subagent opened there still is.
+    // Written first, the address is current for the store's listener, which pushes nothing.
+    if (tiles && !params.agent && (route.params.main || s.route.params.main) && isRunRoute(s.route, params.runId) && samePlace(s.tiles, tiles.tiles, params.runId, ctx)) {
+      window.history.replaceState(window.history.state, '', hrefFor(window.location.href, route))
+    }
+    set({
+      route,
+      ...tiles,
       // A panel opens beside the session's view, so the session keeps reopening on that view.
-      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false && !opensBeside(viewContext(s), params.runId, params.view)
+      ...(name === 'run' && params.runId && isRunView(params.view) && options?.remember !== false && !opensBeside(ctx, params.runId, params.view)
         ? rememberedView(s, params.runId, params.view)
         : {}),
       ...(s.route.name === 'onboarding' && name !== 'onboarding'
         ? { onboarded: true, onboardingStep: s.onboardingFurthest }
         : {}),
-    }))
+    })
     if (name === 'workspace' && params.workspaceId) {
       set({ activeWorkspace: params.workspaceId })
     }

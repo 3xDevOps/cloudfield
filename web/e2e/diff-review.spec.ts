@@ -123,7 +123,7 @@ test('a failed snapshot says the diff is not current until one succeeds', async 
   renameSync(`${checkout}.diffsnap`, `${checkout}.away`)
   writeFileSync(`${checkout}.diffsnap`, '')
   writeFileSync(path.join(checkout, 'later.txt'), 'later\n')
-  const line = page.getByText(/^Diff not current since .+: .+/)
+  const line = new SessionViews(page).panel('Changes').getByText(/^Diff not current since .+: .+/)
   await expect(line).toBeVisible({ timeout: 60_000 })
 
   rmSync(`${checkout}.diffsnap`)

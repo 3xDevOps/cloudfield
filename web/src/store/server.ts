@@ -279,14 +279,16 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set) => {
       const storageError = edgeLinked ? clearLaunchDraft(identityKey) : null
       const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
       const runViewMemory = s.savedRunViews[identityKey] ?? {}
+      const runPanelMemory = s.savedRunPanels[identityKey] ?? {}
       const saved = s.savedTiles[identityKey] ?? emptyTiles()
       const tiles = s.route.name === 'run' && s.route.params.runId
-        ? routeTiles(saved, s.route.params, { ...viewContext(s), memory: runViewMemory })
+        ? routeTiles(saved, s.route.params, { ...viewContext(s), memory: runViewMemory }, runPanelMemory[s.route.params.runId])
         : saved
       return {
         identityKey,
         launchDefaults: s.savedLaunchDefaults[identityKey] ?? {},
         runViewMemory,
+        runPanelMemory,
         tiles,
         savedTiles: { ...s.savedTiles, [identityKey]: tiles },
         paletteLaunchTask: '',

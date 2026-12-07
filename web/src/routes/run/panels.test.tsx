@@ -3,12 +3,9 @@ import type { RefObject } from 'react'
 import { PanelColumn } from '@/routes/run/panels'
 import type { RunView } from '@/routes/run/views'
 
-const assistant = vi.hoisted(() => ({ floating: 0 }))
-vi.mock('@/components/assistant/panel', () => ({ useAssistantFloating: () => assistant.floating }))
-
-function column(panels: RunView[], asked: RefObject<RunView | null>, kept: RunView[] = [], alone = true) {
+function column(panels: RunView[], asked: RefObject<RunView | null>, kept: RunView[] = [], inset = 0) {
   return (
-    <PanelColumn runId="run_1" panels={panels} kept={kept} areaWidth={1000} maxWidth={440} overlay={false} alone={alone} asked={asked} onClose={() => {}} onDetach={() => {}}>
+    <PanelColumn runId="run_1" panels={panels} kept={kept} areaWidth={1000} maxWidth={440} overlay={false} inset={inset} beside asked={asked} onClose={() => {}} onDetach={() => {}}>
       {(view) => view}
     </PanelColumn>
   )
@@ -17,7 +14,6 @@ function column(panels: RunView[], asked: RefObject<RunView | null>, kept: RunVi
 describe('the panel column', () => {
   afterEach(() => {
     vi.restoreAllMocks()
-    assistant.floating = 0
     document.getElementById('assistant')?.remove()
   })
 
@@ -58,6 +54,24 @@ describe('the panel column', () => {
     expect(animate.mock.contexts).toEqual([changes.parentElement])
   })
 
+  it('starts Changes taller than Files and a Terminal shorter, until resized', () => {
+    render(column(['changes', 'files', 'terminal'], { current: null }))
+    const grow = (name: string) => Number(screen.getByRole('region', { name }).style.flexGrow).toFixed(3)
+    expect([grow('Changes'), grow('Files'), grow('Terminal')]).toEqual(['0.500', '0.333', '0.167'])
+  })
+
+  it('lifts a column that lies over the main view onto a raised surface with a control edge', () => {
+    const { rerender } = render(column(['changes'], { current: null }))
+    const lifted = () => ['bg-raised', 'border-control'].every((name) => screen.getByRole('region', { name: 'Changes' }).parentElement!.classList.contains(name))
+    expect(lifted()).toBe(false)
+    rerender(
+      <PanelColumn runId="run_1" panels={['changes']} kept={[]} areaWidth={1000} maxWidth={440} overlay inset={0} beside asked={{ current: null }} onClose={() => {}} onDetach={() => {}}>
+        {(view) => view}
+      </PanelColumn>,
+    )
+    expect(lifted()).toBe(true)
+  })
+
   it('stays still under reduced motion', () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query: string) => ({ matches: query.includes('prefers-reduced-motion'), addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
@@ -70,33 +84,35 @@ describe('the panel column', () => {
     expect(animate).not.toHaveBeenCalled()
   })
 
-  it('is inert while it lies wholly under the floating assistant, alone in its tile, and comes back when the assistant closes', () => {
-    assistant.floating = 400
+  it('ends where the floating assistant begins, and moves at once when the assistant closes', () => {
     const asked: RefObject<RunView | null> = { current: null }
-    const { rerender } = render(column(['changes'], asked))
+    const { rerender } = render(column(['changes'], asked, [], 400))
     const changes = screen.getByRole('region', { name: 'Changes' }).parentElement!
-    expect(changes.hasAttribute('inert')).toBe(true)
-    rerender(column(['changes'], asked, [], false))
-    expect(changes.hasAttribute('inert')).toBe(false)
-
+    expect([changes.style.marginRight, changes.closest('[inert]')]).toEqual(['400px', null])
+    const animate = vi.spyOn(Element.prototype, 'animate')
     rerender(column(['changes'], asked))
-    assistant.floating = 0
-    rerender(column(['changes'], asked))
-    expect(changes.hasAttribute('inert')).toBe(false)
+    expect(changes.style.marginRight).toBe('0px')
+    expect(animate).not.toHaveBeenCalled()
   })
 
-  it('follows the sliding assistant from where its own slide-in has it', () => {
+  it('moves left on the assistant\'s slide at its final width, only while the assistant slides', () => {
     const asked: RefObject<RunView | null> = { current: null }
     const { rerender } = render(column(['changes'], asked))
     const changes = screen.getByRole('region', { name: 'Changes' }).parentElement!
-    const slide = document.body.appendChild(Object.assign(document.createElement('aside'), { id: 'assistant' }))
-    slide.getAnimations = () => [{ finished: new Promise(() => {}) } as unknown as Animation]
-    const style = getComputedStyle
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => (el === changes ? ({ translate: '60%' } as CSSStyleDeclaration) : style(el)))
     const animate = vi.spyOn(Element.prototype, 'animate')
-    assistant.floating = 400
+    rerender(column(['changes'], asked, [], 400))
+    expect(animate).not.toHaveBeenCalled()
+
     rerender(column(['changes'], asked))
+    const assistant = document.body.appendChild(Object.assign(document.createElement('aside'), { id: 'assistant' }))
+    assistant.getAnimations = () => [{} as Animation]
+    rerender(column(['changes'], asked, [], 400))
     expect(animate.mock.contexts).toEqual([changes])
-    expect(animate.mock.calls[0]![0]).toEqual([{ translate: '60%' }, { translate: '40px' }])
+    expect(animate.mock.calls[0]![0]).toEqual([{ translate: '400px' }, { translate: 'none' }])
+    expect(changes.style.width).toBe('440px')
+
+    const cancel = vi.spyOn(animate.mock.results[0]!.value as Animation, 'cancel')
+    rerender(column(['changes'], asked))
+    expect(cancel).toHaveBeenCalled()
   })
 })

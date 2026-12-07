@@ -55,7 +55,7 @@ test('a path in the terminal opens that file in the run at its line, and an edit
     await expect(views.toggle('Files')).toHaveAttribute('aria-pressed', 'true', { timeout: 2000 })
   }).toPass({ timeout: 60_000 })
   await views.expectShown('Terminal', 'Files')
-  expect(new URL(page.url()).search).toBe(`?run=${run.id}&view=files`)
+  expect(new URL(page.url()).search).toBe(`?run=${run.id}&view=files&main=terminal`)
 
   const viewer = page.getByRole('article')
   await expect(viewer.locator('header')).toContainText('README.md')

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { preloadChunks } from '@/components/lazy-chunk'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
+import { bindRouteToUrl } from '@/lib/url-state'
 import type { Run } from '@/lib/types'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import type * as xtermHostModule from '@/components/xterm-host'
@@ -489,7 +490,7 @@ describe('run frame', () => {
     expect(screen.queryByRole('region', { name: 'Changes' })).toBeNull()
 
     fireEvent.click(panelSwitch('Changes'))
-    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes' })
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', main: 'session' })
     expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
     expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('group', { name: 'Changes' })).toBeDefined()
     expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
@@ -513,15 +514,18 @@ describe('run frame', () => {
     expect(changes.closest('[inert]')).toBeNull()
   })
 
-  it("slides Changes in from Chat's changes bar as from its switch, at the review the bar asked for", () => {
+  it("slides Changes in from Chat's changes bar as from its switch, at the review the bar asked for, and the bar gives way to it while it is open", () => {
     wide()
     useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
     follow({ mode: 'acp', acp: true })
     const animate = vi.spyOn(Element.prototype, 'animate')
     fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
-    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current' })
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
     const column = screen.getByRole('button', { name: 'Close Changes' }).closest('[data-slot=panel-column]')
     expect(animate.mock.contexts).toContain(column)
+    expect(document.querySelector('[data-slot=changes-bar]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
+    expect(document.querySelector('[data-slot=changes-bar]')).not.toBeNull()
   })
 
   it('switches the main view from the View menu and keeps the panels open', () => {
@@ -537,6 +541,82 @@ describe('run frame', () => {
     expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
     expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
     expect(useStore.getState().runViewMemory.run_1).toBe('trace')
+  })
+
+  it('opens a panel in the history entry of the view beside it, which keeps that view for Back, and Forward returns to the next view', async () => {
+    wide()
+    onTestFinished(bindRouteToUrl(useStore))
+    follow({ mode: 'acp', acp: true }, 'session')
+    const entries = window.history.length
+    fireEvent.click(panelSwitch('Changes'))
+    expect(window.location.search).toBe('?run=run_1&view=changes&main=session')
+    expect(window.history.length).toBe(entries)
+    fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Trace' }))
+    expect(window.history.length).toBe(entries + 1)
+
+    act(() => window.history.back())
+    await waitFor(() => expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat'))
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
+    act(() => window.history.forward())
+    await waitFor(() => expect(viewMenu().getAttribute('aria-label')).toBe('View: Trace'))
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
+    expect(window.history.length).toBe(entries + 1)
+  })
+
+  it('opens a file link in the entry of the session on screen, so Back leaves the session', async () => {
+    wide()
+    useStore.setState({ route: { name: 'settings', params: {} } })
+    onTestFinished(bindRouteToUrl(useStore))
+    const { unmount } = follow({ mode: 'acp', acp: true }, 'session')
+    const entries = window.history.length
+    act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'files', file: 'src/app.ts', line: '3' }))
+    expect(panelSwitch('Files').getAttribute('aria-pressed')).toBe('true')
+    expect(window.location.search).toBe('?run=run_1&view=files&main=session')
+    expect(window.history.length).toBe(entries)
+    unmount()
+    act(() => window.history.back())
+    await waitFor(() => expect(useStore.getState().route).toEqual({ name: 'settings', params: {} }))
+  })
+
+  it("gives a link's file to the panel the route names, never to another panel open beside it", () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Files'))
+    act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'changes', file: 'src/linked-from-chat.ts' }))
+    expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+    expect(useStore.getState().fileTabs.map((tab) => tab.path)).not.toContain('src/linked-from-chat.ts')
+  })
+
+  it('keeps the repo picked in the Changes panel while another panel opens beside it', () => {
+    wide()
+    const docs = { ...workspace, id: 'wsp_docs', name: 'docs-site' }
+    useStore.setState({ workspaces: { [workspace.id]: workspace, [docs.id]: docs } })
+    follow({
+      mode: 'acp',
+      acp: true,
+      repos: [
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1', primary: true },
+        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-1-docs', primary: false },
+      ],
+    }, 'changes')
+    const docsTab = () => within(screen.getByRole('region', { name: 'Changes' })).getByRole('tab', { name: /docs-site/ })
+    fireEvent.mouseDown(docsTab())
+    expect(useStore.getState().route.params.repo).toBe(docs.id)
+    fireEvent.click(panelSwitch('Files'))
+    expect(docsTab().getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('shows a panel in place on a phone after the window narrows with it open beside Chat', () => {
+    wide()
+    const resize = atViewport(1400)
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Changes'))
+    resize(390)
+    expect(useStore.getState().route.params.view).toBe('session')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Changes' }))
+    expect(screen.getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
+    expect(useStore.getState().route.params.view).toBe('changes')
   })
 })
 
@@ -1509,5 +1589,129 @@ describe('the session composer', () => {
     useStore.setState({ info: { ...serverInfo, member: { ...alice, role: 'collaborator' } } })
     open(over, 'session')
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull()
+  })
+})
+
+describe('the desktop header row', () => {
+  /**
+   * Lays the header row out at `width()` as Chromium would: 500px for what never folds, 300px under 560px where the reason has
+   * gone, 40px for each word of the view menu and the state, 164px for the pull request with its gap, and 118px for the panel
+   * switches or 28px for the Panels menu.
+   */
+  function laidOut(width: () => number) {
+    const header = () => document.querySelector<HTMLElement>('[data-slot=pane-header]')!
+    const needs = () => (width() < 560 ? 300 : 500)
+      + (wordsFolded() ? 0 : header().querySelectorAll('[data-fold=text]').length * 40)
+      + (pullRequestInRow() ? 164 : 0)
+      + (switchesInRow() ? 118 : 28)
+    const row = (node: Element) => node.matches('[data-slot=pane-header]')
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width() : 0 })
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width(), needs()) : 0 })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.matches('[data-slot=state-reason]')) return Math.max(0, width() - needs())
+      if (this.matches('[data-fold=text]')) return 40
+      return this.matches('[role=group][aria-label=Panels]') ? 118 : 28
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.previousElementSibling?.querySelector('[role=group][aria-label="Pull request"]') ? 164 : 0
+    })
+    const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      readonly targets: Element[] = []
+      constructor(callback: ResizeObserverCallback) {
+        observers.push({ callback, targets: this.targets })
+      }
+      observe(target: Element) {
+        this.targets.push(target)
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    // The row's observers hear its new size, as a tile resize tells them.
+    return () => act(() => observers.filter(({ targets }) => targets.some(row)).forEach(({ callback, targets }) => {
+      callback(targets.map((target) => ({ target, contentRect: row(target) ? { width: width(), height: 32 } : target.getBoundingClientRect() }) as unknown as ResizeObserverEntry), {} as ResizeObserver)
+    }))
+  }
+
+  const wordsFolded = () => document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only')
+  const pullRequestInRow = () => screen.queryByRole('group', { name: 'Pull request' }) !== null
+  const switchesInRow = () => screen.queryByRole('group', { name: 'Panels' }) !== null
+
+  it('lets the words go first, then moves the pull request into More, and folds the panel switches last, bringing each back as room returns', async () => {
+    xterm.enabled = false
+    wide()
+    const origin = 'git@github.com:acme/app.git'
+    useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin } } })
+    const status = await api.runGitStatus({ run_id: 'run_1' })
+    const none = await api.runPRFeedback({ run_id: 'run_1' } as Parameters<typeof api.runPRFeedback>[0])
+    vi.spyOn(api, 'runGitStatus').mockResolvedValue({ ...status, remotes: [{ name: 'origin', fetch_urls: [origin], push_urls: [origin] }] })
+    vi.spyOn(api, 'runPRFeedback').mockResolvedValue({
+      ...none,
+      pull_request: {
+        number: 7, url: 'https://github.com/acme/app/pull/7', state: 'open', title: 'Retry uploads', draft: false,
+        repository: 'acme/app', base_branch: 'main', head_repository: 'acme/app', head_branch: status.branch, head_oid: status.head,
+      },
+    })
+    let width = 2000
+    const resized = laidOut(() => width)
+    follow({ mode: 'acp', acp: true })
+    await waitFor(() => expect(pullRequestInRow()).toBe(true))
+    const words = document.querySelectorAll('[data-slot=pane-header] [data-fold=text]').length * 40
+    const full = 500 + words + 164 + 118
+    expect([wordsFolded(), switchesInRow()]).toEqual([false, true])
+    expect(panelSwitch('Changes').className).not.toContain('bg-raised')
+
+    width = full - 1
+    resized()
+    expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([true, true, true])
+
+    width = full - words - 1
+    resized()
+    expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([true, false, true])
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    expect(screen.getByRole('menuitem', { name: /Pull request #7/ })).toBeDefined()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+
+    width = 500 + 118 - 1
+    resized()
+    expect(switchesInRow()).toBe(false)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Panels' }), { button: 0, ctrlKey: false })
+    const changes = screen.getByRole('menuitemcheckbox', { name: 'Changes' })
+    expect(changes.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(changes)
+    expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panels' }))
+
+    // A part comes back, the last folded first, only once the row has 2px more than it took: the switches took 90px.
+    width = 500 + 28 + 92
+    resized()
+    expect(switchesInRow()).toBe(false)
+    width += 1
+    resized()
+    expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([true, false, true])
+    width = 500 + 118 + 166
+    resized()
+    expect(pullRequestInRow()).toBe(false)
+    width += 1
+    resized()
+    expect([wordsFolded(), pullRequestInRow()]).toEqual([true, true])
+
+    // Under 560px the pull request is in More by rule and the words come back; widening again, they give way to it first.
+    width = 700
+    resized()
+    expect([wordsFolded(), pullRequestInRow()]).toEqual([true, false])
+    width = 550
+    resized()
+    expect(wordsFolded()).toBe(false)
+    width = 750
+    resized()
+    expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([true, false, true])
+
+    width = full + 3
+    resized()
+    expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([false, true, true])
+    fireEvent.click(panelSwitch('Changes'))
+    expect(panelSwitch('Changes').className).toContain('bg-raised')
   })
 })

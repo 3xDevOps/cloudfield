@@ -57,8 +57,8 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
       onClick={(event) => onToggle(event.currentTarget)}
     >
       <StatusDot tone={toneOf(shown)} pulse={state === 'working'} />
-      <span>{label}</span>
-      {busy && <span className="hidden @min-[480px]/views:inline">· {busy}</span>}
+      <span data-fold="text">{label}</span>
+      {busy && <span data-fold="text" className="hidden @min-[480px]/views:inline">· {busy}</span>}
       <Network aria-hidden className="text-muted" />
     </Button>
   )

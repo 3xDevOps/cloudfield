@@ -243,7 +243,7 @@ function LoadingChat() {
   )
 }
 
-export function SessionView({ run, agent, agentName, room, nav, active, textarea, focusComposer, onComposing, shells, switchable, notesWide }: {
+export function SessionView({ run, agent, agentName, room, nav, active, textarea, focusComposer, onComposing, shells, switchable, notesWide, changesBeside }: {
   run: RunRecord
   agent: AgentTerminal
   agentName: string
@@ -257,6 +257,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   switchable: boolean
   /** Whether the Chat pane is wide enough for the sticky rail instead of the notes strip. */
   notesWide: boolean
+  /** The Changes panel is open beside Chat in this tile: it is the changes bar's expanded form, so the bar gives way to it. */
+  changesBeside: boolean
 }) {
   useRefuseStrayFileDrops()
   const tileFocused = useContext(FrameFocusContext)
@@ -547,7 +549,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         <SleepCallout run={run} />
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      <ChangesBar run={run} go={nav.go} />
+      {!changesBeside && <ChangesBar run={run} go={nav.go} />}
       <AgentsBar runID={run.id} />
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={reportDropStatus} />

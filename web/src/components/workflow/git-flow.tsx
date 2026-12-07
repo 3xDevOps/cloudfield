@@ -36,22 +36,24 @@ const methodLabel: Record<RunPRMergeMethod, string> = { squash: 'Squash and merg
 type Go = (view: 'changes') => void
 
 /** The run's branch, pull request, checks and merge readiness as one card that updates in place. */
-export function GitFlow({ runId, compact = false, go = (view) => useStore.getState().navigate('run', { runId, view }) }: {
+export function GitFlow({ runId, compact = false, onChanges = !compact, go = (view) => useStore.getState().navigate('run', { runId, view }) }: {
   runId: string
   compact?: boolean
+  /** The card sits in Changes: it offers no Review changes, and its primary action is the view's one filled button. */
+  onChanges?: boolean
   /** Opens Changes. The Session tree passes its tile's, so the panel opens as it does from the header. */
   go?: Go
 }) {
   const run = useStore((s) => s.runs[runId])
   const agent = useRunAgent()
   if (!run) return null
-  if (!agent) return <Card run={run} compact={compact} go={go} send={null} agentName="" />
-  return <WithAgent run={run} compact={compact} go={go} agent={agent.agent} agentName={agent.agentName} />
+  if (!agent) return <Card run={run} compact={compact} onChanges={onChanges} go={go} send={null} agentName="" />
+  return <WithAgent run={run} compact={compact} onChanges={onChanges} go={go} agent={agent.agent} agentName={agent.agentName} />
 }
 
-function WithAgent({ run, compact, go, agent, agentName }: { run: RunRecord; compact: boolean; go: Go; agent: AgentTerminal; agentName: string }) {
+function WithAgent({ run, compact, onChanges, go, agent, agentName }: { run: RunRecord; compact: boolean; onChanges: boolean; go: Go; agent: AgentTerminal; agentName: string }) {
   const send = useAgentSend(run, agent)
-  return <Card run={run} compact={compact} go={go} send={send} agentName={agentName} />
+  return <Card run={run} compact={compact} onChanges={onChanges} go={go} send={send} agentName={agentName} />
 }
 
 /** Announces a settled line once it has held for a second, so a burst of refreshes reads once. */
@@ -80,7 +82,7 @@ function Conflicts({ log, head }: { log: RunGitLogResult; head: HeadRow }) {
   )
 }
 
-function Card({ run, compact, go, send, agentName }: { run: RunRecord; compact: boolean; go: Go; send: AgentSend | null; agentName: string }) {
+function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord; compact: boolean; onChanges: boolean; go: Go; send: AgentSend | null; agentName: string }) {
   const caps = useCapability()
   const self = useSelf(run.workspace_id)
   const live = run.status === 'running' || run.status === 'needs-attention'
@@ -124,8 +126,8 @@ function Card({ run, compact, go, send, agentName }: { run: RunRecord; compact: 
     create: caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.create'),
     merge: caps.hasMethod('run.pr.merge'),
     prompt: live && send !== null && send.blocked === null,
-  }, !compact)
-  useOfferPrimary(run.id, !compact && action !== null)
+  }, onChanges)
+  useOfferPrimary(run.id, onChanges && action !== null)
   const conflictPaths = (current?.conflicts ?? []).map((conflict) => conflict.path).join('\n')
   useEffect(() => setSent(null), [conflictPaths])
   const dropped = useRef<number | undefined>(undefined)

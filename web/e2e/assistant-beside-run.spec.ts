@@ -78,6 +78,13 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   await views.show('Changes')
   await expect(views.panel('Changes')).toBeVisible()
   await expect(assistant).toBeVisible()
+  // The column ends where the floating assistant begins, so a click reaches it.
+  await expect.poll(async () => {
+    const [panel, aside] = await Promise.all([views.panel('Changes').boundingBox(), assistant.boundingBox()])
+    return Math.round(panel!.x + panel!.width - aside!.x)
+  }).toBe(0)
+  await views.panel('Changes').getByRole('button', { name: 'Close Changes', exact: true }).click()
+  await expect(views.panel('Changes')).toHaveCount(0)
 
   await assistant.getByRole('button', { name: 'Close assistant' }).focus()
   await page.keyboard.press('Escape')

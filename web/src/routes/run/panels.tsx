@@ -1,8 +1,8 @@
-import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { useAssistantFloating } from '@/components/assistant/panel'
-import { ArrowUpRight, Columns2, X } from '@/components/icons'
+import { type ReactNode, type Ref, type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
+import { ArrowUpRight, Columns2, PanelsRightBottom, Plus, X } from '@/components/icons'
 import { useTileDrag } from '@/components/tiles/drag'
 import { Button } from '@/components/ui/button'
+import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from '@/components/ui/menu'
 import { Splitter } from '@/components/ui/splitter'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
 import { landingFade, play, playEntrance } from '@/lib/motion'
@@ -17,16 +17,26 @@ import { minRunPanelWidth } from '@/store/ui'
 export const panelOrder: RunView[] = ['changes', 'files', 'browser', 'terminal']
 
 const minPanelHeight = 120
-/** Until resized, a Terminal takes half the height of each other panel: its prompt needs fewer rows than a diff, a tree or a page. */
-const startShare = (view: RunView) => (view === 'terminal' ? 0.5 : 1)
+/** Until resized, the panels share the column in these proportions, any other at 1: Changes holds a git card over its diff,
+ * and a Terminal's prompt needs fewer rows than a diff, a tree or a page. */
+const startShares: Partial<Record<RunView, number>> = { changes: 1.5, terminal: 0.5 }
+
+/** Outlines the tile `arrow` points at while the pointer or the keyboard is on the control that carries it. */
+export const arrowHandlers = (arrow: FrameTile['arrows'][RunView], onArrow: FrameTile['onArrow']) => arrow && {
+  onPointerEnter: () => onArrow(arrow.tile),
+  onPointerLeave: () => onArrow(null),
+  onFocus: () => onArrow(arrow.tile),
+  onBlur: () => onArrow(null),
+}
 
 /**
  * The header's switches for the views that open beside the session's main
  * view. Each is pressed while its view is on screen in this tile; a view open
  * in another tile carries an arrow to it. Dragging one out opens its view in a
- * tile of its own.
+ * tile of its own. `folded`, they are one Panels menu of the same views.
  */
-export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onToggle }: {
+export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, onToggle, folded }: {
+  ref?: Ref<HTMLDivElement>
   runId: string
   /** The panel views this session offers, in `panelOrder`. */
   views: RunView[]
@@ -37,12 +47,39 @@ export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onTog
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
   onToggle: (view: RunView) => void
+  folded: boolean
 }) {
   const dragFrom = useTileDrag()
   const lifted = useStore((s) => (s.tileDrag?.runId === runId && !s.tileDrag.tabId ? s.tileDrag.view : undefined))
   if (!views.length) return null
+  if (folded) {
+    return (
+      <Menu onOpenChange={(open) => !open && onArrow(null)}>
+        <MenuTrigger asChild>
+          <Button variant="ghost" size="icon" label="Panels" hint="Panels" className="aria-expanded:bg-hover-chrome aria-expanded:text-text">
+            <PanelsRightBottom aria-hidden />
+          </Button>
+        </MenuTrigger>
+        <MenuContent align="end">
+          {views.map((item) => {
+            const Icon = runViewIcon[item]
+            const arrow = arrows[item]
+            const own = item === main
+            return (
+              <MenuCheckboxItem key={item} checked={shown.includes(item)} disabled={own} title={arrow?.where} onCheckedChange={() => onToggle(item)} {...arrowHandlers(arrow, onArrow)}>
+                <Icon aria-hidden />
+                {runViewLabel[item]}
+                {own && <span className="ml-auto text-ui-sm text-muted">Main view</span>}
+                {arrow && <ArrowUpRight aria-label={arrow.where} className="ml-auto size-3 text-muted" />}
+              </MenuCheckboxItem>
+            )
+          })}
+        </MenuContent>
+      </Menu>
+    )
+  }
   return (
-    <div role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
+    <div ref={ref} role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
       {views.map((item) => {
         const Icon = runViewIcon[item]
         const arrow = arrows[item]
@@ -51,21 +88,16 @@ export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onTog
         return (
           <Button
             key={item}
-            variant="ghost"
+            variant={pressed ? 'secondary' : 'ghost'}
             size="icon"
             label={runViewLabel[item]}
             hint={own ? `${runViewLabel[item]} is this tile's main view` : arrow && `${runViewLabel[item]}\n${arrow.where}`}
             aria-pressed={pressed}
             aria-disabled={own || undefined}
-            className={cn('relative', pressed && 'bg-hover-chrome text-text', lifted === item && 'outline-1 -outline-offset-1 outline-control outline-dashed')}
+            className={cn('relative', lifted === item && 'outline-1 -outline-offset-1 outline-control outline-dashed')}
             onPointerDown={own ? undefined : dragFrom({ runId, view: item })}
             onClick={own ? undefined : () => onToggle(item)}
-            {...(arrow && {
-              onPointerEnter: () => onArrow(arrow.tile),
-              onPointerLeave: () => onArrow(null),
-              onFocus: () => onArrow(arrow.tile),
-              onBlur: () => onArrow(null),
-            })}
+            {...arrowHandlers(arrow, onArrow)}
           >
             <Icon aria-hidden />
             {arrow && <ArrowUpRight aria-hidden className="absolute top-0.5 right-0.5 size-2.5 text-muted" />}
@@ -82,17 +114,19 @@ export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onTog
  * height divides between the panels open in it. Where the main view would
  * fall under its readable width, the column lies over it instead.
  */
-export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay, alone, asked, onClose, onDetach, children }: {
+export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay, inset, beside, asked, onClose, onDetach, children }: {
   runId: string
   panels: RunView[]
   /** Closed panels that stay mounted, laid out but invisible and inert, so what they hold survives until they open again. */
   kept: RunView[]
-  /** The width the main view and the column share. */
+  /** The width the main view and the column share, left of the floating assistant. */
   areaWidth: number
   maxWidth: number
   overlay: boolean
-  /** No other tile is on screen, so a column under the floating assistant lies wholly under it. */
-  alone: boolean
+  /** How far the floating assistant reaches into the tile from its right edge: the column ends where the assistant begins. */
+  inset: number
+  /** The tile area has room to split this tile, so `onDetach` opens a tile beside it rather than a tab of it. */
+  beside: boolean
   /** The view the viewer just asked this tile for. Opening it as the first panel slides the column in; joining others fades it in. */
   asked: RefObject<RunView | null>
   onClose: (view: RunView) => void
@@ -128,41 +162,29 @@ export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay,
     for (const animation of animations) animation.pause()
     requestAnimationFrame(() => requestAnimationFrame(() => animations.forEach((animation) => animation.play())))
   })
-  const floating = useAssistantFloating()
-  // A column under the floating assistant shares its left edge: no strip of it, cut mid-word, shows between the chat and the assistant.
-  // While the assistant slides in, a wider column's edge slides with it on the same curve; its width follows out of sight once it lands.
-  const [under, setUnder] = useState(floating)
-  if (under && under !== floating) setUnder(floating)
+  // The assistant sliding in carries the column's right edge on its left edge, on its clock; it has no slide under reduced motion.
+  const placed = useRef(inset)
   useLayoutEffect(() => {
-    if (!floating || under) return
-    const slide = document.getElementById('assistant')?.getAnimations() ?? []
-    if (!slide.length) {
-      setUnder(floating)
-      return
-    }
-    const shift = width - Math.min(floating, maxWidth)
-    // Starts where a running slide-in has the column, and outranks it as the later animation.
-    const follow = shift > 0 ? play(root.current!, [{ translate: getComputedStyle(root.current!).translate }, { translate: `${shift}px` }], { duration: '--duration-220', easing: '--ease-sheet' }, { fill: 'forwards' }) : undefined
-    let live = true
-    void Promise.allSettled(slide.map((animation) => animation.finished)).then(() => live && setUnder(floating))
-    return () => {
-      live = false
-      follow?.cancel()
-    }
-  }, [floating, under])
-  const width = under ? Math.min(under, maxWidth) : Math.max(Math.min(preferred, maxWidth), Math.min(minRunPanelWidth, maxWidth))
-  const share = (view: RunView) => shares[view] ?? startShare(view)
+    const from = placed.current
+    placed.current = inset
+    if (inset <= from || !panels.length || !document.getElementById('assistant')?.getAnimations().length) return
+    const follow = play(root.current!, [{ translate: `${inset - from}px` }, { translate: 'none' }], { duration: '--duration-220', easing: '--ease-sheet' })
+    return () => follow.cancel()
+  }, [inset])
+  const width = Math.max(Math.min(preferred, maxWidth), Math.min(minRunPanelWidth, maxWidth))
+  const share = (view: RunView) => shares[view] ?? startShares[view] ?? 1
   const total = panels.reduce((sum, view) => sum + share(view), 0)
   const height = (view: RunView) => (column.height * share(view)) / total
   return (
     <div
       ref={columnRef}
       data-slot="panel-column"
-      inert={!panels.length || (alone && Boolean(under))}
-      style={{ width }}
+      inert={!panels.length}
+      style={{ width, marginRight: inset }}
       className={cn(
-        'relative flex shrink-0 flex-col border-l border-seam bg-canvas',
-        overlay && 'absolute inset-y-0 right-0 z-20 shadow-overlay',
+        'relative flex shrink-0 flex-col border-l',
+        // Over the main view the column is a raised surface with a control edge, which a dark canvas shows where its shadow cannot.
+        overlay ? 'absolute inset-y-0 right-0 z-20 border-control bg-raised shadow-overlay' : 'border-seam bg-canvas',
         !panels.length && 'invisible absolute inset-y-0 right-0',
       )}
     >
@@ -198,8 +220,14 @@ export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay,
                 <Icon aria-hidden className="size-3.5 text-muted" />
                 <span className="truncate">{runViewLabel[view]}</span>
               </span>
-              <Button variant="ghost" size="icon-sm" label={`Open ${runViewLabel[view]} in its own tile`} hint="Open in its own tile" onClick={(event) => onDetach(view, event.currentTarget.closest('section')!)}>
-                <Columns2 aria-hidden />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                label={`Open ${runViewLabel[view]} ${beside ? 'in its own tile' : 'in a new tab'}`}
+                hint={beside ? 'Open in its own tile' : 'Open in a new tab'}
+                onClick={(event) => onDetach(view, event.currentTarget.closest('section')!)}
+              >
+                {beside ? <Columns2 aria-hidden /> : <Plus aria-hidden />}
               </Button>
               <Button
                 variant="ghost"
@@ -207,8 +235,8 @@ export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay,
                 label={`Close ${runViewLabel[view]}`}
                 hint="Close"
                 onClick={(event) => {
-                  // The button leaves with its panel; the keyboard goes to the header's switch, which stays.
-                  event.currentTarget.closest('[data-tile]')?.querySelector<HTMLElement>(`[role=group][aria-label=Panels] [aria-label="${runViewLabel[view]}"]`)?.focus()
+                  // The button leaves with its panel; the keyboard goes to the header's switch, or the Panels menu it folded into, which stays.
+                  event.currentTarget.closest('[data-tile]')?.querySelector<HTMLElement>(`[role=group][aria-label=Panels] [aria-label="${runViewLabel[view]}"], button[aria-label=Panels]`)?.focus()
                   onClose(view)
                 }}
               >

@@ -595,7 +595,7 @@ describe('run rows', () => {
     const item = row.closest('[data-slot="list-row"]') as HTMLElement
     fireEvent.click(within(item).getByRole('button', { name: 'Review' }))
 
-    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_3', view: 'changes' } })
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_3', view: 'changes', main: 'session' } })
   })
 
   it("replies to an agent's question from its Session composer", () => {

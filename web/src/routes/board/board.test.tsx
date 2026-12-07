@@ -354,7 +354,7 @@ describe('Needs you actions', () => {
     expect(column('Needs you').getByText('Agent reported failure; review the result. Session remains open for follow-up.')).toBeDefined()
     expect(cardOf('landed already').getByRole('img', { name: 'Failed' })).toBeDefined()
     fireEvent.click(cardOf('landed already').getByRole('button', { name: 'Review' }))
-    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: merged.id, view: 'changes' } })
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: merged.id, view: 'changes', main: 'session' } })
   })
 
   it("replies to an agent's question from a popover anchored to the card", async () => {

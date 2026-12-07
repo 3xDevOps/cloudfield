@@ -360,6 +360,22 @@ describe('a session in two tiles', () => {
     expect(await hintOn(panelSwitch(1, 'Changes'))).toBe('Changes\nOn screen in the tile at right')
   })
 
+  it('outlines the tile a View menu entry points at while the pointer or the keyboard is on it', () => {
+    show()
+    beside('run_1', 'trace')
+    const outlined = () => tiles()[1].className.includes('after:border-dashed')
+    fireEvent.pointerDown(viewMenu(1), { button: 0, ctrlKey: false })
+    const trace = screen.getByRole('menuitemradio', { name: /^Trace/ })
+    fireEvent.pointerEnter(trace)
+    expect(outlined()).toBe(true)
+    fireEvent.pointerLeave(trace)
+    expect(outlined()).toBe(false)
+    act(() => trace.focus())
+    expect(outlined()).toBe(true)
+    fireEvent.keyDown(trace, { key: 'Escape' })
+    expect(outlined()).toBe(false)
+  })
+
   it('marks a view open as a panel in another tile with an arrow that says where', () => {
     show()
     beside('run_1', 'trace')
@@ -486,6 +502,23 @@ describe('a session in two tiles', () => {
     const layout = state().tiles
     fireEvent.click(own)
     expect(state().tiles).toBe(layout)
+  })
+
+  it('names the button for a new tab where the area has no room for a tile beside, and opens one', () => {
+    sized(800, 900)
+    show('run_1', 'changes')
+    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in a new tab' }))
+    expect(tabs()).toEqual([['run_1', 'run_1']])
+    expect(names()).toEqual([`${first}, Changes, tile 1 of 1`])
+  })
+
+  it('tells each tile how far its right edge sits from the area\'s, where a floating assistant lands', async () => {
+    sized(1600, 900)
+    show()
+    expect(frames.get('run_1:session')).toMatchObject({ right: 0 })
+    beside('run_2')
+    await settled()
+    expect([frames.get('run_1:session')!.right, frames.get('run_2:session')!.right]).toEqual([800, 0])
   })
 })
 
