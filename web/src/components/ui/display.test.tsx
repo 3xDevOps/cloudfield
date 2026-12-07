@@ -85,7 +85,7 @@ test('callouts and badges share one tone palette', () => {
   expect(screen.getByText('3 sessions').className).toContain(toneClasses('neutral').soft)
 })
 
-test('a callout row shows its text folded, opens its panel from the arrow, titles a colourless tone in the text colour, and has no arrow without a panel', () => {
+test('a callout row shows its text folded, opens its panel from the arrow, titles a colourless tone in the text colour, sizes nothing on its container by its own width, and has no arrow without a panel', () => {
   const view = render(
     <CalloutRow tone="failed" title="Wake failed" inline="disk full" actions={<Button>Wake</Button>}>
       <p>disk full: 0 B left on /var/lib/cloudfield</p>
@@ -93,6 +93,8 @@ test('a callout row shows its text folded, opens its panel from the arrow, title
   )
   const row = screen.getByRole('button', { name: 'Wake failed · disk full' })
   const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+  // A container query never matches the element that declares the container.
+  expect(row.closest('[data-slot="callout"]')!.className.split(' ').filter((name) => name.includes('@'))).toEqual(['@container'])
   expect(screen.getByText('Wake failed').className).toContain(toneClasses('failed').text)
   expect(panel.hidden).toBe(true)
   fireEvent.click(row)

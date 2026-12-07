@@ -46,17 +46,19 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const { text } = toneClasses(tone)
   const summary = <span className="line-clamp-2"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> · {inline}</>}</span>
   return (
-    <Callout tone={tone} className="@container rounded-control border border-transparent px-2 py-0 coarse:pt-1 coarse:@xl:pb-1">
-      <div className="grid @xl:grid-cols-[minmax(--spacing(48),1fr)_auto] @xl:gap-x-3">
-        {children ? (
-          <WorkGroup summary={summary} expanded={open} controls={panelID} wrap onToggle={() => setOpen(!open)} />
-        ) : (
-          <p className="flex min-h-6 items-center py-0.5 text-ui-sm text-muted coarse:min-h-11"><span className="min-w-0 break-words">{summary}</span></p>
-        )}
+    <Callout tone={tone} className="@container rounded-control border border-transparent px-2 py-0 coarse:pt-1">
+      <div className="flex flex-wrap items-center gap-x-3 coarse:@xl:pb-1">
+        <div className="min-w-48 flex-1">
+          {children ? (
+            <WorkGroup summary={summary} expanded={open} controls={panelID} wrap onToggle={() => setOpen(!open)} />
+          ) : (
+            <p className="flex min-h-6 items-center py-0.5 text-ui-sm text-muted coarse:min-h-11"><span className="min-w-0 break-words">{summary}</span></p>
+          )}
+        </div>
         {/* Narrow, the buttons come last, under the panel; wide, the header keeps the folded row's two-line height, so opening the row does not move them. */}
-        <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm @max-xl:order-last @max-xl:pt-2 @max-xl:pb-3 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>
-        {note && <p className="col-span-full pb-1 pl-5.5 text-ui-sm text-muted">{note}</p>}
-        {children && <div id={panelID} hidden={!open} className="col-span-full pb-1 pl-5.5 text-ui-sm pointer-fine:mt-2">{children}</div>}
+        <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-3 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>
+        {note && <p className="w-full pb-1 pl-5.5 text-ui-sm text-muted">{note}</p>}
+        {children && <div id={panelID} hidden={!open} className="w-full pb-1 pl-5.5 text-ui-sm pointer-fine:mt-2">{children}</div>}
       </div>
     </Callout>
   )

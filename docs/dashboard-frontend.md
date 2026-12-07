@@ -4878,8 +4878,9 @@ session when the switch is refused with `session_not_reported`, and a sign-in fa
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
 since signing in does not start it. Each is one row above the message box
 (`CalloutRow` in `components/ui/callout.tsx`): the title, the start of the
-real error cut at two lines, then the buttons, which on a pane too narrow to
-hold them beside the title come last, under the opened steps. An adapter
+real error cut at two lines, then the buttons. Below 576px the buttons come
+last, under the opened steps; wider, they sit beside the title and drop under
+it when they do not fit. An adapter
 failure's row quotes the error's first line that starts with an error name
 (`Error:`, `TypeError:`) when it has one. A sign-in failure's row quotes the
 first it has of: the error, a login problem that blocks launches, the
