@@ -1580,7 +1580,7 @@ git worktree add --detach /tmp/assets
 cd /tmp/assets
 git checkout --orphan assets/<topic>
 git rm -rfq .
-cp /tmp/pictures/flow.gif flow.gif
+cp /tmp/pictures/flow.gif flow.gif   # only if you made the optional GIF
 cp /tmp/pictures/*desktop/test-finished-1.png desktop.png
 cp /tmp/pictures/*phone/test-finished-1.png phone.png
 git add .

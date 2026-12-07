@@ -83,8 +83,9 @@ type diffWatch struct {
 	lastChange atomic.Int64 // unix nanos of the last fsnotify event; 0 = none
 
 	stopOnce sync.Once
-	// ctx bounds every snapshot the watch takes; FinishWatch ends it when
-	// its caller gives up on the last snapshot.
+	// ctx bounds every snapshot and timer check the watch runs. FinishWatch
+	// ends it when its caller gives up on the last snapshot, and in a VM a
+	// stop without a last snapshot ends it at once.
 	ctx    context.Context
 	cancel context.CancelFunc
 	// final is written before done closes and read by loop after it.
@@ -326,6 +327,11 @@ func (w *diffWatch) stop(final bool) {
 		w.final = final
 		close(w.done)
 	})
+	// In a VM a snapshot may run for minutes; a watch stopped without a
+	// last snapshot does not wait for it.
+	if !final && w.e.cfg.Relay != nil {
+		w.cancel()
+	}
 	<-w.finished
 }
 
@@ -432,6 +438,9 @@ func (w *diffWatch) requestIgnoreRefresh(now time.Time) {
 // are safer than silently leaving a newly visible subtree unwatched.
 func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 	if err := w.loadIgnoreState(ctx); err != nil {
+		if w.ctx.Err() != nil {
+			return
+		}
 		w.gitIgnoredDirs = nil
 		w.visibleFiles = nil
 		w.visibleDirs = nil
@@ -748,7 +757,7 @@ func (w *diffWatch) loop() {
 			if w.ignoreRefreshPending && !w.ignoreRefreshAt.After(now) {
 				w.ignoreRefreshPending = false
 				w.ignoreRefreshAt = time.Time{}
-				ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 				w.reconcileIgnoreState(ctx)
 				cancel()
 				// The ignore/index transition can reveal a path whose
@@ -764,7 +773,7 @@ func (w *diffWatch) loop() {
 					w.lastEvent = now
 					w.dirty = true
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 				if w.checkHead(ctx) {
 					w.headDirty = false
 					w.headRetryAt = time.Time{}

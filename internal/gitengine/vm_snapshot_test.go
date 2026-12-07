@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,8 +86,18 @@ func TestAVMSnapshotGetsItsOwnTotal(t *testing.T) {
 	}
 }
 
+// waitForAdd waits until a git add -A held by slowAdd's wrapper in dir has
+// started.
+func waitForAdd(t *testing.T, dir string) {
+	t.Helper()
+	waitFor(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "adding"))
+		return err == nil
+	})
+}
+
 // A session-end flush that arrives during a long snapshot in a VM stops it
-// when the flush's deadline ends, and frees the snapshot lock for the
+// when the flush's context ends, and frees the snapshot lock for the
 // commit that follows.
 func TestAFlushDuringALongVMSnapshotEndsInItsDeadline(t *testing.T) {
 	run := domain.RunID("run-finish")
@@ -100,22 +111,19 @@ func TestAFlushDuringALongVMSnapshotEndsInItsDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
-	const deadline = 3 * time.Second
-	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	start := time.Now()
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
 		e.FinishWatch(ctx, run)
 	}()
+	waitForAdd(t, dir)
+	cancel()
 	select {
 	case <-finished:
-	case <-time.After(deadline + 10*time.Second):
-		t.Fatalf("FinishWatch did not return within 10 s of its %v deadline, while git add was held for 60 s", deadline)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "adding")); err != nil {
-		t.Fatalf("the last snapshot did not reach git add before FinishWatch returned after %v: %v", time.Since(start), err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("FinishWatch did not return within 10 s of its context ending, while git add was held for 60 s")
 	}
 	select {
 	case payload := <-relay.diffs:
@@ -131,16 +139,37 @@ func TestAFlushDuringALongVMSnapshotEndsInItsDeadline(t *testing.T) {
 	lock.Unlock()
 }
 
-// FinishWatch keeps its deadline while another holds the snapshot lock,
-// as a commit does.
-func TestFinishWatchEndsWhileTheSnapshotLockIsHeld(t *testing.T) {
-	run := domain.RunID("run-finish-locked")
-	e, checkout := gitFilesCheckout(t, "ws-finish-locked", run)
-	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = time.Hour, time.Hour, time.Hour
-	if err := e.StartDiffWatch(t.Context(), "ws-finish-locked", run); err != nil {
+// A watch in a VM stopped without a last snapshot, as for a spare
+// session's switch, ends the snapshot it is running.
+func TestForgettingAVMCheckoutEndsItsRunningSnapshot(t *testing.T) {
+	run := domain.RunID("run-forget")
+	e, checkout := gitFilesCheckout(t, "ws-forget", run)
+	e.cfg.Relay = &snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}
+	e.cfg.QuietPeriod = 50 * time.Millisecond
+	dir := slowAdd(t, e)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	if err := e.WatchCheckout(t.Context(), "ws-forget", run); err != nil {
 		t.Fatal(err)
 	}
-	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	waitForAdd(t, dir)
+	forgot := make(chan error, 1)
+	go func() { forgot <- e.ForgetCheckoutHistory(t.Context(), run) }()
+	select {
+	case err := <-forgot:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ForgetCheckoutHistory did not return within 10 s while the running snapshot's git add was held for 60 s")
+	}
+}
+
+// A snapshot's record gives up its wait for the snapshot lock when its
+// context ends, so FinishWatch keeps its deadline while a commit holds it.
+func TestARecordGivesUpOnAHeldSnapshotLock(t *testing.T) {
+	run := domain.RunID("run-record-locked")
+	e, _ := gitFilesCheckout(t, "ws-record-locked", run)
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	released := make(chan struct{})
@@ -151,14 +180,71 @@ func TestFinishWatchEndsWhileTheSnapshotLockIsHeld(t *testing.T) {
 		}
 		lock.Unlock()
 	}()
+	defer close(released)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	start := time.Now()
-	e.FinishWatch(ctx, run)
-	took := time.Since(start)
-	close(released)
-	if took > 20*time.Second {
-		t.Fatalf("FinishWatch with a 1 s context took %s while the snapshot lock was held", took)
+	recorded := make(chan error, 1)
+	go func() {
+		_, err := e.recordWatchSnapshot(ctx, run, "",
+			func() (string, bool, error) { return "", false, errors.New("staged while another held the lock") },
+			func(string) error { return nil })
+		recorded <- err
+	}()
+	select {
+	case err := <-recorded:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a record with a 1 s context while the lock was held returned %v, want its deadline", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a record with a 1 s context still waited for the held snapshot lock after 10 s")
+	}
+}
+
+// branchRelay holds each HEAD report until its context ends and says when
+// one is held.
+type branchRelay struct {
+	snapshotRelay
+	held chan struct{}
+}
+
+func (r *branchRelay) BranchMoved(ctx context.Context, _ domain.RunID, _ string) error {
+	select {
+	case r.held <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A session-end flush keeps its deadline while the watch's timer waits for
+// the server to acknowledge a HEAD. A watch in a VM reports its HEAD at its
+// first timer check, before any snapshot.
+func TestAFlushEndsWhileATimerHeadReportIsHeld(t *testing.T) {
+	run := domain.RunID("run-finish-head")
+	e, _ := gitFilesCheckout(t, "ws-finish-head", run)
+	relay := &branchRelay{snapshotRelay: snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}, held: make(chan struct{}, 1)}
+	e.cfg.Relay = relay
+	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = 50*time.Millisecond, time.Hour, time.Hour
+	if err := e.StartDiffWatch(t.Context(), "ws-finish-head", run); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-relay.held:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the watch's timer reported no HEAD")
+	}
+	const deadline = 3 * time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	defer cancel()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		e.FinishWatch(ctx, run)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(deadline + 10*time.Second):
+		t.Fatalf("FinishWatch did not return within 10 s of its %v deadline while the timer's HEAD report was held", deadline)
 	}
 }
 
