@@ -17,6 +17,7 @@ const chip = 'h-11 w-auto max-w-full min-w-0 shrink rounded-full px-3 text-ui-sm
 export function PhoneLaunchSheet({
   open,
   onClose,
+  onDelete,
   onSubmit,
   task,
   onTask,
@@ -41,6 +42,8 @@ export function PhoneLaunchSheet({
 }: {
   open: boolean
   onClose: () => void
+  /** Deletes a reopened draft; the sheet's close keeps it. */
+  onDelete?: () => void
   onSubmit: () => void
   task: string
   onTask: (task: string) => void
@@ -137,7 +140,9 @@ export function PhoneLaunchSheet({
           {notes}
         </form>
         {failure && <div className="max-h-[40dvh] overflow-y-auto">{failure}</div>}
-        {launch}
+        {onDelete
+          ? <div className="flex gap-3"><Button type="button" variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={onDelete} disabled={disabled}>Delete draft</Button><div className="min-w-0 flex-1">{launch}</div></div>
+          : launch}
       </DialogContent>
     </Dialog>
   )

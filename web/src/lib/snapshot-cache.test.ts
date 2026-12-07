@@ -77,7 +77,7 @@ describe('snapshot cache', () => {
     expect(window.localStorage.getItem(draftKey)).not.toBeNull()
 
     fresh.getState().setCapabilities({ gateway: 'remote', methods: [], ws: [] })
-    expect(fresh.getState().launchDraft).toEqual(savedDraft)
+    expect(fresh.getState().launchDraft).toEqual({ ...savedDraft, reopened: true })
   })
 
   it('keeps nothing in Edge mode, paints only a cold start, and drops tool activity and git origins', () => {

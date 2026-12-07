@@ -1,6 +1,7 @@
 import type { Command } from '@/lib/commands'
 import type { CloseOutcome, LinearLink, RunCloseCheck, WatchTarget } from '@/lib/types'
-import { saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
+import { readClosedLaunchDrafts, saveClosedLaunchDrafts, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
+import type { RootState } from '@/store'
 import type { SliceCreator } from '@/store/slice'
 
 /** Every form the shell hosts; sweep this list rather than keep a copy. */
@@ -31,6 +32,16 @@ export interface PaletteSlice {
   launchDraft: LaunchDraft | null
   launchDraftError: string | null
   setLaunchDraft: (draft: LaunchDraft | null, persist?: boolean) => string | null
+  /** Forms closed with X while they had a task, newest first; New session offers each until restored or discarded. */
+  closedLaunchDrafts: LaunchDraft[]
+  closeLaunchDraft: (draft: LaunchDraft) => string | null
+  discardClosedLaunchDraft: (id: string) => string | null
+  /** Counts restores, so the launch form remounts with the restored draft. */
+  launchDraftRestores: number
+  /** Opens closed draft `id` in the form; `replaced`, the form with a task it replaces, joins the closed drafts. */
+  restoreClosedLaunchDraft: (id: string, replaced: LaunchDraft | null) => string | null
+  /** Merges the closed drafts held in memory with the stored ones, and stores them, once browser storage may hold them. */
+  syncClosedLaunchDrafts: () => void
   clearLaunchDraftError: () => void
   /** A verb that closes a run with close warnings, held until the owner confirms. */
   closeConfirmation: { check: RunCloseCheck; asked: string; outcome: CloseOutcome; command: Command } | null
@@ -47,7 +58,17 @@ export interface PaletteSlice {
   setCloseChecking: (runID: string, checking: boolean) => void
 }
 
-export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => ({
+/** Drafts stay in memory on an edge-linked page and until the gateway's link is confirmed. */
+const storable = (state: RootState) =>
+  state.capabilities !== null && !(state.capabilities.local?.includes('link.status') && !state.linkStatus) && !state.linkStatus?.edge_url
+
+export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
+  const setClosed = (closedLaunchDrafts: LaunchDraft[]) => {
+    const state = get()
+    set({ closedLaunchDrafts })
+    return saveClosedLaunchDrafts(state.identityKey, closedLaunchDrafts, storable(state))
+  }
+  return {
   paletteOpen: false,
   paletteDialog: null,
   paletteRunID: null,
@@ -60,13 +81,40 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => ({
   launchDraftError: null,
   setLaunchDraft: (launchDraft, persist = true) => {
     const state = get()
-    const linkStatusPending = state.capabilities === null || (state.capabilities.local?.includes('link.status') && !state.linkStatus)
-    const error = saveLaunchDraft(state.identityKey, launchDraft, persist && !state.linkStatus?.edge_url && !linkStatusPending)
+    const error = saveLaunchDraft(state.identityKey, launchDraft, persist && storable(state))
     set({
       launchDraft,
       launchDraftError: error ? `Could not save launch draft: ${error}` : persist ? null : state.launchDraftError,
     })
     return error
+  },
+  closedLaunchDrafts: [],
+  closeLaunchDraft: (draft) => {
+    const closed = { ...draft, closedAt: new Date().toISOString() }
+    return setClosed([closed, ...get().closedLaunchDrafts.filter((kept) => kept.id !== draft.id)])
+  },
+  discardClosedLaunchDraft: (id) => setClosed(get().closedLaunchDrafts.filter((kept) => kept.id !== id)),
+  launchDraftRestores: 0,
+  restoreClosedLaunchDraft: (id, replaced) => {
+    const state = get()
+    const picked = state.closedLaunchDrafts.find((kept) => kept.id === id)
+    if (!picked) return null
+    const { closedAt: _, ...rest } = picked
+    const restored = { ...rest, reopened: true as const }
+    const others = state.closedLaunchDrafts.filter((kept) => kept.id !== id)
+    const closedError = setClosed(replaced ? [{ ...replaced, closedAt: new Date().toISOString() }, ...others] : others)
+    const openError = state.setLaunchDraft(restored, !state.launchDraftError)
+    set((s) => ({ launchDraftRestores: s.launchDraftRestores + 1 }))
+    return closedError ?? openError
+  },
+  syncClosedLaunchDrafts: () => {
+    const state = get()
+    if (!state.identityKey || !storable(state)) return
+    const stored = readClosedLaunchDrafts(state.identityKey)
+    const ids = new Set(state.closedLaunchDrafts.map((kept) => kept.id))
+    const added = stored.drafts.filter((kept) => !ids.has(kept.id))
+    if (added.length || state.closedLaunchDrafts.length > stored.drafts.length) setClosed([...state.closedLaunchDrafts, ...added])
+    if (stored.error && !get().launchDraftError) set({ launchDraftError: stored.error })
   },
   clearLaunchDraftError: () => set({ launchDraftError: null }),
   closeConfirmation: null,
@@ -131,4 +179,5 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => ({
       else delete closeChecking[runID]
       return { closeChecking }
     }),
-})
+  }
+}

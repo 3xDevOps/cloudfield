@@ -1,6 +1,9 @@
-import { Linear } from '@/components/icons'
+import { useState } from 'react'
+import { History, Linear } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import type { LaunchDraft } from '@/components/launch/draft'
+import { timeAgo } from '@/lib/format'
 import type { LinearLink } from '@/lib/types'
 
 /** The launch sends `link.url` as linear_issue_url; this is where that shows and can be undone. */
@@ -46,3 +49,36 @@ export function OfferedFollowUp({ onUse, onKeep }: { onUse: () => void; onKeep: 
     </Callout>
   )
 }
+
+/** Forms closed with X, newest first: New session offers each until the person restores or discards it. */
+export function ClosedDrafts({ drafts, onRestore, onDiscard }: { drafts: LaunchDraft[]; onRestore: (id: string) => void; onDiscard: (id: string) => void }) {
+  const [all, setAll] = useState(false)
+  const [newest, ...older] = drafts
+  if (!newest) return null
+  return (
+    <section aria-label="Closed drafts" className="flex flex-col gap-1.5">
+      {(all ? drafts : [newest]).map((draft) => (
+        <Callout
+          key={draft.id}
+          tone="neutral"
+          title={<span className="line-clamp-2 break-words">{draft.task}</span>}
+          actions={(
+            <>
+              <Button type="button" size="sm" variant="secondary" onClick={() => onRestore(draft.id)}>Restore</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => onDiscard(draft.id)}>Discard</Button>
+            </>
+          )}
+        >
+          <span className="inline-flex items-center gap-1 text-muted"><History aria-hidden className="size-3.5 shrink-0" />{closedAgo(draft.closedAt ?? '')}</span>
+        </Callout>
+      ))}
+      {older.length > 0 && (
+        <Button type="button" variant="quiet" size="sm" className="self-start" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show only the newest draft' : `${older.length} more closed ${older.length === 1 ? 'draft' : 'drafts'}`}
+        </Button>
+      )}
+    </section>
+  )
+}
+
+const closedAgo = (iso: string) => (Date.now() - new Date(iso).getTime() < 60_000 ? 'Closed just now' : `Closed ${timeAgo(iso)}`)
