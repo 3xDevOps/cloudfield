@@ -216,7 +216,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       <div className="flex min-w-0 flex-col gap-2">
         {linked}
         <FormField label="Task" help={help}>
-          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} />
+          <TaskBox className={cn('[field-sizing:content]', !shared && 'max-h-48')} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} imageNote={headless ? 'A Background session takes text only and no input once it starts, so it cannot get images.' : "The task takes text only. Paste images into the session's message box once it starts."} />
         </FormField>
       </div>
     </>
@@ -241,7 +241,7 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
 }
 
 /** Takes the id and descriptions FormField gives its child, so the label still names the textarea above the mic. */
-function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void }) {
+function TaskBox({ onTask, imageNote, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void; imageNote: string }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const textSize = useStore((s) => s.textSize)
   useLayoutEffect(() => {
@@ -273,7 +273,7 @@ function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { valu
   }, [props.value, textSize])
   return (
     <div className="relative flex flex-col gap-1">
-      <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} onPaste={(event) => noteTextOnlyPaste(event, "The task takes text only. Paste images into the session's message box once it starts.")} {...props} ref={textarea} />
+      <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} onPaste={(event) => noteTextOnlyPaste(event, imageNote)} {...props} ref={textarea} />
       <DictationNotice textarea={textarea} />
       <div className="flex justify-end empty:hidden">
         <DictationButton textarea={textarea} onInsert={onTask} />

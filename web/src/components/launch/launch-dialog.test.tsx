@@ -542,6 +542,17 @@ describe('new run', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
   })
 
+  it('says a pasted image waits for the message box, which a Background session never has', async () => {
+    const info = vi.spyOn(toast, 'info')
+    await open()
+    const pasteImage = () => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], items: [], getData: () => '' } })
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith("The task takes text only. Paste images into the session's message box once it starts.")
+    fireEvent.click(modeSegment('Background'))
+    pasteImage()
+    expect(info).toHaveBeenLastCalledWith('A Background session takes text only and no input once it starts, so it cannot get images.')
+  })
+
   it('returns focus to what had it before the dialog opened', async () => {
     render(<button type="button">Board</button>)
     const before = screen.getByRole('button', { name: 'Board' })
