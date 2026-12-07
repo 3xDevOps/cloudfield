@@ -502,7 +502,7 @@ the publish's own refusal or error. A failed publish's error goes with
 the next publish that succeeds.
 
 The session's page shows each failed commit or publish in the same
-**Branch not published** box, with git's error as it was, and
+**Branch not published** box, with git's error as it was and **Copy error** beside it, and
 `cloudfield sessions <session-id>` lists each unpublished branch on an
 `unpublished` line, git's error below the table, and in
 `publish_refusals` with `--json`. **Publish again** on a box, or

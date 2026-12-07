@@ -78,6 +78,7 @@ describe('UnpublishedBranches', () => {
     expect(said()).toContain('Cloudfield could not publish commit 5f3e2a1c9b to branch cloudfield/run-export-1. Git said:')
     expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe(lockError)
     expect(screen.getByRole('button', { name: 'Publish again' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Copy error' })).toBeDefined()
   })
 
   it('publishes again: pending while the server tries, then the box goes once the branch is published', async () => {

@@ -463,7 +463,7 @@ func TestEachUnpublishedBranchSaysWhetherPublishAgainTriesIt(t *testing.T) {
 	commits, published := len(e.git.commitsFor(run.ID)), e.git.publishedCount(extra)
 	shown, err := e.sched.RetryPublish(t.Context(), ended)
 	if err != nil || len(shown) != 2 ||
-		shown[0].Outcome != string(domain.PublishCommitFailed) || shown[0].Retry || !strings.Contains(shown[0].RetryReason, "VM's disk") ||
+		shown[0].Outcome != string(domain.PublishCommitFailed) || shown[0].Retry || !strings.Contains(shown[0].RetryReason, "VM's disk") || !strings.Contains(shown[0].RetryReason, "cfd reopen") ||
 		shown[1].Outcome != string(domain.PublishCheckoutKept) || shown[1].Retry || !strings.Contains(shown[1].RetryReason, "keeps the session's checkout") ||
 		shown[1].Error != keptError(extra).Error() {
 		t.Fatalf("RetryPublish of a VM's failed commit and a kept checkout = %+v, %v; want both, neither tried, each saying why", shown, err)

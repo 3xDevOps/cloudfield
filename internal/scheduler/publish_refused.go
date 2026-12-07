@@ -359,7 +359,7 @@ func (s *Scheduler) retryReason(r *domain.Run, row domain.PublishRefusal) string
 	case row.Outcome == domain.PublishCheckoutKept:
 		return "Cloudfield keeps the session's checkout, since its commits are not published, and tries again when it next cleans up checkouts, not when asked to publish again."
 	case row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID):
-		return "The changes are on the session VM's disk, which the server keeps until a commit of them succeeds or the session is deleted; publishing again does not commit a VM's changes."
+		return "The changes are on the session VM's disk, which the server keeps until a commit of them succeeds or the session is deleted; publishing again does not commit a VM's changes. Relaunch, or cfd reopen <session-id>, starts its VM from that disk."
 	}
 	return ""
 }

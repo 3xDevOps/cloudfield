@@ -66,9 +66,15 @@ export function UnpublishedBranches({ run, className = '' }: { run: RunRecord; c
 
 function UnpublishedBranch({ refusal, actions }: { refusal: PublishRefusal; actions?: ReactNode }) {
   const commandRef = useRef<HTMLPreElement>(null)
+  const errorRef = useRef<HTMLPreElement>(null)
   const { branch, outcome, head, size, whole, bound, command, error, retry, retry_reason: reason } = refusal
   const title = <span className="flex items-center gap-1.5"><TriangleAlert className="size-3.5 shrink-0" aria-hidden />Branch not published</span>
-  const gitError = error && <CodeBlock className="mt-1 max-h-40 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{error}</CodeBlock>
+  const gitError = error && (
+    <div className="mt-1 flex min-w-0 items-start gap-1">
+      <CodeBlock ref={errorRef} className="max-h-64 min-w-0 flex-1 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{error}</CodeBlock>
+      <CopyButton text={error} label="Copy error" source={errorRef} />
+    </div>
+  )
   const untried = !retry && reason && <p className="mt-1">{reason}</p>
   if (outcome === 'commit-failed') {
     return (
