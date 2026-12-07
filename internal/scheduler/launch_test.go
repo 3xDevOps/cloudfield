@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // Two launches by one member provision at once: the launcher's admission
@@ -129,26 +130,88 @@ func TestRefusedStopForParentAtAdmissionLetsTheLaunchFinish(t *testing.T) {
 	}
 }
 
+// detachedMeanwhile is the refusal of a parent's action on a child a
+// handoff detached from it.
+var detachedMeanwhile = &protocol.Error{Code: protocol.CodeDenied, Message: "handed off meanwhile"}
+
 // handoffAfterStop is a parent's stop of the one active run, which a
 // handoff then detaches from the parent.
 func handoffAfterStop(t *testing.T, e *testEnv) func() {
+	return stopThenAnswer(t, e, detachedMeanwhile)
+}
+
+// stopThenAnswer is a parent's stop of the one active run, allowed when
+// asked, whose check answers later each time it is asked again.
+func stopThenAnswer(t *testing.T, e *testEnv, later error) func() {
 	return func() {
 		active, err := e.db.ListActiveRuns(t.Context())
 		if err != nil || len(active) != 1 {
 			t.Errorf("active sessions = %v, %v; want the launching run", active, err)
 			return
 		}
-		handedOff := false
+		asked := false
 		if err := e.sched.StopForParent(t.Context(), active[0].ID, "run-parent", func() error {
-			if handedOff {
-				return errors.New("handed off meanwhile")
+			if asked {
+				return later
 			}
 			return nil
 		}); err != nil {
 			t.Errorf("stop for parent: %v", err)
 		}
-		handedOff = true
+		asked = true
 	}
+}
+
+// A parent's stop whose later check cannot read the relation, as when the
+// store fails, still ends the launch: the parent was told it stopped, and
+// only a detachment takes that back.
+func TestStopForParentStandsWhenItsLaterCheckFails(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var id domain.RunID
+	stop := stopThenAnswer(t, e, errors.New("store: context canceled"))
+	admitted := func() {
+		if active, err := e.db.ListActiveRuns(t.Context()); err == nil && len(active) == 1 {
+			id = active[0].ID
+		}
+		stop()
+	}
+	if _, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{Admitted: admitted}); err == nil {
+		t.Fatal("a launch its parent stopped succeeded")
+	}
+	e.waitStoreStatus(t, id, domain.RunAbandoned)
+}
+
+// A parent's stop whose runtime stop failed after the child's container
+// was created, and whose child a handoff then detached, does not end the
+// launch when it next checks for a stop.
+func TestFailedStopForParentHandedOffBeforeTheChildRuns(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	unreachable := errors.New("daemon unreachable")
+	e.git.watchHook = func(run domain.RunID) {
+		e.rt.mu.Lock()
+		e.rt.stopErr = unreachable
+		e.rt.mu.Unlock()
+		asked := false
+		if err := e.sched.StopForParent(t.Context(), run, "run-parent", func() error {
+			if asked {
+				return detachedMeanwhile
+			}
+			return nil
+		}); !errors.Is(err, unreachable) {
+			t.Errorf("stop for parent with the runtime down = %v, want %v", err, unreachable)
+		}
+		asked = true
+		e.rt.mu.Lock()
+		e.rt.stopErr = nil
+		e.rt.mu.Unlock()
+	}
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatalf("launch of a child handed off after its parent's failed stop: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 }
 
 // A parent's stop recorded while its child is admitted, or while its child

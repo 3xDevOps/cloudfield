@@ -627,7 +627,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		return s.failContainer(ctx, entry, cid, "start diff watch", derr)
 	}
 	s.mu.Lock()
-	if entry.killRequested {
+	if entry.killStandsLocked() {
 		err = errKillRequested
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)

@@ -352,10 +352,13 @@ func (s *Service) attached(ctx context.Context, id domain.RunID) (*domain.ChildR
 }
 
 // stillAttached is attached's refusal, for the scheduler to ask where it
-// acts on the child.
+// acts on the child, which can be after the parent's call has ended.
 func (s *Service) stillAttached(ctx context.Context, id domain.RunID) func() error {
+	ctx = context.WithoutCancel(ctx)
 	return func() error {
-		_, err := s.attached(ctx, id)
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_, err := s.attached(checkCtx, id)
 		return err
 	}
 }
@@ -367,7 +370,7 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 		if _, err := s.attached(ctx, c.RunID); err != nil {
 			return err
 		}
-		err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
+		err := s.cfg.Store.SetAttachedChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
 		if err == nil {
 			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
 			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())

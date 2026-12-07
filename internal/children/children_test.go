@@ -1112,6 +1112,63 @@ func TestEndedParentLeavesAQueuedSubsessionDetachedBeforeItsCancel(t *testing.T)
 	}
 }
 
+// cancelHookStore runs before as a queued subsession's cancel is written.
+type cancelHookStore struct {
+	Store
+	before func()
+}
+
+func (s cancelHookStore) SetChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	s.before()
+	return s.Store.SetChildState(ctx, run, to, errText, from...)
+}
+
+func (s cancelHookStore) SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	s.before()
+	return s.Store.SetAttachedChildState(ctx, run, to, errText, from...)
+}
+
+// A queued subsession handed to another member after its parent's cancel
+// read the relation, and before the cancel is written, stays queued, and
+// the parent is refused.
+func TestCancelOfAQueuedSubsessionHandedOffBeforeItsWriteIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(h.bob.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+	h.svc.cfg.Store = cancelHookStore{Store: h.db, before: func() {
+		if err := h.db.TransferRun(h.ctx, parent.ID, h.bob.ID); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+child+`"}`))
+	if code(err) != protocol.CodeDenied {
+		t.Fatalf("cancel of a subsession handed off before its write = %v, want denied", err)
+	}
+	c, err := h.db.GetChild(h.ctx, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State != domain.ChildQueued || !c.Detached {
+		t.Fatalf("subsession detached=%v in state %s; want it detached and still queued", c.Detached, c.State)
+	}
+}
+
+// The check a parent's stop leaves for the scheduler to ask again reads
+// the relation after the parent's call has ended.
+func TestStillAttachedOutlivesTheCall(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+	ended, cancel := context.WithCancel(h.ctx)
+	cancel()
+	if err := h.svc.stillAttached(ended, child)(); err != nil {
+		t.Fatalf("check of an attached subsession after its call ended = %v, want nil", err)
+	}
+}
+
 // A subsession the server closed a day after its success report keeps the
 // state its parent knows, finished. Its entry says when its session ended,
 // so the parent need not message it to learn that it reads no mail.

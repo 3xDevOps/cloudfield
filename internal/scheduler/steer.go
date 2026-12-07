@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -51,6 +52,11 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
 	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
 		return err
 	}
@@ -141,13 +147,15 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 }
 
 // killStandsLocked reports whether the stop recorded on e still ends its
-// launch: a parent's stop is asked again, and one it refuses now is
-// forgotten. The caller holds Scheduler.mu.
+// launch: a parent's stop is asked again, and one it now denies, as for a
+// detached child, is forgotten. Any other error leaves the stop standing:
+// the parent was told it stopped. The caller holds Scheduler.mu.
 func (e *supervised) killStandsLocked() bool {
 	if !e.killRequested {
 		return false
 	}
-	if e.killAllowed == nil || e.killAllowed() == nil {
+	var denied *protocol.Error
+	if e.killAllowed == nil || !errors.As(e.killAllowed(), &denied) || denied.Code != protocol.CodeDenied {
 		return true
 	}
 	e.killRequested, e.killActor, e.killBy, e.killAllowed = false, "", "", nil
@@ -1031,6 +1039,11 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		release()
 	}
 
+	if spec.allowed != nil {
+		if err := spec.allowed(); err != nil {
+			return err
+		}
+	}
 	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
 		return err
 	}
