@@ -7,6 +7,7 @@ on:
         description: Whether a run on main saves the caches these jobs own; false on the push that only follows a merge queue run, where a save for every merge would fill the repository's 10 GB
         type: boolean
         default: true
+  workflow_dispatch:
 
 permissions:
   contents: read
