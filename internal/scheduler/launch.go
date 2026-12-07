@@ -915,10 +915,16 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
 	var killBy domain.RunID
+	unshown := false
 	if killed {
 		killActor, killBy = entry.killActor, entry.killBy
+		// With no container, neither kill nor the create checkpoint showed the stop.
+		unshown = entry.containerID == ""
 	}
 	s.mu.Unlock()
+	if unshown {
+		s.publishTimeline(context.Background(), run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
+	}
 	if killed && run.Worktree != "" {
 		s.finalCommitPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
 	}

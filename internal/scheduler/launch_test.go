@@ -414,6 +414,8 @@ func TestStopOutcomes(t *testing.T) {
 		cell{"parent", "running", "before", refused},
 		cell{"parent", "running", "between", parentStands},
 		cell{"parent", "running", "after", parentStands},
+		cell{"member", "create fails", "any", memberStands},
+		cell{"parent", "create fails", "after", parentStands},
 	)
 	for _, c := range cells {
 		t.Run(c.who+"/"+c.stage+"/"+c.handoff, func(t *testing.T) {
@@ -509,6 +511,13 @@ func TestStopOutcomes(t *testing.T) {
 			case "creating":
 				var once sync.Once
 				e.rt.createHook = func() { once.Do(func() { stop(activeRun()) }) }
+			case "create fails":
+				e.rt.createHook = func() {
+					stop(activeRun())
+					e.rt.mu.Lock()
+					e.rt.createErr = errors.New("create failed")
+					e.rt.mu.Unlock()
+				}
 			case "created", "stopped":
 				e.git.watchHook = stop
 			case "in flight":
