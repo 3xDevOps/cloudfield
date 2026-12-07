@@ -141,7 +141,7 @@ func TestReclaimedServerIsRecordedAgain(t *testing.T) {
 	open := next[edgeproto.Open](t, b)
 	_ = client.Close()
 	_ = server.Close()
-	send(t, b.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
+	b.send(t, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
 	eventually(t, "the claim recorded", func() bool { return e.r.Online(b.id) })
 	serveData(t, b, okAnswer)
 	if status := postMCP(t, e, b.id); status != http.StatusOK {

@@ -65,7 +65,7 @@ func runInit(args []string) error {
 
 	fmt.Println()
 	fmt.Println("start the server:")
-	fmt.Printf("  aether-server serve --data-dir %s --addr :2222\n", abs)
+	fmt.Printf("  cloudfield-server serve --data-dir %s --addr :2222\n", abs)
 	fmt.Println()
 	fmt.Println("then from a client:")
 	fmt.Println("  aether link <host>:2222")

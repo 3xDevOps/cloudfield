@@ -82,7 +82,7 @@ func runStatus(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: cloudfield status [--json]")
+		return errors.New(named("usage: cloudfield status [--json]"))
 	}
 	report, err := gatherStatus()
 	if !*jsonOut {
@@ -129,9 +129,9 @@ func gatherStatus() (statusReport, error) {
 	}
 	cfg, err := cli.Load()
 	if errors.Is(err, cli.ErrNotLinked) {
-		r.Next = "aether link --claim <code>, or aether link <host:port>"
+		r.Next = "aether link --claim <code>, or " + cli.SelfCommand() + " link <host:port>"
 		if len(r.Edges) == 0 {
-			r.Next = "aether login, then aether link --claim <code>; or aether link <host:port>"
+			r.Next = cli.SelfCommand() + " login, then aether link --claim <code>; or " + cli.SelfCommand() + " link <host:port>"
 		}
 		return r, nil
 	}
@@ -175,11 +175,11 @@ func gatherStatus() (statusReport, error) {
 	}
 	r.Server = &info
 	if perr := cli.UpgradeRequired(info); perr != nil {
-		r.Next = protocol.UpdateCommand
+		r.Next = cli.SelfCommand() + " update"
 		return r, perr
 	}
 	if info.Member.Pending {
-		r.Next = "an admin runs: aether member approve " + info.Member.ID
+		r.Next = "an admin runs: cloudfield member approve " + info.Member.ID
 		return r, nil
 	}
 	var workspaces protocol.WorkspaceListResult
@@ -200,7 +200,7 @@ func gatherStatus() (statusReport, error) {
 		}
 		r.Mirrors[ws.ID] = m
 	}
-	unseeded := map[string]string{}
+	unseeded := map[string]seedClone{}
 	for _, ws := range r.Workspaces {
 		if r.Mirrors[ws.ID].Enabled {
 			continue
@@ -209,8 +209,7 @@ func gatherStatus() (statusReport, error) {
 		switch {
 		case err == nil:
 		case strings.Contains(err.Error(), "workspace has no repository yet"):
-			clone, _ := localops.RepoFor(cfg, ws.ID)
-			unseeded[ws.ID] = clone
+			unseeded[ws.ID] = unseededClone(cfg, ws.ID)
 		default:
 			return r, fmt.Errorf("%s for workspace %s: %w", protocol.MethodFilesTree, ws.ID, err)
 		}
@@ -222,16 +221,16 @@ func gatherStatus() (statusReport, error) {
 // An agent that declares no login path counts as logged in: nothing says
 // it is not. Only a device login runs without a terminal, so any other
 // login is named as the human's step.
-func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []protocol.AgentInfo, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]string) string {
+func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []protocol.AgentInfo, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]seedClone) string {
 	if len(workspaces) == 0 {
 		if !domain.Role(m.Role).Admin() {
-			return "an admin runs: aether workspace import <path|url>"
+			return "an admin runs: cloudfield workspace import <path|url>"
 		}
-		return "aether workspace import <path|url>"
+		return cli.SelfCommand() + " workspace import <path|url>"
 	}
 	installed := slices.DeleteFunc(slices.Clone(agents), func(a protocol.AgentInfo) bool { return !a.Installed })
 	if len(installed) == 0 {
-		return "aether agent add <name>"
+		return cli.SelfCommand() + " agent add <name>"
 	}
 	if i := slices.IndexFunc(installed, func(a protocol.AgentInfo) bool { return a.LoginProblem != "" }); i >= 0 {
 		return signInStep(installed[i])
@@ -247,41 +246,55 @@ func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []proto
 func signInStep(agent protocol.AgentInfo) string {
 	switch {
 	case agent.LoginCommand == "":
-		return "a human runs in a terminal: aether terminal, then " + agent.Name + "'s own sign-in"
+		return "a human runs in a terminal: cloudfield terminal, then " + agent.Name + "'s own sign-in"
 	case agent.LoginKind != "device":
-		return "a human runs in a terminal: aether agent login " + agent.Name
+		return "a human runs in a terminal: cloudfield agent login " + agent.Name
 	}
-	return "aether agent login " + agent.Name
+	return cli.SelfCommand() + " agent login " + agent.Name
+}
+
+// seedClone is the linked clone of a workspace with no base yet, and the
+// remote that pushes it there.
+type seedClone struct{ path, remote string }
+
+func unseededClone(cfg cli.Config, workspaceID string) seedClone {
+	seed := seedClone{remote: "aether"}
+	if seed.path, _ = localops.RepoFor(cfg, workspaceID); seed.path != "" {
+		if remote, _ := localops.CheckoutRemote(cfg, seed.path); remote.Name != "" {
+			seed.remote = remote.Name
+		}
+	}
+	return seed
 }
 
 // A mirrored workspace cannot launch a run until a human adopts a fetched
 // commit as its accepted base. A local one cannot until its base branch
-// has a commit; unseeded maps such a workspace to its linked clone, or "".
+// has a commit; unseeded maps such a workspace to its linked clone, if any.
 // A step is the caller's own only where their role in that workspace is
 // admin. A server older than workspace access reports no workspace role,
 // so there the caller's server role applies.
-func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]string) string {
+func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]seedClone) string {
 	for _, ws := range workspaces {
 		admin := cmp.Or(ws.Role, self.Role) == string(domain.RoleAdmin)
-		who := "an admin runs: "
+		who := "an admin runs: cloudfield"
 		if admin {
-			who = ""
+			who = cli.SelfCommand()
 		}
 		m := mirrors[ws.ID]
 		clone, isUnseeded := unseeded[ws.ID]
 		switch {
-		case isUnseeded && clone != "":
-			return fmt.Sprintf("git -C %s push aether %s", shellquote.Quote(clone), shellquote.Quote(ws.BaseBranch))
+		case isUnseeded && clone.path != "":
+			return fmt.Sprintf("git -C %s push %s %s", shellquote.Quote(clone.path), clone.remote, shellquote.Quote(ws.BaseBranch))
 		case isUnseeded:
-			return who + "aether workspace import <path>"
+			return who + " workspace import <path>"
 		case !m.Enabled || m.AcceptedCommit != "":
 		case m.ObservedCommit != "":
 			if admin {
-				who = "a human runs: "
+				who = "a human runs: cloudfield"
 			}
-			return fmt.Sprintf("%saether workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
+			return fmt.Sprintf("%s workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
 		default:
-			return who + "aether workspace mirror refresh --workspace " + ws.ID
+			return who + " workspace mirror refresh --workspace " + ws.ID
 		}
 	}
 	return ""

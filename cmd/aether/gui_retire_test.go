@@ -210,7 +210,7 @@ func TestGUIRetiresTheLegacyAppAfterTheHandshake(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, stdout)
 	_ = cmd.Wait()
-	want := `aether gui: retire linux /apps/cloudfield/desktop/aether-desktop, env ""`
+	want := named(`cloudfield gui: retire linux /apps/cloudfield/desktop/aether-desktop, env ""`)
 	if !strings.Contains(stderr.String(), want) {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}

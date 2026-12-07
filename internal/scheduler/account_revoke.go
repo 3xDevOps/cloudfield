@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,18 +23,32 @@ const revokedReason = "account share revoked: "
 // launcher or the member whose home it mounts lost one of its workspaces.
 const workspaceRevokedReason = "workspace access revoked: "
 
+// loginRevokedReason starts the reason of a run that stopped because the
+// owner of the login it ran on turned it off for shares.
+const loginRevokedReason = "login share revoked: "
+
 // revokedSegment is the reason an account segment records for a move off a
-// revoked account.
-const revokedSegment = "share revoked"
+// revoked account, and restrictedSegment for one off an account whose
+// vendor message was a restriction.
+const (
+	revokedSegment    = "share revoked"
+	restrictedSegment = "account restricted"
+)
 
 // accountMove is why a run leaves the account it is on: the account's usage
-// ran out, or its owner revoked the share the run uses it by.
+// ran out, its owner revoked the share the run uses it by, or the run's
+// owner asked to switch to target. offLogin, on a revoke, says that the
+// owner turned the run's login off for shares instead; restricted, on a
+// usage move off an account with added logins, that the vendor's message
+// was a restriction, not a spent balance.
 type accountMove struct {
-	revoked bool
-	target  domain.Account
-	actor   domain.MemberID
-	agent   string
-	handoff string
+	revoked    bool
+	offLogin   string
+	restricted bool
+	target     domain.Account
+	actor      domain.MemberID
+	agent      string
+	handoff    string
 }
 
 var (
@@ -42,22 +57,28 @@ var (
 )
 
 func (m accountMove) segment() string {
-	if m.target.Member != "" {
+	switch {
+	case m.target.Member != "":
 		return store.RunAccountSwitchReason
-	}
-	if m.revoked {
+	case m.revoked:
 		return revokedSegment
+	case m.restricted:
+		return restrictedSegment
 	}
 	return usageLimitSegment
 }
 
 // because says why the run left from's account.
 func (m accountMove) because(from string) string {
-	if m.target.Member != "" {
+	switch {
+	case m.target.Member != "":
 		return "the session owner requested the switch"
-	}
-	if m.revoked {
+	case m.offLogin != "":
+		return m.offLogin
+	case m.revoked:
 		return from + " revoked access to their account"
+	case m.restricted:
+		return from + "'s account could not be used for this session"
 	}
 	return from + "'s usage ran out"
 }
@@ -65,10 +86,12 @@ func (m accountMove) because(from string) string {
 // stopped starts the reason of a run that did not leave from's account, or
 // whose move off it failed.
 func (m accountMove) stopped(from string) string {
-	if m.target.Member != "" {
+	switch {
+	case m.target.Member != "":
 		return "Switch agent or account: "
-	}
-	if m.revoked {
+	case m.offLogin != "":
+		return loginRevokedReason + m.offLogin + "; "
+	case m.revoked:
 		return revokedReason + m.because(from) + "; "
 	}
 	return usageLimitReason + from + "'s account; "
@@ -86,11 +109,13 @@ func (m accountMove) continuation(from, to string) string {
 }
 
 // RevokeAccount moves grantee's live runs on owner's account, whose share the
-// caller has just removed, to another account they may use, or stops them.
-// It returns once the moves have started. The scheduler's sweep repeats the
+// caller has just removed, to another account they may use, or stops them,
+// and removes the spare sessions kept for grantee on that account. It
+// returns once the moves have started. The scheduler's sweep repeats the
 // check, so a run a restart or another move kept on the account still leaves
 // it.
 func (s *Scheduler) RevokeAccount(owner, grantee domain.MemberID) {
+	s.dropSpares(s.superCtx, false, func(sp *spare) bool { return sp.target.account == owner && sp.member == grantee })
 	s.goMove(func() {
 		// As for a usage move: recovery's reopen of a run must not land on
 		// the container a move replaced.
@@ -101,6 +126,23 @@ func (s *Scheduler) RevokeAccount(owner, grantee domain.MemberID) {
 		}
 		s.leaveRevokedAccounts(s.superCtx, func(run *domain.Run) bool {
 			return run.AccountMember() == owner && (run.MemberID == grantee || run.HomeMember() == grantee)
+		})
+	})
+}
+
+// RevokeLogin moves teammates' live runs off an added or default login of
+// owner's that owner turned off for shares, or stops them; owner's own runs
+// stay.
+func (s *Scheduler) RevokeLogin(login domain.Account) {
+	s.dropSpares(s.superCtx, false, func(sp *spare) bool { return sp.target.account == login.Member && sp.member != login.Member })
+	s.goMove(func() {
+		select {
+		case <-s.recoveryReady:
+		case <-s.superCtx.Done():
+			return
+		}
+		s.leaveRevokedAccounts(s.superCtx, func(run *domain.Run) bool {
+			return run.Account() == login && (run.MemberID != login.Member || run.HomeMember() != login.Member)
 		})
 	})
 }
@@ -137,7 +179,10 @@ func (s *Scheduler) leaveRevokedAccounts(ctx context.Context, match func(*domain
 // launcher's account, so the new owner's shares do not count. A row from
 // before shares were narrowed records no launcher; its owner stands in.
 func (s *Scheduler) accountRevoked(ctx context.Context, run *domain.Run) (bool, error) {
-	err := s.resolveRunAccount(ctx, run)
+	return revokedBy(s.resolveRunAccount(ctx, run))
+}
+
+func revokedBy(err error) (bool, error) {
 	switch {
 	case errors.Is(err, permissions.ErrDenied) || errors.Is(err, store.ErrNotFound):
 		return true, nil
@@ -155,8 +200,16 @@ func (s *Scheduler) resolveRunAccount(ctx context.Context, run *domain.Run) erro
 	if err := s.checkRunReach(ctx, run); err != nil {
 		return err
 	}
-	_, err := fallback.ResolveLaunchAccountIn(ctx, s.cfg.Store, runLauncher(run), string(run.AccountMember()), runWorkspaces(run))
-	return err
+	launcher := runLauncher(run)
+	if err := fallback.ResolveRunLogin(ctx, s.cfg.Store, launcher, run, runWorkspaces(run)); err != nil {
+		return err
+	}
+	// A run handed to a member who holds no share of the account keeps
+	// running, as before logins existed, while its login is on for shares.
+	if run.MemberID == run.AccountMember() || launcher != run.AccountMember() {
+		return nil
+	}
+	return fallback.LoginShared(ctx, s.cfg.Store, run.Account(), run.Harness)
 }
 
 // checkRunReach refuses the run when its launcher or the member whose home
@@ -216,6 +269,7 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 	paused := entry.paused
 	if claimed {
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+		entry.usageHeld = nil
 	}
 	s.mu.Unlock()
 	entry.lifecycleMu.Unlock()
@@ -228,29 +282,76 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 	// the revoked account already.
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	revoked := err == nil
+	var authErr error
 	if err == nil {
-		revoked, err = s.accountRevoked(ctx, run)
+		authErr = s.resolveRunAccount(ctx, run)
+		revoked, err = revokedBy(authErr)
 	}
 	if err != nil || !revoked {
 		if err != nil {
 			slog.Warn("scheduler: recheck the session's account share", "run", entry.runID, "error", err)
 		}
-		s.releaseMoveClaim(entry)
+		// The claim may have held back the agent's usage limit, handled now
+		// as if it were reported now, or kept a move that just ended from
+		// sending its continuation. The limit's move sends an owed
+		// continuation itself when no account takes the session.
+		finalized, limit := s.releaseMoveClaim(entry)
+		s.mu.Lock()
+		acp := entry.acp
+		// A report the run accepted since the release is newer.
+		replay := limit != nil && entry.usageReplay == limit
+		if replay && acp && !finalized {
+			entry.usageReplay = nil
+			s.setUsageLimitLocked(entry, limit.Reason)
+		}
+		s.mu.Unlock()
+		switch {
+		case finalized:
+		case limit != nil && acp && replay:
+			s.resumeUsageMove(entry)
+		case limit != nil && acp:
+			s.clearUsageLimit(entry)
+		case limit != nil:
+			current := func(e *supervised) bool { return e.usageReplay == limit }
+			taken, rerr := s.continueTerminalRun(ctx, entry.runID, *limit, current)
+			if !taken && rerr == nil {
+				var newSession *supervised
+				newSession, rerr = s.applyAgentReportIf(ctx, entry.runID, *limit, current)
+				if newSession != nil {
+					s.recordAgentSession(ctx, newSession)
+				}
+			}
+			if rerr != nil {
+				slog.Warn("scheduler: report the usage limit a revoke recheck held", "run", entry.runID, "error", rerr)
+			}
+		default:
+			if swap := s.acp.owedContinuation(entry); swap != nil {
+				s.goMove(func() { s.acp.sendContinuation(entry, swap) })
+			}
+		}
 		return
 	}
 	if reachErr := s.checkRunReach(ctx, run); errors.Is(reachErr, permissions.ErrDenied) || errors.Is(reachErr, store.ErrNotFound) {
 		s.stopRevoked(ctx, entry, workspaceRevokedReason+reachErr.Error())
 		return
 	}
+	m := revokeMove
+	if errors.Is(authErr, fallback.ErrOffForShares) {
+		name := string(cmp.Or(run.AccountLogin, domain.DefaultLogin))
+		if l, ok := s.loginRow(ctx, run.Account(), run.Harness); ok {
+			name = l.Name
+		}
+		m.offLogin = s.memberName(ctx, run.AccountMember()) + " turned use for shares off for login " + name
+	}
 	if !movable {
 		cause := "the session cannot move to another account now"
 		if paused {
 			cause = "the session is paused"
 		}
-		s.stopRevoked(ctx, entry, revokeMove.cannotContinue(s.memberName(ctx, run.AccountMember()), cause))
+		s.stopRevoked(ctx, entry, m.cannotContinue(s.memberName(ctx, run.AccountMember()), cause))
 		return
 	}
-	outcome, reason := s.moveAccount(ctx, entry, revokeMove)
+	outcome, reason := s.moveAccount(ctx, entry, m)
 	switch outcome {
 	case usageContinued, usageShutdown:
 		return

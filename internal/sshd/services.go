@@ -24,6 +24,8 @@ type Services struct {
 	Disk DiskReader
 	// System reads live host and per-container resource usage.
 	System SystemReader
+	// Held reads what held a session's VM back for CPU.
+	Held HeldReader
 	// Files reads workspace trees and run checkouts without exposing host paths.
 	Files FileReader
 	// ServerUpdate replaces the server's own binaries and restarts ().
@@ -67,6 +69,8 @@ type Services struct {
 	Watches WatchService
 	// Preferences keeps each member's private assistant preferences.
 	Preferences PreferenceService
-	// Dictation transcribes recorded clips.
+	// Dictation turns recorded clips and live speech into text.
 	Dictation DictationService
+	// Questions keeps the questions sessions ask their owners.
+	Questions QuestionService
 }

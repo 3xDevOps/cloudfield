@@ -1,18 +1,20 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { MessageRow, Participants } from '@/components/messages/message-row'
 import { Button } from '@/components/ui/button'
 import { PopoverContent } from '@/components/ui/popover'
 import { api } from '@/lib/api'
-import { clockTime, elapsed } from '@/lib/format'
+import { clockTime, elapsed, errorSentence } from '@/lib/format'
 import { stateName, stateWords } from '@/lib/status'
+import { overlapFileCount } from '@/lib/types'
 import { CardActionButton, cardAction } from '@/routes/board/card-action'
 import type { LaneEdge } from '@/routes/board/lanes/edges'
 import type { Conversation } from '@/routes/board/lanes/mail'
 import type { FamilyLane, RunLane } from '@/routes/board/lanes/model'
 import { segmentLabel } from '@/routes/board/lanes/segments'
 import { useStore } from '@/store'
-import { diffTotals } from '@/store/diff'
+import { diffTotals, notCurrentLine } from '@/store/diff'
 import { messageScopeKey, scopeMessages, useMessageList, type MessageScope } from '@/store/messages'
 
 const iso = (t: number) => new Date(t).toISOString()
@@ -51,6 +53,11 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const navigate = useStore((s) => s.navigate)
   const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0])
   const overlaps = useStore((s) => s.overlaps[run.id])
+  const overlapFiles = useStore((s) => s.overlapFiles[run.id])
+  // The server sends no distinct count to a reader who cannot reach one of the peers: the largest of the others' counts is then
+  // a lower bound, and marked as one. A server from before counts sends every path.
+  const sharedFiles = overlapFiles
+    ?? (overlaps?.some((peer) => peer.file_count !== undefined) ? `${Math.max(...overlaps.map(overlapFileCount))}+` : new Set(overlaps?.flatMap((peer) => peer.files)).size)
   const totals = diffTotals(snapshot?.files)
   const action = cardAction(card)
   const segment = at === undefined ? undefined : lane.segments.find((s) => at >= s.start && at <= s.end)
@@ -58,16 +65,18 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const words = stateWords(card, undefined, now)
   return (
     <>
-      <Header>{[agentName ?? run.harness, stateName(card), elapsed(run.created_at, lane.end)].join(' · ')}</Header>
+      <Header>{[agentName ?? run.harness, stateName(card)].join(' · ')}</Header>
       <p className="mt-0.5 text-ui font-medium break-words">{lane.title}</p>
       <Facts
         items={[
+          `Created ${clockTime(run.created_at, now)} · ${run.finished_at ? `lasted ${elapsed(run.created_at, lane.end)}` : `${elapsed(run.created_at, lane.end)} old`}`,
           words.label !== stateName(card) && words.label,
           words.detail,
           card.next,
-          run.branch && `${run.branch}${totals ? ` +${totals.additions} −${totals.deletions}` : ''}`,
+          run.branch && `${run.branch}${totals && !snapshot?.notCurrent ? ` +${totals.additions} −${totals.deletions}` : ''}`,
+          snapshot?.notCurrent && notCurrentLine(snapshot.notCurrent, now),
           pending > 0 && `${pending} ${pending === 1 ? 'input' : 'inputs'} waiting`,
-          overlaps !== undefined && overlaps.length > 0 && `Overlaps ${overlaps.length} ${overlaps.length === 1 ? 'session' : 'sessions'} on ${new Set(overlaps.flatMap((o) => o.files)).size} files`,
+          overlaps !== undefined && overlaps.length > 0 && `Overlaps ${overlaps.length} ${overlaps.length === 1 ? 'session' : 'sessions'} on ${sharedFiles} files`,
           segment && (segment.state === 'unloaded'
             ? `History before ${clockTime(iso(segment.end), now)} not loaded`
             : `${segmentLabel[segment.state]} ${clockTime(iso(segment.start), now)}–${clockTime(iso(segment.end), now)}`),
@@ -150,6 +159,26 @@ export function LaneLinks({ edges, now, onPick }: { edges: LaneEdge[]; now: numb
   )
 }
 
+/** Every file two sessions share, read when their overlap is opened: the store holds only the first few. */
+function OverlapFiles({ edge }: { edge: LaneEdge }) {
+  const [files, setFiles] = useState(edge.files ?? [])
+  const unlisted = (edge.fileCount ?? 0) > (edge.files?.length ?? 0)
+  useEffect(() => {
+    if (!unlisted) return
+    let current = true
+    api.runOverlapFiles(edge.from.run, edge.to.run).then(
+      (all) => {
+        if (current && all.length > 0) setFiles(all)
+      },
+      (err: unknown) => toast.error(errorSentence(err)),
+    )
+    return () => {
+      current = false
+    }
+  }, [edge.from.run, edge.to.run, unlisted])
+  return <div className="max-h-64 overflow-y-auto"><Facts items={files} /></div>
+}
+
 export function EdgePopover({ edge, now }: { edge: LaneEdge; now: number }) {
   return (
     <>
@@ -158,7 +187,7 @@ export function EdgePopover({ edge, now }: { edge: LaneEdge; now: number }) {
         <Participants from={edge.from.run} to={edge.to.run} />
       </div>
       {edge.messages && <MessageThread messages={edge.messages} />}
-      {edge.kind === 'overlap' && <Facts items={edge.files ?? []} />}
+      {edge.kind === 'overlap' && <OverlapFiles edge={edge} />}
     </>
   )
 }

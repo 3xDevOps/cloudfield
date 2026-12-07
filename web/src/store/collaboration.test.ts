@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRootStore } from '@/store'
-import { repliesByQuestion } from '@/store/collaboration'
+import { repliesByQuestion, sentVia } from '@/store/collaboration'
 import { evidencePacket, roomMessage } from '@/test/fixtures'
 const createdAt = '2026-08-14T10:00:00Z'
 const oldestID = '01ARZ3NDEKTSV4RRFFQ69G5FAV'
@@ -185,5 +185,12 @@ describe('repliesByQuestion', () => {
     ])
     expect([...replies.keys()]).toEqual(['q1'])
     expect(replies.get('q1')!.map((m) => m.id)).toEqual(['r1', 'r2'])
+  })
+})
+
+describe('sentVia', () => {
+  it('cuts a long connector name so the word connector stays', () => {
+    expect(sentVia('Ada', 'x'.repeat(80))).toBe(`Ada (${'x'.repeat(80)} connector)`)
+    expect(sentVia('Ada', 'x'.repeat(600))).toBe(`Ada (${'x'.repeat(79)}\u2026 connector)`)
   })
 })

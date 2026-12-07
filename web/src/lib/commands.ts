@@ -49,6 +49,7 @@ import { sameIdentity, useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
 import { optimistic, optimisticDeadlineMs, refusedByServer, type Mutation, type Outcome } from '@/store/optimistic'
 import type { PaletteDialog } from '@/store/palette'
+import { assistantSwitchOn } from '@/store/assistant'
 import { isTerminal, toRecord, type PredictionMarker, type RunRecord } from '@/store/runs'
 import type { Theme } from '@/store/ui'
 
@@ -474,7 +475,9 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Killed',
       confirm: {
         title: 'Kill this session?',
-        body: 'The agent stops immediately. Work already committed to the session branch stays.',
+        // A session that is still starting cannot be closed, and a Background session keeps no sandbox.
+        body: 'The agent stops immediately and the session normally ends as abandoned. Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.' +
+          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later relaunch.' : ''),
         action: 'Kill session',
         stopsChildren: true,
       },
@@ -620,7 +623,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   }
 
   const ask = assistantAsk(run)
-  if (ask && cap.hasMethod('assistant.status') && canLaunch({ cap, role: self.role })) {
+  if (ask && cap.hasMethod('assistant.status') && canLaunch({ cap, role: self.role }) && assistantSwitchOn(useStore.getState())) {
     list.push({
       id: 'ask-assistant',
       label: ask.label,
@@ -653,8 +656,8 @@ function finishedNow(): Partial<RunRecord> {
   return { state: '', stateChangedAt: new Date().toISOString(), stateChangedAtEstimated: true, stateChangedAtPredicted: true }
 }
 
-/** The Close dialog's choice; the server answers a repeat of a landed close as success. */
-export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Command {
+/** The Close dialog's choice; the server answers a repeat of a landed close as success. acknowledged: the boot error it was chosen over (closeAcknowledges). */
+export function closeCommand(runID: string, outcome: 'merged' | 'abandoned', acknowledged = ''): Command {
   return {
     id: `close-${outcome}`,
     label: outcome === 'merged' ? 'Merged' : 'Abandoned',
@@ -663,12 +666,12 @@ export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Co
     predict: () => ({ runID, record: { status: outcome, ...finishedNow() } }),
     // A live run is detached, committed and published before the server answers.
     slow: true,
-    perform: (d) => d.api.runClose(runID, outcome),
+    perform: (d) => d.api.runClose(runID, outcome, acknowledged),
   }
 }
 
 /** A run whose agent reported success and that its owner has not marked complete. A subsession finishes by reporting to its parent agent, so it has none of this. */
-function completable(run: RunRecord): boolean {
+export function completable(run: RunRecord): boolean {
   if (outcomeHeld(run)) return false
   return awaitsCompletion(run) || ((run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && run.review === undefined && !run.review_changed_at)
 }
@@ -702,7 +705,8 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
   const list: Command[] = [
     {
       id: 'board',
-      label: 'Open the board',
+      label: 'Open Home',
+      value: 'board',
       Icon: House,
       perform: (d) => d.navigate('board'),
     },
@@ -722,7 +726,7 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
       perform: (d) => d.navigate('settings', { section: 'connectors' }),
     })
   }
-  if (ctx.cap.hasMethod('assistant.status') && canLaunch({ cap: ctx.cap, role })) {
+  if (ctx.cap.hasMethod('assistant.status') && canLaunch({ cap: ctx.cap, role }) && assistantSwitchOn(useStore.getState())) {
     list.push({
       id: 'assistant',
       label: 'Ask Cloudfield',

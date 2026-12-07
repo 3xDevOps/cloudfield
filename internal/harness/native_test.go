@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,16 +41,27 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the native launcher runs in Linux containers, not on Windows clients")
 	}
-	for _, version := range []string{"1.18.32", "1.18.33", "2.0.18", "2.0.19", "3.0.0"} {
-		t.Run(version, func(t *testing.T) {
+	// The first line of `opencode --version`: OpenCode 2.4.4 and 2.4.5 print
+	// their name and a v before the version.
+	for printed, major := range map[string]string{
+		"1.18.32": "1", "1.18.33": "1", "1.19.6": "1",
+		"2.0.18": "2", "2.0.19": "2", "opencode v2.4.5": "2",
+		"3.0.0": "3", "opencode v3.0.0": "3",
+	} {
+		t.Run(printed, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			binary := filepath.Join(dir, "opencode")
 			// The launched process records its actual argv/environment, then
 			// exits nonzero so the wrapper must preserve exec's exit semantics.
 			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\nexit 17\n"
-			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
+			// A sibling's fork that inherits our write descriptor before its own
+			// exec makes exec of binary fail with ETXTBSY (go.dev/issue/22315),
+			// so a child process writes it.
+			write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", binary)
+			write.Stdin = strings.NewReader(script)
+			if output, err := write.CombinedOutput(); err != nil {
+				t.Fatalf("write %s: %v %s", binary, err, output)
 			}
 			const originalConfig = `{"model":"kept/model","plugin":["user-plugin",["other-plugin",{"setting":true}]],"plugins":["-aether-mailbox"],"custom":{"url":"https://example.test/x"}}`
 			env := map[string]string{"OPENCODE_CONFIG_CONTENT": originalConfig}
@@ -67,13 +79,19 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			command := native.Command(argv)
 			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "TEST_VERSION="+version, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+originalConfig)
+			// hook opencode-config, which keeps OpenCode 2's config as it is.
+			hook := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", filepath.Join(dir, "aether-internal"))
+			hook.Stdin = strings.NewReader("#!/bin/sh\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\"\n")
+			if output, hookErr := hook.CombinedOutput(); hookErr != nil {
+				t.Fatalf("write aether-internal: %v %s", hookErr, output)
+			}
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_VERSION="+printed, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+originalConfig)
 			output, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) {
 				t.Fatalf("launch result: %v %s", err, output)
 			}
-			if version == "3.0.0" {
+			if major == "3" {
 				if exit.ExitCode() != 64 {
 					t.Fatalf("unsupported major exit=%d", exit.ExitCode())
 				}
@@ -90,7 +108,7 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantArgs := argv[1:]
-			if strings.HasPrefix(version, "2.") {
+			if major == "2" {
 				wantArgs = append([]string{"--standalone"}, wantArgs...)
 			}
 			if got := strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"); !reflect.DeepEqual(got, wantArgs) {
@@ -103,7 +121,7 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.HasPrefix(version, "2.") {
+			if major == "2" {
 				if string(config) != originalConfig {
 					t.Fatal("V2 received a V1 overlay or modified user config")
 				}
@@ -181,6 +199,97 @@ func TestOpenCodeNativeInlineJSONC(t *testing.T) {
 	}
 	if env["OPENCODE_CONFIG_CONTENT"] != input {
 		t.Fatal("V2 original inline config was mutated")
+	}
+}
+
+// Until the configured model is listed, OpenCode 2's terminal starts a
+// session on the first model it lists, and it refuses --model (#2120). The
+// launcher takes OPENCODE_CONFIG_CONTENT from hook opencode-config, which
+// pins the provider, and refuses a launch the hook finds no model for.
+func TestOpenCode2LaunchTakesItsConfigFromTheHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the native launcher runs in Linux containers, not on Windows clients")
+	}
+	const refusal = "OpenCode has no default model: set `model` in `~/.config/opencode/opencode.json` or choose one in Cloudfield\n"
+	for _, tc := range []struct {
+		name, printed string
+		args          []string
+		hookExit      int
+		wantHookArgs  string
+		wantArgs      []string
+		wantConfig    string
+		wantExit      int
+		wantOutput    string
+	}{
+		{name: "fresh 2.x with a chosen model", printed: "opencode v2.4.5", args: []string{"--model", "anthropic/claude-x", "--prompt=a task"},
+			wantHookArgs: "hook opencode-config", wantArgs: []string{"--standalone", "--prompt=a task"}, wantConfig: "from the hook"},
+		{name: "resumed 2.x", printed: "opencode v2.4.5", args: []string{"--session=ses_1"},
+			wantHookArgs: "hook opencode-config --resume", wantArgs: []string{"--standalone", "--session=ses_1"}, wantConfig: "from the hook"},
+		{name: "2.x with no default model", printed: "opencode v2.4.5", args: []string{"--prompt=a task"}, hookExit: 3,
+			wantHookArgs: "hook opencode-config", wantExit: 64, wantOutput: refusal},
+		{name: "2.x with a config the hook cannot read", printed: "opencode v2.4.5", args: []string{"--prompt=a task"}, hookExit: 1,
+			wantHookArgs: "hook opencode-config", wantExit: 64, wantOutput: "the hook's reason\n"},
+		{name: "1.x", printed: "1.19.6", args: []string{"--model", "anthropic/claude-x", "--prompt=a task"},
+			wantArgs: []string{"--model", "anthropic/claude-x", "--prompt=a task"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "bin")
+			if err := os.Mkdir(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, script := range map[string]string{
+				"opencode":        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\n",
+				"aether-internal": "#!/bin/sh\nprintf '%s' \"$*\" > \"$TEST_RESULT/hook\"\nif [ \"$TEST_HOOK_EXIT\" = 1 ]; then echo \"the hook's reason\" >&2; fi\n[ \"$TEST_HOOK_EXIT\" = 0 ] || exit \"$TEST_HOOK_EXIT\"\nprintf 'from the hook'\n",
+			} {
+				write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", filepath.Join(bin, name))
+				write.Stdin = strings.NewReader(script)
+				if output, err := write.CombinedOutput(); err != nil {
+					t.Fatalf("write %s: %v %s", name, err, output)
+				}
+			}
+			p, _ := Lookup("opencode")
+			argv := append([]string{filepath.Join(bin, "opencode")}, tc.args...)
+			native, err := p.PrepareNativeLaunch(dir, argv, map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"anthropic/claude-x"}`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range native.Files {
+				if err = os.WriteFile(filepath.Join(dir, name), body, 0o444); err != nil {
+					t.Fatal(err)
+				}
+			}
+			command := native.Command(argv)
+			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "TEST_VERSION="+tc.printed, "TEST_RESULT="+dir,
+				fmt.Sprintf("TEST_HOOK_EXIT=%d", tc.hookExit), `OPENCODE_CONFIG_CONTENT={"model":"anthropic/claude-x"}`)
+			output, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if code := 0; errors.As(err, &exit) {
+				code = exit.ExitCode()
+				if code != tc.wantExit {
+					t.Fatalf("launch exited %d (%s), want %d", code, output, tc.wantExit)
+				}
+			} else if err != nil || tc.wantExit != 0 {
+				t.Fatalf("launch: %v %s, want exit %d", err, output, tc.wantExit)
+			}
+			if string(output) != tc.wantOutput {
+				t.Errorf("launch printed %q, want %q", output, tc.wantOutput)
+			}
+			if hook, _ := os.ReadFile(filepath.Join(dir, "hook")); string(hook) != tc.wantHookArgs {
+				t.Errorf("hook ran as %q, want %q", hook, tc.wantHookArgs)
+			}
+			args, _ := os.ReadFile(filepath.Join(dir, "argv"))
+			if got := strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"); tc.wantArgs != nil && !reflect.DeepEqual(got, tc.wantArgs) || tc.wantArgs == nil && len(args) != 0 {
+				t.Errorf("OpenCode ran with %q, want %q", got, tc.wantArgs)
+			}
+			if tc.wantConfig != "" {
+				if config, _ := os.ReadFile(filepath.Join(dir, "config")); string(config) != tc.wantConfig {
+					t.Errorf("OpenCode got OPENCODE_CONFIG_CONTENT %q, want %q", config, tc.wantConfig)
+				}
+			}
+		})
 	}
 }
 

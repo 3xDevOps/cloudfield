@@ -18,7 +18,7 @@ func runSwitch(args []string) error {
 	}
 	wire, err := parseLaunchMode(*mode)
 	if err != nil || wire == "headless" || fs.NArg() != 0 {
-		return errors.New(runSwitchUsage)
+		return errors.New(named(runSwitchUsage))
 	}
 	return withControl(func(c *protocol.Client) error {
 		var res protocol.RunResult

@@ -73,12 +73,12 @@ func populate(t *testing.T, dir string) {
 		owner    edgeproto.Account
 	}{{testServer, "workstation", octo}, {testServer2, "lab", mona}} {
 		if err = s.RecordClaim(ctx, c.id, c.name, edgeproto.PolicyAccount, edgeproto.AccountPrincipal(c.owner),
-			edgestore.Enrollment{RelayOrigin: pairRelayA, AgentVersion: "v0.9.0", At: enrolledAt}, now); err != nil {
+			edgestore.Enrollment{RelayOrigin: pairRelayA, AgentVersion: "v0.9.0", At: enrolledAt}, now, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err = s.EnrollServer(ctx, testServer, "workstation", edgeproto.PolicyAccount,
-		edgestore.Enrollment{RelayOrigin: pairRelayB, AgentVersion: "v0.9.1", At: enrolledAt}); err != nil {
+	if _, _, _, err = s.EnrollServer(ctx, testServer, "workstation", edgeproto.PolicyAccount,
+		edgestore.Enrollment{RelayOrigin: pairRelayB, AgentVersion: "v0.9.1", At: enrolledAt}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.DropOwner(ctx, testServer2); err != nil {
@@ -317,7 +317,7 @@ func TestRetiringQuotesNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = s.RecordClaim(ctx, testServer, "lab\u202eexe.txt\x7f", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(octo),
-		edgestore.Enrollment{RelayOrigin: pairRelayA, AgentVersion: "v1\u200b", At: enrolledAt}, time.Now()); err != nil {
+		edgestore.Enrollment{RelayOrigin: pairRelayA, AgentVersion: "v1\u200b", At: enrolledAt}, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.StopRecording(ctx, recordingSince.Add(24*time.Hour)); err != nil {

@@ -69,10 +69,13 @@ func (s *Server) workspaceMirrorStatus(ctx context.Context, _ domain.MemberID, p
 	return protocol.WorkspaceMirrorResultFromDomain(result.Mirror, true, result.PublicKey, result.Warning), nil
 }
 
-func (s *Server) workspaceMirrorWarm(ctx context.Context, _ domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+func (s *Server) workspaceMirrorWarm(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.WorkspaceMirrorParams](params)
 	if perr != nil {
 		return nil, perr
+	}
+	if s.cfg.Runs != nil {
+		s.cfg.Runs.SpareAhead(member, domain.WorkspaceID(p.WorkspaceID))
 	}
 	svc, perr := s.mirrors()
 	if perr != nil {

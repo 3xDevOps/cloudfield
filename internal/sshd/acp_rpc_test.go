@@ -174,6 +174,10 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return f.acpPending[run]
 }
 
+func (f *fakeRuns) ACPPendingReplayed(_ context.Context, run domain.RunID) ([]acphost.Request, error) {
+	return f.ACPPending(run), nil
+}
+
 func (f *fakeRuns) ACPAnswer(run domain.RunID, requestID, optionID string, values map[string]any) error {
 	return f.record(fmt.Sprintf("acp.answer:%s:%s:%s:%v", run, requestID, optionID, values))
 }

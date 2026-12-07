@@ -10,7 +10,9 @@ import (
 	"os"
 	"path"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
@@ -43,15 +46,33 @@ const (
 // beneath its share without following a symlink, nothing but regular files
 // and directories is opened, a read-only share is never written, device
 // nodes are never created, and new files get cfg's owner and no set-ID bits.
-func Serve(l net.Listener, cfg Config) error {
-	s := newServer(cfg)
+// While the data filesystem is below reserve, no file takes more space than
+// it has held. Unless held is "", the file held says whether the VM holds
+// a lock, until Serve returns and removes it.
+func Serve(l net.Listener, cfg Config, reserve Reserve, held string) error {
+	s := newServer(cfg, reserve)
 	defer s.close()
+	if held != "" {
+		s.mark(held)
+	}
+	ticks := time.NewTicker(leaseTick)
+	defer ticks.Stop()
+	stop := make(chan struct{})
+	defer close(stop)
+	go s.lease(ticks.C, stop, time.Now)
+	k := newKept()
+	return newGRPC(s, k, s.gate(k.service), k.intercept).Serve(l)
+}
+
+// newGRPC serves s through k and interceptors, the first outermost.
+func newGRPC(s *server, k *kept, interceptors ...grpc.UnaryServerInterceptor) *grpc.Server {
 	g := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxRequest), grpc.MaxSendMsgSize(maxMessage), grpc.MaxConcurrentStreams(maxStreams),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+		grpc.StatsHandler(k), grpc.ChainUnaryInterceptor(interceptors...),
 	)
 	guestpb.RegisterHomeServer(g, s)
-	return g.Serve(l)
+	return g
 }
 
 type server struct {
@@ -59,9 +80,34 @@ type server struct {
 	shares   []share
 	uid, gid int
 	started  time.Time
+	space    space
 
+	// mu guards both what each handle id names and every lock, so a lock
+	// call sees one binding of its handle and retiring an open file ends
+	// all of its locks.
 	mu      sync.Mutex
 	handles map[uint64]*openFile
+	locks   locks
+	marker  marker
+	// markerGap is the constant markerGap; tests shorten it.
+	markerGap time.Duration
+
+	// waitSlice bounds one waiting Lock call; waiting counts them.
+	waitSlice time.Duration
+	waiting   atomic.Int32
+	// lockSeq numbers the lock calls in the order they ran under mu.
+	lockSeq uint64
+	// lockGen counts from 1 and goes up at each lapse of the lease; silent
+	// is the leaseTicks since the last lock call, lastTick when the last
+	// one was counted, and notBefore the end of the grace after a stall
+	// of the service itself.
+	lockGen             uint64
+	silent              int
+	lastTick, notBefore time.Time
+	// genMu is held for reading by each call the gate lets through while
+	// it runs, and for writing by a lapse, which alone moves lockGen; it is
+	// taken before mu.
+	genMu sync.RWMutex
 }
 
 // share holds its source open from the start, as a bind mount would. A
@@ -70,13 +116,18 @@ type share struct {
 	Share
 	fd    int
 	errno syscall.Errno
+	index uint32
 }
 
-func newServer(cfg Config) *server {
-	s := &server{uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}}
-	for _, sh := range cfg.Shares {
+func newServer(cfg Config, reserve Reserve) *server {
+	s := &server{
+		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second, lockGen: 1, markerGap: markerGap,
+		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
+		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
+	}
+	for i, sh := range cfg.Shares {
 		fd, err := unix.Open(sh.Source, unix.O_PATH|unix.O_CLOEXEC, 0)
-		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err)})
+		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err), index: uint32(i)})
 	}
 	return s
 }
@@ -89,6 +140,8 @@ func (s *server) close() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.locks.close()
+	s.unmark()
 	for id, f := range s.handles {
 		_ = f.Close()
 		delete(s.handles, id)
@@ -265,7 +318,7 @@ func (s *server) Getattr(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 }
 
 func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryReply {
-	if p == "" {
+	if h == nil && p == "" {
 		return &guestpb.HomeEntryReply{Attr: s.rootAttr()}
 	}
 	if h != nil {
@@ -310,8 +363,11 @@ func (s *server) writable(e *entry) syscall.Errno {
 }
 
 func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*guestpb.HomeEntryReply, error) {
-	if f := s.known(req.GetHandle()); f != nil {
-		return s.entryReply(f.setattr(req)), nil
+	switch f, errno := s.known(req.GetHandle()); {
+	case errno != 0:
+		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+	case f != nil:
+		return s.entryReply(f.setattr(&s.space, req)), nil
 	}
 	if req.GetPath() == "" {
 		return &guestpb.HomeEntryReply{Errno: int32(unix.EPERM)}, nil
@@ -324,7 +380,7 @@ func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*g
 	if errno = s.writable(e); errno != 0 {
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
-	return s.entryReply(e.statAfter(e.setattr(req))), nil
+	return s.entryReply(e.statAfter(e.setattr(&s.space, req))), nil
 }
 
 // statAfter returns e's attributes after an operation that ended in errno.
@@ -355,7 +411,7 @@ func times(req *guestpb.HomeSetattrRequest) []unix.Timespec {
 	return ts
 }
 
-func (e *entry) setattr(req *guestpb.HomeSetattrRequest) syscall.Errno {
+func (e *entry) setattr(sp *space, req *guestpb.HomeSetattrRequest) syscall.Errno {
 	obj, errno := e.object()
 	if errno != 0 {
 		return errno
@@ -371,10 +427,10 @@ func (e *entry) setattr(req *guestpb.HomeSetattrRequest) syscall.Errno {
 		if errno != 0 {
 			return errno
 		}
-		err := f.Truncate(int64(req.GetSize()))
+		errno = withFD(f, func(fd int) syscall.Errno { return sp.truncate(fd, int64(req.GetSize())) })
 		_ = f.Close()
-		if err != nil {
-			return errnoOf(err)
+		if errno != 0 {
+			return errno
 		}
 	}
 	if req.Mode != nil && !link {
@@ -484,6 +540,24 @@ func (s *server) created(e *entry, mode uint32) syscall.Errno {
 	return errnoOf(unix.Fchmodat(unix.AT_FDCWD, procPath(obj), mode&0o1777, 0))
 }
 
+// holdsPin reports whether rel in sh is a directory that holds another
+// share's pinned subpath under the same source, which no request may rename
+// or remove: the login share is served beneath the home, so its directory is
+// reachable through the home share's own binds, past the pin on the file.
+func (s *server) holdsPin(sh *share, rel string) bool {
+	full := path.Join(sh.Subpath, rel)
+	for i := range s.shares {
+		o := &s.shares[i]
+		if o == sh || o.Subpath == "" || o.Source != sh.Source {
+			continue
+		}
+		if strings.HasPrefix(o.Subpath, full+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // mutable resolves a path whose directory entry a request changes.
 func (s *server) mutable(p string) (*entry, syscall.Errno) {
 	e, errno := s.resolve(p)
@@ -497,6 +571,11 @@ func (s *server) mutable(p string) (*entry, syscall.Errno) {
 	if errno = s.writable(e); errno != 0 {
 		e.close()
 		return nil, errno
+	}
+	_, rel, _ := split(p, len(s.shares))
+	if s.holdsPin(e.share, rel) {
+		e.close()
+		return nil, unix.EBUSY
 	}
 	return e, 0
 }

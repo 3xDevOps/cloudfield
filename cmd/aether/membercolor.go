@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -14,7 +15,7 @@ import (
 // your own attribution color, or (super admins only) another member's.
 func memberColor(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: cloudfield member color <#rrggbb> [member-id]")
+		return errors.New(named("usage: cloudfield member color <#rrggbb> [member-id]"))
 	}
 	color := args[0]
 	memberID := ""

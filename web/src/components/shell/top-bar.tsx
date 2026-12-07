@@ -11,6 +11,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { AssistantButton } from '@/components/assistant/button'
 import { surfaces } from '@/lib/surfaces'
 import { cn } from '@/lib/utils'
+import { releaseOf } from '@/lib/version'
 import { SessionsViewSwitch } from '@/routes/sessions'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -25,6 +26,7 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
   const desktop = desktopBridge()
   const mobile = useIsMobile()
   const collapsed = useStore((s) => s.sidebarCollapsed)
+  const version = useStore((s) => s.info?.server_version)
   const header = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const element = header.current
@@ -50,17 +52,18 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
             desktop.controls?.showMenu?.(event.clientX, event.clientY)
           })}
           className={cn(
-            'flex min-h-11 flex-wrap items-center gap-x-2 px-2 coarse:min-h-12',
+            'flex min-h-10 flex-wrap items-center gap-x-2 px-2 coarse:min-h-12',
             desktop && 'flex-nowrap select-none [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
             desktop?.platform === 'darwin' && 'pl-20',
           )}
         >
-          <div className="flex shrink-0 items-center">
-            <img src="/cloudfield-mark.svg" alt="Cloudfield" width={28} height={28} className="hidden dark:block" />
-            <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={28} height={28} className="dark:hidden" />
-          </div>
           {navigation && <HeaderNavigation />}
           {navigation && collapsed && <AssistantButton />}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <img src="/cloudfield-mark.svg" alt="Cloudfield" width={24} height={24} className="hidden dark:block" />
+            <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={24} height={24} className="dark:hidden" />
+            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums [-webkit-app-region:no-drag]">{releaseOf(version) ?? 'dev'}</span>}
+          </div>
           <WindowControls />
         </div>
       )}

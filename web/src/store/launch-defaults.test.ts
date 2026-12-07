@@ -16,6 +16,12 @@ beforeEach(() => {
 })
 
 describe('saved launch defaults', () => {
+  it('shares one read among reads that mount together, such as several Needs you cards', async () => {
+    const hooks = [renderHook(() => useLaunchDefaultsRead()), renderHook(() => useLaunchDefaultsRead()), renderHook(() => useLaunchDefaultsRead())]
+    await waitFor(() => expect(hooks.every((hook) => hook.result.current.fresh)).toBe(true))
+    expect(api.launchDefaultsGet).toHaveBeenCalledOnce()
+  })
+
   it('saves a Default mode change without changing the preselected agent', async () => {
     rememberChoice('codex', 'tui', undefined, false)
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({

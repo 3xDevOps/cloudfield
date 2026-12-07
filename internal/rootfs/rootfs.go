@@ -3,12 +3,23 @@
 package rootfs
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"strings"
 )
+
+// ErrWrongType is the cause of an error for a path component that is a
+// symlink, or not the directory or regular file asked for.
+var ErrWrongType = errors.New("rootfs: wrong file type")
+
+type wrongTypeError string
+
+func (e wrongTypeError) Error() string { return string(e) }
+
+func (wrongTypeError) Unwrap() error { return ErrWrongType }
 
 // OpenRoot opens name beneath parent one component at a time. Every component
 // is opened as a directory without following a symlink, and the descriptor
@@ -35,7 +46,7 @@ func OpenRoot(parent *os.Root, name string) (*os.Root, error) {
 		}
 		if before.Mode()&os.ModeSymlink != 0 || !before.IsDir() {
 			closeOwned(current, owned)
-			return nil, fmt.Errorf("rootfs: %q is not a directory", part)
+			return nil, wrongTypeError(fmt.Sprintf("rootfs: %q is not a directory", part))
 		}
 
 		handled, err := openDirectory(current, part)
@@ -111,10 +122,10 @@ func Open(parent *os.Root, name string) (*os.File, error) {
 		return nil, fmt.Errorf("rootfs: inspect file %q: %w", name, err)
 	}
 	if before.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("rootfs: %q is a symlink", name)
+		return nil, wrongTypeError(fmt.Sprintf("rootfs: %q is a symlink", name))
 	}
 	if before.Mode()&os.ModeNamedPipe != 0 || !before.Mode().IsRegular() {
-		return nil, fmt.Errorf("rootfs: %q is not a regular file", name)
+		return nil, wrongTypeError(fmt.Sprintf("rootfs: %q is not a regular file", name))
 	}
 
 	f, err := openRegular(pinned, leaf)

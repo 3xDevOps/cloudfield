@@ -9,13 +9,14 @@
 # builds or serves it. go covers the Go unit and lint jobs: everything
 # except web/, docs/, android/ and root-level Markdown files, other than the
 # Go files there and the files Go code checks (web/public,
-# agent-glyph.tsx, docs/agents.md, docs/harnesses.md). caches covers every file a cache key in .github/ hashes, every
+# agent-glyph.tsx, docs/agents.md, docs/harnesses.md, docs/install.md). caches covers every file a cache key in .github/ hashes, every
 # file the cached browser and standard image builds copy in, and .github/
 # itself, which names the keys; any other path is outside it. vm covers what
 # make test-kvm builds, boots or runs: the VM packages, every package the
 # guest helper compiles, the guest kernel, the KVM tests, the runtime
 # helpers the VM engine shares with Docker, the dependencies, the VM files
-# other packages name vm*.go or *_vm.go, vm.mk, kvm.yml and the vm install
+# other packages name vm*.go or *_vm.go, the scheduler files that restart a
+# killed agent and start its keeper, vm.mk, kvm.yml and the vm install
 # command the job runs; any other path is outside it. false only when at
 # least one path is present and every path is in the unrelated set for the
 # mode. Empty input prints true. Blank lines are ignored. For web and go, a
@@ -51,7 +52,7 @@ web() {
 go() {
 	case $1 in
 	web/*.go | docs/*.go | android/*.go | web/public/* | web/src/components/ui/agent-glyph.tsx | \
-		docs/agents.md | docs/harnesses.md | \
+		docs/agents.md | docs/harnesses.md | docs/install.md | \
 		go.mod | go.sum | Makefile | scripts/ci-classify-* | \
 		.github/actions/* | .github/workflows/ci.yml)
 		return 0
@@ -82,10 +83,11 @@ vm() {
 	case $1 in
 	internal/runtime/vm/* | internal/guest/* | internal/vmimage/* | internal/ompbroker/* | images/kernel/* | \
 		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/egress/* | \
-		internal/gitengine/* | internal/rootfs/* | internal/sysstats/* | \
+		internal/gitengine/* | internal/gitview/* | internal/hostcall/* | internal/hostproto/hostpb/* | internal/hosthome/* | internal/rootfs/* | internal/sysstats/* | \
 		internal/*/kvm*_test.go | internal/runtime/session.go | internal/runtime/stream.go | \
 		internal/runtime/managed_exec.go | internal/runtime/docker_image.go | internal/runtime/docker_cgroup.go | \
 		internal/*/vm*.go | internal/*/*_vm.go | internal/*/*_vm_test.go | go.mod | go.sum | \
+		internal/scheduler/acp_end.go | internal/scheduler/acp_keeper.go | \
 		vm.mk | .github/workflows/kvm.yml | cmd/aether-server/vm.go)
 		return 0
 		;;

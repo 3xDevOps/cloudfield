@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,7 +23,7 @@ import (
 )
 
 const (
-	retainedCloseReason       = "closed; retained container"
+	retainedCloseReason       = "closed" + domain.RetainedReasonSuffix
 	retainedExpiredReason     = "retained container expired"
 	retainedUnavailableReason = "retained container unavailable"
 	retainedReclaimedReason   = "retained container reclaimed for disk space"
@@ -109,6 +111,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		// normal recovery, otherwise a natural exit leaves the row stranded.
 		s.startSupervision(entry)
 	}
+	if err = s.cfg.Store.CheckLiveSessionLimit(ctx, old.MemberID); err != nil {
+		return nil, err
+	}
 	if old.HomeMemberID == "" && old.MemberID != old.AccountMember() {
 		return nil, fmt.Errorf("%w: session %s predates the narrowed account share, and its container still mounts the account owner's whole home; it stays closed, so launch a new session",
 			ErrInvalidTransition, run)
@@ -118,6 +123,11 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	// A save under way finishes first, so the wake is measured on the memory
 	// it wrote. A sleep that finishes before the lock is taken makes the run
 	// reserve and take it again.
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer admitted()
 	s.mu.Lock()
 	entry.relaunching++
 	s.mu.Unlock()
@@ -142,7 +152,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 			}
 		}
 		if asleep && !reserved {
-			release, capErr := s.reserveWake(ctx, run, cid)
+			release, capErr := s.reserveWake(ctx, run, cid, true)
 			if capErr != nil {
 				return nil, capErr
 			}
@@ -200,9 +210,16 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	// Re-read so a stale snapshot cannot clobber metadata. The sidecar's
 	// closing report and turn end are cleared on disk before the row reopens,
 	// so a crash after promotion cannot re-arm the reopened run with them.
+	// The limit is read again here, after any wait for a sleep or for
+	// admission, so a refusal from the row's own check below is rare; that
+	// refusal puts back what this clears.
+	if err = s.cfg.Store.CheckLiveSessionLimit(ctx, fresh.MemberID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	s.mu.Lock()
 	sameEntry := s.runs[run] == entry
+	reported, idleReason, idleShown, agentReport, parkedAt, relaunchedAt := entry.reported, entry.idleReason, entry.idleShown, entry.agentReport, entry.parkedAt, entry.relaunchedAt
 	var clearErr error
 	if sameEntry {
 		entry.reported = ""
@@ -217,9 +234,6 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	}
 	if clearErr != nil {
 		return nil, fmt.Errorf("scheduler: relaunch: clear the reported outcome: %w", clearErr)
-	}
-	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
-		return nil, err
 	}
 	// archiveMu serializes this re-read-then-promote against SetArchived
 	// so the two can never interleave. s.mu does the same against Seen, so
@@ -264,6 +278,13 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		runningRow.ArchivedAt = nil
 	}
 	if updateErr := s.cfg.Store.UpdateRun(ctx, &runningRow); updateErr != nil {
+		// A row the limit refused stays closed, as the session was before.
+		if limit := (*store.LiveSessionLimitError)(nil); errors.As(updateErr, &limit) && s.runs[run] == entry {
+			entry.reported, entry.idleReason, entry.idleShown, entry.agentReport, entry.parkedAt, entry.relaunchedAt = reported, idleReason, idleShown, agentReport, parkedAt, relaunchedAt
+			if restoreErr := s.writeSidecar(entry.sidecar()); restoreErr != nil {
+				updateErr = errors.Join(updateErr, fmt.Errorf("scheduler: restore the closed session's sidecar after a failed relaunch: %w", restoreErr))
+			}
+		}
 		if wasArchived {
 			// No restore was published, so clients still show the run as
 			// archived; put the original timer back to match.
@@ -281,10 +302,16 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	}
 	s.archiveMu.Unlock()
 	// A relaunch is a new execution lifetime even when the same container is
-	// thawed. Its callbacks must not inherit an idle hold or unanswered input.
+	// thawed. Its callbacks must not inherit an idle hold. A thawed agent
+	// still shows the requests it had open. A closed session that slept kept
+	// no memory: its agent starts again without them, and a rollback must
+	// not save them.
 	s.mu.Lock()
 	entry.agentReport = agentstatus.Report{}
-	entry.pendingInputs = nil
+	if asleep {
+		entry.pendingInputs = nil
+		dropSudoLocked(entry, "the session was relaunched, so this command's request was withdrawn")
+	}
 	entry.inputPublishPending = false
 	entry.parkedAt, entry.postParkActivity = time.Time{}, time.Time{}
 	s.mu.Unlock()
@@ -379,6 +406,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 			}
 			return joinRollback(fmt.Errorf("scheduler: relaunch rollback row: %w", rowErr), restoreErr)
 		}
+		s.judgeExposed(ctx, run, terminalRow.Status)
 		// UpdateRun cleared outcome_unseen and set finish_unopened with the
 		// status change; an outcome the owner had not seen is still unseen,
 		// and a finish a member had opened is still opened.
@@ -405,6 +433,24 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		return joinRollback(unseenErr, unopenedErr)
 	}
 
+	// Only a relaunch the row took ends the waits: a refused one leaves
+	// them as the closed session had them.
+	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
+		return nil, rollback(err)
+	}
+	// A sleeping session's VM is restored or started from its disk: a
+	// restored agent survives, and a start from the disk gives the pack
+	// in its command (setBootCommand).
+	// Nothing in the sandbox runs again before its files hold no pack it
+	// must not read.
+	if err = s.clearForeignPack(ctx, entry); err != nil {
+		return nil, rollback(err)
+	}
+	if !paused || !asleep {
+		if err = s.packStandardSurviving(ctx, entry); err != nil {
+			return nil, rollback(err)
+		}
+	}
 	if paused && asleep {
 		if !reserved {
 			return nil, rollback(retainedTransitionError())
@@ -428,7 +474,13 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 			}
 			return nil, rolledBack
 		}
+		defer s.endStartPriority(cid)
 		resumed = true
+		if how.restored {
+			if err = s.packStandardSurviving(ctx, entry); err != nil {
+				return nil, rollback(err)
+			}
+		}
 	} else if paused {
 		if resumeErr := s.cfg.Runtime.Resume(ctx, cid); resumeErr != nil {
 			return nil, rollback(errors.Join(retainedTransitionError(), resumeErr))
@@ -473,9 +525,11 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.retained = false
 	entry.retainedUntil = nil
 	entry.paused = false
-	entry.asleepSince, entry.wakeErr = time.Time{}, nil
+	entry.asleepSince, entry.wakeErr, entry.wakeErrSince, entry.loadErr = time.Time{}, nil, time.Time{}, ""
 	entry.destroyPending = false
 	entry.cleanupError = ""
+	entry.captureRetry, entry.captureWaived = cleanupRetry{}, false
+	entry.inputPublishPending = len(entry.inputs()) != 0
 	s.publish(ctx, events.Event{
 		WorkspaceID: fresh.WorkspaceID,
 		RunID:       run,
@@ -484,6 +538,16 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	})
 	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
 		slog.Warn("scheduler: clear retained sidecar after relaunch", "run", run, "error", werr)
+	}
+	if entry.inputPublishPending {
+		if rerr := s.refreshActivityLocked(ctx, entry); rerr != nil {
+			slog.Warn("scheduler: show the relaunched session's open requests", "run", run, "error", rerr)
+		} else if shown, gerr := s.cfg.Store.GetRun(ctx, run); gerr == nil {
+			runningRow = *shown
+		}
+		if perr := s.publishPendingInputLocked(ctx, entry); perr != nil {
+			slog.Warn("scheduler: publish the relaunched session's open requests", "run", run, "error", perr)
+		}
 	}
 	s.publishRetentionLocked(run)
 	s.mu.Unlock()
@@ -696,6 +760,15 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
+	// Before anything is published about a spare the last server left.
+	if hider, hides := s.cfg.Bus.(runHider); hides {
+		for _, r := range active {
+			if r.Spare {
+				hider.Hide(r.ID)
+			}
+		}
+	}
+	active = slices.DeleteFunc(active, elsewhere)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
@@ -737,6 +810,15 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}
+	// The new process can try a wake again only now.
+	s.mu.Lock()
+	grace := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
+	for _, entry := range s.runs {
+		if !entry.parkedSince.IsZero() && entry.parkedSince.Before(grace) {
+			entry.parkedSince = grace
+		}
+	}
+	s.mu.Unlock()
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
 	s.cleanupTerminalCreationKeyContainers(ctx)
@@ -796,7 +878,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
 		}
-		if !r.Status.Terminal() {
+		if !r.Status.Terminal() || elsewhere(r) {
 			continue
 		}
 		// Hold the same ownership lock as Relaunch through the durable clamp.
@@ -996,7 +1078,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 			continue
 		}
 		for _, r := range runs {
-			if !r.Status.Terminal() {
+			if !r.Status.Terminal() || elsewhere(r) {
 				continue
 			}
 			if _, err := os.Stat(s.sidecarPath(r.ID)); err == nil || !os.IsNotExist(err) {
@@ -1047,7 +1129,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 			}
 			if captureErr := s.captureFinishEvidence(ctx, r.ID, r.Status, identity); captureErr != nil {
 				logEvidenceFailure(r.ID, captureErr)
-				s.persistEvidencePending(r.ID, identity)
+				s.persistEvidencePending(r.ID, identity, captureErr)
 				owner.lifecycleMu.Unlock()
 				continue
 			}
@@ -1270,6 +1352,11 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	return nil
 }
 func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, task string) error {
+	ctx, release, err := s.holdRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: load run before recovery snapshot", "run", run, "error", err)
@@ -1282,17 +1369,9 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 		return s.preserveRecoveryEvidence(ctx, r)
 	}
 	var committed, published string
-	if r.Worktree != "" {
-		var commitErr error
-		committed, commitErr = s.commitAll(ctx, run, "wip: "+taskLine(task))
-		if commitErr != nil {
-			slog.Warn("scheduler: wip commit during recovery", "run", run, "error", commitErr)
-		}
-		var publishErr error
-		published, publishErr = s.cfg.Git.PublishRunBranch(ctx, run)
-		if publishErr != nil {
-			slog.Warn("scheduler: publish branch during recovery", "run", run, "error", publishErr)
-		}
+	if r.Worktree != "" && !r.Spare {
+		res := s.commitAndPublish(ctx, run, "wip: "+taskLine(task))
+		committed, published = res.committed, res.published
 	}
 	// PublishRunBranch returns the authoritative bare-branch tip. If that
 	// boundary failed, the local commit is the strongest durable identity;
@@ -1315,12 +1394,27 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 	if err := s.persistEvidenceIdentity(run, identity); err != nil {
 		return err
 	}
-	if captureErr := s.captureFinishEvidence(ctx, run, domain.RunInterrupted, identity); captureErr != nil {
-		logEvidenceFailure(run, captureErr)
-		s.persistEvidencePending(run, identity)
-		return captureErr
+	return s.captureRecovery(ctx, run, domain.RunInterrupted, identity)
+}
+
+// captureRecovery captures run's final state before a recovery path removes
+// its sandbox, through captureRetained's bounded tries while run has an
+// owner.
+func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outcome domain.RunStatus, identity string) error {
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	var err error
+	if entry != nil {
+		err = s.captureRetained(ctx, entry, outcome, identity)
+	} else {
+		err = s.captureFinishEvidence(ctx, run, outcome, identity)
+		logEvidenceFailure(run, err)
 	}
-	return nil
+	if err != nil {
+		s.persistEvidencePending(run, identity, err)
+	}
+	return err
 }
 
 // recoverUnstarted destroys any container before interrupting, or a live
@@ -1465,11 +1559,14 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	// recorded the account and the run carries on where it was.
 	if swap := sc.AccountSwap; swap != nil {
 		switch {
+		case sc.ContainerID == swap.Container && swap.Sending:
+			// The agent may be working on the continuation; sending it again
+			// would repeat it, so the session only says it may be missing.
+			// The driver takes the conversation up and drops the marker.
+			s.acp.switchNotice(r.ID, "warning", "The continuation prompt may not have been delivered",
+				"The session moved to "+s.accountLabel(ctx, swap.to(), r.Harness)+"; the continuation prompt may not have been delivered.")
 		case sc.ContainerID == swap.Container:
-			if swap.Sending {
-				s.acp.switchNotice(r.ID, "warning", "Session switched", "The handoff message may not have been delivered.")
-			}
-			if swap.Continuation == "" || swap.Sending {
+			if swap.Continuation == "" {
 				s.dropAccountSwap(r.ID, &sc)
 			}
 		case r.Account() == swap.to() && (swap.Agent == "" || r.Harness == swap.Agent):
@@ -1512,6 +1609,16 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.didNotSurvive(ctx, r, cid)
 		return
 	case inspectErr == nil:
+		if s.leaveSpareHalted(ctx, r, sc, cid) {
+			return
+		}
+		// Any other spare the last server left halted runs again, to be
+		// removed as one that ran.
+		if vms, halts := s.cfg.Runtime.(runtime.HaltRuntime); halts && r.Spare && vms.Halted(ctx, cid) {
+			if err := vms.Unhalt(ctx, cid); err != nil {
+				slog.Warn("scheduler: recovery: run a halted spare session again", "run", r.ID, "error", err)
+			}
+		}
 		s.attachAndSupervise(ctx, r, sc, cid)
 		return
 	case ctx.Err() != nil:
@@ -1628,12 +1735,7 @@ func (s *Scheduler) preserveRecoveryEvidence(ctx context.Context, run *domain.Ru
 		s.recordRunCleanupError(run.ID, cleanupStateError)
 		return err
 	}
-	if err := s.captureFinishEvidence(ctx, run.ID, run.Status, identity); err != nil {
-		logEvidenceFailure(run.ID, err)
-		s.persistEvidencePending(run.ID, identity)
-		return err
-	}
-	return nil
+	return s.captureRecovery(ctx, run.ID, run.Status, identity)
 }
 
 func (s *Scheduler) cleanupLeftoverContainer(ctx context.Context, cid runtime.ID, run domain.RunID) error {
@@ -1888,6 +1990,19 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		if werr := s.cfg.Git.StartDiffWatch(ctx, r.WorkspaceID, r.ID); werr != nil {
 			slog.Warn("scheduler: restart diff watch", "run", r.ID, "error", werr)
 		}
+		// The agent survived the restart: a file that cannot be rewritten
+		// is taken out, and the agent goes on without it. One that cannot
+		// be taken out either leaves the session to the next start, its
+		// container kept.
+		if rerr := s.packStandardSurviving(ctx, entry); rerr != nil {
+			if errors.Is(rerr, errContextStayed) {
+				_ = att.Close()
+				s.cfg.Git.StopDiffWatch(r.ID)
+				s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "session not taken up after the restart: "+rerr.Error())
+				return
+			}
+			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "instructions file not rewritten: "+rerr.Error())
+		}
 		if serr := s.resumeRecoveredAgent(ctx, entry, att); serr != nil {
 			_ = att.Close()
 			s.cfg.Git.StopDiffWatch(r.ID)
@@ -1925,6 +2040,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		started = *r.StartedAt
 	}
 	var pendingInputs []domain.RunInputRequest
+	var inputOpened map[domain.RunInputRequest]time.Time
 	var inputPublishPending bool
 	if !r.Status.Terminal() && !sc.ExitObserved && !sc.DestroyPending &&
 		r.StartedAt != nil && sc.InputStartedAt != nil && sc.InputStartedAt.Equal(*r.StartedAt) {
@@ -1932,6 +2048,16 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		if err := domain.ValidateRunInputUpdates(updates); err == nil {
 			pendingInputs, _ = reduceRunInputs(nil, updates)
 			inputPublishPending = sc.InputPublishPending
+			// An older sidecar has no times: its requests opened, as far
+			// as this process knows, now.
+			inputOpened = stampInputs(nil, nil, time.Now().UTC(), nil, pendingInputs)
+			if len(sc.InputOpenedAt) == len(sc.PendingInputs) {
+				for i, request := range sc.PendingInputs {
+					if _, ok := inputOpened[request]; ok {
+						inputOpened[request] = sc.InputOpenedAt[i]
+					}
+				}
+			}
 		} else {
 			slog.Warn("scheduler: discard invalid input sidecar", "run", r.ID, "error", err)
 		}
@@ -1980,7 +2106,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	if sc.IdleShown && (r.Status != domain.RunNeedsAttention || r.Reason != publicRunStatusReason(sc.IdleReason)) {
+	// A broken wait's reason, or the turnEndedReason of an outranked one,
+	// stands in for a shown wait, never for another outcome.
+	shownWait, _, _ := cutWaiting(sc.IdleReason)
+	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
+		r.Reason != publicRunStatusReason(sc.IdleReason) &&
+			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && r.Reason != turnEndedReason)) {
 		sc.IdleShown = false
 	}
 	var asleepSince time.Time
@@ -1991,6 +2122,36 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.WakeError != "" {
 		wakeErr = errors.New(sc.WakeError)
 	}
+	// status_changed_at is no earlier than the turn's end and survives a
+	// restart, and the restart's own retry of a wake gets restartWakeGrace.
+	// A run already stalled keeps its stall and the item its reason names.
+	parkedSince := time.Now().UTC().Add(restartWakeGrace - owedWakeAfter)
+	var owed, behind string
+	var stalled domain.Stall
+	if sc.StalledReason == r.Reason {
+		stalled = sc.Stalled
+	}
+	switch {
+	case stalled == domain.StallMessageBehindTurn:
+		parkedSince, behind = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+	case stalled == domain.StallOwedWake:
+		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
+		parkedSince = *r.StatusChangedAt
+	}
+	// An adopted Enhanced session replays the start notice of the turn a
+	// stall parked, stamped a little later than the notice recorded here.
+	// Any turn that started before this restart is that turn still, and
+	// its notice says nothing new.
+	var stallTurn time.Time
+	if acp && r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || strings.HasPrefix(r.Reason, stalledReasonPrefix)) {
+		stallTurn = time.Now().UTC()
+	}
+	// Only an Enhanced session is adopted, and replays its requests.
+	var inputRestored map[domain.RunInputRequest]time.Time
+	if acp {
+		inputRestored = maps.Clone(inputOpened)
+	}
 	return &supervised{
 		runID: r.ID,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -2000,12 +2161,16 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		memberID:       r.HomeMember(),
 		loginMember:    domain.MemberID(sc.LoginMember),
 		loginID:        sc.LoginID,
+		account:        r.Account(),
 		verifiedLogins: sc.VerifiedLogins,
+		restricted:     sc.Restricted,
 		// Reattaching makes a full-screen agent repaint; without the saved
 		// report that repaint would read as work resuming.
 		reporter:            sc.Reporter,
 		agentReport:         sc.agentReport(),
 		pendingInputs:       pendingInputs,
+		inputOpened:         inputOpened,
+		inputRestored:       inputRestored,
 		inputPublishPending: inputPublishPending,
 		parkedAt:            parked,
 		reported:            sc.ReportedOutcome,
@@ -2019,6 +2184,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		appServer:           sc.AppServer,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
+		harness:             r.Harness,
 		status:              r.Status,
 		reason:              r.Reason,
 		workersReason:       sc.WorkersReason,
@@ -2027,37 +2193,48 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		quietFrom:           time.Now().UTC(),
 		relaunchedAt:        relaunched,
 		turnStartedAt:       turnStarted,
-		betweenTurns:        sc.BetweenTurns,
-		paused:              sc.Paused,
-		diskHeld:            sc.DiskHeld,
-		memorySaved:         sc.MemorySaved,
-		killRequested:       sc.KillRequested,
-		retained:            sc.Retained,
-		retainedUntil:       sc.RetainedUntil,
-		destroyPending:      sc.DestroyPending,
-		evidencePending:     sc.EvidencePending,
-		cleanupError:        publicCleanupError(sc.CleanupError),
-		runUser:             sc.RunUser,
-		home:                sc.Home,
-		egress:              sc.Egress,
-		exitObserved:        sc.ExitObserved,
-		exitCode:            sc.ExitCode,
-		evidenceIdentity:    sc.EvidenceIdentity,
-		bridgeDigest:        sc.BridgeDigest,
-		bridgePath:          sc.BridgePath,
-		coordDir:            sc.CoordDir,
-		gitAuthorEmail:      sc.GitAuthorEmail,
-		agentSessionID:      sc.AgentSessionID,
-		agentCost:           sc.AgentCost,
-		agentExec:           sc.AgentExec,
-		agentKeeper:         sc.AgentKeeper,
-		switchIntent:        sc.Switch,
-		accountSwap:         sc.AccountSwap,
-		usageLimit:          sc.UsageLimit,
-		asleepSince:         asleepSince,
-		asleepSaved:         sc.AsleepSaved,
-		asleepResident:      sc.AsleepResident,
-		wakeErr:             wakeErr,
-		done:                make(chan struct{}),
+		parkedSince:         parkedSince,
+		owedWake:            owed,
+		stalled:             stalled,
+		// A shown wait's reason is the agent's summary, whatever it reads.
+		midTurn:          r.Status == domain.RunNeedsAttention && (stalled == domain.StallMessageBehindTurn || turnShown(r.Reason) && (!sc.IdleShown || shownWait == "")),
+		stallTurnAt:      stallTurn,
+		behindTurn:       behind,
+		stalledOver:      sc.StalledOver,
+		betweenTurns:     sc.BetweenTurns,
+		paused:           sc.Paused,
+		diskHeld:         sc.DiskHeld,
+		memorySaved:      sc.MemorySaved,
+		killRequested:    sc.KillRequested,
+		retained:         sc.Retained,
+		retainedUntil:    sc.RetainedUntil,
+		destroyPending:   sc.DestroyPending,
+		evidencePending:  sc.EvidencePending,
+		captureRetry:     cleanupRetry{attempts: sc.CaptureAttempts, next: sc.CaptureRetryAt},
+		captureWaived:    sc.CaptureWaived,
+		cleanupError:     publicCleanupError(sc.CleanupError),
+		runUser:          sc.RunUser,
+		home:             sc.Home,
+		egress:           sc.Egress,
+		exitObserved:     sc.ExitObserved,
+		exitCode:         sc.ExitCode,
+		evidenceIdentity: sc.EvidenceIdentity,
+		bridgeDigest:     sc.BridgeDigest,
+		bridgePath:       sc.BridgePath,
+		coordDir:         sc.CoordDir,
+		gitAuthorEmail:   sc.GitAuthorEmail,
+		agentSessionID:   sc.AgentSessionID,
+		agentCost:        sc.AgentCost,
+		agentExec:        sc.AgentExec,
+		agentKeeper:      sc.AgentKeeper,
+		switchIntent:     sc.Switch,
+		accountSwap:      sc.AccountSwap,
+		usageLimit:       sc.UsageLimit,
+		asleepSince:      asleepSince,
+		asleepSaved:      sc.AsleepSaved,
+		wakeErr:          wakeErr,
+		loadErr:          sc.LoadError,
+		spare:            spareLeft(r, sc.Spare),
+		done:             make(chan struct{}),
 	}
 }

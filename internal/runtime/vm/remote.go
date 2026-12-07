@@ -1,0 +1,488 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// Hosts is the primary's reach to the machines that run session VMs for
+// it. Machine is where a run's VM lives (an empty host is this server) and
+// at which generation; Runs is every run whose VM lives on a host, read
+// once when the runtime starts; Call sends one numbered call, which the
+// primary records first; List is what a host's VMs are now.
+type Hosts interface {
+	Machine(ctx context.Context, run string) (domain.HostID, int64, error)
+	Runs(ctx context.Context) ([]HostRun, error)
+	Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error)
+	List(ctx context.Context, host domain.HostID) (*hostpb.ListReply, error)
+	// DialGuest opens a stream to port of run's VM through its host's
+	// tunnel; a writer ends its half with CloseWrite.
+	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
+}
+
+// HostRun is a run whose VM lives on a host, at a generation.
+type HostRun struct {
+	Run        string
+	Host       domain.HostID
+	Generation int64
+}
+
+// remote runs the session VMs that live on hosts. It knows a run as on a
+// host from Hosts.Runs when it starts and from each create since; every
+// other call of a run it does not know goes to this server's engine. A VM's state is the
+// host's last answer, kept in memory only: a directory under vm/ would
+// read as a VM of this server.
+type remote struct {
+	hosts Hosts
+	// newHelper is a helper client over a dialer, as dialHelper is over a
+	// vsock path.
+	newHelper func(guest.Dialer) (helper, error)
+
+	mu  sync.Mutex
+	vms map[string]*remoteVM
+}
+
+type remoteVM struct {
+	run        string
+	host       domain.HostID
+	generation int64
+	spec       *hostpb.HostSpec
+	state      *hostpb.VMState
+	// listSeen is set once a List sources the state. A call reply carries no
+	// user, so before the first List an empty User would read as root;
+	// inspect reports success only after listSeen.
+	listSeen bool
+	// fresh is a boot this server asked for whose Main no attach has
+	// seen yet, as the engine's fresh.
+	fresh bool
+	// groupFrozen is the host's last answer that its VM group is frozen, so a
+	// routed exec would stall on a frozen monitor; set from each List.
+	groupFrozen bool
+	helper      helper
+	git         *guest.Git
+}
+
+// remoteWaitPoll is how often Wait asks a host for its VMs.
+const remoteWaitPoll = 2 * time.Second
+
+// TODO(E3b): look a run missing from vms up by Hosts.Machine, so a run
+// placed on a host after the runtime started is found without its create.
+func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
+	runs, err := hosts.Runs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("vm runtime: read the sessions that run on other machines: %w", err)
+	}
+	m := &remote{hosts: hosts, newHelper: tunnelHelper, vms: map[string]*remoteVM{}}
+	for _, r := range runs {
+		m.vms[r.Run] = &remoteVM{run: r.Run, host: r.Host, generation: r.Generation}
+	}
+	return m, nil
+}
+
+// on is run's VM when it lives on a host. With no run on a host it is one
+// map read.
+func (m *remote) on(run string) (*remoteVM, bool) {
+	if m == nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.vms[run]
+	return v, ok
+}
+
+// onHost is id's VM when it lives on a host.
+func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
+	key, ok := vmKey(id)
+	if !ok {
+		return nil, false
+	}
+	return r.remote.on(key)
+}
+
+// errNotHere is a call that does not reach a VM on another machine yet.
+var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
+
+// errRefused is a host's definitive refusal of a call (a clean StatusRefused,
+// not the never-received variant). A create it refuses made no VM.
+var errRefused = errors.New("the host refused the call")
+
+func (v *remoteVM) notHere(what string) error {
+	return fmt.Errorf("vm runtime: %s session %s on machine %s: %w", what, v.run, v.host, errNotHere)
+}
+
+// booting reports whether v's host last said its boot was running.
+func (m *remote) booting(v *remoteVM) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return v.state.GetBooting()
+}
+
+// destroy destroys v's VM on its host; from then on its run is this
+// server's again.
+func (m *remote) destroy(ctx context.Context, v *remoteVM) error {
+	if err := m.call(ctx, v, "destroy"); err != nil {
+		return err
+	}
+	m.forget(v.run)
+	return nil
+}
+
+func (m *remote) forget(run string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v := m.vms[run]; v != nil {
+		closeGuest(v)
+	}
+	delete(m.vms, run)
+}
+
+func closeGuest(v *remoteVM) {
+	if v.helper != nil {
+		_ = v.helper.Close()
+	}
+	if v.git != nil {
+		_ = v.git.Close()
+	}
+	v.helper, v.git = nil, nil
+}
+
+func (m *remote) dialer(v *remoteVM, port uint32) guest.Dialer {
+	return func(ctx context.Context) (net.Conn, error) { return m.hosts.DialGuest(ctx, v.run, port) }
+}
+
+// running is v's VM as its host lists it now, when it runs Main. A VM the
+// host definitively does not run carries guest.ErrVMNotRunning; a transient
+// List failure surfaces as itself, so a caller does not read it as not
+// running and serve a stale recorded tree.
+func (m *remote) running(ctx context.Context, v *remoteVM, action string) (*hostpb.VMState, error) {
+	st, err := m.listed(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, v.gone())
+	}
+	if !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
+		return nil, fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", action, v.run, v.host, guest.ErrVMNotRunning)
+	}
+	return st, nil
+}
+
+// guest is the helper of key's VM on its host and what a command in it
+// runs as, for engine.guestFor; ok is false for a VM of this server.
+func (m *remote) guest(ctx context.Context, key string) (helper, *record, bool, error) {
+	v, ok := m.on(key)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	st, err := m.running(ctx, v, "exec in")
+	if err != nil {
+		return nil, nil, true, err
+	}
+	m.mu.Lock()
+	frozen := v.groupFrozen
+	m.mu.Unlock()
+	// A frozen VM group holds the monitor, so an exec dialed into it would
+	// stall until ctx ends; refuse it instead.
+	if frozen {
+		return nil, nil, true, fmt.Errorf("vm runtime: exec in VM %s on machine %s: the machine's VMs are frozen", v.run, v.host)
+	}
+	// A paused or frozen guest would hold the exec until ctx ends.
+	if st.GetPaused() || st.GetFrozen() || len(st.GetHolds()) > 0 {
+		return nil, nil, true, fmt.Errorf("vm runtime: exec in VM %s on machine %s: it is paused", v.run, v.host)
+	}
+	// A partial or half-created VM lists no real user; the guest reads an
+	// empty user as root, so a routed exec must wait until the host has
+	// sourced the run's own user rather than run it privileged.
+	if st.GetPartial() || st.GetUser() == "" {
+		return nil, nil, true, fmt.Errorf("vm runtime: exec in VM %s on machine %s: the host has not sourced its user yet", v.run, v.host)
+	}
+	h, err := m.helperOf(v)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	return h, &record{Key: key, User: st.GetUser(), Env: st.GetEnv(), WorkingDir: st.GetWorkingDir(), Sudo: st.GetSudo()}, true, nil
+}
+
+func tunnelHelper(dial guest.Dialer) (helper, error) {
+	c, err := guest.NewClient(dial)
+	if err != nil {
+		return nil, err
+	}
+	return guestClient{c}, nil
+}
+
+func (m *remote) helperOf(v *remoteVM) (helper, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v.helper == nil {
+		h, err := m.newHelper(m.dialer(v, guest.APIPort))
+		if err != nil {
+			return nil, fmt.Errorf("vm runtime: connect to the helper of VM %s on machine %s: %w", v.run, v.host, err)
+		}
+		v.helper = h
+	}
+	return v.helper, nil
+}
+
+// attach is Main's output of v's VM, from its start for the first attach
+// after a boot this server asked for.
+func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, error) {
+	if _, err := m.running(ctx, v, "attach to"); err != nil {
+		return nil, err
+	}
+	h, err := m.helperOf(v)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	fromStart := v.fresh
+	v.fresh = false
+	m.mu.Unlock()
+	return h.Process(guest.MainID).Attach(fromStart), nil
+}
+
+// gitClient is the git service of v's running VM. A VM not running answers
+// guest.ErrVMNotRunning, from running; a transient List failure surfaces as
+// itself, so Files does not serve the old recorded tree of a live VM.
+func (m *remote) gitClient(ctx context.Context, v *remoteVM) (*guest.Git, error) {
+	if _, err := m.running(ctx, v, "reach the git service of"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v.git == nil {
+		g, err := guest.NewGit(m.dialer(v, guest.GitPort))
+		if err != nil {
+			return nil, fmt.Errorf("vm runtime: connect to the git service of VM %s on machine %s: %w", v.run, v.host, err)
+		}
+		v.git = g
+	}
+	return v.git, nil
+}
+
+// create admits run's VM on host and makes it.
+func (m *remote) create(ctx context.Context, run string, host domain.HostID, generation int64, spec runtime.Spec) error {
+	hs, err := hostSpec(spec)
+	if err != nil {
+		return err
+	}
+	v := &remoteVM{run: run, host: host, generation: generation, spec: hs}
+	m.mu.Lock()
+	m.vms[run] = v
+	m.mu.Unlock()
+	// Routed even when the create fails: the host may have made the VM
+	// before an answer that never came, and only a destroy there ends it. A
+	// definitive refusal made no VM, so forget the run and its spec (which
+	// carries the session's secret env) rather than route to it.
+	if err := m.call(ctx, v, "create"); err != nil {
+		if errors.Is(err, errRefused) {
+			m.forget(run)
+		}
+		return err
+	}
+	return nil
+}
+
+// call sends op for v and, when the host says it came back interrupted or
+// never reached it, the calls that carry on after it (hostcall.After).
+func (m *remote) call(ctx context.Context, v *remoteVM, op string) error {
+	reply, err := m.send(ctx, v, op)
+	if err != nil {
+		return err
+	}
+	if reply.GetStatus() != hostcall.StatusInterrupted && !hostcall.NeverReceived(reply) {
+		return m.answer(v, op, reply)
+	}
+	listed, err := m.listed(ctx, v)
+	if err != nil {
+		return err
+	}
+	next, err := hostcall.After(op, listed)
+	if err != nil {
+		return fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", op, v.run, v.host, err)
+	}
+	for _, again := range next {
+		// send admits each create itself.
+		if again == "admit" {
+			continue
+		}
+		if reply, err = m.send(ctx, v, again); err == nil {
+			err = m.answer(v, again, reply)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// send sends one call of op; a create is admitted first.
+func (m *remote) send(ctx context.Context, v *remoteVM, op string) (*hostpb.CallReply, error) {
+	req := &hostpb.CallRequest{RunId: v.run, Generation: v.generation, Op: op}
+	if op == "create" {
+		admitted, err := m.send(ctx, v, "admit")
+		if err != nil {
+			return nil, err
+		}
+		if admitted.GetStatus() != hostcall.StatusDone {
+			return admitted, nil
+		}
+		req.Spec, req.Reservation = v.spec, admitted.GetReservation()
+	}
+	reply, err := m.hosts.Call(ctx, v.host, req)
+	if err != nil {
+		return nil, fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", op, v.run, v.host, err)
+	}
+	return reply, nil
+}
+
+// answer keeps the state a done call carries and turns the rest into the
+// host's own words.
+func (m *remote) answer(v *remoteVM, op string, reply *hostpb.CallReply) error {
+	if reply.GetStatus() != hostcall.StatusDone {
+		err := fmt.Errorf("vm runtime: %s VM %s on machine %s: %s: %s", op, v.run, v.host, reply.GetStatus(), reply.GetError())
+		if reply.GetStatus() == hostcall.StatusRefused {
+			return fmt.Errorf("%w: %w", errRefused, err)
+		}
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if op == "destroy" {
+		v.state = nil
+		return nil
+	}
+	if op == "boot" {
+		v.fresh = true
+	}
+	if st := reply.GetState(); st != nil {
+		// A call's reply carries no environment, user or working directory.
+		if old := v.state; old != nil {
+			st.User, st.Env, st.WorkingDir, st.Sudo = old.GetUser(), old.GetEnv(), old.GetWorkingDir(), old.GetSudo()
+		}
+		v.state = st
+	}
+	return nil
+}
+
+// listed is v's VM as its host lists it now, nil when it lists none, and
+// keeps it as v's state.
+func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, error) {
+	list, err := m.hosts.List(ctx, v.host)
+	if err != nil {
+		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", v.host, err)
+	}
+	var found *hostpb.VMState
+	for _, st := range list.GetVms() {
+		if st.GetRunId() == v.run && st.GetGeneration() == v.generation {
+			found = st
+		}
+	}
+	m.mu.Lock()
+	v.state = found
+	v.groupFrozen = list.GetGroupFrozen()
+	if found != nil {
+		v.listSeen = true
+	}
+	m.mu.Unlock()
+	return found, nil
+}
+
+func (v *remoteVM) gone() error {
+	return fmt.Errorf("vm runtime: machine %s lists no VM %s at generation %d: %w", v.host, v.run, v.generation, runtime.ErrNotFound)
+}
+
+// wait blocks until Main of v's current boot exits, the VM is saved or a
+// later boot starts. It asks the host every remoteWaitPoll; a host it cannot
+// reach is waited for, never an error.
+func (m *remote) wait(ctx context.Context, v *remoteVM) (runtime.ExitStatus, error) {
+	boot := int32(-1)
+	for {
+		m.mu.Lock()
+		st := v.state
+		m.mu.Unlock()
+		if boot < 0 && st.GetBooted() {
+			boot = st.GetBoots()
+		}
+		if st.GetExited() || st.GetSaved() || (boot >= 0 && st.GetBoots() != boot) {
+			return runtime.ExitStatus{Code: int(st.GetExitCode())}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return runtime.ExitStatus{}, ctx.Err()
+		case <-time.After(remoteWaitPoll):
+		}
+		// A host out of reach is waited for: the link may come back.
+		if st, err := m.listed(ctx, v); err == nil && st == nil {
+			return runtime.ExitStatus{}, v.gone()
+		}
+	}
+}
+
+// inspect is v as its host last answered, asked again when it can be.
+func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInfo, error) {
+	_, listErr := m.listed(ctx, v)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := v.state
+	if st == nil && listErr != nil {
+		return runtime.ContainerInfo{}, listErr
+	}
+	if st == nil {
+		return runtime.ContainerInfo{}, v.gone()
+	}
+	if !v.listSeen {
+		// State only a call reply set has no user; reporting it as success
+		// would read the empty user as root. Hold it until a List sources it.
+		if listErr != nil {
+			return runtime.ContainerInfo{}, listErr
+		}
+		return runtime.ContainerInfo{}, v.gone()
+	}
+	return runtime.ContainerInfo{
+		Image: st.GetImage(), User: st.GetUser(), Env: st.GetEnv(), MountTargets: st.GetMountTargets(),
+		Fingerprint: st.GetFingerprint(), Exited: st.GetExited(), ExitCode: int(st.GetExitCode()),
+	}, nil
+}
+
+// hostSpec is the spec a host takes for a session's VM: kinds and values,
+// never a path on this server, so what needs one is refused until the
+// steps that stage it.
+func hostSpec(spec runtime.Spec) (*hostpb.HostSpec, error) {
+	for _, k := range []struct {
+		what string
+		set  bool
+	}{
+		{"a worktree from this server", spec.WorktreeHostPath != "" || len(spec.ExtraWorktrees) > 0},
+		{"mounts", len(spec.Mounts) > 0},
+		{"program disks", len(spec.Programs) > 0},
+		{"egress control", spec.Egress},
+	} {
+		if k.set {
+			return nil, fmt.Errorf("vm runtime: a session with %s does not run on another machine yet", k.what)
+		}
+	}
+	env := make([]string, 0, len(spec.Env))
+	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
+		env = append(env, k+"="+spec.Env[k])
+	}
+	return &hostpb.HostSpec{
+		Image: spec.Image, User: spec.User, Env: env, WorkingDir: spec.WorkingDir, Command: spec.Command, Tty: spec.TTY,
+		SetupScript: spec.SetupScript, SecretEnv: spec.SecretEnv, NestedDocker: spec.NestedDocker, Sudo: spec.Sudo,
+		CpuLimit: spec.CPULimit, MemoryLimitBytes: spec.MemoryLimitBytes, PidsLimit: spec.PidsLimit, Fingerprint: spec.Fingerprint,
+	}, nil
+}

@@ -68,12 +68,12 @@ func (r *Relay) Forwarded(proxies []netip.Prefix, next http.Handler) http.Handle
 			return
 		}
 		key := edgeproto.RateLimitKey(client)
-		if !r.takeAddrSlot(key) {
+		if !r.addrs.Take(key) {
 			r.countRefusal("too many connections from one address")
 			writeError(w, http.StatusTooManyRequests, "too many open connections from your address")
 			return
 		}
-		defer r.releaseAddrSlot(key)
+		defer r.addrs.Release(key)
 		fwd := req.WithContext(req.Context())
 		fwd.RemoteAddr = netip.AddrPortFrom(client, 0).String()
 		next.ServeHTTP(w, fwd)

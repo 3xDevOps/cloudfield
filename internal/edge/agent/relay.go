@@ -1,10 +1,13 @@
 package edgeagent
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -21,6 +24,11 @@ var errNoHTTP = errors.New("this server does not serve MCP connectors")
 // the open's kind, so a claim grant never opens a member connection and
 // an ssh grant never presents a claim code. An http open carries no
 // grant, and takes a slot of its own. Every open gets an open_result.
+//
+// An open that names a regional relay attaches there instead, and only
+// when its pass verifies under the pinned edge key for that relay, this
+// connection and the server side: the open itself is not signed. The
+// connection is in a.relayed from here, before the answer, until it ends.
 func (a *Agent) open(s *session, m edgeproto.Open) {
 	var grant edgeproto.Grant
 	var err error
@@ -37,6 +45,16 @@ func (a *Agent) open(s *session, m edgeproto.Open) {
 		if err == nil {
 			err = a.firstUse(m.ConnID, now)
 		}
+		switch {
+		case err != nil || m.RegionalRelay == "":
+		case s.protocol < edgeproto.VersionRegionalRelay:
+			err = fmt.Errorf("the open names a regional relay on a control connection at protocol %d", s.protocol)
+		case strings.HasPrefix(m.RegionalRelay, "http://") && !strings.HasPrefix(a.origin, "http://"):
+			err = fmt.Errorf("regional relay %s is not an https origin", m.RegionalRelay)
+		default:
+			_, err = edgeproto.VerifyRegionalPass(s.edgeKey, m.RegionalPass,
+				edgeproto.RegionalPassScope{Relay: m.RegionalRelay, ConnID: m.ConnID, Side: edgeproto.SideServer}, now)
+		}
 	}
 	if err != nil {
 		slog.Warn("edge: refused relayed connection", "conn", m.ConnID, "kind", m.Kind, "client", m.ClientAddr, "error", err)
@@ -49,8 +67,16 @@ func (a *Agent) open(s *session, m edgeproto.Open) {
 		a.reply(s, edgeproto.OpenResult{ConnID: m.ConnID, Error: string(edgeproto.RefusalConnLimit)})
 		return
 	}
+	a.mu.Lock()
+	ctx := a.runCtx
+	if m.RegionalRelay != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		a.relayed[m.ConnID] = cancel
+	}
+	a.mu.Unlock()
 	a.reply(s, edgeproto.OpenResult{ConnID: m.ConnID})
-	go a.attach(s, m, grant, slots)
+	go a.attach(ctx, s, m, grant, slots)
 }
 
 func (a *Agent) reply(s *session, m edgeproto.Message) {
@@ -59,18 +85,27 @@ func (a *Agent) reply(s *session, m edgeproto.Message) {
 	}
 }
 
-// attach dials the data socket of one open and hands the connection to
-// sshd, or for an http open to Config.HTTP. It holds the slot open took
-// from slots until the connection closes.
-func (a *Agent) attach(s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}) {
-	a.mu.Lock()
-	ctx := a.runCtx
-	a.mu.Unlock()
-	header := http.Header{"Authorization": {"Bearer " + m.Ticket}}
-	c, cancel, err := dial(ctx, a.origin+edgeproto.DataPath(m.ConnID), header, a.attachDeadline)
+// attach dials the data socket of one open, at the edge or at the
+// regional relay the open names, and hands the connection to sshd, or for
+// an http open to Config.HTTP. It holds the slot open took from slots
+// until the connection closes; ending ctx closes it. A regional relay
+// that cannot be attached at is left out of s's choice until its next
+// measurement, and the edge told at once that this server has no relay.
+func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant edgeproto.Grant, slots chan struct{}) {
+	url, bearer := a.origin+edgeproto.DataPath(m.ConnID), m.Ticket
+	if m.RegionalRelay != "" {
+		url, bearer = m.RegionalRelay+edgeproto.RegionalConnPath(m.ConnID), m.RegionalPass
+	}
+	c, cancel, err := dial(ctx, url, http.Header{"Authorization": {"Bearer " + bearer}}, a.attachDeadline)
 	if err != nil {
 		<-slots
 		slog.Warn("edge: attach data socket", "conn", m.ConnID, "error", err)
+		if m.RegionalRelay != "" && ctx.Err() == nil {
+			if herr := s.excludeRegional(m.RegionalRelay, err); herr != nil {
+				slog.Warn("edge: report no regional relay", "error", herr)
+			}
+		}
+		a.relayedEnded(m, err)
 		return
 	}
 	rc := &relayConn{
@@ -84,6 +119,7 @@ func (a *Agent) attach(s *session, m edgeproto.Open, grant edgeproto.Grant, slot
 		delete(a.conns, rc)
 		a.mu.Unlock()
 		<-slots
+		a.relayedEnded(m, nil)
 	}
 	a.mu.Lock()
 	a.conns[rc] = struct{}{}
@@ -105,6 +141,108 @@ func (a *Agent) attach(s *session, m edgeproto.Open, grant edgeproto.Grant, slot
 		a.cfg.SSH.ServeEdgeConn(ctx, rc, grant)
 	}
 	_ = rc.Close()
+}
+
+// relayedEnded forgets the connection of m once it ended, when m named a
+// regional relay, and reports the end to the edge, with err when the
+// server could not attach it. A report that finds no control connection
+// is not sent: the edge lists the connection in its next Carried, which
+// the server answers.
+func (a *Agent) relayedEnded(m edgeproto.Open, err error) {
+	if m.RegionalRelay == "" {
+		return
+	}
+	a.mu.Lock()
+	a.relayed[m.ConnID]()
+	delete(a.relayed, m.ConnID)
+	live := a.live
+	a.mu.Unlock()
+	if live == nil || live.protocol < edgeproto.VersionRegionalRelay {
+		return
+	}
+	closed := edgeproto.ConnClosed{ConnID: m.ConnID}
+	if err != nil {
+		closed.Error = replyText(err)
+	}
+	a.reply(live, closed)
+}
+
+// closeRelayed closes every connection attached at a regional relay.
+func (a *Agent) closeRelayed() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, cancel := range a.relayed {
+		cancel()
+	}
+}
+
+// carried applies the edge's list of the connections it holds for this
+// server at regional relays: the server closes those it attached that the
+// list lacks, reports as closed those listed that it does not hold, and
+// keeps the rest past the end of the control connection before s.
+func (a *Agent) carried(s *session, m edgeproto.Carried) error {
+	a.mu.Lock()
+	if a.grace != nil {
+		a.grace.Stop()
+		a.grace = nil
+	}
+	listed := map[string]bool{}
+	var gone []string
+	for _, c := range m.Conns {
+		listed[c.ConnID] = true
+		if a.relayed[c.ConnID] == nil {
+			gone = append(gone, c.ConnID)
+		}
+	}
+	for id, cancel := range a.relayed {
+		if !listed[id] {
+			cancel()
+		}
+	}
+	a.mu.Unlock()
+	for _, id := range gone {
+		if err := s.send(edgeproto.ConnClosed{ConnID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sessionEnded starts the grace of the connections attached at regional
+// relays when a control connection ends: they close after carriedGrace
+// unless a Carried from the edge arrives first. A grace already running
+// is kept, so control connections that never bring a Carried do not
+// extend it.
+func (a *Agent) sessionEnded() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.grace != nil || len(a.relayed) == 0 {
+		return
+	}
+	var t *time.Timer
+	t = time.AfterFunc(a.carriedGrace, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.graceEndedLocked(t)
+	})
+	a.grace = t
+}
+
+// graceEndedLocked closes the connections at regional relays when the
+// grace timer t fires. The caller holds a.mu.
+func (a *Agent) graceEndedLocked(t *time.Timer) {
+	// A Carried that arrived as t fired ended this grace.
+	if a.grace != t {
+		return
+	}
+	a.grace = nil
+	if len(a.relayed) == 0 {
+		return
+	}
+	slog.Warn("edge: no list of carried connections from the edge; closing the connections at regional relays", "edge", a.origin, "after", a.carriedGrace)
+	for _, cancel := range a.relayed {
+		cancel()
+	}
 }
 
 // revokeDevice closes the relayed connections of a device whose token the

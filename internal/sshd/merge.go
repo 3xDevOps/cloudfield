@@ -64,7 +64,7 @@ func newMergeCode() (string, error) {
 func mergeCodeHash(code string) (string, *protocol.Error) {
 	norm := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(code))
 	if _, err := base32.StdEncoding.DecodeString(norm); err != nil || len(norm) != 16 {
-		return "", invalidParams("code must be the 16 characters aether member merge start printed, like ABCD-EFGH-IJKL-MNOP")
+		return "", invalidParams("code must be the 16 characters cloudfield member merge start printed, like ABCD-EFGH-IJKL-MNOP")
 	}
 	sum := sha256.Sum256([]byte(norm))
 	return hex.EncodeToString(sum[:]), nil
@@ -160,7 +160,7 @@ func (s *Server) refuseRetainedRuns(ctx context.Context, ms store.MergeStore, a,
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"stop these first, then merge: finished sessions %s still keep their sandboxes, which mount the members' agent logins; merge once the server releases them, or delete the sessions (aether delete <session-id>)",
+		"stop these first, then merge: finished sessions %s still keep their sandboxes, which mount the members' agent logins; merge once the server releases them, or delete the sessions (cloudfield delete <session-id>)",
 		strings.Join(kept, ", "))}
 }
 
@@ -243,11 +243,19 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, rpcError(err)
 	}
+	policy := string(s.cfg.EdgeAccess)
+	// Before the locks: this waits for the spares' sandboxes to go. The
+	// proposal is read again under them.
+	if pending, err := ms.PendingMerges(ctx, member, policy, time.Now()); err == nil {
+		if pm, refusal := acceptable(pending, p, member); refusal == nil {
+			s.cfg.Runs.DropSpares(ctx, pm.Minted, true)
+			s.cfg.Runs.DropSpares(ctx, pm.Proposer, true)
+		}
+	}
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	policy := string(s.cfg.EdgeAccess)
 	pending, err := ms.PendingMerges(ctx, member, policy, time.Now())
 	if err != nil {
 		return nil, rpcError(err)
@@ -270,7 +278,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		}
 		if status.Running {
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"stop these first, then merge: the Environment terminal of member %s (aether terminal stop on that sign-in)", m)}
+				"stop these first, then merge: the Environment terminal of member %s (cloudfield terminal stop on that sign-in)", m)}
 		}
 	}
 	accept := store.MergeAccept{ProposalID: p.ProposalID, Caller: member, Digest: p.PlanDigest, KeepAdmin: p.KeepAdmin,
@@ -304,6 +312,13 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	if s.cfg.Control != nil {
 		if activeRuns, err = s.cfg.Store.ListActiveRuns(ctx); err != nil {
 			return nil, rpcError(err)
+		}
+	}
+	// The absorbed member's Slack link goes when the kept one has its own.
+	var slackErr error
+	if links, ok := s.cfg.Store.(store.SlackStore); ok {
+		if _, kept := links.GetSlackLink(ctx, other); kept == nil {
+			slackErr = s.endSlackLink(ctx, absorbed, nil, fmt.Sprintf("your member was merged into member %s, which keeps its own Slack link", other), s.callerText(ctx))
 		}
 	}
 	var merge *store.MemberMerge
@@ -351,7 +366,7 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	s.publishDroppedDevices(ctx, member, ids, before)
-	if err := s.afterMerge(ctx, member, merge, devs); err != nil {
+	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept), slackErr); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}
 	return s.mergeResult(ctx, merge)
@@ -369,11 +384,11 @@ func acceptable(pending []*store.PendingMerge, p protocol.MemberMergeAcceptParam
 		}
 		switch {
 		case pm.Minted != member:
-			return nil, refuse("only member %s, which minted the code, accepts this proposal: run aether member merge accept on that sign-in", pm.Minted)
+			return nil, refuse("only member %s, which minted the code, accepts this proposal: run cloudfield member merge accept on that sign-in", pm.Minted)
 		case pm.Refusal != "":
 			return nil, refuse("%s", pm.Refusal)
 		case pm.Digest != p.PlanDigest:
-			return nil, refuse("this is not the plan that was proposed; read it again with aether member merge accept")
+			return nil, refuse("this is not the plan that was proposed; read it again with cloudfield member merge accept")
 		}
 		return pm, nil
 	}

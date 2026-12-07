@@ -66,7 +66,7 @@ func TestDirectMessagesFromStrangers(t *testing.T) {
 
 	h.svc.handle(bg, eventEnvelope("e", "Ev3", dm("U2", "hello")))
 	posts := h.slack.posts()
-	if len(posts) != 1 || !strings.Contains(posts[0].Text, "aether slack link") {
+	if len(posts) != 1 || !strings.Contains(posts[0].Text, "cloudfield slack link") {
 		t.Fatalf("stranger's DM reply = %+v, want the link instructions", posts)
 	}
 }
@@ -261,7 +261,7 @@ func TestRevokedGrantStopsActions(t *testing.T) {
 	run := h.newRun("Fix auth")
 	h.need(run, push.Need{Member: run.MemberID, Key: "k", Body: "Needs you"})
 	ts := h.message(run).TS
-	h.local.setErr(errors.New("device revoked"))
+	h.local.setErr(sshd.GrantRefused{Err: errors.New("device revoked")})
 	other := h.newRun("Other work")
 	if err := h.svc.Need(bg, other, push.Need{Member: other.MemberID, Key: "k", Body: "Needs you"}); err != nil {
 		t.Fatalf("Need with a revoked link = %v, want nil: trying again cannot deliver it", err)
@@ -480,5 +480,23 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	}
 	if want := "<https://box.tail.ts.net/?page=workspace&id=" + string(h.ws.ID) + "|Open in Cloudfield>"; l.context != want {
 		t.Fatalf("context = %q, want %q", l.context, want)
+	}
+
+	if err := h.svc.Notice(bg, h.ada.ID, push.Notice{Title: "Your sign-ins were exported", Body: "At 2026-12-03 09:00 UTC"}); err != nil {
+		t.Fatalf("Notice of no workspace: %v", err)
+	}
+	if l = layoutOf(t, h.slack.posts()[2]); l.context != "<https://box.tail.ts.net/|Open in Cloudfield>" {
+		t.Fatalf("context of a notice of no workspace = %q, want the dashboard", l.context)
+	}
+
+	h.local.setErr(sshd.GrantRefused{Err: errors.New("member removed in this test")})
+	err := h.svc.Notice(bg, h.ada.ID, n)
+	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || !strings.Contains(err.Error(), "slack link again") || len(h.slack.posts()) != 3 {
+		t.Fatalf("Notice on a link that no longer works = %v, want a Final error to link again and no post", err)
+	}
+	h.local.setErr(errors.New("database is locked in this test"))
+	err = h.svc.Notice(bg, h.ada.ID, n)
+	if err == nil || errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "database is locked in this test") || strings.Contains(err.Error(), "link again") {
+		t.Fatalf("Notice while the link cannot be checked = %v, want a retryable error that does not say to link again", err)
 	}
 }

@@ -1,0 +1,108 @@
+// Package hostlink is the host side of the link between a host, a machine
+// that runs session VMs for a Cloudfield server, and that server, its
+// primary: the join, and the connections the host keeps to the primary.
+// docs/machines.md describes both.
+package hostlink
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+)
+
+// KeyPath is where a host keeps its SSH key, as a server keeps its host key.
+func KeyPath(dataDir string) string { return filepath.Join(dataDir, "ssh", "host_ed25519_key") }
+
+func linkPath(dataDir string) string   { return filepath.Join(dataDir, "host", "link.json") }
+func statusPath(dataDir string) string { return filepath.Join(dataDir, "host", "status.json") }
+
+// Link is what a host keeps of the primary it joined.
+type Link struct {
+	Primary  string `json:"primary"`
+	ServerID string `json:"server_id"`
+	HostID   string `json:"host_id"`
+}
+
+// ReadLink reads the link a join wrote.
+func ReadLink(dataDir string) (Link, error) {
+	var l Link
+	b, err := os.ReadFile(linkPath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, fmt.Errorf("this machine has not joined a Cloudfield server: no %s; run `sudo cloudfield-server host join <address>` first", linkPath(dataDir))
+	}
+	if err != nil {
+		return l, err
+	}
+	if err := json.Unmarshal(b, &l); err != nil {
+		return l, fmt.Errorf("read %s: %w", linkPath(dataDir), err)
+	}
+	return l, nil
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return selfupdate.WriteFileAtomic(path, append(b, '\n'))
+}
+
+// The states of Status.State.
+const (
+	StateConnecting  = "connecting"
+	StateConnected   = "connected"
+	StateUnreachable = "unreachable"
+	StateRefused     = "refused"
+)
+
+// Status is the link as the host last saw it, which `host serve` writes
+// and `host status` reads.
+type Status struct {
+	State string    `json:"state"`
+	Since time.Time `json:"since"`
+	// Error is why the primary is unreachable or refused this machine, as
+	// the primary or the network said it.
+	Error           string  `json:"error,omitempty"`
+	RoundTripMillis float64 `json:"round_trip_ms,omitempty"`
+	Mode            string  `json:"mode,omitempty"`
+	PrimaryRelease  string  `json:"primary_release,omitempty"`
+	Primary         string  `json:"primary"`
+	ServerID        string  `json:"server_id"`
+	HostID          string  `json:"host_id"`
+	// UpdatedAt is when `host serve` last wrote the file; it writes at
+	// least every ReportInterval while it runs.
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ReadStatus reads the status `host serve` last wrote.
+func ReadStatus(dataDir string) (Status, error) {
+	var s Status
+	b, err := os.ReadFile(statusPath(dataDir))
+	if err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return s, fmt.Errorf("read %s: %w", statusPath(dataDir), err)
+	}
+	return s, nil
+}
+
+// RefuseServerDataDir refuses a data directory a Cloudfield server uses:
+// a host keeps no database and no homes, and must not share a server's
+// SSH key.
+func RefuseServerDataDir(dataDir string) error {
+	for _, name := range []string{"aether.db", "cloudfield.db", "homes"} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
+			return fmt.Errorf("%s holds %s: it is a Cloudfield server's data directory, and a host cannot use it; join from a machine that is not a server, or name another directory with --data-dir", dataDir, name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}

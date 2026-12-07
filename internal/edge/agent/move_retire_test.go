@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -53,17 +54,17 @@ func moveAgentAt(t *testing.T, from string, pinned ed25519.PublicKey) *Agent {
 		t.Fatal(err)
 	}
 	if pinned != nil {
-		if err := a.state.Pin(pinned); err != nil {
+		if err := trustKey(a.state, pinned); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return a
 }
 
-func signedNotices(e *fakeEdge, key ed25519.PrivateKey, list edgeproto.Notices) {
+func signedNotices(e *fakeEdge, key ed25519.PrivateKey, list []edgeproto.Notice) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.notices = func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+	e.notices = func(id string, nonce []byte) ([]edgeproto.Notice, []byte) {
 		if key == nil {
 			return list, nil
 		}
@@ -85,7 +86,7 @@ func TestMoveFromARetiredAddress(t *testing.T) {
 		name string
 		// notices are what the target sends, signed with key (the
 		// edge's own when nil) or unsigned when unsigned is set.
-		notices  func(from, to string) edgeproto.Notices
+		notices  func(from, to string) []edgeproto.Notice
 		key      ed25519.PrivateKey
 		unsigned bool
 		// stored are notices the server holds from before.
@@ -95,47 +96,47 @@ func TestMoveFromARetiredAddress(t *testing.T) {
 		text     string
 		want     func(from, to string) string
 	}{
-		{name: "a signed retired notice", notices: func(from, to string) edgeproto.Notices {
-			return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+		{name: "a signed retired notice", notices: func(from, to string) []edgeproto.Notice {
+			return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 		}},
 		{name: "no notice, a retired one stored", stored: func(from, to string) []edgeproto.Notice {
 			return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 		}, want: noRetiredNotice(text)},
-		{name: "an unsigned notice", unsigned: true, notices: func(from, to string) edgeproto.Notices {
-			return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+		{name: "an unsigned notice", unsigned: true, notices: func(from, to string) []edgeproto.Notice {
+			return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 		}, want: noRetiredNotice(text)},
-		{name: "a notice signed with another key", key: other, notices: func(from, to string) edgeproto.Notices {
-			return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+		{name: "a notice signed with another key", key: other, notices: func(from, to string) []edgeproto.Notice {
+			return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 		}, want: noRetiredNotice(text)},
-		{name: "a retiring notice", notices: func(from, to string) edgeproto.Notices {
-			return edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: from, Replacement: to}}
+		{name: "a retiring notice", notices: func(from, to string) []edgeproto.Notice {
+			return []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: from, Replacement: to}}
 		}, want: noRetiredNotice(text)},
 		{name: "control characters in the refusal", text: "gone\r\x1b[2K\nmoved", want: noRetiredNotice("gone??[2K?moved")},
-		{name: "another replacement", notices: func(from, to string) edgeproto.Notices {
-			return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: "https://edge3.example.test"}}
+		{name: "another replacement", notices: func(from, to string) []edgeproto.Notice {
+			return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: "https://edge3.example.test"}}
 		}, want: func(from, to string) string {
 			return fmt.Sprintf("the edge at %s says, signed with the pinned key, that %s is retired in favour of https://edge3.example.test; "+
 				"move there instead: sudo cloudfield-server edge move https://edge3.example.test", to, from)
 		}},
-		{name: "protocol 5", version: edgeproto.VersionRelayOrigin - 1, notices: func(from, to string) edgeproto.Notices {
-			return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+		{name: "protocol 5", version: edgeproto.VersionRelayOrigin - 1, notices: func(from, to string) []edgeproto.Notice {
+			return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 		}, want: func(_, to string) string {
 			return fmt.Sprintf("%s speaks edge protocol 5; moving needs edge protocol 6 or later: the edge's operator upgrades it", to)
 		}},
 		{name: "one served pair, no relay origins announced", announce: func(string, string) []string { return nil },
-			notices: func(from, to string) edgeproto.Notices {
-				return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+			notices: func(from, to string) []edgeproto.Notice {
+				return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 			}},
 		{name: "only unusable relay origins announced", announce: func(string, string) []string { return []string{"ftp://edge3.example.test"} },
-			notices: func(from, to string) edgeproto.Notices {
-				return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+			notices: func(from, to string) []edgeproto.Notice {
+				return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 			}, want: func(_, to string) string {
 				return fmt.Sprintf("the edge at %s announces no relay address this server can use; moving needs %s among them: "+
 					"the edge's operator adds the address first", to, to)
 			}},
 		{name: "the target not announced", announce: func(string, string) []string { return []string{"https://edge3.example.test"} },
-			notices: func(from, to string) edgeproto.Notices {
-				return edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
+			notices: func(from, to string) []edgeproto.Notice {
+				return []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: to}}
 			}, want: func(_, to string) string {
 				return fmt.Sprintf("the edge at %s announces the relay addresses https://edge3.example.test; moving needs %s among them: "+
 					"the edge's operator adds the address first", to, to)
@@ -237,7 +238,7 @@ func TestMoveToAnOriginWrittenWith443(t *testing.T) {
 			if retired {
 				origin = retiredHost(t, "retired")
 				to.relayOrigins = []string{target}
-				signedNotices(to, to.priv, edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: origin, Replacement: target}})
+				signedNotices(to, to.priv, []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: origin, Replacement: target}})
 			}
 			a := moveAgentAt(t, origin, from.pub)
 			held, err := a.state.HoldPin()
@@ -271,7 +272,7 @@ func TestMoveTriesBothSpellingsOf443(t *testing.T) {
 	to := newFakeEdge(t)
 	servedAs(t, to, "https://target.example.test:8443")
 	got, err := moveHeld(t, moveAgentAt(t, from, to.pub), bare)
-	if err == nil || !strings.Contains(err.Error(), "; tried "+bare+" and "+bare+":443: edgeagent: enroll at "+bare+":443: read ready: ") {
+	if err == nil || !strings.Contains(err.Error(), "; tried "+bare+" and "+bare+":443: edgeagent: enroll at "+bare+":443: the edge closed the control connection (status 1008): ") {
 		t.Fatalf("move: %+v, %v; want both spellings and both errors", got, err)
 	}
 }
@@ -310,7 +311,7 @@ func TestMoveRetriesADroppedEnrollment(t *testing.T) {
 	servedAs(t, to, target)
 	to.dropBadSignatures = true
 	to.relayOrigins = []string{target}
-	signedNotices(to, to.priv, edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: target}})
+	signedNotices(to, to.priv, []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: target}})
 	got, err := moveHeld(t, moveAgentAt(t, from, to.pub), bare)
 	if want := (Moved{To: target, Retired: true}); err != nil || got != want {
 		t.Fatalf("move: %+v, %v; want %+v", got, err, want)
@@ -363,7 +364,7 @@ func manualSteps(from, to string) string {
 func noRetiredNotice(text string) func(from, to string) string {
 	return func(from, to string) string {
 		return fmt.Sprintf("dial %s/v1/server/control: 410 Gone: %s; the edge at %s sends no notice signed with the pinned key "+
-			"that %s is retired, and a refusal alone does not show it, so nothing changed. %s", from, text, to, from, manualSteps(from, to))
+			"that %s is retired, and a refusal alone does not show it, so edge-url was not changed. %s", from, text, to, from, manualSteps(from, to))
 	}
 }
 
@@ -372,7 +373,7 @@ func TestMoveFromARetiredAddressNeedsThePinnedKey(t *testing.T) {
 	from := retiredHost(t, "retired")
 	edge := newFakeEdge(t)
 	edge.relayOrigins = []string{edge.origin}
-	signedNotices(edge, edge.priv, edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: edge.origin}})
+	signedNotices(edge, edge.priv, []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: edge.origin}})
 	pinned, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +493,7 @@ func TestMoveRefusesARetiringTarget(t *testing.T) {
 			"that %s is retiring on 2027-03-01; move there instead: sudo cloudfield-server edge move https://edge3.example.test", to.origin)},
 		{name: "unsigned"},
 	} {
-		signedNotices(to, tc.key, edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: to.origin, Replacement: "https://edge3.example.test", Date: tc.date}})
+		signedNotices(to, tc.key, []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: to.origin, Replacement: "https://edge3.example.test", Date: tc.date}})
 		got, err := moveHeld(t, moveAgentAt(t, from.origin, from.pub), to.origin)
 		if tc.want == "" {
 			if want := (Moved{To: to.origin}); err != nil || !reflect.DeepEqual(got, want) {
@@ -534,16 +535,30 @@ func (r *records) noticeLines() []string {
 	return lines
 }
 
+// recordLogs sends the slog output to a records until the test ends.
+// slog.SetDefault also points the log package at the new handler, and
+// setting the old default back does not undo that, so the cleanup puts
+// log's writer and flags back too.
+func recordLogs(t *testing.T) *records {
+	t.Helper()
+	logs := &records{}
+	prev, w, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(logs))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(w)
+		log.SetFlags(flags)
+	})
+	return logs
+}
+
 // Each connect logs one warning when the edge's verified notices name the
 // server's own address, and none otherwise.
 func TestConnectWarnsOfARetiringAddress(t *testing.T) {
-	logs := &records{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(logs))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := recordLogs(t)
 	edge := newFakeEdge(t)
 	cfg := Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH(), HostKey: newHostKey(t)}
-	connect := func(list edgeproto.Notices) []string {
+	connect := func(list []edgeproto.Notice) []string {
 		t.Helper()
 		logs.mu.Lock()
 		logs.msgs = nil
@@ -562,14 +577,14 @@ func TestConnectWarnsOfARetiringAddress(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name string
-		list edgeproto.Notices
+		list []edgeproto.Notice
 		want []string
 	}{
 		{"no notice", nil, nil},
-		{"another address", edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: "https://edge0.example.test", Replacement: "https://edge2.example.test"}}, nil},
-		{"retiring", edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test"}},
+		{"another address", []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: "https://edge0.example.test", Replacement: "https://edge2.example.test"}}, nil},
+		{"retiring", []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test"}},
 			[]string{"edge: " + edge.origin + " is retiring; move this server with: sudo cloudfield-server edge move https://edge2.example.test (with the service's --config <file>, if it has one) if edge-url there still names " + edge.origin}},
-		{"retiring on a date", edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test", Date: "2027-03-01"}},
+		{"retiring on a date", []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: edge.origin, Replacement: "https://edge2.example.test", Date: "2027-03-01"}},
 			[]string{"edge: " + edge.origin + " is retiring on 2027-03-01; move this server with: sudo cloudfield-server edge move https://edge2.example.test (with the service's --config <file>, if it has one) if edge-url there still names " + edge.origin}},
 	} {
 		if got := connect(tc.list); !slices.Equal(got, tc.want) {
@@ -599,15 +614,15 @@ func TestMoveReadsBothProbesNotices(t *testing.T) {
 			want:   "the edge says, signed with the pinned key, that " + to.origin + " is retired; move there instead: sudo cloudfield-server edge move https://edge3.example.test"},
 		{name: "the target retiring in favour of the address in use", at: to,
 			notice: edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: to.origin, Replacement: from.origin},
-			want:   "the edge says, signed with the pinned key, that " + to.origin + " is retiring and names " + from.origin + ", where this server already is; nothing changed"},
+			want:   "the edge says, signed with the pinned key, that " + to.origin + " is retiring and names " + from.origin + ", where this server already is; edge-url was not changed"},
 		{name: "the address in use signed retired while it still answers", at: from,
 			notice: edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: from.origin, Replacement: to.origin}},
 		{name: "the address in use retiring", at: from,
 			notice: edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: from.origin, Replacement: to.origin}, retiring: true},
 	} {
-		signedNotices(from, nil, nil)
-		signedNotices(to, nil, nil)
-		signedNotices(tc.at, tc.at.priv, edgeproto.Notices{tc.notice})
+		signedNotices(from, from.priv, nil)
+		signedNotices(to, to.priv, nil)
+		signedNotices(tc.at, tc.at.priv, []edgeproto.Notice{tc.notice})
 		got, err := moveHeld(t, moveAgentAt(t, from.origin, from.pub), to.origin)
 		if tc.want != "" {
 			if err == nil || err.Error() != tc.want {
@@ -629,9 +644,9 @@ func TestMoveTakesRetiredOverRetiring(t *testing.T) {
 	for _, e := range []*fakeEdge{from, to} {
 		e.relayOrigins = []string{from.origin, to.origin}
 	}
-	retiring := edgeproto.Notices{{State: edgeproto.NoticeRetiring, Origin: from.origin, Replacement: to.origin}}
-	retired := edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from.origin, Replacement: to.origin}}
-	for _, order := range [][2]edgeproto.Notices{{retiring, retired}, {retired, retiring}} {
+	retiring := []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: from.origin, Replacement: to.origin}}
+	retired := []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from.origin, Replacement: to.origin}}
+	for _, order := range [][2][]edgeproto.Notice{{retiring, retired}, {retired, retiring}} {
 		signedNotices(from, from.priv, order[0])
 		signedNotices(to, from.priv, order[1])
 		got, err := moveHeld(t, moveAgentAt(t, from.origin, from.pub), to.origin)
@@ -656,19 +671,19 @@ func TestMoveIsBoundToThePinItStartedWith(t *testing.T) {
 	}
 	otherPub := otherKey.Public().(ed25519.PublicKey)
 	changed := "edgeagent: enroll at " + edge.origin + ": the pinned edge key changed from " + edgeproto.EdgeKeyFingerprint(edge.pub) +
-		" while this ran; nothing changed, run it again"
+		" while this ran; edge-url was not changed, run it again"
 	for _, tc := range []struct {
 		name   string
 		change func(s *State) error
 		after  ed25519.PublicKey
 	}{
-		{"another key pinned", func(s *State) error { return s.Pin(otherPub) }, otherPub},
+		{"another key pinned", func(s *State) error { return trustKey(s, otherPub) }, otherPub},
 		{"the pin removed", func(s *State) error { return os.Remove(s.path(pinFile)) }, nil},
 		{"another key, then the same key again", func(s *State) error {
-			if err := s.Pin(otherPub); err != nil {
+			if err := trustKey(s, otherPub); err != nil {
 				return err
 			}
-			return s.Pin(edge.pub)
+			return trustKey(s, edge.pub)
 		}, edge.pub},
 	} {
 		a := moveAgentAt(t, edge.origin, edge.pub)
@@ -677,7 +692,7 @@ func TestMoveIsBoundToThePinItStartedWith(t *testing.T) {
 			t.Fatal(err)
 		}
 		edge.mu.Lock()
-		edge.notices = func(string, []byte) (edgeproto.Notices, []byte) {
+		edge.notices = func(string, []byte) ([]edgeproto.Notice, []byte) {
 			if err := tc.change(a.state); err != nil {
 				t.Error(err)
 			}
@@ -722,7 +737,7 @@ func TestMoveDoesNotProbeATargetRuledOut(t *testing.T) {
 	from := newFakeEdge(t)
 	to := newFakeEdgeWithKey(t, from.priv)
 	from.relayOrigins = []string{from.origin, to.origin}
-	signedNotices(from, from.priv, edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: to.origin, Replacement: from.origin}})
+	signedNotices(from, from.priv, []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: to.origin, Replacement: from.origin}})
 	var requests atomic.Int32
 	inner := to.srv.Config.Handler
 	to.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -731,7 +746,7 @@ func TestMoveDoesNotProbeATargetRuledOut(t *testing.T) {
 	})
 	_, err := moveHeld(t, moveAgentAt(t, from.origin, from.pub), to.origin)
 	if want := "the edge says, signed with the pinned key, that " + to.origin + " is retired and names " + from.origin +
-		", where this server already is; nothing changed"; err == nil || err.Error() != want {
+		", where this server already is; edge-url was not changed"; err == nil || err.Error() != want {
 		t.Fatalf("move: %v\nwant: %s", err, want)
 	}
 	if n := requests.Load(); n != 0 {
@@ -792,7 +807,7 @@ func TestNoticesReadTakesNoLockAndCreatesNothing(t *testing.T) {
 	}
 	state := OpenState(t.TempDir())
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := state.Pin(pub); err != nil {
+	if err := trustKey(state, pub); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := state.lock()

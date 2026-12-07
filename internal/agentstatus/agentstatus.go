@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,13 +33,83 @@ func ParseState(s string) (State, bool) {
 }
 
 const (
-	ReasonIdle    = "agent idle"
-	ReasonResumed = "agent resumed"
-	ReasonFailed  = "agent failed"
+	ReasonIdle      = "agent idle"
+	ReasonResumed   = "agent resumed"
+	ReasonFailed    = "agent failed"
+	ReasonCancelled = "turn cancelled"
 	// ReasonBackground is a working run's reason while its agent works with
 	// no prompt open (web/src/lib/status.ts).
 	ReasonBackground = "working in background"
+	// ReasonReporterPrefix starts a reason that is a reporter's own text.
+	ReasonReporterPrefix = "agent: "
 )
+
+// TurnEnd is how the turn an Idle report ends finished.
+type TurnEnd string
+
+const (
+	TurnDone      TurnEnd = "done"
+	TurnFailed    TurnEnd = "failed"
+	TurnCancelled TurnEnd = "cancelled"
+)
+
+func ParseTurnEnd(s string) (TurnEnd, bool) {
+	switch TurnEnd(s) {
+	case "", TurnDone, TurnFailed, TurnCancelled:
+		return TurnEnd(s), true
+	}
+	return "", false
+}
+
+// legacyReasons are the reasons reporters staged before turn_end and tasks
+// existed send for what those now say. A session keeps the reporter it was
+// provisioned with across a server upgrade.
+var legacyReasons = map[string]TurnEnd{
+	ReasonIdle:      TurnDone,
+	ReasonFailed:    TurnFailed,
+	ReasonCancelled: TurnCancelled,
+}
+
+// Legacy is the turn end of an Idle report, or the background tasks of a
+// Working one, that reason says in a staged reporter's exact wording.
+func Legacy(state State, reason string) (TurnEnd, int) {
+	switch state {
+	case Idle:
+		return legacyReasons[reason], 0
+	case Working:
+		count, _, _ := strings.Cut(strings.TrimPrefix(reason, ReasonBackground+": "), " ")
+		if tasks, err := strconv.Atoi(count); err == nil && tasks > 0 && reason == BackgroundReason(tasks) {
+			return "", tasks
+		}
+	}
+	return "", 0
+}
+
+// StateReason is the reason the scheduler keeps for a reported state: the one
+// turnEnd or tasks decide, or the one a staged reporter's exact wording
+// decides (Legacy). A usage-limit report keeps the vendor's message. Any
+// other text is the reporter's own and only shown, marked so that no reader
+// takes it for a reason the server wrote.
+func StateReason(state State, turnEnd TurnEnd, tasks int, usageLimit bool, text string) string {
+	if turnEnd == "" && tasks <= 0 {
+		turnEnd, tasks = Legacy(state, text)
+	}
+	switch {
+	case state == Idle && turnEnd == TurnDone:
+		return ReasonIdle
+	case state == Idle && turnEnd == TurnFailed:
+		return ReasonFailed
+	case state == Idle && turnEnd == TurnCancelled:
+		return ReasonCancelled
+	case state == Working && tasks > 0:
+		return BackgroundReason(tasks)
+	case state == Idle && usageLimit && IsUsageLimitMessage(text):
+		return text
+	case state == "" || text == "":
+		return ""
+	}
+	return ReasonReporterPrefix + text
+}
 
 // BackgroundReason is ReasonBackground with ": 1 task" or ": N tasks"
 // appended while the agent waits for background tasks.
@@ -67,9 +138,15 @@ func HeldTask(typ string) (held, agent bool) {
 // agent's top-level session, not a subagent's. UsageLimit marks a turn that
 // stopped on the account's subscription usage limit; Reason is then the
 // agent's own message for it.
+//
+// A reporter says how a turn ended with TurnEnd and how many background
+// tasks it waits for with Tasks; the server turns those into the Reason the
+// scheduler reads (StateReason).
 type Report struct {
 	State        State                   `json:"state,omitempty"`
 	Reason       string                  `json:"reason,omitempty"`
+	TurnEnd      TurnEnd                 `json:"turn_end,omitempty"`
+	Tasks        int                     `json:"tasks,omitempty"`
 	InputUpdates []domain.RunInputUpdate `json:"input_updates,omitempty"`
 	SessionID    string                  `json:"session_id,omitempty"`
 	UsageLimit   bool                    `json:"usage_limit,omitempty"`
@@ -211,21 +288,21 @@ func fromClaudeHook(hook claudeHook) (Report, bool) {
 			}
 		}
 		if held > 0 {
-			return Report{State: Working, Reason: BackgroundReason(held), Tools: agents == 0}, true
+			return Report{State: Working, Tasks: held, Tools: agents == 0}, true
 		}
 		// A dialog blocks the turn it opens in and no held task means no
 		// subagent runs, so none is open: this closes a request whose own
 		// close was never reported.
 		closed := []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
 		if hook.Event == "Stop" {
-			return Report{State: Idle, Reason: ReasonIdle, InputUpdates: closed, Stop: !hook.StopHookActive, LastMessage: hook.LastAssistantMessage}, true
+			return Report{State: Idle, TurnEnd: TurnDone, InputUpdates: closed, Stop: !hook.StopHookActive, LastMessage: hook.LastAssistantMessage}, true
 		}
 		// "rate_limit" also covers transient 429s; only the vendor's
 		// usage-limit wording marks the account's limit.
 		if hook.Error == "rate_limit" && IsUsageLimitMessage(hook.LastAssistantMessage) {
 			return Report{State: Idle, Reason: hook.LastAssistantMessage, InputUpdates: closed, UsageLimit: true}, true
 		}
-		return Report{State: Idle, Reason: ReasonFailed, InputUpdates: closed}, true
+		return Report{State: Idle, TurnEnd: TurnFailed, InputUpdates: closed}, true
 	case "SessionEnd":
 		if hook.SessionID == "" {
 			return Report{}, false
@@ -233,7 +310,7 @@ func fromClaudeHook(hook claudeHook) (Report, bool) {
 		if hook.AgentID != "" {
 			return Report{InputUpdates: []domain.RunInputUpdate{{Operation: "clear", SessionID: session}}}, true
 		}
-		return Report{State: Idle, Reason: ReasonIdle, SessionEnd: true, InputUpdates: []domain.RunInputUpdate{{
+		return Report{State: Idle, TurnEnd: TurnDone, SessionEnd: true, InputUpdates: []domain.RunInputUpdate{{
 			Operation: "replace", Requests: []domain.RunInputRequest{},
 		}}}, true
 	}
@@ -261,6 +338,28 @@ var usageLimitPrefixes = [...]string{
 	"Fable 5 requires usage credits",
 	"You're out of extra usage",
 	"Your seat type doesn't include extra usage",
+}
+
+// depletionPrefixes are the usage-limit messages that mean a spent balance,
+// not a restriction an administrator or a plan set.
+var depletionPrefixes = [...]string{
+	"You've hit your",
+	"You've reached your",
+	"You're out of usage credits",
+	"You're out of extra usage",
+	"Your org is out of usage",
+}
+
+// IsDepletionMessage reports whether text is a usage-limit message for a
+// spent balance, which another login of the same account may still have.
+func IsDepletionMessage(text string) bool {
+	text = strings.TrimPrefix(text, "Internal error: ")
+	for _, p := range depletionPrefixes {
+		if strings.HasPrefix(text, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsUsageLimitMessage reports whether text is Claude Code's wording for a

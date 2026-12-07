@@ -164,9 +164,11 @@ cloudfield workspace import https://github.com/acme/app
 
 A path imports the clone and pushes its checked-out branch to the server. A
 GitHub URL needs GitHub connected first ([Publish](#bring-results-back-and-publish)
-shows `cloudfield github connect`). It prints `fetched <branch> at <commit>` and an
-`aether workspace mirror adopt ... --yes` command: show the human the commit and
-run the command once they confirm it.
+shows `cloudfield github connect`). It prints `fetched <branch> at <commit>` and
+the adopt command's workspace, generation and commit: show the human the commit
+and, once they confirm it, run
+`cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <commit> --yes`
+with those values.
 
 ### 5. Install and sign in the agent
 
@@ -174,12 +176,19 @@ run the command once they confirm it.
 cloudfield agent add claude
 ```
 
-The agent signs in inside the human's environment on the server:
+The agent signs in inside the human's environment on the server. **Human:**
+sign it in from the dashboard, the main way: **Agents**, then **Sign in** on the
+agent's row ([Sign in from the dashboard](#sign-in-from-the-dashboard)). The CLI
+does the same:
 
 - Codex: `cloudfield agent login codex` prints a URL and a code. **Human:** open it
   and enter the code.
 - Claude Code and the others need typed input. **Human:** run
-  `cloudfield agent login <name>` in their own terminal.
+  `cloudfield agent login <name>` in their own terminal. For Claude Code this
+  runs `claude auth login`, a Claude subscription sign-in;
+  `cloudfield agent login claude --console` runs `claude auth login --console`,
+  an Anthropic Console sign-in billed per API use
+  ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 - With an API key instead, **Human:** run
   `cloudfield workspace env set --secret ANTHROPIC_API_KEY` for Claude Code, which
   reads the key with input hidden. Other agents' keys are in
@@ -190,7 +199,7 @@ Check with `cloudfield agent list --json` (`login_found`) and
 look only for a login in your home. A key set with
 `cloudfield workspace env set --secret` writes none, so `login_found` stays
 false, `account usage` reports the agent unauthenticated, and `cloudfield status`
-keeps naming `aether agent login`; go on to step 6. A Claude Code sign-in
+keeps naming `cloudfield agent login`; go on to step 6. A Claude Code sign-in
 through the Anthropic Console is a login: `login_found` is true, and
 `account usage` reports `unsupported`, because the API bills it and no usage
 window measures it ([harnesses.md](harnesses.md#claude-code)).
@@ -206,6 +215,39 @@ cloudfield wait run-d6ay38tj8j --timeout 30m
 prints the retry with `--idempotency-key`; that retry returns the same session
 instead of starting another. `cloudfield session - < task.md` reads the task from
 stdin.
+
+When the server has no memory or disk for the session, the command waits:
+the server keeps the launch and starts it when there is room
+([A launch that waits for room](failure-handling.md#a-launch-that-waits-for-room)).
+It prints the server's refusal on stderr, again when the kind of refusal
+changes, and then the same `session <session-id> running` line on stdout
+once the session runs. The output and exit status of a launch that succeeds
+are unchanged; a script that relied on a full server failing at once now
+blocks for up to a day, and passes `--no-wait` to keep the old behaviour.
+
+Ctrl-C once it has printed that it waits cancels the launch on the server
+and exits 130: nothing starts later. So do SIGTERM and, unless the command
+was started under `nohup`, a closed terminal (SIGHUP); on Windows, Ctrl-C,
+Ctrl-Break and closing the console window. Before that line the interrupt
+ends the command at once, as it always did, because the server may be
+provisioning the session. When the server refuses or does not confirm the
+cancel within 10 seconds, or the connection is lost while waiting, the
+launch may still be kept. In each of these cases the command says so and
+prints the command that follows the same launch, where Ctrl-C cancels it
+while it waits. Once the session exists, an interrupt leaves it running
+and prints the command that stops it. A second Ctrl-C gives up on a cancel
+the server has not answered. A session that started after the wait
+and ended `failed`, `interrupted` or `abandoned` before it ran exits 1 with
+its reason.
+
+A command that is killed cancels nothing: SIGKILL, or on Windows `taskkill
+/F`, Task Manager's End task, or a console window that Windows closes before
+the server answered the cancel. The launch stays waiting and starts when
+there is room; the dashboard lists it with **Cancel launch**.
+
+`--no-wait` fails at once with the refusal instead, as the command did
+before, and so do a server that does not keep launches and
+`cloudfield session --template`.
 
 `--linear-issue <url>` links the session to a Linear issue, for example
 `--linear-issue https://linear.app/acme/issue/ENG-123`. Without it, the first
@@ -271,8 +313,9 @@ It prints an invite link once. The teammate runs `cloudfield login`, then
 `cloudfield link '<invite link>'` (`aether link` on Windows). Under `approved-devices`, **Human:** approve
 their device as above.
 
-With Tailscale, the teammate runs `cloudfield link <host>:2222`; **Human:** run the
-`cloudfield member approve <member-id>` it prints. Roles and invite codes are in
+With Tailscale, the teammate runs `cloudfield link <host>:2222`, which prints
+their member ID; **Human:** run `cloudfield member approve <member-id>` with it.
+Roles and invite codes are in
 [teams.md](teams.md).
 
 ## Add a coding agent
@@ -283,9 +326,626 @@ cloudfield agent login codex
 cloudfield agent list --json
 ```
 
-Sign-in works as in step 5. Agent names: `claude`, `codex`, `opencode`, `pi`,
+For a shipped agent, on a terminal, `cloudfield agent add` runs its install
+command in a new tab of the human's Environment terminal,
+`install-<agent>-<six letters or digits>`, never in a tab already open. The tab
+closes when the install succeeds; when it fails, the tab stays open at its
+shell with the error until the human types `exit`
+([harnesses.md](harnesses.md#set-up-an-agent)). At six tabs it stops with the
+server's error, `terminal: at most 6 tabs`, and how to close a tab. A name
+Cloudfield does not ship is registered as your own agent, and no tab opens.
+
+Sign-in works as in step 5, from **Agents** in the dashboard or the CLI; the
+dashboard's **Sign in** needs an agent with a login command, so sign a custom
+agent in from your Environment terminal. Agent names: `claude`, `codex`, `opencode`, `pi`,
 `omp`, `copilot`, `gemini`, `cursor`, `antigravity`
 ([harnesses.md](harnesses.md)).
+
+## Sign in from the dashboard
+
+The dashboard signs an agent in without a terminal of your own. It needs a
+gateway that serves the terminal socket, as `cloudfield gui` does; where it does
+not, the buttons below are absent and the CLI is the way. Every entry opens one
+sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
+**Done**:
+
+- **Agents**, **Sign in** on an installed agent's row, or **Sign in again**
+  once its login is signed out. This signs in the agent's default login. Only
+  an agent with a login command has it, as the shipped agents do; sign an agent
+  without one in from your Environment terminal with its own login command.
+- **Agents**, **Switch account** beside a Claude Code default login that is
+  signed in with no problem: on the default login's row, or beside **Run**
+  while that row is hidden, on a server whose Claude Code has a Console
+  sign-in command. It signs the default login in again, with either kind
+  ([Switch the default login's account](#switch-the-default-logins-account)).
+- **Agents**, **Add login**: adds a Claude Code login beside the default one
+  ([Several logins](#several-logins)). **Sign in again** on an added login's
+  row signs that login in again.
+- The launch dialog's **Login** field, **Add a login…**: adds a login and picks
+  it for the session. A refusal naming a signed-out added login has **Sign in
+  to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
+- The signed-out band, which reports the default login's problems only: **Sign
+  in again**.
+- The Chat of an Enhanced session that has not ended and was refused by
+  authentication, when the refused login is yours (the session's account member,
+  else its launcher, is you): **Sign in to `<name>` again** for your added
+  login, **Sign in again** for your default login. Anyone else gets no button;
+  the text tells its owner where to sign in.
+
+For Claude Code, the dialog first asks which account to sign in to, before
+anything runs, except when it signs an added login of known kind in again,
+which runs that kind ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
+
+The sign-in step shows the agent's terminal: the dialog types the agent's own
+sign-in command, such as `claude auth login`, into it. For a sign-in link on a
+vendor's own sign-in host (Claude Code's and Codex's), **Open sign-in page**
+opens it and **Copy link** copies it, so you can sign in on another device;
+for any other agent, use the terminal. **Paste code** is only for Claude Code:
+enter the code the page gives you and choose **Send**. Codex shows a device
+code in the terminal, which you enter on the website. The default login runs its
+command in a new tab of your Environment terminal; an added login runs the
+chosen `claude auth login` command in a sandbox of its own (a container, or a
+VM on a server that runs sessions as VMs), as the CLI does
+([Add a login](#add-a-login)). **Cancel sign-in** stops it. **Close** leaves it
+running. For an added login, **Agents** then shows **Return to the sign-in**,
+from this or any other device, and choosing **Add login** again while it runs
+offers the same button. A default login's sign-in keeps running in the
+Environment terminal tab the dialog names, and opening **Sign in** again starts
+a new one. **Done** shows the login Cloudfield found.
+
+The CLI does the same:
+
+```sh
+cloudfield agent login claude              # your default login
+cloudfield agent login claude --console    # your default login, through the Anthropic Console
+cloudfield agent login claude --as work    # add a login named work
+cloudfield agent login claude --attach lgn-…
+```
+
+When you sign the default login in from a terminal, the CLI opens a new tab
+of your Environment terminal, named `login-<agent>-<six letters or digits>`,
+types `exec env <login command>` into it, so the tab closes when the sign-in
+ends, Ctrl-C included, and attaches your terminal until then. It never types into a tab already open, such as `main`, where an editor
+or an agent would take the command as input. At six tabs the server refuses
+the new one and the CLI stops with its error:
+
+```text
+cloudfield: cli: terminal: terminal: at most 6 tabs
+the sign-in runs in a terminal tab of its own, never in one already open. Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. Then run cloudfield agent login claude again
+```
+
+### Switch the default login's account
+
+**Switch account** opens the sign-in dialog on your signed-in default login,
+with **Sign in with** as above, so you can move it to another account or from
+a Claude subscription to an Anthropic Console account. The CLI is
+`cloudfield agent login claude`, with `--console` for the Console.
+
+The sign-in rewrites the login files in your home that every session on the
+default login reads. So before anything runs, the dialog and the CLI ask the
+server with `agent.login.check`, which refuses while Claude Code sessions use
+the default login, in the words a login removal uses: your own sessions by id, your
+teammates' counted. The dialog shows the refusal with **Retry**; the CLI
+stops with it:
+
+```text
+cloudfield: rpc error -32003: your default login is in use by your sessions run-… (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
+```
+
+A spare session, made ahead of a launch and hidden from everyone, does not
+count, nor does another agent's session on your account: it reads other
+files. The dialog checks when it opens, again on **Start sign-in**, and on
+**Start again**; a session started while the sign-in runs is not refused. The CLI checks only a default login that is
+signed in with no problem, and the dialog only from **Switch account**: the
+other entries (**Sign in again** on a signed-out login, a session's Chat, the
+Usage page) answer a refused sign-in, and the sessions waiting for it would
+otherwise hold it up. A server without `agent.login.check` checks nothing.
+
+**Done** reads the default login back. When it is the same kind, with the
+same recorded organization and email, as before the sign-in, Done says the default login did not change and offers
+**Start again**: a sign-in that failed in the terminal leaves the old login in
+place. When its kind is not the one you
+chose, it says what Cloudfield found in which file instead of a plain
+success, then what Anthropic documents Claude Code uses. Anthropic documents
+that a keyless Console sign-in signs out a claude.ai login stored on the
+machine; when `~/.claude/.credentials.json` still holds a subscription
+afterwards, a claude.ai login that still works ranks above the active Console
+profile (`~/.config/anthropic/credentials/<profile>.json`), so the login
+still reads as a subscription and Claude Code may still use it. Anthropic does
+not document which of a subscription sign-in and a saved Console API key
+Claude Code uses; when the sign-in may have saved one, Done says Cloudfield
+cannot tell. How Cloudfield labels a home holding several sign-ins, and when
+that label may not be the account Claude Code bills, is in
+[harnesses.md](harnesses.md#claude-code). Cloudfield deletes no login file.
+
+### Claude subscription or Anthropic Console
+
+Claude Code signs in to one of two kinds of account. The dialog's **Sign in
+with** offers both before the sign-in starts; the CLI takes `--console` for the
+second:
+
+| Choice | Runs | Bills |
+| --- | --- | --- |
+| **Claude subscription**: Pro, Max, Ultra, Team or Enterprise, signed in at claude.ai | `claude auth login` | The subscription's usage windows |
+| **Anthropic Console** (`--console`) | `claude auth login --console` | Per API use, to the Console organisation |
+
+If Claude Code asks how to sign in, choose **Sign in with your Console
+account**. Claude Code's documentation describes that question, **Sign in
+with your Console account** or **Create an API key**, at its `/login` prompt,
+and lists settings under which the first answer is not offered, such as
+`forceLoginOrgUUID` in any settings file
+([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
+What happens depends on what the sign-in saved:
+
+- An Anthropic profile, as **Sign in with your Console account** saves,
+  holds no API key. As the default login it is kept under
+  `~/.config/anthropic`; as an added login, in the login's directory.
+- A Console API key, as **Create an API key** saves. As the default login it
+  is kept as `primaryApiKey` in Claude Code's configuration in your home,
+  kind `api_key`. As an added login Cloudfield refuses it and adds nothing
+  ([Add a login](#add-a-login)); signing an added login in again, it
+  replaces nothing.
+
+Either Console sign-in as the default login is billed per use and is not
+used by a session on your account that a teammate starts
+([harnesses.md](harnesses.md#claude-code)). For the default login, **Sign
+in with** starts at **Anthropic Console** when that login is of kind
+`console` or `api_key`, else at **Claude subscription**. **Sign in again** of
+an added login of kind `subscription` or `console` offers no choice: the
+server runs the sign-in of the kind the login recorded, also when the client
+sends no `console`, and refuses `console` for a subscription login, so the
+dialog says which kind it runs; to sign in with the other kind, add a new
+login. One of unknown kind offers **Sign in with**, and the server runs what
+it sends. The dialog offers it,
+and the CLI takes `--console`, only when `agent.list` gives the agent a
+`console_login_command`: an older server lists none, and would ignore a
+`console` it does not know and run `claude auth login`. `--console` without
+one, on such a server or with another agent, stops with `--console: the server lists no Anthropic Console sign-in for <name> (agent.list
+gives no console_login_command): only Claude Code has one, and a server older
+than this CLI lists none; an admin updates it with cloudfield server update`.
+`--attach` with `--console` is refused, because the sign-in it returns to
+already runs the command it started with; on a terminal it names that
+command when `agent.login.list` lists the sign-in. A Claude Code sign-in run
+on a terminal, without `--console` and without `--attach`, on a server whose
+`agent.list` gives a `console_login_command`, first prints `claude auth login signs in with a
+Claude subscription; add --console to sign in with an Anthropic Console
+account (API usage billing) instead`.
+
+## Several logins
+
+A **login** is one sign-in of an agent. Your **default login** is the one in
+your home, which **Agents** > **Sign in** or `cloudfield agent login claude`
+signs in. Claude Code can also keep **added logins**, stored on the server
+outside your home, so that a session can start or continue on another of your
+subscriptions when one runs out. Add one with **Agents** > **Add login** or from
+the CLI:
+
+```sh
+cloudfield agent login claude --as work     # add a login named work
+cloudfield agent logins                     # list your logins in the order Cloudfield tries them
+cloudfield session "fix the flaky test" --agent claude --login work
+```
+
+Notes, reasons and prompts name a login as its member's name with an added
+login's name after it, `Ada (work)`; a default login is the member's name
+alone. The dashboard's **Agents** page lists the same logins with the same
+controls, and the launch dialog's **Login** field names one or, with **Add a
+login…**, adds one and picks it. The CLI prints a
+server's refusal as `rpc error <code>: <message>`, and the dashboard shows the
+same message after `agent.login.result: `; the quotes below are the message.
+
+### Add a login
+
+Adding a login needs a role that may launch sessions, collaborator or above
+([teams.md](teams.md#roles)); a viewer is refused with `agent.login.add:
+permission denied: launching sessions requires the collaborator role`. It
+also needs Claude Code installed in your environment, or the CLI stops with
+`agent claude is not installed in your environment; run cloudfield agent add
+claude first`, and a server that advertises the `logins` feature; against an
+older one it stops with `--as: server <version> lacks the "logins" feature, so
+it keeps only the login in your home; update the server with cloudfield
+server update`, which a super admin runs. In the dashboard, **Add login** is
+disabled with the server's reason when the server refuses added logins, and a
+member whose role may not launch sessions sees the server's refusal under
+**Sign-in not started** when they choose **Start sign-in**.
+
+In the dashboard, **Name** takes the login's name and shows the rule below as
+you type; **Sign in with** picks **Claude subscription** or **Anthropic
+Console**; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
+sign-in step is described in [Sign in from the
+dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
+organisation Cloudfield read, where the login sits in your order, and the
+**Automatic** and **Use for shares** switches. The CLI output quoted below is
+the CLI's; the refusals and rules apply to both.
+
+A new login starts with **Automatic** on, at once: Cloudfield may start or
+move your sessions onto it. **Use for shares** decides whether the sessions
+of teammates you share your account with can run on it
+([teams.md](teams.md#shares-and-several-logins)). You choose it when you add
+the login: `agent.login.add` takes `shared`, true or false, and the server
+writes the login with that setting, with no interval in which it is shared
+against your choice. The server remembers the choice for your next add and
+returns it from `agent.login.list` as `share_new`, true until you first
+choose. An add without `shared`, such as `cloudfield agent login claude --as
+<name>`, follows the remembered choice, and the sign-in's last line says
+which it did. A server that does not list the `logins-share-choice` feature
+ignores `shared` and adds a subscription login on for shares. A Console
+login starts with **Use for shares** off whatever you chose, because a
+teammate's session on it would be charged per use to your Console
+organisation; your remembered choice stays as you made it. `cloudfield
+agent logins share <name> on` turns it on, and Cloudfield does not tell you
+when a teammate's session lands there. A server that does not list the
+`logins-per-use-unshared` feature adds it shared, and the sign-in's last line
+says which it did. A Console login added before this rule keeps
+the setting it has, on unless you turned it off: `cloudfield agent logins`
+shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
+it off.
+
+From the CLI, `--as <name>` runs `claude auth login`, or with `--console`
+`claude auth login --console`, in a sandbox of its own (a
+container, or a VM on a server that runs sessions as VMs), with your home
+mounted and the new login's directory mounted over the files that hold your
+default login, so Claude Code saves the sign-in into the new login. The
+`claude` it runs is the one in your home's `~/.local/bin`: code planted in your
+home runs during the sign-in and can capture the new login
+([security.md](security.md#several-logins)). It prints:
+
+```text
+adding login work as lgn-…: claude auth login runs in a sandbox of its own; follow its prompts
+if this terminal goes before the sign-in ends, return to it with: cloudfield agent login claude --attach lgn-…
+```
+
+**Human:** run it in your own terminal and follow the prompts; without a
+terminal it prints the command for one and reserves nothing. It ends with:
+
+```text
+added login work: subscription, plan max, <email>, organisation <name>
+Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off
+Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off
+```
+
+The first line leaves out what Claude Code did not record and ends with
+`billed per use` for a Console login, whose Automatic line adds `, and those
+sessions are charged per use to it` before the `;` and whose last line reads:
+
+```text
+Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share console on
+```
+
+When your remembered choice is off, a subscription login's last line reads:
+
+```text
+Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share work on
+```
+
+A name has 1 to 32 lowercase letters, digits and `-`, starts with a letter or
+digit, and is unique among your logins. `default` and names starting with
+`lgn-`, the form of a login's id, are refused.
+
+You can add a Claude subscription (claude.ai) sign-in, or, with **Anthropic
+Console** or `--console`, an Anthropic Console sign-in that creates no API key.
+`agent.login.add` takes `console: true` for the second. Nothing is added when
+the sign-in:
+
+- saved a Console API key: `the sign-in saved an Anthropic Console API key,
+  which Cloudfield does not keep as an added login: Claude Code copies it into
+  backups in your home, where it would outlive the login. Keep the key as your
+  default login or as a workspace secret (docs/harnesses.md#use-an-api-key);
+  nothing was added` ([harnesses.md](harnesses.md#use-an-api-key)). Cloudfield
+  does not revoke the key;
+- saved nothing: `the sign-in ended before Claude Code saved a login; nothing
+  was added`;
+- recorded the same email and organisation as a login you have: `this sign-in
+  is the account and organisation your login "work" is signed in to, so it was
+  not added; sign in to another account to add a login`. When a login you have
+  cannot be read for this check: `your login "work" could not be read to check
+  this sign-in is another account, so it was not added: <error>`.
+
+You run one sign-in at a time: a second `--as` fails with `store: conflict: the
+sign-in of login "work" (lgn-…) is still running; finish it first`, followed by
+`that sign-in ends by itself about 15 minutes after its terminal opened, or 10
+minutes after it was started if none did; to finish it sooner, return to it
+with:` and the `--attach` command. A sign-in whose terminal is not opened
+within 10 minutes, or whose container does not start within 5, ends with
+nothing added; one still running 15 minutes after its container started,
+which can be minutes after its terminal opened, is stopped. Closing
+your terminal does not end it: `cloudfield agent login claude --attach
+<login-id>` returns to it, or, for 10 minutes after it ended, prints how it
+ended. When the connection is lost while the CLI waits for that outcome, the
+CLI says so and prints the `--attach` command, then asks once more on a new
+connection to the same server for up to 30 seconds, the dial included: a
+sign-in that has ended prints how it ended; one still running does not answer,
+and the error names both failures, says the sign-in may still be running, and
+gives the `--attach` command again. The server keeps a running sign-in and its
+outcome in memory: after a server restart, run `cloudfield agent logins` and,
+if the login is not listed, add it again.
+
+### Sign a login in again
+
+A launch on a signed-out added login is refused with the reason
+([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
+returns as the login's `problem`. **Sign in again**, on the login's row on the
+**Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
+dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
+without the **Name** step: it says which kind the login signs in with, as
+this login does, and that the other kind needs a new login, and for an
+Anthropic Console login what an API key leads to (nothing is replaced); then
+**Start sign-in**, then the terminal. A login whose kind Cloudfield does not
+know offers **Sign in with** instead. On a server whose `agent.list` gives no
+`console_login_command`, an Anthropic Console login is not signed in again:
+the dialog says the server must be updated, and offers **Close**. It runs
+`agent.login.add` with `replace` set to the login's id; the server runs the
+sign-in of the kind the login recorded, `console` deciding only for a login
+of unknown kind, and refuses `console` for a subscription login with
+`no Anthropic Console sign-in: your login "work" is a subscription login, so
+it signs in again with a subscription; add an Anthropic Console login as a
+new login`. When it succeeds, it keeps the
+login's id, name, place in your order and both switches as they are when it
+ends, so a rename or switch you change meanwhile stays. The CLI has no such
+command: `cloudfield agent logins remove <name>`, then `cloudfield agent
+login claude --as <name>`, with `--console` for an Anthropic Console login,
+adds it again as a new login, last in its place, with new switches, and is
+refused while a session holds it.
+
+The sign-in must be of the login's kind and, when the login recorded an email
+and organisation, of that account; otherwise nothing changes and it fails
+with `this sign-in is a console login and your login "work" was added as a
+subscription login, so it was not signed in again; add it as a new login`, or
+`this sign-in is <email> in organisation <name>, not <email> in organisation
+<name>, the account your login "work" holds, so it was not signed in again;
+add it as a new login`. A login that recorded no email or organisation takes
+any sign-in of its kind and is turned off for shares, as `cloudfield agent
+logins share <name> off` does; check the account `cloudfield agent logins`
+shows before turning it on. The check for an account you already have skips
+the login being signed in again.
+
+Cancelled, failed or timed out, it leaves the login's files as they were. A
+login removed while it ran is not added back: `login work was removed while
+you signed in; nothing was added`. A session running on the login, yours or
+a teammate's, keeps the old sign-in's files and runs on until it ends. A
+session started afterwards gets the new sign-in. A closed session reopened
+while it is still paused resumes with the old files; one restarted after it
+went to sleep mounts the new ones. On a server that runs sessions as VMs
+(`session-runtime vm`), the new sign-in goes to a new directory, so a
+session that went to sleep, a container kept from before the server
+switched to VMs included, wakes with the old files too; the old directory is
+removed once no session or kept VM is on the login. A login signed in
+again that way gets a new directory at every later sign-in again too, also
+after the server switches back to containers. Start a new session to be
+sure of the new sign-in.
+
+### Manage logins
+
+`cloudfield agent logins` prints one row per login:
+
+| Column | Meaning |
+| --- | --- |
+| `#` | Position in your order |
+| `LOGIN` | Name; `default` is the login in your home |
+| `KIND` | `subscription`, `console` (a Console sign-in without a key), or `api_key` (a default login only) |
+| `PLAN`, `EMAIL`, `ORGANISATION` | What Claude Code recorded at sign-in |
+| `USAGE` | Each usage window's share used; otherwise the read's status, such as `unsupported` for a Console login, which has no windows, or `stale`; `not read` when the request failed; `-` when nothing was read. Errors are printed under the table |
+| `AUTOMATIC`, `SHARES` | The two switches below |
+| `BILLED` | `per use` when the recorded kind is `console` or `api_key`. It labels the sign-in Cloudfield reads, not who pays: [What does not work](#what-does-not-work-with-added-logins) and [security.md](security.md#several-logins) list what can pay instead |
+| `YOUR SESSIONS` | How many of your sessions that have not ended run on it; `-` when they could not be read, with the error on stderr. Closed sessions' kept containers and teammates' sessions, which also block **Remove**, are not counted |
+
+`--json` prints the same, with the ids of those sessions (`null` when they
+could not be read). The other commands take a login's name or id:
+
+With a second added login, `spare`:
+
+```sh
+cloudfield agent logins order work default spare   # every login once, default included
+cloudfield agent logins auto spare off
+cloudfield agent logins share work off
+cloudfield agent logins rename spare personal
+cloudfield agent logins remove personal         # asks first; --yes without a terminal
+```
+
+- **Order** is the order Cloudfield tries your logins in, for your sessions
+  and your teammates'. A new login of kind `subscription` goes just before
+  the first login in your order whose recorded kind is `console` or
+  `api_key`, or last when there is none; a new `console` login goes last. The
+  dashboard marks the first login with Automatic on **tried first**: a launch
+  that names no login starts there unless the rules in
+  [Which login a session starts on](#which-login-a-session-starts-on) pick
+  another.
+- **Rename** changes the name; the id stays.
+- **Remove** deletes the login's files and its row from the server.
+  Cloudfield does not sign the login out at Anthropic. Adding it again gives
+  a new id, and the place and switches a new login gets.
+
+Automatic is on when the login is added, and Use for shares is as you chose
+([Add a login](#add-a-login)):
+
+| Off | Does | Does not |
+| --- | --- | --- |
+| **Automatic** | Cloudfield never starts a session on the login unless you name it with `--login`, and never moves a session onto it. A teammate's session no longer starts there, and reopening a teammate's kept session on it is refused. | Move or stop a session already on it, yours or a teammate's, which still wakes there from sleep, or a move already under way to it. |
+| **Use for shares** | No new teammate's session starts or moves there. Teammates' running sessions on it are moved to another login or account they may use, or stopped, shortly after ([teams.md](teams.md#shares-and-several-logins)). | Touch your own sessions, or recall a token a session already copied. |
+
+**Remove** is refused while anything may still mount the login: a session on
+it that has not ended, a closed session's kept container
+([failure-handling.md](failure-handling.md#relaunching-a-closed-session)), a
+move taking a session to it, a [subsession](teams.md#subsessions) queued or
+launching on it, or, just
+after a server start, a kept container whose record the server has not read
+yet (`the server is still recovering its sessions; try again in a moment`).
+The refusal names your own sessions and counts your teammates':
+
+```text
+login "work" is in use by your sessions run-… (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)
+```
+
+A closed session has ended but keeps its container, and so the login, for
+`--run-container-ttl`: 30 days by default, 7 for a
+[Standard](harnesses.md#modes-and-what-the-session-container-does) session's
+container on a Docker host. **Free
+sandbox…** on the session in the dashboard removes it sooner;
+`cloudfield delete <session-id>` does too, with the session's checkout and
+transcript. For teammates' sessions, `cloudfield agent logins share <name>
+off` moves their running ones off the login; their kept containers wait for
+someone who may stop those sessions to free them
+([who can act](security.md#who-can-see-and-act-on-a-session)), or for the
+deadline.
+
+On a terminal, `cloudfield agent logins remove <login>` describes the login
+and asks before it removes anything:
+
+```text
+login personal: subscription, plan max, <email>, organisation <name>
+Removing it deletes its files from Cloudfield and does not sign it out at Anthropic; Cloudfield refuses while a session is on it. Remove? [y/N]:
+```
+
+Only `y` or `yes`, in any case, removes it; any other answer prints
+`cloudfield agent logins remove: nothing was removed`. Without a terminal it
+refuses unless you add `--yes`, which skips the question: `--yes is required
+because cloudfield agent logins remove deletes the login's files from
+Cloudfield: cloudfield agent logins remove personal --yes`.
+
+The default login is not renamed or removed here. Order and both switches
+cover it once you have added a login; before that they fail with `you have
+only the default login; add a login first`. A switch you turned off on the
+default login stays off after you remove your last added login, though the
+dashboard then shows no switches: `cloudfield agent logins auto default on`
+and `cloudfield agent logins share default on` turn them on again.
+
+### Which login a session starts on
+
+`--login <name>` takes one of your own logins by name or id; `--login default`
+is the login in your home. Only a login's owner names it.
+
+Without `--login`, the session starts on the first login in your order that is
+automatic and can serve it: it holds a sign-in, the session can mount it, and
+nothing in [What does not work](#what-does-not-work-with-added-logins) rules
+it out. A default login whose files the server cannot read counts as able to
+serve. When a workspace or server variable or `~/.claude/settings.json` signs
+Claude Code in, the session starts on the default login, since that setting
+pays whatever the login. When none of your logins can serve, the launch fails
+with:
+
+```text
+none of your logins starts a session unless you name it: <login>: <why>; name one with cloudfield session --agent claude --login <name>, or let Cloudfield choose it with cloudfield agent logins auto <name> on
+```
+
+`<login>: <why>` repeats, separated by `; `, once for each login, and reads
+`<login> is automatic off` for a login with Automatic off. The full command is
+`cloudfield session "<task>" --agent claude --login <name>`.
+
+Named or not, when a usage read shows the login's five-hour or seven-day
+window at 95% or more, the session starts on the first other candidate whose
+usage reads below that: your other automatic logins in your order, then the
+accounts shared with you, as [usage fallback](teams.md#usage-fallback) ranks
+them. When
+none does, it takes the first whose usage cannot be read, and otherwise
+starts where it was going to. A launch that names no login and would start
+on a login [billed per use](#when-a-login-runs-out) starts on the first
+candidate with usage known to be left instead, and otherwise stays. The
+dashboard's **At its limit** mark counts any current window at 95%, a
+model's weekly one included, so a launch can still start on a login marked
+so. The CLI says where the session started when that is not the login you
+named, and when the login is billed per use:
+
+```text
+session run-4zjmsfgn3s running
+started on your login console, not work; billed per use
+```
+
+`--no-fallback` turns every automatic change off, between your own logins
+too: the session starts on the login you named or, unnamed, on the first
+automatic login that can serve it, whatever its usage or billing, and never
+moves.
+
+### When a login runs out
+
+A session moves only when a turn ends on one of Claude Code's usage-limit
+messages, those starting with a prefix in the list in
+`internal/agentstatus/agentstatus.go`, such as `You've hit your` or `You're
+out of usage credits` ([harnesses.md](harnesses.md#usage-limit-signals)). Any
+other error, such as a signed-out login or a transient 429, moves nothing.
+Cloudfield stops the agent, starts a new container on the next login, resumes
+the same conversation there, and sends the agent one prompt:
+
+```text
+Your previous turn stopped because Ada's usage ran out. The session continues on Ada (work)'s account. Continue the task where you stopped.
+```
+
+The candidates are those of a launch, and a login the session already ran on
+is not tried again (a teammate's login only once Cloudfield confirmed its
+mount in the container). Only a spent balance moves a session between the
+logins of one account; a seat, allocation, group or model message restricts
+the whole account, so the session skips its other logins and moves to another
+account or stops. When the session is not its login owner's own, Cloudfield
+first reads the login's usage again and moves it only when a current window,
+of any kind, reads 95% or more ([security.md](security.md#several-logins)). A
+teammate's session on a Console login, which has no windows, therefore stops
+on such a message instead of moving.
+
+The session's notes, which its **Chat** view in the dashboard shows, get
+`Continued on Ada (work)'s account because Ada's usage ran out.` An Enhanced
+session ([enhanced-sessions.md](enhanced-sessions.md)) gets the continuation prompt at most once, and not at all when a person's
+message reaches the agent first; a Standard or
+[Background](enhanced-sessions.md#background-sessions) session gets it as
+the prompt of the command that resumes the conversation. A message sent
+while a move is in flight is refused with `ptyhost: no terminal for session:
+scheduler: the session is moving to another account or login; send the
+message when it finishes`.
+
+A login **billed per use** has no usage windows: the API bills each request.
+That is a Console login and, once you have added a login, a default login
+kept as an API key or a Console profile, or signed in by an `apiKeyHelper` or
+a key in `~/.claude/settings.json`. Unless you name it or launch with
+`--no-fallback`, a session reaches one, at launch or by a move, only when no
+login it may use has usage known to be left, and a subsession does not
+inherit its parent's login when that is billed per use. Landing on it adds
+`Ada (console)'s account is billed per use.` to the session's log and notes,
+and `cloudfield sessions` shows `billed per use`.
+
+Cloudfield enforces no spending cap on a login billed per use;
+[workspace budgets](teams.md#budgets) refuse new sessions at the cap and do
+not stop a running one. A session moves off such a login for usage only on
+one of Claude Code's usage-limit messages, and no test here shows which
+message, if any,
+Anthropic gives a Console account out of credit: if it matches none of the
+prefixes, the session stops with Claude Code's error instead of moving. After
+such a message from your own session on a login whose usage cannot be read,
+Cloudfield counts that login as spent for 30 minutes, except as the start of
+a launch that names no login. The server keeps this in memory: a restart, or
+removing one of your logins, forgets it.
+
+When no login or account the session may use has usage left, an interactive
+session parks as **Needs you** and a Background session fails. Once the
+session has run on two logins or more, the reason lists those it left
+because they ran out, such as `Usage limit reached on Ada (work)'s account;
+no fallback has usage left; logins tried: Ada, Ada (work); the first is
+usable again at 2026-11-27T18:00:00Z`
+([failure-handling.md](failure-handling.md#several-logins)).
+
+### What does not work with added logins
+
+| Setup | Refusal | Why |
+| --- | --- | --- |
+| A workspace or server variable that signs Claude Code in, such as `ANTHROPIC_API_KEY` | `scheduler: a sign-in outside the login pays here: a workspace or server variable signs the agent in, so login lgn-… would not pay; launch on the default login` | Claude Code would pay with the variable. A launch that names no login stays on the default login. |
+| `apiKeyHelper`, or a variable that signs Claude Code in under `env`, in `~/.claude/settings.json` | The first row's refusal, with `apiKeyHelper in ~/.claude/settings.json signs the agent in`, or `ANTHROPIC_API_KEY under env in ~/.claude/settings.json signs the agent in`, in place of `a workspace or server variable signs the agent in` | Claude Code prefers those settings to a login file. |
+| A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
+| An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
+| An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
+
+Anthropic's pages show how to stay [signed in to several accounts, each in
+its own configuration directory](https://code.claude.com/docs/en/authentication),
+offer [a Console account at a subscription
+limit](https://support.claude.com/en/articles/11145838), and say [you can belong
+to several Team or Enterprise
+organizations](https://support.claude.com/en/articles/13566435), while the
+[Usage Policy](https://www.anthropic.com/legal/aup) rules out creating multiple
+accounts to "circumvent product guardrails", [Claude Code's legal
+page](https://code.claude.com/docs/en/legal-and-compliance) says "Advertised
+usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage",
+and, on sharing a login with teammates, the [consumer
+terms](https://www.anthropic.com/legal/consumer-terms) say "You may not share
+your Account login information, Anthropic API key, or Account credentials with
+anyone else"; none of them says whether moving
+between two of your own subscriptions at a usage limit is allowed or
+forbidden.
 
 ## Follow and answer sessions
 
@@ -315,13 +975,20 @@ report, or it went silent) and a message continues it, 5 when its wait broke
 (a condition resolved and the wake never reached the agent, or its source
 went unread for an hour), and 124 on
 timeout. `cloudfield sessions --needs-you` prints on stdout a table of the
-sessions waiting on a member, then on stderr what each needs from you with the
-command that answers it, or that it waits on another member. `cloudfield
+sessions waiting on a member, then on stderr what each needs from you, since
+when (`since <time>`: when a request or a message was sent, when a finished
+session's result became ready for review, when the server found a session
+[stalled](failure-handling.md#stalled), else the session's last status
+change; a request has no time from a server older than v0.11.0-nightly.2, or
+when the server does not know it) and the command that answers
+it, or that it waits on another member. `cloudfield
 sessions <session-id>` prints that for one session on stdout. With `--json` a
 session carries its `agent`, its `mode`
 (`standard`, `enhanced` or `background`, as `--mode` takes it),
 `unacked_messages` (agent mail it has not acknowledged) and, when set,
-`parent_run_id` (on a subsession, with `detached` once it runs on its own),
+`stalled` (the rule's name), `warning` (an
+[Enhanced session's](enhanced-sessions.md) warning), `needs_you_since` (when the oldest request it
+waits on a person for opened), `parent_run_id` (on a subsession, with `detached` once it runs on its own),
 `wait_conditions` and `controller_member_id`. `cloudfield messages <session-id>` prints
 the messages the session sent to or received from other agents, bodies
 included; a line from the session to itself is one the server wrote to wake
@@ -344,10 +1011,10 @@ session and on a Standard Codex session that is not paused. It prints
 `sent an interrupt to session <session-id>` and exits 0 whether or not a turn
 was running; `cloudfield timeline <session-id>` then shows the note
 `sent an interrupt` with the member who ran it. A session the server saved to
-disk for memory while it worked keeps its turn: the command fails and names
-`cloudfield resume <session-id>`, which wakes it. Any other Standard agent
-stops only on its own key, so the command fails and names
-`cloudfield attach <session-id>`: **Human:** press the key there. While
+disk for memory while it worked keeps its turn: the command fails; run
+`cloudfield resume <session-id>` to wake it first. Any other Standard agent
+stops only on its own key, so the command fails; **Human:** run
+`cloudfield attach <session-id>` and press the key there. While
 another member controls the session it fails with their name.
 
 `cloudfield session set` changes the model, the effort or both of a running
@@ -358,10 +1025,10 @@ values the agent reports afterwards, which can differ from the ones passed;
 `cloudfield timeline <session-id>` then shows the note
 `set model <model>, effort <level>` with the member who ran it. The model is
 set first and stays changed if the effort then fails: the error then ends with
-`; the session is now set to model <model>`. A paused session fails and names
-`cloudfield resume <session-id>`. A Standard session changes them only inside
-the agent's own terminal, so the command fails and names
-`cloudfield attach <session-id>`, and
+`; the session is now set to model <model>`. A paused session fails; run
+`cloudfield resume <session-id>` first. A Standard session changes them only
+inside the agent's own terminal, so the command fails; run
+`cloudfield attach <session-id>` and change them there, or first
 `cloudfield session switch <session-id> --mode enhanced` when its agent can
 switch a running session
 ([enhanced-sessions.md](enhanced-sessions.md#switching-a-running-agent)). While

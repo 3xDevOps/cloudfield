@@ -21,14 +21,19 @@ func init() {
 		if !ok {
 			return nil, errors.New("push: the store does not keep push subscriptions")
 		}
-		svc, err := push.New(push.Config{
+		cfg := push.Config{
 			Store:     st,
 			Bus:       d.Bus,
 			Runs:      d.Runs,
 			Budgets:   d.SSH.Services.Costs,
 			KeyPath:   filepath.Join(d.DataDir, "push", "vapid_key.pem"),
 			Recovered: d.Runs.RecoveryReady(),
-		})
+		}
+		// A nil *control.Service in the interface would read as one that is set.
+		if d.Control != nil {
+			cfg.Control = d.Control
+		}
+		svc, err := push.New(cfg)
 		if err != nil {
 			return nil, err
 		}

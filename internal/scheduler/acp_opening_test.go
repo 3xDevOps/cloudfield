@@ -162,6 +162,11 @@ func TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning(t *testing.T) {
 	}
 	open(nil)
 	e.opened(t, run.ID)
+	waitFor(t, "the open letting go of the guest", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.guestsNeeded[cid] == 0
+	})
 	e.brake(fr, 3<<30)
 	e.brake(fr, 3<<30)
 	if frozen := fr.Frozen(); !slices.Equal(frozen, []runtime.ID{cid}) {

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -345,7 +348,18 @@ func (p *fakePTY) setErr(err error) {
 }
 
 type fakeRuns struct {
-	mu              sync.Mutex
+	handoffOps map[string]bool
+	mu         sync.Mutex
+	// onHold, when set, runs as TryHoldOwnership tries a run, and the
+	// function it returns as the hold is released.
+	onHold func(domain.RunID) (func(), bool)
+	// onRevoke, when set, answers RevokeHandedOffPack.
+	onRevoke func(domain.RunID) error
+	// cleared lists the workspaces ClearWithdrawnPacks swept.
+	cleared         []domain.WorkspaceID
+	stalls          map[domain.RunID]domain.Stall
+	warnings        map[domain.RunID]string
+	opened          map[domain.RunID]map[domain.RunInputRequest]time.Time
 	held            []domain.RunID
 	loginProblem    string
 	err             error
@@ -375,12 +389,38 @@ type fakeRuns struct {
 	calls           []string
 	// revokes lists each RevokeAccount as owner:grantee.
 	revokes []string
+	// behind is what each message ID queued behind a running turn reports.
+	behind      map[string]acphost.Behind
+	behindReads int
 	// environmentReads lists the workspaces LoginPayer read.
 	environmentReads []domain.WorkspaceID
 	launchOptions    []domain.LaunchOptions
-	paused           map[domain.RunID]bool
-	retentions       map[domain.RunID]scheduler.RetentionInfo
-	retentionErr     error
+	// stalled, when set, holds a launch that admission let in before its
+	// run row is written, as a server killed there does, until stallEnd
+	// closes.
+	stalled  chan<- struct{}
+	stallEnd <-chan struct{}
+	// noRoom, when set, refuses every launch as admission does.
+	noRoom error
+	paused map[domain.RunID]bool
+	// homeLocks and homeLocksUnknown are what HomeLockHolders answers;
+	// homeLockAsks lists the member and file name of each call. When
+	// homeLockGate is set, a call sends on homeLockEntered and then waits
+	// for the gate.
+	homeLocks        []scheduler.HomeLock
+	homeLocksUnknown []hostproc.Lock
+	homeLocksErr     error
+	homeLockAsks     []string
+	homeLockGate     chan struct{}
+	homeLockEntered  chan struct{}
+	// exiting holds a run's needs as the scheduler does between its
+	// agent's exit and its final status.
+	exiting map[domain.RunID]bool
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
+	retentions   map[domain.RunID]scheduler.RetentionInfo
+	retentionErr error
+	refusals     map[domain.RunID][]protocol.PublishRefusal
 	// sharedLaunches is what CheckSharedLaunch reports, keyed by
 	// "member:account:harness"; absent means launchable. sharedRefusals is
 	// the refusal it reports with the same key.
@@ -404,10 +444,22 @@ type fakeRuns struct {
 	environmentPays bool
 }
 
+func (f *fakeRuns) Owned() ([]domain.RunID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Collect(maps.Keys(f.retentions)), nil
+}
+
 func (f *fakeRuns) Retention(run *domain.Run) (scheduler.RetentionInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.retentions[run.ID], f.retentionErr
+}
+
+func (f *fakeRuns) PublishRefusals(_ context.Context, run *domain.Run) []protocol.PublishRefusal {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusals[run.ID]
 }
 
 func (f *fakeRuns) blockEnsureTerminal() (<-chan struct{}, chan struct{}) {
@@ -546,21 +598,36 @@ func (f *fakeRuns) AgentSwitchable(_ context.Context, _, _ domain.MemberID, harn
 func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	f.mu.Lock()
 	f.launchOptions = append(f.launchOptions, opts)
-	started, release, admitInto, failAdmitted := f.launchStarted, f.launchRelease, f.admitInto, f.failAdmitted
+	started, release, admitInto, failAdmitted, noRoom, stalled, stallEnd := f.launchStarted, f.launchRelease, f.admitInto, f.failAdmitted, f.noRoom, f.stalled, f.stallEnd
 	f.mu.Unlock()
 	if err := f.record(fmt.Sprintf("launch:%s:%s:%s:%s:%s", workspace, member, task, harness, mode)); err != nil {
 		return nil, err
 	}
+	if noRoom != nil {
+		return nil, noRoom
+	}
+	if stalled != nil {
+		stalled <- struct{}{}
+		<-stallEnd
+		return nil, errors.New("the server was killed")
+	}
 	run := &domain.Run{
 		ID: "run_new", WorkspaceID: workspace, MemberID: member, AccountMemberID: account,
 		Task: task, Harness: harness, Mode: mode, Status: domain.RunQueued,
-		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback,
+		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits,
 	}
 	if opts.RequestedAccount != account {
 		run.RequestedAccountMemberID = opts.RequestedAccount
 	}
+	if opts.Base != nil {
+		run.BaseCommit, run.BaseSource = opts.Base.Commit, opts.Base.Source
+	}
 	if admitInto != nil {
-		if err := admitInto.CreateRun(ctx, run); err != nil {
+		create := admitInto.CreateRun
+		if opts.Intent {
+			run.ID, create = opts.ReservedRunID, admitInto.CreateRunForIntent
+		}
+		if err := create(ctx, run); err != nil {
 			return nil, err
 		}
 		if opts.Created != nil {
@@ -652,6 +719,32 @@ func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.Member
 	return f.record(fmt.Sprintf("kill:%s:%s", run, actor))
 }
 
+func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
+	f.mu.Lock()
+	onHold := f.onHold
+	f.mu.Unlock()
+	if onHold == nil {
+		return func() {}, true
+	}
+	return onHold(run)
+}
+
+func (f *fakeRuns) RevokeHandedOffPack(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	onRevoke := f.onRevoke
+	f.mu.Unlock()
+	if onRevoke == nil {
+		return nil
+	}
+	return onRevoke(run)
+}
+
+func (f *fakeRuns) ClearWithdrawnPacks(_ context.Context, workspace domain.WorkspaceID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cleared = append(f.cleared, workspace)
+}
+
 func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -737,6 +830,28 @@ func (f *fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 	return domain.RunLiveness{}, false
 }
 
+func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return scheduler.MachineStatus{} }
+
+func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
+
+func (f *fakeRuns) HomeLockHolders(_ context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error) {
+	f.mu.Lock()
+	f.homeLockAsks = append(f.homeLockAsks, string(member)+":"+filepath.Base(target.Name()))
+	gate, entered := f.homeLockGate, f.homeLockEntered
+	f.mu.Unlock()
+	if gate != nil {
+		entered <- struct{}{}
+		<-gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.homeLocks, f.homeLocksUnknown, f.homeLocksErr
+}
+
+func (f *fakeRuns) CaptureLaunchBase(context.Context, domain.WorkspaceID, string) (domain.LaunchBase, error) {
+	return domain.LaunchBase{Commit: "0123456789abcdef0123456789abcdef01234567", Source: "local", CheckedAt: time.Now().UTC()}, nil
+}
+
 func (f *fakeRuns) Paused(run domain.RunID) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -758,9 +873,31 @@ func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), er
 func (f *fakeRuns) NoteTyping(domain.RunID) {}
 
 func (f *fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
-func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait        { return nil }
+func (f *fakeRuns) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opened[run]
+}
+
+func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stalls[run]
+}
+func (f *fakeRuns) UsageLimited(domain.RunID) bool { return false }
+
+func (f *fakeRuns) Warning(run domain.RunID, _ domain.RunActivity) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.warnings[run]
+}
+
+func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	inputs := slices.Clone(f.sudo[run])
@@ -787,6 +924,13 @@ func (f *fakeRuns) DecideSudo(_ context.Context, run domain.RunID, request strin
 	return f.record(fmt.Sprintf("sudo:%s:%s:%v:%s", run, request, allow, member))
 }
 
+func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	inputs := f.PendingInputs(run)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return inputs, f.paused[run] || f.exiting[run]
+}
+
 func (f *fakeRuns) setPaused(run domain.RunID, paused bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -810,8 +954,21 @@ func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference st
 	return readImage(ctx, run, reference)
 }
 
-func (f *fakeRuns) RecordHandoff(_ context.Context, run domain.RunID, from domain.MemberID) {
-	_ = f.record(fmt.Sprintf("handoff:%s:%s", run, from))
+func (f *fakeRuns) RecordHandoffOperation(_ context.Context, run domain.RunID, from domain.MemberID, operationID string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.handoffOps == nil {
+		f.handoffOps = map[string]bool{}
+	}
+	if !f.handoffOps[operationID] {
+		f.handoffOps[operationID] = true
+		f.calls = append(f.calls, fmt.Sprintf("handoff-operation:%s:%s", run, from))
+	}
+	return nil
+}
+
+func (*fakeRuns) ValidateLaunch(context.Context, domain.MemberID, domain.MemberID, string, domain.LaunchMode, string, string) error {
+	return nil
 }
 
 func (f *fakeRuns) RefreshMemberCoAuthors(_ context.Context, member domain.MemberID) {
@@ -820,6 +977,10 @@ func (f *fakeRuns) RefreshMemberCoAuthors(_ context.Context, member domain.Membe
 
 func (f *fakeRuns) CloseRun(_ context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
 	return f.record(fmt.Sprintf("close:%s:%s:%s", run, actor, outcome))
+}
+
+func (f *fakeRuns) CloseRunAnyway(_ context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
+	return f.record(fmt.Sprintf("close-anyway:%s:%s:%s:%s", run, actor, outcome, bootError))
 }
 
 func (f *fakeRuns) Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
@@ -894,6 +1055,14 @@ func (f *fakeRuns) StopTerminal(_ context.Context, member domain.MemberID) error
 
 func (f *fakeRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
 
+func (f *fakeRuns) SpareAhead(domain.MemberID, domain.WorkspaceID) {}
+
+func (f *fakeRuns) DropSpares(_ context.Context, member domain.MemberID, wait bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("drop-spares:%s:%t", member, wait))
+}
+
 func (f *fakeRuns) WithStoppedTerminal(ctx context.Context, member domain.MemberID, afterStop func() error) error {
 	if err := f.StopTerminal(ctx, member); err != nil {
 		return err
@@ -927,6 +1096,13 @@ func (f *fakeRuns) SaveEnvironment(_ context.Context, member domain.MemberID) (s
 
 func (f *fakeRuns) ResetEnvironment(_ context.Context, member domain.MemberID) error {
 	return f.record(fmt.Sprintf("env-reset:%s", member))
+}
+
+func (f *fakeRuns) DraftEnvironment(_ context.Context, member domain.MemberID) (string, error) {
+	if err := f.record(fmt.Sprintf("env-draft:%s", member)); err != nil {
+		return "", err
+	}
+	return "#!/bin/sh\nset -e\n# drafted for " + string(member) + "\n", nil
 }
 
 func (f *fakeRuns) InstallAgent(_ context.Context, member domain.MemberID, command string) (string, int, error) {
@@ -988,6 +1164,19 @@ func (f *fakeRuns) ProbeGitHubCLI(_ context.Context, member domain.MemberID) (do
 }
 
 func (f *fakeRuns) HoldShell() func() { return func() {} }
+
+// QueuedBehindTurn lists what a test set in behind, and counts the reads.
+func (f *fakeRuns) QueuedBehindTurn(domain.RunID) []acphost.Behind {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.behindReads++
+	var queue []acphost.Behind
+	for tag, b := range f.behind {
+		b.Tag = tag
+		queue = append(queue, b)
+	}
+	return queue
+}
 
 type testEnv struct {
 	srv   *Server
@@ -1066,6 +1255,11 @@ func newScopedTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 // buildTestEnv builds a server on a fresh store. Unless scoped, the server
 // sees it through storetest.Unscoped, so tests written before workspace
 // access existed keep every member reaching every workspace.
+// testSealing is the one turn every test server shares to encrypt or open
+// a sign-ins file: each takes 256 MiB, which the race detector multiplies,
+// so tests in parallel ran out of memory under -race.
+var testSealing = make(chan struct{}, 1)
+
 func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scoped bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -1140,6 +1334,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	srv.sealing = testSealing
 	e.srv = srv
 	serveCtx, cancel := context.WithCancel(context.Background())
 	e.serveCancel = cancel

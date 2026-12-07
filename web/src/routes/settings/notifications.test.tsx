@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { ApiError } from '@/lib/api'
 import type { SlackStatusResult } from '@/lib/types'
 import { disablePush, enablePush, readPush, testPush, type PushState } from '@/lib/push'
@@ -182,13 +183,22 @@ describe('notification settings', () => {
       const user = userEvent.setup()
       const client = show({ kind: 'off' }, { configured: true, connected: false, error: 'invalid_auth', link })
 
-      expect((await screen.findByText('Linked to Slack user U123.', { exact: false })).textContent).toContain('the Aether bot')
+      expect((await screen.findByText('Linked to Slack user U123.', { exact: false })).textContent).toContain('the bot')
       expect(screen.getByText('The server is not connected to Slack: invalid_auth')).toBeDefined()
 
       vi.mocked(client.slackStatus).mockResolvedValue({ configured: true, connected: false, error: 'invalid_auth' })
       await user.click(screen.getByRole('button', { name: 'Unlink' }))
       expect(client.slackUnlink).toHaveBeenCalled()
       expect(await screen.findByRole('button', { name: 'Link Slack' })).toBeDefined()
+    })
+
+    it('shows why the ended link got no last message', async () => {
+      const user = userEvent.setup()
+      const warning = vi.spyOn(toast, 'warning')
+      const client = show({ kind: 'off' }, { configured: true, connected: true, link })
+      vi.mocked(client.slackUnlink).mockResolvedValue({ link, last_message_error: 'the last message to your Slack link failed: channel_not_found' })
+      await user.click(await screen.findByRole('button', { name: 'Unlink' }))
+      await vi.waitFor(() => expect(warning).toHaveBeenCalledWith('the last message to your Slack link failed: channel_not_found'))
     })
   })
 })

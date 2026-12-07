@@ -25,6 +25,7 @@ function seed() {
     members: { [alice.id]: alice },
     runs: { [active.id]: record },
     diffs: { [active.id]: { ...initialDiff, base: 'abcdef1234567890' } },
+    pulls: {},
     // The tab's local-review block is gated on the verb that fetches into a
     // repository on this machine.
     capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['pull'] },
@@ -49,6 +50,16 @@ test('the review commands name the fetched branch and the base', () => {
   expect(
     screen.getByText(`git diff abcdef12...aether/${active.branch}`),
   ).toBeTruthy()
+})
+
+test('after a pull the review commands name the remote the branch landed under', () => {
+  const record = seed()
+  useStore.setState({
+    pulls: { [active.id]: { branch: active.branch, ref: `refs/remotes/cloudfield/${active.branch}`, output: '', current: false, dirty: false } },
+  })
+  renderCommands(record)
+  expect(screen.getByText(`git log --oneline cloudfield/${active.branch}`)).toBeTruthy()
+  expect(screen.getByText(`git diff abcdef12...cloudfield/${active.branch}`)).toBeTruthy()
 })
 
 test('copy writes the command to the clipboard when the API exists', async () => {

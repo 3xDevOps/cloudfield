@@ -42,8 +42,18 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
 	}
+	always, perr := s.checkAlways(ctx, member, run, protocol.MethodRunInputAnswer, p.RequestID, p.OptionID, p.Always, p.Client)
+	if perr != nil {
+		return nil, perr
+	}
 	return struct{}{}, s.admitACP(ctx, member, run, p.ACPLease, func() error {
-		return s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values)
+		if err := s.admitAlways(ctx, member, run, protocol.MethodRunInputAnswer, always); err != nil {
+			return err
+		}
+		if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
+			return err
+		}
+		return s.applyAlways(ctx, member, run, always)
 	})
 }
 

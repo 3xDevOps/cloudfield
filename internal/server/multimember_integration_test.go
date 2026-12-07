@@ -399,9 +399,11 @@ func TestIntegrationMultiMember(t *testing.T) {
 	camAtt.waitOutput(t, "got:done")
 	// TUI clean exit enters the reusable login shell; prove it remains
 	// usable before explicitly closing the run.
-	camAtt.waitOutput(t, "[aether] harness exited with code 0")
-	if err := boCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: collab.ID, Message: "printf 'multimember-login-shell-ready\\n'", IdempotencyKey: "multimember-bo-login",
+	camAtt.waitOutput(t, "[cloudfield] harness exited with code 0")
+	// Cam holds control, so this line is typed at once; Bo's "done" above
+	// already waited out collab.SteeringDelay.
+	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+		RunID: collab.ID, Message: "printf 'multimember-login-shell-%s\\n' ready", IdempotencyKey: "multimember-cam-login",
 	}, nil); err != nil {
 		t.Fatalf("run.inject login-shell probe: %v", err)
 	}
@@ -440,8 +442,8 @@ func TestIntegrationMultiMember(t *testing.T) {
 	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%an <%ae>", "FETCH_HEAD")); got != "Cam Diaz <cam@example.com>" {
 		t.Errorf("collab tip author = %q, want the run owner", got)
 	}
-	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Aether <aether@localhost>" {
-		t.Errorf("collab tip committer = %q, want Aether", got)
+	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Cloudfield <cloudfield@localhost>" {
+		t.Errorf("collab tip committer = %q, want Cloudfield", got)
 	}
 	trailers := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1",
 		"--format=%(trailers:key=Co-authored-by,valueonly)", "FETCH_HEAD"))
@@ -473,13 +475,13 @@ func registerMultiMemberScripts(rt *e2eRuntime) {
 			c.output("got:" + line + "\r\n")
 		}
 		_ = os.WriteFile(filepath.Join(c.spec.WorktreeHostPath, "result.txt"), []byte("collab done\n"), 0o644)
-		c.output("[aether] harness exited with code 0\r\n")
+		c.output("[cloudfield] harness exited with code 0\r\n")
 		for {
 			line, ok := c.readStdinLine()
 			if !ok {
 				return
 			}
-			if line == "printf 'multimember-login-shell-ready\\n'" {
+			if line == "printf 'multimember-login-shell-%s\\n' ready" {
 				c.output("multimember-login-shell-ready\r\n")
 			}
 		}

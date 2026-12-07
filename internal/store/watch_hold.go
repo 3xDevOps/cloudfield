@@ -1,0 +1,75 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// HoldWatch marks watch id as kept by a grant until ReleaseWatch.
+func (d *DB) HoldWatch(ctx context.Context, id string) error {
+	if _, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 1, version = version + 1 WHERE id = ? AND held = 0`, id); err != nil {
+		return fmt.Errorf("store: hold watch %s: %w", id, err)
+	}
+	return nil
+}
+
+// ReleaseWatch ends watch id's hold and has it expire at expires, and
+// reports whether it was held.
+func (d *DB) ReleaseWatch(ctx context.Context, id string, expires time.Time) (bool, error) {
+	at, err := encodeTime(expires)
+	if err != nil {
+		return false, fmt.Errorf("store: release watch %s: %w", id, err)
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 0, expires_at = ?, version = version + 1 WHERE id = ? AND held = 1`, at, id)
+	if err != nil {
+		return false, fmt.Errorf("store: release watch %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: release watch %s: %w", id, err)
+	}
+	return n == 1, nil
+}
+
+// ExtendHeldWatch has held watch id expire at expires.
+func (d *DB) ExtendHeldWatch(ctx context.Context, id string, expires time.Time) error {
+	at, err := encodeTime(expires)
+	if err != nil {
+		return fmt.Errorf("store: extend watch %s: %w", id, err)
+	}
+	if _, err = d.db.ExecContext(ctx, `UPDATE watches SET expires_at = ?, version = version + 1 WHERE id = ? AND held = 1`, at, id); err != nil {
+		return fmt.Errorf("store: extend watch %s: %w", id, err)
+	}
+	return nil
+}
+
+// endTransferredHolds ends the held watches other members keep on run,
+// which now belongs to to: a hold follows the member's own sessions, and
+// one left running would tell the earlier owner the new owner's needs.
+func endTransferredHolds(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, held = 0, version = version + 1
+		WHERE run_id = ?2 AND member_id <> ?3 AND held = 1 AND state IN ('active', 'paused', 'error')`, when, run, to)
+	return err
+}
+
+// HeldWatches lists the held watches that have not ended.
+func (d *DB) HeldWatches(ctx context.Context) ([]*Watch, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+watchColumns+` FROM watches
+		WHERE held = 1 AND state IN ('active', 'paused', 'error') ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: held watches: %w", err)
+	}
+	out, err := collect(rows, scanWatch)
+	if err != nil {
+		return nil, fmt.Errorf("store: held watches: %w", err)
+	}
+	return out, nil
+}

@@ -14,6 +14,8 @@ import { ServerTooOldBanner } from '@/components/server-too-old-banner'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
 import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
+import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
 import { serverTooOld } from '@/store/updates'
@@ -41,6 +43,8 @@ export function App() {
   const resetConnection = useStore((s) => s.resetConnection)
   const dirty = useStore((s) => Object.values(s.drafts).some((draft) => draft.content !== draft.baseContent || draft.saving))
   const onboardingRoute = useStore((s) => s.route.name === 'onboarding')
+  // The Connect step talks to the local gateway, which a dead token or a stopped gateway cannot reach.
+  const linkingAnother = useStore((s) => s.route.name === 'onboarding' && s.route.params.link === 'another' && !s.streamDead && s.unreachable !== 'gateway')
   // The server enforces the floor; this only explains it, and it outranks
   // every other screen because the server refuses everything else.
   const gated = useStore((s) => s.updateRequired !== null || s.update?.client_update_required === true)
@@ -56,16 +60,7 @@ export function App() {
   const [handed, setHanded] = useState(handedLink)
   useEffect(() => onHandedLink(setHanded), [])
   useEffect(() => onHandedLinkForgotten(() => setHanded(null)), [])
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  useLeaveWarning(dirty)
   const theme = useStore((s) => s.theme)
   // A retry remounts the connection effect; a page reload would lose the
   // in-memory session token.
@@ -91,6 +86,19 @@ export function App() {
     }
   }, [])
 
+  // The script-load script reloads a page once and no more until one starts;
+  // its notice may be up for a script the framework then fetched again and got.
+  // A page it is already replacing has not started.
+  useEffect(() => {
+    if ('scriptReload' in document.documentElement.dataset) return
+    try {
+      sessionStorage.removeItem(scriptReloadKey)
+    } catch {
+      // A mark the browser will not clear costs only the next automatic reload.
+    }
+    document.querySelector('[data-script-error]')?.remove()
+  }, [])
+
   useEffect(() => connect(useStore), [attempt, epoch])
   // Edge serves script from a loopback port another app can take over later.
   useEffect(() => {
@@ -105,8 +113,9 @@ export function App() {
 
   // An in-app update restarts the gateway on purpose, so it is not a total failure.
   // A handed link's Connect step talks only to the local gateway, so a saved
-  // server that cannot answer must not hide it.
-  const blocked = !hydrated && hydrationError !== null && !gatewayRestarting && !(handed && onboardingRoute)
+  // server that cannot answer must not hide it. Linking another server is
+  // the way out of the error page when no other server is saved.
+  const blocked = !hydrated && hydrationError !== null && !gatewayRestarting && !(handed && onboardingRoute) && !linkingAnother
 
   useEffect(() => {
     if (!hydrationError || blocked || gated) return

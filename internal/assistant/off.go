@@ -1,0 +1,127 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// ErrOff refuses what would start a member's assistant while they have it
+// turned off.
+var ErrOff = errors.New("the assistant is off: turn on Settings → Assistant → Use the Assistant to use it")
+
+// turnOffTimeout bounds stopping the assistant and destroying its
+// containers once the switch is stored off.
+const turnOffTimeout = 2 * time.Minute
+
+// refuseOff returns ErrOff while the member has the assistant off.
+func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
+	st, err := s.cfg.Store.AssistantSettings(ctx, id)
+	if err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
+	if st.Off {
+		return ErrOff
+	}
+	return nil
+}
+
+// SetSettings applies p. When p turns the assistant off it then stops the
+// member's adapter, ending a turn that runs, withdraws the cards that wait
+// for a decision, so no push announces them, and destroys the container
+// the assistant ran in and the one kept ready for the next start; the
+// conversation stays. Turning it on starts nothing.
+func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
+	if p.UseAssistant == nil || *p.UseAssistant {
+		return s.setSettings(ctx, id, p)
+	}
+	// A request that ends once "off" is stored must not leave the
+	// assistant running behind it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
+	defer cancel()
+	out, err := s.setSettings(ctx, id, p)
+	if err != nil {
+		return out, err
+	}
+	if err = s.turnOff(ctx, id); err != nil {
+		return protocol.AssistantSettings{}, fmt.Errorf("the assistant is off, but stopping it failed: %w", err)
+	}
+	return out, nil
+}
+
+// turnOff destroys the member's containers first, without m.op: a cold
+// sign-in or start holds m.op through its install, and losing its
+// container ends it. Then, under m.op, a start that read the setting before
+// it changed has finished and is stopped, its cards are withdrawn and its
+// containers destroyed again; every later start refuses. A failed step does
+// not skip the others.
+func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
+	first := s.cfg.Host.StopAssistantContainers(ctx, id)
+	m := s.member(id)
+	m.op.Lock()
+	defer m.op.Unlock()
+	// Waiting for m.op through an install must not spend the deadline of
+	// the steps that follow.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
+	defer cancel()
+	errs := []error{first, s.forgetRemovedAdapter(ctx, id, s.stop(ctx, m))}
+	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("list the cards to withdraw: %w", err))
+	}
+	for _, row := range rows {
+		errs = append(errs, s.withdraw(ctx, m, row.ID))
+	}
+	return errors.Join(append(errs, s.cfg.Host.StopAssistantContainers(ctx, id))...)
+}
+
+// prepare keeps a container ready for the member's next start unless they
+// turned the assistant off. It reads the setting again once the container
+// is ready: a turn-off that found nothing because this one was not made
+// yet finds the setting changed here, and the containers are destroyed.
+func (s *Service) prepare(ctx context.Context, id domain.MemberID) error {
+	if err := s.refuseOff(ctx, id); errors.Is(err, ErrOff) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := s.cfg.Host.PrepareAssistantContainer(ctx, id); err != nil {
+		return err
+	}
+	err := s.refuseOff(ctx, id)
+	if errors.Is(err, ErrOff) {
+		return s.cfg.Host.StopAssistantContainers(ctx, id)
+	}
+	return err
+}
+
+// forgetRemovedAdapter clears the recorded adapter once the runtime has no
+// container or VM for it: removing that ended the adapter, though stopping
+// it, which asks the removed container, failed. Otherwise stopErr stands.
+func (s *Service) forgetRemovedAdapter(ctx context.Context, id domain.MemberID, stopErr error) error {
+	row, err := s.cfg.Store.GetAssistantSession(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || err == nil && row.ExecIdentity == "" {
+		return stopErr
+	}
+	if err != nil {
+		return errors.Join(stopErr, fmt.Errorf("read the recorded adapter: %w", err))
+	}
+	var identity runtime.ExecIdentity
+	if err = json.Unmarshal([]byte(row.ExecIdentity), &identity); err != nil || identity.ContainerID == "" {
+		return stopErr
+	}
+	if removed, removedErr := s.cfg.Host.AssistantContainerRemoved(ctx, identity.ContainerID); removedErr != nil || !removed {
+		return stopErr
+	}
+	if err = s.cfg.Store.ClearAssistantExec(ctx, id, row.Generation, row.ExecIdentity); err != nil {
+		return errors.Join(stopErr, fmt.Errorf("assistant: forget the removed adapter: %w", err))
+	}
+	return nil
+}

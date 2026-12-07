@@ -19,7 +19,7 @@ Linear under **Settings**, **Integrations**, **GitHub**.
 ## Link a session to an issue
 
 ```sh
-cloudfield session "fix the flaky retry" --agent claude --linear-issue https://linear.app/acme/issue/ENG-123
+cfd session "fix the flaky retry" --agent claude --linear-issue https://linear.app/acme/issue/ENG-123
 ```
 
 Without `--linear-issue`, the first Linear issue link in the task is used. The
@@ -37,8 +37,15 @@ error a malformed one gives. A pull request opened by a linked session gets a
    the keys are.
 
 The server checks the key with Linear's `viewer` query before it saves it, and
-returns Linear's own error if Linear refuses it. Disconnecting deletes the
+returns Linear's own error if Linear refuses it. A key the server saved stays
+saved if your connection drops before the reply. Disconnecting deletes the
 key. Revoke the key in Linear as well if it leaked.
+
+`cfd import --logins` also saves the key of a sign-ins file when you have
+none, without asking Linear first
+([Import sign-ins](privacy.md#import-sign-ins)). A key you saved between
+the preview and the start of the import makes the import refuse and add
+nothing; preview again.
 
 The key belongs to you. Each member's key is separate, and the server reads
 issues with the key of whoever asks.
@@ -107,16 +114,18 @@ file `0600`. The key is outside `aether.db` and is not a workspace secret:
 nothing under `linear/` is mounted into a session or environment container, set
 as an environment variable there, or reachable through the session's
 coordination socket. An agent in a session cannot read your key or call the
-Linear methods below. The server administrator can read the files.
+Linear methods below. The server administrator can read the files. No call
+returns the key but a sign-ins export you make, encrypted
+([privacy.md](privacy.md#sign-ins)).
 
-`cloudfield member remove` and a member merge delete the key of the removed or
+`cfd member remove` and a member merge delete the key of the removed or
 absorbed member from the server. That does not revoke it in Linear: revoke it
 there too if the file may have been copied or backed up.
 
 ## RPC methods
 
 These methods use the caller's own key, and only the member's own control
-channel (the dashboard uses it; no CLI command calls them) reaches them. A [connector](connectors.md) is refused every one.
+channel (the dashboard uses it; no CLI command calls them) reaches them. A [connector](connectors.md) is refused every one. None returns the key.
 
 | Method | Parameters | Result |
 | --- | --- | --- |

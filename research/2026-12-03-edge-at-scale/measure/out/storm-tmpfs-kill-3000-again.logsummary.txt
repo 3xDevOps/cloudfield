@@ -1,0 +1,44 @@
+log: storm-tmpfs-kill-3000-again.edge.log
+servers enrolled (lines): 4218
+enrollments refused (lines): 11853
+
+per minute: enrolled refused
+04:48 64 0
+04:49 2936 0
+04:50 930 51
+04:51 109 2493
+04:52 63 5853
+04:53 116 3456
+
+refusal reasons (server ids and addresses removed):
+  11343 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+    500 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+      8 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+      2 "relay: send to server <id>: failed to write msg: use of closed network connection"
+
+goroutine dump: 4994 goroutines; frames by count:
+   3413 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   3413 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   3413 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+   2196 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+   2111 github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Enroll
+   2111 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).ServerConnected
+   2100 database/sql.(*DB).retry
+   2093 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+   2093 modernc.org/sqlite/lib._btreeBeginTrans
+   2046 modernc.org/sqlite/lib._pthreadMutexEnter
+   2046 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+   2039 database/sql.withLock
+   2034 modernc.org/sqlite/lib._unixShmLock
+   2034 modernc.org/sqlite/lib._sqlite3OsShmLock
+   2027 modernc.org/sqlite/lib._sqlite3VdbeExec
+   2027 modernc.org/sqlite/lib._sqlite3Step
+   2027 modernc.org/sqlite/lib.Xsqlite3_step
+   2023 github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).EnrollServer
+   2023 database/sql.(*DB).execDC
+   2023 database/sql.(*DB).exec
+   2023 database/sql.(*DB).ExecContext.func1
+   2023 database/sql.(*DB).ExecContext
+   2020 database/sql.ctxDriverExec
+   2020 database/sql.(*DB).execDC.func2()
+   1296 github.com/3xDevOps/cloudfield/internal/edge/relay.readControl

@@ -75,7 +75,7 @@ func runGUI(args []string) error {
 				names[i] = l.Name
 			}
 			if len(names) == 0 {
-				return fmt.Errorf("no server named %q; no named links saved (aether link --name)", *server)
+				return fmt.Errorf("no server named %q; no named links saved (%s link --name)", *server, cli.SelfCommand())
 			}
 			return fmt.Errorf("no server named %q; available: %s", *server, strings.Join(names, ", "))
 		}
@@ -132,7 +132,7 @@ func runGUI(args []string) error {
 		_ = os.Stdout.Sync()
 		// stdout is the shell's protocol; the next start retries.
 		if err := retireLegacyDesktop(runtime.GOOS, shellExe); err != nil {
-			fmt.Fprintf(os.Stderr, "aether gui: %v\n", err)
+			fmt.Fprintf(os.Stderr, named("cloudfield gui: %v\n"), err)
 		}
 	} else {
 		fmt.Println(url)

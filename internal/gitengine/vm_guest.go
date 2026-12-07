@@ -74,9 +74,43 @@ func (e *Engine) ClearStaleLocks(key domain.RunID) error {
 }
 
 // FinishWatch takes the diff watch's last snapshot of key's checkout and
-// stops it, as StopDiffWatch does.
-func (e *Engine) FinishWatch(key domain.RunID) {
-	e.stopDiffWatch(key, true)
+// stops it, as StopDiffWatch does. When ctx ends first it stops that
+// snapshot, which the server may or may not have recorded by then.
+func (e *Engine) FinishWatch(ctx context.Context, key domain.RunID) {
+	e.mu.Lock()
+	w := e.watches[key]
+	delete(e.watches, key)
+	e.mu.Unlock()
+	if w == nil {
+		return
+	}
+	if d, ok := w.(*diffWatch); ok {
+		defer context.AfterFunc(ctx, d.cancel)()
+	}
+	w.stop(true)
+}
+
+// ForgetCheckoutHistory stops the diff watch of key's checkout without a
+// last snapshot and removes its snapshot store, for a checkout about to
+// move to another base: what was recorded of it counts from the old one.
+func (e *Engine) ForgetCheckoutHistory(ctx context.Context, key domain.RunID) error {
+	e.stopDiffWatch(key, false)
+	lock := e.snapshotLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return err
+	}
+	unlock, err := e.holdIndexCopies(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	e.mu.Lock()
+	delete(e.captureIDs, key)
+	e.mu.Unlock()
+	return os.RemoveAll(store)
 }
 
 // StageCheckout writes a tree of key's whole checkout and returns it with
@@ -92,10 +126,7 @@ func (e *Engine) StageCheckout(ctx context.Context, key domain.RunID, evidence b
 	lock.Lock()
 	defer lock.Unlock()
 	if evidence {
-		if err = e.checkEvidenceCaptureBounds(ctx, key, checkout); err != nil {
-			return "", "", err
-		}
-		tree, err = e.writeSnapshotTreeLocked(ctx, key, checkout)
+		tree, _, err = e.stageSnapshotTreeLocked(ctx, key, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	} else {
 		tree, err = e.stageCommitLocked(ctx, key, checkout)
 	}

@@ -1,23 +1,55 @@
+import { useEffect, useState } from 'react'
 import { ArrowLeft, CircleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { useLaunchWait, WaitingLaunch } from '@/components/waiting-launch'
+import { ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
+import { errorSentence } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { useStore } from '@/store'
+import { readRunsByID } from '@/store/run-history'
 
-/** Only a hydrated store with a live connection can tell a deleted run from an unread one. The tile area owns Escape, so a `tiled` one registers no `leave-run`. */
-export function MissingRun({ tiled }: { tiled?: boolean }) {
+/**
+ * Only a hydrated store with a live connection can tell a deleted run from an unread one, and it holds the open sessions and the
+ * newest finished ones: `runId` is read from the server before it is called missing. An ID the server has no session for that is a
+ * launch waiting for room shows that launch. The tile area owns Escape, so a `tiled` one registers no `leave-run`.
+ */
+export function MissingRun({ runId, tiled }: { runId?: string; tiled?: boolean }) {
   const hydrated = useStore((s) => s.hydrated)
-  const error = useStore((s) => s.hydrationError)
+  const connectionError = useStore((s) => s.hydrationError)
+  const launch = useStore((s) => (runId ? s.waitingLaunches[runId] : undefined))
+  // The read's answer for `id`: null once the server said it has no such session, else why the read failed.
+  const [read, setRead] = useState<{ id: string; error: string | null } | null>(null)
+  useEffect(() => {
+    if (!runId || launch || !hydrated || connectionError !== null) return
+    let current = true
+    readRunsByID(useStore, [runId]).then(
+      () => {
+        // Still missing: the server has no such session, or a pending Delete took it off screen.
+        if (current && !useStore.getState().runs[runId]) setRead({ id: runId, error: null })
+      },
+      (err: unknown) => {
+        if (current) setRead({ id: runId, error: err instanceof ApiError && err.status === 404 ? null : errorSentence(err) })
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [runId, launch, hydrated, connectionError])
+  const answered = !launch && read?.id === runId ? read : null
+  const reading = Boolean(runId) && !launch && hydrated && answered === null
+  const error = connectionError ?? answered?.error ?? null
   const dead = useStore((s) => s.streamDead)
   const navigate = useStore((s) => s.navigate)
   // A phone opens a session over its tab bar, so a session that is still loading needs its own way out.
   const mobile = useIsMobile()
   useKeybindings('run', tiled ? {} : { 'leave-run': () => navigate('board') })
   const unreachable = error !== null
-  const loading = useDelayed(!hydrated && !unreachable)
+  const loading = useDelayed((!hydrated || reading) && !unreachable)
+  const waits = useLaunchWait()
 
   if (unreachable) {
     // A dead token is not an unreachable server: nothing retries, so show the recorded error.
@@ -35,7 +67,7 @@ export function MissingRun({ tiled }: { tiled?: boolean }) {
                 role="alert"
                 className="mt-0.5 break-words whitespace-pre-wrap text-ui leading-5 text-muted"
               >
-                {dead ? error : 'Cannot reach the server. Retrying.'}
+                {dead || connectionError === null ? error : 'Cannot reach the server. Retrying.'}
               </p>
             </div>
           </div>
@@ -53,7 +85,7 @@ export function MissingRun({ tiled }: { tiled?: boolean }) {
     )
   }
 
-  if (!hydrated) {
+  if (!hydrated || reading) {
     return loading ? (
       <div
         role="status"
@@ -78,7 +110,7 @@ export function MissingRun({ tiled }: { tiled?: boolean }) {
     ) : null
   }
 
-  return (
+  const notFound = (
     <section
       aria-label="Session not found"
       className="flex h-full min-w-0 w-full items-start px-3 py-3 sm:px-4 sm:py-4"
@@ -95,4 +127,5 @@ export function MissingRun({ tiled }: { tiled?: boolean }) {
       </div>
     </section>
   )
+  return waits && runId ? <WaitingLaunch key={runId} runId={runId} fallback={notFound} /> : notFound
 }

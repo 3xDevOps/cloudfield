@@ -40,7 +40,7 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 				}
 			}
 			warned := strings.HasPrefix(out.String(), "Docker does not answer: "+dockerDown+"\n") &&
-				strings.Contains(out.String(), "\nSkipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: sudo aether-server sysbox install\n")
+				strings.Contains(out.String(), "\nSkipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: sudo cloudfield-server sysbox install\n")
 			if warned != (tc.err != nil) || *installs != tc.installs || !strings.HasPrefix(nextSteps(t, out.String()), tc.first) {
 				t.Errorf("warned = %v, Sysbox installs = %d, want %d and next steps starting %q:\n%s", warned, *installs, tc.installs, tc.first, out.String())
 			}
@@ -93,8 +93,8 @@ func TestInstallRefusesToDropANamedOption(t *testing.T) {
 		t.Errorf("rerun naming the kept values: %v", err)
 	}
 	err := refuseKeptChanges(configPath, map[string]string{"addr": ":2222", "edge-access": "approved-devices", "edge-url": ""})
-	want := "  sudo aether-server config set edge-access approved-devices --config " + configPath + "\n" +
-		"  sudo aether-server config set edge-url '' --config " + configPath + "\n"
+	want := "  sudo cloudfield-server config set edge-access approved-devices --config " + configPath + "\n" +
+		"  sudo cloudfield-server config set edge-url '' --config " + configPath + "\n"
 	if err == nil || !strings.Contains(err.Error(), "nothing was written") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), " addr ") {
 		t.Errorf("rerun naming other values = %v, want the config set commands:\n%s", err, want)
 	}
@@ -119,6 +119,21 @@ func TestInstallForVMsWithoutKVMWritesNothing(t *testing.T) {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("install without KVM wrote %s: %v", path, err)
 		}
+	}
+}
+
+// A server start checks KVM before it replaces Cloud Hypervisor, so an
+// update on a host the pinned release cannot run on fails its trial with
+// the old files in place.
+func TestServerStartChecksKVMBeforeInstallingVMFiles(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("session VMs need x86-64")
+	}
+	kvmDevice = filepath.Join(t.TempDir(), "kvm")
+	t.Cleanup(func() { kvmDevice = "/dev/kvm" })
+	err := ensureVMFiles(t.Context(), filepath.Join(t.TempDir(), "vmlinux"))
+	if err == nil || !strings.Contains(err.Error(), kvmDevice+": no such file or directory") {
+		t.Fatalf("server start without KVM = %v", err)
 	}
 }
 

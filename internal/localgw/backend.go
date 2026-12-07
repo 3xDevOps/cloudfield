@@ -281,10 +281,14 @@ func callBound(method string) time.Duration {
 		return protocol.AssistantStartTimeout + callTimeout
 	case protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodTerminalFile, protocol.MethodWorkspaceImport, protocol.MethodFilesUpload:
 		return transferTimeout
-	case protocol.MethodTerminalExec:
+	case protocol.MethodTerminalExec, protocol.MethodEnvDraft:
 		return protocol.TerminalExecTimeout + callTimeout
-	case protocol.MethodDictationTranscribe:
+	case protocol.MethodDictationTranscribe, protocol.MethodDictationStream:
 		return protocol.DictationTimeout + callTimeout
+	case protocol.MethodAgentLoginResult:
+		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
+	case protocol.MethodAgentLoginCancel:
+		return protocol.AgentLoginCancelWait + callTimeout
 	}
 	return callTimeout
 }
@@ -385,6 +389,9 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 	if err != nil {
 		return nil, err
 	}
+	if perr := checkBinding(method, params, cfg); perr != nil {
+		return nil, perr
+	}
 	var perr *protocol.Error
 	resent := false
 	if reuse {
@@ -402,8 +409,11 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 			}
 		}
 	}
-	client, err := conn.Control()
+	client, err := conn.ControlContext(ctx)
 	if err != nil {
+		if ownCancel(ctx, err) {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
+		}
 		b.invalidate(conn)
 		return nil, endToEnd(cfg, err)
 	}
@@ -428,6 +438,43 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 		return nil, unreachableError(endToEnd(cfg, err))
 	}
 	return nil, endToEnd(cfg, err)
+}
+
+// ownCancel is true only when the request's own context is done and err is
+// that context's error. A transport that closed under a live request can
+// also return context.Canceled; that is a failure of the connection.
+func ownCancel(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, ctx.Err())
+}
+
+// linkKey names the server a link reaches. A sign-ins dialog reads it from
+// link.status when it opens and sends it back as gateway_link.
+func linkKey(cfg cli.Config) string {
+	return strings.Join([]string{cfg.Addr, cfg.User, cfg.EdgeURL, cfg.ServerID}, "|")
+}
+
+// checkBinding refuses a sign-ins call carrying a passphrase unless its
+// gateway_link names the link of the connection it would go out on: a relink
+// saved in a terminal after the dialog opened would otherwise hand the file
+// and passphrase to another server.
+func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
+	if method != protocol.MethodMemberSignInsImport && method != protocol.MethodMemberSignInsExport {
+		return nil
+	}
+	var p struct {
+		Passphrase  string  `json:"passphrase"`
+		GatewayLink *string `json:"gateway_link"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.Passphrase == "" {
+		return nil
+	}
+	if p.GatewayLink == nil {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": cloudfield gui sends a passphrase only with the gateway_link the dialog opened against; nothing was sent"}
+	}
+	if *p.GatewayLink != linkKey(cfg) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": cloudfield gui now points at another server than the one this dialog opened against, so nothing was sent; close the dialog and open it again"}
+	}
+	return nil
 }
 
 // keptReads holds the methods that may ride a kept channel: reads the
@@ -478,24 +525,39 @@ var noReplay = map[string]bool{
 	protocol.MethodRunModeSwitch:   true,
 	protocol.MethodRunInputAnswer:  true,
 	protocol.MethodRunInputRespond: true,
-	protocol.MethodRunACPCancel:    true,
-	protocol.MethodRunInterrupt:    true,
-	protocol.MethodRunOptionSet:    true,
-	protocol.MethodTemplateLaunch:  true,
-	protocol.MethodTemplateDelete:  true,
-	protocol.MethodScheduleDelete:  true,
+	protocol.MethodQuestionAnswer:  true,
+	protocol.MethodQuestionDismiss: true,
+	// A replay would undo a choice made for a session under it since.
+	protocol.MethodRunAutoAllowSet:      true,
+	protocol.MethodPermissionPromptsSet: true,
+	protocol.MethodServerAutoUpdateSet:  true,
+	protocol.MethodRunACPCancel:         true,
+	protocol.MethodRunInterrupt:         true,
+	protocol.MethodRunOptionSet:         true,
+	protocol.MethodTemplateLaunch:       true,
+	protocol.MethodTemplateDelete:       true,
+	protocol.MethodScheduleDelete:       true,
 
 	protocol.MethodDictationTranscribe: true,
 
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed answers that the preview changed.
+	protocol.MethodMemberImport: true,
+	// A replayed sign-ins import answers that the plan changed after it
+	// added the logins; a replayed export makes a second file, audit entry
+	// and notice.
+	protocol.MethodMemberSignInsImport: true,
+	protocol.MethodMemberSignInsExport: true,
 
 	protocol.MethodAgentLoginAdd:       true,
+	protocol.MethodAgentLoginCancel:    true,
 	protocol.MethodAgentLoginRename:    true,
 	protocol.MethodAgentLoginRemove:    true,
 	protocol.MethodAgentLoginOrder:     true,
 	protocol.MethodAgentLoginAutomatic: true,
+	protocol.MethodAgentLoginShare:     true,
 
 	protocol.MethodWorkspaceAdd:             true,
 	protocol.MethodWorkspaceDelete:          true,
@@ -507,6 +569,7 @@ var noReplay = map[string]bool{
 
 	protocol.MethodMemberInvite:           true,
 	protocol.MethodMemberRemove:           true,
+	protocol.MethodHostRemove:             true,
 	protocol.MethodMemberDeviceApprove:    true,
 	protocol.MethodMemberDeviceRevoke:     true,
 	protocol.MethodMemberInvitationCreate: true,
@@ -540,6 +603,7 @@ var noReplay = map[string]bool{
 	protocol.MethodTerminalImage: true,
 	protocol.MethodTerminalFile:  true,
 	protocol.MethodEnvSave:       true,
+	protocol.MethodEnvDraft:      true,
 
 	protocol.MethodAssistantStart:       true,
 	protocol.MethodAssistantPrompt:      true,
@@ -558,6 +622,13 @@ var noReplay = map[string]bool{
 	protocol.MethodAgentRemove:       true,
 	protocol.MethodProfilePush:       true,
 	protocol.MethodSyncConflict:      true,
+
+	protocol.MethodKnowledgeWrite:      true,
+	protocol.MethodKnowledgePropose:    true,
+	protocol.MethodKnowledgeActivate:   true,
+	protocol.MethodKnowledgeSupersede:  true,
+	protocol.MethodKnowledgeInvalidate: true,
+	protocol.MethodKnowledgeRestore:    true,
 }
 
 // Call redials and retries once on a transport failure, except for methods

@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppShell } from '@/components/shell/app-shell'
+import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
 import { ApiError, api } from '@/lib/api'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantStatus } from '@/lib/assistant-types'
@@ -10,6 +11,13 @@ import { useStore } from '@/store'
 import { item, resetItems, ScriptedSession, say, tool } from '@/test/acp-stream'
 import { alice, run, runRecords, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
+
+// Every xterm in this file is off: the run page is only where a card's link
+// goes, and no case reads a terminal (docs/testing.md).
+vi.mock('@/components/xterm-host', async (importOriginal) => {
+  const actual = await importOriginal<typeof xtermHostModule>()
+  return { ...actual, useXterm: (options?: Parameters<typeof actual.useXterm>[0]) => actual.useXterm({ ...options, enabled: false }) }
+})
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -62,6 +70,7 @@ beforeEach(() => {
   localStorage.clear()
   useStore.setState({
     ...useStore.getInitialState(),
+    assistantStatus: status(),
     info: serverInfo,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },
@@ -123,7 +132,8 @@ describe('action cards', () => {
     expect(done.tabIndex).toBe(-1)
     within(aside).getByRole('textbox').focus()
     const primary = within(done).getByRole('button', { name: 'Open session' })
-    while (document.activeElement !== primary) await userEvent.tab()
+    // Backwards from the composer: forwards, Tab wraps through every stop in the shell first.
+    while (document.activeElement !== primary) await userEvent.tab({ shift: true })
     await userEvent.keyboard('{Enter}')
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
 

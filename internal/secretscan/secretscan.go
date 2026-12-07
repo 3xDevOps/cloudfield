@@ -6,6 +6,8 @@ package secretscan
 
 import (
 	"fmt"
+	"runtime/debug"
+	"strings"
 	"sync"
 
 	"github.com/zricethezav/gitleaks/v8/detect"
@@ -27,8 +29,26 @@ var (
 func secretDetector() (*detect.Detector, error) {
 	detectorOnce.Do(func() {
 		detector, detectorErr = detect.NewDetectorDefaultConfig()
+		if detectorErr == nil {
+			// The scanned text is not reviewed source; its own gitleaks:allow
+			// marker must not hide a secret.
+			detector.IgnoreGitleaksAllow = true
+		}
 	})
 	return detector, detectorErr
+}
+
+// Version is the gitleaks release this binary was built with, without its
+// leading v; empty when the build records none.
+func Version() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/zricethezav/gitleaks/v8" {
+				return strings.TrimPrefix(dep.Version, "v")
+			}
+		}
+	}
+	return ""
 }
 
 // Scan runs the established gitleaks detector over one file.

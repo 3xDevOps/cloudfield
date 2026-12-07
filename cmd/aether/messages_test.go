@@ -84,7 +84,7 @@ func TestMessagesSaysWhenThereAreNone(t *testing.T) {
 
 func TestMessagesTakesOneSession(t *testing.T) {
 	for _, args := range [][]string{{"run-1", "run-2"}, {"--json", "run-1", "run-2"}} {
-		if _, err := parseMessages(args); err == nil || !strings.Contains(err.Error(), "usage: cloudfield messages") {
+		if _, err := parseMessages(args); err == nil || !strings.Contains(err.Error(), named("usage: cloudfield messages")) {
 			t.Errorf("cloudfield messages %s = %v, want the usage error", strings.Join(args, " "), err)
 		}
 	}

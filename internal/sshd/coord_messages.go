@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -14,6 +16,30 @@ import (
 
 func init() {
 	registerGuarded(protocol.MethodCoordMessagesList, permissions.View, coordMessagesTarget, (*Server).coordMessagesList)
+	registerGuarded(protocol.MethodRunReportGet, permissions.View, runTarget, (*Server).runReportGet)
+}
+
+// runReportGet answers a report of another session exactly as one that
+// does not exist: the one lookup is by session and id together.
+func (s *Server) runReportGet(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.RunReportGetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.ReportID == "" {
+		return nil, invalidParams("report_id is required")
+	}
+	report, err := s.cfg.Store.GetRunCoordReport(ctx, domain.RunID(p.RunID), p.ReportID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("session %s has no report with that id", p.RunID)}
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return protocol.RunReportGetResult{Report: protocol.StoredReport{
+		ID: report.ID, RunID: string(report.RunID), Outcome: string(report.Outcome), Summary: report.Summary,
+		NextAction: report.NextAction, Body: report.Body, CreatedAt: report.CreatedAt.UTC().Format(time.RFC3339Nano),
+	}}, nil
 }
 
 func coordMessagesTarget(s *Server, ctx context.Context, raw json.RawMessage) (permissions.Target, *protocol.Error) {

@@ -49,6 +49,10 @@ type acpRuntime struct {
 	// noKeeper fails keeper execs, as a container staged before keepers
 	// existed does.
 	noKeeper bool
+	// slowKeeper, when set, is closed by a keeper exec's start, which then
+	// takes all the time its caller has, as in a guest too short of CPU to
+	// start a program.
+	slowKeeper chan struct{}
 	// stuckStdin keeps adapters' stdin open when their keeper closes it, as
 	// an adapter that stopped reading it would.
 	stuckStdin atomic.Bool
@@ -82,12 +86,18 @@ func (r *acpRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpec)
 
 // StartExecPipe runs the staged binary's keeper in process: its adapter is
 // the mock agent, and an attach exec is a pipe into the keeper.
-func (r *acpRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
 	if len(spec.Argv) == 4 && spec.Argv[1] == acpkeeper.Command && spec.Argv[2] == "attach" {
 		return r.attach(id, spec)
 	}
 	keeper := len(spec.Argv) >= 6 && spec.Argv[1] == acpkeeper.Command && spec.Argv[2] == "serve"
 	r.mu.Lock()
+	if keeper && r.slowKeeper != nil {
+		r.mu.Unlock()
+		close(r.slowKeeper)
+		<-ctx.Done()
+		return nil, fmt.Errorf("acpRuntime: the program did not start in time: %w", ctx.Err())
+	}
 	err := r.startErr
 	if keeper && r.noKeeper {
 		err = errors.New("acpRuntime: the staged binary has no keeper")
@@ -133,7 +143,7 @@ func (r *acpRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtim
 		_, _ = io.WriteString(readyOut, "ready\n")
 		_ = k.Pump(hostIn)
 		<-e.done
-		k.Exited(0)
+		k.Exited(int(e.exitCode.Load()))
 	}()
 	return e, nil
 }
@@ -267,6 +277,8 @@ type acpExec struct {
 	done     chan struct{}
 	stopErr  error
 	wire     acpWire
+	// exitCode is what the adapter's keeper reports once the adapter ends.
+	exitCode atomic.Int32
 }
 
 func (e *acpExec) Identity() runtime.ExecIdentity { return e.identity }
@@ -339,7 +351,9 @@ func (w *acpWire) prompts(t *testing.T) [][]acp.ContentBlock {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var prompts [][]acp.ContentBlock
-	for _, line := range bytes.Split(w.data.Bytes(), []byte("\n")) {
+	// The last line may still be being written.
+	lines := bytes.Split(w.data.Bytes(), []byte("\n"))
+	for _, line := range lines[:len(lines)-1] {
 		if len(line) == 0 {
 			continue
 		}
@@ -1176,6 +1190,55 @@ func TestACPSubscribeWithoutSessionWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// The coordination service asks which turn of the agent a read happened in
+// and how that turn ended, and hears of a conversation cleared.
+func TestAgentTurnAndHowItEnded(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchClaudeACP(t, "say pong")
+	e.opened(t, run.ID)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if _, _, _, ok := e.sched.AgentTurn(run.ID); ok {
+		t.Fatal("a turn is in flight after the task's turn ended")
+	}
+	st := e.sched.acp.session(run.ID).State()
+	if reason, ok := e.sched.AgentTurnStop(run.ID, st.OpenedAt, st.Turn); !ok || reason != "end_turn" {
+		t.Fatalf("the task's turn stopped with %q, %t, want end_turn", reason, ok)
+	}
+	if _, ok := e.sched.AgentTurnStop(run.ID, st.OpenedAt.Add(time.Second), st.Turn); ok {
+		t.Fatal("a turn's end was told for another opening of the agent session")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.waitAgentWorking(t, run.ID)
+	opened, conversation, turn, ok := e.sched.AgentTurn(run.ID)
+	if !ok || turn != st.Turn+1 || !opened.Equal(st.OpenedAt) || conversation == "" || conversation != e.sched.AgentConversation(run.ID) {
+		t.Fatalf("the turn in flight = %v, %q, %d, %t, want turn %d of the session opened at %v in conversation %q",
+			opened, conversation, turn, ok, st.Turn+1, st.OpenedAt, e.sched.AgentConversation(run.ID))
+	}
+	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); ok {
+		t.Fatalf("a running turn stopped with %q", reason)
+	}
+	if err := e.interrupt(t, run); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the cancelled turn", turnEnded("cancelled", 1))
+	if reason, ok := e.sched.AgentTurnStop(run.ID, opened, turn); !ok || reason != "cancelled" {
+		t.Fatalf("the cancelled turn stopped with %q, %t, want cancelled", reason, ok)
+	}
+	coord := &fakeCoordinator{root: t.TempDir()}
+	e.sched.UseCoordination(coord, t.TempDir(), true)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "/clear"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the clear told to the coordination service", func() bool {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		return slices.Equal(coord.cleared, []domain.RunID{run.ID})
+	})
+}
+
 func TestEnhancedRunIdleWakesMailAndBusyRefuses(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
@@ -1487,7 +1550,7 @@ func TestStandardDriverKeepsImageReferencesAndSubmitSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	injected := e.pty.injected()
-	want := "caption\n\n--- AETHER ATTACHMENTS ---\n- " + prompt.Attachments[0] + "\n--- END AETHER ATTACHMENTS ---"
+	want := "caption\n\n--- CLOUDFIELD ATTACHMENTS ---\n- " + prompt.Attachments[0] + "\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if len(injected) != 1 || injected[0].message != want || injected[0].submit != "\r" {
 		t.Fatalf("terminal delivery = %+v", injected)
 	}
@@ -1505,12 +1568,13 @@ func TestEnhancedRunSendsInstructionsAsSystemPromptWhenTheAgentTakesOne(t *testi
 	wire := &rt.all()[0].wire
 	meta, mcpEnv := wire.sessionNew(t)
 	system, _ := meta["systemPrompt"].(map[string]any)
-	if got := system["append"]; got != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}) || got == "" {
+	if got := system["append"]; got != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}) || got == "" {
 		t.Fatalf("session/new systemPrompt.append %q, want the session instructions", got)
 	}
-	if mcpEnv[coordtransport.RoleCardEnv] != "1" {
+	if mcpEnv[coordtransport.RoleCardEnv] != "1" || mcpEnv["CLOUDFIELD_ROLE_CARD"] != "1" {
 		t.Fatalf("aether MCP env %v, want the bridge told the system prompt carries the card", mcpEnv)
 	}
+	checkSessionTwins(t, e.rt.byName(string(run.ID)).spec.Env)
 	prompts := wire.prompts(t)
 	if len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong"}) {
 		t.Fatalf("prompts %+v, want the bare task", prompts)
@@ -1524,11 +1588,14 @@ func TestEnhancedRunAppendsInstructionsToTheTaskWithoutASystemPromptRoute(t *tes
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	wire := &rt.all()[0].wire
-	if meta, mcpEnv := wire.sessionNew(t); meta["systemPrompt"] != nil || mcpEnv[coordtransport.RoleCardEnv] != "" {
+	meta, mcpEnv := wire.sessionNew(t)
+	old, oldSet := mcpEnv[coordtransport.RoleCardEnv]
+	twin, twinSet := mcpEnv["CLOUDFIELD_ROLE_CARD"]
+	if meta["systemPrompt"] != nil || !oldSet || !twinSet || old != "" || twin != "" {
 		t.Fatalf("session/new _meta %+v, MCP env %v; want no system prompt and the bridge sending the card", meta, mcpEnv)
 	}
 	prompts := wire.prompts(t)
-	if want := withInstructions("say pong", e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
+	if want := withInstructions("say pong", e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
 		t.Fatalf("prompts %+v, want the task with the instructions", prompts)
 	}
 }
@@ -1549,7 +1616,7 @@ func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMessageOnly(t *testi
 	if len(prompts) != 2 {
 		t.Fatalf("prompts %+v, want two", prompts)
 	}
-	if want := []string{"first", "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})}; !slices.Equal(textOf(prompts[0]), want) {
+	if want := []string{"first", "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})}; !slices.Equal(textOf(prompts[0]), want) {
 		t.Fatalf("first prompt %q, want the message and the instructions", textOf(prompts[0]))
 	}
 	if got := textOf(prompts[1]); !slices.Equal(got, []string{"second"}) {
@@ -1575,8 +1642,12 @@ func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMailPrompt(t *testin
 	if len(prompts) != 2 {
 		t.Fatalf("prompts %+v, want two", prompts)
 	}
-	if want := []string{"inbox hint", "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})}; !slices.Equal(textOf(prompts[0]), want) {
+	if want := []string{"inbox hint", "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})}; !slices.Equal(textOf(prompts[0]), want) {
 		t.Fatalf("mail prompt %q, want the hint and the instructions", textOf(prompts[0]))
+	}
+	items := waitItems(t, e.sched, run.ID, "the second turn", turnEnded("end_turn", 2))
+	if got := userMessages(items); !slices.Equal(got, []string{"inbox hint", "second"}) {
+		t.Fatalf("recorded user messages %q, want the hint and the message without the instructions", got)
 	}
 	if got := textOf(prompts[1]); !slices.Equal(got, []string{"second"}) {
 		t.Fatalf("second prompt %q, want the message alone", got)
@@ -1613,7 +1684,7 @@ func TestEnhancedTasklessRunKeepsInstructionsAcrossARestartBeforeAnyTurn(t *test
 	if len(prompts) != 1 {
 		t.Fatalf("prompts %+v, want one", prompts)
 	}
-	if want := []string{"first", "\n\n" + s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})}; !slices.Equal(textOf(prompts[0]), want) {
+	if want := []string{"first", "\n\n" + s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})}; !slices.Equal(textOf(prompts[0]), want) {
 		t.Fatalf("first prompt %q, want the message and the instructions", textOf(prompts[0]))
 	}
 }
@@ -1655,7 +1726,7 @@ func TestEnhancedTasklessRunKeepsInstructionsAcrossARestartAfterOnlyRefusedPromp
 	if len(prompts) != 1 {
 		t.Fatalf("prompts %+v, want one", prompts)
 	}
-	if want := []string{"second", "\n\n" + s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})}; !slices.Equal(textOf(prompts[0]), want) {
+	if want := []string{"second", "\n\n" + s2.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})}; !slices.Equal(textOf(prompts[0]), want) {
 		t.Fatalf("first answered prompt %q, want the message and the instructions", textOf(prompts[0]))
 	}
 }
@@ -1682,7 +1753,7 @@ func TestEnhancedTasklessRunKeepsInstructionsWhenTheFirstMessageIsDropped(t *tes
 	waitFor(t, "the instructions given back", func() bool {
 		e.sched.acp.mu.Lock()
 		defer e.sched.acp.mu.Unlock()
-		return e.sched.acp.runs[run.ID].instructions == e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})
+		return e.sched.acp.runs[run.ID].instructions == e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
 	})
 }
 
@@ -1710,12 +1781,62 @@ func TestEnhancedTasklessRunAppendsInstructionsOnceToConcurrentPrompts(t *testin
 	waitFor(t, "the turns to finish", func() bool { return e.sched.IdleEnhanced(run.ID) && assistantSaidNow(e, run.ID, "pong") })
 	count := 0
 	for _, prompt := range rt.all()[0].wire.prompts(t) {
-		if slices.Contains(textOf(prompt), "\n\n"+e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})) {
+		if slices.Contains(textOf(prompt), "\n\n"+e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})) {
 			count++
 		}
 	}
 	if count != 1 {
 		t.Fatalf("%d prompts carry the instructions, want one", count)
+	}
+}
+
+// A message that arrives while a wake holds the instructions it has not
+// sent yet waits for that wake, so one of the two prompts carries them.
+func TestEnhancedAMessageWaitsForAWakeHoldingTheInstructions(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	withCoordination(t, e)
+	run := e.launchACP(t, "")
+	waitFor(t, "idle session", func() bool { return e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID) })
+	// The wake stalls inside ownInstructions, after its claim.
+	unlock := e.sched.lockPackFiles(run.ID)
+	woke := make(chan error, 1)
+	go func() { woke <- e.sched.WakeEnhanced(t.Context(), run.ID, "inbox hint") }()
+	waitFor(t, "the wake's claim", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.runs[run.ID].instructions == ""
+	})
+	injected := make(chan error, 1)
+	go func() {
+		_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskPermission}, false, nil)
+		injected <- err
+	}()
+	select {
+	case <-injected:
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	if err := <-woke; err != nil {
+		t.Fatalf("WakeEnhanced: %v", err)
+	}
+	instructions := "\n\n" + e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
+	var prompts [][]string
+	waitFor(t, "both prompts", func() bool {
+		prompts = nil
+		for _, p := range rt.all()[0].wire.prompts(t) {
+			prompts = append(prompts, textOf(p))
+		}
+		return len(prompts) == 2
+	})
+	count := 0
+	for _, p := range prompts {
+		if slices.Contains(p, instructions) {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("prompts %q: %d carry the instructions, want one", prompts, count)
 	}
 }
 
@@ -1726,15 +1847,22 @@ func TestEnhancedTasklessRunGetsInstructionsBackFromABusyWake(t *testing.T) {
 	run := e.launchACP(t, "")
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
 	sess := e.sched.acp.session(run.ID)
-	instructions, settle := e.sched.acp.claimInstructions(run.ID, sess)
-	if instructions != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}) {
-		t.Fatalf("claimed %q, want the session instructions", instructions)
+	instructions, settle := e.sched.acp.claimInstructions(run.ID, sess, false)
+	if instructions.text != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}) {
+		t.Fatalf("claimed %q, want the session instructions", instructions.text)
 	}
-	if again, _ := e.sched.acp.claimInstructions(run.ID, sess); again != "" {
-		t.Fatalf("a second claim got %q, want none while the first is out", again)
+	again := make(chan string, 1)
+	go func() {
+		c, _ := e.sched.acp.claimInstructions(run.ID, sess, false)
+		again <- c.text
+	}()
+	select {
+	case got := <-again:
+		t.Fatalf("a second claim got %q while the first was out, want it to wait", got)
+	case <-time.After(100 * time.Millisecond):
 	}
 	settle(errACPBusy)
-	if got, _ := e.sched.acp.claimInstructions(run.ID, sess); got != instructions {
+	if got := <-again; got != instructions.text {
 		t.Fatalf("claim after a busy wake = %q, want the instructions back", got)
 	}
 }

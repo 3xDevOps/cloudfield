@@ -129,6 +129,9 @@ type RunStatusPayload struct {
 	To   domain.RunStatus `json:"to"`
 	// Reason is an optional human-readable cause, e.g. "agent exited 1".
 	Reason string `json:"reason,omitempty"`
+	// Warning is what an Enhanced session could not record for a member to
+	// see, shown beside Reason; only the scheduler sets it.
+	Warning string `json:"warning,omitempty"`
 	// OutcomeUnseen is the run's outcome_unseen flag after this transition.
 	OutcomeUnseen bool `json:"outcome_unseen,omitempty"`
 	// FinishUnopened is the run's finish_unopened flag after this transition.
@@ -143,6 +146,8 @@ type RunStatusPayload struct {
 	// Wait is the evidence behind the reported wait the run shows, nil when
 	// it shows none.
 	Wait *domain.RunWait `json:"wait,omitempty"`
+	// Stalled names the fact behind a stalled run's need; empty otherwise.
+	Stalled domain.Stall `json:"stalled,omitempty"`
 	// Reread marks a same-status event whose only news is a newer read of
 	// the wait's sources; history leaves it out unless asked for by type.
 	Reread bool `json:"reread,omitempty"`
@@ -161,7 +166,8 @@ const (
 	CauseStall       RunStatusCause = "stall"
 	CauseWaitExpired RunStatusCause = "wait-expired"
 	// CauseWaitFault: a condition the agent waits on left pending and its
-	// wake was not delivered.
+	// wake was not delivered, or mail the agent was to be woken by started
+	// no turn (domain.Stall).
 	CauseWaitFault  RunStatusCause = "wait-fault"
 	CauseWorkers    RunStatusCause = "workers"
 	CauseTasksHeld  RunStatusCause = "tasks-held"
@@ -282,15 +288,17 @@ func (RunEffortPayload) EventType() Type { return TypeRunEffort }
 func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 
 // RunSleepPayload reports a run's sleep state. A nil AsleepSince means the
-// run is awake; AsleepSaved means its VM sleeps with every process,
-// AsleepInMemory that it is paused in the host's memory rather than saved
-// to disk, and WakeError is the last wake's failure while it stays asleep.
+// run is awake; AsleepSaved means its VM keeps every process, AsleepInMemory
+// that it keeps them in memory, not yet saved to disk, and
+// WakeError is the last wake's failure while it stays asleep, and
+// WakeErrorSince when the wakes that failed without a break began.
 type RunSleepPayload struct {
 	AsleepSince    *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved    bool       `json:"asleep_saved,omitempty"`
 	AsleepInMemory bool       `json:"asleep_in_memory,omitempty"`
 	Waking         bool       `json:"waking,omitempty"`
 	WakeError      string     `json:"wake_error,omitempty"`
+	WakeErrorSince *time.Time `json:"wake_error_since,omitempty"`
 }
 
 func (RunSleepPayload) EventType() Type { return TypeRunSleep }
@@ -377,6 +385,18 @@ type RunDiffPayload struct {
 	HistoryGap bool `json:"history_gap,omitempty"`
 	// SnapshotError is a bounded, path-free explanation of missing history.
 	SnapshotError string `json:"snapshot_error,omitempty"`
+	// NotCurrent is set, by the server's watch alone, when a snapshot
+	// failed: the event carries no stats or trees, and the previous
+	// snapshot no longer shows the checkout. The next snapshot that
+	// succeeds publishes without it.
+	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
+}
+
+// DiffNotCurrent is when a run's diff stopped updating and the error of the
+// latest failed snapshot.
+type DiffNotCurrent struct {
+	Since time.Time `json:"since"`
+	Error string    `json:"error"`
 }
 
 func (RunDiffPayload) EventType() Type { return TypeRunDiff }
@@ -457,6 +477,8 @@ type TimelinePayload struct {
 	Kind TimelineKind `json:"kind"`
 	// Message is the entry body, e.g. the injected instruction text.
 	Message string `json:"message,omitempty"`
+	// Via is a steer's room message's, such as domain.ViaAssistant.
+	Via string `json:"via,omitempty"`
 	// Report fields are populated only for TimelineReport. They are bounded
 	// projections; the durable report/evidence APIs remain authoritative.
 	ReportID     string   `json:"report_id,omitempty"`
@@ -561,6 +583,8 @@ type RoomMessagePayload struct {
 	// Resolution lets a client without the message cached tell a completed
 	// or deleted comment apart from one whose state alone did not change.
 	Resolution string `json:"resolution,omitempty"`
+	// Via is the message's: domain.ViaAgentMail marks one no person sent.
+	Via string `json:"via,omitempty"`
 }
 
 func (RoomMessagePayload) EventType() Type { return TypeRoomMessage }

@@ -31,26 +31,62 @@ type fakeDir struct {
 	ownerOf   map[string]edgeproto.Principal
 	policies  map[string]edgeproto.AccessPolicy
 	blocked   map[string]bool
-	members   map[string][]edgeproto.Account
 	dirs      map[string][]edgeproto.DirectoryEntry
 	dirWrites int
 	// admitHook, when set, runs once at the start of the next Admit.
 	admitHook func()
+	// replaceHook, when set, runs at the start of every ReplaceDirectory
+	// and fails it with the error it returns.
+	replaceHook func(entries []edgeproto.DirectoryEntry) error
+	// admittedErr fails Admit and Admitted for a principal, as a store
+	// that cannot be read does.
+	admittedErr map[edgeproto.Principal]error
+	// admittedHook, when set, runs at the start of every Admitted.
+	admittedHook func()
+	// admits counts the Admit calls, which record the account's reach.
+	admits int
+	// admittedCalls counts the Admit and Admitted calls for a principal.
+	admittedCalls map[edgeproto.Principal]int
 	// authHook, when set, runs once at the start of the next Authenticate.
-	authHook   func()
-	unenrolled []string
+	authHook func()
+	// enrollHook, when set, runs after every Enroll read the claim, with
+	// the policy the enrollment announced.
+	enrollHook func(policy edgeproto.AccessPolicy, claimed bool)
+	// enrollErr, when set, fails every Enroll.
+	enrollErr error
+	// unenrollHook, when set, runs at the start of every Unenroll and
+	// Remove, before the removal.
+	unenrollHook func()
+	// removedHook, when set, runs at the end of every Unenroll and Remove
+	// that removed the server.
+	removedHook func()
+	unenrolled  []string
 	// claimRefusal, when set, is AdmitClaim's answer; claimAddrs are the
 	// addresses AdmitClaim was called with.
 	claimRefusal error
 	claimAddrs   []netip.Addr
 	// recordErr, when set, is what recording an owner fails with.
 	recordErr error
-	pending   map[string][]edgeproto.AccountDeleted
+	// claimsRecorded counts the RecordClaim calls that recorded an owner.
+	claimsRecorded int
+	pending        map[string][]edgeproto.AccountDeleted
+	// owedAt is when the latest deletion owed to each server was
+	// recorded.
+	owedAt map[string]time.Time
 	// enrollments are "<server id> <relay origin> <agent version>" for
 	// each Enroll and RecordClaim, and connectorUses "<server id>
 	// <relay origin>" for each ConnectorUsed.
 	enrollments   []string
 	connectorUses []string
+	// signsSince is when each server was recorded as signing its control
+	// messages, and signingWrites counts the RecordSigning calls that
+	// recorded it.
+	signsSince    map[string]time.Time
+	signingWrites int
+	// signingHook, when set, runs at the start of every RecordSigning, and
+	// signingErr, when set, fails it.
+	signingHook func()
+	signingErr  error
 }
 
 type tokenEntry struct {
@@ -75,9 +111,9 @@ func (d *fakeDir) Authenticate(_ context.Context, token string) (edgeproto.Accou
 	return e.account, e.device, nil
 }
 
-// Admit reads members only, so a test can admit an account to a server
-// the relay itself must still refuse.
-func (d *fakeDir) Admit(_ context.Context, serverID string, a edgeproto.Account) error {
+// Admit admits as the edge's service does: the server's owner, and an
+// account its stored directory names.
+func (d *fakeDir) Admit(ctx context.Context, serverID string, a edgeproto.Account) error {
 	d.mu.Lock()
 	hook := d.admitHook
 	d.admitHook = nil
@@ -86,13 +122,34 @@ func (d *fakeDir) Admit(_ context.Context, serverID string, a edgeproto.Account)
 		hook()
 	}
 	d.mu.Lock()
+	d.admits++
+	d.mu.Unlock()
+	return d.Admitted(ctx, serverID, a)
+}
+
+func (d *fakeDir) Admitted(_ context.Context, serverID string, a edgeproto.Account) error {
+	d.mu.Lock()
+	hook := d.admittedHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
-	members, ok := d.members[serverID]
-	if !ok {
+	d.admittedCalls[edgeproto.AccountPrincipal(a)]++
+	if err := d.admittedErr[edgeproto.AccountPrincipal(a)]; err != nil {
+		return err
+	}
+	entries, known := d.dirs[serverID]
+	if !known && !d.owners[serverID] {
 		return edgeproto.RefusalUnknownServer
 	}
-	for _, m := range members {
-		if sameAccount(m, a) {
+	if d.ownerOf[serverID] == edgeproto.AccountPrincipal(a) {
+		return nil
+	}
+	now := time.Now()
+	for _, e := range entries {
+		if e.Matches(a, now) {
 			return nil
 		}
 	}
@@ -121,17 +178,58 @@ func (d *fakeDir) AdmitClaim(_ context.Context, serverID string, _ edgeproto.Acc
 	return nil
 }
 
-func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
+func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (bool, time.Time, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
-	if d.blocked[serverID] {
-		return false, edgeproto.RefusalServerBlocked
+	if d.enrollErr != nil {
+		d.mu.Unlock()
+		return false, time.Time{}, d.enrollErr
 	}
-	if d.owners[serverID] {
+	claimed, hook, signs := d.owners[serverID], d.enrollHook, d.signsSince[serverID]
+	// Like the store, it records nothing for a server recorded as signing
+	// before its connection's first message verified.
+	writes := !claimed || signs.IsZero() || verified
+	if writes {
+		d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
+	}
+	if d.blocked[serverID] {
+		d.mu.Unlock()
+		return false, time.Time{}, edgeproto.RefusalServerBlocked
+	}
+	if claimed && writes {
 		d.policies[serverID] = policy
 	}
-	return d.owners[serverID], nil
+	d.mu.Unlock()
+	if hook != nil {
+		hook(policy, claimed)
+	}
+	if !claimed {
+		signs = time.Time{}
+	}
+	return claimed, signs, nil
+}
+
+func (d *fakeDir) RecordSigning(_ context.Context, serverID string) (claimed, written bool, err error) {
+	d.mu.Lock()
+	hook := d.signingHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.signingErr != nil {
+		return false, false, d.signingErr
+	}
+	return d.owners[serverID], d.recordSigningLocked(serverID), nil
+}
+
+func (d *fakeDir) recordSigningLocked(serverID string) bool {
+	if !d.owners[serverID] || !d.signsSince[serverID].IsZero() {
+		return false
+	}
+	d.signsSince[serverID] = time.Now()
+	d.signingWrites++
+	return true
 }
 
 func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) error {
@@ -141,20 +239,34 @@ func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) erro
 	return nil
 }
 
-func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
+func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string, signs bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
 	if d.recordErr != nil {
 		return d.recordErr
 	}
-	if _, ok := d.ownerOf[serverID]; ok {
-		return edgeproto.RefusalClaimed
+	if p, ok := d.ownerOf[serverID]; ok {
+		if p != edgeproto.AccountPrincipal(owner) {
+			return edgeproto.RefusalClaimed
+		}
+	} else {
+		d.owners[serverID] = true
+		d.ownerOf[serverID] = edgeproto.AccountPrincipal(owner)
+		d.policies[serverID] = policy
+		d.claimsRecorded++
 	}
-	d.owners[serverID] = true
-	d.ownerOf[serverID] = edgeproto.AccountPrincipal(owner)
-	d.policies[serverID] = policy
+	if signs {
+		d.recordSigningLocked(serverID)
+	}
 	return nil
+}
+
+func (d *fakeDir) ClaimedBy(_ context.Context, serverID string, owner edgeproto.Principal) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, ok := d.ownerOf[serverID]
+	return ok && p == owner, nil
 }
 
 func (d *fakeDir) TransferOwner(_ context.Context, serverID string, owner edgeproto.Principal) error {
@@ -190,6 +302,34 @@ func (d *fakeDir) DeletionApplied(_ context.Context, serverID string, del edgepr
 	return nil
 }
 
+func (d *fakeDir) ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error {
+	d.mu.Lock()
+	at, owed := d.owedAt[serverID]
+	d.mu.Unlock()
+	if owed && !at.Before(pushed) {
+		return ErrDeletionOwed
+	}
+	return d.ReplaceDirectory(ctx, serverID, entries)
+}
+
+// deleteAccount deletes a as an operator's `aether-edge accounts delete`
+// does at time at: its devices and its memberships go, and serverID,
+// where it was a member, is owed the deletion.
+func (d *fakeDir) deleteAccount(serverID string, a edgeproto.Account, at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for token, e := range d.tokens {
+		if e.account.Subject == a.Subject {
+			delete(d.tokens, token)
+		}
+	}
+	d.dirs[serverID] = slices.DeleteFunc(d.dirs[serverID], func(e edgeproto.DirectoryEntry) bool {
+		return e.Kind == edgeproto.EntryMember && e.Subject == a.Subject
+	})
+	d.pending[serverID] = append(d.pending[serverID], edgeproto.AccountDeleted{Provider: a.Provider, Subject: a.Subject})
+	d.owedAt[serverID] = at
+}
+
 func (d *fakeDir) owner(serverID string) (edgeproto.Principal, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -199,23 +339,60 @@ func (d *fakeDir) owner(serverID string) (edgeproto.Principal, bool) {
 
 func (d *fakeDir) ReplaceDirectory(_ context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
 	d.mu.Lock()
+	hook := d.replaceHook
+	d.mu.Unlock()
+	if hook != nil {
+		if err := hook(entries); err != nil {
+			return err
+		}
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dirs[serverID] = entries
 	d.dirWrites++
 	return nil
 }
 
-func (d *fakeDir) Unenroll(_ context.Context, serverID string) error {
+func (d *fakeDir) Unenroll(ctx context.Context, serverID string) error {
+	return d.remove(ctx, serverID, nil)
+}
+
+// Remove removes as the edge's service does: only for the owner.
+func (d *fakeDir) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	return d.remove(ctx, serverID, &owner)
+}
+
+func (d *fakeDir) remove(ctx context.Context, serverID string, owner *edgeproto.Account) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	hook := d.unenrollHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	if owner != nil && d.ownerOf[serverID] != edgeproto.AccountPrincipal(*owner) {
+		d.mu.Unlock()
+		return errors.New("only the owner can remove it")
+	}
 	d.unenrolled = append(d.unenrolled, serverID)
+	delete(d.owners, serverID)
+	delete(d.ownerOf, serverID)
+	removed := d.removedHook
+	d.mu.Unlock()
+	if removed != nil {
+		removed()
+	}
 	return nil
 }
 
+// addMember names a as a member in serverID's stored directory.
 func (d *fakeDir) addMember(serverID string, a edgeproto.Account) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.members[serverID] = append(d.members[serverID], a)
+	d.dirs[serverID] = append(d.dirs[serverID], edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: a.Provider, Subject: a.Subject, Role: "admin"})
 }
 
 type fakeEgress struct {
@@ -258,37 +435,49 @@ func newEnv(t *testing.T) *env {
 	return newEnvWith(t, 0, &fakeEgress{months: map[string]int64{}})
 }
 
-func newEnvWith(t *testing.T, budget int64, egress *fakeEgress) *env {
+// newEnvWith is newEnv with an egress budget and store, listing regionals
+// as its regional relays.
+func newEnvWith(t *testing.T, budget int64, egress *fakeEgress, regionals ...string) *env {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newEnvKeyed(t, key, budget, egress, regionals...)
+}
+
+// newEnvKeyed is newEnvWith with key as the edge key.
+func newEnvKeyed(t *testing.T, key ed25519.PrivateKey, budget int64, egress *fakeEgress, regionals ...string) *env {
+	t.Helper()
 	mux := http.NewServeMux()
 	ts := httptest.NewUnstartedServer(mux)
 	port := ts.Listener.Addr().(*net.TCPAddr).Port
 	e := &env{
 		dir: &fakeDir{
-			tokens:   map[string]tokenEntry{},
-			owners:   map[string]bool{},
-			ownerOf:  map[string]edgeproto.Principal{},
-			policies: map[string]edgeproto.AccessPolicy{},
-			blocked:  map[string]bool{},
-			members:  map[string][]edgeproto.Account{},
-			dirs:     map[string][]edgeproto.DirectoryEntry{},
-			pending:  map[string][]edgeproto.AccountDeleted{},
+			tokens:        map[string]tokenEntry{},
+			owners:        map[string]bool{},
+			ownerOf:       map[string]edgeproto.Principal{},
+			policies:      map[string]edgeproto.AccessPolicy{},
+			blocked:       map[string]bool{},
+			dirs:          map[string][]edgeproto.DirectoryEntry{},
+			admittedCalls: map[edgeproto.Principal]int{},
+			pending:       map[string][]edgeproto.AccountDeleted{},
+			owedAt:        map[string]time.Time{},
+			signsSince:    map[string]time.Time{},
 		},
 		egress:  egress,
 		edgeKey: key,
 	}
 	e.origin = "http://localhost:" + strconv.Itoa(port)
+	var err error
 	e.r, err = New(t.Context(), Config{
-		Origin:       e.origin,
-		EdgeKey:      key,
-		Directory:    e.dir,
-		Egress:       e.egress,
-		Connectors:   e.dir,
-		EgressBudget: budget,
+		Origin:         e.origin,
+		EdgeKey:        key,
+		Directory:      e.dir,
+		Egress:         e.egress,
+		Connectors:     e.dir,
+		EgressBudget:   budget,
+		RegionalRelays: regionals,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -334,15 +523,28 @@ func account(subject string) edgeproto.Account {
 	return edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: subject, Login: "user" + subject}
 }
 
-// agent is a fake Aether server holding a control channel.
+// agent is a fake server holding a control channel. It signs its messages
+// with its host key, as a server that signs them does, unless plain is set
+// before it sends any.
 type agent struct {
 	e     *env
 	id    string
 	ws    *websocket.Conn
 	ready edgeproto.Ready
-	msgs  chan edgeproto.Message
-	data  chan net.Conn
-	// attach makes run answer every open by attaching a data socket.
+	// hello and transcript are what its messages are signed for; writing
+	// holds the write of message seq, so seq order is wire order.
+	hello      helloSent
+	transcript []byte
+	plain      bool
+	writing    sync.Mutex
+	seq        uint64
+	// carried is what followed ready, for a server at
+	// edgeproto.VersionRegionalRelay or later.
+	carried edgeproto.Carried
+	msgs    chan edgeproto.Message
+	data    chan net.Conn
+	// attach makes run answer every open by attaching a data socket, or,
+	// for an open that names a regional relay, by accepting it.
 	attach bool
 	// err is what ended run, set before msgs closes.
 	err error
@@ -361,7 +563,7 @@ func dialControl(t *testing.T, e *env) *websocket.Conn {
 
 func send(t *testing.T, ws *websocket.Conn, m edgeproto.Message) {
 	t.Helper()
-	if err := writeControl(t.Context(), ws, m); err != nil {
+	if _, err := writeControl(t.Context(), ws, m); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -369,7 +571,8 @@ func send(t *testing.T, ws *websocket.Conn, m edgeproto.Message) {
 func recv(ctx context.Context, ws *websocket.Conn) (edgeproto.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return readControl(ctx, ws)
+	m, _, err := readControl(ctx, ws)
+	return m, err
 }
 
 func challenge(t *testing.T, ws *websocket.Conn) edgeproto.Challenge {
@@ -401,15 +604,59 @@ func enroll(t *testing.T, e *env, signer ssh.Signer) *agent {
 	return enrollAt(t, e, signer, edgeproto.Version)
 }
 
-// enrollAt is enroll by a server speaking protocol version.
+// enrollAt is enroll by a server speaking protocol version. At
+// edgeproto.VersionRegionalRelay or later the next message must be
+// Carried: the edge sends it before anything else.
 func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	t.Helper()
-	ws := dialControl(t, e)
-	c := challenge(t, ws)
-	hello := helloFor(t, signer, e.origin, c.Nonce)
+	return readyAgent(t, e, sendHello(t, e, signer, version, nil), false)
+}
+
+// enrollPlain is enroll by a server that signs no message.
+func enrollPlain(t *testing.T, e *env, signer ssh.Signer) *agent {
+	t.Helper()
+	return readyAgent(t, e, sendHello(t, e, signer, edgeproto.Version, nil), true)
+}
+
+// helloSent is a hello a server with signer sent at version on ws, with
+// the challenge before it as both were on the connection.
+type helloSent struct {
+	ws                       *websocket.Conn
+	signer                   ssh.Signer
+	version                  int
+	challenge                edgeproto.Challenge
+	challengeData, helloData []byte
+}
+
+// sendHello dials the edge and sends the hello of a server with signer at
+// version, changed by edit when set.
+func sendHello(t *testing.T, e *env, signer ssh.Signer, version int, edit func(*edgeproto.Hello)) helloSent {
+	t.Helper()
+	h := helloSent{ws: dialControl(t, e), signer: signer, version: version}
+	m, data, err := readControl(t.Context(), h.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.challenge, h.challengeData = m.(edgeproto.Challenge), data
+	hello := helloFor(t, signer, h.challenge.Origin, h.challenge.Nonce)
 	hello.Version = version
-	send(t, ws, hello)
-	m, err := recv(t.Context(), ws)
+	if edit != nil {
+		edit(&hello)
+	}
+	if h.helloData, err = writeControl(t.Context(), h.ws, hello); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// readyAgent waits for ready on h's connection, signing its messages
+// unless plain. As a server does, it sends a message at once, a pong the
+// edge answers with nothing, and waits until the edge read it.
+func readyAgent(t *testing.T, e *env, h helloSent, plain bool) *agent {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	m, readyData, err := readControl(ctx, h.ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,8 +664,52 @@ func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	if !ok {
 		t.Fatalf("got %T, want ready", m)
 	}
-	return &agent{e: e, id: ready.ServerID, ws: ws, ready: ready,
-		msgs: make(chan edgeproto.Message, 64), data: make(chan net.Conn, 64)}
+	a := &agent{e: e, id: ready.ServerID, ws: h.ws, ready: ready, hello: h, plain: plain,
+		transcript: edgeproto.ServerFrameTranscript(h.challengeData, h.helloData, readyData),
+		msgs:       make(chan edgeproto.Message, 64), data: make(chan net.Conn, 64)}
+	_ = a.write(edgeproto.Pong{})
+	if h.version >= edgeproto.VersionRegionalRelay {
+		if m, err = recv(t.Context(), h.ws); err != nil {
+			t.Fatal(err)
+		}
+		if a.carried, ok = m.(edgeproto.Carried); !ok {
+			t.Fatalf("got %T after ready, want carried", m)
+		}
+	}
+	if reg := e.registration(a.id); reg != nil {
+		select {
+		case <-reg.first:
+		case <-reg.ctx.Done():
+		case <-ctx.Done():
+			t.Fatal("the edge did not read the server's first message within 5s")
+		}
+	}
+	return a
+}
+
+// write sends m as the agent's next message.
+func (a *agent) write(m edgeproto.Message) error {
+	data, err := edgeproto.EncodeControl(m)
+	if err != nil {
+		return err
+	}
+	a.writing.Lock()
+	defer a.writing.Unlock()
+	if !a.plain {
+		h := a.hello
+		if data, err = edgeproto.SignServerFrame(h.signer, h.challenge.Origin, h.challenge.Nonce, a.transcript, h.version, a.seq, data); err != nil {
+			return err
+		}
+		a.seq++
+	}
+	return a.ws.Write(context.Background(), websocket.MessageText, data)
+}
+
+func (a *agent) send(t *testing.T, m edgeproto.Message) {
+	t.Helper()
+	if err := a.write(m); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // claimedAgent enrolls a claimed server, owned by account "owner", that
@@ -444,7 +735,7 @@ func claimedAgentWith(t *testing.T, e *env, signer ssh.Signer) *agent {
 
 func (a *agent) run() {
 	for {
-		m, err := readControl(context.Background(), a.ws)
+		m, _, err := readControl(context.Background(), a.ws)
 		if errors.Is(err, edgeproto.ErrUnknownMessage) {
 			continue
 		}
@@ -455,11 +746,14 @@ func (a *agent) run() {
 		}
 		switch m := m.(type) {
 		case edgeproto.Ping:
-			_ = writeControl(context.Background(), a.ws, edgeproto.Pong{})
+			_ = a.write(edgeproto.Pong{})
 			continue
 		case edgeproto.Open:
 			if a.attach {
-				_ = writeControl(context.Background(), a.ws, edgeproto.OpenResult{ConnID: m.ConnID})
+				_ = a.write(edgeproto.OpenResult{ConnID: m.ConnID})
+				if m.RegionalRelay != "" {
+					break
+				}
 				if nc, err := a.dialData(m.ConnID, m.Ticket); err == nil {
 					a.data <- nc
 				}
@@ -597,10 +891,15 @@ func waitClosed(t *testing.T, ws *websocket.Conn) error {
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	within(t, 5*time.Second, what, cond)
+}
+
+func within(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("%s: not true within 5s", what)
+			t.Fatalf("%s: not true within %s", what, limit)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

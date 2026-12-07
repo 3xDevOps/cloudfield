@@ -71,6 +71,12 @@ type RunInputAnswerParams struct {
 	OptionID  string `json:"option_id"`
 	// Values is the form answer for an accepted question.
 	Values map[string]any `json:"values,omitempty"`
+	// Always, with a permission request's allow_once option, also turns
+	// auto-allow on: AlwaysSession for this session, AlwaysMember for the
+	// caller's setting, which only a dashboard (Client ClientDashboard)
+	// may choose and only on a session the caller launched and owns.
+	Always string `json:"always,omitempty"`
+	Client string `json:"client,omitempty"`
 	ACPLease
 }
 

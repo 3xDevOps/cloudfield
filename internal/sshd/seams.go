@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -51,19 +54,13 @@ type RunLauncherWithOptions interface {
 	LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error)
 }
 
-// LaunchValidator is implemented by schedulers that can resolve a launch
-// without starting it.
-type LaunchValidator interface {
-	ValidateLaunch(ctx context.Context, member, account domain.MemberID, harness string, mode domain.LaunchMode, model, effort string) error
-}
-
 var errLaunchOptionsUnsupported = errors.New("sshd: launch options (a cached base, a model or an effort) are not supported")
 
 func launchWithOptions(ctx context.Context, runs RunController, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	if launcher, ok := runs.(RunLauncherWithOptions); ok {
 		return launcher.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
 	}
-	if opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
+	if opts.Intent || opts.Base != nil || opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
 		return nil, errLaunchOptionsUnsupported
 	}
 	return runs.Launch(ctx, workspace, member, account, task, harness, mode)
@@ -71,7 +68,28 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 
 // RunController is the SSH server's view of the scheduler (*scheduler.Scheduler).
 type RunController interface {
+	// TryHoldOwnership holds run's ownership while a handoff transfers it,
+	// and returns the release; it reports false at once while a launch
+	// gives the session's agent its first context.
+	TryHoldOwnership(run domain.RunID) (func(), bool)
+	// RevokeHandedOffPack takes the owner's context pack out of run's
+	// files, under the hold, before a handoff transfers it.
+	RevokeHandedOffPack(ctx context.Context, run domain.RunID) error
+	// ClearWithdrawnPacks takes the context packs the workspace's sessions
+	// may no longer read out of their files, once its switch is off.
+	ClearWithdrawnPacks(ctx context.Context, workspace domain.WorkspaceID)
+	// Machine measures the machine as admission and the guards do, and VMs
+	// counts its session VMs.
+	Machine(ctx context.Context) scheduler.MachineStatus
+	VMs() domain.VMCounts
+	HomeLockHolders(ctx context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error)
+	// CaptureLaunchBase captures a workspace's base now, for a launch that
+	// starts from it once the server has room.
+	CaptureLaunchBase(ctx context.Context, workspace domain.WorkspaceID, cached string) (domain.LaunchBase, error)
 	Launch(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode) (*domain.Run, error)
+	// ValidateLaunch resolves member's launch of harness on account with
+	// model and effort as Launch does, without starting it.
+	ValidateLaunch(ctx context.Context, member, account domain.MemberID, harness string, mode domain.LaunchMode, model, effort string) error
 	// CheckSharedLaunch reports whether member's launch of harness on
 	// account would be refused over the harness or the account owner's
 	// login, and why, resolving it as Launch does.
@@ -134,23 +152,43 @@ type RunController interface {
 	// Cause is what chose activity for the live run; empty when unknown or
 	// when the run's activity has since changed.
 	Cause(run domain.RunID, activity domain.RunActivity) events.RunStatusCause
+	// InputOpened is when each of the run's pending requests opened.
+	InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time
+	// Stalled names the fact that makes the live run stalled while it shows
+	// activity; empty when it is not.
+	Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall
+	// UsageLimited reports whether the live run's agent last reported
+	// that its turn stopped on the account's usage limit.
+	UsageLimited(run domain.RunID) bool
+	// Warning is the Enhanced session's warning the run shows beside
+	// its reason while it shows activity; empty when it shows none.
+	Warning(run domain.RunID, activity domain.RunActivity) string
 	// Wait is the evidence behind the reported wait the live, unpaused run
 	// shows with activity; nil when it shows none.
 	Wait(run domain.RunID, activity domain.RunActivity) *domain.RunWait
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// Owned lists the runs the scheduler holds runtime state for, finished
+	// ones included: Retention says what each still keeps.
+	Owned() ([]domain.RunID, error)
 	// Retention reads current runtime ownership without probing or mutating it.
 	Retention(run *domain.Run) (scheduler.RetentionInfo, error)
 	// PendingInputs returns an independent snapshot of unresolved requests;
 	// unknown or terminated run lifetimes return an empty list.
 	PendingInputs(run domain.RunID) []domain.RunInputRequest
+	// InputState is PendingInputs read with whether the run's needs are
+	// held back, under one lock.
+	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 	Inject(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error)
 	ReadImage(ctx context.Context, runID domain.RunID, reference string) ([]byte, string, error)
 	ACPSubscribe(run domain.RunID, afterSeq int64) (scheduler.ACPStream, error)
 	// ACPPending lists an enhanced run's open requests with their options;
 	// nil without a live session.
 	ACPPending(run domain.RunID) []acphost.Request
+	// ACPPendingReplayed is ACPPending once a session a restart reattached
+	// has its unanswered requests pending again.
+	ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error)
 	// ACPAnswer resolves a pending request of an enhanced run's agent; the
 	// first answer wins. values is the form answer for an accepted question.
 	ACPAnswer(run domain.RunID, requestID, optionID string, values map[string]any) error
@@ -181,6 +219,8 @@ type RunController interface {
 	SwitchAgent(ctx context.Context, run domain.RunID, owner, target domain.MemberID, agent, handoff string, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
+	// CloseRunAnyway is CloseRun for a person shown bootError.
+	CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error
 	Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)
 	SetArchived(ctx context.Context, run domain.RunID, actor domain.MemberID, archived bool) (*domain.Run, error)
 	// Seen clears the run's finish_unopened flag, and its outcome_unseen
@@ -190,10 +230,14 @@ type RunController interface {
 	// Review records actor's complete or later on the run's outcome
 	// (protocol.RunReview*).
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
-	// RecordHandoff credits the outgoing owner of a run as a steerer and
-	// refreshes the co-author list its container reads. Called after the
+	// RecordHandoffOperation credits the outgoing owner of a run as a
+	// steerer and refreshes the co-author list its container reads, once
+	// per handoff operation however often it is retried. Called after the
 	// run row already names the new owner.
-	RecordHandoff(ctx context.Context, run domain.RunID, from domain.MemberID)
+	RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error
+	// PublishRefusals says which branches of an ended session Cloudfield
+	// has not published.
+	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
 	// RefreshMemberCoAuthors rewrites the co-author list of every live run
 	// that credits member, after their git identity changed.
 	RefreshMemberCoAuthors(ctx context.Context, member domain.MemberID)
@@ -213,8 +257,19 @@ type RunController interface {
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
+	// DropSpares removes the spare sessions kept ready for member's next
+	// launches and for their teammates' on member's account, which no
+	// member can see or stop; with wait it returns once their sandboxes
+	// are gone.
+	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
+	// SpareAhead counts member as about to launch in workspace, so the
+	// spare sessions of their launches there are made or kept.
+	SpareAhead(member domain.MemberID, workspace domain.WorkspaceID)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
+	// DraftEnvironment returns a recipe drafted from what member's
+	// environment terminal holds, starting it if needed.
+	DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)
@@ -234,4 +289,7 @@ type RunController interface {
 	// HoldShell counts one live interactive terminal attach for the
 	// self-update idle check; the returned func releases it.
 	HoldShell() func()
+	// QueuedBehindTurn lists the room messages queued behind the running
+	// turn of run's Enhanced session.
+	QueuedBehindTurn(run domain.RunID) []acphost.Behind
 }

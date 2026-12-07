@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -13,6 +14,15 @@ type stepsKey struct{}
 type steps struct {
 	mu    sync.Mutex
 	began time.Time
+	last  time.Time
+	attrs []any
+}
+
+type partsKey struct{}
+
+// parts is how long each part of one or more steps took, in order.
+type parts struct {
+	mu    sync.Mutex
 	last  time.Time
 	attrs []any
 }
@@ -52,18 +62,95 @@ func StepAt(ctx context.Context, name string, at time.Time) {
 	s.last = at
 }
 
-// LogSteps writes one log line with msg, args, the time since WithSteps as
-// total_ms and every step as <name>_ms, in the order they ended. Time after
-// the last step is in the total only.
-func LogSteps(ctx context.Context, msg string, args ...any) {
+// Within records name as d of a step already recorded, after the steps so
+// far. It ends no step: the next one still covers everything since the last.
+func Within(ctx context.Context, name string, d time.Duration) {
 	s, _ := ctx.Value(stepsKey{}).(*steps)
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	args = append(args, "total_ms", milliseconds(time.Since(s.began)))
-	slog.Info(msg, append(args, s.attrs...)...)
+	s.attrs = append(s.attrs, name+"_ms", milliseconds(d))
+}
+
+// WithParts returns a context that times the parts of the steps that end
+// after it, on its own: a goroutine that runs beside the steps of the
+// context it was given records its parts on none of that context's lines.
+func WithParts(ctx context.Context) context.Context {
+	return context.WithValue(ctx, partsKey{}, &parts{last: time.Now()})
+}
+
+// WithPartsBeside returns a context that times the parts of work running
+// beside ctx's steps: each part covers everything since the part before it,
+// whatever step ends meanwhile. JoinParts puts them on the line they belong
+// on.
+func WithPartsBeside(ctx context.Context) context.Context {
+	return WithParts(context.WithValue(ctx, stepsKey{}, (*steps)(nil)))
+}
+
+// JoinParts appends the parts timed in beside to ctx's own.
+func JoinParts(ctx, beside context.Context) {
+	p, _ := ctx.Value(partsKey{}).(*parts)
+	b, _ := beside.Value(partsKey{}).(*parts)
+	if p == nil || b == nil {
+		return
+	}
+	b.mu.Lock()
+	attrs := slices.Clone(b.attrs)
+	b.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.attrs = append(p.attrs, attrs...)
+}
+
+// Part records name as everything done since the later of the last step's
+// end and the part before it, followed by args. The step it is part of
+// keeps its own time. It does nothing in a context WithParts did not make.
+func Part(ctx context.Context, name string, args ...any) {
+	p, _ := ctx.Value(partsKey{}).(*parts)
+	if p == nil {
+		return
+	}
+	now := time.Now()
+	var step time.Time
+	if s, _ := ctx.Value(stepsKey{}).(*steps); s != nil {
+		s.mu.Lock()
+		step = s.last
+		s.mu.Unlock()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	from := p.last
+	if step.After(from) {
+		from = step
+	}
+	p.attrs = append(append(p.attrs, name+"_ms", milliseconds(now.Sub(from))), args...)
+	p.last = now
+}
+
+// LogSteps writes one log line with msg, args, the time since WithSteps as
+// total_ms, every step as <name>_ms in the order they ended, and then every
+// part. Time after the last step is in the total only.
+func LogSteps(ctx context.Context, msg string, args ...any) {
+	LogStepsAt(ctx, slog.LevelInfo, msg, args...)
+}
+
+// LogStepsAt is LogSteps at level.
+func LogStepsAt(ctx context.Context, level slog.Level, msg string, args ...any) {
+	s, _ := ctx.Value(stepsKey{}).(*steps)
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	args = append(append(args, "total_ms", milliseconds(time.Since(s.began))), s.attrs...)
+	s.mu.Unlock()
+	if p, _ := ctx.Value(partsKey{}).(*parts); p != nil {
+		p.mu.Lock()
+		args = append(args, p.attrs...)
+		p.mu.Unlock()
+	}
+	slog.Log(ctx, level, msg, args...)
 }
 
 func milliseconds(d time.Duration) float64 {

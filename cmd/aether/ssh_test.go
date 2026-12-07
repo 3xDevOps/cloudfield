@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -33,18 +36,75 @@ func TestSSHArgvPutsTheRunOptionsAheadOfTheCallers(t *testing.T) {
 	}
 
 	// A host already written in full is not suffixed twice.
-	if argv, err = sshArgv([]string{"run-gejd5cbk74.aether"}); err != nil || argv[len(argv)-1] != "run-gejd5cbk74.aether" {
-		t.Fatalf("argv for a full host name = %q %v", argv, err)
+	for _, host := range []string{"run-gejd5cbk74.aether", "run-gejd5cbk74.cloudfield"} {
+		if argv, err = sshArgv([]string{host}); err != nil || argv[len(argv)-1] != "run-gejd5cbk74.aether" {
+			t.Fatalf("argv for %s = %q %v", host, argv, err)
+		}
 	}
-	if _, err = sshArgv(nil); err == nil || !strings.Contains(err.Error(), sshUsage) {
+	if _, err = sshArgv(nil); err == nil || !strings.Contains(err.Error(), named(sshUsage)) {
 		t.Fatalf("no session = %v, want the usage", err)
 	}
 }
 
 func TestSSHStdioNeedsALink(t *testing.T) {
 	testhome.Isolate(t)
-	if err := runSSH([]string{"--stdio", "run-gejd5cbk74.aether"}); !errors.Is(err, cli.ErrNotLinked) {
-		t.Fatalf("ssh --stdio without a link = %v, want %v", err, cli.ErrNotLinked)
+	for _, host := range []string{"run-gejd5cbk74.aether", "run-gejd5cbk74.cloudfield"} {
+		if err := runSSH([]string{"--stdio", host}); !errors.Is(err, cli.ErrNotLinked) {
+			t.Fatalf("ssh --stdio %s without a link = %v, want %v", host, err, cli.ErrNotLinked)
+		}
+	}
+}
+
+// An installer replaces the binary and runs no ssh-config, so the first
+// command of the new CLI is what lets ssh resolve <id>.cloudfield through the
+// block file v0.10.0's ssh-config wrote.
+func TestFirstCommandAfterAnInstallerResolvesCloudfieldHosts(t *testing.T) {
+	if os.Getenv("CLOUDFIELD_SSH_START_HELPER") == "1" {
+		os.Args = []string{os.Args[0], "version"}
+		main()
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the ssh -G check runs on Linux and macOS")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh on PATH")
+	}
+	home := testhome.Isolate(t)
+	result, err := cli.InstallSSHConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(result.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := strings.Replace(strings.Replace(string(written), "`cloudfield ssh-config`", "`aether ssh-config`", 1), "Host *.aether *.cloudfield\n", "Host *.aether\n", 1)
+	if err = os.WriteFile(result.Hosts, []byte(released), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proxy := func() string {
+		out, gerr := exec.Command("ssh", "-G", "-F", result.Config, "run-gejd5cbk74.cloudfield").Output()
+		if gerr != nil {
+			t.Fatalf("ssh -G: %v", gerr)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if value, ok := strings.CutPrefix(line, "proxycommand "); ok {
+				return value
+			}
+		}
+		return ""
+	}
+	if got := proxy(); got != "" {
+		t.Fatalf("before the first command, run-gejd5cbk74.cloudfield has ProxyCommand %q", got)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_SSH_START_HELPER=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cloudfield version = %v:\n%s", err, out)
+	}
+	if got := proxy(); !strings.Contains(got, " ssh --stdio '%h'") {
+		t.Fatalf("after the first command, ssh -G run-gejd5cbk74.cloudfield has ProxyCommand %q in %s", got, home)
 	}
 }
 
@@ -52,7 +112,7 @@ func TestSSHStdioNeedsALink(t *testing.T) {
 // that is not a run's is refused before the link is read or anything dialed.
 func TestSSHRefusesAHostThatIsNotARun(t *testing.T) {
 	testhome.Isolate(t)
-	for _, host := range []string{"$(touch pwned).aether", "a'; touch pwned; '.aether", "-oProxyCommand=id.aether", "*.aether", "run.other.aether"} {
+	for _, host := range []string{"$(touch pwned).aether", "a'; touch pwned; '.aether", "-oProxyCommand=id.aether", "*.aether", "run.other.aether", "$(touch pwned).cloudfield", "*.cloudfield"} {
 		for name, err := range map[string]error{
 			"ssh --stdio": runSSH([]string{"--stdio", host}),
 			"ssh":         runSSH([]string{"--", host, "true"}),

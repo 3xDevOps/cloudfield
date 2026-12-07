@@ -36,7 +36,7 @@ func oweDeletion(ctx context.Context, tx *sql.Tx, serverID, provider, subject st
 // account is left out: no server accepts it, and sending it would hold up the
 // rest.
 func (s *Store) PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT provider, subject FROM pending_account_deletions
+	rows, err := s.rdb.QueryContext(ctx, `SELECT provider, subject FROM pending_account_deletions
 		WHERE server_id = ? AND provider = ? ORDER BY created_at, rowid`, serverID, edgeproto.ProviderGitHub)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: read deletions owed to %s: %w", serverID, err)
@@ -56,10 +56,30 @@ func (s *Store) PendingDeletions(ctx context.Context, serverID string) ([]edgepr
 	return out, nil
 }
 
+// owedAccounts returns the accounts whose deletion PendingDeletions sends
+// serverID.
+func owedAccounts(ctx context.Context, tx *sql.Tx, serverID string) (map[edgeproto.AccountDeleted]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT provider, subject FROM pending_account_deletions
+		WHERE server_id = ? AND provider = ?`, serverID, edgeproto.ProviderGitHub)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	owed := map[edgeproto.AccountDeleted]bool{}
+	for rows.Next() {
+		var d edgeproto.AccountDeleted
+		if err := rows.Scan(&d.Provider, &d.Subject); err != nil {
+			return nil, err
+		}
+		owed[d] = true
+	}
+	return owed, rows.Err()
+}
+
 // DeletionApplied forgets a deletion owed to serverID once the server
 // applied it.
 func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM pending_account_deletions
+	if _, err := s.exec(ctx, wDeletionApplied, `DELETE FROM pending_account_deletions
 		WHERE server_id = ? AND provider = ? AND subject = ?`, serverID, d.Provider, d.Subject); err != nil {
 		return fmt.Errorf("edgestore: forget deletion applied by %s: %w", serverID, err)
 	}
@@ -70,7 +90,7 @@ func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeprot
 // may then hold a's identity: DeleteAccount owes that server the
 // deletion.
 func (s *Store) RecordReach(ctx context.Context, serverID string, a edgeproto.Account) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO account_reach (provider, subject, server_id) VALUES (?, ?, ?)
+	if _, err := s.exec(ctx, wRecordReach, `INSERT INTO account_reach (provider, subject, server_id) VALUES (?, ?, ?)
 		ON CONFLICT DO NOTHING`, a.Provider, a.Subject, serverID); err != nil {
 		return fmt.Errorf("edgestore: record that %s %s reached %s: %w", a.Provider, a.Subject, serverID, err)
 	}

@@ -3,9 +3,20 @@
 // reporter.
 package coordtransport
 
+import (
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
+)
+
 const (
 	// MountDir is the read-only coordination directory mounted in a run.
 	MountDir = "/run/aether"
+	// CloudfieldMountDir is the same directory under the new product name.
+	// Docker containers made since it was added have it, and so does a
+	// session VM whose helper binds it; a container an older server made
+	// and a VM still running an older server's helper have only MountDir,
+	// so programs in a session read MountDir.
+	CloudfieldMountDir = "/run/cloudfield"
 	// SocketName is the v3 coordination socket inside a run's directory.
 	// Every wire version has its own name so a stale bridge cannot parse a
 	// newer status or message shape.
@@ -21,12 +32,16 @@ const (
 	// BinaryPath is the staged server binary path. It serves the MCP entry
 	// point and harness lifecycle hooks.
 	BinaryPath = "/opt/aether/aether-server"
+	// CloudfieldBinaryPath is the same binary under the new product name.
+	// A container made by an older server has only BinaryPath.
+	CloudfieldBinaryPath = "/opt/cloudfield/cloudfield-server"
 	// CLIPath is the staged coordination CLI path.
 	CLIPath = "/usr/local/bin/aether-internal"
 	// CloudfieldCLIPath is the same CLI under the new product name. A
-	// container made by an older server has only CLIPath, and member homes
-	// are shared across server versions, so the server's own execs and
-	// files written into homes call CLIPath.
+	// container made by an older server has only CLIPath, so the server
+	// runs this path only where it finds that its own mount put it there,
+	// and member homes, shared across server versions, keep files that
+	// call CLIPath.
 	CloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	// SudoPath mounts the same binary as the sudo shim of Default and
 	// Isolated runs, ahead of the image's /usr/bin/sudo on PATH.
@@ -34,6 +49,12 @@ const (
 	// SocketPath is the run's v3 coordination socket inside a container.
 	SocketPath      = MountDir + "/" + SocketName
 	NextCommandName = "next-command"
+	// InstructionArgName holds the value of a Standard agent's instruction
+	// argument, which its next-command script reads as it runs.
+	InstructionArgName = "instruction-arg"
+	// ContextName holds the context pack last given to the session, in
+	// full, where its workspace's knowledge switch is on.
+	ContextName = "context.md"
 	// RunIDEnv holds the run's ID in its container.
 	RunIDEnv = "AETHER_RUN_ID"
 	// EnhancedEnv is "1" in an enhanced run's container. The server wakes
@@ -45,8 +66,9 @@ const (
 	// BackgroundEnv is "1" in a Background run's container, whose agent
 	// has no human to ask.
 	BackgroundEnv = "AETHER_BACKGROUND"
-	// WakeEnv is "1" in a Standard run whose loaded native integration
-	// resumes the idle agent when mail arrives.
+	// WakeEnv is "1" in a Standard run whose idle agent is resumed when mail
+	// arrives: by a native integration the launch loads, by Codex's
+	// app-server or by a line typed into its terminal.
 	WakeEnv = "AETHER_IDLE_WAKE"
 	// RoleCardEnv is "1" where the launch carries the agent's role card in
 	// context it keeps through compaction, so hooks and the MCP bridge do
@@ -58,9 +80,19 @@ const (
 	// Only there does the status reporter send the agent's last message
 	// with a turn end.
 	SubsessionEnv = "AETHER_SUBSESSION"
+
+	WorkspaceIDEnv       = "AETHER_WORKSPACE_ID"
+	AccountMemberEnv     = "AETHER_ACCOUNT_MEMBER_ID"
+	CacheDirEnv          = "AETHER_CACHE_DIR"
+	ManagedNativeWakeEnv = "AETHER_MANAGED_NATIVE_WAKE"
 )
 
+// NewNameReadEnv are the SessionEnv variables whose readers take the
+// CLOUDFIELD_ name first, so the server empties that name wherever it
+// builds a session's environment.
+var NewNameReadEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}
+
 // SessionEnv are the variables the server sets for its own programs in a
-// session. Their readers take the CLOUDFIELD_ name first, so the server
-// empties that name wherever it builds a session's environment.
-var SessionEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}
+// session or an exec in it, the whole list. Neither name of one reaches a
+// session from a workspace's variables or secrets.
+var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, acpkeeper.CommandPrefixEnv, devexec.ControlGroupEnv)

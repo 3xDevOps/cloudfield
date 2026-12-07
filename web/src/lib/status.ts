@@ -52,9 +52,15 @@ export function backgroundReason(tasks: BackgroundTask[]): string {
   return held === 0 ? 'Working in background' : `Working in background: ${held} ${held === 1 ? 'task' : 'tasks'}`
 }
 
+// Mirrors domain.RunActivity.ShowsSummary.
+const summaryStates = new Set<string | undefined>(['waiting-agents', 'waiting-ci', 'waiting-tools', 'answered'])
+
+/** The run's reason is its agent's reported summary, never a reason the server wrote. */
+export const showsSummary = (run: Pick<RunRecord, 'state'>) => summaryStates.has(run.state)
+
 /** A parked Enhanced run whose stall named the turn's phase: it may yet make progress. */
-export function possiblyStalled(run: Pick<RunRecord, 'status' | 'reason'>): boolean {
-  return run.status === 'needs-attention' && run.reason?.startsWith(possibleStallPrefix) === true
+export function possiblyStalled(run: Pick<RunRecord, 'status' | 'state' | 'reason'>): boolean {
+  return run.status === 'needs-attention' && !showsSummary(run) && run.reason?.startsWith(possibleStallPrefix) === true
 }
 
 const liveActivities = new Set<string>(['working', 'waiting-agents', 'waiting-ci', 'waiting-tools', 'answered', 'needs-you', 'failed', 'disconnected'])
@@ -168,7 +174,8 @@ export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
 function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
   const condition = needsYou(run, ctx)
   if (condition) {
-    return { state: condition.state, reason: condition.reason(run, ctx), next: stateNext[condition.state], needsYou: condition }
+    const state = condition.state(run)
+    return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
     if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }
@@ -244,7 +251,7 @@ const causeWords: Record<string, string> = {
   turn: 'a turn is running',
   report: 'the agent reported it',
   'turn-end': 'the turn ended',
-  stall: 'the session stalled',
+  stall: 'the stall check found no progress',
   'wait-expired': 'its reported wait went stale',
   'wait-fault': 'a condition it waits on resolved or broke, and the agent was not woken',
   workers: 'its subsessions are live',

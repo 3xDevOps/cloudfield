@@ -79,6 +79,7 @@ function noticeText(): string | null {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   forgetHandedLink()
   window.history.replaceState(null, '', '/')
@@ -216,6 +217,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('goes back to signing in when the chosen edge was signed out elsewhere, and on once signed in again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
     seed()
     const client = await open()
@@ -225,12 +227,14 @@ describe('a signed-in edge that says its address is retiring', () => {
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     const login = { edge: next, signin_origin: next, user_code: 'WDJB-MJHT', verification_uri: `${next}/device` }
     vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge: next, account }], login: { ...login, state: 'signed_in', account } })
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to new\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).toBeNull()
   })
 
   it('waits for the edge it signed in to among the rows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
     const login = { edge, signin_origin: edge, user_code: 'WDJB-MJHT', verification_uri: `${edge}/device` }
     let answers = 0
@@ -245,8 +249,10 @@ describe('a signed-in edge that says its address is retiring', () => {
     })
     render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(answers).toBe(2), { timeout: 5000 })
     expect(screen.getByText('WDJB-MJHT')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
   })
 
@@ -298,6 +304,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('shows the notice of an edge signed in to just now, without a remount', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
     const login = { edge, signin_origin: edge, user_code: 'WDJB-MJHT', verification_uri: `${edge}/device` }
     let done = false
@@ -312,11 +319,13 @@ describe('a signed-in edge that says its address is retiring', () => {
     render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     done = true
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(noticeText()).not.toBeNull(), { timeout: 5000 })
     expect(vi.mocked(client.localEdgeStatus).mock.calls.filter(([notices]) => notices).length).toBe(1)
   })
 
   it('finishes a sign-in while the notices cannot be read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
     const login = { edge, signin_origin: edge, user_code: 'WDJB-MJHT', verification_uri: `${edge}/device` }
     let done = false
@@ -330,6 +339,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     done = true
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
   })
 
@@ -347,6 +357,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('keeps waiting while a finished sign-in has no entry yet', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
     const login = { edge, signin_origin: edge, user_code: 'WDJB-MJHT', verification_uri: `${edge}/device` }
     let answers = 0
@@ -361,8 +372,10 @@ describe('a signed-in edge that says its address is retiring', () => {
     })
     render(<EdgeSignIn client={client} onHand={vi.fn()} onLinked={vi.fn()} onSignedOut={vi.fn()} visible />)
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(answers).toBe(2), { timeout: 5000 })
     expect(screen.getByText('WDJB-MJHT')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined(), { timeout: 5000 })
   })
 
@@ -385,6 +398,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('finishes a sign-in for a claim that spells its edge differently from the gateway', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
     const claim = `aether://claim?edge=${encodeURIComponent('https://Old.example.test/')}&server=${serverEdge.server_id}#abcdefghijklmnop`
     const login = { edge, signin_origin: edge, user_code: 'WDJB-MJHT', verification_uri: `${edge}/device` }
@@ -402,6 +416,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     done = true
+    await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(noticeText()).not.toBeNull(), { timeout: 5000 })
     expect(screen.getByText((_, el) => el?.tagName === 'P' && /^Signed in to old\.example\.test as/.test(el.textContent ?? ''))).toBeDefined()
   })

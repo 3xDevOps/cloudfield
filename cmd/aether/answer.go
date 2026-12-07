@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
@@ -19,7 +20,7 @@ func init() {
 	register(command{
 		name:  "answer",
 		short: "answer a session's question or permission request (cloudfield sessions <session-id> lists them)",
-		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>]\n" +
+		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]\n" +
 			"cloudfield answer <session-id> <question-id> <answer|->",
 		example: "cloudfield answer run-d6ay38tj8j req-7 allow-1\n" +
 			"cloudfield answer run-d6ay38tj8j q-1 \"use the staging database\"",
@@ -27,20 +28,21 @@ func init() {
 	})
 }
 
-const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>']\n" +
+const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]\n" +
 	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
 
 func runAnswer(args []string) error {
 	if len(args) < 3 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
-		return errors.New(answerUsage)
+		return errors.New(named(answerUsage))
 	}
 	fs := newFlagSet("answer")
 	values := fs.String("values", "", "form values for an agent's question that has a form, as a JSON object")
+	always := fs.Bool("always", false, "with a permission request's allow once option: also make Cloudfield answer every later permission request of this session and its subsessions, until cloudfield session set <session-id> --permission-prompts ask")
 	if err := fs.Parse(args[3:]); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("%s\n   (quote a text answer as one argument)", answerUsage)
+		return fmt.Errorf("%s\n   (quote a text answer as one argument)", named(answerUsage))
 	}
 	var form map[string]any
 	if *values != "" {
@@ -49,7 +51,7 @@ func runAnswer(args []string) error {
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
-		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form)
+		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form, *always)
 	})
 }
 
@@ -59,6 +61,8 @@ func answerID(it protocol.AttentionItem) string {
 		return it.Request.ID
 	case it.Message != nil:
 		return it.Message.ID
+	case it.Question != nil:
+		return it.Question.ID
 	}
 	return ""
 }
@@ -81,8 +85,10 @@ func answerOptions(it protocol.AttentionItem) []protocol.AttentionOption {
 	return once
 }
 
-// needLines is the CLI's form of the MCP connector's answer_with.
-func needLines(it protocol.AttentionItem) []string {
+// needLines is the CLI's form of the MCP connector's answer_with. A
+// request's time is printed only when datedRequests: a server that sends
+// no needs_you_since gives a request the session's last status change.
+func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 	run, id := it.RunID, answerID(it)
 	text := it.Reason
 	switch {
@@ -90,6 +96,8 @@ func needLines(it protocol.AttentionItem) []string {
 		text = cmp.Or(it.Request.Title, it.Reason)
 	case it.Message != nil:
 		text = it.Message.Body
+	case it.Question != nil:
+		text = it.Question.Text
 	}
 	head := run + " " + it.Kind
 	if id != "" {
@@ -97,21 +105,38 @@ func needLines(it protocol.AttentionItem) []string {
 	}
 	lines := []string{head + ": " + printable(text)}
 	add := func(format string, a ...any) { lines = append(lines, "  "+fmt.Sprintf(format, a...)) }
+	if it.Since != "" && (it.Request == nil || datedRequests) {
+		add("since %s", printable(it.Since))
+	}
 	quoted := shellquote.Quote(id)
 	switch it.Kind {
 	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion:
 		options := answerOptions(it)
 		switch {
 		case it.Request == nil || len(it.Request.Options) == 0:
-			add("answer it in the session's terminal: aether attach %s", run)
+			add(named("answer it in the session's terminal: cloudfield attach %s"), run)
 		case len(options) == 0:
-			add("it offers no allow once or reject once option, and aether answer never answers for always; decide it in the Cloudfield dashboard")
+			add("it offers no allow once or reject once option, and %s answer never answers for always; decide it in the Cloudfield dashboard", cli.SelfCommand())
 		default:
 			if it.Request.URL != "" {
 				add("open %s, then:", printable(it.Request.URL))
 			}
 			for _, o := range options {
-				add("aether answer %s %s %s    # %s", run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				// A command is offered only for an id it carries unchanged.
+				if printable(o.ID) != o.ID {
+					add("the option %s has an id with control characters; decide it in the Cloudfield dashboard", printable(o.Label))
+					continue
+				}
+				add(named("cloudfield answer %s %s %s    # %s"), run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				// Only a server with Always allow says what kind of tool a request is for.
+				if o.Kind == "allow_once" && it.Kind == protocol.AttentionKindPermission && domain.AutoAllowToolKind(it.Request.ToolKind) {
+					// Line breaks and control characters print as spaces above.
+					if printable(text) != text {
+						add("the request has line breaks or control characters shown here as spaces; read it in the Cloudfield dashboard before allowing with --always")
+						continue
+					}
+					add(named("cloudfield answer %s %s %s --always    # %s, and every later request to use a tool in this session and every subsession under it"), run, quoted, shellquote.Quote(printable(o.ID)), printable(o.Label))
+				}
 			}
 			if len(it.Request.Schema) > 0 {
 				add("an option that accepts takes --values '<json object>' for the form %s", printable(string(it.Request.Schema)))
@@ -122,32 +147,103 @@ func needLines(it protocol.AttentionItem) []string {
 			add("open the session in the Cloudfield dashboard")
 			break
 		}
-		add("aether answer %s %s \"<answer>\"", run, quoted)
+		add(named("cloudfield answer %s %s \"<answer>\""), run, quoted)
+	case protocol.AttentionKindAsk:
+		askLines(it, add)
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
-		add("aether message %s \"<reply>\"", run)
+		if it.Stalled == string(domain.StallMessageBehindTurn) {
+			// A message would wait behind the same turn.
+			add(named("cloudfield interrupt %s"), run)
+			break
+		}
+		add(named("cloudfield message %s \"<reply>\""), run)
 	case protocol.AttentionKindReady:
-		add("aether publish %s", run)
-		add("aether close %s --outcome merged", run)
+		add(named("cloudfield publish %s"), run)
+		add(named("cloudfield close %s --outcome merged"), run)
 	case protocol.AttentionKindFailed:
-		add("aether logs %s", run)
-		add("aether message %s \"<reply>\"", run)
-		add("aether close %s --outcome abandoned", run)
+		add(named("cloudfield logs %s"), run)
+		add(named("cloudfield message %s \"<reply>\""), run)
+		add(named("cloudfield close %s --outcome abandoned"), run)
 	default:
 		add("open the session in the Cloudfield dashboard")
 	}
 	return lines
 }
 
-func printNeeds(w io.Writer, runID string, items []protocol.AttentionItem) error {
+// askLines says how a session's question to its owner is answered: by an
+// option's id or in words, what the session picks and takes at its
+// deadline, and where the answer goes once the session ended.
+func askLines(it protocol.AttentionItem, add func(string, ...any)) {
+	q, run := it.Question, it.RunID
+	if q == nil {
+		add("open the session in the Cloudfield dashboard")
+		return
+	}
+	quoted := shellquote.Quote(q.ID)
+	label := func(id string) string {
+		for _, o := range q.Options {
+			if o.ID == id {
+				return printable(o.Label)
+			}
+		}
+		return printable(id)
+	}
+	if q.Pick != "" {
+		add("the session picks %s (%s): %s", printable(q.Pick), label(q.Pick), printable(q.Reason))
+	}
+	if q.Default != "" {
+		add("default %s (%s), taken at %s if nobody answers", printable(q.Default), label(q.Default), printable(q.Deadline))
+	}
+	if q.Ended {
+		if !q.ToParent {
+			add("the session ended and nothing reads an answer now; dismiss it in the Cloudfield dashboard")
+			return
+		}
+		add("the session ended; an answer goes to its parent session")
+	}
+	// The server takes only letters, digits, - and _ in an option's id.
+	for _, o := range q.Options {
+		add(named("cloudfield answer %s %s %s    # %s"), run, quoted, o.ID, printable(o.Label))
+	}
+	add(named("cloudfield answer %s %s \"<answer>\""), run, quoted)
+}
+
+func printNeeds(w io.Writer, runID string, items []protocol.AttentionItem, datedRequests bool) error {
 	for _, it := range items {
 		if it.RunID != runID {
 			continue
 		}
-		if _, err := fmt.Fprintln(w, strings.Join(needLines(it), "\n")); err != nil {
+		if _, err := fmt.Fprintln(w, strings.Join(needLines(it, datedRequests), "\n")); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// answerAsk answers a session's question to its owner: reply is one of its
+// options' ids, else the answer in words, or - to read them from stdin.
+func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.AttentionItem, reply string) error {
+	q := it.Question
+	params := protocol.QuestionAnswerParams{QuestionID: q.ID}
+	shown := ""
+	for _, o := range q.Options {
+		if o.ID == reply {
+			params.OptionID, shown = o.ID, fmt.Sprintf("%s (%s)", o.ID, printable(o.Label))
+		}
+	}
+	if params.OptionID == "" {
+		text, err := stdinText(reply, "answer", stdin)
+		if err != nil {
+			return err
+		}
+		params.Text, shown = text, "in words"
+	}
+	var res protocol.QuestionAnswerResult
+	if err := c.Call(protocol.MethodQuestionAnswer, params, &res); err != nil {
+		return controlHeld(it.RunID, err)
+	}
+	_, err := fmt.Fprintf(w, "session %s question %s: %s %s\n", it.RunID, q.ID, strings.ReplaceAll(res.State, "_", " "), shown)
+	return err
 }
 
 func controlHeld(runID string, err error) error {
@@ -161,13 +257,16 @@ func controlHeld(runID string, err error) error {
 	if json.Unmarshal(perr.Data, &data) != nil || data.Reason != protocol.ErrorReasonControlHeld {
 		return err
 	}
-	return fmt.Errorf("%s; ask the member in control to answer, or send your answer to the agent with aether message %s -", perr.Message, runID)
+	return fmt.Errorf(named("%s; ask the member in control to answer, or send your answer to the agent with cloudfield message %s -"), perr.Message, runID)
 }
 
-func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any) error {
+func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any, always bool) error {
 	r, err := getRun(c, runID)
 	if err != nil {
 		return err
+	}
+	if always && strings.HasPrefix(id, domain.SudoRequestPrefix) {
+		return fmt.Errorf("--always is for an agent's permission request; %s is a sudo request, which is asked every time", id)
 	}
 	// attention.list shows a sudo request only to those who may allow it,
 	// while anyone who can steer may deny it; the server says which.
@@ -181,27 +280,36 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		_, err = fmt.Fprintf(w, "session %s sudo request %s: answered %s\n", r.ID, id, reply)
 		return err
 	}
-	items, err := attentionItems(c, r.WorkspaceID)
-	if err != nil {
+	// A question that took its default in a live session still takes a
+	// late answer, however long ago, so defaults are read from the
+	// session's start; they are not pending, so they are looked up last.
+	var listed protocol.AttentionListResult
+	if err = c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: r.WorkspaceID, DefaultedSince: r.CreatedAt}, &listed); err != nil {
 		return err
 	}
+	items := slices.Concat(listed.Items, slices.DeleteFunc(listed.Defaulted, func(it protocol.AttentionItem) bool { return it.Question.Ended }))
 	var it *protocol.AttentionItem
 	for i := range items {
-		if items[i].RunID == r.ID && answerID(items[i]) == id {
+		if it == nil && items[i].RunID == r.ID && answerID(items[i]) == id {
 			it = &items[i]
 		}
 	}
 	if it == nil {
 		if slices.ContainsFunc(r.PendingInputs, func(in domain.RunInputRequest) bool { return in.ID == id }) {
-			return fmt.Errorf("request %s on session %s is queued behind the one the server is showing; answer that one first, then aether sessions %s shows the next", id, r.ID, r.ID)
+			return fmt.Errorf(named("request %s on session %s is queued behind the one the server is showing; answer that one first, then cloudfield sessions %s shows the next"), id, r.ID, r.ID)
 		}
-		return fmt.Errorf("session %s has nothing pending for you with id %s; it may be answered already. aether sessions %s lists what is pending", r.ID, id, r.ID)
+		return fmt.Errorf(named("session %s has nothing pending for you with id %s; it may be answered already. cloudfield sessions %s lists what is pending"), r.ID, id, r.ID)
 	}
 	if values != nil && it.Kind != protocol.AttentionKindQuestion {
 		return fmt.Errorf("--values is for an agent's question; %s is a %s", id, it.Kind)
 	}
+	if always && it.Kind != protocol.AttentionKindPermission {
+		return fmt.Errorf("--always is for an agent's permission request; %s is a %s", id, it.Kind)
+	}
 	key := "cli-answer-" + id
 	switch it.Kind {
+	case protocol.AttentionKindAsk:
+		return answerAsk(c, w, stdin, *it, reply)
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message == nil {
 			break
@@ -219,7 +327,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		return err
 	case protocol.AttentionKindQuestion, protocol.AttentionKindPermission:
 		if it.Request == nil || len(it.Request.Options) == 0 {
-			return fmt.Errorf("session %s's %s is answered in its terminal: aether attach %s", r.ID, it.Kind, r.ID)
+			return fmt.Errorf(named("session %s's %s is answered in its terminal: cloudfield attach %s"), r.ID, it.Kind, r.ID)
 		}
 		var picked *protocol.AttentionOption
 		options := answerOptions(*it)
@@ -239,22 +347,44 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 			}
 			for _, o := range it.Request.Options {
 				if o.ID == reply {
-					return fmt.Errorf("option %s is not allow once or reject once, and aether answer never answers for always: %s", reply, instead)
+					return fmt.Errorf(named("option %s is not allow once or reject once, and cloudfield answer never answers for always: %s"), reply, instead)
 				}
 			}
 			return fmt.Errorf("session %s's %s %s has no option %s: %s", r.ID, it.Kind, id, reply, instead)
 		}
+		// The answer is an option's id: one that two options share could be taken for the other.
+		if n := len(slices.DeleteFunc(slices.Clone(it.Request.Options), func(o protocol.AttentionOption) bool { return o.ID != picked.ID })); n != 1 {
+			return fmt.Errorf("session %s's %s %s has %d options with the id %s, so no answer can tell them apart; interrupt the turn and have the agent ask again", r.ID, it.Kind, id, n, printable(picked.ID))
+		}
+		params := protocol.RunInputRespondParams{RunID: r.ID, RequestID: id, OptionID: picked.ID, Values: values}
+		if always {
+			if picked.Kind != "allow_once" {
+				return fmt.Errorf("--always goes with the allow once option; %s is %s", printable(picked.ID), printable(picked.Label))
+			}
+			if err = needAutoAllow(c, "--always"); err != nil {
+				return err
+			}
+			if !domain.AutoAllowToolKind(it.Request.ToolKind) {
+				return fmt.Errorf("--always goes with a request to use a tool; %s is not one Cloudfield answers for you, such as a plan or other change of mode, which is asked every time", id)
+			}
+			params.Always = protocol.AlwaysSession
+		}
 		var res protocol.RunInputRespondResult
-		if err = c.Call(protocol.MethodRunInputRespond, protocol.RunInputRespondParams{RunID: r.ID, RequestID: id,
-			OptionID: picked.ID, Values: values}, &res); err != nil {
+		if err = c.Call(protocol.MethodRunInputRespond, params, &res); err != nil {
 			return controlHeld(r.ID, err)
 		}
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {
 			_, err = fmt.Fprintf(w, "session %s %s %s: already answered\n", r.ID, it.Kind, id)
+			if err == nil && always {
+				_, err = fmt.Fprintf(w, named("This call did not turn Always allow on: it goes with an answer you gave. cloudfield sessions %s shows whether it is on; cloudfield session set %s --permission-prompts allow turns it on\n"), r.ID, r.ID)
+			}
 			return err
 		}
-		_, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label))
+		if _, err = fmt.Fprintf(w, "session %s %s %s: answered %s (%s)\n", r.ID, it.Kind, id, picked.ID, printable(picked.Label)); err != nil || !always {
+			return err
+		}
+		_, err = fmt.Fprintf(w, named("Cloudfield now allows requests to use a tool for you in this session and every subsession under it, replacing a subsession's own choice; sudo requests, plan approvals and questions still ask. cloudfield session set %s --permission-prompts ask turns it off\n"), r.ID)
 		return err
 	}
-	return fmt.Errorf("session %s's %s is not answered with aether answer:\n%s", r.ID, it.Kind, strings.Join(needLines(*it), "\n"))
+	return fmt.Errorf(named("session %s's %s is not answered with cloudfield answer:\n%s"), r.ID, it.Kind, strings.Join(needLines(*it, r.NeedsYouSince != nil), "\n"))
 }

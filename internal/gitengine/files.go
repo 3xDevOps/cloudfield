@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -308,11 +307,33 @@ func (e *Engine) openCheckoutRoot(checkout string) (*os.Root, error) {
 	if e.checkoutsRoot == nil {
 		return nil, ErrInvalidPath
 	}
-	rel, err := filepath.Rel(filepath.Clean(e.cfg.CheckoutsDir), filepath.Clean(checkout))
+	rel, err := relToCheckouts(e.cfg.CheckoutsDir, checkout)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, ErrInvalidPath
 	}
 	return rootfs.OpenRoot(e.checkoutsRoot, filepath.ToSlash(rel))
+}
+
+// relToCheckouts is checkout's path relative to checkoutsDir. A session
+// from before the data directory moved stores its checkout under the old
+// name, now a link to the new one, so where the paths as given do not
+// nest, checkoutsDir and checkout's parent are resolved and compared; the
+// checkout itself is never followed.
+func relToCheckouts(checkoutsDir, checkout string) (string, error) {
+	checkoutsDir, checkout = filepath.Clean(checkoutsDir), filepath.Clean(checkout)
+	rel, err := filepath.Rel(checkoutsDir, checkout)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel, nil
+	}
+	dir, err := filepath.EvalSymlinks(checkoutsDir)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(checkout))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Rel(dir, filepath.Join(parent, filepath.Base(checkout)))
 }
 
 func (e *Engine) readCheckoutFile(checkout, path string, maxBytes int) ([]byte, bool, int64, error) {
@@ -478,7 +499,7 @@ func (e *Engine) bareFileEntry(ctx context.Context, repo, ref, name string) (bar
 
 // fileEntryAt finds the regular file name in rev, a ref or a tree.
 func (e *Engine) fileEntryAt(ctx context.Context, repo, rev, name string) (bareFileEntry, error) {
-	output, err := e.gitBytes(ctx, repo, "ls-tree", "-z", "-l", rev, "--", name)
+	output, err := e.gitBytes(ctx, repo, "--literal-pathspecs", "ls-tree", "-z", "-l", rev, "--", name)
 	if err != nil {
 		return bareFileEntry{}, err
 	}
@@ -559,8 +580,7 @@ func (e *Engine) FilesWrite(ctx context.Context, workspace domain.WorkspaceID, r
 			// other write engine-wide, so a VM write takes it nowhere.
 			return e.vmFilesWrite(ctx, run, name, content, revision)
 		}
-		e.fileWriteMu.Lock()
-		defer e.fileWriteMu.Unlock()
+		defer e.lockCheckoutWrite(run)()
 		written, err := writeCheckoutFile(e, checkout, name, bytes.NewReader(content), revision)
 		if err != nil {
 			return FileRead{}, err
@@ -593,13 +613,35 @@ func (e *Engine) WriteCheckoutFile(workspace domain.WorkspaceID, run domain.RunI
 	if revision != "" && !validRevision(revision) {
 		return FileRead{}, fmt.Errorf("%w: invalid file revision", ErrInvalidPath)
 	}
-	e.fileWriteMu.Lock()
-	defer e.fileWriteMu.Unlock()
+	defer e.lockCheckoutWrite(run)()
 	checkout, _, err := e.writableCheckout(workspace, run)
 	if err != nil {
 		return FileRead{}, err
 	}
 	return writeCheckoutFile(e, checkout, name, content, revision)
+}
+
+// lockCheckoutWrite takes run's snapshot lock and fileWriteMu, and returns
+// their unlock. A capture stages under the snapshot lock alone, so it must
+// not see a write's temporary file; it may hold that lock for minutes, and
+// other paths take fileWriteMu first, so this never waits on one of the two
+// while it holds the other.
+func (e *Engine) lockCheckoutWrite(run domain.RunID) func() {
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	for !e.fileWriteMu.TryLock() {
+		lock.Unlock()
+		e.fileWriteMu.Lock()
+		if lock.TryLock() {
+			break
+		}
+		e.fileWriteMu.Unlock()
+		lock.Lock()
+	}
+	return func() {
+		e.fileWriteMu.Unlock()
+		lock.Unlock()
+	}
 }
 
 func (e *Engine) writableCheckout(workspace domain.WorkspaceID, run domain.RunID) (string, runMeta, error) {
@@ -769,15 +811,15 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 		return FileRead{}, err
 	}
 	if author.Name == "" {
-		author.Name = "Aether"
+		author.Name = committerName
 	}
 	if author.Email == "" {
-		author.Email = "aether@localhost"
+		author.Email = committerEmail
 	}
 	commitEnv := append(env, "GIT_AUTHOR_NAME="+author.Name, "GIT_AUTHOR_EMAIL="+author.Email,
-		"GIT_COMMITTER_NAME=Aether", "GIT_COMMITTER_EMAIL=aether@localhost")
+		"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail)
 	commitArgs := []string{
-		"-c", "user.name=Aether", "-c", "user.email=aether@localhost",
+		"-c", "user.name=" + committerName, "-c", "user.email=" + committerEmail,
 		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
 	}
 	if len(signingKey) > 0 {
@@ -790,7 +832,7 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 	} else {
 		commitArgs = append(commitArgs, "-c", "commit.gpgsign=false")
 	}
-	commitArgs = append(commitArgs, "commit-tree", tree, "-p", base, "-m", "Edit file in Aether")
+	commitArgs = append(commitArgs, "commit-tree", tree, "-p", base, "-m", "Edit file in Cloudfield")
 	commit, err := e.gitIn(ctx, repo, commitEnv, commitArgs...)
 	if err != nil {
 		return FileRead{}, err
@@ -811,8 +853,10 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 }
 
 func (e *Engine) gitInput(ctx context.Context, dir string, env []string, input []byte, args ...string) (string, error) {
-	argv := append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
+	if err != nil {
+		return "", err
+	}
 	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(input)
 	var stdout, stderr bytes.Buffer
@@ -853,49 +897,21 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 		return Patch{}, fmt.Errorf("gitengine: scratch index for session %s: %w", run, err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	index := filepath.Join(dir, "index")
-	objects := filepath.Join(dir, "objects")
-	if mkErr := os.MkdirAll(filepath.Join(objects, "info"), 0o700); mkErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: scratch objects for session %s: %w", run, mkErr)
+	index, err := e.scratchIndex(ctx, dir, checkout, run)
+	if err != nil {
+		return Patch{}, err
 	}
-	checkoutRoot, rootErr := e.openCheckoutRoot(checkout)
-	if rootErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: open checkout for diff: %w", rootErr)
+	held, err := e.heldRepo(run)
+	if err != nil {
+		return Patch{}, err
 	}
-	defer func() { _ = checkoutRoot.Close() }()
-	gitRoot, rootErr := rootfs.OpenRoot(checkoutRoot, ".git")
-	if rootErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: open checkout git directory: %w", rootErr)
-	}
-	defer func() { _ = gitRoot.Close() }()
-	objectsRoot, rootErr := rootfs.OpenRoot(gitRoot, "objects")
-	if rootErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: open checkout git objects: %w", rootErr)
-	}
-	defer func() { _ = objectsRoot.Close() }()
-	alternates := filepath.Join(objects, "info", "alternates")
-	if writeErr := os.WriteFile(alternates, []byte(objectsRoot.Name()+"\n"), 0o600); writeErr != nil {
-		return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, writeErr)
-	}
-	if dataFile, readErr := rootfs.Open(gitRoot, "index"); readErr == nil {
-		data, fileErr := io.ReadAll(dataFile)
-		_ = dataFile.Close()
-		if fileErr != nil {
-			return Patch{}, fmt.Errorf("gitengine: read checkout index for session %s: %w", run, fileErr)
-		}
-		if seedErr := os.WriteFile(index, data, 0o600); seedErr != nil {
-			return Patch{}, fmt.Errorf("gitengine: seed scratch index for session %s: %w", run, seedErr)
-		}
-	} else if !errors.Is(readErr, fs.ErrNotExist) {
-		return Patch{}, fmt.Errorf("%w: read checkout index for session %s: %v", ErrInvalidPath, run, readErr)
-	}
-	if err = e.checkCaptureBounds(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
+	if err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false); err != nil {
 		return Patch{}, err
 	}
 	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
 		return Patch{}, addErr
 	}
-	if err = e.checkStagedBounds(ctx, checkout, index); err != nil {
+	if err = e.checkStagedBounds(ctx, run, checkout, index); err != nil {
 		return Patch{}, err
 	}
 	text, truncated, err := e.gitStaged(ctx, checkout, index, MaxPatchBytes,
@@ -920,8 +936,10 @@ func (e *Engine) isCheckout(path string) bool {
 	return err == nil && info.Mode()&os.ModeSymlink == 0 && (info.IsDir() || info.Mode().IsRegular())
 }
 func (e *Engine) gitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	argv := append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Env = e.gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -933,8 +951,10 @@ func (e *Engine) gitBytes(ctx context.Context, dir string, args ...string) ([]by
 }
 
 func (e *Engine) gitBounded(ctx context.Context, dir string, limit int, args ...string) ([]byte, bool, error) {
-	argv := append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd, err := e.repoCommand(ctx, dir, append([]string{"-C", dir, "-c", "safe.directory=*"}, args...)...)
+	if err != nil {
+		return nil, false, err
+	}
 	cmd.Env = e.gitEnv()
 	out := &boundedBuffer{limit: limit}
 	var stderr bytes.Buffer

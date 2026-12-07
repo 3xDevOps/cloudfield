@@ -94,7 +94,8 @@ func validateHandoffOutbox(h *HandoffOutbox) error {
 }
 
 // TransferRunWithHandoff commits ownership and its pending publication
-// receipt in one transaction. A successful return means recovery can always
+// receipt in one transaction, and marks the run as needing adoption. A
+// successful return means recovery can always
 // discover the transfer's operation identity.
 func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error {
 	if err := validateHandoffOutbox(h); err != nil {
@@ -121,21 +122,38 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 		return fmt.Errorf("store: begin handoff transfer: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `UPDATE runs SET member_id = ? WHERE id = ? AND member_id = ?`,
+	result, err := tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2 AND member_id = ?3`,
 		h.ToMemberID, h.RunID, h.FromMemberID)
 	if err != nil {
 		return fmt.Errorf("store: transfer session: %w", mapConstraint(err, ErrNotFound))
 	}
+	if _, err = tx.ExecContext(ctx, autoAllowOffDetached, h.RunID, h.ToMemberID, updated); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, detachTransferred, h.RunID, h.ToMemberID); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE questions SET owner_member_id = (SELECT member_id FROM visible_runs WHERE id = ?1) WHERE run_id = ?1`, h.RunID); err != nil {
+		return fmt.Errorf("store: transfer session questions: %w", err)
+	}
+	if err = dropTransferredEvents(ctx, tx, h.RunID, h.ToMemberID, time.Now()); err != nil {
+		return fmt.Errorf("store: transfer session events: %w", err)
+	}
+	if err = endTransferredHolds(ctx, tx, h.RunID, h.ToMemberID, time.Now()); err != nil {
+		return fmt.Errorf("store: transfer session held watches: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("store: transfer session rows: %w", err)
 	}
+	if affected > 0 {
+		if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, h.RunID, updated); err != nil {
+			return fmt.Errorf("store: transfer session: %w", err)
+		}
+	}
 	if affected == 0 {
 		var owner domain.MemberID
-		if queryErr := tx.QueryRowContext(ctx, `SELECT member_id FROM runs WHERE id = ?`, h.RunID).Scan(&owner); queryErr == nil && owner == h.ToMemberID {
+		if queryErr := tx.QueryRowContext(ctx, `SELECT member_id FROM visible_runs WHERE id = ?`, h.RunID).Scan(&owner); queryErr == nil && owner == h.ToMemberID {
 			var existing HandoffOutbox
 			var existingCreated, existingUpdated int64
 			queryErr = tx.QueryRowContext(ctx, `SELECT `+handoffOutboxCols+` FROM handoff_outbox WHERE id = ?`, h.ID).Scan(
@@ -197,6 +215,15 @@ func (d *DB) GetHandoffOutbox(ctx context.Context, id string) (*HandoffOutbox, e
 		return nil, fmt.Errorf("store: get handoff outbox: %w", err)
 	}
 	return h, nil
+}
+
+// RunHandedOff reports whether session run was ever handed off.
+func (d *DB) RunHandedOff(ctx context.Context, run domain.RunID) (bool, error) {
+	var handed bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM handoff_outbox WHERE run_id = ?)`, run).Scan(&handed); err != nil {
+		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	return handed, nil
 }
 
 func (d *DB) ListPendingHandoffOutbox(ctx context.Context, limit int) ([]*HandoffOutbox, error) {

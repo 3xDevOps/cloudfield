@@ -80,7 +80,7 @@ func TestATemplateLaunchHoldsTheLaunchMutexUntilItsRunIsStored(t *testing.T) {
 	if run := launch(); run.AccountLogin != "" || len(runs.starts) != 0 || runs.atLaunch {
 		t.Fatalf("login %q, choices %v, mutex held at the launch %v; want the default login, no choice, no mutex", run.AccountLogin, runs.starts, runs.atLaunch)
 	}
-	if _, err := db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := launch()

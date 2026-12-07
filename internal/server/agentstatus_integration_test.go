@@ -107,7 +107,7 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 	if got := info.Mode().Perm(); got != 0o444 {
 		t.Errorf("%s mode = %o, want 0444", agentstatus.ClaudeSettingsName, got)
 	}
-	att.waitOutput(t, "--settings "+path.Join(coordtransport.MountDir, agentstatus.ClaudeSettingsName))
+	att.waitOutput(t, "--settings "+path.Join(coordtransport.CloudfieldMountDir, agentstatus.ClaudeSettingsName))
 	att.waitOutput(t, "reported:stop")
 
 	// The report itself: the run parks the moment the agent says its turn
@@ -162,7 +162,7 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 	if got := piInfo.Mode().Perm(); got != 0o444 {
 		t.Errorf("%s mode = %o, want 0444", agentstatus.PiExtensionName, got)
 	}
-	piAtt.waitOutput(t, "-e "+path.Join(coordtransport.MountDir, agentstatus.PiExtensionName))
+	piAtt.waitOutput(t, "-e "+path.Join(coordtransport.CloudfieldMountDir, agentstatus.PiExtensionName))
 	piAtt.waitOutput(t, "reported:end")
 
 	piParked := waitEvent(t, sub, &seen, "pi run.status needs-attention", func(ev events.Event) bool {

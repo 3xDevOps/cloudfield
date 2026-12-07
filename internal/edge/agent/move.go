@@ -65,7 +65,7 @@ func (s *State) stillPinned(p pin) error {
 		return fmt.Errorf("edgeagent: %w", err)
 	}
 	if p.file == nil || cur == nil || !os.SameFile(cur, p.file) {
-		return fmt.Errorf("the pinned edge key changed from %s while this ran; nothing changed, run it again", edgeproto.EdgeKeyFingerprint(p.Key))
+		return fmt.Errorf("the pinned edge key changed from %s while this ran; edge-url was not changed, run it again", edgeproto.EdgeKeyFingerprint(p.Key))
 	}
 	return nil
 }
@@ -86,10 +86,14 @@ func (s *State) WhilePinned(held *HeldPin, write func() error) error {
 
 // Move checks that target is another relay origin of the edge this server
 // is enrolled with, and enrolls there once, so the server can take target
-// as its edge-url. It writes no state: the edge key stays pinned, and the
-// owner and claim code are kept per edge key. Each probe replaces the
+// as its edge-url. It writes no state but the first key proof record,
+// which a probe can make as any connection can: the edge key stays
+// pinned, and the owner and claim code are kept per edge key. Each probe replaces the
 // running server's control connection at the edge, which the running
-// server dials again. Every probe enrolls only while held, the pin the
+// server dials again, unless the edge records the server, claimed, as
+// signing: the probe then closes at the ready, which the edge does not
+// count, and the running connection stays until the service restarts to
+// apply the move. Every probe enrolls only while held, the pin the
 // caller opened before, is in place, and never pins one; the caller
 // writes edge-url with WhilePinned on the same held pin.
 //
@@ -104,7 +108,8 @@ func (s *State) WhilePinned(held *HeldPin, write func() error) error {
 // notices, and refuses a target that a probe's verified notices name as
 // retiring or retired, as soon as that probe shows it. cmds spell the
 // commands its refusals give.
-func (a *Agent) Move(ctx context.Context, target string, held *HeldPin, cmds Commands) (Moved, error) {
+func (a *Agent) Move(ctx context.Context, target string, held *HeldPin, cmds Commands) (_ Moved, err error) {
+	defer cleanErr(&err)
 	// to compares; spelled is dialed and signed, since the edge verifies
 	// an enrollment against its own spelling of the origin.
 	to, err := edgeclient.Canonical(target)
@@ -202,7 +207,7 @@ func refuseRetiringTarget(notices []edgeproto.Notice, cmds Commands, from, to st
 		return nil
 	}
 	if replacement, err := edgeclient.Canonical(n.Replacement); err == nil && replacement == from {
-		return fmt.Errorf("the edge says, signed with the pinned key, that %s and names %s, where this server already is; nothing changed",
+		return fmt.Errorf("the edge says, signed with the pinned key, that %s and names %s, where this server already is; edge-url was not changed",
 			retiringClause(n), from)
 	}
 	return fmt.Errorf("the edge says, signed with the pinned key, that %s; move there instead: %s",
@@ -271,7 +276,7 @@ func checkMoveFromRetired(e enrollment, refused *DialError, cmds Commands, from,
 	}
 	n, ok := noticeFor(e.notices, from)
 	if !ok || n.State != edgeproto.NoticeRetired {
-		return fmt.Errorf("%s; the edge at %s sends no notice signed with the pinned key that %s is retired, and a refusal alone does not show it, so nothing changed. %s",
+		return fmt.Errorf("%s; the edge at %s sends no notice signed with the pinned key that %s is retired, and a refusal alone does not show it, so edge-url was not changed. %s",
 			refused.Error(), to, from, manualMove(cmds, from, to, true))
 	}
 	if replacement, err := edgeclient.Canonical(n.Replacement); err != nil || replacement != to {

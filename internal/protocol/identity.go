@@ -116,6 +116,9 @@ type MemberDeviceRevokeParams struct {
 // member.device.revoke: the device as it now stands.
 type MemberDeviceResult struct {
 	Device Device `json:"device"`
+	// SlackMessageError is why the last message of the Slack link a
+	// revoked device ended did not reach Slack.
+	SlackMessageError string `json:"slack_message_error,omitempty"`
 }
 
 // Invitation is the wire form of an invitation. MemberID is set on a link
@@ -210,6 +213,9 @@ type MemberIdentityRemoveParams struct {
 // devices that signed in with the removed identity, now revoked.
 type MemberIdentityRemoveResult struct {
 	Revoked []Device `json:"revoked"`
+	// SlackMessageError is why the last message of the Slack link a
+	// revoked device ended did not reach Slack.
+	SlackMessageError string `json:"slack_message_error,omitempty"`
 }
 
 // MemberReviewerLinkParams are the params of member.reviewer.link: the

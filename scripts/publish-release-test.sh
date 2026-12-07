@@ -33,7 +33,7 @@ manifest "$moved" earlier "$rebuilt"
 # published, duplicate or error, prerelease its flag, and assets lists its
 # assets. GH_PUBLISHED
 # names other complete published releases, GH_LEGACY published releases
-# without a manifest, GH_TAG_SHA the commit the tag resolves to,
+# without a manifest,
 # GH_DRAFT_BODY a replacement for the draft's binary and GH_RACE a release
 # another run publishes just before this run's first Latest change. API answers are JSON
 # filtered by the script's own --jq, as gh does.
@@ -88,7 +88,6 @@ if [ "$1" = api ]; then
 		)
 		printf '%s\n' "$json" | jq -s . | jq -r "$filter"
 		;;
-	*/commits/"$GH_TAG") printf '{"sha":"%s"}\n' "${GH_TAG_SHA:-$COMMIT}" | jq -r "$filter" ;;
 	*) exit 2 ;;
 	esac
 	exit 0
@@ -162,7 +161,14 @@ else
 	cp "$PUBLIC/${1##*/}" "$out"
 fi
 EOF
-chmod 0755 "$bin/gh" "$bin/curl"
+# Serves the $GH_TAG tag at GH_TAG_SHA, else at COMMIT.
+cat >"$bin/git" <<'EOF'
+#!/bin/sh
+set -eu
+printf 'git %s\n' "$*" >>"$GH_LOG"
+printf '%s\trefs/tags/%s\n' "${GH_TAG_SHA:-$COMMIT}" "$GH_TAG"
+EOF
+chmod 0755 "$bin/gh" "$bin/curl" "$bin/git"
 mkdir "$tmp/others"
 export GH_LOG="$log" GH_STATE_DIR="$tmp/state" DIST="$dist" PUBLIC="$dist" OTHERS="$tmp/others" GH_TAG=v0.2.0 GITHUB_REPOSITORY=3xDevOps/Aether COMMIT="$built"
 export PATH="$bin:$PATH"
@@ -170,7 +176,7 @@ export PATH="$bin:$PATH"
 tag="v0.2.0"
 url="https://github.com/3xDevOps/Aether/releases/download/$tag"
 view="api repos/3xDevOps/Aether/releases?per_page=100"
-resolve="api repos/3xDevOps/Aether/commits/$tag"
+resolve="git ls-remote --tags https://github.com/3xDevOps/Aether.git refs/tags/$tag refs/tags/$tag^{}"
 upload_all="release upload $tag --clobber $dist/aether-linux-amd64 $dist/aether-release.json $dist/aether-release.json.sig $dist/checksums.txt"
 complete="aether-linux-amd64 checksums.txt aether-release.json aether-release.json.sig"
 expected="$tmp/expected.log"
@@ -234,7 +240,7 @@ run
 	echo "$view"
 	fetched v0.1.0 v0.2.0-alpha.3
 	printf '%s\n' "$resolve" \
-		"release create $tag --draft --verify-tag --title $tag --generate-notes --notes-start-tag=v0.2.0-alpha.3" \
+		"release create $tag --draft --title $tag --generate-notes --notes-start-tag=v0.2.0-alpha.3" \
 		"$upload_all"
 	publish_lines "$tag" "$tag"
 } >"$expected"
@@ -285,7 +291,7 @@ run
 	echo "$view"
 	fetched v0.3.0 v0.1.0
 	printf '%s\n' "$resolve" \
-		"release create $tag --draft --verify-tag --title $tag --generate-notes --notes-start-tag=v0.1.0" \
+		"release create $tag --draft --title $tag --generate-notes --notes-start-tag=v0.1.0" \
 		"$upload_all"
 	publish_lines v0.3.0 "$tag"
 } >"$expected"
@@ -436,7 +442,7 @@ for c in "v0.3.0-nightly.2 nightly 6 true" "v0.3.0-beta.1 beta 6 true" "v0.3.0 s
 	set -- $c
 	stamp "$1" "$2" "$3"
 	GH_TAG=$1 run
-	logged "release create $1 --draft --verify-tag --title $1 --generate-notes --notes-start-tag=v5.0.0"
+	logged "release create $1 --draft --title $1 --generate-notes --notes-start-tag=v5.0.0"
 	logged "release edit $1 --draft=false --prerelease=$4 --latest=false"
 	if [ "$4" = true ]; then
 		logged "release edit v5.0.0 --latest=true"

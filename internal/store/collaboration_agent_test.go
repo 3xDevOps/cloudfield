@@ -131,3 +131,48 @@ func TestDropAgentQueuedRoomMessagesSettlesOnlyQueuedSteers(t *testing.T) {
 		t.Fatalf("second drop = (%v, %v), want none", ids, err)
 	}
 }
+
+// Only a steer still queued becomes uncertain, and a later report from the
+// agent still settles it.
+func TestMarkRoomMessageAgentUncertainTakesOnlyAQueuedSteer(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	sent := func(key string) string {
+		t.Helper()
+		msg := testRoomMessage(t, db, RoomMessageSteerRequest, key)
+		if err := db.CreateRoomMessage(ctx, msg); err != nil {
+			t.Fatalf("CreateRoomMessage: %v", err)
+		}
+		if ok, err := db.ClaimRoomMessage(ctx, msg.ID, time.Now().UTC(), false, ""); err != nil || !ok {
+			t.Fatalf("ClaimRoomMessage = (%v, %v)", ok, err)
+		}
+		if err := db.TransitionRoomMessage(ctx, msg.ID, RoomMessageSent, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		return msg.ID
+	}
+	queued, plain := sent("queued"), sent("plain")
+	if ok, err := db.MarkRoomMessageAgentQueued(ctx, queued); err != nil || !ok {
+		t.Fatalf("mark queued = (%v, %v)", ok, err)
+	}
+	failure := &RoomMessageFailure{Code: "write_uncertain", Message: "deliver now: broken pipe"}
+	if ok, err := db.MarkRoomMessageAgentUncertain(ctx, plain, failure); err != nil || ok {
+		t.Fatalf("mark a sent steer that was never queued = (%v, %v), want no change", ok, err)
+	}
+	if ok, err := db.MarkRoomMessageAgentUncertain(ctx, queued, failure); err != nil || !ok {
+		t.Fatalf("mark uncertain = (%v, %v)", ok, err)
+	}
+	got, err := db.GetRoomMessage(ctx, queued)
+	if err != nil || got.State != RoomMessageUncertain || got.AgentDelivery != "" || got.Failure == nil || got.Failure.Message != failure.Message {
+		t.Fatalf("uncertain row = %+v, %v", got, err)
+	}
+	if ok, _ := db.MarkRoomMessageAgentUncertain(ctx, queued, failure); ok {
+		t.Fatal("marked uncertain twice")
+	}
+	if listed, err := db.ListAgentQueuedRoomMessages(ctx, time.Now().Add(time.Second)); err != nil || len(listed) != 0 {
+		t.Fatalf("listed = (%v, %v); an uncertain steer is not sent again after a restart", listed, err)
+	}
+	if ok, err := db.SettleRoomMessageAgentDelivery(ctx, queued, nil); err != nil || !ok {
+		t.Fatalf("settle delivered = (%v, %v)", ok, err)
+	}
+}

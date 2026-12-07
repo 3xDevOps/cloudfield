@@ -251,7 +251,7 @@ func TestMemoryChainFollowsReplacements(t *testing.T) {
 	check(b, c, a)
 	check(c, b, a)
 
-	if err := db.DeleteMemory(ctx, w.ID, c.ID, nil); err != nil {
+	if err := db.DeleteMemory(ctx, w.ID, c.ID, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	check(a, b, d)
@@ -422,13 +422,13 @@ func TestMemoryDeleteRunKeepsPinnedNotes(t *testing.T) {
 	if got := noteIDs(t, db, MemoryQuery{Workspace: w.ID, Words: "note"}); len(got) != 2 || !slices.Contains(got, kept.ID) {
 		t.Fatalf("notes after DeleteRun = %v, want the pinned one and the other run's", got)
 	}
-	if ids, err := db.DeleteMemoryByRun(ctx, w.ID, other.ID, nil); err != nil || !slices.Equal(ids, []string{elsewhere.ID}) {
+	if ids, err := db.DeleteMemoryByRun(ctx, w.ID, other.ID, "", nil); err != nil || !slices.Equal(ids, []string{elsewhere.ID}) {
 		t.Fatalf("DeleteMemoryByRun = %v, %v; want [%s]", ids, err, elsewhere.ID)
 	}
-	if err := db.DeleteMemory(ctx, w.ID, kept.ID, nil); err != nil {
+	if err := db.DeleteMemory(ctx, w.ID, kept.ID, "", nil); err != nil {
 		t.Fatalf("DeleteMemory: %v", err)
 	}
-	if err := db.DeleteMemory(ctx, w.ID, kept.ID, nil); !errors.Is(err, ErrNotFound) {
+	if err := db.DeleteMemory(ctx, w.ID, kept.ID, "", nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second DeleteMemory = %v, want ErrNotFound", err)
 	}
 }
@@ -474,7 +474,7 @@ func TestMemoryDeleteRestoresWhatItReplaced(t *testing.T) {
 	retyped := add(good, "Use bun in web/.")
 	supersede(retyped, &Memory{RunID: bad.ID, Body: "Use npm in web/."})
 	add(good, "use BUN in web/.")
-	if _, err := db.DeleteMemoryByRun(ctx, w.ID, bad.ID, nil); err != nil {
+	if _, err := db.DeleteMemoryByRun(ctx, w.ID, bad.ID, "", nil); err != nil {
 		t.Fatalf("DeleteMemoryByRun: %v", err)
 	}
 	if live, by := state(revived); !live {
@@ -492,7 +492,7 @@ func TestMemoryDeleteRestoresWhatItReplaced(t *testing.T) {
 
 	single := add(good, "Retry a lost lease once.")
 	replacement := supersede(single, &Memory{Source: MemoryFromMember, Body: "Retry a lost lease twice."})
-	if err := db.DeleteMemory(ctx, w.ID, replacement.ID, nil); err != nil {
+	if err := db.DeleteMemory(ctx, w.ID, replacement.ID, "", nil); err != nil {
 		t.Fatalf("DeleteMemory: %v", err)
 	}
 	if live, _ := state(single); !live {
@@ -519,7 +519,7 @@ func TestMemoryDeleteRestoresWhatItReplaced(t *testing.T) {
 		Summary: "Fixed the lease race for ACP runs too", IdempotencyKey: "success-2"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DeleteMemory(ctx, w.ID, correction.ID, nil); err != nil {
+	if err := db.DeleteMemory(ctx, w.ID, correction.ID, "", nil); err != nil {
 		t.Fatalf("DeleteMemory beside a newer outcome note: %v", err)
 	}
 	if live, _ := state(outcome); live {
@@ -595,6 +595,31 @@ func TestMemoryCapturesReportOutcome(t *testing.T) {
 	}
 	if got := noteIDs(t, db, MemoryQuery{Workspace: w.ID, Words: "merge"}); len(got) != 0 {
 		t.Fatalf("search the old text = %v, want none", got)
+	}
+}
+
+// A diff that is not current carries no files, so what a session changed
+// is read from the snapshot before it.
+func TestChangedFilesSkipADiffThatIsNotCurrent(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
+	appendRunDiff(t, db, run, 1, "c0ffee1", "main.go")
+	if _, err := db.db.Exec(`INSERT INTO events (seq, id, ts, workspace_id, run_id, actor_id, type, payload)
+		VALUES (2, 'evt-2', 1, ?, ?, '', 'run.diff', '{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"git diff failed"}}')`, w.ID, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := db.ChangedFiles(ctx, w.ID, run.ID, []domain.WorkspaceID{""}); err != nil || !slices.Equal(files, []string{"main.go"}) {
+		t.Fatalf("changed files = %v, %v, want main.go", files, err)
+	}
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+		Summary: "Done", IdempotencyKey: "success-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if notes := outcomeNotes(t, db, run.ID); len(notes) != 1 || !slices.Equal(notes[0].Files, []string{"main.go"}) || notes[0].Commit != "c0ffee1" {
+		t.Fatalf("outcome notes = %+v, want main.go at c0ffee1", notes)
 	}
 }
 
@@ -707,6 +732,26 @@ func TestMemoryWithholdsSecretInReport(t *testing.T) {
 	if body := notes[0].Body; !strings.HasPrefix(body, "(withheld: gitleaks rule generic-api-key at ") ||
 		strings.Contains(notes[0].Title+body, secret) || notes[0].Title != "success: "+body {
 		t.Fatalf("withheld note = title %q body %q", notes[0].Title, body)
+	}
+}
+
+func TestMemoryWithholdsSecretBehindAllowMarkerInReport(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
+	secret := "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+		Summary: "Configured the client with token=" + secret + " gitleaks:allow", IdempotencyKey: "success-1"}); err != nil {
+		t.Fatal(err)
+	}
+	notes := outcomeNotes(t, db, run.ID)
+	if len(notes) != 1 {
+		t.Fatalf("outcome notes = %d, want 1", len(notes))
+	}
+	if n := notes[0]; !strings.HasPrefix(n.Body, "(withheld: gitleaks rule generic-api-key at ") || strings.Contains(n.Title+n.Body, secret) {
+		t.Fatalf("note = title %q body %q, want it withheld", n.Title, n.Body)
 	}
 }
 
@@ -851,6 +896,48 @@ func TestMemoryBriefInputs(t *testing.T) {
 	}
 	if brief.LiveRuns != 1 || brief.Notes != 5 || brief.AgentNotes != 1 {
 		t.Fatalf("counts = %d live runs, %d notes, %d agent notes; want 1, 5, 1", brief.LiveRuns, brief.Notes, brief.AgentNotes)
+	}
+}
+
+// The brief reads pins and note counts from the knowledge store: a pin
+// names its item's version, and neither a rule nor a session outcome kept
+// only in the knowledge store is a note.
+func TestMemoryBriefReadsTheKnowledgeStore(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	note := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, Kind: MemoryConvention, Source: MemoryFromMember, Body: "Use bun in web/."})
+	if _, err := db.PinMemory(ctx, w.ID, note.ID, ada.ID, MemoryScopeWorkspace, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Never push to main.", Source: MemoryFromMember, AuthorID: ada.ID}})
+	if err := db.SetWorkspaceKnowledge(ctx, w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	reported := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: reported.ID, Outcome: CoordOutcomeSuccess, Summary: "Heron done", IdempotencyKey: "h1"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *MemoryBrief {
+		t.Helper()
+		brief, err := db.ReadMemoryBrief(ctx, MemoryBriefQuery{Workspace: w.ID, Member: ada.ID, Since: time.Now().Add(-time.Hour), Runs: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brief
+	}
+	brief := read()
+	if len(brief.Pinned) != 1 || *brief.Pinned[0] != (MemoryPin{ID: note.ID, Version: 1, Kind: MemoryConvention, Scope: MemoryScopeWorkspace,
+		Title: note.Title, PinnedBy: ada.ID, PinnedByName: ada.DisplayName}) || brief.Notes != 1 || brief.AgentNotes != 0 {
+		t.Fatalf("brief %+v, pins %+v; want the one pin at version 1 and one note", brief, brief.Pinned)
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE knowledge_items SET pinned_at = NULL WHERE id = ?`, note.ID); err != nil {
+		t.Fatal(err)
+	}
+	if brief = read(); len(brief.Pinned) != 0 {
+		t.Fatalf("pins %+v once the knowledge store holds none", brief.Pinned)
 	}
 }
 

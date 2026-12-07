@@ -58,8 +58,7 @@ func Canonical(edgeURL string) (string, error) {
 
 const (
 	requestTimeout  = 30 * time.Second
-	tcpDialTimeout  = 10 * time.Second
-	tlsTimeout      = 10 * time.Second
+	stageTimeout    = 10 * time.Second
 	maxResponseSize = 1 << 20
 	// maxShownText bounds the refusal text an error quotes.
 	maxShownText = 1024
@@ -99,7 +98,7 @@ func New(dir, edgeURL string) (*Client, error) {
 // HTTPClient is a client for edge requests: the edge client's transport,
 // and redirects refused.
 func HTTPClient() *http.Client {
-	return &http.Client{Transport: newTransport(nil), CheckRedirect: noRedirect}
+	return &http.Client{Transport: newTransport(stageTimeout, nil), CheckRedirect: noRedirect}
 }
 
 // NewWith is New with hc, an HTTPClient its caller shares between
@@ -162,10 +161,11 @@ func HostOf(origin string) string {
 }
 
 // newTransport is the transport of every edge request. It honours
-// HTTPS_PROXY and NO_PROXY. onDial, when set, sees each connection the
-// transport opens.
-func newTransport(onDial func(net.Conn)) *http.Transport {
-	dialer := &net.Dialer{Timeout: tcpDialTimeout}
+// HTTPS_PROXY and NO_PROXY. stage bounds the TCP connect, and apart from it
+// the TLS handshake. onDial, when set, sees each connection the transport
+// opens.
+func newTransport(stage time.Duration, onDial func(net.Conn)) *http.Transport {
+	dialer := &net.Dialer{Timeout: stage}
 	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -175,7 +175,7 @@ func newTransport(onDial func(net.Conn)) *http.Transport {
 			}
 			return conn, err
 		},
-		TLSHandshakeTimeout:   tlsTimeout,
+		TLSHandshakeTimeout:   stage,
 		ResponseHeaderTimeout: requestTimeout,
 	}
 }
@@ -186,8 +186,8 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // RefusedError is a request the edge refused, with the edge's own words.
 type RefusedError struct {
-	// Edge is the host name that refused: the relay's or the sign-in
-	// origin's.
+	// Edge is the host name that refused: the relay origin's, the sign-in
+	// origin's or a regional relay's.
 	Edge string
 	// URL is the edge's relay origin, which aether login takes.
 	URL string
@@ -210,7 +210,7 @@ type RefusedError struct {
 func (e *RefusedError) Error() string {
 	msg := fmt.Sprintf("%s: %s refused: %s (HTTP %d)", e.Op, e.Edge, e.Message, e.Status)
 	if e.Status == http.StatusUnauthorized {
-		msg += "; sign in again with: aether login --edge " + e.URL
+		msg += "; sign in again with: cloudfield login --edge " + e.URL
 	}
 	return msg
 }
@@ -246,8 +246,9 @@ func (c *Client) refusal(op, origin string, resp *http.Response, body []byte) *R
 }
 
 // Clean replaces control and format characters, line and paragraph
-// separators and invalid UTF-8 in text the edge sent before it reaches a
-// terminal or a page.
+// separators and invalid UTF-8 in text an edge, a server behind one or a
+// TLS error supplied, before it reaches a terminal or a page. It is the
+// only such cleaner: the server's edge agent uses it too.
 func Clean(s string) string {
 	s = strings.ToValidUTF8(s, "?")
 	return strings.Map(func(r rune) rune {
@@ -348,7 +349,7 @@ func (c *Client) metadata(ctx context.Context) (edgeproto.EdgeInfo, error) {
 		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s speaks edge protocol %d: %w", op, c.host, info.Version, err)
 	}
 	if edgeproto.Version < info.MinVersion {
-		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this aether speaks %d; upgrade aether",
+		return edgeproto.EdgeInfo{}, fmt.Errorf("%s: %s requires edge protocol %d and this cloudfield speaks %d; upgrade cloudfield",
 			op, c.host, info.MinVersion, edgeproto.Version)
 	}
 	return info, nil

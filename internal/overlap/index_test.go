@@ -101,3 +101,16 @@ func TestRestartDoesNotRepublishHistory(t *testing.T) {
 		t.Fatalf("after restart: overlap events = %d, want %d", n, live+2)
 	}
 }
+
+// TestNotCurrentDiffKeepsTheLastFiles pins that a diff that is not current,
+// which carries no files, leaves the run's last known files in place.
+func TestNotCurrentDiffKeepsTheLastFiles(t *testing.T) {
+	idx := NewIndex(nil, oneWorkspace, nil)
+	idx.apply(events.Event{WorkspaceID: "w1", RunID: "r1", Payload: events.RunDiffPayload{Files: []events.FileDiffStat{{Path: "main.go"}}}})
+	if idx.apply(events.Event{WorkspaceID: "w1", RunID: "r1", Payload: events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Now(), Error: "git diff failed"}}}) {
+		t.Fatal("a diff that is not current changed the index")
+	}
+	if _, ok := idx.state["r1"].files["main.go"]; !ok {
+		t.Fatalf("files = %v, want main.go kept", idx.state["r1"].files)
+	}
+}

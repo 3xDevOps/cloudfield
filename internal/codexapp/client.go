@@ -14,6 +14,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -110,7 +111,7 @@ func Dial(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Clie
 	c := &Client{input: w, cfg: cfg, threads: make(map[string]bool), unread: make(map[string]threadStatus), unloaded: make(map[string]bool)}
 	c.conn = acp.NewConnection(c.handle, w, r)
 	info := map[string]any{
-		"clientInfo": map[string]string{"name": "aether", "title": "Aether", "version": version.String()},
+		"clientInfo": map[string]string{"name": "aether", "title": "Cloudfield", "version": version.String()},
 		// Codex 0.131.0 lists a thread's turns only for a client that opts in.
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}
@@ -195,7 +196,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 	}
 	turn, _ := c.runningTurn(ctx, thread)
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if turn != "" && !steer {
 		return errors.New("codex app-server: a turn is running")
@@ -209,6 +210,11 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 		_, err := acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/steer", map[string]any{"threadId": thread, "expectedTurnId": turn, "input": input})
 		if err == nil {
 			return nil
+		}
+		if ctx.Err() != nil {
+			// Unanswered, the steer may still be applied, and a start
+			// would then submit the text a second time.
+			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
 		}
 		// The turn ended before the steer reached it.
 	}

@@ -106,6 +106,12 @@ type fakeLink struct {
 	enrolled map[string]string
 	revoked  []string
 	unenroll []string
+	// remove is what Remove forgets the server with, the Service's
+	// RemoveOwnedServer as the relay's Directory calls it. removing, when
+	// set, runs first, as while the relay waits for the server's turn.
+	// unenroll holds the servers a removal forgot, which the relay tells.
+	remove   func(ctx context.Context, serverID string, owner edgeproto.Account) error
+	removing func()
 	deleted  []deletion
 }
 
@@ -127,10 +133,17 @@ func (l *fakeLink) Online(serverID string) bool {
 	return ok
 }
 
-func (l *fakeLink) Unenroll(serverID string) {
+func (l *fakeLink) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	if l.removing != nil {
+		l.removing()
+	}
+	if err := l.remove(ctx, serverID, owner); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.unenroll = append(l.unenroll, serverID)
+	return nil
 }
 
 func (l *fakeLink) RevokeDevice(deviceID string) {
@@ -241,7 +254,7 @@ func newHarness(t *testing.T, configure ...func(*Config, *fakeProvider)) *harnes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { svc.Close() }) //nolint:errcheck // test cleanup
-	link := &fakeLink{}
+	link := &fakeLink{remove: svc.RemoveOwnedServer}
 	svc.SetLink(link)
 	ts.Config.Handler = svc.Handler()
 	transport := ts.Client().Transport.(*http.Transport).Clone()
@@ -261,7 +274,7 @@ func (h *harness) claim(t *testing.T, id, name string, owner edgeproto.Account) 
 	if _, err := h.svc.store.SignIn(ctx, owner, h.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.RecordClaim(ctx, id, name, edgeproto.PolicyAccount, owner, testRelay, "v1.0.0"); err != nil {
+	if err := h.svc.RecordClaim(ctx, id, name, edgeproto.PolicyAccount, owner, testRelay, "v1.0.0", false); err != nil {
 		t.Fatal(err)
 	}
 }

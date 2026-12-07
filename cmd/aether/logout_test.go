@@ -59,7 +59,7 @@ func TestDeleteEdgeAccountShowsWhatItTouchesAndWhere(t *testing.T) {
 	if err := deleteEdgeAccount(ctx, client, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"octo (github)", testServerID, "aether member transfer <member id>",
+	for _, want := range []string{"octo (github)", testServerID, named("cloudfield member transfer <member id>"),
 		"servers it is a member of: none", "keeps\nworking there until an admin removes it",
 		"delete it in a browser at " + edge.URL + "/account: sign in with GitHub there and type octo"} {
 		if !strings.Contains(out.String(), want) {
@@ -82,7 +82,7 @@ func TestPrintStillSignedIn(t *testing.T) {
 	if err := printStillSignedIn(&out, dir); err != nil {
 		t.Fatal(err)
 	}
-	if want := "still signed in to edge.onaether.dev; sign out there with: aether logout --edge https://edge.onaether.dev\n"; out.String() != want {
+	if want := named("still signed in to edge.onaether.dev; sign out there with: cloudfield logout --edge https://edge.onaether.dev\n"); out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
 }

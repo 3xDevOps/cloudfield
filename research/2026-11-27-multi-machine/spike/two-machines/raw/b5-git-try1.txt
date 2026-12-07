@@ -1,0 +1,6 @@
+primary: 8 CPUs, 32855580 KiB
+=== delay 0 ms each way; link round trip: {"error":"","ms":0.76}
+{"base":"2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","ms":6379.662,"vm":"b5-git-0-1796275240"}
+before: MemoryCurrent=10833920 MemoryPeak=11173888 CPUUsageNSec=35878000 
+{"change_mib":"16","head":"ca4decfb0bfc32a4fa2bba97839013b7d6eb1bab","index_pack_cpu_s":0.078876,"index_pack_error":"signal: segmentation fault (core dumped)","index_pack_out":"","index_pack_rss_kib":38592,"index_pack_s":1.767228796,"mib_per_s":28.220170829812382,"pack_bytes":16782593,"primary_cpu_s":0.095143,"primary_peak_rss_kib":38592,"seconds":0.567152056,"vm":"b5-git-0-1796275240"}
+after: MemoryCurrent=21962752 MemoryPeak=55889920 CPUUsageNSec=219670000  VmHWM:	 39168 kB VmRSS:	 39168 kB 

@@ -23,14 +23,17 @@ import (
 // an edge offers its reviewer account no server before it.
 // VersionRelayOrigin is the first whose edges set HeaderRelayOrigin on
 // every relayed request, and whose servers bind connector tokens to it.
+// VersionRegionalRelay is the first whose servers take an Open that names
+// a regional relay, Carried and CloseConn, and send ConnClosed.
 const (
-	Version                = 6
+	Version                = 7
 	MinVersion             = 1
 	VersionHTTP            = 2
 	VersionUniversalMCP    = 3
 	VersionConnectorSignIn = 4
 	VersionReviewer        = 5
 	VersionRelayOrigin     = 6
+	VersionRegionalRelay   = 7
 )
 
 // CheckVersion refuses a peer older than MinVersion with

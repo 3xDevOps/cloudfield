@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
 import { readArchiveHolds, readCloseChecks } from '@/lib/close-check'
 import type { RunCloseCheck } from '@/lib/types'
 import type { StateContext } from '@/lib/needs-you'
@@ -10,6 +12,7 @@ import { finishedRuns, workspaceRuns } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { stateContextOf } from '@/store/selectors'
 import { useCapability, useSelf } from '@/store/hooks'
+import { readFinishedSince } from '@/store/run-history'
 
 // Each plan is snapshotted when its confirmation opens, so the count the
 // member confirms is the set that is acted on even as runs keep changing.
@@ -29,12 +32,36 @@ export function ClearDoneDialog() {
     return { plan: clearDonePlan(finishedRuns(workspace, ctx), cap, self), idle: idleArchivePlan(workspaceRuns(workspace, ctx), ctx, cap, self) }
   }
   const [{ plan, idle }, setPlans] = useState(build)
+  // The store holds the newest finished rows, and Archive takes every finished session: the rest are read before the plan counts them.
+  const [read, setRead] = useState(false)
+  useEffect(() => {
+    let live = true
+    const [workspace] = scope()
+    const history = Object.keys(useStore.getState().runsLeft).filter((id) => !workspace || id === workspace)
+    Promise.all(history.map((id) => readFinishedSince(useStore, id, -Infinity))).then(
+      () => {
+        if (!live) return
+        setPlans(build())
+        setRead(true)
+      },
+      (err: unknown) => {
+        if (!live) return
+        toast.error(errorSentence(err))
+        close()
+      },
+    )
+    return () => {
+      live = false
+    }
+    // Once, for the scope the dialog opened on.
+  }, [])
   const [held, setHeld] = useState<Map<string, RunCloseCheck>>()
   const [rows, setRows] = useState<ReturnType<typeof idleRows>>()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [running, setRunning] = useState(false)
 
   useEffect(() => {
+    if (!read) return
     let live = true
     const completed = plan.eligible.filter((run) => run.status === 'completed')
     setHeld(completed.length === 0 ? new Map() : undefined)
@@ -42,7 +69,7 @@ export function ClearDoneDialog() {
     return () => {
       live = false
     }
-  }, [plan])
+  }, [plan, read])
 
   // A session with a close warning, or whose outcome is unknown, is listed unchecked, so closing it is the member's explicit choice.
   useEffect(() => {

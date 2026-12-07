@@ -19,6 +19,13 @@ let browser
 let origin
 
 async function explain() {
+  const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
+    .then((response) => response.json())
+    .then(
+      (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title.replace(/\?.*/, ''), url: t.url.replace(/\?.*/, '') }))),
+      (error) => `${error.name}: ${error.message}`,
+    )
+  log(`CDP targets from /json/list: ${targets}`)
   if (!browser) return
   const cdp = await bounded('CDP Browser.getVersion', 10000, browser.newBrowserCDPSession().then((s) => s.send('Browser.getVersion')))
     .then((version) => `answers (${version.product})`, (error) => error.message)
@@ -76,7 +83,8 @@ async function explain() {
     console.log('clicked Update now')
     // The app may quit under us while the update finishes; that is the point.
     await page.waitForTimeout(3000).catch(() => {})
-    console.log('after:', (await page.getByRole('dialog').innerText().catch(() => '(window gone)')).replace(/\s+/g, ' '))
+    // A shell that stays open reloads without the dialog; the default wait for it is 30 s.
+    console.log('after:', (await page.getByRole('dialog').innerText({ timeout: 3000 }).catch(() => '(window gone)')).replace(/\s+/g, ' '))
   }
   await bounded('browser.close', 10000, browser.close()).catch((error) => log(error.message))
 })()

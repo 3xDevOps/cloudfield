@@ -41,6 +41,8 @@ type Server struct {
 	lateInterrupt bool
 	// failSteer makes turn/steer fail as it does when the turn ends first.
 	failSteer bool
+	// silentSteer applies a turn/steer and never answers it.
+	silentSteer bool
 	// experimental is set by a client that opted into the experimental API,
 	// which Codex 0.131.0 needs to list a thread's turns.
 	experimental bool
@@ -59,6 +61,14 @@ func (s *Server) FailSteers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failSteer = true
+}
+
+// SilentSteers makes every later turn/steer reach its turn with no answer
+// back, as from an app-server that took the input and stalled.
+func (s *Server) SilentSteers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.silentSteer = true
 }
 
 // LateInterrupts makes every later turn/interrupt reach its turn after the
@@ -157,6 +167,9 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 		}
 		if p.ExpectedTurnID != t.turns[n-1].id {
 			return nil, "expected active turn id " + p.ExpectedTurnID
+		}
+		if s.silentSteer {
+			return unanswered{}, ""
 		}
 		return map[string]any{"turnId": p.ExpectedTurnID}, ""
 	case "turn/interrupt":

@@ -188,13 +188,16 @@ func memoryAdd(ctx context.Context, socket string, args []string) (string, error
 	if item.PinnedAt != nil {
 		fmt.Fprintf(&b, "Pinned by %s: it reaches new sessions.\n", cmp.Or(item.PinnedByName, item.PinnedBy))
 	} else {
-		fmt.Fprintf(&b, "Searchable now; reaches new sessions only after a member pins it: aether memory pin %s\n", item.ID)
+		fmt.Fprintf(&b, "Searchable now; reaches new sessions only after a member pins it: cloudfield memory pin %s\n", item.ID)
 	}
 	if len(out.Similar) > 0 {
 		b.WriteString("Similar notes:\n")
 		for _, similar := range out.Similar {
 			b.WriteString(memoryLine(similar, now) + "\n")
 		}
+	}
+	for _, warning := range out.Warnings {
+		fmt.Fprintf(&b, "warning: %s\n", warning)
 	}
 	return b.String(), nil
 }
