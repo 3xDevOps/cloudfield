@@ -140,7 +140,8 @@ func TestConnectorPRMergeAndClose(t *testing.T) {
 	args := map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0", "close_session": true}
 
 	f.answers[protocol.MethodRunPRMerge] = returns(protocol.RunPRMergeResult{PullRequest: &protocol.RunPullRequest{State: "open"}})
-	if text, out := run(t, cs, "aether_pr_merge", args); out["session_closed"] != false || !strings.Contains(text, "The session stays open.") {
+	if text, out := run(t, cs, "aether_pr_merge", args); out["session_closed"] != false || !strings.Contains(text, "call aether_pr_status to follow it") ||
+		!strings.Contains(text, "once it merges, close it with aether_stop_session and outcome merged") {
 		t.Fatalf("queued merge and close = %q %v", text, out)
 	}
 	if got := f.acted(); !strings.Contains(got.params, `"close_session":true`) {
@@ -155,6 +156,15 @@ func TestConnectorPRMergeAndClose(t *testing.T) {
 	f.answers[protocol.MethodRunPRMerge] = returns(protocol.RunPRMergeResult{Merged: true, SessionClosed: true})
 	if text, out := run(t, cs, "aether_pr_merge", args); out["session_closed"] != true || !strings.Contains(text, "Closed the session as merged.") {
 		t.Fatalf("merged and closed = %q %v", text, out)
+	}
+
+	merged := prFeedback()
+	merged.PullRequest.State = "merged"
+	f.answers[protocol.MethodRunPRFeedback] = returns(merged)
+	before := len(called(f, protocol.MethodRunPRMerge))
+	if text, out := run(t, cs, "aether_pr_merge", args); out["merged"] != true || out["session_closed"] != false ||
+		!strings.Contains(text, "already merged. The session stays open; close it with aether_stop_session and outcome merged") || len(called(f, protocol.MethodRunPRMerge)) != before {
+		t.Fatalf("merge and close of an already merged PR = %q %v", text, out)
 	}
 }
 

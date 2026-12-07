@@ -1022,7 +1022,9 @@ as lower bounds when GitHub's feedback was cut off, and give the merge state;
 `method` says `merge` or `rebase`, and only into the base branch it saw.
 Set `close_session: true` when the user also asks to close the linked session.
 The merge tool uses GitHub's existing merge result and performs local close
-checks. An open or queued PR leaves the session open. If the merge succeeds
+checks. A queued PR, or one that was already merged, leaves the session open
+with `session_closed: false`, and the reply says to close it with
+`aether_stop_session` and `outcome: "merged"` once it merges. If the merge succeeds
 but closing is refused, the tool returns `merged: true` and `close_error`.
 A successful close returns `session_closed: true`.
 `aether_pr_create` opens the pull request from the session's

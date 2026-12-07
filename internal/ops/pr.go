@@ -88,6 +88,8 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 	return fmt.Sprintf("Opened pull request #%d for session %s: %s.", res.PullRequest.Number, in.RunID, res.PullRequest.URL), out, nil
 }
 
+const closeMergedHint = "close it with aether_stop_session and outcome merged."
+
 // prMerge merges the pull request the user reviewed at expected_head_oid
 // and nothing else. Its refusals carry what GitHub reports blocking the
 // merge; that text names checks and reviewers and never decides anything.
@@ -114,7 +116,12 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 			"session %s's pull request is now %s#%d, not %s#%d; review it with aether_pr_status before merging", in.RunID, pr.Repository, pr.Number, in.Repository, in.Number)}
 	case pr.State == "merged":
 		out["merged"] = true
-		return fmt.Sprintf("Pull request #%d is already merged.", pr.Number), out, nil
+		summary := fmt.Sprintf("Pull request #%d is already merged.", pr.Number)
+		if in.CloseSession {
+			out["session_closed"] = false
+			summary += " The session stays open; " + closeMergedHint
+		}
+		return summary, out, nil
 	case pr.State != "open":
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("pull request #%d is %s, not open", pr.Number, pr.State)}
 	case pr.HeadOID == "":
@@ -131,11 +138,12 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 	}
 	if res.Error == "" && !res.Merged {
 		out["merged"], out["write"] = false, writePending
+		summary := fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet, as with a merge queue; call aether_pr_status to follow it.", pr.Number)
 		if in.CloseSession {
 			out["session_closed"] = false
-			return fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet. The session stays open.", pr.Number), out, nil
+			summary += " The session stays open; once it merges, " + closeMergedHint
 		}
-		return fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet, as with a merge queue; call aether_pr_status to follow it.", pr.Number), out, nil
+		return summary, out, nil
 	}
 	if res.Error != "" && !res.Merged {
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("GitHub did not merge pull request #%d: %s%s",

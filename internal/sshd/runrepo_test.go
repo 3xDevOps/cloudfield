@@ -351,3 +351,64 @@ func TestRunPRMergePassesGHStderrAndPublishesState(t *testing.T) {
 		t.Fatalf("run.get pull_requests = %+v, want the recorded one with when it was checked", got.PullRequests)
 	}
 }
+
+type mergeCloseGit struct{ *fakeGit }
+
+func (mergeCloseGit) CleanCheckoutAt(context.Context, domain.RunID, string) (bool, error) {
+	return true, nil
+}
+
+type mergeCloseRuns struct {
+	*fakeRuns
+	closed *domain.RunID
+}
+
+func (r mergeCloseRuns) CloseMergedReview(_ context.Context, run *domain.Run, _ domain.MemberID, _ func(context.Context, domain.RunID, string) (bool, error)) error {
+	*r.closed = run.ID
+	return nil
+}
+
+func TestRunPRMergeClosesSessionWhosePRHeadIsAnotherBranch(t *testing.T) {
+	fixture, _ := newNativeRepoFixture(t)
+	var closed domain.RunID
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Services.RunRepo = fixture
+		cfg.Git = mergeCloseGit{cfg.Git.(*fakeGit)}
+		cfg.Runs = mergeCloseRuns{fakeRuns: cfg.Runs.(*fakeRuns), closed: &closed}
+	})
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	e.run.Activity, e.run.LastCommit, e.run.LastCommitAt = domain.ActivityFinished, head, time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	if err := e.db.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.SetRunReview(t.Context(), e.run.ID, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", State: "open", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	pull := `{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","merged":false,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"feat/login","sha":"` + head + `","repo":{"full_name":"fork/app"}}}`
+	fixture.native = runrepo.New(func(_ context.Context, _ runtime.ID, args []string, _ string) (int, string, string, error) {
+		native := args[slices.Index(args, "gh"):]
+		switch {
+		case native[1] == "pr":
+			pull = strings.NewReplacer(`"state":"open"`, `"state":"closed"`, `"merged":false`, `"merged":true`, `"merged_at":null`, `"merged_at":"2026-10-20T01:02:03Z"`).Replace(pull)
+			return 0, "", "", nil
+		case slices.Contains(native, "user"):
+			return 0, "octo\n", "", nil
+		}
+		return 0, pull, "", nil
+	})
+	value, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunPRMerge, repoParams(t, protocol.RunPRMergeParams{
+		RunID: string(e.run.ID), Method: "squash", ExpectedHead: head, ExpectedBase: "main", CloseSession: true}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var result protocol.RunPRMergeResult
+	if err := json.Unmarshal(value, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Merged || !result.SessionClosed || result.CloseError != "" || closed != e.run.ID {
+		t.Fatalf("merge and close of a PR from feat/login for session branch %s = %+v, closed %q", e.run.Branch, result, closed)
+	}
+}

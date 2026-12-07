@@ -16,7 +16,7 @@ import (
 func (s *Server) closeAfterPRMerge(ctx context.Context, member domain.MemberID, call runRepoCall, pr *protocol.RunPullRequest, expectedHead string) error {
 	run := &call.run
 	if call.repoOwner() != "" || len(run.Extras) != 0 || pr.HeadOID == "" ||
-		pr.HeadOID != expectedHead || pr.HeadOID != run.LastCommit || pr.HeadBranch != run.Branch {
+		pr.HeadOID != expectedHead || pr.HeadOID != run.LastCommit {
 		return errors.New("the merged PR does not match the session's published primary checkout")
 	}
 	if !run.AwaitsReview(false) || !run.Status.Live() ||
