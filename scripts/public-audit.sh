@@ -150,28 +150,16 @@ stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Documentatio
 # group is one reason the old spelling must stay, from the pull requests
 # that moved the hints to cloudfield (#1531 to #1588, "What stays").
 # The argument is or can be an aether:// link:
-stays 'cmd/aether/link\.go' 'aether link (<join link>|--claim)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'cmd/aether/(servers|status)\.go' 'aether link --claim <code>' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays '(internal/cli/config\.go|docs/terminal\.md)' 'then aether link --claim <code>' # a Windows user: cmd.exe splits an aether://claim link through cloudfield.cmd
 stays '(internal/edge/proto/refused\.go|docs/(edge|teams)\.md)' 'or run: aether link <link>' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'internal/syncd/syncd\.go' 'run aether link once' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'web/src/routes/(members/sign-ins|onboarding/connect-step|onboarding/edge-link)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/(agents|teams)\.md' 'aether link`? on Windows' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/edge\.md' 'run `aether link <link>`' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see edge-link.tsx
 stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a Windows user: the dashboard's link command, see sign-ins.tsx
-# The command replays text the person typed, which cmd.exe expands or splits:
-stays 'docs/failure-handling\.md' 'aether session --agent <agent> --mode <mode> --workspace' # a person pasting the retry cmd/aether/run.go prints with their task in it
 # Shown only on Windows:
-stays 'cmd/aether/gui_build\.go' 'aether gui build --source builds the app' # Windows: only Windows downloads the prebuilt app
-stays 'cmd/aether/init\.go' 'aether init prepares a Linux server' # Windows: the runtime.GOOS == "windows" branch
-stays '(internal/localgw/rebuild\.go|docs/local-gateway\.md)' 'run `aether gui build`, or reinstall' # Windows: the shell too old to update itself
-stays 'internal/selfupdate/update\.go' 're-run `aether update` from an elevated terminal' # Windows: the elevated-terminal branch
-stays 'scripts/install\.ps1' 'aether (gui build|link|login)' # Windows: install.ps1 runs only there
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
 # Run on another machine, whose install may have no cloudfield name yet:
 stays 'cmd/aether-server/install\.go' '"aether (login|link|mcp)' # a person at a computer that has not connected yet; link also takes aether:// links
-stays 'cmd/aether/init\.go' 'aether link <host>:2222' # a person at a client that has not connected yet
 stays 'internal/sshd/server\.go' '(on this machine run `aether login\%\[1\]s`, then `aether link --claim <code>\%\[1\]s`|in another terminal `aether link 127\.0\.0\.1:\%\[2\]s`)' # the first-admin banner, before any client gate; --claim also takes aether:// links
 stays 'internal/sshd/connector\.go' '(a code from aether mcp|binds it with aether member link --reviewer|role with aether member role)' # a browser on the connector consent page, for another computer
 stays 'internal/edge/service/pages\.go' '(run cloudfield login or aether login again|cloudfield login --edge \%s or aether login --edge \%s")' # an edge page, read beside a client the edge cannot see, which may predate cloudfield (v0.8.7-beta.15)
@@ -183,7 +171,7 @@ stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether li
 # A server known only over the wire, which may predate cloudfield-server (v0.8.7):
 stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
-stays '(cmd/aether/slack\.go|web/src/routes/settings/notifications\.tsx)' 'sudo aether-server slack setup' # an admin at that server's host
+stays 'web/src/routes/settings/notifications\.tsx' 'sudo aether-server slack setup' # an admin at that server's host
 stays 'web/src/(components/(connection-error|shell/connection)|routes/(devices/index|settings/connectors|onboarding/edge-link))\.tsx' 'aether-server (edge (status|claim-code)|device approve)' # an admin at that server's host
 stays 'docs/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
 stays 'web/src/routes/onboarding/connect-step\.tsx' 'sudo aether-server setup' # an admin at a server no client gate has checked yet
@@ -191,7 +179,7 @@ stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings
 stays 'docs/(connectors|edge|edge-retire)\.md' '(an admin first runs `sudo aether-server update`|upgrade it: sudo aether-server update`|runs sudo aether-server update`|aether-server update`, `403 this server|   sudo aether-server update$)' # an admin whose server is too old for connectors or this edge address
 stays 'docs/edge-retire\.md' '`aether-server install` writes' # an admin whose server is too old for this edge address
 # The binary's directory is not writable, or the server has no root unit:
-stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(selfupdate/update|localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|lib/types\.ts|store/updates\.ts)|docs/(install|local-gateway|dashboard-frontend|security|edge-retire)\.md)' '(sudo )?aether update' # a person where no cloudfield runs the CLI, or it could not be probed; sudo resets HOME
+stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|lib/types\.ts|store/updates\.ts)|docs/(install|local-gateway|dashboard-frontend|security|edge-retire)\.md)' '(sudo )?aether update' # a person where no cloudfield runs the CLI, or it could not be probed; sudo resets HOME
 stays 'docs/local-gateway\.md' 'rename between its steps\. `sudo aether$' # a person where the CLI could not make its cloudfield name; sudo resets HOME
 # Inside a session or sandbox, where only /opt/aether/aether-server exists:
 stays 'cmd/aether-server/main\.go' 'usage: aether-server package-exchange' # agents and people in a session
@@ -224,7 +212,6 @@ stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether
 # A program's name before its version:
 stays 'cmd/aether-server/main\.go' '"aether-server \%s serving SSH on' # an admin reading the server's journal
 stays 'cmd/aether-server/update\.go' 'aether-server +\%s( -> | +started| +restarted onto| stays on its build| to reconnect its sessions| is up to date)' # an admin reading the update's progress
-stays 'cmd/aether/update\.go' 'refusing to install aether-server \%s: it knows store schema' # an admin: the server build the CLI would install
 stays 'internal/serverupdate/serverupdate\.go' 'aether-server \%s is not older than the latest release' # an admin: the running build
 stays 'internal/serverupdate/trial\.go' 'aether-server \%s started instead of' # an admin: the build that started
 stays '(internal/edge/relay/http\.go|docs/(connectors|edge)\.md)' 'runs aether-server (\%s|<version>), which (has no MCP endpoint|does not serve the connector)' # a person reading the edge's refusal: the version that server runs

@@ -232,11 +232,29 @@ type UpgradeRequiredData struct {
 	Command          string `json:"command"`
 }
 
-// UpgradeRequired is the refusal of a client older than minClientVersion.
-// Clients from before this code print Message verbatim, so it names the
-// fix on its own; command is the one that client has. Data.Command stays
-// UpdateCommand, the one command every client has.
+// UpgradeRequired is the refusal a server gives a client older than
+// minClientVersion. Clients from before this code print Message verbatim,
+// so it names the fix on its own, down to the old Android app's file;
+// command is the one that client has. Data.Command stays UpdateCommand,
+// the one command every client has.
 func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
+	fallback := ""
+	if command == CloudfieldUpdateCommand {
+		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
+	}
+	return upgradeRequired(clientVersion, serverVersion, minClientVersion,
+		"run `"+command+"` ("+fallback+"desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk)")
+}
+
+// SelfUpgradeRequired is the refusal a client of this release words about
+// itself: command is the one proven to run it, and every app that runs this
+// code has Update.
+func SelfUpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
+	return upgradeRequired(clientVersion, serverVersion, minClientVersion,
+		"run `"+command+"` (desktop or Android: Update in the app)")
+}
+
+func upgradeRequired(clientVersion, serverVersion, minClientVersion, fix string) *Error {
 	client := clientVersion
 	if client == "" {
 		client = "older than " + minClientVersion
@@ -247,16 +265,10 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command str
 		MinClientVersion: minClientVersion,
 		Command:          UpdateCommand,
 	})
-	fallback := ""
-	if command == CloudfieldUpdateCommand {
-		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
-	}
 	return &Error{
-		Code: CodeUpgradeRequired,
-		Message: fmt.Sprintf("this aether is %s and the server runs %s; update this client first: run `%s` "+
-			"(%sdesktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry",
-			client, serverVersion, command, fallback),
-		Data: data,
+		Code:    CodeUpgradeRequired,
+		Message: fmt.Sprintf("this client is %s and the server runs %s; update this client first: %s, then retry", client, serverVersion, fix),
+		Data:    data,
 	}
 }
 

@@ -30,4 +30,20 @@ func TestUpdateRefusesUnwritableDirectory(t *testing.T) {
 	if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "sudo aether update") {
 		t.Fatalf("err = %v, want it to name %s and sudo aether update", err, dir)
 	}
+
+	// A binary whose cfd link PATH finds is updated as cfd.
+	bin := t.TempDir()
+	self := filepath.Join(bin, "aether")
+	if err = os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = Link(bin); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	executable = func() (string, error) { return self, nil }
+	t.Cleanup(func() { executable = os.Executable })
+	if err = CheckWritable(dir); err == nil || !strings.HasSuffix(err.Error(), "re-run as `sudo cfd update`") {
+		t.Fatalf("err = %v, want it to end with sudo cfd update", err)
+	}
 }
