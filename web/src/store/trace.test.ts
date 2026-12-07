@@ -285,6 +285,12 @@ describe('trace axis', () => {
     expect(performance.now() - started).toBeLessThan(20)
   })
 
+  it('keeps two labelled ticks on a narrow track', () => {
+    const axis = buildAxis(t0, t0 + 12 * 60 * minute, [], false)
+    const scale = 109 / axis.length
+    expect(axisMarks(axis, 0, axis.length - 40 / scale, scale).map((mark) => mark.label)).toEqual(['0s', '6h'])
+  })
+
   it('marks history before the first held item as not loaded', () => {
     const items = [{ ...item('turn_start', 5), time: new Date(t0 + 10 * minute).toISOString() }]
     const root = trace(items)

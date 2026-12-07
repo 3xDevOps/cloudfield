@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { RunNavigation } from '@/routes/run/header'
 import { useLiveLaunches } from '@/routes/run/subagent-cards'
-import { stackedInset, trackGap, TraceAxisHeader, TraceGrid, TraceNowMarker, TraceStatsStrip, treeWidth } from '@/routes/run/trace-chrome'
+import { narrowGap, trackGap, TraceAxisHeader, TraceGrid, TraceNowMarker, TraceStatsStrip, treeWidth } from '@/routes/run/trace-chrome'
 import { useTraceData } from '@/routes/run/trace-data'
 import { TraceDetail } from '@/routes/run/trace-detail'
 import { TraceClock, TraceRowItem, type TraceGeometry } from '@/routes/run/trace-row'
@@ -29,8 +29,9 @@ import { axisAt, axisMarks, withHeadroom } from '@/store/trace-axis'
 import { emptyTraceView, type TraceView as TraceViewState } from '@/store/trace-log'
 import { flattenTrace, type TraceRow } from '@/store/trace-rows'
 
-/** Below this width the rows stack: the name line, then the bar on its own track. */
-const stackBelow = 561
+/** Below this width the names take most of each row and the time column narrows to a share of it. */
+const narrowBelow = 561
+const narrowTrack = { share: 0.28, min: 104, max: 168 }
 
 const zoomPad = 0.05
 const labelRoom = 40
@@ -52,8 +53,12 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
     setFrameNode(node)
   }, [frameRef])
   const [listRef, list] = useElementSize<HTMLDivElement>()
-  const wide = frame.width === 0 || frame.width >= stackBelow
-  const track = Math.max(0, (list.width || frame.width) - (wide ? treeWidth + trackGap : 2 * stackedInset))
+  const wide = frame.width === 0 || frame.width >= narrowBelow
+  const width = list.width || frame.width
+  const track = wide
+    ? Math.max(0, width - treeWidth - trackGap)
+    : Math.round(Math.min(narrowTrack.max, Math.max(narrowTrack.min, width * narrowTrack.share)))
+  const pane = wide ? treeWidth : Math.max(0, width - track - narrowGap)
 
   const zoomSpan = ui.zoom ? findSpan(root, ui.zoom) : undefined
   let origin = 0
@@ -74,7 +79,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
     getComputedStyle(frameNode).getPropertyValue('--trace-scale')
     setGlide(true)
   }, [glide, scale, frameNode])
-  const geometry = useMemo<TraceGeometry>(() => ({ axis, origin, scale, track, wide }), [axis, origin, scale, track, wide])
+  const geometry = useMemo<TraceGeometry>(() => ({ axis, origin, scale, track, pane, wide }), [axis, origin, scale, track, pane, wide])
   // The last label needs room before the track's end.
   const marks = useMemo(() => (scale > 0 ? axisMarks(axis, origin, origin + span - labelRoom / scale, scale) : []), [axis, origin, span, scale])
 
@@ -313,7 +318,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
         <div className="relative flex min-h-0 flex-1 flex-col">
           <TraceAxisHeader
             marks={marks}
-            wide={wide}
+            pane={pane}
             track={track}
             zoomed={Boolean(zoomSpan)}
             onWholeRun={() => setView({ zoom: undefined })}
@@ -323,8 +328,8 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
             }}
           />
           <div className="relative min-h-0 flex-1">
-            <TraceGrid marks={marks} axis={axis} wide={wide} track={track} live={live} />
-            {wide && <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px bg-seam" style={{ left: treeWidth }} />}
+            <TraceGrid marks={marks} axis={axis} pane={pane} track={track} live={live} />
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px bg-seam" style={{ left: pane }} />
             <div
               ref={(node) => {
                 scroller.current = node
@@ -355,7 +360,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
               </div>
             </div>
           </div>
-          {live && <TraceNowMarker wide={wide} track={track} />}
+          {live && <TraceNowMarker pane={pane} track={track} />}
           {live && !following && (
             <Button
               variant="secondary"

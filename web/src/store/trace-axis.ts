@@ -136,7 +136,9 @@ export function gapLabel(gap: Gap): string {
 
 /** Tick labels in elapsed run time inside each active stretch in view, and a label after each break, kept apart. */
 export function axisMarks(axis: Axis, from: number, to: number, pxPerMs: number): AxisMark[] {
-  const step = ladder.find((candidate) => candidate * pxPerMs >= tickSpacing) ?? ladder.at(-1)!
+  // A narrow track spaces ticks closer, so it still shows two.
+  const spacing = Math.max(labelRoom, Math.min(tickSpacing, ((to - from) * pxPerMs) / 2))
+  const step = ladder.find((candidate) => candidate * pxPerMs >= spacing) ?? ladder.at(-1)!
   const low = from - labelRoom / pxPerMs
   const marks: AxisMark[] = []
   const pieces: Interval[] = []

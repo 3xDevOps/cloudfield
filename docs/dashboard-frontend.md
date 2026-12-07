@@ -5052,9 +5052,11 @@ the step; for a wait still open, focuses the docked request), **Open subsession*
 While earlier history is not held, the view reads up to 5 older pages
 (`run.acp.history`, 1,000 items each), then leaves **Load earlier**. Expired
 history reads "History before 14:02 expired on the server." and a failed
-page shows its error with **Retry**. Below 561px the rows stack: the name
-and duration, then the bar on its own line. The view is not offered for a
-Standard session, which has no turns or timed tool calls.
+page shows its error with **Retry**. Below 561px each row stays one line:
+the time column narrows to 28% of the view (104 to 168px), and each
+row's duration and a status history error sit beside its name. The view
+is not offered for a Standard session, which has no turns or timed tool
+calls.
 
 ### Terminal view
 

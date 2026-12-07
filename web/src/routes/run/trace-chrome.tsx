@@ -10,10 +10,10 @@ import { spanDuration, trackX } from '@/routes/run/trace-row'
 import type { CostTotals, Span, TraceStats } from '@/store/trace'
 import { axisAt, type Axis, type AxisMark } from '@/store/trace-axis'
 
-/** Tree pane width and the gap right of the track, wide and stacked. */
+/** Tree pane width and the gap right of the track, wide and narrow. */
 export const treeWidth = 256
 export const trackGap = 16
-export const stackedInset = 10
+export const narrowGap = 10
 
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
@@ -93,21 +93,21 @@ export function TraceStatsStrip({
   )
 }
 
-/** The track's place in a row or overlay, in pixels. */
-function trackBox(wide: boolean, track: number): React.CSSProperties {
-  return { left: wide ? treeWidth : stackedInset, width: track }
+/** The track's place in an overlay, in pixels: right of the span pane. */
+function trackBox(pane: number, track: number): React.CSSProperties {
+  return { left: pane, width: track }
 }
 
 export function TraceAxisHeader({
   marks,
-  wide,
+  pane,
   track,
   zoomed,
   onWholeRun,
   onExpand,
 }: {
   marks: AxisMark[]
-  wide: boolean
+  pane: number
   track: number
   zoomed: boolean
   onWholeRun: () => void
@@ -115,7 +115,7 @@ export function TraceAxisHeader({
 }) {
   return (
     <div className="relative h-7.25 shrink-0 border-b border-seam">
-      <div aria-hidden className="absolute inset-y-0 overflow-hidden" style={trackBox(wide, track)}>
+      <div aria-hidden className="absolute inset-y-0 overflow-hidden" style={trackBox(pane, track)}>
         {marks.map((mark) => (
           <span
             key={`${mark.kind}:${mark.a}`}
@@ -126,8 +126,8 @@ export function TraceAxisHeader({
           </span>
         ))}
       </div>
-      <div className={cn('absolute inset-y-0 flex items-center gap-1 pr-2 pl-4', wide ? 'left-0 border-r border-seam bg-canvas' : 'right-0 bg-canvas')} style={wide ? { width: treeWidth } : undefined}>
-        {wide && <span className="mr-auto text-ui-xs text-muted">Span</span>}
+      <div className="absolute inset-y-0 left-0 flex items-center gap-1 border-r border-seam bg-canvas pr-2 pl-4" style={{ width: pane }}>
+        <span className="mr-auto text-ui-xs text-muted">Span</span>
         {zoomed && (
           <Button variant="ghost" size="sm" hint="Escape" onClick={onWholeRun}>
             Whole session
@@ -150,9 +150,9 @@ export function TraceAxisHeader({
 }
 
 /** One gridline layer behind every row, with each idle break as a band, history that is not loaded hatched, and the now line while live. */
-export function TraceGrid({ marks, axis, wide, track, live }: { marks: AxisMark[]; axis: Axis; wide: boolean; track: number; live: boolean }) {
+export function TraceGrid({ marks, axis, pane, track, live }: { marks: AxisMark[]; axis: Axis; pane: number; track: number; live: boolean }) {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-y-0 overflow-hidden" style={trackBox(wide, track)}>
+    <div aria-hidden className="pointer-events-none absolute inset-y-0 overflow-hidden" style={trackBox(pane, track)}>
       <span className="absolute inset-y-0 left-0 w-px bg-seam" />
       {marks.map((mark) => mark.kind === 'tick' && (
         <span key={mark.a} className="absolute inset-y-0 w-px bg-seam" style={{ left: trackX(mark.a) }} />
@@ -170,9 +170,9 @@ export function TraceGrid({ marks, axis, wide, track, live }: { marks: AxisMark[
 }
 
 /** Now's dot on the header's lower edge, above the rows; its line is in the grid behind them. */
-export function TraceNowMarker({ wide, track }: { wide: boolean; track: number }) {
+export function TraceNowMarker({ pane, track }: { pane: number; track: number }) {
   return (
-    <div aria-hidden data-testid="trace-now" className="pointer-events-none absolute inset-y-0 z-10 overflow-hidden" style={trackBox(wide, track)}>
+    <div aria-hidden data-testid="trace-now" className="pointer-events-none absolute inset-y-0 z-10 overflow-hidden" style={trackBox(pane, track)}>
       <span className="absolute top-6.5 size-1.5 -translate-x-[2.5px] rounded-full bg-state-working ring-2 ring-canvas" style={{ left: trackX(null) }} />
     </div>
   )
