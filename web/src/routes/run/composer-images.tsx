@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type * as React from 'react'
+import { messageImageAttribute } from '@/components/messages/message-images'
 import { api, isTerminalImageType, MAX_TERMINAL_FILE_BYTES, MAX_TERMINAL_IMAGE_BYTES } from '@/lib/api'
 import { message } from '@/lib/format'
 import { clipboardFiles } from '@/lib/term-clipboard'
@@ -75,21 +76,25 @@ export function usePreviewURL(image: ComposerImage): string | undefined {
 }
 
 /**
- * A selection copied from a page, such as a sent message in the transcript,
- * carries its images only as markup. Their blob: and data: sources belong to
- * this page, so they can be read back; any other source would need CORS.
+ * A sent message copied from the transcript carries its images only as
+ * markup. Their blob: URLs die when the message scrolls away, so each
+ * thumbnail also names its stored image, which is fetched again here.
  */
-function copiedImageSources(data: DataTransfer): string[] {
+function copiedMessageImages(data: DataTransfer): [string, string, number][] {
   const html = data.getData('text/html')
-  if (!html.includes('<img')) return []
-  return Array.from(new DOMParser().parseFromString(html, 'text/html').images, (image) => image.getAttribute('src') ?? '')
-    .filter((src) => src.startsWith('blob:') || src.startsWith('data:image/'))
+  if (!html.includes(messageImageAttribute)) return []
+  return Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll(`img[${messageImageAttribute}]`), (image) => {
+    try {
+      const ref: unknown = JSON.parse(image.getAttribute(messageImageAttribute)!)
+      return Array.isArray(ref) && typeof ref[0] === 'string' && typeof ref[1] === 'string' && Number.isInteger(ref[2]) ? [ref as [string, string, number]] : []
+    } catch {
+      return []
+    }
+  }).flat()
 }
 
-async function copiedImage(src: string): Promise<File> {
-  const response = await fetch(src)
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
-  const blob = await response.blob()
+async function copiedImage([runID, messageID, index]: [string, string, number]): Promise<File> {
+  const blob = await api.roomImage(runID, messageID, index)
   return new File([blob], '', { type: blob.type })
 }
 
@@ -165,7 +170,7 @@ export function useComposerImages(runID: string, enabled: boolean): ComposerImag
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!enabled) return
     const files = clipboardFiles(event.clipboardData)
-    const sources = files.length ? [] : copiedImageSources(event.clipboardData)
+    const sources = files.length ? [] : copiedMessageImages(event.clipboardData)
     if (!files.length && !sources.length) return
     if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
     if (files.length) {

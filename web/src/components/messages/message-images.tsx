@@ -266,6 +266,9 @@ function ImageViewer({ url, name, gallery, zoomed, keys, refocus, onStep, onClos
   )
 }
 
+/** Names a thumbnail's stored image, so a copied message can attach it again when pasted. */
+export const messageImageAttribute = 'data-message-image'
+
 function MessageImage({ runID, messageID, index, name, onURL, onOpen }: MessageImageRef & {
   runID: string
   name: string
@@ -319,6 +322,7 @@ function MessageImage({ runID, messageID, index, name, onURL, onOpen }: MessageI
               <img
                 src={url}
                 alt=""
+                {...{ [messageImageAttribute]: JSON.stringify([runID, messageID, index]) }}
                 className="size-full object-contain"
                 onLoad={(event) => {
                   setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })

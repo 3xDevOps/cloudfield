@@ -74,6 +74,7 @@ test('a thumbnail fits its natural aspect ratio inside the 320 by 192 pixel boun
   render(<MessageAttachments runID="run_1" images={[{ messageID: 'm1', index: 0 }]} />)
   const button = await screen.findByRole('button', { name: 'Open attached image full size' })
   const image = button.querySelector('img')!
+  expect(image.getAttribute('data-message-image')).toBe('["run_1","m1",0]')
   Object.defineProperties(image, { naturalWidth: { value: 1800 }, naturalHeight: { value: 180 } })
   fireEvent.load(image)
   const frame = button.parentElement!
