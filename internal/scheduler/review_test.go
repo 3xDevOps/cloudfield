@@ -349,7 +349,7 @@ func TestCloseMergedReviewRechecksTheCheckoutAndReview(t *testing.T) {
 		return err == nil && ready.Review == domain.ReviewReady && ready.AwaitsReview(false)
 	})
 	dirty := func(context.Context, domain.RunID, string) (bool, error) { return false, nil }
-	if err := e.sched.CloseMergedReview(ctx, ready, dirty); err != nil {
+	if err := e.sched.CloseMergedReview(ctx, ready, e.member.ID, dirty); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatal(err)
 	}
 	if got, err := e.db.GetRun(ctx, run.ID); err != nil || !got.AwaitsReview(false) {
@@ -357,14 +357,14 @@ func TestCloseMergedReviewRechecksTheCheckoutAndReview(t *testing.T) {
 	}
 	stale := *ready
 	stale.LastCommit = "old commit"
-	if err := e.sched.CloseMergedReview(ctx, &stale, func(context.Context, domain.RunID, string) (bool, error) {
+	if err := e.sched.CloseMergedReview(ctx, &stale, e.member.ID, func(context.Context, domain.RunID, string) (bool, error) {
 		t.Fatal("checked a stale review's checkout")
 		return false, nil
-	}); err != nil {
+	}); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatal(err)
 	}
 	clean := func(context.Context, domain.RunID, string) (bool, error) { return true, nil }
-	if err := e.sched.CloseMergedReview(ctx, ready, clean); err != nil {
+	if err := e.sched.CloseMergedReview(ctx, ready, e.member.ID, clean); err != nil {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunMerged)

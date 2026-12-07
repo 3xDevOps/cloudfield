@@ -29,9 +29,6 @@ func init() {
 			return nil, err
 		}
 		watches.UsePRSource(prs)
-		if d.Config.AutoCloseMerged {
-			return &mergeCloser{deps: d, prs: prs}, nil
-		}
 		return nil, nil
 	})
 }

@@ -859,15 +859,11 @@ func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain
 	return s.closeByMember(ctx, run, humanClose(outcome, actor))
 }
 
-func (s *Scheduler) CloseMergedReview(ctx context.Context, run *domain.Run, clean func(context.Context, domain.RunID, string) (bool, error)) error {
-	spec := humanClose(domain.RunMerged, run.MemberID)
+func (s *Scheduler) CloseMergedReview(ctx context.Context, run *domain.Run, actor domain.MemberID, clean func(context.Context, domain.RunID, string) (bool, error)) error {
+	spec := humanClose(domain.RunMerged, actor)
 	spec.mergedReview = run
 	spec.cleanCheckout = clean
-	err := s.closeByMember(ctx, run.ID, spec)
-	if err == ErrReviewNotReported {
-		return nil
-	}
-	return err
+	return s.closeByMember(ctx, run.ID, spec)
 }
 
 // CloseRunAnyway is CloseRun for a person shown bootError, the session's
@@ -910,7 +906,7 @@ func (s *Scheduler) reportedOnlyRefusalLocked(ctx context.Context, run domain.Ru
 		if err != nil {
 			return err
 		}
-		if !current.Status.Live() || !current.AwaitsReview(false) || current.Review != domain.ReviewReady ||
+		if !current.Status.Live() || !current.AwaitsReview(false) || current.Review != expected.Review ||
 			current.NeedKey() != expected.NeedKey() || current.MemberID != expected.MemberID ||
 			current.Protected || current.AdoptionNeeded || current.LastCommit != expected.LastCommit ||
 			len(current.Extras) != 0 {
@@ -1197,7 +1193,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			clean, err := spec.cleanCheckout(ctx, run, spec.mergedReview.LastCommit)
 			if !clean || err != nil {
 				if err == nil {
-					err = ErrReviewNotReported
+					err = fmt.Errorf("%w: checkout has changes or no longer matches the merged commit", ErrInvalidTransition)
 				}
 				return s.resumeAfterMergeCheck(ctx, entry, err)
 			}

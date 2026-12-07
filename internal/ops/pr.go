@@ -25,6 +25,7 @@ type prMergeInput struct {
 	Repository      string `json:"repository" jsonschema:"its pr.repository"`
 	ExpectedHeadOID string `json:"expected_head_oid" jsonschema:"its pr.head_oid"`
 	Method          string `json:"method,omitempty" jsonschema:"default squash"`
+	CloseSession    bool   `json:"close_session,omitempty" jsonschema:"close the linked session after a confirmed merge, only when the user asked to close it"`
 }
 
 var prOps = []Op{
@@ -33,7 +34,7 @@ var prOps = []Op{
 		hints(false, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunPRStatus, protocol.MethodRunPRCreate),
 	opOf("aether_pr_merge", "Merge pull request", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session's pull request merged after aether_pr_status; refused if its head moved.", prMerge).
+		"Use this when the user wants a session's pull request merged after aether_pr_status. Set close_session only when they also ask to close the linked session.", prMerge).
 		enum("method", "squash", "merge", "rebase").hints(true, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunPRFeedback, protocol.MethodRunPRMerge),
 }
@@ -125,11 +126,15 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 	}
 	var res protocol.RunPRMergeResult
 	if err := c.act(ctx, protocol.MethodRunPRMerge, protocol.RunPRMergeParams{RunID: in.RunID, Repo: in.Repo, Method: cmp.Or(in.Method, "squash"),
-		ExpectedHead: pr.HeadOID, Repository: in.Repository, Number: pr.Number, ExpectedLogin: fb.Identity, ExpectedBase: pr.BaseBranch}, &res); err != nil {
+		ExpectedHead: pr.HeadOID, Repository: in.Repository, Number: pr.Number, ExpectedLogin: fb.Identity, ExpectedBase: pr.BaseBranch, CloseSession: in.CloseSession}, &res); err != nil {
 		return "", nil, err
 	}
 	if res.Error == "" && !res.Merged {
 		out["merged"], out["write"] = false, writePending
+		if in.CloseSession {
+			out["session_closed"] = false
+			return fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet. The session stays open.", pr.Number), out, nil
+		}
 		return fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet, as with a merge queue; call aether_pr_status to follow it.", pr.Number), out, nil
 	}
 	if res.Error != "" && !res.Merged {
@@ -143,7 +148,20 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 	if res.PullRequest != nil {
 		out["pr"] = prOf(res.PullRequest)
 	}
-	return fmt.Sprintf("Merged pull request #%d into %s.", pr.Number, pr.BaseBranch), out, nil
+	summary := fmt.Sprintf("Merged pull request #%d into %s.", pr.Number, pr.BaseBranch)
+	if in.CloseSession {
+		out["session_closed"] = res.SessionClosed
+		switch {
+		case res.SessionClosed:
+			summary += " Closed the session as merged."
+		case res.CloseError != "":
+			out["close_error"] = res.CloseError
+			summary += " Session close did not complete: " + res.CloseError
+		default:
+			summary += " The server did not confirm the session closed."
+		}
+	}
+	return summary, out, nil
 }
 
 // blockers counts what fb reports could block a merge. Check names and

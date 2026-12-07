@@ -1913,6 +1913,14 @@ auto-merge that accepted it leaves it `open`. GitHub's refusal, such as a
 failing required check, is in `error` and `output.stderr` as `gh` printed
 it.
 
+Pass `close_session: true` with `expected_base` to close the associated live session as merged
+when the merge command succeeds and GitHub confirms the reviewed head merged.
+The session must be awaiting review, have a single clean checkout on the
+server at that commit, and pass the close checks for the caller. The close
+uses the merge result and local state. A queued PR leaves the session open.
+`session_closed: true` means the close succeeded. `close_error` reports why a
+close after a confirmed merge did not complete.
+
 `run.pr.feedback` also returns GitHub's own verdict on the merge, read from
 `repos/<repository>/pulls/<number>`: `mergeable` is `MERGEABLE`,
 `CONFLICTING` or `UNKNOWN` (GitHub has not computed it yet), and

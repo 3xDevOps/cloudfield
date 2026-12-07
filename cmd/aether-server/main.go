@@ -316,7 +316,6 @@ type serveOptions struct {
 	// config is the config file as loadOptions read it, before flags.
 	config               map[string]string
 	dataDir              *string
-	autoCloseMerged      *bool
 	addr                 *string
 	webPort              *int
 	standardImage        *string
@@ -355,7 +354,6 @@ type serveOptions struct {
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
-	o.autoCloseMerged = fs.Bool("auto-close-merged", false, "close finished sessions when their published commit is confirmed merged")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
 	o.webPort = fs.Int("web-port", 0,
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
@@ -504,7 +502,6 @@ func serve(args []string) error {
 	}
 	srv, err := server.New(ctx, server.Config{
 		DataDir:           *o.dataDir,
-		AutoCloseMerged:   *o.autoCloseMerged,
 		Addr:              *o.addr,
 		WebPort:           *o.webPort,
 		StandardImage:     *o.standardImage,

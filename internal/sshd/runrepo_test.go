@@ -322,6 +322,11 @@ func TestRunPRMergePassesGHStderrAndPublishesState(t *testing.T) {
 	if unrelated := merge(protocol.RunPRMergeParams{Repository: "acme/other", Number: 9}); !unrelated.Merged {
 		t.Fatalf("explicit merge = %+v", unrelated)
 	}
+	before := len(merges)
+	already := merge(protocol.RunPRMergeParams{ExpectedBase: "main", CloseSession: true})
+	if !already.Merged || already.SessionClosed || !strings.Contains(already.CloseError, "already merged") || len(merges) != before {
+		t.Fatalf("merge and close on an already merged PR = %+v, %d merge commands", already, len(merges)-before)
+	}
 	done := merge(protocol.RunPRMergeParams{})
 	if !done.Merged || done.Error != "" || done.PullRequest.MergedAt == nil {
 		t.Fatalf("merge = %+v", done)

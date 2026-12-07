@@ -279,7 +279,8 @@ link Settings > Subsessions (`?page=settings&id=children`).
 2. Ask the session to fix only real findings, each with its evidence.
 3. Before merging, check that the PR's head commit is the one reviewed and
    its checks pass. Merge only with `aether_pr_merge` if available, which
-   acts with the member's repository permissions.
+   acts with the member's repository permissions. Set `close_session` only
+   when the person also asked to close the linked session after merging.
 
 ### Continue, what is left, did we ship
 

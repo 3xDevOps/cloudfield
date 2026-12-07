@@ -93,8 +93,7 @@ func releaseImageTag(buildVersion string) string {
 type Config struct {
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
-	DataDir         string
-	AutoCloseMerged bool
+	DataDir string
 	// Addr is the SSH listen address; default ":2222".
 	Addr string
 	// WebPort serves the dashboard over HTTPS on the server's tailnet

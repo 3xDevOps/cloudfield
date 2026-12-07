@@ -430,6 +430,7 @@ type RunPRMergeParams struct {
 	// ExpectedBase fails the merge, before it is attempted, when the pull
 	// request now targets another base branch.
 	ExpectedBase string `json:"expected_base,omitempty"`
+	CloseSession bool   `json:"close_session,omitempty"`
 }
 
 // PullRequest is GitHub's state read after the merge attempt, also when
@@ -439,6 +440,8 @@ type RunPRMergeResult struct {
 	Identity        string               `json:"identity"`
 	PullRequest     *RunPullRequest      `json:"pull_request"`
 	Merged          bool                 `json:"merged"`
+	SessionClosed   bool                 `json:"session_closed,omitempty"`
+	CloseError      string               `json:"close_error,omitempty"`
 	AccountMemberID string               `json:"account_member_id"`
 	Output          RunRepoCommandOutput `json:"output"`
 	Error           string               `json:"error,omitempty"`

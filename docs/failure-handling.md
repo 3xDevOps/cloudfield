@@ -346,24 +346,6 @@ recorded in your name. After the close the box becomes a strip with
 
 Any new turn clears the review, and a later success report asks again.
 
-### Automatically close merged sessions
-
-A server administrator can turn this on for the server:
-
-```sh
-sudo cloudfield-server config set auto-close-merged true
-sudo systemctl restart aether-server
-```
-
-Cloudfield checks recorded GitHub pull requests about every five minutes
-using the session owner's GitHub connection. An interactive session that
-reported success and is still ready for review closes as merged when GitHub
-confirms that a merged pull request's head matches the session's published
-commit. The checkout must be on the server, match that commit and have no
-changes. Sessions in VMs, sessions with additional repositories and sessions
-with any close warning stay open for review. The closed session remains
-visible until it is archived.
-
 ### Before a close
 
 Closing a session that others still depend on asks first. **Close session…**,
