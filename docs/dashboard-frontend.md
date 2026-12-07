@@ -5054,9 +5054,10 @@ While earlier history is not held, the view reads up to 5 older pages
 history reads "History before 14:02 expired on the server." and a failed
 page shows its error with **Retry**. Below 561px each row stays one line:
 the time column narrows to 28% of the view (104 to 168px) and each row's
-duration sits beside its name. That axis labels only ticks, at least two,
-and leaves breaks as bands; a failed status history read shows its whole
-error above the list. The view is not offered for a Standard session,
+duration sits beside its name. That axis labels only ticks inside it, at
+least two across the whole session (a zoom may fit one), and leaves breaks
+as bands; a failed status history read shows its whole error above the
+list. The view is not offered for a Standard session,
 which has no turns or timed tool calls.
 
 ### Terminal view

@@ -298,6 +298,29 @@ describe('trace axis', () => {
     }
   })
 
+  it('labels two ticks on a narrow track across many idle breaks', () => {
+    const gaps = [0, 1, 2, 3].map((i) => ({ from: t0 + (i * 31 + 6) * minute, to: t0 + (i + 1) * 31 * minute }))
+    const axis = buildAxis(t0, t0 + 130 * minute, gaps, false)
+    for (const track of [104, 109, 168]) {
+      const scale = track / axis.length
+      expect(axisMarks(axis, 0, axis.length - 40 / scale, scale).length, `${track}px`).toBeGreaterThanOrEqual(2)
+    }
+  })
+
+  it('labels only whole ticks inside a zoomed narrow track', () => {
+    const axis = buildAxis(t0, t0 + 180 * minute, [], false)
+    for (let start = 0; start < 170 * minute; start += 7 * minute + 13_000) {
+      for (const span of [8000, 30_000, 2 * minute, 10 * minute]) {
+        const pad = Math.max(span * 0.05, 500)
+        const from = Math.max(0, start - pad)
+        const scale = 109 / (start + span + pad - from)
+        const marks = axisMarks(axis, from, start + span + pad - 40 / scale, scale)
+        expect(marks.length).toBeGreaterThanOrEqual(1)
+        expect(marks.every((mark) => mark.a >= from)).toBe(true)
+      }
+    }
+  })
+
   it('marks history before the first held item as not loaded', () => {
     const items = [{ ...item('turn_start', 5), time: new Date(t0 + 10 * minute).toISOString() }]
     const root = trace(items)
