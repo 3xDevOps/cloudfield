@@ -192,6 +192,38 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 	}
 }
 
+// untilChecked runs read again each time it fails with ErrObjectsChecking
+// and run's pack check has since ended, until ctx ends; a check ends by
+// its own limit. Under the engine locks it waits for nothing.
+func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func() error) error {
+	c := e.objectCheckOf(run)
+	idle := false
+	for {
+		err := read()
+		if !errors.Is(err, ErrObjectsChecking) || holdsEngineLocks(ctx) {
+			return err
+		}
+		c.mu.Lock()
+		done := c.done
+		c.mu.Unlock()
+		if done == nil {
+			// The check ended between read and here, or read waited for
+			// none: one more read, then its error.
+			if idle {
+				return err
+			}
+			idle = true
+			continue
+		}
+		idle = false
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", err, ctx.Err())
+		}
+	}
+}
+
 // checkPacks records each pack that passed or was refused, a check past its
 // limit as a refusal; any other error fails only this check.
 func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) error {

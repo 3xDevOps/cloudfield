@@ -1,6 +1,8 @@
 package gitengine
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -67,48 +69,106 @@ func TestTheSessionEndCommitReadsTheCheckedReader(t *testing.T) {
 	}
 }
 
-// TestASessionEndCommitDuringAPackCheckFailsAndCommitsOnceItEnds commits
-// a checkout without its record, after a snapshot, while a pack it gained
-// since, which leaves its index as it was, waits for its turn to be
-// checked: the commit fails with ErrObjectsChecking as a failed final
-// commit and leaves HEAD, the index lock and the change as they were; once
-// the check ends, the commit holds the change.
-func TestASessionEndCommitDuringAPackCheckFailsAndCommitsOnceItEnds(t *testing.T) {
+// releaseAfter runs release once checkWait and a second more have passed,
+// and returns a channel closed after it ran.
+func releaseAfter(release func()) <-chan struct{} {
+	released := make(chan struct{})
+	go func() {
+		time.Sleep(checkWait + time.Second)
+		release()
+		close(released)
+	}()
+	return released
+}
+
+// TestASessionEndCommitWaitsForAPackCheckWithinItsBudget commits a
+// checkout, after a snapshot, while a pack it gained since, which leaves
+// its index as it was, waits longer than checkWait for its turn to be
+// checked: the commit waits for the check and holds the change, with no
+// final failure.
+func TestASessionEndCommitWaitsForAPackCheckWithinItsBudget(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	packLoose(t, checkout, rawObject(t, checkout, "blob", "made-up content\n"))
+	putFile(t, filepath.Join(checkout, "new.txt"), "new content\n")
+	released := releaseAfter(holdCheckTurns(t, e))
+	commit, err := e.CommitAll(t.Context(), readerRun, "server commit", domain.GitIdentity{}, nil)
+	<-released
+	if err != nil {
+		t.Fatalf("CommitAll while the pack waits for its check = %v, final failures %v", err, FinalFailures(err))
+	}
+	if got := runCheckoutGit(t, checkout, "show", commit+":new.txt"); got != "new content" {
+		t.Fatalf("new.txt in the commit = %q", got)
+	}
+}
+
+// TestASessionEndCommitPastItsBudgetFailsAndCommitsNextTime commits a
+// checkout without its record, after a snapshot, while a pack it gained
+// since waits for its check past the commit's budget, its context: the
+// commit fails with ErrObjectsChecking and the budget's end as a
+// commit-failed final failure and leaves HEAD, the index and the change as
+// they were, with no index lock; once the check can run, the next commit
+// holds the change.
+func TestASessionEndCommitPastItsBudgetFailsAndCommitsNextTime(t *testing.T) {
 	e, checkout := checkedCheckout(t)
 	readerSnapshot(t, e, checkout)
 	removeRunRecord(t, e)
 	packLoose(t, checkout, rawObject(t, checkout, "blob", "made-up content\n"))
 	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	index, err := os.ReadFile(filepath.Join(checkout, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	putFile(t, filepath.Join(checkout, "new.txt"), "new content\n")
 	release := holdCheckTurns(t, e)
-	_, err := e.CommitAll(t.Context(), readerRun, "server commit", domain.GitIdentity{}, nil)
-	if !errors.Is(err, ErrObjectsChecking) {
-		t.Fatalf("CommitAll while the pack waits = %v, want %v", err, ErrObjectsChecking)
+	budget, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err = e.CommitAll(budget, readerRun, "server commit", domain.GitIdentity{}, nil)
+	if !errors.Is(err, ErrObjectsChecking) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CommitAll past its budget = %v, want %v and the budget's end", err, ErrObjectsChecking)
 	}
 	if failures := FinalFailures(err); len(failures) != 1 || failures[0].Outcome != domain.PublishCommitFailed {
-		t.Fatalf("CommitAll while the pack waits gave final failures %v, want one commit-failed", failures)
+		t.Fatalf("CommitAll past its budget gave final failures %v, want one commit-failed", failures)
 	}
 	if got := runCheckoutGit(t, checkout, "rev-parse", "HEAD"); got != head {
 		t.Fatalf("HEAD = %s after the failed commit, want %s", got, head)
 	}
+	if after, readErr := os.ReadFile(filepath.Join(checkout, ".git", "index")); readErr != nil || !bytes.Equal(after, index) {
+		t.Fatalf("the failed commit changed the index: %v", readErr)
+	}
 	if _, statErr := os.Stat(filepath.Join(checkout, ".git", "index.lock")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("the failed commit left index.lock: %v", statErr)
 	}
-	release()
-	for range 100 {
-		commit, commitErr := e.CommitAll(t.Context(), readerRun, "server commit", domain.GitIdentity{}, nil)
-		if commitErr == nil {
-			if got := runCheckoutGit(t, checkout, "show", commit+":new.txt"); got != "new content" {
-				t.Fatalf("new.txt in the commit = %q", got)
-			}
-			return
-		}
-		if err = commitErr; !errors.Is(err, ErrObjectsChecking) {
-			t.Fatalf("CommitAll once the check had its turn: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if _, statErr := os.Stat(filepath.Join(checkout, "new.txt")); statErr != nil {
+		t.Fatalf("the failed commit lost the change: %v", statErr)
 	}
-	t.Fatalf("CommitAll never saw the check end: %v", err)
+	release()
+	commit, err := e.CommitAll(t.Context(), readerRun, "server commit", domain.GitIdentity{}, nil)
+	if err != nil {
+		t.Fatalf("CommitAll once the check can run: %v", err)
+	}
+	if got := runCheckoutGit(t, checkout, "show", commit+":new.txt"); got != "new content" {
+		t.Fatalf("new.txt in the commit = %q", got)
+	}
+}
+
+// TestFetchRunBranchWaitsForAPackCheck fetches a branch into a checkout,
+// after a snapshot checked its objects, whose new pack waits longer than checkWait for its turn to be checked:
+// the fetch waits for the check and writes the ref.
+func TestFetchRunBranchWaitsForAPackCheck(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	packLoose(t, checkout, rawObject(t, checkout, "blob", "made-up content\n"))
+	emptyFeature(t, e, readerWS)
+	released := releaseAfter(holdCheckTurns(t, e))
+	commit, err := e.FetchRunBranch(t.Context(), readerWS, "feature", readerRun, "refs/remotes/children/c1")
+	<-released
+	if err != nil {
+		t.Fatalf("FetchRunBranch while the pack waits for its check: %v", err)
+	}
+	if got := runCheckoutGit(t, checkout, "rev-parse", "refs/remotes/children/c1"); got != commit {
+		t.Fatalf("refs/remotes/children/c1 = %s, want %s", got, commit)
+	}
 }
 
 // TestFetchRunBranchReadsTheCheckedReader fetches a branch into a checkout
