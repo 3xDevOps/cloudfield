@@ -8,7 +8,6 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CodeBlock } from '@/components/ui/code'
-import { CountBadge } from '@/components/ui/count-badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { IconTile } from '@/components/ui/icon-tile'
 import { ListRow } from '@/components/ui/list-row'
@@ -549,7 +548,6 @@ function NeedsYou() {
   const tab = useStore((s) => (s.route.name === 'needs-you' && s.route.params.tab === 'history' && !s.route.params.question ? 'history' : 'waiting'))
   const identity = useStore((s) => s.identityKey)
   const navigate = useStore((s) => s.navigate)
-  const waiting = asks.length + merges.length + devices.length
   const list = (
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
       <div className="mb-3 empty:hidden"><SysboxNudge /></div>
@@ -594,7 +592,7 @@ function NeedsYou() {
         <EmptyState
           title="Nothing needs you"
           className="py-10"
-          action={history && <Button variant="link" onClick={() => navigate('needs-you', { tab: 'history' })}>See past decisions</Button>}
+          action={history && <Button variant="link" onClick={() => navigate('needs-you', { tab: 'history' })}>See past questions</Button>}
         >
           Requests from your sessions, devices and sign-in merges show up here.
         </EmptyState>
@@ -631,11 +629,11 @@ function NeedsYou() {
         <Tabs value={tab} onValueChange={(value) => navigate('needs-you', value === 'history' ? { tab: 'history' } : {})} className="flex min-h-0 flex-1 flex-col">
           <div className="shrink-0 border-b border-seam px-3">
             <TabsList aria-label="Needs you view">
-              <TabsTrigger value="waiting">Waiting{waiting > 0 && <CountBadge>{waiting}</CountBadge>}</TabsTrigger>
-              <TabsTrigger value="history">History</TabsTrigger>
+              <TabsTrigger value="waiting">Waiting</TabsTrigger>
+              <TabsTrigger value="history">Past questions</TabsTrigger>
             </TabsList>
           </div>
-          {/* Mounted under History too, so an answer typed on a card survives a look at past decisions. */}
+          {/* Mounted under Past questions too, so an answer typed on a card survives a look at them. */}
           <TabsContent value="waiting" forceMount className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">{list}</TabsContent>
           <TabsContent value="history" className="flex min-h-0 flex-1 flex-col"><History key={identity} /></TabsContent>
         </Tabs>

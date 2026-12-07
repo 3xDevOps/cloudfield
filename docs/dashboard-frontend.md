@@ -435,13 +435,14 @@ top to bottom:
    shown; the launch reports a source that cannot be fetched.
    **Needs you** (`needs-you-button.tsx`) sits between **New session** and
    the **Assistant** button, for every member whose gateway has
-   `attention.list`, so a member who cannot launch keeps the row for it. Its
-   bell carries, in a `CountBadge`, the count the Needs you group below
-   shows, and nothing at zero; its name is "Needs you, N waiting". It opens
-   the `needs-you` route and is current there (`aria-current="page"`,
-   selection fill), where pressing it again does nothing. While the sidebar
-   is hidden it sits in the top bar's first row, before the **Assistant**
-   button.
+   `attention.list`, so a member who cannot launch keeps the row for it. It
+   is a square bell icon button like the **Assistant** button. A corner
+   badge, drawn as the phone tab bar's, carries the count the Needs you group
+   below shows ("99+" past 99), and nothing at zero, so the row never changes
+   width; its name is "Needs you, N waiting". It opens the `needs-you` route
+   and is current there (`aria-current="page"`, selection fill), where
+   pressing it again does nothing. While the sidebar is hidden it sits in the
+   top bar's first row, before the **Assistant** button.
 3. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
    **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
@@ -819,29 +820,35 @@ plain rows. They never count toward the badge and have no Mark complete;
 opening one opens the session.
 
 On a gateway with `question.history` the page has two tabs under its header:
-**Waiting**, everything above with the number of requests, devices and
-merges it lists, and **History** (`history.tsx`). The tab is the route's
-`tab` param (`/?page=needs-you&tab=history`), so Back and a reload keep it;
-a link with a question id opens **Waiting**. An empty **Waiting** offers
-**See past decisions**. **History** reads `question.history` when it opens
-and again on each `run.question` event while it shows: the closed questions
-of the viewer's sessions, newest closed first, under day headings (Today,
-Yesterday, then the date). Each entry has the agent's glyph, the session's
-title, which opens the session, when the question closed, its text clamped
-to three lines with **Show more**, and one line, led by a status dot, on
-what was decided: "You answered: <label>" (another member's name for
-theirs, the words for an answer in words, "through <connector>" when a
-connector answered it); an answer after the default, with the default it
-took; "Went ahead on its default: <label>"; who dismissed it; superseded,
-in words; any other state as the server names it. "Its pick: <label>"
-follows, muted, when the session picked otherwise. An answer has the done
-tone, a default the review tone, and a question closed without an answer
-the closed tone. There are no answer buttons. **Load more** reads
-the page after the last one's `next`, and a read on an event keeps the
-older pages already loaded. Two skeletons show while the first page loads;
-a failed read is a failed-tone callout with the server's error and
-**Retry**, and a server that answers `-32601` gets "This server does not
-keep past decisions. Update the server to see them." A read that answers
+**Waiting**, everything above, and **Past questions** (`history.tsx`), which
+holds questions only, not command, device or merge approvals. **Waiting**
+carries no count, since the **Needs you** button counts sessions, not
+requests. The tab is the route's `tab` param
+(`/?page=needs-you&tab=history`), so Back and a reload keep it; a link with
+a question id opens **Waiting**. An empty **Waiting** offers **See past
+questions**. **Past questions** reads `question.history` when it opens and
+again on each `run.question` event while it shows: the closed questions of
+the viewer's sessions, newest closed first, under day headings (Today,
+Yesterday, then the date, with the year only outside the current one). Each entry has the agent's glyph; a muted line with the session's
+title, which opens the session, and when the question closed, relative
+under Today and the clock time under any other day; the question's text,
+clamped to three lines with **Show more**; and one line, led by a status
+dot, on what was decided: "You answered: <label>" (another member's name
+for theirs, the words for an answer in words, "through <name>" with the
+server's `answered_through`, a connector or the Assistant's grant); an
+answer after the default, with the default it took; "Went ahead on its
+default: <label>"; who dismissed it; "Not answered here: the session got a
+prompt or reported again" for a superseded one; any other state as the
+server names it. "Its pick: <label>" follows, muted, when the session
+picked otherwise. An answer has the done tone, a default the held tone,
+and a question closed without an answer the closed tone. There are no
+answer buttons. **Load more** reads the page after the last one's `next`,
+and a read on an event keeps the older pages already loaded, less any
+question the fresh page moved up. Two skeletons show while the first page
+loads; a failed read is a failed-tone callout, "Could not read past
+questions", with the server's error and **Retry**, and a server that
+answers `-32601` gets "This server does not keep past questions" with the
+server's error and "Update the server to see them." A read that answers
 after the member or server changed is dropped. A gateway without
 `question.history` shows the page as one list, without tabs.
 

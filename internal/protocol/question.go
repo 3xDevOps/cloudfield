@@ -48,8 +48,9 @@ type QuestionHistoryResult struct {
 // and ClosedAt are RFC 3339. AnswerOption is the option answered or taken
 // as the default, AnswerText an answer in words. AnsweredBy is the member
 // who answered or dismissed it, empty when nobody did. AnsweredThrough
-// names the connector and client that answered, empty for the Cloudfield
-// app and CLI.
+// names the connector and client that answered, or the grant an
+// Assistant's answer passed under; it is empty for the Cloudfield app and
+// CLI and for an Assistant answer a person approved on its card.
 type QuestionHistoryItem struct {
 	RunID           string            `json:"run_id"`
 	WorkspaceID     string            `json:"workspace_id"`

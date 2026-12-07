@@ -45,30 +45,30 @@ function readHistory(...answers: (() => Promise<{ items: QuestionHistoryItem[]; 
   return read
 }
 
-const panel = () => within(screen.getByRole('tabpanel', { name: 'History' }))
+const panel = () => within(screen.getByRole('tabpanel', { name: 'Past questions' }))
 
 describe('Needs you tabs', () => {
   it('are absent on a gateway without question.history', async () => {
     await showNeedsYou({ tab: 'history' }, ['attention.list', 'run.list'])
     await screen.findByText('Nothing needs you')
     expect(screen.queryByRole('tablist')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'See past decisions' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'See past questions' })).toBeNull()
   })
 
-  it('open Waiting, keep the tab in the route, and offer past decisions from an empty Waiting', async () => {
+  it('open Waiting, keep the tab in the route, and offer past questions from an empty Waiting', async () => {
     const read = readHistory(async () => ({ items: [] }))
     await showNeedsYou({})
     expect(screen.getByRole('tab', { name: 'Waiting' }).getAttribute('aria-selected')).toBe('true')
     expect(read).not.toHaveBeenCalled()
-    fireEvent.click(await screen.findByRole('button', { name: 'See past decisions' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'See past questions' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { tab: 'history' } })
-    expect(await panel().findByText('No past decisions yet')).toBeDefined()
+    expect(await panel().findByText('No past questions yet')).toBeDefined()
     expect(read).toHaveBeenCalledWith()
     await userEvent.click(screen.getByRole('tab', { name: 'Waiting' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: {} })
   })
 
-  it('keep an answer typed on Waiting across a look at History', async () => {
+  it('keep an answer typed on Waiting across a look at Past questions', async () => {
     readHistory(async () => ({ items: [] }))
     await showNeedsYou({}, ['*'], [{
       kind: 'ask', run_id: 'run_q', workspace_id: workspace.id, title: 'merge the fix', harness: 'claude', reason: 'Question for you',
@@ -76,9 +76,9 @@ describe('Needs you tabs', () => {
     }])
     fireEvent.click(await screen.findByRole('button', { name: 'Answer in words' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Answer to merge the fix' }), { target: { value: 'after the review' } })
-    await userEvent.click(screen.getByRole('tab', { name: 'History' }))
-    await panel().findByText('No past decisions yet')
-    await userEvent.click(screen.getByRole('tab', { name: 'Waiting1' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Past questions' }))
+    await panel().findByText('No past questions yet')
+    await userEvent.click(screen.getByRole('tab', { name: 'Waiting' }))
     expect((screen.getByRole('textbox', { name: 'Answer to merge the fix' }) as HTMLTextAreaElement).value).toBe('after the review')
   })
 
@@ -90,7 +90,12 @@ describe('Needs you tabs', () => {
 
 describe('History', () => {
   it('says in words what was decided, newest day first', async () => {
-    const earlier = new Date(Date.now() - 5 * 86_400_000).toISOString()
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 7, 12) })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const thisYear = new Date(2026, 11, 1, 9, 5).toISOString()
+    const lastYear = new Date(2025, 2, 4, 15, 30).toISOString()
     readHistory(async () => ({
       items: [
         entry('q-1', 'answered', { answer_option: 'merge', answered_by: bob.id }),
@@ -99,7 +104,8 @@ describe('History', () => {
         entry('q-4', 'defaulted'),
         entry('q-5', 'dismissed', { answered_by: bob.id }),
         entry('q-6', 'superseded'),
-        entry('q-7', 'vanished', { closed_at: earlier }),
+        entry('q-7', 'vanished', { closed_at: thisYear }),
+        entry('q-8', 'defaulted', { closed_at: lastYear }),
       ],
     }))
     await showNeedsYou({ tab: 'history' })
@@ -113,10 +119,17 @@ describe('History', () => {
     expect((await row('q-4')).getByText('Went ahead on its default: Wait for the review')).toBeDefined()
     expect((await row('q-4')).queryByText(/Its pick/)).toBeNull()
     expect((await row('q-5')).getByText('You dismissed it')).toBeDefined()
-    expect((await row('q-6')).getByText('Superseded: the session reported again, or a prompt sent to it took its place')).toBeDefined()
+    expect((await row('q-6')).getByText('Not answered here: the session got a prompt or reported again')).toBeDefined()
     expect((await row('q-7')).getByText('vanished')).toBeDefined()
-    expect(panel().getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent))
-      .toEqual(['Today', new Date(earlier).toLocaleDateString(undefined, { dateStyle: 'medium' })])
+    expect(panel().getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      'Today',
+      new Date(thisYear).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      new Date(lastYear).toLocaleDateString(undefined, { dateStyle: 'medium' }),
+    ])
+    const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    expect((await row('q-1')).getByText('now')).toBeDefined()
+    expect((await row('q-7')).getByText(clock(thisYear))).toBeDefined()
+    expect((await row('q-8')).getByText(clock(lastYear))).toBeDefined()
 
     fireEvent.click((await row('q-1')).getByRole('button', { name: 'session q-1' }))
     expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_q' } })
@@ -145,7 +158,10 @@ describe('History', () => {
       throw new ApiError(200, 'question.history: method not found', codeMethodNotFound)
     })
     await showNeedsYou({ tab: 'history' })
-    expect(await panel().findByText('This server does not keep past decisions. Update the server to see them.')).toBeDefined()
+    const status = await panel().findByRole('status')
+    expect(within(status).getByText('This server does not keep past questions')).toBeDefined()
+    expect(within(status).getByText('question.history: method not found')).toBeDefined()
+    expect(within(status).getByText('Update the server to see them.')).toBeDefined()
   })
 
   it('loads more at the end, and keeps the older pages when a question event reads the first again', async () => {
@@ -165,6 +181,22 @@ describe('History', () => {
     await panel().findByText(/\(q-4\)/)
     expect(panel().getAllByText(/^Merge #12/).map((text) => text.textContent)).toEqual(['q-4', 'q-3', 'q-2', 'q-1'].map((id) => `Merge #12 before its review finishes? (${id})`))
     expect(panel().queryByRole('button', { name: 'Load more' })).toBeNull()
+  })
+
+  it('lists a question once when a refresh moves it up from an older page', async () => {
+    readHistory(
+      async () => ({ items: [entry('q-3', 'defaulted'), entry('q-2', 'defaulted')], next: 'c1' }),
+      async () => ({ items: [entry('q-1', 'defaulted')] }),
+      async () => ({ items: [entry('q-1', 'answered_late', { answer_option: 'merge', answered_by: bob.id }), entry('q-3', 'defaulted')], next: 'c0' }),
+    )
+    await showNeedsYou({ tab: 'history' })
+    await panel().findByText(/\(q-2\)/)
+    fireEvent.click(panel().getByRole('button', { name: 'Load more' }))
+    await panel().findByText(/\(q-1\)/)
+
+    act(() => useStore.getState().noteQuestionEvent())
+    await panel().findByText('You answered after its default was taken: Merge now')
+    expect(panel().getAllByText(/^Merge #12/).map((text) => text.textContent)).toEqual(['q-1', 'q-3', 'q-2'].map((id) => `Merge #12 before its review finishes? (${id})`))
   })
 
   it('drops a read that answers after the identity changed', async () => {

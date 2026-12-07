@@ -31,7 +31,7 @@ describe('Needs you button', () => {
     render(<AppShell />)
     expect(sidebar().getByRole('button', { name: /^Needs you\s*\d+$/ }).textContent).toBe('Needs you2')
     const button = sidebar().getByRole('button', { name: 'Needs you, 2 waiting' })
-    expect(button.textContent).toBe('2')
+    expect(button.parentElement!.textContent).toBe('2')
     expect(button.getAttribute('aria-current')).toBeNull()
 
     fireEvent.click(button)
@@ -46,7 +46,7 @@ describe('Needs you button', () => {
   it('shows no count when nothing waits', async () => {
     await shell([])
     render(<AppShell />)
-    expect(sidebar().getByRole('button', { name: 'Needs you' }).textContent).toBe('')
+    expect(sidebar().getByRole('button', { name: 'Needs you' }).parentElement!.textContent).toBe('')
   })
 
   it('shows for a member who cannot launch, and not on a gateway without attention.list', async () => {

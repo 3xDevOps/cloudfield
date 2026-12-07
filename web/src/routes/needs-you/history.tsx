@@ -24,11 +24,13 @@ interface Shown {
   next?: string
 }
 
-/** A fresh first page, followed by the older pages already loaded when the fresh page's last entry is among them. */
+/** A fresh first page, followed by the older pages already loaded when the fresh page's last entry is among them, less any entry the fresh page moved up. */
 function merged(first: Shown, previous: Shown | null): Shown {
   const last = first.items.at(-1)
   const at = last && first.next && previous ? previous.items.findIndex((item) => item.question.id === last.question.id) : -1
-  return at === -1 ? first : { items: [...first.items, ...previous!.items.slice(at + 1)], next: previous!.next }
+  if (at === -1) return first
+  const fresh = new Set(first.items.map((item) => item.question.id))
+  return { items: [...first.items, ...previous!.items.slice(at + 1).filter((item) => !fresh.has(item.question.id))], next: previous!.next }
 }
 
 const startOfDay = (at: number) => new Date(at).setHours(0, 0, 0, 0)
@@ -37,7 +39,8 @@ function dayHeading(iso: string, now: number): string {
   const days = Math.round((startOfDay(now) - startOfDay(Date.parse(iso))) / 86_400_000)
   if (days === 0) return 'Today'
   if (days === 1) return 'Yesterday'
-  return new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' })
+  const at = new Date(iso)
+  return at.toLocaleDateString(undefined, at.getFullYear() === new Date(now).getFullYear() ? { month: 'short', day: 'numeric' } : { dateStyle: 'medium' })
 }
 
 /** What was decided, in words: `who` is "You" or the member who answered or dismissed it. */
@@ -52,16 +55,16 @@ function outcome(item: QuestionHistoryItem, who: string | undefined): { tone: To
     case 'answered_late':
       return { tone: 'done', text: `${who ?? 'Someone'} answered${through} after its default was taken: ${answer}`, detail: `It had gone ahead on its default: ${fallback}` }
     case 'defaulted':
-      return { tone: 'review', text: `Went ahead on its default: ${fallback}` }
+      return { tone: 'held', text: `Went ahead on its default: ${fallback}` }
     case 'dismissed':
       return { tone: 'closed', text: who ? `${who} dismissed it` : 'Dismissed' }
     case 'superseded':
-      return { tone: 'closed', text: 'Superseded: the session reported again, or a prompt sent to it took its place' }
+      return { tone: 'closed', text: 'Not answered here: the session got a prompt or reported again' }
   }
   return { tone: 'neutral', text: q.state }
 }
 
-function Entry({ item }: { item: QuestionHistoryItem }) {
+function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
   const navigate = useStore((s) => s.navigate)
   const viewer = useStore((s) => s.info?.member.id)
   const name = useStore((s) => (item.answered_by ? memberName(s, item.answered_by) : undefined))
@@ -78,12 +81,16 @@ function Entry({ item }: { item: QuestionHistoryItem }) {
       <AgentGlyph agent={item.harness} className="mt-0.5 size-4" />
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-ui-sm">
         <div className="flex min-w-0 items-start gap-2">
-          <Button variant="quiet" onClick={open} className="min-w-0 text-left font-medium whitespace-normal text-text">
-            <span className="line-clamp-2">{item.title}</span>
+          <Button variant="quiet" onClick={open} className="min-w-0 text-left font-normal whitespace-normal">
+            <span className="line-clamp-1">{item.title}</span>
           </Button>
-          <RelativeTime at={item.closed_at} compact className="ml-auto shrink-0 pt-0.5 text-muted tabular-nums" />
+          {today ? <RelativeTime at={item.closed_at} compact className="ml-auto shrink-0 text-muted tabular-nums" /> : (
+            <time dateTime={item.closed_at} className="ml-auto shrink-0 text-muted tabular-nums">
+              {new Date(item.closed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </time>
+          )}
         </div>
-        <Clamped className="max-h-[3lh]"><p className="break-words whitespace-pre-wrap text-muted">{q.text}</p></Clamped>
+        <Clamped className="max-h-[3lh]"><p className="break-words whitespace-pre-wrap text-text">{q.text}</p></Clamped>
         <p className="flex min-w-0 items-start gap-1.5">
           <StatusDot tone={said.tone} className="mt-1" />
           <span className="min-w-0 break-words whitespace-pre-wrap text-text">{said.text}</span>
@@ -101,7 +108,7 @@ export function History() {
   const now = useClock()
   const [shown, setShown] = useState<Shown | null>(null)
   const [error, setError] = useState<string>()
-  const [unsupported, setUnsupported] = useState(false)
+  const [unsupported, setUnsupported] = useState<string>()
   const [attempt, setAttempt] = useState(0)
   const [more, setMore] = useState<{ busy: boolean; error?: string }>({ busy: false })
   useEffect(() => {
@@ -114,7 +121,7 @@ export function History() {
       },
       (err) => {
         if (!current) return
-        if (err instanceof ApiError && err.code === codeMethodNotFound) setUnsupported(true)
+        if (err instanceof ApiError && err.code === codeMethodNotFound) setUnsupported(message(err))
         else setError(message(err))
       },
     )
@@ -142,12 +149,17 @@ export function History() {
   }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6">
-      {unsupported && <Callout tone="neutral" role="status">This server does not keep past decisions. Update the server to see them.</Callout>}
+      {unsupported && (
+        <Callout tone="neutral" role="status" title="This server does not keep past questions">
+          <p>{unsupported}</p>
+          <p>Update the server to see them.</p>
+        </Callout>
+      )}
       {error && (
         <Callout
           tone="failed"
           role="alert"
-          title="Could not read past decisions"
+          title="Could not read past questions"
           className="mb-3"
           actions={(
             <Button
@@ -172,14 +184,14 @@ export function History() {
         </div>
       )}
       {shown?.items.length === 0 && !shown.next && (
-        <EmptyState title="No past decisions yet" className="py-10">
+        <EmptyState title="No past questions yet" className="py-10">
           Each question your sessions ask you shows up here once it closes, with what was decided.
         </EmptyState>
       )}
       {days.map(({ day, items }) => (
         <div key={day} className="mb-4">
           <SectionLabel as="h2" className="px-1 pb-1">{day}</SectionLabel>
-          <InsetList>{items.map((item) => <Entry key={item.question.id} item={item} />)}</InsetList>
+          <InsetList>{items.map((item) => <Entry key={item.question.id} item={item} today={day === 'Today'} />)}</InsetList>
         </div>
       ))}
       {shown?.next && (

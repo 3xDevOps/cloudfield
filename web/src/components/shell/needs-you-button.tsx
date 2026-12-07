@@ -1,6 +1,5 @@
 import { Bell } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { CountBadge } from '@/components/ui/count-badge'
 import { cn } from '@/lib/utils'
 import { useAttentionSupported } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
@@ -14,18 +13,24 @@ export function NeedsYouButton({ variant = 'ghost' }: { variant?: 'ghost' | 'sec
   const current = useStore((s) => s.route.name === 'needs-you')
   const navigate = useStore((s) => s.navigate)
   if (!supported) return null
-  const name = count > 0 ? `Needs you, ${count} waiting` : 'Needs you'
   return (
-    <Button
-      variant={variant}
-      aria-label={name}
-      hint={name}
-      aria-current={current ? 'page' : undefined}
-      className={cn('px-1.5 coarse:px-3.5', current && 'bg-selection text-text')}
-      onClick={() => !current && navigate('needs-you')}
-    >
-      <Bell className="size-4" />
-      {count > 0 && <CountBadge>{count}</CountBadge>}
-    </Button>
+    <span className="relative shrink-0">
+      <Button
+        variant={variant}
+        size="icon"
+        label={count > 0 ? `Needs you, ${count} waiting` : 'Needs you'}
+        hint="Needs you"
+        aria-current={current ? 'page' : undefined}
+        className={cn(current && 'bg-selection text-text')}
+        onClick={() => !current && navigate('needs-you')}
+      >
+        <Bell />
+      </Button>
+      {count > 0 && (
+        <span aria-hidden className="pointer-events-none absolute bottom-1/2 left-1/2 inline-flex h-4 min-w-4 translate-x-0.5 -translate-y-0.5 items-center justify-center rounded-chip bg-state-needs-you px-1 text-ui-xs leading-none font-semibold text-canvas tabular-nums">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+    </span>
   )
 }

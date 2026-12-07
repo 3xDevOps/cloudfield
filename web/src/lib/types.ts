@@ -149,7 +149,7 @@ export interface QuestionHistoryItem {
   answer_text?: string
   /** The member who answered or dismissed it. */
   answered_by?: string
-  /** The connector the answer came through; absent for the app and the CLI. */
+  /** The connector that answered, or the grant an Assistant's answer passed under; absent for the app, the CLI and an Assistant answer a person approved. */
   answered_through?: string
 }
 
