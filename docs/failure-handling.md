@@ -2685,21 +2685,28 @@ and keeps it until the session is deleted; showing it in the dashboard and
 retrying it from there follows in #2377. The disk is
 `<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
 prepared disk, with the checkout in `checkout/`
-([vm-guest.md](vm-guest.md#checkouts)). An admin reads it on the server as
-root with `qemu-nbd` from `qemu-utils`, which the server's VM setup
-installs, and copies its commits out as a bundle:
+([vm-guest.md](vm-guest.md#checkouts)). An admin copies its commits out
+without mounting it: `qemu-img` (from `qemu-utils`, which the server's VM
+setup installs) makes a raw copy, `debugfs` (from `e2fsprogs`) copies only
+the checkout's objects and refs into a new bare repository, and git runs as
+the admin's own user on that repository, never on the checkout's:
 
 ```sh
-sudo modprobe nbd
-sudo qemu-nbd --read-only --connect=/dev/nbd0 /var/lib/aether/checkouts/<run-id>/disk.qcow2
-sudo mount -o ro,noload /dev/nbd0 /mnt
-sudo git -c safe.directory='*' -C /mnt/checkout log --oneline -5
-sudo git -c safe.directory='*' -C /mnt/checkout bundle create /tmp/<run-id>.bundle --all
-sudo umount /mnt
-sudo qemu-nbd --disconnect /dev/nbd0
+sudo qemu-img convert -O raw /var/lib/aether/checkouts/<run-id>/disk.qcow2 /tmp/<run-id>.img
+sudo chown "$USER" /tmp/<run-id>.img
+mkdir /tmp/<run-id>.git
+debugfs -R 'rdump /checkout/.git/objects /checkout/.git/refs /tmp/<run-id>.git' /tmp/<run-id>.img
+debugfs -R 'dump /checkout/.git/packed-refs /tmp/<run-id>.git/packed-refs' /tmp/<run-id>.img
+find /tmp/<run-id>.git -type l -delete
+rm -f /tmp/<run-id>.git/objects/info/alternates
+git init --quiet --bare /tmp/<run-id>.git
+git --git-dir=/tmp/<run-id>.git --no-pager log --oneline --all -5
+git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 ```
 
-`git fetch /tmp/<run-id>.bundle` in any clone then brings the commits in.
+The second `debugfs` command reports an error when the checkout has no
+`packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
+clone then brings the commits in.
 `cloudfield delete <session-id>` discards the disk with the session.
 To give up the history instead, delete the session with **Delete run** or
 `cloudfield delete <session-id>`, which removes the checkout with its
