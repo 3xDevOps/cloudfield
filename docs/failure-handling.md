@@ -2611,33 +2611,38 @@ through the checkout.
 
 While the checkout is there, git reads its objects from
 `checkouts/<run-id>.diffsnap/checked-objects/objects/`, which the server
-brings up to date before each read. It copies the checkout's new loose
-objects once each hashes to its name and, packed together, they pass `git
-index-pack --fsck-objects` under those names; one that does not fails that
-session's reads with `the checkout's object file <id> holds object
-<other-id>` or git's error until the file goes or is fixed. It takes a pack once per file: a pack with the same bytes as a pack of
-the workspace repository is linked from the repository with that pack's own
-index, and any other is indexed again with `git index-pack --fsck-objects`;
-the checkout's `.idx`, `.rev` and `.bitmap` are never read. Indexing checks
-that each object is named by its content and well-formed, not that the
-objects it links to exist, so packs from a shallow fetch, a partial clone or
-`git fetch --filter` are taken (not in a workspace with fsck severities, see
-[teams.md](teams.md)); a read that needs an object no store holds fails with
-git's error. A pack index-pack refuses, such as a damaged one, fails that
-session's reads with `index-pack <option> of the checkout's pack: <git's
-error>` until the pack changes. A pack whose bases are in
-another pack is indexed after that one. Indexing runs apart from the
-read that asked for it, one pack at a time per session and at most two on
-the server, in the order they were asked for, each with one thread. It is
-not bound by a read's deadline and runs once per pack; for 5 seconds from
-its start reads wait for it, then they fail with `the session's objects are
-being checked; try again when the check ends` until it ends. Evidence
-capture and checkout removal, which hold every session's operations while
-they run, check nothing themselves: they take what an update before them
-checked and fail at once with that error on a loose object or pack not yet
-checked, which the update before the next try checks. Each copy, and
-each pack indexed, needs its size plus 128 MiB free on that disk beyond
-other writes in progress. Otherwise that session's snapshots, diffs and
+brings up to date before each read. No object reaches git before the server
+checks it. A loose object is copied once it hashes to its name, and the new
+ones are packed together and indexed. A pack with the same bytes as a pack
+of the workspace repository is linked from the repository with that pack's
+own index; any other is indexed again with `git index-pack`, never reading
+the checkout's `.idx`, `.rev` or `.bitmap`. The check is `git fsck
+--strict` of the new objects alone. With git 2.43 it refuses `nulInHeader`,
+`unterminatedHeader`, `badObjectSha1`, `badParentSha1`, `badTree`,
+`badTreeSha1`, `badType`, `duplicateEntries`, `missingAuthor`,
+`missingCommitter`, `missingObject`, `missingTag`, `missingTagEntry`,
+`missingTree`, `missingType`, `missingTypeEntry`, `multipleAuthors`,
+`treeNotSorted`, `unknownType`, `emptyName`, `fullPathname`, `hasDot`,
+`hasDotdot`, `hasDotgit`, `nullSha1` and `largePathname`, and an object git
+cannot read. It ignores the rest: the lookups of objects another names
+(`gitmodulesMissing`, `gitattributesMissing`), so packs from a shallow
+fetch, a partial clone or `git fetch --filter` are taken, and the checks of
+dates, time zones, names, emails, file modes, `.gitmodules` and
+`.gitattributes`, unless the workspace sets them ([teams.md](teams.md)). A
+read that needs an object no store holds fails with git's error. A refused
+object fails that session's reads with `the server refused an object of the
+checkout: <git's error>` until its file changes or goes. Checks run apart
+from reads, one pack at a time per session and at most two on the server,
+in the order asked, each with one thread. A pack's check is not bound by a
+read's deadline and runs once; for 5 seconds from its start reads wait for
+it, then they fail with `the session's objects are being checked; try again
+when the check ends` until it ends. Evidence capture and checkout removal,
+which hold every session's operations, check nothing themselves and fail at
+once with that error on an object not yet checked. Cleanup that meets a
+refused object, or one not yet checked, keeps the checkout as for
+unpublished commits, with `keep the checkout of session <run-id>: <the
+error>` as its reason. Each copy, and each pack indexed, needs its size
+plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of
 <folder> has <n> bytes free`; free space on that disk and the next one
 succeeds. Files the checkout no longer holds leave after what it holds now

@@ -611,7 +611,7 @@ func linkObjectFile(ctx context.Context, src *os.Root, name, dst string, copies 
 		return false, err
 	}
 	if copies.check != nil && copies.locked {
-		err = fmt.Errorf("gitengine: %w", errObjectsChecking)
+		err = fmt.Errorf("gitengine: %w", ErrObjectsChecking)
 	} else if copies.check != nil {
 		err = checkLoose(ctx, in, dst, copies)
 	} else {

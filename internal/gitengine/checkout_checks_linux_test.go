@@ -438,8 +438,8 @@ func TestReadsWhileAPackIsCheckedSaySo(t *testing.T) {
 	release := holdCheckTurns(t, e)
 	start := time.Now()
 	_, err := e.RunPatch(t.Context(), readerRun, PatchRequest{})
-	if !errors.Is(err, errObjectsChecking) {
-		t.Fatalf("RunPatch while the pack waits = %v, want %v", err, errObjectsChecking)
+	if !errors.Is(err, ErrObjectsChecking) {
+		t.Fatalf("RunPatch while the pack waits = %v, want %v", err, ErrObjectsChecking)
 	}
 	if took := time.Since(start); took > checkWait+2*time.Second {
 		t.Fatalf("RunPatch waited %s", took)
@@ -453,7 +453,7 @@ func TestReadsWhileAPackIsCheckedSaySo(t *testing.T) {
 			}
 			return
 		}
-		if err = patchErr; !errors.Is(err, errObjectsChecking) {
+		if err = patchErr; !errors.Is(err, ErrObjectsChecking) {
 			t.Fatalf("RunPatch once the check had its turn: %v", err)
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -480,8 +480,8 @@ func TestARefreshUnderTheEngineLocksChecksNothingItself(t *testing.T) {
 	locked := underEngineLocks(t.Context())
 	putFile(t, filepath.Join(checkout, "loose.txt"), "loose\n")
 	runCheckoutGit(t, checkout, "hash-object", "-w", "loose.txt")
-	if took, err := refresh(locked); !errors.Is(err, errObjectsChecking) || took > time.Second {
-		t.Fatalf("locked refresh with an unchecked loose object = %v after %s, want %v at once", err, took, errObjectsChecking)
+	if took, err := refresh(locked); !errors.Is(err, ErrObjectsChecking) || took > time.Second {
+		t.Fatalf("locked refresh with an unchecked loose object = %v after %s, want %v at once", err, took, ErrObjectsChecking)
 	}
 	if _, err := refresh(t.Context()); err != nil {
 		t.Fatalf("refresh: %v", err)
@@ -492,13 +492,13 @@ func TestARefreshUnderTheEngineLocksChecksNothingItself(t *testing.T) {
 
 	newPack(t, checkout, 1<<10)
 	release := holdCheckTurns(t, e)
-	if took, err := refresh(locked); !errors.Is(err, errObjectsChecking) || took > time.Second {
-		t.Fatalf("locked refresh while the pack waits = %v after %s, want %v at once", err, took, errObjectsChecking)
+	if took, err := refresh(locked); !errors.Is(err, ErrObjectsChecking) || took > time.Second {
+		t.Fatalf("locked refresh while the pack waits = %v after %s, want %v at once", err, took, ErrObjectsChecking)
 	}
 	release()
 	var err error
 	for range 100 {
-		if _, err = refresh(t.Context()); !errors.Is(err, errObjectsChecking) {
+		if _, err = refresh(t.Context()); !errors.Is(err, ErrObjectsChecking) {
 			break
 		}
 	}
@@ -575,7 +575,7 @@ func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
 		until(name+" while its pack waits",
 			func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || !holds(p, name) },
 			func(p events.RunDiffPayload) bool {
-				return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, errObjectsChecking.Error())
+				return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, ErrObjectsChecking.Error())
 			})
 		release()
 		until(name+" once its pack passed",
@@ -607,7 +607,7 @@ func TestAShallowFetchPackIsChecked(t *testing.T) {
 	runCheckoutGit(t, checkout, "checkout", "-q", "FETCH_HEAD", "--", "ahead-2.txt")
 	var patch Patch
 	for range 100 {
-		if patch, err = e.RunPatch(t.Context(), readerRun, PatchRequest{}); !errors.Is(err, errObjectsChecking) {
+		if patch, err = e.RunPatch(t.Context(), readerRun, PatchRequest{}); !errors.Is(err, ErrObjectsChecking) {
 			break
 		}
 	}
@@ -624,7 +624,7 @@ func checkedGit(t *testing.T, e *Engine, checkout string, args ...string) (strin
 	t.Helper()
 	for {
 		out, err := e.gitCheckout(t.Context(), readerRun, checkout, args...)
-		if !errors.Is(err, errObjectsChecking) {
+		if !errors.Is(err, ErrObjectsChecking) {
 			return out, err
 		}
 	}
@@ -869,13 +869,12 @@ func TestARefusedLooseObjectFailsReadsUntilItGoes(t *testing.T) {
 	}
 }
 
-// badDateCommit writes into the checkout a loose commit whose author date
-// git's fsck refuses, and returns its id.
-func badDateCommit(t *testing.T, checkout string) string {
+// rawObject writes into the checkout a loose object of kind holding body,
+// as git would not, and returns its id.
+func rawObject(t *testing.T, checkout, kind, body string) string {
 	t.Helper()
-	tree := runCheckoutGit(t, checkout, "rev-parse", "HEAD^{tree}")
-	write := exec.Command("git", "-C", checkout, "hash-object", "--literally", "-w", "-t", "commit", "--stdin")
-	write.Stdin = strings.NewReader("tree " + tree + "\nauthor Test <test@example.com> notadate +0000\ncommitter Test <test@example.com> 1700000000 +0000\n\nbad date\n")
+	write := exec.Command("git", "-C", checkout, "hash-object", "--literally", "-w", "-t", kind, "--stdin")
+	write.Stdin = strings.NewReader(body)
 	out, err := write.Output()
 	if err != nil {
 		t.Fatalf("git hash-object: %v", err)
@@ -883,65 +882,137 @@ func badDateCommit(t *testing.T, checkout string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestTheCheckoutsOwnFsckSettingsChangeNothing sets fsck severities in the
-// checkout's own .git/config, in a workspace that sets none: a loose
-// commit with a bad date is still refused.
-func TestTheCheckoutsOwnFsckSettingsChangeNothing(t *testing.T) {
-	e, checkout := checkedCheckout(t)
-	runCheckoutGit(t, checkout, "config", "fetch.fsckObjects", "true")
-	runCheckoutGit(t, checkout, "config", "fetch.fsck.badDate", "ignore")
-	runCheckoutGit(t, checkout, "config", "fsck.badDate", "ignore")
-	bad := badDateCommit(t, checkout)
-	if _, err := checkedGit(t, e, checkout, "cat-file", "-t", bad); err == nil || !strings.Contains(err.Error(), "badDate") {
-		t.Fatalf("cat-file -t %s = %v, want the check's badDate", bad, err)
+// badTimezoneCommit writes into the checkout a loose commit whose time
+// zone git's fsck refuses by default, and returns its id.
+func badTimezoneCommit(t *testing.T, checkout string) string {
+	t.Helper()
+	tree := runCheckoutGit(t, checkout, "rev-parse", "HEAD^{tree}")
+	return rawObject(t, checkout, "commit", "tree "+tree+"\nauthor Test <test@example.com> 1700000000 +99999\ncommitter Test <test@example.com> 1700000000 +99999\n\nbad time zone\n")
+}
+
+// packLoose packs the checkout's loose objects named ids into a new pack
+// and removes them.
+func packLoose(t *testing.T, checkout string, ids ...string) {
+	t.Helper()
+	pack := exec.Command("git", "-C", checkout, "pack-objects", "-q", filepath.Join(checkout, ".git", "objects", "pack", "pack"))
+	pack.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
+	if out, err := pack.CombinedOutput(); err != nil {
+		t.Fatalf("git pack-objects: %v: %s", err, out)
+	}
+	for _, id := range ids {
+		if err := os.Remove(filepath.Join(checkout, ".git", "objects", id[:2], id[2:])); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// TestAWorkspaceWithFsckSeveritiesRefusesAShallowPackUntilItGoes sets
-// fsck severities in the workspace repository and fetches a shallow pack
-// into a watched checkout: the diff is not current, with git's error,
-// until the pack goes.
-func TestAWorkspaceWithFsckSeveritiesRefusesAShallowPackUntilItGoes(t *testing.T) {
+// TestTheCheckoutsOwnFsckSettingsChangeNothing sets fsck severities in the
+// checkout's own .git/config, in a workspace that sets none: a loose tree
+// listing .git is still refused.
+func TestTheCheckoutsOwnFsckSettingsChangeNothing(t *testing.T) {
 	e, checkout := checkedCheckout(t)
+	runCheckoutGit(t, checkout, "config", "fetch.fsckObjects", "true")
+	runCheckoutGit(t, checkout, "config", "fetch.fsck.hasDotgit", "ignore")
+	runCheckoutGit(t, checkout, "config", "fsck.hasDotgit", "ignore")
+	bad := plantLoose(t, checkout, dotGitTree(t, runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+	if _, err := checkedGit(t, e, checkout, "cat-file", "-t", bad); err == nil || !strings.Contains(err.Error(), "hasDotgit") {
+		t.Fatalf("cat-file -t %s = %v, want the check's hasDotgit", bad, err)
+	}
+}
+
+// TestAPackWithABadTimeZoneIsTaken puts a commit with a bad time zone into
+// the checkout as a pack: it reads, unless the workspace repository raises
+// badTimezone to an error, and then reads fail with git's error.
+func TestAPackWithABadTimeZoneIsTaken(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	bad := badTimezoneCommit(t, checkout)
+	packLoose(t, checkout, bad)
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", bad); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s = %q, %v", bad, kind, err)
+	}
+
+	e, checkout = checkedCheckout(t)
 	repo, err := e.repoPath(readerWS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runCheckoutGit(t, repo, "config", "fetch.fsckObjects", "true")
-	runCheckoutGit(t, repo, "config", "fetch.fsck.badDate", "ignore")
-	until := watchDiffs(t, e)
-	any := func(events.RunDiffPayload) bool { return true }
-	putFile(t, filepath.Join(checkout, "seen.txt"), "seen\n")
-	until("first change", any, func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen.txt") })
+	runCheckoutGit(t, repo, "config", "fetch.fsck.badTimezone", "error")
+	bad = badTimezoneCommit(t, checkout)
+	packLoose(t, checkout, bad)
+	if _, err = checkedGit(t, e, checkout, "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "badTimezone") {
+		t.Fatalf("cat-file -t %s in a workspace refusing bad time zones = %v", bad, err)
+	}
+}
 
+// TestAPackWithABadTreeEntryIsRefused puts a tree whose entries are out of
+// order into the checkout as a pack: reads fail with git's error.
+func TestAPackWithABadTreeEntryIsRefused(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	blob, err := hex.DecodeString(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(name string) string { return "100644 " + name + "\x00" + string(blob) }
+	bad := rawObject(t, checkout, "tree", entry("b.txt")+entry("a.txt"))
+	packLoose(t, checkout, bad)
+	if _, err = checkedGit(t, e, checkout, "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "treeNotSorted") {
+		t.Fatalf("cat-file -t %s = %v, want the check's treeNotSorted", bad, err)
+	}
+}
+
+// TestAFilteredPackMissingItsAttributesIsTaken clones, without blobs, a
+// main whose tree holds .gitattributes and puts the clone's pack into the
+// checkout: its commits read.
+func TestAFilteredPackMissingItsAttributesIsTaken(t *testing.T) {
+	e, checkout := checkedCheckout(t)
 	ahead, _ := aheadOfMain(t, e)
-	before, err := filepath.Glob(filepath.Join(checkout, ".git", "objects", "pack", "*"))
-	if err != nil {
-		t.Fatal(err)
+	putFile(t, filepath.Join(ahead, ".gitattributes"), "*.bin binary\n")
+	gitFileTest(t, ahead, "add", ".gitattributes")
+	gitFileTest(t, ahead, append(strings.Fields(testAuthor), "commit", "-q", "-m", "attributes")...)
+	main := runCheckoutGit(t, ahead, "rev-parse", "HEAD")
+	runCheckoutGit(t, checkout, "remote", "add", "ahead", "file://"+ahead)
+	runCheckoutGit(t, checkout, "-c", "fetch.unpackLimit=1", "fetch", "-q", "--filter=blob:none", "ahead", "main")
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", main); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s = %q, %v", main, kind, err)
 	}
-	runCheckoutGit(t, checkout, "-c", "fetch.unpackLimit=1", "fetch", "-q", "--depth=1", "file://"+ahead, "main")
-	putFile(t, filepath.Join(checkout, "seen-2.txt"), "seen\n")
-	until("a shallow pack",
-		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || !holds(p, "seen-2.txt") },
-		func(p events.RunDiffPayload) bool {
-			return p.NotCurrent != nil && strings.Contains(p.NotCurrent.Error, "index-pack --strict=baddate=ignore of the checkout's pack") &&
-				strings.Contains(p.NotCurrent.Error, "did not receive expected object")
-		})
+}
 
-	after, err := filepath.Glob(filepath.Join(checkout, ".git", "objects", "pack", "*"))
-	if err != nil {
-		t.Fatal(err)
+// TestARefusedCheckoutIsKeptAtRemoval removes the checkout of a session
+// holding a refused pack, and of one holding a loose file that is no
+// object: each removal keeps the checkout with the refusal as its reason.
+func TestARefusedCheckoutIsKeptAtRemoval(t *testing.T) {
+	cases := map[string]func(t *testing.T, checkout string) string{
+		"a refused pack": func(t *testing.T, checkout string) string {
+			bad := plantLoose(t, checkout, dotGitTree(t, runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+			packLoose(t, checkout, bad)
+			return "hasDotgit"
+		},
+		"a loose file that is no object": func(t *testing.T, checkout string) string {
+			putFile(t, filepath.Join(checkout, ".git", "objects", "ab", strings.Repeat("cd", 19)), "no object\n")
+			return "read the checkout's object"
+		},
 	}
-	for _, file := range after {
-		if !slices.Contains(before, file) {
-			if err = os.Remove(file); err != nil {
-				t.Fatal(err)
+	for name, plant := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, checkout := checkedCheckout(t)
+			readerSnapshot(t, e, checkout)
+			want := plant(t, checkout)
+			var err error
+			for range 100 {
+				if err = e.RemoveRunCheckout(t.Context(), readerRun); !errors.Is(err, ErrObjectsChecking) {
+					break
+				}
 			}
-		}
+			if !errors.Is(err, ErrCheckoutKept) || !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) ||
+				strings.Contains(err.Error(), ErrCheckoutKept.Error()) {
+				t.Fatalf("RemoveRunCheckout = %v, want the checkout kept with the check's %q as the reason", err, want)
+			}
+			if _, statErr := os.Stat(checkout); statErr != nil {
+				t.Fatalf("the checkout went: %v", statErr)
+			}
+		})
 	}
-	until("the shallow pack gone",
-		func(p events.RunDiffPayload) bool { return p.NotCurrent != nil || holds(p, "seen-2.txt") },
-		func(p events.RunDiffPayload) bool { return p.NotCurrent == nil && holds(p, "seen-2.txt") })
 }
 
 // TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every
@@ -954,7 +1025,7 @@ func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
 		}
 	}
 	got := make(chan string, 2)
-	for _, name := range []string{"first", "second"} {
+	for i, name := range []string{"first", "second"} {
 		go func() {
 			if err := turns.take(t.Context()); err == nil {
 				got <- name
@@ -964,7 +1035,7 @@ func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
 			turns.mu.Lock()
 			waiting := len(turns.waiting)
 			turns.mu.Unlock()
-			if waiting == map[string]int{"first": 1, "second": 2}[name] {
+			if waiting == i+1 {
 				break
 			}
 			time.Sleep(time.Millisecond)
@@ -1036,7 +1107,7 @@ func TestAPackCheckLongerThanARefreshRunsOnce(t *testing.T) {
 			}
 			return
 		}
-		if !errors.Is(err, errObjectsChecking) && !errors.Is(err, context.DeadlineExceeded) {
+		if !errors.Is(err, ErrObjectsChecking) && !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("refresh: %v", err)
 		}
 	}

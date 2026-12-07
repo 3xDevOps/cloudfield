@@ -770,17 +770,26 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		// fast-forward.
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
-	if err != nil && !errors.Is(err, ErrRepoNotFound) {
-		f := &FinalFailure{Err: fmt.Errorf("gitengine: keep the checkout of session %s, %w: %w", run, ErrCheckoutKept, err)}
-		f.Key, f.Branch, f.Outcome = run, meta.Branch, domain.PublishCheckoutKept
-		return f
+	if errors.Is(err, ErrObjectsRefused) || errors.Is(err, ErrObjectsChecking) {
+		err = checkoutKept{fmt.Errorf("gitengine: keep the checkout of session %s: %w", run, err)}
+	} else if err != nil && !errors.Is(err, ErrRepoNotFound) {
+		err = fmt.Errorf("gitengine: keep the checkout of session %s, %w: %w", run, ErrCheckoutKept, err)
+	} else {
+		return nil
 	}
-	return nil
+	f := &FinalFailure{Err: err}
+	f.Key, f.Branch, f.Outcome = run, meta.Branch, domain.PublishCheckoutKept
+	return f
 }
 
 // ErrCheckoutKept is the error of a checkout removal that keeps the
 // checkout because its commits are not published.
 var ErrCheckoutKept = errors.New("whose commits are not published")
+
+type checkoutKept struct{ error }
+
+func (checkoutKept) Is(target error) bool { return target == ErrCheckoutKept }
+func (k checkoutKept) Unwrap() error      { return k.error }
 
 // publishedBySession reports whether tip is the session's own: the fork
 // point the server made its branch at, the last tip a publish of the

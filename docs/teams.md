@@ -429,14 +429,10 @@ too, and an ended session's cleanup keeps its checkout and tries again on a
 later pass. Neither limit has a setting. When the
 workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
 on, a publish checks the session's objects as a fetch would, with the
-repository's `fetch.fsck.<msg-id>` severities. With severities set, it
-checks the checkout's objects with `git index-pack --strict=<severities>`,
-which needs every object they link to: a pack from a shallow or filtered
-fetch, or a partial clone, fails the session's diffs with `index-pack
---strict=<severities> of the checkout's pack: <git's error>` and shows its
-diff as not current until the pack leaves `.git/objects/pack`. git 2.44 and
-later take these severities with `--fsck-objects` too; the server uses
-`--strict`. A refused publish of one repository does not stop the others.
+repository's `fetch.fsck.<msg-id>` severities. These severities also
+apply over the server's own when it checks a container checkout's objects
+([failure-handling.md](failure-handling.md)). A refused publish of one
+repository does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
