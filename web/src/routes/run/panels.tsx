@@ -11,7 +11,6 @@ import type { FrameTile } from '@/routes/run'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { minRunPanelWidth } from '@/store/ui'
 
 /** Top to bottom in the column, and left to right in the header: the Terminal last, as in an editor. */
 export const panelOrder: RunView[] = ['changes', 'files', 'browser', 'terminal']
@@ -56,7 +55,7 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
     return (
       <Menu onOpenChange={(open) => !open && onArrow(null)}>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="icon" label="Panels" hint="Panels" className="aria-expanded:bg-hover-chrome aria-expanded:text-text">
+          <Button variant="ghost" size="icon" label="Panels" hint="Panels" data-panel="" className="aria-expanded:bg-hover-chrome aria-expanded:text-text">
             <PanelsRightBottom aria-hidden />
           </Button>
         </MenuTrigger>
@@ -66,7 +65,7 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
             const arrow = arrows[item]
             const own = item === main
             return (
-              <MenuCheckboxItem key={item} checked={shown.includes(item)} disabled={own} title={arrow?.where} onCheckedChange={() => onToggle(item)} {...arrowHandlers(arrow, onArrow)}>
+              <MenuCheckboxItem key={item} data-panel={item} checked={shown.includes(item)} disabled={own} title={arrow?.where} onCheckedChange={() => onToggle(item)} {...arrowHandlers(arrow, onArrow)}>
                 <Icon aria-hidden />
                 {runViewLabel[item]}
                 {own && <span className="ml-auto text-ui-sm text-muted">Main view</span>}
@@ -94,6 +93,7 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
             hint={own ? `${runViewLabel[item]} is this tile's main view` : arrow && `${runViewLabel[item]}\n${arrow.where}`}
             aria-pressed={pressed}
             aria-disabled={own || undefined}
+            data-panel={item}
             className={cn('relative', lifted === item && 'outline-1 -outline-offset-1 outline-control outline-dashed')}
             onPointerDown={own ? undefined : dragFrom({ runId, view: item })}
             onClick={own ? undefined : () => onToggle(item)}
@@ -114,13 +114,15 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
  * height divides between the panels open in it. Where the main view would
  * fall under its readable width, the column lies over it instead.
  */
-export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay, inset, beside, asked, onClose, onDetach, children }: {
+export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth, overlay, inset, beside, asked, onClose, onDetach, children }: {
   runId: string
   panels: RunView[]
   /** Closed panels that stay mounted, laid out but invisible and inert, so what they hold survives until they open again. */
   kept: RunView[]
   /** The width the main view and the column share, left of the floating assistant. */
   areaWidth: number
+  /** Equal to `maxWidth`, the column has that width and no splitter. */
+  minWidth: number
   maxWidth: number
   overlay: boolean
   /** How far the floating assistant reaches into the tile from its right edge: the column ends where the assistant begins. */
@@ -171,7 +173,7 @@ export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay,
     const follow = play(root.current!, [{ translate: `${inset - from}px` }, { translate: 'none' }], { duration: '--duration-220', easing: '--ease-sheet' })
     return () => follow.cancel()
   }, [inset])
-  const width = Math.max(Math.min(preferred, maxWidth), Math.min(minRunPanelWidth, maxWidth))
+  const width = Math.max(Math.min(preferred, maxWidth), minWidth)
   const share = (view: RunView) => shares[view] ?? startShares[view] ?? 1
   const total = panels.reduce((sum, view) => sum + share(view), 0)
   const height = (view: RunView) => (column.height * share(view)) / total
@@ -188,16 +190,18 @@ export function PanelColumn({ runId, panels, kept, areaWidth, maxWidth, overlay,
         !panels.length && 'invisible absolute inset-y-0 right-0',
       )}
     >
-      <Splitter
-        orientation="vertical"
-        label="Resize panels"
-        value={areaWidth - width}
-        min={areaWidth - maxWidth}
-        max={areaWidth - Math.min(minRunPanelWidth, maxWidth)}
-        onResize={(left) => setWidth(areaWidth - left)}
-        onEven={() => setWidth(areaWidth / 2)}
-        className="inset-y-0 left-0 z-30"
-      />
+      {maxWidth > minWidth && (
+        <Splitter
+          orientation="vertical"
+          label="Resize panels"
+          value={areaWidth - width}
+          min={areaWidth - maxWidth}
+          max={areaWidth - minWidth}
+          onResize={(left) => setWidth(areaWidth - left)}
+          onEven={() => setWidth(areaWidth / 2)}
+          className="inset-y-0 left-0 z-30"
+        />
+      )}
       {panelOrder.filter((view) => panels.includes(view) || kept.includes(view)).map((view) => {
         const Icon = runViewIcon[view]
         const index = panels.indexOf(view)

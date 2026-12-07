@@ -328,23 +328,35 @@ type FoldPart = 'text' | 'pullRequest' | 'panels'
  * The parts a desktop header row has folded to stay inside its width, of `parts` in the order they fold, each with the room it
  * took. A part folds while the row overflows, and while a part after it is folded, so no part stays on screen over one people
  * use more; the last folded comes back once the state's reason, which takes the row's spare room, holds that room again.
- * `taken` measures the room a part on screen takes.
+ * `taken` measures the room a part on screen takes. A part that folds or unfolds with the keyboard on it, in the row or in a
+ * menu the row opened, hands `refocus` the element that left.
  */
-function useRowFold(row: HTMLElement | null, parts: FoldPart[], taken: (part: FoldPart) => number) {
+function useRowFold(row: HTMLElement | null, parts: FoldPart[], taken: (part: FoldPart) => number, refocus: (lost: Element) => void) {
   const [fold, setFold] = useState<Partial<Record<FoldPart, number>>>({})
+  const held = useRef<Element | null>(null)
   const measure = useRef(() => {})
   measure.current = () => {
     if (!row) return
+    const refold = (next: Partial<Record<FoldPart, number>>) => {
+      const active = document.activeElement
+      held.current = active && (row.contains(active) || active.closest('[role=menu]')) ? active : null
+      setFold(next)
+    }
     const overflows = row.scrollWidth > row.clientWidth
     const next = parts.find((part, i) => fold[part] === undefined && (overflows || parts.slice(i + 1).some((later) => fold[later] !== undefined)))
-    if (next) setFold({ ...fold, [next]: taken(next) })
+    if (next) refold({ ...fold, [next]: taken(next) })
     if (next || overflows) return
     const room = row.querySelector<HTMLElement>('[data-slot=state-reason]')!.offsetWidth
     const last = parts.filter((part) => fold[part] !== undefined).at(-1)
     // Two pixels spare keep a part measured a pixel short from folding and unfolding in turn.
-    if (last && room > fold[last]! + 2) setFold({ ...fold, [last]: undefined })
+    if (last && room > fold[last]! + 2) refold({ ...fold, [last]: undefined })
   }
-  useLayoutEffect(() => measure.current())
+  useLayoutEffect(() => {
+    const lost = held.current
+    held.current = null
+    if (lost && !lost.isConnected && document.activeElement === document.body) refocus(lost)
+    measure.current()
+  })
   useLayoutEffect(() => {
     if (!row) return
     const observer = new ResizeObserver(() => measure.current())
@@ -443,6 +455,11 @@ export function RunHeader({
       }
       if (part === 'panels') return panelsRef.current!.offsetWidth - (panelsRef.current!.firstElementChild as HTMLElement).offsetWidth
       return (pullRequestRef.current!.nextElementSibling as HTMLElement).offsetLeft - pullRequestRef.current!.offsetLeft
+    },
+    (lost) => {
+      // A switch that folds hands the keyboard to the Panels menu; the menu, or one of its items, to the same view's switch, else the first.
+      const panel = lost.closest<HTMLElement>('[data-panel]')?.dataset.panel
+      if (panel !== undefined) (header!.querySelector<HTMLElement>(`[data-panel="${panel}"]`) ?? header!.querySelector<HTMLElement>('[data-panel]'))?.focus()
     },
   )
   const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined

@@ -333,8 +333,9 @@ function withPanels({ panels: _, ...tab }: TileTab, panels: RunView[]): TileTab 
  * Rule 1 compares what the named view resolves to, so a view the session does
  * not offer lands on the tab that already shows its fallback. A panel view
  * goes beside the main view `params.main` names, as a history entry's address
- * gives, else beside the tab's own. A new tab with no view named opens the
- * panels `lastPanels` holds that the session still offers.
+ * gives, unless another tab of the session shows it, else beside the tab's
+ * own. A new tab on a panel or with no view named opens the panels
+ * `lastPanels` holds that the session still offers.
  */
 export function routeTiles(layout: TileLayout, params: Record<string, string>, ctx: ViewContext, lastPanels: RunView[] = []): TileLayout {
   const view = isRunView(params.view) ? params.view : undefined
@@ -349,7 +350,8 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
     const kept = params.repo ?? (shown === 'changes' ? undefined : tab.repo)
     const repo = kept ? { repo: kept } : {}
     if (shown && (besideIn(tab) || (panel && shownView(tab, ctx) !== shown))) {
-      const beside = mainNamed ?? own
+      // A main view another tab of the session shows stays there, so no view is drawn twice.
+      const beside = mainNamed && !held.some(({ tab: other }) => other.id !== id && shownView(other, ctx) === mainNamed) ? mainNamed : own
       return withPanels({ id, runId, ...(beside && { view: beside }), ...repo }, [...panels.filter((item) => item !== shown && item !== beside), shown])
     }
     const next = view ?? own
@@ -363,12 +365,13 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
     active[0] ||
     held[0]
   if (!target) {
-    const fresh = { id: randomID('tab'), runId: params.runId }
-    // Beside Chat in either mode: not a remembered Trace, nor a Standard session's terminal, which would take control just to review.
-    if (panel) return addTab(layout, layout.focused, withPanels({ ...fresh, view: mainNamed ?? 'session', ...(params.repo && { repo: params.repo }) }, [shown!]), true)
     const run = ctx.runs[params.runId]
+    // Beside Chat in either mode: not a remembered Trace, nor a Standard session's terminal, which would take control just to review.
+    const fresh = { id: randomID('tab'), runId: params.runId, ...(panel && { view: mainNamed ?? 'session' }) }
     const main = shownView(fresh, ctx)
-    const reopened = !view && run ? lastPanels.filter((item) => item !== main && isPanelView(run, item) && offeredViews(run, ctx.cap).includes(item)) : []
+    const offers = (item: RunView) => item !== main && item !== shown && (run ? isPanelView(run, item) && offeredViews(run, ctx.cap).includes(item) : alwaysPanels.includes(item))
+    if (panel) return addTab(layout, layout.focused, withPanels({ ...fresh, ...(params.repo && { repo: params.repo }) }, [...lastPanels.filter(offers), shown!]), true)
+    const reopened = run ? lastPanels.filter(offers) : []
     return addTab(layout, layout.focused, withPanels(placed(fresh), reopened), true)
   }
   const root = inTile(layout, target.tile.id, (tile) => ({

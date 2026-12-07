@@ -3972,7 +3972,9 @@ moves into **More**, as it does under 560px; and only then do the panel
 switches become one **Panels** menu button. The multiplayer controls keep
 their width. What is folded is always the first parts in that order, and a
 folded part comes back, the last folded first, once the reason's room holds
-what it took.
+what it took. A switch that folds with the keyboard on it hands the keyboard
+to **Panels**, and **Panels** or one of its items that unfolds hands it to the
+same view's switch, else the first.
 
 The header spans the whole tile, above the panels and any docked Details,
 Session tree or subagent inspector, so opening or closing one moves none of
@@ -4103,7 +4105,8 @@ its switch, a button such as **Review**, Chat's changes bar, a file path
 link, the palette, or a localhost link that opens Browser. A switch between
 main views, or a subagent opened, adds an entry. An entry that names a panel
 also names the main view beside it (`&main=`), so Back and Forward return to
-that main view with that panel open. A link's `file`, `line`, `column` and `diff` reach only the panel the
+that main view with that panel open, unless another tab of the session shows
+that main view: the panel's tab then keeps its own. A link's `file`, `line`, `column` and `diff` reach only the panel the
 address names; the other panels get the session alone. Changes keeps the
 repo its tab holds while other views and panels open, until a navigation to
 Changes names another repo, or none, which shows the primary repo.
@@ -4111,10 +4114,11 @@ Changes names another repo, or none, which shows the primary repo.
 Each session's open panels are remembered per signed-in member in
 `runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
 `savedRunPanels` by identity key. Opening, closing or detaching a panel
-updates the entry; closing the session's tab does not. A new tab of a
-loaded session opened with no view named, as from a sidebar row, a card
-title or the next or previous session, reopens the remembered panels the
-session still offers, never its main view. On a desktop, the first load of
+updates the entry; closing the session's tab does not. A new tab of the
+session, as from a sidebar row, a card title, the next or previous session
+or Back to a session switched away from, reopens the remembered panels the
+session still offers, never its main view; before the session list loads,
+only a tab opened on a panel does, limited to Changes, Files and Browser. On a desktop, the first load of
 saved state from before panels (`aether.ui` version 13) turns a chosen
 Changes, Files or Browser view into a remembered panel, and a saved tab on
 one of them, when no other tab of that session is saved, into a tab on the
@@ -4134,12 +4138,15 @@ the width and the heights are kept for every session. Where the tile has no
 room for 560px of main view beside a 320px column, the column lies over the
 main view, raised, with a shadow, leaving at least 240px of it uncovered on its left
 (`uncoveredWidth`, as the floating assistant does) but never under 320px
-wide, and Details, the Session tree and a subagent's inspector dock only
-where that room is left beside them. While the
+wide. Where the tile has no room for those 240px beside 320px, the column
+covers the whole main view, however narrow, and has no "Resize panels",
+rather than leave a strip of it. Details, the Session tree and a subagent's
+inspector dock only where room for 560px of main view beside a 320px column
+is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at
 the assistant's left edge, so both show. The room left of the assistant
-never holds 240px of main view beside a 320px column, so there the column is 320px wide and
-covers the rest of the main view. `TileArea` tells each frame how far its tile's
+never holds 240px of main view beside a 320px column, so there the column
+covers all of that room. `TileArea` tells each frame how far its tile's
 right edge sits from the area's (`FrameTile.right`), so a tile the
 assistant does not reach keeps its column where it was.
 

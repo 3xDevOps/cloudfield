@@ -17,7 +17,7 @@ import { optimisticDeadlineMs } from '@/store/optimistic'
 import { diffSnapshot, initialDiff } from '@/store/diff'
 import { emptyTiles } from '@/store/tiles'
 import { applyEvent } from '@/store/sync'
-import { agentInfo, alice, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
+import { agentInfo, alice, assistantOn, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { ApiError } from '@/lib/api'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
@@ -617,6 +617,19 @@ describe('run frame', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Changes' }))
     expect(screen.getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
     expect(useStore.getState().route.params.view).toBe('changes')
+  })
+
+  it('covers all the room left of a floating assistant, and no more, rather than run past the tile', () => {
+    // A 900px window less the 260px sidebar leaves 640px, over which a 400px assistant floats.
+    atViewport(900)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    const column = screen.getByRole('region', { name: 'Changes' }).parentElement!
+    expect([column.style.width, column.style.marginRight]).toEqual(['240px', '400px'])
+    expect(screen.queryByRole('separator', { name: 'Resize panels' })).toBeNull()
+    expect(document.querySelector('[aria-label="Chat"]')!.closest('[inert]')).not.toBeNull()
+    expect(column.closest('[inert]')).toBeNull()
   })
 })
 
@@ -1595,14 +1608,15 @@ describe('the session composer', () => {
 describe('the desktop header row', () => {
   /**
    * Lays the header row out at `width()` as Chromium would: 500px for what never folds, 300px under 560px where the reason has
-   * gone, 40px for each word of the view menu and the state, 164px for the pull request with its gap, and 118px for the panel
-   * switches or 28px for the Panels menu.
+   * gone, 40px for each word of the view menu and the state, 164px for the pull request with its gap, 64px for a Review button,
+   * and 118px for the panel switches or 28px for the Panels menu.
    */
   function laidOut(width: () => number) {
     const header = () => document.querySelector<HTMLElement>('[data-slot=pane-header]')!
     const needs = () => (width() < 560 ? 300 : 500)
       + (wordsFolded() ? 0 : header().querySelectorAll('[data-fold=text]').length * 40)
       + (pullRequestInRow() ? 164 : 0)
+      + (within(header()).queryByRole('button', { name: 'Review' }) ? 64 : 0)
       + (switchesInRow() ? 118 : 28)
     const row = (node: Element) => node.matches('[data-slot=pane-header]')
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width() : 0 })
@@ -1713,5 +1727,34 @@ describe('the desktop header row', () => {
     expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([false, true, true])
     fireEvent.click(panelSwitch('Changes'))
     expect(panelSwitch('Changes').className).toContain('bg-raised')
+  })
+
+  it('keeps the keyboard on the Panels menu or a switch as the switches fold and unfold under it', async () => {
+    xterm.enabled = false
+    wide()
+    // A teammate's question an earlier case left would take the header's primary from Review.
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    // Review takes the room the switches need, until Changes is shown.
+    let width = 650
+    const resized = laidOut(() => width)
+    follow({ mode: 'acp', acp: true, status: 'needs-attention', state: 'failed', outcome_unseen: true })
+    expect(switchesInRow()).toBe(false)
+    const panels = screen.getByRole('button', { name: 'Panels' })
+    act(() => panels.focus())
+    fireEvent.keyDown(panels, { key: 'Enter' })
+    const changes = screen.getByRole('menuitemcheckbox', { name: 'Changes' })
+    act(() => changes.focus())
+    fireEvent.keyDown(changes, { key: 'Enter' })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(switchesInRow()).toBe(true)
+    expect(document.activeElement).toBe(panelSwitch('Changes'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
+    expect(switchesInRow()).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panels' }))
+
+    width = 2000
+    resized()
+    expect(document.activeElement).toBe(panelSwitch('Changes'))
   })
 })

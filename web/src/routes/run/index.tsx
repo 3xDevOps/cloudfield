@@ -239,7 +239,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const work = row.width - (agentInline && agentID ? agentWidth : 0) - (workflowInline && workflowOpen ? workflowWidth : 0) - (inline && detailsOpen ? detailsWidth : 0)
   // The column sits to the left of a floating assistant over the tile, so both show.
   const aside = Math.max(0, useAssistantFloating() - right)
-  const panelsOver = work - aside < minRunPanelWidth + minReadableWidth
+  const area = Math.max(0, work - aside)
+  const panelsOver = area < minRunPanelWidth + minReadableWidth
+  // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
+  const panelsFill = area < minRunPanelWidth + uncoveredWidth
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
     if (inline) setDetailsPreference(open)
@@ -401,7 +404,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       {mobile && run.mode === 'acp' && view !== 'browser' && view !== 'files' && shared && !keyboard && view !== 'terminal' && <MultiplayerControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* A column that covers all of the main view leaves none of it to reach. */}
+        <div className="flex min-w-0 flex-1 flex-col" inert={panelsFill && open.length > 0}>
         <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
           {visited.has('session') && (
             <TabsContent value="session" aria-label={runViewLabel.session}
@@ -495,8 +499,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             runId={run.id}
             panels={open}
             kept={kept}
-            areaWidth={work - aside}
-            maxWidth={panelsOver ? Math.max(Math.min(minRunPanelWidth, work), work - aside - uncoveredWidth) : work - minReadableWidth}
+            areaWidth={area}
+            minWidth={panelsFill ? area : minRunPanelWidth}
+            maxWidth={panelsFill ? area : area - (panelsOver ? uncoveredWidth : minReadableWidth)}
             overlay={panelsOver}
             inset={aside}
             beside={roomBeside}

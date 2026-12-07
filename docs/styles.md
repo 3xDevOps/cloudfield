@@ -689,7 +689,8 @@ button. A session with a pull request shows
 its number as a muted link and its check state as a ghost
 button led by a `StatusDot`: failed, working, done or neutral. Panels stack
 in a column right of the main view, 480px wide at first and never under
-320px, each under a 32px title row and parted by `--seam` lines. Docked, the
+320px unless it covers all of a narrower main view, or all the room left of
+a floating assistant, each under a 32px title row and parted by `--seam` lines. Docked, the
 column is `--canvas` with a `--seam` left edge; where the main view would
 keep under 560px it lies over it on `--raised` with a `--control-border`
 left edge and `shadow-overlay`, an edge a dark canvas shows where the

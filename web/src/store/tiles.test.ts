@@ -339,6 +339,23 @@ describe('navigating to a session', () => {
     expect(tileList(fresh.root)[0].tabs).toEqual([withPanels(tab(tileList(fresh.root)[0].active, 'run_1', 'trace'), 'changes')])
   })
 
+  it('keeps a tab on its own view when the main view its address names is shown by another tab of the session', () => {
+    const beside = withPanels(tab('a', 'run_1', 'session'), 'changes')
+    for (const start of [
+      layout(split('s', 'row', tile('left', beside), tile('right', tab('b', 'run_1', 'trace'))), 'left'),
+      layout(tile('one', beside, tab('b', 'run_1', 'trace')), 'one'),
+    ]) {
+      expect(tileList(go(start, { runId: 'run_1', view: 'changes', main: 'trace' }).root).flatMap((t) => t.tabs)).toEqual([beside, tab('b', 'run_1', 'trace')])
+    }
+  })
+
+  it('opens a new tab for a panel view with the panels the session last had open that it still offers', () => {
+    const fresh = go(emptyTiles(), { runId: 'run_1', view: 'files', main: 'session' }, context(), ['changes', 'trace', 'files'])
+    expect(tileList(fresh.root)[0].tabs).toEqual([withPanels(tab(tileList(fresh.root)[0].active, 'run_1', 'session'), 'changes', 'files')])
+    const unloaded = go(emptyTiles(), { runId: 'run_9', view: 'files' }, { ...context(), runs: {} }, ['terminal', 'browser'])
+    expect(tileList(unloaded.root)[0].tabs).toEqual([withPanels(tab(tileList(unloaded.root)[0].active, 'run_9', 'session'), 'browser', 'files')])
+  })
+
   it('shows a view a tab keeps as a panel in its place on a phone, which draws no panels', () => {
     const start = layout(tile('one', withPanels(tab('a', 'run_1', 'session'), 'changes', 'files')), 'one')
     const phone = context({}, true)
@@ -359,11 +376,11 @@ describe('navigating to a session', () => {
     expect(tileList(go(start, { runId: 'run_1', view: 'changes', repo: 'all' }).root)[0].tabs[0].repo).toBe('all')
   })
 
-  it('opens a new tab with no view named with the panels the session last had, those it still offers', () => {
+  it('opens a new tab with the panels the session last had, those it still offers, whatever main view it names', () => {
     expect(tileList(go(emptyTiles(), { runId: 'run_1' }, context(), ['files', 'changes']).root)[0].tabs[0]).toMatchObject({ runId: 'run_1', panels: ['files', 'changes'] })
     const ended: ViewContext = { ...context(), runs: runRecords(run({ id: 'run_1', mode: 'acp', acp: true, status: 'merged' })) }
     expect(tileList(go(emptyTiles(), { runId: 'run_1' }, ended, ['browser', 'changes', 'trace']).root)[0].tabs[0]).toMatchObject({ panels: ['changes'] })
-    expect(tileList(go(emptyTiles(), { runId: 'run_1', view: 'trace' }, context(), ['changes']).root)[0].tabs[0]).not.toHaveProperty('panels')
+    expect(tileList(go(emptyTiles(), { runId: 'run_1', view: 'trace' }, context(), ['changes']).root)[0].tabs[0]).toMatchObject({ view: 'trace', panels: ['changes'] })
     expect(tileList(go(emptyTiles(), { runId: 'run_9' }, context(), ['changes']).root)[0].tabs[0]).not.toHaveProperty('panels')
   })
 
@@ -663,6 +680,28 @@ describe('the tiles in the store', () => {
     store.getState().navigate('run', { runId: 'run_2' })
     store.getState().navigate('run', { runId: 'run_1' })
     expect(tabs(store.getState())).toEqual(['run_1+files'])
+  })
+
+  it('reopens every panel a session had open when Back returns to it after a switch', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true }), run({ id: 'run_2' })] }) }))
+    const who = store.getState().identityKey!
+    store.getState().navigate('run', { runId: 'run_1', view: 'changes' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'files' })
+    store.getState().navigate('run', { runId: 'run_2' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'files', main: 'session' })
+    expect(tabs(store.getState())).toEqual(['run_1:session+changes+files'])
+    expect(store.getState().savedRunPanels[who]).toEqual({ run_1: ['changes', 'files'] })
+  })
+
+  it('reopens the panels a session had open when Back returns to an entry naming its main view', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true }), run({ id: 'run_2' })] }) }))
+    store.getState().navigate('run', { runId: 'run_1', view: 'changes' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
+    store.getState().navigate('run', { runId: 'run_2' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
+    expect(tabs(store.getState())).toEqual(['run_1:trace+changes'])
   })
 
   it('leaves the layout alone when a change names a tab the settle closed', async () => {
