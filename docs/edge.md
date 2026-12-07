@@ -648,7 +648,7 @@ messages is applied: owner, ownerless, directory, claim or leave. The edge
 logs:
 
 ```
-relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image)
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>`
 ```
 
 and the server, in its log and after `disconnected since <time>:`, from a
@@ -1435,6 +1435,13 @@ The edge refuses a data directory it cannot use, with the fix in the message:
 ```
 aether-edge: data directory /var/lib/aether-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user aether-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA
 ```
+
+The edge names itself after the command it was started as, except in
+`release-check`. A container whose image has the entrypoint
+`/usr/local/bin/cloudfield-edge` (`docker image inspect --format
+'{{json .Config.Entrypoint}}' <image>`) logs and refuses with
+`cloudfield-edge` where this guide shows `aether-edge`, as in
+`cloudfield-edge: serving`.
 
 #### Verifying an image
 
@@ -2678,7 +2685,7 @@ verify a nightly release: update it once on `beta` or `stable` first.
 
 Without cosign or jq `--check` fails with `cosign not found` or `jq not found`.
 An edge whose image predates `version --json`, `release-check`, `backup` and
-`schema` makes every run exit 1 with `<image>@<digest> predates aether-edge ...`.
+`schema` makes every run exit 1 with `<image>@<digest> predates ...`.
 Upgrade it by hand once ([First upgrade](#first-upgrade)). To be told about
 failures, add `OnFailure=` to the service.
 

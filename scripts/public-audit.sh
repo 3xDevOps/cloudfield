@@ -134,17 +134,6 @@ stays_line 'packaging/systemd/aether\.slice' 'Description=Aether session contain
 stays_line 'internal/serversetup/unit\.go' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/install\.md' # the server, against both installed files
 stays_line 'packaging/systemd/aether-server\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/install\.md' # the server, against the installed unit
 stays_line 'packaging/systemd/aether\.slice' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/install\.md' # the server, against the installed slice
-# Left on 2026-12-03 for the edge's owner to change with an edge release.
-stays_line 'packaging/systemd/aether-edge\.service' 'Description=Aether edge \(sign-in service and relay\)' # systemctl on edge hosts: edge owner, #1421
-stays_line 'packaging/systemd/aether-edge-update\.service' 'Description=Aether edge automatic update' # systemctl on edge hosts: edge owner, #1421
-stays_line 'packaging/systemd/aether-edge-update\.timer' 'Description=Aether edge automatic update window' # systemctl on edge hosts: edge owner, #1421
-stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Description=Aether edge: finish an update a reboot interrupted' # systemctl on edge hosts: edge owner, #1421
-# GitHub redirects these; the rename plan's "Phase 4: the repositories"
-# keeps them under 3xDevOps/Aether.
-stays_line 'packaging/systemd/aether-edge\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md' # systemctl, then GitHub's redirect
-stays_line 'packaging/systemd/aether-edge-update\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
-stays_line 'packaging/systemd/aether-edge-update\.timer' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
-stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
 
 # Hints that still tell a person to type aether or aether-server. Each
 # group is one reason the old spelling must stay, from the pull requests
@@ -212,7 +201,6 @@ stays 'docs/agents\.md' '`aether help agents` if `cloudfield` is not found' # an
 stays 'cmd/aether/register\.go' '"aether server update"' # namesServerUpdate: errors from servers before the rename
 stays 'internal/cli/runssh\.go' '"# Written by `aether ssh-config`\.' # AcceptNewRunHosts: the header of the aether_config v0.10.0 and earlier wrote
 stays 'internal/serversetup/unit\.go' '"aether-server (config set <key> <value>|setup)"' # the server, against the installed unit byte for byte
-stays 'internal/edge/(client/store|service/key)\.go' '"aether (device key|edge)"' # ssh: a key comment
 stays 'cmd/aether-server/update\.go' 'ExecStart does not run `aether-server serve`' # a person reading the unit's ExecStart
 stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the process's command line
 stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process

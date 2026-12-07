@@ -151,6 +151,9 @@ type Config struct {
 	// RegionalProbeInterval overrides edgeproto.PingInterval between two
 	// probes of the regional relays. Zero keeps it.
 	RegionalProbeInterval time.Duration
+	// Command is the name the edge was started as, which the relay's log
+	// tells the operator to run.
+	Command string
 }
 
 const (
@@ -199,6 +202,7 @@ type Relay struct {
 	dir       Directory
 	store     EgressStore
 	budget    int64
+	command   string
 	ctx       context.Context
 	stop      context.CancelCauseFunc
 	flushed   chan struct{}
@@ -370,6 +374,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		dir:               cfg.Directory,
 		store:             cfg.Egress,
 		budget:            cfg.EgressBudget,
+		command:           cfg.Command,
 		flushed:           make(chan struct{}),
 		handshakeTimeout:  handshakeTimeout,
 		attachDeadline:    edgeproto.AttachDeadline,

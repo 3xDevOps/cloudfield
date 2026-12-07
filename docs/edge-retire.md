@@ -779,7 +779,9 @@ You run `aether-edge` and serve a second pair (`--origin-pairs`,
 [edge.md](edge.md#more-than-one-address-pair)) that replaces the old one.
 Set each option in the environment file, never as a flag: an older image
 ignores an unknown variable and refuses an unknown flag. Every refusal below
-is printed as `aether-edge: <text>`, and the edge does not start.
+is printed as `aether-edge: <text>`, or `cloudfield-edge: <text>` by an edge
+started as `cloudfield-edge` ([edge.md](edge.md#in-a-container)), and the
+edge does not start.
 
 The two options name the same pair one after the other, never together.
 These are lines of the systemd environment file, not shell; in Compose

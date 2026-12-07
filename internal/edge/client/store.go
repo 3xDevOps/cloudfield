@@ -116,7 +116,7 @@ func EnsureDeviceKey(dir string) (ssh.Signer, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("generate device key: %w", err)
 	}
-	block, err := ssh.MarshalPrivateKey(private, "aether device key")
+	block, err := ssh.MarshalPrivateKey(private, "cloudfield device key")
 	if err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("marshal device key: %w", err)
