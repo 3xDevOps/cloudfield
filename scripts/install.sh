@@ -329,7 +329,7 @@ replacing=no replaced="" pending=""
 cleanup() {
 	rm -rf "$tmp"
 	if [ "$staged" = yes ]; then
-		for name in $names; do $sudo rm -f "${BIN_DIR}/.${name}.install.$$"; done
+		for name in $names cloudfield cfd; do $sudo rm -f "${BIN_DIR}/.${name}.install.$$"; done
 	fi
 	if [ "$replacing" = yes ]; then
 		echo "cloudfield install: stopped while replacing binaries; now ${VERSION}: ${replaced:-none}; still the previous version: ${pending}" >&2
@@ -831,6 +831,36 @@ else
 	fi
 fi
 
+# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
+# file: writing it moves every name to the new release, while writing at
+# aether would leave cloudfield, and the paths saved as .../cloudfield, on
+# the old one. Any other existing cloudfield or cfd that is aether's file,
+# or a CLI of ours by its Go build info, and is not a link to aether or
+# cloudfield would stay on its release, so it becomes one; a hard link too,
+# since the rename leaves it on the old inode. Reading the file, not
+# running it, keeps macOS from running it as root.
+a="${BIN_DIR}/aether"
+cli_file=aether aliases="cloudfield cfd"
+case "$(readlink "$a" 2>/dev/null)" in cloudfield | "${BIN_DIR}/cloudfield")
+	if [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ]; then
+		cli_file=cloudfield aliases=cfd
+	fi
+	;;
+esac
+relink=""
+case " $names " in
+*" aether "*)
+	for alias in $aliases; do
+		l="${BIN_DIR}/${alias}"
+		case "$(readlink "$l" 2>/dev/null)" in aether | "$a" | cloudfield | "${BIN_DIR}/cloudfield") continue ;; esac
+		if [ -f "$l" ] && { [ "$l" -ef "$a" ] ||
+			LC_ALL=C grep -qiE "$(printf 'path\t')github\\.com/3xdevops/(aether|cloudfield)/cmd/aether\$" "$l" 2>/dev/null; }; then
+			relink="${relink:+$relink }${alias}"
+		fi
+	done
+	;;
+esac
+
 # Every binary is staged beside its destination, on the same filesystem, so
 # each replacement is a rename and a failure leaves the old install whole.
 for name in $names; do
@@ -839,6 +869,16 @@ for name in $names; do
 	$sudo cp "$tmp/$VERSION/${name}-${os}-${arch}" "$stage" || die "cannot write into ${BIN_DIR}"
 	$sudo chmod 0755 "$stage" || die "cannot set the mode of ${stage}"
 done
+for alias in $relink; do
+	$sudo ln -s aether "${BIN_DIR}/.${alias}.install.$$" || die "cannot link ${BIN_DIR}/${alias} to aether; nothing was changed"
+done
+relink_aliases() {
+	for alias in $relink; do
+		$sudo mv -f "${BIN_DIR}/.${alias}.install.$$" "${BIN_DIR}/${alias}" || die "cannot link ${BIN_DIR}/${alias} to aether"
+		say "linked ${BIN_DIR}/${alias} to aether"
+	done
+	relink=""
+}
 # The server goes first: a new CLI next to an old server is refused by it,
 # while an old CLI next to a new server still updates itself.
 order=""
@@ -847,24 +887,20 @@ for name in aether-server aether; do
 done
 pending="$order"
 replacing=yes
-# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
-# file: writing it moves every name to the new release, while writing at
-# aether would leave cloudfield, and the paths saved as .../cloudfield, on
-# the old one.
-cli_file=aether
-if [ -L "${BIN_DIR}/aether" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] &&
-	[ "${BIN_DIR}/aether" -ef "${BIN_DIR}/cloudfield" ]; then
-	cli_file=cloudfield
-fi
 for name in $order; do
 	dest="$name"
 	[ "$name" != aether ] || dest="$cli_file"
+	# Over an aether file, each alias moves onto the old CLI first, so a
+	# failed rename leaves every name on one release; otherwise a link made
+	# before aether is written would run nothing.
+	[ "$name" != aether ] || [ -L "${BIN_DIR}/aether" ] || [ ! -f "${BIN_DIR}/aether" ] || relink_aliases
 	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${dest}" || die "cannot install ${BIN_DIR}/${dest}"
 	replaced="${replaced:+$replaced }${BIN_DIR}/${dest}"
 	pending="${pending#"$name"}"
 	pending="${pending# }"
 	say "installed ${BIN_DIR}/${dest} ${VERSION}"
 done
+relink_aliases
 replacing=no staged=no
 
 # The same relative links internal/selfupdate's Link makes on update. On
@@ -873,15 +909,15 @@ replacing=no staged=no
 # that knows cfd makes it, when it starts or updates.
 pairs="aether:cloudfield aether-server:cloudfield-server"
 [ "$os" = darwin ] || pairs="${pairs} aether:cfd"
-cfd_taken=no
+taken=""
 for pair in $pairs; do
 	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
 	if [ ! -e "${BIN_DIR}/${target}" ]; then
 		continue
 	fi
 	if [ -e "$link" ] || [ -L "$link" ]; then
-		if [ "${pair#*:}" = cfd ] && ! { [ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ]; }; then
-			cfd_taken=yes
+		if [ "$target" = aether ] && ! { { [ -L "$link" ] || [ "${pair#*:}" = "$cli_file" ]; } && [ "$link" -ef "${BIN_DIR}/${target}" ]; }; then
+			taken="${taken:+$taken }${pair#*:}"
 		fi
 		continue
 	fi
@@ -904,7 +940,7 @@ command_name() {
 cli_name=aether
 [ "$os" = darwin ] || cli_name="$(command_name aether cfd)"
 [ "$cli_name" = cfd ] || cli_name="$(command_name aether cloudfield)"
-[ "$cfd_taken" = no ] || say "${BIN_DIR}/cfd is not Cloudfield's, so it was left as it is; type ${cli_name}"
+for name in $taken; do say "${BIN_DIR}/${name} is not Cloudfield's, so it was left as it is; type ${cli_name}"; done
 server_name="$(command_name aether-server cloudfield-server)"
 
 # --- finish that role's setup ------------------------------------------
