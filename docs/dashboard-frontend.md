@@ -5663,7 +5663,9 @@ both what it renders and the overlap set the conflict chips read.
   `run.diff` carries `not_current`, a `failed` `Callout` above the patch
   says "Diff not current since 14:02: " and the server's error, then the
   session's own report as in the changes bar; the next snapshot that
-  succeeds removes it. The view learns of one from before the
+  succeeds removes it. Meanwhile the toolbar's file count ends in "as of
+  13:58", the server's time on the newest `run.diff` that was current.
+  The view learns of one from before the
   page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never

@@ -191,6 +191,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
               publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0)}
+              asOf={notCurrent ? state.checkpoints[0]?.time : undefined}
             />
             <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
           </div>
