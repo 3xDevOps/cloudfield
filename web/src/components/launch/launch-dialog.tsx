@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { toast } from 'sonner'
@@ -33,6 +33,7 @@ import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
 import { useDrag, useReturnFocus } from '@/lib/hooks'
+import { isPress, shortcutLabel } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
 import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
@@ -579,6 +580,14 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
   const launchDisabled = launching || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
 
+  const submitIfReady = () => { if (open && !launchDisabled) void submit() }
+  const launchKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || !isPress(event.nativeEvent, 'launch-submit')) return
+    if (!(event.target instanceof Element) || event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== event.currentTarget) return
+    event.preventDefault()
+    if (!event.repeat) submitIfReady()
+  }
+
   if (!visible) return null
 
   if (phone) {
@@ -586,7 +595,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       <PhoneLaunchSheet
         open={open}
         onClose={discard}
-        onSubmit={() => { if (!dictating) void submit() }}
+        onSubmit={submitIfReady}
+        onKeyDown={launchKeyDown}
         task={task}
         onTask={setTask}
         shared={shared}
@@ -627,6 +637,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       <DialogPrimitive.Content
         {...returnFocus}
         forceMount
+        onKeyDown={launchKeyDown}
         onCloseAutoFocus={(event) => {
           if (outsideClick.current) { event.preventDefault(); outsideClick.current = false }
           else returnFocus.onCloseAutoFocus(event)
@@ -655,7 +666,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <form
           id="launch-form"
           className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1 [&>*]:shrink-0"
-          onSubmit={(event) => { event.preventDefault(); if (!dictating) void submit() }}
+          onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
@@ -671,7 +682,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             <WorkspaceLine workspace={workspace} />
           </div>
           <Button variant="secondary" onClick={discard}>Cancel</Button>
-          <Button type="submit" form="launch-form" disabled={launchDisabled}>{launchLabel}</Button>
+          <Button type="submit" form="launch-form" disabled={launchDisabled} hint={shortcutLabel('launch-submit')}>{launchLabel}</Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>
           <Button variant="ghost" size="icon-sm" label="Close" className="absolute top-2 right-2 z-20">

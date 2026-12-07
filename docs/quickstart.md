@@ -353,7 +353,8 @@ starts on **Default**: the agent runs unprivileged and every `sudo` waits for
 you to allow it. **Root access** lets `sudo` run
 without asking, and **Isolated** keeps every change outside the checkout
 inside the session ([permission tiers](security.md#permission-tiers)). Enter the
-**Task**, pick the **Agent** and the **Mode**, and click **Launch**.
+**Task**, pick the **Agent** and the **Mode**, and click **Launch** or press
+**Cmd+Enter** on Mac or **Ctrl+Enter** on Windows and Linux.
 **Background** mode runs the task once with no interaction. On a phone, tap
 **New**, type the task and tap **Launch**: the repository and agent start on
 your last session's unless you saved a default agent, and Permission and Mode

@@ -26,6 +26,7 @@ const scopeNames: Record<KeyScope, string> = {
   card: 'On a focused board card',
   request: 'On a request card',
   composer: 'In the composer',
+  launch: 'In New session',
 }
 
 /** The keybinding table, grouped by scope, minus what does nothing here. */

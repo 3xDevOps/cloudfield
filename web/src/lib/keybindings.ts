@@ -50,6 +50,7 @@ export const keybindings = [
   },
   { id: 'shortcuts', keys: '[Shift]+?', scope: 'global', label: 'Open this reference' },
   { id: 'launch', keys: 'n', scope: 'global', label: 'New session' },
+  { id: 'launch-submit', keys: '$mod+Enter', scope: 'launch', label: 'Launch the session' },
   { id: 'next-needs-you', keys: 'u', scope: 'global', label: 'Open the next session that needs you' },
   { id: 'row-next', keys: 'j', scope: 'global', label: 'Focus the next session in the sidebar' },
   { id: 'row-previous', keys: 'k', scope: 'global', label: 'Focus the previous session in the sidebar' },

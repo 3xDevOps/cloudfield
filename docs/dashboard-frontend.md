@@ -3207,7 +3207,8 @@ arrow. The outside click still reaches the view behind the form. **Escape**
 also leaves the arrow, unless a picker handles Escape first. The arrow sits
 at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
 and **New session** restore the draft. **X** and **Cancel** discard the draft
-and keep saved launch defaults.
+and keep saved launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
+elsewhere submit the open form when **Launch** is enabled.
 
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in
@@ -9916,6 +9917,7 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `⌘Shift+Space` / `Ctrl+Shift+Space` | global | Open or close the assistant, from a field, an editor or a terminal too |
 | `?` | global | Open the shortcuts dialog |
 | `n` | global | New session |
+| `⌘Enter` / `Ctrl+Enter` | New session | Launch when the form is ready |
 | `u` | global | Open the next session that needs you |
 | `j` / `k` | global | Focus the next or previous session in the sidebar |
 | `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to Home, all workspaces, activity, files, agents, environment, settings |
