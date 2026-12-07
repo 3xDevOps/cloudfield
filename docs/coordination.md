@@ -822,10 +822,12 @@ and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
-`CLOUDFIELD_ROLE_CARD=1` marks a launch that already carries the card in its
-system prompt, so hooks and the bridge do not repeat it. Each of these is
-also set under its old `AETHER_` name; in a session an older server started,
-only the `AETHER_` name has a value ([install.md](install.md#old-names)).
+`AETHER_ROLE_CARD=1` marks a launch that already carries the card in its
+system prompt, so hooks and the bridge do not repeat it;
+`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment. Each of
+the others is also set under its old `AETHER_` name; in a session an older
+server started, only the `AETHER_` name has a value
+([install.md](install.md#old-names)).
 
 Where the instructions go:
 
@@ -935,7 +937,7 @@ Extension hooks use event `context` and receive plain trusted context text.
 With no pending mail or applicable overlap guidance, stdout is empty.
 `SessionStart` (`sessionStart` for Copilot and Cursor) also prints the session's
 [role card](#agent-instructions) before any notices, unless
-`CLOUDFIELD_ROLE_CARD=1` says the launch already carries it. When
+`AETHER_ROLE_CARD=1` says the launch already carries it. When
 `coord.hook.status` lists `memory.brief`, the card is followed by the
 [team memory](#team-memory) brief, fetched within the same 3-second limit.
 A failed brief keeps the card and prints
