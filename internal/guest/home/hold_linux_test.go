@@ -34,10 +34,10 @@ func pinnedShare(rel string) string { return strconv.Itoa(1 + slices.Index(pinne
 
 var plainShare = strconv.Itoa(1 + len(pinnedNames))
 
-// madeUp is a made-up file of size bytes.
-func madeUp(rel, tag string, size int) string {
+// madeUp is a made-up file of 300 bytes.
+func madeUp(rel, tag string) string {
 	head := `{"file":"` + rel + `","version":"` + tag + `","pad":"`
-	return head + strings.Repeat(tag[:1], max(size-len(head)-2, 0)) + `"}`
+	return head + strings.Repeat(tag[:1], 300-len(head)-2) + `"}`
 }
 
 // pinnedHome is a home holding a made-up file of 300 bytes at each pinned
@@ -49,7 +49,7 @@ func pinnedHome(t *testing.T) string {
 		if err := os.MkdirAll(filepath.Join(home, filepath.Dir(rel)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(home, rel), []byte(madeUp(rel, "old", 300)), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(home, rel), []byte(madeUp(rel, "old")), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

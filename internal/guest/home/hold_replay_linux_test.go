@@ -345,7 +345,7 @@ func holdReplay(t *testing.T, steps []string, rel, p string, pinned, check bool)
 			v.reserve(step == "reserve low")
 			continue
 		case "replace":
-			if err := os.WriteFile(host+".new", []byte(madeUp(rel, "new", 300)), 0o600); err != nil {
+			if err := os.WriteFile(host+".new", []byte(madeUp(rel, "new")), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Rename(host+".new", host); err != nil {
@@ -493,14 +493,14 @@ func summary(calls []sent) string {
 
 func hostContent(t *testing.T, spec, rel string) string {
 	t.Helper()
-	old := madeUp(rel, "old", 300)
+	old := madeUp(rel, "old")
 	var b strings.Builder
 	for _, part := range strings.Fields(spec) {
 		switch {
 		case part == "old":
 			b.WriteString(old)
 		case part == "new":
-			b.WriteString(madeUp(rel, "new", 300))
+			b.WriteString(madeUp(rel, "new"))
 		case part == "empty":
 		case strings.HasPrefix(part, "old["):
 			k, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(part, "old["), ":]"))
