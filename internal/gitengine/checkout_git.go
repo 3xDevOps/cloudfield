@@ -563,23 +563,40 @@ func (e *Engine) writeCheckedIndexCopy(ctx context.Context, checkout, gitDir str
 	if err != nil {
 		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
 	}
-	if walkIndexEntries(data, hashSize, func(at int) {
+	at := walkIndexEntries(data, hashSize, func(at int) {
 		clear(data[at : at+24])
 		clear(data[at+28 : at+40])
-	}) < 0 {
-		return fmt.Errorf("gitengine: copy a checkout's index: %s/.git/index is not an index git writes", checkout)
+	})
+	unreadable := fmt.Errorf("gitengine: copy a checkout's index: %s/.git/index is not an index git writes", checkout)
+	if at < 0 {
+		return unreadable
+	}
+	// The cache tree and the untracked cache are left out: git would take
+	// them for the trees and the untracked files they name.
+	end := len(data) - hashSize
+	checked := slices.Clone(data[:at])
+	for at < end {
+		if at+8 > end || int(binary.BigEndian.Uint32(data[at+4:at+8])) > end-at-8 {
+			return unreadable
+		}
+		next := at + 8 + int(binary.BigEndian.Uint32(data[at+4:at+8]))
+		if name := string(data[at : at+4]); name != "TREE" && name != "UNTR" {
+			checked = append(checked, data[at:next]...)
+		}
+		at = next
 	}
 	// An index written with index.skipHash has a zero checksum.
-	if sum := data[len(data)-hashSize:]; slices.ContainsFunc(sum, func(b byte) bool { return b != 0 }) {
+	sum := make([]byte, hashSize)
+	if slices.ContainsFunc(data[end:], func(b byte) bool { return b != 0 }) {
 		if hashSize == sha1.Size {
-			hash := sha1.Sum(data[:len(data)-hashSize])
-			copy(sum, hash[:])
+			hash := sha1.Sum(checked)
+			sum = hash[:]
 		} else {
-			hash := sha256.Sum256(data[:len(data)-hashSize])
-			copy(sum, hash[:])
+			hash := sha256.Sum256(checked)
+			sum = hash[:]
 		}
 	}
-	if err = os.WriteFile(index, data, 0o600); err != nil {
+	if err = os.WriteFile(index, append(checked, sum...), 0o600); err != nil {
 		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
 	}
 	return e.gitCheckingIndex(ctx, checkout, gitDir, index, "update-index", "-q", "--unmerged", "--refresh")

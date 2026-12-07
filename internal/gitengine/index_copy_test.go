@@ -517,6 +517,23 @@ func TestEverySurfaceShowsTheFileTheCommitLands(t *testing.T) {
 				gitOutput(t, checkout, "add", "file.txt")
 			},
 		},
+		"a cache tree of another blob": {
+			before: func(t *testing.T, checkout string) {
+				file := filepath.Join(checkout, "file.txt")
+				writeGitFile(t, file, want)
+				past := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(file, past, past); err != nil {
+					t.Fatal(err)
+				}
+				other := filepath.Join(t.TempDir(), "other")
+				writeGitFile(t, other, "one\nfour\n")
+				gitOutput(t, checkout, "update-index", "--cacheinfo", "100644,"+gitOutput(t, checkout, "hash-object", "-w", other)+",file.txt")
+				gitOutput(t, checkout, "write-tree")
+				replaceIndexBlob(t, checkout, "file.txt", gitOutput(t, checkout, "hash-object", "-w", file))
+				gitOutput(t, checkout, "update-index", "-q", "--refresh")
+			},
+			after: func(*testing.T, string) {},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, checkout := gitFilesCheckout(t, "ws-index", "run-index")
