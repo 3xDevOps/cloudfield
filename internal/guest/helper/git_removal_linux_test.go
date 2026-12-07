@@ -139,6 +139,9 @@ func TestARemovalFlushesTheDiffWatchBeforeItDecides(t *testing.T) {
 	}
 	head := commitRandomIn(t, p.checkout, "agent.bin", 100)
 	p.assertKept(t, p.host.RemoveRunCheckout(ctx, testRun), head)
+	if liar.headBeforeFlush.Load() {
+		t.Fatal("removal asked the VM for its HEAD before it flushed the diff watch")
+	}
 	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != head {
 		t.Fatalf("%s = %s after removal, want the HEAD the flush reported, %s", p.branch, got, head)
 	}

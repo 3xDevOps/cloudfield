@@ -321,13 +321,22 @@ type lyingGit struct {
 	headSeq   atomic.Uint64
 	headAcked atomic.Bool
 	// heldHeads, when set, holds the HEADs the guest reports on its watch
-	// until the server asks for a flush; headErr fails every HEAD request.
-	heldHeads chan struct{}
-	flushOnce sync.Once
-	headErr   error
+	// until the server asks for a flush, and headBeforeFlush records a HEAD
+	// request that came before it; headErr fails every HEAD request.
+	heldHeads       chan struct{}
+	flushOnce       sync.Once
+	headBeforeFlush atomic.Bool
+	headErr         error
 }
 
 func (l *lyingGit) Head(ctx context.Context, req *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	if l.heldHeads != nil {
+		select {
+		case <-l.heldHeads:
+		default:
+			l.headBeforeFlush.Store(true)
+		}
+	}
 	if l.headErr != nil {
 		return nil, l.headErr
 	}
