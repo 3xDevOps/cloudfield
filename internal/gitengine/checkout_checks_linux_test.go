@@ -411,8 +411,10 @@ func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T)
 // release runs.
 func holdCheckTurns(t *testing.T, e *Engine) (release func()) {
 	t.Helper()
-	for range maxObjectChecks {
-		if err := e.checkTurns.take(t.Context()); err != nil {
+	holders := make([]*objectCheck, maxObjectChecks)
+	for i := range holders {
+		holders[i] = e.objectCheckOf(domain.RunID(fmt.Sprintf("run-holder-%d", i)))
+		if err := e.checkTurns.take(t.Context(), holders[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -420,8 +422,8 @@ func holdCheckTurns(t *testing.T, e *Engine) (release func()) {
 	release = func() {
 		if !released {
 			released = true
-			for range maxObjectChecks {
-				e.checkTurns.release()
+			for _, c := range holders {
+				e.checkTurns.release(c)
 			}
 		}
 	}
@@ -1015,19 +1017,103 @@ func TestARefusedCheckoutIsKeptAtRemoval(t *testing.T) {
 	}
 }
 
-// TestPackChecksTakeTurnsInTheOrderAsked has two checks wait while every
-// turn is taken, then frees one turn at a time.
+// TestASmallPacksCheckEndsAtTheFloor reads the limit of a pack's check.
+func TestASmallPacksCheckEndsAtTheFloor(t *testing.T) {
+	for size, want := range map[int64]time.Duration{100 << 10: checkFloor + 4*time.Second, 8 << 10: checkFloor, 1 << 30: packCheckTimeout} {
+		if got := checkLimit(size); got != want {
+			t.Errorf("checkLimit(%d) = %s, want %s", size, got, want)
+		}
+	}
+}
+
+// TestACheckPastItsLimitIsRefusedUntilThePackChanges has index-pack outlast
+// a lowered limit: the pack is refused with that error and not checked
+// again until it changes.
+func TestACheckPastItsLimitIsRefusedUntilThePackChanges(t *testing.T) {
+	saved := checkFloor
+	checkFloor = 300 * time.Millisecond
+	t.Cleanup(func() { checkFloor = saved })
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	newPack(t, checkout, 1<<10)
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) echo >> %s; sleep 2;; esac", q(runs)))
+	count := func() int {
+		data, err := os.ReadFile(runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Count(data, []byte("\n"))
+	}
+	refused := func() error {
+		var err error
+		for range 100 {
+			if _, err = refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrObjectsChecking) {
+				return err
+			}
+		}
+		return err
+	}
+	for range 2 {
+		if err := refused(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "passed its 300ms limit") {
+			t.Fatalf("refresh with a check past its limit = %v", err)
+		}
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("index-pack ran %d times for an unchanged pack, want once", n)
+	}
+	pack, _, _ := readerPack(t, checkout)
+	readerFuture(t, pack, time.Hour)
+	if err := refused(); !errors.Is(err, ErrObjectsRefused) {
+		t.Fatalf("refresh once the pack changed = %v", err)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("index-pack ran %d times once the pack changed, want twice", n)
+	}
+}
+
+// TestTheLooseBatchTakesATurn checks a new loose object while every turn
+// is taken: the refresh waits for one as reads wait for a pack's check, and
+// once a turn is free it takes the object.
+func TestTheLooseBatchTakesATurn(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	putFile(t, filepath.Join(checkout, "loose.txt"), "loose\n")
+	id := runCheckoutGit(t, checkout, "hash-object", "-w", "loose.txt")
+	release := holdCheckTurns(t, e)
+	start := time.Now()
+	if _, err := refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrObjectsChecking) || time.Since(start) < checkWait {
+		t.Fatalf("refresh while every turn is taken = %v after %s, want %v after %s", err, time.Since(start), ErrObjectsChecking, checkWait)
+	}
+	release()
+	dst, err := refreshReader(t.Context(), e, checkout)
+	if err != nil {
+		t.Fatalf("refresh once a turn is free: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(dst, id[:2], id[2:])); err != nil {
+		t.Fatalf("the reader lacks the loose object: %v", err)
+	}
+}
+
+// newCheck is a session's record of its checks, apart from any engine.
+func newCheck() *objectCheck {
+	return &objectCheck{checked: map[string]packResult{}, turn: make(chan struct{}, 1)}
+}
+
+// TestPackChecksTakeTurnsInTheOrderAsked has two sessions' checks wait
+// while every turn is taken, then frees one turn at a time.
 func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
 	var turns checkTurns
 	for range maxObjectChecks {
-		if err := turns.take(t.Context()); err != nil {
+		if err := turns.take(t.Context(), newCheck()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := make(chan string, 2)
 	for i, name := range []string{"first", "second"} {
 		go func() {
-			if err := turns.take(t.Context()); err == nil {
+			if err := turns.take(t.Context(), newCheck()); err == nil {
 				got <- name
 			}
 		}()
@@ -1043,13 +1129,52 @@ func TestPackChecksTakeTurnsInTheOrderAsked(t *testing.T) {
 	}
 	gaveUp, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := turns.take(gaveUp); !errors.Is(err, context.Canceled) {
+	if err := turns.take(gaveUp, newCheck()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("take with an ended context = %v", err)
 	}
 	for _, want := range []string{"first", "second"} {
-		turns.release()
+		turns.passOn()
 		if name := <-got; name != want {
 			t.Fatalf("the %s check to ask took the freed turn, want the %s", name, want)
+		}
+	}
+}
+
+// TestASessionCheckingAgainWaitsBehindAnother has a session, on a server
+// with one turn, ask for its next check during its check and before
+// another session asks for one: the other waits for one check of the
+// first, not two.
+func TestASessionCheckingAgainWaitsBehindAnother(t *testing.T) {
+	saved := maxObjectChecks
+	maxObjectChecks = 1
+	t.Cleanup(func() { maxObjectChecks = saved })
+	var turns checkTurns
+	busy, other := newCheck(), newCheck()
+	if err := turns.take(t.Context(), busy); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := turns.take(short, busy); !errors.Is(err, ErrObjectsChecking) {
+		t.Fatalf("a second check of the same session = %v, want %v", err, ErrObjectsChecking)
+	}
+	order := make(chan string, 2)
+	for _, ask := range []struct {
+		name string
+		c    *objectCheck
+	}{{"busy again", busy}, {"other", other}} {
+		go func() {
+			if err := turns.take(t.Context(), ask.c); err == nil {
+				order <- ask.name
+				turns.release(ask.c)
+			}
+		}()
+		time.Sleep(50 * time.Millisecond)
+	}
+	turns.release(busy)
+	for _, want := range []string{"other", "busy again"} {
+		if got := <-order; got != want {
+			t.Fatalf("after the busy session's check, %s had the turn, want %s", got, want)
 		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,17 +26,25 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
-// maxObjectChecks is how many checks of checkout packs the server runs at
-// once. Each runs index-pack with one thread (guestReceiveConfig), so on a
-// two-CPU host one check leaves a CPU to everything else.
-const maxObjectChecks = 2
+// maxObjectChecks is how many checks of checkout objects the server runs at
+// once, each with one thread (guestReceiveConfig).
+var maxObjectChecks = max(1, runtime.NumCPU()/4)
 
 // checkWait bounds how long reads wait for one run of a session's pack
 // check, counted from its start, before they fail with ErrObjectsChecking;
 // the check goes on.
 const checkWait = 5 * time.Second
 
-const packCheckTimeout = 15 * time.Minute
+// A pack's check ends after checkFloor, a variable for tests, plus a second
+// per checkRate bytes, at most packCheckTimeout. checkRate is a quarter of
+// the slowest rate measured, 104 KiB a second for highly compressible files.
+var checkFloor = 45 * time.Second
+
+const checkRate, packCheckTimeout = 25 << 10, 15 * time.Minute
+
+func checkLimit(size int64) time.Duration {
+	return min(checkFloor+time.Duration(size/checkRate)*time.Second, packCheckTimeout)
+}
 
 // checkoutFsck are the fsck checks a checkout's objects need not pass: of
 // the objects they name, which a partial or shallow checkout may lack, and
@@ -74,13 +83,15 @@ type packResult struct {
 
 // objectCheck is one session's record of the checkout packs it checked, by
 // the copyKey of the checkout's pack file, and its check that runs, if any,
-// which closes done when it ends with err.
+// which closes done when it ends with err. turn holds the session's one
+// check at a time.
 type objectCheck struct {
 	mu      sync.Mutex
 	checked map[string]packResult
 	done    chan struct{}
 	started time.Time
 	err     error
+	turn    chan struct{}
 }
 
 func (e *Engine) objectCheckOf(run domain.RunID) *objectCheck {
@@ -91,7 +102,7 @@ func (e *Engine) objectCheckOf(run domain.RunID) *objectCheck {
 	}
 	c := e.objectChecks[run]
 	if c == nil {
-		c = &objectCheck{checked: make(map[string]packResult)}
+		c = &objectCheck{checked: make(map[string]packResult), turn: make(chan struct{}, 1)}
 		e.objectChecks[run] = c
 	}
 	return c
@@ -184,11 +195,10 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 	}
 }
 
-// checkPacks records each pack's outcome, but not a refusal of the free
-// disk or the end of the check.
+// checkPacks records each pack's outcome, a check past its limit as a
+// refusal, but not a refusal of the free disk or the server's end.
 func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) error {
-	ctx, cancel := context.WithTimeout(e.pruneCtx, packCheckTimeout)
-	defer cancel()
+	ctx := e.pruneCtx
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return err
@@ -246,11 +256,17 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		}
 	}
 	for _, p := range todo {
-		if err = e.checkTurns.take(ctx); err != nil {
+		if err = e.checkTurns.take(ctx, c); err != nil {
 			return err
 		}
-		names, checkErr := e.checkPack(ctx, run, p.in, p.info.Size(), repo, store)
-		e.checkTurns.release()
+		limit := checkLimit(p.info.Size())
+		packCtx, cancel := context.WithTimeout(ctx, limit)
+		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), repo, store)
+		cancel()
+		e.checkTurns.release(c)
+		if checkErr != nil && packCtx.Err() != nil && ctx.Err() == nil {
+			checkErr = fmt.Errorf("gitengine: the check of the %d-byte pack passed its %s limit: %w", p.info.Size(), limit, checkErr)
+		}
 		if checkErr != nil && (ctx.Err() != nil || errors.Is(checkErr, ErrSnapshotStorageLimit)) {
 			return checkErr
 		}
@@ -377,6 +393,12 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 		return err
 	}
 	defer release()
+	turnCtx, cancel := context.WithTimeout(ctx, checkWait)
+	defer cancel()
+	if err = e.checkTurns.take(turnCtx, copies.check); err != nil {
+		return err
+	}
+	defer e.checkTurns.release(copies.check)
 	ids := slices.Collect(maps.Keys(copies.aside))
 	quarantine, err := e.newQuarantine(ctx, map[int]string{40: "sha1", 64: "sha256"}[len(ids[0])], filepath.Dir(dst))
 	if err != nil {
@@ -542,7 +564,23 @@ type checkTurns struct {
 	waiting []chan struct{}
 }
 
-func (t *checkTurns) take(ctx context.Context) error {
+// take gives c's session one of the server's turns, in the order asked,
+// once it holds none. So a session asking again is behind each session
+// waiting already.
+func (t *checkTurns) take(ctx context.Context, c *objectCheck) error {
+	select {
+	case c.turn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
+	}
+	if err := t.queue(ctx); err != nil {
+		<-c.turn
+		return err
+	}
+	return nil
+}
+
+func (t *checkTurns) queue(ctx context.Context) error {
 	t.mu.Lock()
 	if t.running < maxObjectChecks && len(t.waiting) == 0 {
 		t.running++
@@ -563,14 +601,15 @@ func (t *checkTurns) take(ctx context.Context) error {
 		} else {
 			t.passOn()
 		}
-		return ctx.Err()
+		return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
 	}
 }
 
-func (t *checkTurns) release() {
+func (t *checkTurns) release(c *objectCheck) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.passOn()
+	t.mu.Unlock()
+	<-c.turn
 }
 
 // passOn gives a turn that ended to the first waiting. The caller holds mu.

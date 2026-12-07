@@ -2632,8 +2632,12 @@ dates, time zones, names, emails, file modes, `.gitmodules` and
 read that needs an object no store holds fails with git's error. A refused
 object fails that session's reads with `the server refused an object of the
 checkout: <git's error>` until its file changes or goes. Checks run apart
-from reads, one pack at a time per session and at most two on the server,
-in the order asked, each with one thread. A pack's check is not bound by a
+from reads, one at a time per session and at most one per four CPUs on the
+server (at least one), each with one thread, in the order asked; a session
+asking again waits behind every session already waiting. A pack's check
+stops after 45 seconds plus a second per 25 KiB of the pack, at most 15
+minutes, which refuses the pack with `the check of the <n>-byte pack passed
+its <limit> limit` until it changes. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
 when the check ends` until it ends. Evidence capture and checkout removal,
