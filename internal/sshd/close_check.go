@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -161,33 +162,90 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 }
 
 // workWarnings reads recorded pull request states as last observed; it
-// never asks GitHub, so a 50-run check stays fast. Recorded pull requests
-// carry no commit, so whether one holds the branch tip is judged by time.
+// never asks GitHub, so a 50-run check stays fast.
 func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		return nil, false, err
 	}
 	var out []protocol.CloseWarning
-	open, merged := false, false
+	open := false
 	for _, pr := range prs {
-		primary := pr.RepoWorkspace == ""
-		switch pr.State {
-		case "merged":
-			merged = merged || primary && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
-		case "closed":
-		default:
-			open = open || primary
-			observed := pr.ObservedAt.UTC().Format(time.RFC3339)
-			out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, URL: pr.URL, Number: pr.Number, ObservedAt: observed,
-				Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
+		if pr.State == "merged" || pr.State == "closed" {
+			continue
 		}
+		open = open || pr.RepoWorkspace == ""
+		observed := pr.ObservedAt.UTC().Format(time.RFC3339)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, URL: pr.URL, Number: pr.Number, ObservedAt: observed,
+			Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
+	}
+	merged, err := s.workMerged(ctx, run, prs, true)
+	if err != nil {
+		return nil, false, err
 	}
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork,
-			Detail: "Commits on " + run.Branch + " may not be merged: no merged pull request includes its last commit"})
+			Detail: "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")})
 	}
 	return out, merged, nil
+}
+
+// WorkLander is a GitTransport that tells from the server's repository
+// whether a branch holds a commit's changes (*gitengine.Engine).
+type WorkLander interface {
+	Landed(ctx context.Context, ws domain.WorkspaceID, base, tip string) (bool, error)
+}
+
+const (
+	// landedBudget bounds one session's read of the repository; a later
+	// check goes on from where it stopped.
+	landedBudget = 2 * time.Second
+	// landedRefreshWait is how long a check waits for the base branch to
+	// be fetched, and landedRefreshEvery how often a workspace's is.
+	landedRefreshWait  = 3 * time.Second
+	landedRefreshEvery = 30 * time.Second
+)
+
+// workMerged reports that run's base branch holds its last commit's
+// changes, however they got there, or that a merged pull request recorded
+// for its own repository merged after that commit. With refresh, a base
+// branch that does not hold them is fetched and read again.
+func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (bool, error) {
+	if slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
+	}) {
+		return true, nil
+	}
+	git, ok := s.cfg.Git.(WorkLander)
+	if !ok || run.BaseBranch == "" || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+		return false, nil
+	}
+	landed := func() (bool, error) {
+		bounded, cancel := context.WithTimeout(ctx, landedBudget)
+		defer cancel()
+		return git.Landed(bounded, run.WorkspaceID, run.BaseBranch, run.LastCommit)
+	}
+	merged, err := landed()
+	if merged || err != nil || !refresh || s.cfg.Services.Mirrors == nil {
+		return merged, err
+	}
+	now := time.Now()
+	if last, loaded := s.landedRefreshed.Swap(run.WorkspaceID, now); loaded && now.Sub(last.(time.Time)) < landedRefreshEvery {
+		return false, nil
+	}
+	fetched := make(chan struct{})
+	go func() {
+		defer close(fetched)
+		// A failed fetch is kept on the workspace's mirror, where its
+		// settings show it; the check answers from what the server has.
+		_ = s.cfg.Services.Mirrors.WarmAhead(ctx, run.WorkspaceID)
+	}()
+	select {
+	case <-fetched:
+		return landed()
+	case <-time.After(landedRefreshWait):
+		return false, nil
+	}
 }
 
 var protectedWarning = protocol.CloseWarning{Kind: protocol.CloseWarningProtected,

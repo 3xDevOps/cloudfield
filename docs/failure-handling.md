@@ -323,9 +323,10 @@ lists what closing affects, and offers the close that fits:
 - **Mark complete** closes a live session as `completed`: it commits, publishes
   the branch and keeps the container like **Close**. The box offers it when
   the close affects nothing it would have to list.
-- **Close as merged** is offered instead when a merged pull request holds the
-  session's last commit and none of its pull requests is still open; it
-  records the session as `merged`.
+- **Close as merged** is offered instead when the session's work is merged
+  and none of its pull requests is still open; it records the session as
+  `merged`. The server reads that from its own copy of the repository, so a
+  pull request the agent opened and merged itself with `gh` counts.
 - **Close anyway** is whichever of those two closes applies, offered when the
   box lists something the close affects. The list is in the box, so no second
   question follows.
@@ -352,7 +353,7 @@ Closing a session that others still depend on asks first. **Close session…**,
 **Mark complete**, **Open in Standard** and `cfd close` read
 `run.close_check` ([local-gateway.md](local-gateway.md#independent-execution-and-input-state))
 and list what the close affects: protection, an open pull request, commits that
-may not be merged, mail from other sessions, sessions waiting for this one to
+are not merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the

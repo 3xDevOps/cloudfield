@@ -52,6 +52,11 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 		}
 		merged[name] = run.ID
 	}
+	// No pull request is recorded: the base branch holds the commit.
+	landed := session("landed")
+	landed.BaseBranch, landed.LastCommit = "main", "dddd"
+	e.git.land("main", "dddd")
+	end(landed, domain.RunInterrupted, "server restarted")
 	failed := session("failed")
 	end(failed, domain.RunFailed, "agent exited 2: boom")
 	opened := session("opened")
@@ -100,6 +105,7 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 		failed.ID:         "Ended: Agent exited with code 2: boom before it finished · open it to see where it stopped",
 		merged["more"]:    "Ended by a server restart with unmerged work on cloudfield/more · open it to continue from the branch",
 		merged["shipped"]: "Ended by a server restart before it finished · open it to see where it stopped",
+		landed.ID:         "Ended by a server restart before it finished · open it to see where it stopped",
 	} {
 		if it := items[run]; it.Kind != protocol.AttentionKindEnded || it.Reason != want || it.Since == "" {
 			t.Errorf("item = %+v, want ended %q with when it ended", it, want)

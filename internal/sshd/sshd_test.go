@@ -38,6 +38,23 @@ const testAdvertisedSHA = "1111222233334444555566667777888899990000"
 type fakeGit struct {
 	mu    sync.Mutex
 	calls []string
+	// landed holds the commits a base branch holds, as "branch commit".
+	landed map[string]bool
+}
+
+func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.landed[base+" "+tip], nil
+}
+
+func (g *fakeGit) land(base, tip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.landed == nil {
+		g.landed = map[string]bool{}
+	}
+	g.landed[base+" "+tip] = true
 }
 
 func pktLine(payload string) string {
