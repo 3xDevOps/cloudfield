@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -920,6 +922,15 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			cleanup := func(cleanupCtx context.Context) error {
 				cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 				defer cancel()
+				if s.cfg.Git.HostCheckout(r.ID) {
+					rows, rowsErr := s.cfg.Store.ListPublishRefusals(cleanupCtx, r.ID)
+					if rowsErr != nil {
+						return gitengine.KeptCheckout(fmt.Errorf("scheduler: checkout gc: read whether its final commit failed: %w", rowsErr))
+					}
+					if i := slices.IndexFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCommitFailed }); i >= 0 {
+						return gitengine.KeptCheckout(fmt.Errorf("scheduler: checkout gc: its final commit failed, so its changes are not committed: %s", rows[i].Failure))
+					}
+				}
 				if err := s.deleteDevelopment(cleanupCtx, r.ID); err != nil {
 					return err
 				}

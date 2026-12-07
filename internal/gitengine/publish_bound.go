@@ -793,6 +793,9 @@ type checkoutKept struct{ error }
 func (checkoutKept) Is(target error) bool { return target == ErrCheckoutKept }
 func (k checkoutKept) Unwrap() error      { return k.error }
 
+// KeptCheckout is err as why a checkout removal keeps the checkout.
+func KeptCheckout(err error) error { return checkoutKept{err} }
+
 // publishedBySession reports whether tip is the session's own: the fork
 // point the server made its branch at, the last tip a publish of the
 // session moved its branch to, or the tip its last publish set out to move

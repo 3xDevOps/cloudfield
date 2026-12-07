@@ -2717,6 +2717,14 @@ with no history line. When the error is `Permission denied` for an object
 under `checkouts/<run-id>/.git/objects/` or
 `checkouts/<run-id>.diffsnap/objects/`, make that file readable to the
 server's user and the next retry finishes.
+A container session whose final commit failed holds its changes in the
+checkout alone, so the removal keeps the checkout while that failure is
+recorded, failing with `scheduler: checkout gc: its final commit failed,
+so its changes are not committed:` and git's error, or with `scheduler:
+checkout gc: read whether its final commit failed:` and the error when the
+server cannot read that record. The session's page keeps showing the failed
+commit. Once the hourly retry, or **Publish again**, commits and publishes
+the changes, the next removal goes ahead.
 For a session VM, the removal first ends the session's diff watch, which
 sends the checkout's last changes, then decides. A running VM is asked for
 its HEAD, which is copied to the server and published first; an error
