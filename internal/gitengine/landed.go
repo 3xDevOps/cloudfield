@@ -3,7 +3,9 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -80,11 +82,18 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip st
 	if through != "" {
 		e.landed.put(key, landedSeen{through: through, landed: landed})
 	}
+	if err != nil && ctx.Err() != nil {
+		return false, nil
+	}
 	return landed, err
 }
 
-// landedSince tries the commits of the base branch after from, oldest
-// first, and returns the last one it tried.
+// errNoMergeTree is Git before 2.38, which has no merge-tree --write-tree
+// and so cannot tell a squash from unmerged work.
+var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
+
+// landedSince tries the tip of the base branch, then its commits after
+// from, oldest first, and returns the last one it tried.
 func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string) (bool, string, error) {
 	if e.isAncestorGit(ctx, repo, tip, baseTip) {
 		return true, baseTip, nil
@@ -104,51 +113,79 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 	if changed == "" {
 		return true, baseTip, nil
 	}
-	paths := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00")
 	// A base branch rewritten since from starts over at the fork.
 	if from == "" || !e.isAncestorGit(ctx, repo, from, baseTip) {
 		from = fork
 	}
 	// Only a commit that touches what tip changed can change the outcome.
 	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
-	if len(paths) <= landedPathLimit {
+	if paths := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00"); len(paths) <= landedPathLimit {
 		args = append(append(args, "--"), paths...)
 	}
 	commits, err := e.git(ctx, repo, args...)
 	if err != nil {
 		return false, "", err
 	}
+	baseTree, err := e.git(ctx, repo, "rev-parse", baseTip+"^{tree}")
+	if err != nil {
+		return false, "", err
+	}
+	// The merges are written to a store of their own, so the repository
+	// keeps none of them.
+	scratch, err := os.MkdirTemp("", "cloudfield-landed-")
+	if err != nil {
+		return false, "", err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	objects, err := filepath.Abs(filepath.Join(repo, "objects"))
+	if err != nil {
+		return false, "", err
+	}
+	// An alternates file, not GIT_ALTERNATE_OBJECT_DIRECTORIES, which git
+	// splits on ':', a character a data directory may hold.
+	if err = os.Mkdir(filepath.Join(scratch, "info"), 0o700); err != nil {
+		return false, "", err
+	}
+	if err = os.WriteFile(filepath.Join(scratch, "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return false, "", err
+	}
+	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+scratch)
+	holds := func(commit, tree string) (bool, error) {
+		merged, mergeErr := e.gitIn(ctx, repo, env, "merge-tree", "--write-tree", "--no-messages", commit, tip)
+		var exit *exec.ExitError
+		switch {
+		case mergeErr == nil:
+			return merged == tree, nil
+		case !errors.As(mergeErr, &exit) || ctx.Err() != nil:
+			return false, mergeErr
+		case exit.ExitCode() == 1:
+			return false, nil
+		case exit.ExitCode() == 129:
+			return false, errNoMergeTree
+		}
+		return false, mergeErr
+	}
+	// Work merged a moment ago is in the newest commit, the last the walk
+	// would reach.
 	through := from
+	held, err := holds(baseTip, baseTree)
 	for _, line := range strings.Split(commits, "\n") {
 		commit, tree, ok := strings.Cut(line, " ")
-		if !ok {
+		if held || err != nil {
+			break
+		}
+		if !ok || commit == baseTip {
 			continue
 		}
-		if ctx.Err() != nil {
-			return false, through, nil
+		if held, err = holds(commit, tree); err == nil {
+			through = commit
 		}
-		// merge-tree writes only unreferenced objects, and none when the
-		// merge changes nothing.
-		merged, err := e.git(ctx, repo, "merge-tree", "--write-tree", "--no-messages", commit, tip)
-		if err == nil && merged == tree {
-			return true, baseTip, nil
-		}
-		if err != nil {
-			var exit *exec.ExitError
-			switch {
-			case ctx.Err() != nil:
-				return false, through, nil
-			case !errors.As(err, &exit):
-				return false, through, err
-			case exit.ExitCode() == 129:
-				// Git before 2.38 has no merge-tree --write-tree, so it
-				// cannot tell a squash from unmerged work.
-				return false, baseTip, nil
-			case exit.ExitCode() != 1:
-				return false, through, err
-			}
-		}
-		through = commit
+	}
+	switch {
+	case held, errors.Is(err, errNoMergeTree):
+		return held, baseTip, nil
+	case err != nil:
+		return false, through, err
 	}
 	return false, baseTip, nil
 }

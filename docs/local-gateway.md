@@ -1168,8 +1168,10 @@ a rebase or a merge queue lands it. It needs no pull request record, so it
 holds for a pull request the agent opened with `gh`. A base branch that does
 not hold the commit is fetched from the workspace's mirror first, at most
 every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
-mirror knows only what members pushed. Git before 2.38 on the server cannot
-read a squash. A merged pull request recorded for the session's own
+mirror knows only what members pushed. One session's read of the repository
+takes at most 2 seconds and one call's reads 8 seconds; a read cut short, or
+one that fails, answers not merged, and the next call goes on from where it
+stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
 repository after its last commit counts too. `idle_since` is when the session's status, reason or activity last
 changed. `outcome`
 is optional: `merged`, `abandoned` or `completed` (Mark complete); `merged`

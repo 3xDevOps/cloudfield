@@ -184,9 +184,10 @@ type Server struct {
 	cfg Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
-	// landedRefreshed holds when a close check last had each workspace's
-	// base branch fetched.
-	landedRefreshed sync.Map
+	// landedRefreshed holds, under landedMu, when a close check last
+	// started a fetch of each workspace's base branch.
+	landedMu        sync.Mutex
+	landedRefreshed map[domain.WorkspaceID]time.Time
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a

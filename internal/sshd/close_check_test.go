@@ -32,7 +32,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		c.Services.Mirrors = fetchingMirrors{&mirrorRPCFake{}, func() { fetch() }}
 	})
 	// The merge of "dddd" reaches the server's repository only with a fetch.
-	fetch = func() { e.git.land("main", "dddd") }
+	fetch = func() { e.git.land("dddd") }
 	ctx := context.Background()
 	db := e.db
 	committed := time.Now().Add(-2 * time.Hour)
@@ -127,12 +127,15 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	squashed := newRun("squashed", func(r *domain.Run) {
 		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "cccc", committed
 	})
-	e.git.land("main", "cccc")
+	e.git.land("cccc")
 	behind := newRun("behind", func(r *domain.Run) {
 		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "dddd", committed
 	})
 	ahead := newRun("ahead", func(r *domain.Run) {
 		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "eeee", committed
+	})
+	unreadable := newRun("unreadable", func(r *domain.Run) {
+		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "unreadable", committed
 	})
 	mailed := newRun("mailed", finished)
 	mail(quiet, mailed, time.Now().Add(-5*time.Minute))
@@ -226,6 +229,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{squashed, "", nil},
 		{behind, "", nil},
 		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-ahead are not merged into main"}}},
+		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unreadable are not merged into main"}}},
 		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch"}}},
 		{mailed, "", []protocol.CloseWarning{{Kind: "messages", Count: 2, RunIDs: []string{string(quiet.ID)},
 			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes"}}},
@@ -414,5 +418,34 @@ func TestRunCloseCheckLeavesOutADeletedSender(t *testing.T) {
 		if w.Kind == protocol.CloseWarningMessages && (len(w.RunIDs) != 0 || strings.Contains(w.Detail, string(sender.ID))) {
 			t.Fatalf("messages warning = %+v, want the deleted sender counted, not named", w)
 		}
+	}
+}
+
+func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
+	t.Parallel()
+	git := &fakeGit{}
+	git.land("cccc")
+	s := &Server{cfg: Config{Git: git}}
+	run := &domain.Run{ID: "run-1", WorkspaceID: "ws-1", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: "cccc"}
+	if !s.workMerged(context.Background(), run, nil, true) {
+		t.Fatal("a commit the base branch holds reads as not merged")
+	}
+	spent := context.WithValue(context.Background(), landedByKey{}, time.Now().Add(-time.Second))
+	if s.workMerged(spent, run, nil, true) {
+		t.Fatal("a request past its time still read the repository")
+	}
+
+	if !s.claimLandedRefresh("ws-1") || s.claimLandedRefresh("ws-1") {
+		t.Fatal("want the first fetch of a workspace claimed and the next one refused")
+	}
+	// A refused check does not push the next fetch back.
+	started := time.Now().Add(-landedRefreshEvery + 5*time.Second)
+	s.landedRefreshed["ws-1"] = started
+	if s.claimLandedRefresh("ws-1") || !s.landedRefreshed["ws-1"].Equal(started) {
+		t.Fatal("a check inside the window claimed a fetch or moved the window")
+	}
+	s.landedRefreshed["ws-1"] = time.Now().Add(-landedRefreshEvery)
+	if !s.claimLandedRefresh("ws-1") {
+		t.Fatal("no fetch once the last one is old")
 	}
 }

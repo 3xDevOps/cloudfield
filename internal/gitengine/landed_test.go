@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -79,6 +80,21 @@ func TestLanded(t *testing.T) {
 	if !landed(fork) {
 		t.Fatal("a commit in the base branch's history reads as not landed")
 	}
+	objects := func() string {
+		t.Helper()
+		out, err := e.git(ctx, repo, "count-objects", "-v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := objects()
+	if landed(other) {
+		t.Fatal("a branch that conflicts with the base reads as landed")
+	}
+	if after := objects(); after != before {
+		t.Fatalf("the walk left objects in the repository:\n%s\nbefore:\n%s", after, before)
+	}
 
 	git("merge", "-q", "--squash", "feature")
 	commit("squash feature (#1)")
@@ -89,9 +105,6 @@ func TestLanded(t *testing.T) {
 	push()
 	if !landed(feature) {
 		t.Fatal("a squash-merged branch reads as not landed")
-	}
-	if landed(other) {
-		t.Fatal("a branch that conflicts with the base reads as landed")
 	}
 
 	git("switch", "-q", "-c", "noop", fork)
@@ -107,5 +120,49 @@ func TestLanded(t *testing.T) {
 	}
 	if got, err := e.Landed(ctx, ws, "main", "0123456789012345678901234567890123456789"); err != nil || got {
 		t.Fatalf("Landed of a commit the server does not have = %v, %v", got, err)
+	}
+}
+
+func TestLandedAnswersNotLandedWhenItsTimeEnds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// A git that takes a second to list what a branch changed.
+	slow := filepath.Join(dir, "git")
+	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --name-only ] && sleep 1; done\nexec git \"$@\"\n"
+	if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, err := newConfiguredEngine(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), GitPath: slow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	ctx := context.Background()
+	ws := domain.WorkspaceID("ws-slow")
+	repo, err := e.InitWorkspaceRepo(ctx, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"config", "user.name", "T"}, {"config", "user.email", "t@example.invalid"},
+		{"commit", "-q", "--allow-empty", "-m", "base"}, {"switch", "-q", "-c", "feature"}, {"commit", "-q", "--allow-empty", "-m", "work"},
+		{"switch", "-q", "main"}, {"commit", "-q", "--allow-empty", "-m", "main moves on"}, {"push", "-q", repo, "refs/heads/*:refs/heads/*"},
+	} {
+		if _, err = e.git(ctx, work, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tip, err := e.git(ctx, work, "rev-parse", "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if got, err := e.Landed(short, ws, "main", tip); err != nil || got {
+		t.Fatalf("Landed past its time = %v, %v, want not landed and no error", got, err)
+	}
+	if got, err := e.Landed(ctx, ws, "main", tip); err != nil || !got {
+		t.Fatalf("Landed with time = %v, %v, want an empty branch landed", got, err)
 	}
 }

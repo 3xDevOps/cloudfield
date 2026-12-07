@@ -45,16 +45,20 @@ type fakeGit struct {
 func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if tip == "unreadable" {
+		return false, errors.New("gitengine: git merge-base: exit status 128")
+	}
 	return g.landed[base+" "+tip], nil
 }
 
-func (g *fakeGit) land(base, tip string) {
+// land has main hold tip.
+func (g *fakeGit) land(tip string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.landed == nil {
 		g.landed = map[string]bool{}
 	}
-	g.landed[base+" "+tip] = true
+	g.landed["main "+tip] = true
 }
 
 func pktLine(payload string) string {

@@ -146,8 +146,7 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]ctxMutex
-	// landed remembers Landed's answers.
-	landed landedCache
+	landed        landedCache
 	// publishLocks run one publish at a time per session. mu guards the map.
 	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
