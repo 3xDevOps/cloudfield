@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
@@ -62,7 +63,8 @@ func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, min
 		Docker: docker, DataDir: dataDir, Images: images,
 		Monitor: []string{exe, vm.MonitorCommand}, Helper: exe, CheckoutDisks: checkouts, BrowserImage: browserImage,
 		ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: minFreeDisk,
-		HostCheck: func() error { return serversetup.CheckReflink(dataDir) },
+		HostCheck:   func() error { return serversetup.CheckReflink(dataDir) },
+		PinnedLogin: scheduler.PinnedLogin(filepath.Join(dataDir, "homes"), filepath.Join(dataDir, "logins")),
 	})
 	if err != nil {
 		return nil, nil, err

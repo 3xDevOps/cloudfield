@@ -415,8 +415,27 @@ mounted. It is package `internal/guest/home`, API
 
   A rewrite sent in several writes lets a reader outside the VM see a
   prefix of the new content, never an empty file. Not covered: readers
-  inside the writing VM, Docker servers, and a VM created before its
-  server had this change.
+  inside the writing VM, which see the file empty while the truncate is
+  held, and Docker servers. Sessions on another machine mount no home
+  files.
+
+  A reader outside the writing VM can still get the new bytes followed by
+  the old tail, or a short read, while the rewrite is in progress.
+  Measured on a KVM test machine with one VM rewriting a pinned file
+  about 40 times a second, alternating 182,160 and 120,000 bytes, and two
+  readers reading in a loop: no empty read in 3,385,404; on the host
+  2,439 mixed and 4,742 short reads in 3,042,678; in another VM 31 mixed
+  and 42 short in 342,726. Without the held truncate the same run found
+  the file empty in 2,435,397 of 2,997,929 host reads and 8,466 of 80,517
+  reads in another VM.
+- A VM created before its server marked pinned logins gets the mark at its
+  next cold start, when no handle of the file is alive in it: the start
+  marks, in the VM's stored record, each mount a plan made now would mark
+  (a file of a member's home, or an added login's credentials), and adds
+  or drops none. A wake, a restore and a reattach after a server restart
+  leave the VM as it booted; a VM saved before the update and restored
+  after it stays unmarked. A kept terminal's fingerprint ignores the mark,
+  so the terminal is not replaced for it.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
