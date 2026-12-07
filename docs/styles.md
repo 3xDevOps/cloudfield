@@ -142,7 +142,7 @@ a pastel peach; `--text` is Latte text darkened until it stands 2:1 from
 An unread row's title is `--text-unread`, a read row's `--text-recede`:
 3:1 apart in light and 2:1 in dark, so a read row is told from an unread
 one at a glance. Light `--text-recede` cannot get lighter and hold 4.5:1
-on `--hover-chrome`, so light `--text-unread` is Latte crust, darker than
+on `--hover-chrome`, so light `--text-unread` is Mocha crust (`#11111b`), darker than
 `--text`; dark `--text-unread` is `--text`. Dark `--text-muted` is only
 1.5:1 from `--text` and cannot drop further and still hold 4.5:1 on
 `--selection`. In both
