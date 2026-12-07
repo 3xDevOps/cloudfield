@@ -258,14 +258,18 @@ func (w *vmWatch) answerHeld(ids []string, start bool) ([]string, error) {
 	if start {
 		w.held = w.e.vmHeld(w.meta)
 	}
-	return w.held(w.ctx, ids)
+	next, end := recordSteps(w.ctx, w.e.vmRecordStep)
+	defer end()
+	return w.held(next(), ids)
 }
 
 // record checks one snapshot the VM reports, copies its objects and records
-// it as an interval of the run's history.
+// it as an interval of the run's history. Each step has its own limit; the
+// copy of the objects ends once they stop arriving.
 func (w *vmWatch) record(data []byte) error {
-	ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
-	defer cancel()
+	step := w.e.vmRecordStep
+	next, end := recordSteps(w.ctx, step)
+	defer end()
 	payload, err := decodeVMDiff(data)
 	if err != nil {
 		return err
@@ -277,18 +281,18 @@ func (w *vmWatch) record(data []byte) error {
 		// claimed list; an honest session that hit a gap keeps its overlap.
 		payload.HistoryGap, payload.ParentTree = true, ""
 		payload.Files, payload.Truncated = w.lastFiles, false
-		return w.e.publishRunDiff(ctx, w.run, payload)
+		return w.e.publishRunDiff(next(), w.run, payload)
 	}
 	store, err := w.e.snapshotStorePath(w.run)
 	if err != nil {
 		return err
 	}
-	base, err := w.e.checkVMSnapshot(ctx, w.run, w.meta, store, payload, w.lastTree)
+	base, err := w.e.checkVMSnapshot(w.ctx, step, w.run, w.meta, store, payload, w.lastTree)
 	if err != nil {
 		return err
 	}
-	tree, err := w.e.recordWatchSnapshot(ctx, w.run, base, func() (string, bool, error) {
-		fresh, retainErr := w.e.retainSnapshot(ctx, store, payload.Tree)
+	tree, err := w.e.recordWatchSnapshot(w.ctx, step, w.run, base, func() (string, bool, error) {
+		fresh, retainErr := w.e.retainSnapshot(next(), store, payload.Tree)
 		if retainErr != nil {
 			return "", false, retainErr
 		}
@@ -297,7 +301,7 @@ func (w *vmWatch) record(data []byte) error {
 		if tree == w.lastTree && base == w.lastBase && !w.historyGap {
 			return nil
 		}
-		files, complete, filesErr := w.e.vmSnapshotFiles(ctx, store, base, tree)
+		files, complete, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
 		if filesErr != nil {
 			return filesErr
 		}
@@ -306,10 +310,10 @@ func (w *vmWatch) record(data []byte) error {
 			// verified set rather than publish a cut one with a partial path.
 			files = w.lastFiles
 		}
-		next := payload
-		next.Base, next.Tree, next.ParentTree, next.HistoryGap = base, tree, w.lastTree, w.historyGap
-		next.Files, next.Truncated = files, false
-		if publishErr := w.e.publishRunDiff(ctx, w.run, next); publishErr != nil {
+		shown := payload
+		shown.Base, shown.Tree, shown.ParentTree, shown.HistoryGap = base, tree, w.lastTree, w.historyGap
+		shown.Files, shown.Truncated = files, false
+		if publishErr := w.e.publishRunDiff(next(), w.run, shown); publishErr != nil {
 			return publishErr
 		}
 		w.lastFiles = files
@@ -353,20 +357,24 @@ func (e *Engine) vmSnapshotFiles(ctx context.Context, store, base, tree string) 
 // checkVMSnapshot copies a reported snapshot's objects and returns the base
 // its stats count from, once the tree is a tree within the snapshot bound,
 // the head a commit, and the base a commit between the fork point and the
-// head. The objects stay in quarantine until the tree and head pass.
-func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta runMeta, store string, p events.RunDiffPayload, lastTree string) (string, error) {
+// head. The objects stay in quarantine until the tree and head pass. The
+// copy runs under ctx, and each check within step.
+func (e *Engine) checkVMSnapshot(ctx context.Context, step time.Duration, run domain.RunID, meta runMeta, store string, p events.RunDiffPayload, lastTree string) (string, error) {
 	wants := []string{p.Tree}
 	if p.Head != "" {
 		wants = append(wants, p.Head)
 	}
-	err := e.receiveVMCounted(ctx, run, meta, store, wants, []string{meta.Base, lastTree}, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, func(env []string, _ *sentPack, held heldContent) error {
-		if kind := e.objectTypeIn(ctx, store, env, p.Tree); kind != "tree" {
+	next, end := recordSteps(ctx, step)
+	defer end()
+	err := e.receiveVMCounted(ctx, step, run, meta, store, wants, []string{meta.Base, lastTree}, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, func(env []string, _ *sentPack, held heldContent) error {
+		checkCtx := next()
+		if kind := e.objectTypeIn(checkCtx, store, env, p.Tree); kind != "tree" {
 			return fmt.Errorf("%w: session %s reported a %s as its snapshot tree", ErrInvalidObjectID, run, kind)
 		}
-		if p.Head != "" && e.objectTypeIn(ctx, store, env, p.Head) != "commit" {
+		if p.Head != "" && e.objectTypeIn(checkCtx, store, env, p.Head) != "commit" {
 			return fmt.Errorf("%w: session %s reported %s as its HEAD commit", ErrInvalidObjectID, run, p.Head)
 		}
-		return e.checkTreeBounds(ctx, store, env, held, p.Tree, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+		return e.checkTreeBounds(checkCtx, store, env, held, p.Tree, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
 	})
 	if err != nil {
 		return "", err
@@ -374,6 +382,7 @@ func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta run
 	if p.Base == "" || p.Base == meta.Base {
 		return meta.Base, nil
 	}
+	ctx = next()
 	if p.Head == "" || !e.isAncestor(ctx, store, meta.Base, p.Base) || !e.isAncestor(ctx, store, p.Base, p.Head) {
 		return "", fmt.Errorf("%w: session %s reported base %s, which is not between its fork point and HEAD", ErrInvalidObjectID, run, p.Base)
 	}

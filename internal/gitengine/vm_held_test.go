@@ -157,7 +157,7 @@ func TestOnlyBytesKeepAReceiveAlive(t *testing.T) {
 	}
 	var steps []string
 	w = &idleResetWriter{w: io.Discard, reset: func() { steps = append(steps, "reset") }, stop: func() { steps = append(steps, "stop") }}
-	_, _ = w.answering(func(context.Context, []string) ([]string, error) {
+	_, _ = w.answering(0, func(context.Context, []string) ([]string, error) {
 		steps = append(steps, "answer")
 		return nil, nil
 	})(context.Background(), []string{"a"})
@@ -313,7 +313,7 @@ func TestARefusalKeepsTheHistoryOfAnAcceptedTree(t *testing.T) {
 	a, b, c, d, f := tree("A\n"), tree("B\n"), tree("C\n"), tree("D\n"), tree("F\n")
 	gitOutput(t, store, "update-ref", "refs/aether/base", a)
 	record := func(staged string, publishErr error) error {
-		_, recordErr := e.recordWatchSnapshot(ctx, "ses1", "", func() (string, bool, error) {
+		_, recordErr := e.recordWatchSnapshot(ctx, 0, "ses1", "", func() (string, bool, error) {
 			fresh, retainErr := e.retainSnapshot(ctx, store, staged)
 			return staged, fresh, retainErr
 		}, func(string) error { return publishErr })

@@ -77,13 +77,32 @@ func (w *idleResetWriter) Write(p []byte) (int, error) {
 }
 
 // answering stops the timer while held answers: the server's own answer,
-// which may wait for a prune, is not the guest's silence.
-func (w *idleResetWriter) answering(held guest.Held) guest.Held {
+// which may wait for a prune, is not the guest's silence. Each answer is a
+// step within limit.
+func (w *idleResetWriter) answering(limit time.Duration, held guest.Held) guest.Held {
 	return func(ctx context.Context, ids []string) ([]string, error) {
 		w.stop()
 		defer w.reset()
-		return held(ctx, ids)
+		next, end := recordSteps(ctx, limit)
+		defer end()
+		return held(next(), ids)
 	}
+}
+
+// recordSteps returns next, which ends the step before and starts another
+// under ctx, within limit unless it is zero, and end, which ends the last.
+func recordSteps(ctx context.Context, limit time.Duration) (next func() context.Context, end func()) {
+	cancel := context.CancelFunc(func() {})
+	next = func() context.Context {
+		cancel()
+		if limit == 0 {
+			return ctx
+		}
+		var step context.Context
+		step, cancel = context.WithTimeout(ctx, limit)
+		return step
+	}
+	return next, func() { cancel() }
 }
 
 // gitReceive runs a git command that indexes objects originating in a VM
@@ -169,7 +188,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 	if err = e.pinBorrowed(ctx, repo, run, meta, wants, haves); err != nil {
 		return err
 	}
-	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
+	return e.receiveVMObjects(ctx, 0, run, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
 }
 
 // receiveVMCounted receives a counted snapshot or evidence tree of run into
@@ -179,20 +198,24 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 // workspace repository instead is pinned there before the guest is told it
 // is held, so no prune can take it from under the store. A guest older than
 // Counted sends every object not in haves, and check counts every blob, as
-// before; a refusal for size then names the cure.
-func (e *Engine) receiveVMCounted(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit uint64, limitErr error, check func(env []string, sent *sentPack, held heldContent) error) error {
+// before; a refusal for size then names the cure. The pin is a step within
+// step, as receiveVMObjects bounds its own.
+func (e *Engine) receiveVMCounted(ctx context.Context, step time.Duration, run domain.RunID, meta runMeta, store string, wants, haves []string, limit uint64, limitErr error, check func(env []string, sent *sentPack, held heldContent) error) error {
 	held, err := e.heldBy(meta)
 	if err != nil {
 		return err
 	}
-	if err = e.pinBorrowed(ctx, held.repo, run, meta, wants, haves); err != nil {
+	next, end := recordSteps(ctx, step)
+	err = e.pinBorrowed(next(), held.repo, run, meta, wants, haves)
+	end()
+	if err != nil {
 		return err
 	}
-	err = e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, limit, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string, sent *sentPack) error {
+	err = e.receiveVMObjects(ctx, step, run, store, wants, haves, maxVMPackBytes, limit, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string, sent *sentPack) error {
 		return check(env, sent, held)
 	})
 	if errors.Is(err, guest.ErrGuestOutdated) {
-		return outdatedGuest(e.receiveVMObjects(ctx, run, store, wants, haves, maxVMPackBytes, limit, nil, limitErr, func(env []string, sent *sentPack) error {
+		return outdatedGuest(e.receiveVMObjects(ctx, step, run, store, wants, haves, maxVMPackBytes, limit, nil, limitErr, func(env []string, sent *sentPack) error {
 			return check(env, sent, heldContent{})
 		}))
 	}
@@ -446,14 +469,19 @@ func (e *Engine) pinnedObjects(ctx context.Context, repo, ref string) (map[strin
 // haves store holds do not, into a quarantine. The pack may hold no more
 // objects than content allows (readSentPack), check, unless nil, runs on
 // the quarantine's env and the pack's objects, and the pack joins the store
-// only when wants reach each of its objects the store lacks.
-func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64, content uint64, held guest.Held, limitErr error, check func(env []string, sent *sentPack) error) error {
+// only when wants reach each of its objects the store lacks. The copy runs
+// under ctx; each step before and after it, and each held answer, within
+// step.
+func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run domain.RunID, store string, wants, haves []string, limit int64, content uint64, held guest.Held, limitErr error, check func(env []string, sent *sentPack) error) error {
+	next, end := recordSteps(ctx, step)
+	defer end()
+	setup := next()
 	var missing []string
 	for _, id := range wants {
 		if !validObjectID(id) {
 			return fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
-		if !e.hasObject(ctx, store, id) {
+		if !e.hasObject(setup, store, id) {
 			missing = append(missing, id)
 		}
 	}
@@ -473,11 +501,11 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 	defer e.releaseVMReceive(grant)
 	bounded := grant == limit
 	limit = grant
-	g, err := e.vmGit(ctx, run)
+	g, err := e.vmGit(setup, run)
 	if err != nil {
 		return err
 	}
-	present, err := e.presentObjects(ctx, store, haves)
+	present, err := e.presentObjects(setup, store, haves)
 	if err != nil {
 		return err
 	}
@@ -503,12 +531,12 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
 	}
 	env := append(guestReceiveEnv(e.gitEnv()), "GIT_OBJECT_DIRECTORY="+quarantine)
-	ctx, cancel := context.WithCancel(ctx)
+	copyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// --max-input-size bounds the compressed pack, not what it expands to.
 	argv := append([]string{"-C", store, "-c", "safe.directory=*"}, guestReceiveConfig...)
 	argv = append(argv, "index-pack", "--strict", "--stdin", "--max-input-size="+strconv.FormatInt(limit, 10))
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
+	cmd := exec.CommandContext(copyCtx, e.cfg.GitPath, argv...)
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -529,18 +557,20 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 	progress := &idleResetWriter{w: stdin, reset: func() { idle.Reset(guestReceiveIdleTimeout) }, stop: func() { idle.Stop() }}
 	var sendErr error
 	if held != nil {
-		if sendErr = vmErr(g.CountedObjects(ctx, string(run), missing, present, progress.answering(held), progress, limit)); errors.Is(sendErr, guest.ErrPackTooLarge) {
+		if sendErr = vmErr(g.CountedObjects(copyCtx, string(run), missing, present, progress.answering(step, held), progress, limit)); errors.Is(sendErr, guest.ErrPackTooLarge) {
 			sendErr = fmt.Errorf("%w: %w", limitErr, sendErr)
 		}
 	} else {
-		sendErr = g.Objects(ctx, string(run), missing, present, progress, limit)
+		sendErr = g.Objects(copyCtx, string(run), missing, present, progress, limit)
 	}
 	idle.Stop()
 	_ = stdin.Close()
 	if sendErr != nil {
 		cancel()
 	}
+	stopIndexing := context.AfterFunc(next(), cancel)
 	waitErr := cmd.Wait()
+	stopIndexing()
 	// Past the limit nothing reaches index-pack, so the idle window above
 	// also bounds how long the rest of the pack is counted.
 	var tooLarge *guest.PackTooLargeError
@@ -556,12 +586,13 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 	if waitErr != nil {
 		return fmt.Errorf("gitengine: refuse objects of session %s: %w: %s", run, waitErr, strings.TrimSpace(stderr.String()))
 	}
+	catFile := next()
 	for _, id := range missing {
-		if _, _, err = e.gitBareBoundedEnv(ctx, store, env, 0, "cat-file", "-e", id+"^{object}"); err != nil {
+		if _, _, err = e.gitBareBoundedEnv(catFile, store, env, 0, "cat-file", "-e", id+"^{object}"); err != nil {
 			return fmt.Errorf("gitengine: session %s sent a pack without %s", run, id)
 		}
 	}
-	sent, err := e.readSentPack(ctx, store, filepath.Join(quarantine, "pack"), content, limitErr)
+	sent, err := e.readSentPack(next(), store, filepath.Join(quarantine, "pack"), content, limitErr)
 	if err != nil {
 		return fmt.Errorf("gitengine: objects of session %s: %w", run, err)
 	}
@@ -570,10 +601,10 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 			return err
 		}
 	}
-	if err = e.checkSentReached(ctx, store, env, sent, missing, present); err != nil {
+	if err = e.checkSentReached(next(), store, env, sent, missing, present); err != nil {
 		return fmt.Errorf("gitengine: refuse objects of session %s: %w", run, err)
 	}
-	if err = e.pinBehind(ctx, run, store, env, sent); err != nil {
+	if err = e.pinBehind(next(), run, store, env, sent); err != nil {
 		return err
 	}
 	return migrateQuarantine(quarantine, filepath.Join(store, "objects", "pack"))
