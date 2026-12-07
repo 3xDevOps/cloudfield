@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -906,6 +905,37 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 				continue
 			}
 
+			// Checked before evidence capture, whose over-limit fallback
+			// commits: removal makes no commit.
+			rows, keepErr := s.cfg.Store.ListPublishRefusals(held, r.ID)
+			if keepErr != nil {
+				keepErr = fmt.Errorf("scheduler: checkout gc: read whether a final commit failed: %w", keepErr)
+			}
+			for _, row := range rows {
+				if keepErr != nil {
+					break
+				}
+				if row.Outcome != domain.PublishCommitFailed || s.cfg.Git.IsVMCheckout(row.Key) {
+					continue
+				}
+				// A deleted workspace discarded what its repository's commit would hold.
+				if _, wsErr := s.cfg.Store.GetWorkspace(held, row.Workspace); row.Workspace != "" && errors.Is(wsErr, store.ErrNotFound) {
+					continue
+				} else if wsErr != nil {
+					keepErr = fmt.Errorf("scheduler: checkout gc: read the workspace of %s: %w", row.Key, wsErr)
+					break
+				}
+				keepErr = fmt.Errorf("scheduler: checkout gc: the final commit of %s failed, so its changes are not committed: %s", row.Key, row.Failure)
+			}
+			if keepErr != nil {
+				release()
+				if lifecycle != nil {
+					lifecycle.lifecycleMu.Unlock()
+				}
+				s.cleanupFailed(ctx, fresh, gitengine.KeptCheckout(keepErr))
+				continue
+			}
+
 			// Evidence capture must finish before the checkout is reclaimed.
 			// Recorded history remains owned by the run until explicit deletion.
 			identity := fresh.LastCommit
@@ -922,15 +952,6 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			cleanup := func(cleanupCtx context.Context) error {
 				cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 				defer cancel()
-				if s.cfg.Git.HostCheckout(r.ID) {
-					rows, rowsErr := s.cfg.Store.ListPublishRefusals(cleanupCtx, r.ID)
-					if rowsErr != nil {
-						return gitengine.KeptCheckout(fmt.Errorf("scheduler: checkout gc: read whether its final commit failed: %w", rowsErr))
-					}
-					if i := slices.IndexFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCommitFailed }); i >= 0 {
-						return gitengine.KeptCheckout(fmt.Errorf("scheduler: checkout gc: its final commit failed, so its changes are not committed: %s", rows[i].Failure))
-					}
-				}
 				if err := s.deleteDevelopment(cleanupCtx, r.ID); err != nil {
 					return err
 				}

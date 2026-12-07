@@ -181,6 +181,8 @@ func (g *vmCheckoutGit) CommitAll(ctx context.Context, run domain.RunID, message
 
 func (g *vmCheckoutGit) HostCheckout(domain.RunID) bool { return false }
 
+func (g *vmCheckoutGit) IsVMCheckout(domain.RunID) bool { return true }
+
 func (g *vmCheckoutGit) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
 	g.mu.Lock()
 	delete(g.final, run)
