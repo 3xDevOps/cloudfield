@@ -47,17 +47,15 @@ type vmWatch struct {
 	wake chan struct{}
 
 	// loop-goroutine state
-	lastTree string
-	lastBase string
-	// lastFiles is the last recorded interval's server-verified file set,
-	// shown on a history gap or when the current set is too large to list
-	// completely, so an honest session keeps its overlap and totals.
-	lastFiles  []events.FileDiffStat
+	lastTree   string
+	lastBase   string
 	historyGap bool
 	lastWarn   time.Time
-	// notCurrent is the not-current state last published, kept in the
-	// store's notCurrentFile; nil while the published diff is current.
+	// notCurrent is the not-current state, kept in the store's
+	// notCurrentFile; nil once a recorded tree is acknowledged. kept is
+	// true while it is both the last event published and written there.
 	notCurrent *events.DiffNotCurrent
+	kept       bool
 	// held answers the VM's held events of one count; the next count's
 	// first event starts a new budget of ids. heldIDs and heldAt bound them
 	// all to the watch's snapshot rate: one count's ids per snapshot.
@@ -177,6 +175,13 @@ func (w *vmWatch) stop(final bool) {
 
 func (w *vmWatch) loop() {
 	defer close(w.finished)
+	// The last event may say current if the server stopped before
+	// publishing the state it kept.
+	if w.notCurrent != nil {
+		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported); err != nil {
+			slog.Warn("gitengine: publish the kept not-current diff of a session VM", "run", string(w.run), "error", err)
+		}
+	}
 	delay := vmWatchRetryMin
 	for {
 		heard, err := w.follow()
@@ -279,51 +284,78 @@ func (w *vmWatch) record(data []byte) error {
 	payload, reported, err := decodeVMDiff(data)
 	if err == nil && payload.Tree == "" {
 		w.historyGap = true
-		return w.markNotCurrent(errVMSnapshotFailed, reported)
+		return w.markNotCurrent(vmSnapshotFailed, "", reported)
 	}
 	if err == nil {
 		err = w.recordTree(payload)
 	}
 	if err != nil {
-		return errors.Join(err, w.markNotCurrent(err, ""))
+		// err can quote the VM's git service, so the person is shown one of
+		// the server's own sentences and err goes only to the log.
+		shown := vmRecordFailed
+		var tooMany errVMTooManyFiles
+		switch {
+		case errors.As(err, &tooMany):
+			shown = fmt.Sprintf("%d files changed: too many to list.", int(tooMany))
+		case errors.Is(err, ErrSnapshotStorageLimit):
+			shown = "The snapshot exceeds 128 MiB or the server's free disk headroom."
+		}
+		return errors.Join(err, w.markNotCurrent(shown, err.Error(), ""))
 	}
 	return nil
 }
 
-// errVMSnapshotFailed is the server's own error for a snapshot the VM
-// reports it could not take.
-var errVMSnapshotFailed = errors.New("gitengine: the session's VM could not take a snapshot of its checkout")
+// What the server shows for a snapshot the VM could not take and one the
+// server could not record.
+const (
+	vmSnapshotFailed = "The session's VM could not take a snapshot of its checkout."
+	vmRecordFailed   = "The server could not record the session VM's snapshot."
+)
+
+// errVMTooManyFiles is a recorded snapshot whose list of changed files, by
+// the server's count, is too large to show.
+type errVMTooManyFiles int
+
+func (n errVMTooManyFiles) Error() string {
+	return fmt.Sprintf("gitengine: the session VM's snapshot changes %d files, a list too large to show", int(n))
+}
 
 // markNotCurrent publishes that the diff stopped being current, as
 // publishNotCurrent does for a checkout on the server's disk: since is the
 // server's time of the first failure, which a restarted watch reads back.
-// reported, the VM's own error, is only shown and logged.
-func (w *vmWatch) markNotCurrent(cause error, reported string) error {
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: sessionText(cause.Error()), Reported: reported}
+// shown is the server's own sentence; detail, the failure as it happened,
+// is only logged; reported, the VM's own error, is only shown and logged.
+func (w *vmWatch) markNotCurrent(shown, detail, reported string) error {
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: shown, Reported: reported}
 	if w.notCurrent != nil {
-		if w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported {
+		if w.kept && w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported {
 			return nil
 		}
 		if !w.notCurrent.Since.IsZero() {
 			state.Since = w.notCurrent.Since
 		}
 	}
-	slog.Warn("gitengine: diff of a session VM is not current", "run", string(w.run), "error", cause, "reported", fmt.Sprintf("%q", reported))
-	next, end := recordSteps(w.ctx, w.e.vmRecordStep)
-	defer end()
-	if err := w.e.publishRunDiff(next(), w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
-		return err
+	slog.Warn("gitengine: diff of a session VM is not current", "run", string(w.run), "error", shown, "detail", fmt.Sprintf("%q", detail), "reported", fmt.Sprintf("%q", reported))
+	w.notCurrent, w.kept = state, false
+	// Written before it is published, so a restart keeps the first failure
+	// time and publishes it again.
+	store, writeErr := w.e.snapshotStorePath(w.run)
+	var data []byte
+	if writeErr == nil {
+		data, writeErr = json.Marshal(state)
 	}
-	w.notCurrent = state
-	store, err := w.e.snapshotStorePath(w.run)
-	if err != nil {
-		return err
+	if writeErr == nil {
+		writeErr = os.WriteFile(filepath.Join(store, notCurrentFile), data, 0o600)
 	}
-	data, err := json.Marshal(state)
-	if err != nil {
-		return err
+	// Not under the watch's context: the record that failed may have ended
+	// with the watch.
+	ctx, cancel := context.WithTimeout(context.Background(), w.e.vmRecordStep)
+	defer cancel()
+	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
+		return errors.Join(err, writeErr)
 	}
-	return os.WriteFile(filepath.Join(store, notCurrentFile), data, 0o600)
+	w.kept = writeErr == nil
+	return writeErr
 }
 
 // recordTree records a snapshot with a tree. Each step has its own limit;
@@ -350,27 +382,23 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil {
 			return nil
 		}
-		files, complete, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
+		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
 		if filesErr != nil {
 			return filesErr
 		}
-		if !complete {
-			// Too many changed paths to list within the bound; keep the last
-			// verified set rather than publish a cut one with a partial path.
-			files = w.lastFiles
+		if w.notCurrent != nil {
+			// Forgotten first, so a restart never reads back a state the last
+			// event denies.
+			if rmErr := os.Remove(filepath.Join(store, notCurrentFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return rmErr
+			}
+			w.kept = false
 		}
 		shown := payload
 		shown.Base, shown.Tree, shown.ParentTree, shown.HistoryGap = base, tree, w.lastTree, w.historyGap
 		shown.Files, shown.Truncated = files, false
 		if publishErr := w.e.publishRunDiff(next(), w.run, shown); publishErr != nil {
 			return publishErr
-		}
-		w.lastFiles = files
-		if w.notCurrent != nil {
-			w.notCurrent = nil
-			if rmErr := os.Remove(filepath.Join(store, notCurrentFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				slog.Warn("gitengine: forget that a session VM's diff was not current", "run", string(w.run), "error", rmErr)
-			}
 		}
 		return nil
 	})
@@ -385,6 +413,8 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 	if tree != payload.Tree {
 		return errors.New("gitengine: an earlier interval was recorded instead; send the snapshot again")
 	}
+	// Only now, so a failure before keeps the first one's time.
+	w.notCurrent = nil
 	return nil
 }
 
@@ -392,21 +422,26 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 // snapshot from the base-to-tree diff in the run's store. The overlap index
 // and the peer-messaging waiver read these paths, so the server derives them
 // from the tree it checked rather than trusting the list the guest claimed.
-// It returns complete=false when the diff exceeds the output bound, so the
-// caller can keep the last verified set instead of publishing a cut listing
+// A diff over the output bound is errVMTooManyFiles, never a cut listing
 // whose final record would be a fabricated path prefix.
-func (e *Engine) vmSnapshotFiles(ctx context.Context, store, base, tree string) (files []events.FileDiffStat, complete bool, err error) {
+func (e *Engine) vmSnapshotFiles(ctx context.Context, store, base, tree string) ([]events.FileDiffStat, error) {
 	out, over, err := e.gitBareBounded(ctx, store, guest.MaxDiffEventBytes,
 		"diff", "--raw", "--numstat", "--no-renames", "-z", base, tree, "--")
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if over {
-		return nil, false, nil
+		stat, _, statErr := e.gitBareBounded(ctx, store, 256, "diff", "--shortstat", "--no-renames", base, tree, "--")
+		count, _, _ := strings.Cut(strings.TrimSpace(stat), " ")
+		n, countErr := strconv.Atoi(count)
+		if err = errors.Join(statErr, countErr); err != nil {
+			return nil, fmt.Errorf("gitengine: count the changed files of a session VM's snapshot: %w", err)
+		}
+		return nil, errVMTooManyFiles(n)
 	}
-	files = parseDiffRawNumstat(out)
+	files := parseDiffRawNumstat(out)
 	slices.SortFunc(files, func(a, b events.FileDiffStat) int { return strings.Compare(a.Path, b.Path) })
-	return files, true, nil
+	return files, nil
 }
 
 // checkVMSnapshot copies a reported snapshot's objects and returns the base

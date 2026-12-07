@@ -533,6 +533,12 @@ func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run d
 	env := append(guestReceiveEnv(e.gitEnv()), "GIT_OBJECT_DIRECTORY="+quarantine)
 	copyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if step != 0 {
+		// A snapshot's copy ends, at the latest, when the guest's attempt does.
+		var stopTotal context.CancelFunc
+		copyCtx, stopTotal = context.WithTimeout(copyCtx, e.vmSnapshot)
+		defer stopTotal()
+	}
 	// --max-input-size bounds the compressed pack, not what it expands to.
 	argv := append([]string{"-C", store, "-c", "safe.directory=*"}, guestReceiveConfig...)
 	argv = append(argv, "index-pack", "--strict", "--stdin", "--max-input-size="+strconv.FormatInt(limit, 10))
@@ -550,7 +556,7 @@ func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run d
 	// Fail the receive if the guest sends no pack bytes for the idle window: a
 	// stalled VM, dead or merely silent, then loses only this one receive (no
 	// lock is held across it), while a transfer that keeps delivering bytes
-	// resets the timer and is never capped by a total deadline. index-pack
+	// resets the timer, within any total above. index-pack
 	// streams stdin to a temp pack as it arrives, so the window covers the
 	// receive, not the delta resolution that follows once the timer is stopped.
 	idle := time.AfterFunc(guestReceiveIdleTimeout, cancel)

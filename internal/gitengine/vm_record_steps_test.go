@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
 // reportedSnapshot is the run.diff payload of r's checkout as its VM reports
@@ -67,5 +70,49 @@ func TestAStuckGuestLookupEndsAtItsStep(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a guest lookup that never answered still held the record after 10 s with a 500 ms step")
+	}
+}
+
+// tricklingGuest is packingGuest whose object copy starts a valid pack of
+// one large blob and then sends one byte of it every 100 ms, never a gap
+// the copy's no-progress timer would end.
+type tricklingGuest struct{ packingGuest }
+
+func (tricklingGuest) Objects(_ *guestpb.ObjectsRequest, stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
+	// Pack v2 of one object: a 65,535-byte blob, zlib with one stored block.
+	head := []byte{'P', 'A', 'C', 'K', 0, 0, 0, 2, 0, 0, 0, 1, 0xbf, 0xff, 0x1f, 0x78, 0x01, 0x00, 0xff, 0xff, 0x00, 0x00}
+	if err := stream.Send(&guestpb.Chunk{Data: head}); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		if err := stream.Send(&guestpb.Chunk{Data: []byte{'x'}}); err != nil {
+			return err
+		}
+	}
+}
+
+// A copy that keeps making progress still ends at the record's total, the
+// time the guest gives its own snapshot attempt.
+func TestATricklingCopyEndsAtTheSnapshotTotal(t *testing.T) {
+	r := newBaseReceiveServing(t, func(checkout string) guestpb.GitServer {
+		return tricklingGuest{packingGuest{checkout: checkout}}
+	})
+	r.e.vmSnapshot = time.Second
+	w := r.watch(t)
+	_, data := r.reportedSnapshot(t)
+	recorded := make(chan error, 1)
+	go func() { recorded <- w.record(data) }()
+	select {
+	case err := <-recorded:
+		if err == nil {
+			t.Fatal("a copy that never finished recorded the snapshot")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a trickling copy still held the record after 15 s with a 1 s total")
 	}
 }
