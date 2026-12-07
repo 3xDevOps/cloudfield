@@ -174,7 +174,8 @@ export interface UiSlice {
   onboardingAgentSkipped: boolean
   /** Empty until hydration names one; every consumer treats empty as "all". */
   activeWorkspace: string
-  mineOnly: boolean
+  /** The member whose sessions the lists show; empty for everyone. Read it through ownerFilterOf. */
+  ownerFilter: string
   boardViews: Record<string, BoardView>
   boardMapAllWorkspaces: boolean
   boardMapViewports: Record<string, BoardMapViewport>
@@ -232,7 +233,7 @@ export interface UiSlice {
   setOnboardingFirstRun: (draft: OnboardingFirstRun) => void
   setOnboardingAgentSkipped: (skipped: boolean) => void
   setActiveWorkspace: (workspaceID: string) => void
-  setMineOnly: (mineOnly: boolean) => void
+  setOwnerFilter: (memberID: string) => void
   setBoardView: (scope: string, view: BoardView) => void
   setBoardMapAllWorkspaces: (all: boolean) => void
   setBoardMapViewport: (scope: string, viewport: BoardMapViewport) => void
@@ -285,7 +286,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
   onboardingFirstRun: emptyFirstRun,
   onboardingAgentSkipped: false,
   activeWorkspace: '',
-  mineOnly: false,
+  ownerFilter: '',
   boardViews: {},
   boardMapAllWorkspaces: false,
   boardMapViewports: {},
@@ -352,7 +353,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set) => ({
           ? { name: 'workspace', params: { workspaceId: workspaceID } }
           : s.route,
     })),
-  setMineOnly: (mineOnly) => set({ mineOnly }),
+  setOwnerFilter: (ownerFilter) => set({ ownerFilter }),
   setBoardView: (scope, view) => set((s) => ({ boardViews: { ...s.boardViews, [scope]: view } })),
   setBoardMapAllWorkspaces: (boardMapAllWorkspaces) => set({ boardMapAllWorkspaces }),
   setBoardMapViewport: (scope, value) => {

@@ -10,9 +10,9 @@ describe('aether.ui persistence', () => {
     for (let i = 0; i < 50; i++) store.setState({ hydrated: i % 2 === 0 })
     expect(setItem).toHaveBeenCalledTimes(1)
 
-    store.getState().setMineOnly(true)
+    store.getState().setOwnerFilter('mem_bob')
     expect(setItem).toHaveBeenCalledTimes(2)
-    expect(stored().state.mineOnly).toBe(true)
+    expect(stored().state.ownerFilter).toBe('mem_bob')
   })
 
   it('retries a preference write the browser refused', () => {
@@ -20,9 +20,18 @@ describe('aether.ui persistence', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new DOMException('full', 'QuotaExceededError')
     })
-    expect(() => store.getState().setMineOnly(true)).toThrow('full')
+    expect(() => store.getState().setOwnerFilter('mem_bob')).toThrow('full')
 
     store.setState({ hydrated: true })
-    expect(stored().state.mineOnly).toBe(true)
+    expect(stored().state.ownerFilter).toBe('mem_bob')
+  })
+
+  it('drops the Mine switch a version 12 stored, so the owner filter starts at everyone', () => {
+    localStorage.setItem('aether.ui', JSON.stringify({ state: { mineOnly: true, activeWorkspace: 'wsp_1' }, version: 12 }))
+    const store = createRootStore()
+    expect(store.getState()).toMatchObject({ ownerFilter: '', activeWorkspace: 'wsp_1' })
+    expect(store.getState()).not.toHaveProperty('mineOnly')
+    expect(stored()).toMatchObject({ version: 13 })
+    expect(stored().state).not.toHaveProperty('mineOnly')
   })
 })

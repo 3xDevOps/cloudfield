@@ -13,7 +13,7 @@ const asking = [
 ]
 
 async function shell(runs = asking) {
-  useStore.setState({ sidebarCollapsed: false, activeWorkspace: '', mineOnly: false, route: { name: 'board', params: {} } })
+  useStore.setState({ sidebarCollapsed: false, activeWorkspace: '', ownerFilter: '', route: { name: 'board', params: {} } })
   useStore.getState().setOnboarded(true)
   await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
   useStore.setState({

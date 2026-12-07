@@ -811,19 +811,32 @@ type RunListResult struct {
 // archived and Archived the archived ones. Failed and ArchivedFailed count,
 // among the finished sessions not archived and the archived ones, those
 // that ended failed or interrupted, subsessions included even when
-// TopLevel leaves them out of the rows. The Mine counts are the caller's
-// own among each.
+// TopLevel leaves them out of the rows. Owners splits the counts by the
+// member who owns each session: one entry per member who owns any it
+// counts, sorted by member ID; a server from before it sends none. The Mine
+// counts are the caller's own among each, its entry in Owners, kept for
+// clients from before Owners.
 type RunHistory struct {
-	WorkspaceID        string `json:"workspace_id"`
-	NextBefore         string `json:"next_before,omitempty"`
-	Finished           int    `json:"finished"`
-	FinishedMine       int    `json:"finished_mine"`
-	Archived           int    `json:"archived"`
-	ArchivedMine       int    `json:"archived_mine"`
-	Failed             int    `json:"failed"`
-	FailedMine         int    `json:"failed_mine"`
-	ArchivedFailed     int    `json:"archived_failed"`
-	ArchivedFailedMine int    `json:"archived_failed_mine"`
+	WorkspaceID        string           `json:"workspace_id"`
+	NextBefore         string           `json:"next_before,omitempty"`
+	Finished           int              `json:"finished"`
+	FinishedMine       int              `json:"finished_mine"`
+	Archived           int              `json:"archived"`
+	ArchivedMine       int              `json:"archived_mine"`
+	Failed             int              `json:"failed"`
+	FailedMine         int              `json:"failed_mine"`
+	ArchivedFailed     int              `json:"archived_failed"`
+	ArchivedFailedMine int              `json:"archived_failed_mine"`
+	Owners             []RunOwnerCounts `json:"owners"`
+}
+
+// RunOwnerCounts is one member's share of a RunHistory's counts.
+type RunOwnerCounts struct {
+	MemberID       string `json:"member_id"`
+	Finished       int    `json:"finished"`
+	Archived       int    `json:"archived"`
+	Failed         int    `json:"failed"`
+	ArchivedFailed int    `json:"archived_failed"`
 }
 
 // RunSubsessions counts the finished subsessions below a session, at any
