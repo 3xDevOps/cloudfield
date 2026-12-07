@@ -95,6 +95,18 @@ describe('frozen terminal presentation', () => {
     expect(column).toBe(frozen.cols)
   })
 
+  it('records soft wraps and leaves the cell a pushed wide character skipped empty but in place', async () => {
+    const terminal = openTerminal(7)
+    await writeTerminal(terminal, 'ab漢字漢字漢字')
+    const frozen = captureTerminalPresentation(terminal)
+    const surface = renderFrozen(frozen)
+
+    expect(frozen.wrapped).toEqual([false, true, true, false])
+    expect(surface.children[0].textContent).toBe('ab漢字')
+    const boxes = Array.from(surface.children[0].querySelectorAll('span'))
+    expect(boxes.reduce((cells, span) => cells + Number.parseFloat(span.style.width) * frozen.fontSize / frozen.cellWidth, 0)).toBe(frozen.cols)
+  })
+
   it('escapes terminal text instead of restoring markup or interactive links', async () => {
     const terminal = openTerminal(80, 2)
     const text = '界<img src=x onerror="alert(1)"> &\u0301 <script>bad()</script>\ue0b0 literal\u00a0space'

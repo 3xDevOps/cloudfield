@@ -3,8 +3,8 @@ import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm'
 export interface FrozenTerminal {
   /** Standalone safe HTML row fragments, never unescaped PTY output. */
   rows: string[]
-  /** Whether each row continues the one above it, as a soft wrap. */
-  wrapped: boolean[]
+  /** Whether each row continues the one above it, as a soft wrap. Views saved before it was recorded have none. */
+  wrapped?: boolean[]
   cols: number
   viewportY: number
   baseY: number
@@ -130,12 +130,13 @@ function renderedDecorations(
 
 /** Empty rows mean no capturable normal screen; do not overwrite a saved view. */
 export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal {
+  const wrapped: boolean[] = []
   const options = terminal.options
   // The public options type is partial even though xterm's OptionsService
   // supplies these defaults before opening a terminal.
   const frozen: FrozenTerminal = {
     rows: [],
-    wrapped: [],
+    wrapped,
     cols: terminal.cols,
     viewportY: 0,
     baseY: 0,
@@ -244,10 +245,18 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
         run = ''
         runWidth = 0
       }
+      const next = buffer.getLine(index + 1)
+      // A wide character that did not fit leaves a blank cell before the wrap; it keeps its box but copies as nothing.
+      const pushedOn = next?.isWrapped && next.getCell(0)?.getWidth() === 2 ? line.length - 1 : -1
       for (let column = 0; column < line.length; column++) {
         line.getCell(column, cell)
         const width = cell.getWidth()
         if (!width) continue
+        if (column === pushedOn && !cell.getChars()) {
+          flush()
+          html += `<span style="${boxStyle}width:${frozen.cellWidth / frozen.fontSize}em;"></span>`
+          continue
+        }
         const chars = cell.getChars() || ' '
         while (decorationIndex < decorations.length && decorations[decorationIndex].end <= column) decorationIndex++
         const renderedDecoration = decorations[decorationIndex]
@@ -315,7 +324,7 @@ export function captureTerminalPresentation(terminal: Terminal): FrozenTerminal 
       }
       flush()
       frozen.rows.push(`${html}</div>${backingEnd}`)
-      frozen.wrapped.push(line.isWrapped)
+      wrapped.push(line.isWrapped)
     }
   } finally {
     measure.remove()

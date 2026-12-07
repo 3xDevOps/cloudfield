@@ -103,8 +103,8 @@ export function DiffLines({ file }: { file: PatchFile }) {
   return (
     <pre className="overflow-x-auto font-code text-ui-sm text-text">
       {file.lines.map((line, index) => (
-        <code key={index} className={cn('block min-h-lh min-w-max px-2 whitespace-pre', lineClass[line.kind])}>
-          <span className="select-none">{prefix[line.kind]}</span>{line.text}
+        <code key={index} className={cn('block min-w-max px-2 whitespace-pre', lineClass[line.kind])}>
+          <span className="select-none">{prefix[line.kind]}</span>{line.text || <br />}
         </code>
       ))}
     </pre>
