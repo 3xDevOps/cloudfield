@@ -130,6 +130,20 @@ func TestARemovalKeepsARunningVMsDiskWhoseHeadItCannotCopy(t *testing.T) {
 	p.assertKept(t, p.host.RemoveRunCheckout(ctx, testRun), head)
 }
 
+func TestARemovalFlushesTheDiffWatchBeforeItDecides(t *testing.T) {
+	liar := &lyingGit{heldHeads: make(chan struct{}), headErr: errors.New("no HEAD answer")}
+	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
+	ctx := testContext(t)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandomIn(t, p.checkout, "agent.bin", 100)
+	p.assertKept(t, p.host.RemoveRunCheckout(ctx, testRun), head)
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != head {
+		t.Fatalf("%s = %s after removal, want the HEAD the flush reported, %s", p.branch, got, head)
+	}
+}
+
 func TestARemovalKeepsTheDiskOfAGoneVMWhoseFinalCommitFailed(t *testing.T) {
 	liar := &lyingGit{objects: func(func([]byte) error) error { return errors.New("the copy failed") }}
 	p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })

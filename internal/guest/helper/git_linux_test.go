@@ -320,6 +320,25 @@ type lyingGit struct {
 	// reported on its watch, and headAcked whether the server answered it.
 	headSeq   atomic.Uint64
 	headAcked atomic.Bool
+	// heldHeads, when set, holds the HEADs the guest reports on its watch
+	// until the server asks for a flush; headErr fails every HEAD request.
+	heldHeads chan struct{}
+	flushOnce sync.Once
+	headErr   error
+}
+
+func (l *lyingGit) Head(ctx context.Context, req *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	if l.headErr != nil {
+		return nil, l.headErr
+	}
+	return l.gitService.Head(ctx, req)
+}
+
+func (l *lyingGit) Flush(ctx context.Context, req *guestpb.FlushRequest) (*guestpb.FlushReply, error) {
+	if l.heldHeads != nil {
+		l.flushOnce.Do(func() { close(l.heldHeads) })
+	}
+	return l.gitService.Flush(ctx, req)
 }
 
 func (l *lyingGit) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
@@ -383,6 +402,13 @@ func (w lyingWatch) Recv() (*guestpb.WatchAck, error) {
 
 func (w lyingWatch) Send(ev *guestpb.WatchEvent) error {
 	if _, head := ev.GetKind().(*guestpb.WatchEvent_Head); head {
+		if w.l.heldHeads != nil {
+			select {
+			case <-w.l.heldHeads:
+			case <-w.Context().Done():
+				return w.Context().Err()
+			}
+		}
 		w.l.headSeq.Store(ev.GetSeq() + 1)
 	}
 	if ev.GetHeld() != nil {
