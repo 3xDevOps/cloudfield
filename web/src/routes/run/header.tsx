@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, ScrollText } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, Network, PanelRight, ScrollText } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -17,6 +17,7 @@ import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useIsMobile } from '@/lib/breakpoints'
+import { copyText } from '@/lib/clipboard'
 import { memberName } from '@/lib/member-name'
 import { runLoginName, useRunAccountOwner, useRunAccountWords, useRunPayer } from '@/lib/run-account'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
@@ -428,6 +429,7 @@ export function RunHeader({
     ...childRunsItems,
     { id: 'captures', label: 'Captures…', Icon: Camera, onSelect: onCaptures },
     { id: 'events', label: 'Raw events…', Icon: ScrollText, onSelect: onEvents },
+    { id: 'copy-id', label: 'Copy session ID', Icon: Copy, onSelect: () => void copyText(run.id, null) },
   ]
   const dialogs = (
     <>

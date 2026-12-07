@@ -397,6 +397,16 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' }))
   })
 
+  it('copies the session ID from More', async () => {
+    xterm.enabled = false
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    open({ mode: 'acp' })
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Copy session ID' }))
+    expect(writeText).toHaveBeenCalledWith('run_1')
+  })
+
   it('focuses the note field once, not on every later Details open', async () => {
     xterm.enabled = false
     open({ mode: 'acp' })
