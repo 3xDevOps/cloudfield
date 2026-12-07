@@ -53,6 +53,9 @@ type Runs interface {
 	// CapacityRefused reports whether a launch failed only because the
 	// server had no room for it.
 	CapacityRefused(err error) bool
+	// RunCLI is the name of the coordination command in run's container,
+	// for text the server sends that run.
+	RunCLI(ctx context.Context, run domain.RunID) string
 }
 
 // Git publishes run branches and copies a child's into its parent.

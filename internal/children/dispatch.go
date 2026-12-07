@@ -290,8 +290,8 @@ func (s *Service) toldWaiting(ctx context.Context, c *domain.ChildReservation, r
 		return
 	}
 	_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
-		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within 24 hours of your request. To stop waiting: aether-internal subsession cancel --run-id %s",
-			c.RunID, c.Purpose, reason, c.RunID), key)
+		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within 24 hours of your request. To stop waiting: %s subsession cancel --run-id %s",
+			c.RunID, c.Purpose, reason, s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID), key)
 }
 
 // retryDue reports whether a subsession that waits for room may be tried
@@ -459,10 +459,10 @@ const stoppedNoticeAfter = time.Minute
 // noticeIdle tells each parent once per quiet spell about an attached child
 // that has waited, answered or asked its owner for over idleNoticeAfter.
 func (s *Service) noticeIdle(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, domain.RunActivity.Quiet, func(c store.ChildSpell, now time.Time) string {
+	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, domain.RunActivity.Quiet, func(c store.ChildSpell, now time.Time, cli string) string {
 		return fmt.Sprintf("Subsession %s (%s) has been %s for %s.", c.Child.RunID, c.Child.Purpose, c.Run.Activity, now.Sub(c.Since).Round(time.Minute)) +
-			"\nCheck what it is doing, then wake it with an instruction: aether-internal send --to " + string(c.Child.RunID) +
-			" --body <text>, or stop it: aether-internal subsession cancel --run-id " + string(c.Child.RunID)
+			"\nCheck what it is doing, then wake it with an instruction: " + cli + " send --to " + string(c.Child.RunID) +
+			" --body <text>, or stop it: " + cli + " subsession cancel --run-id " + string(c.Child.RunID)
 	})
 }
 
@@ -487,36 +487,37 @@ func stopped(activity domain.RunActivity, reason string) bool {
 // noticeStopped tells each parent once per stopped spell about an attached
 // child that stopped for over stoppedNoticeAfter.
 func (s *Service) noticeStopped(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time) string {
+	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time, cli string) string {
 		id := string(c.Child.RunID)
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.InterruptOrWait) {
 			// A message to it would wait behind the same turn.
 			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +
 				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." +
-				"\nTo go on without it: aether-internal subsession cancel --run-id " + id
+				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
 		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.MergeOrQueueIt) {
 			// Its wait is healthy: the merge it waits for wakes it.
 			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +
-				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: aether-internal send --to " + id + " --body <text>." +
-				"\nTo go on without it: aether-internal subsession cancel --run-id " + id
+				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." +
+				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
 		if c.Run.Activity == domain.ActivityDisconnected {
 			msg += "\nIts agent is not running, so messages wait unread until a person reopens it with Retry Enhanced in its Chat view."
 		} else {
-			msg += "\nOnce the cause below is fixed, wake it with an instruction: aether-internal send --to " + id + " --body <text>."
+			msg += "\nOnce the cause below is fixed, wake it with an instruction: " + cli + " send --to " + id + " --body <text>."
 		}
-		return msg + "\nTo go on without it: aether-internal subsession cancel --run-id " + id
+		return msg + "\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 	})
 }
 
 // noticeSpells tells each parent once per spell about an attached child
 // whose states have satisfied in for longer than after; head writes the
-// first lines of the message. The notice's key holds the spell's start, so
-// new work starts a new spell. A run a person paused, or whose result already
-// reached its parent, is left alone.
-func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, head func(store.ChildSpell, time.Time) string) error {
+// first lines of the message with the command name of the parent's
+// container. The notice's key holds the spell's start, so new work starts a
+// new spell. A run a person paused, or whose result already reached its
+// parent, is left alone.
+func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, head func(store.ChildSpell, time.Time, string) string) error {
 	now := s.cfg.Now()
 	spells, err := s.cfg.Store.ChildrenInSpell(ctx, now.Add(-after), in)
 	if err != nil {
@@ -541,7 +542,7 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		}
 		// The commands come before the reason and report, which a long
 		// question can push past the mailbox's body limit.
-		msg := head(c, now)
+		msg := head(c, now, s.cfg.Runs.RunCLI(ctx, c.Child.ParentRunID))
 		if c.Run.Reason != "" {
 			msg += "\nIts status reason: " + truncateSummary(c.Run.Reason)
 		}

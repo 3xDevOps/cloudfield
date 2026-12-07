@@ -114,12 +114,6 @@ stays 'scripts/install\.ps1' 'Programs\\Aether' # Windows: the CLI's install dir
 stays 'scripts/install\.ps1' "@\\('Aether', 'Cloudfield' " # the installer: removes the old desktop app's folder
 stays_line 'internal/localops/desktop\.go' 'const legacyProductName = "Aether"' # gui: finds, stops and removes the old desktop app
 stays 'internal/localops/desktop\.go' '"StartupWMClass=Aether\\n"' # the window manager: the app's window class
-stays 'internal/coordhooks/omp\.ts' "[\`']Aether mailbox: " # every server version: a byte-pinned copy in member homes
-stays 'internal/coordhooks/pi\.ts' "[\`']Aether mailbox: " # every server version: a byte-pinned copy in member homes
-stays 'internal/coordhooks/opencode-v1\.js' "Error\\('Aether: do not co-load" # every server version: a byte-pinned copy in member homes
-stays 'internal/coordhooks/opencode-v1\.js' "Error\\('Aether mailbox wake was cancelled" # every server version: a byte-pinned copy in member homes
-stays 'internal/coordhooks/opencode-v2\.js' "Error\\('Aether: do not co-load" # every server version: a byte-pinned copy in member homes
-stays 'internal/coordhooks/opencode-v2\.js' "Error\\('Aether mailbox wake was cancelled" # every server version: a byte-pinned copy in member homes
 stays 'android/app/src/main/AndroidManifest\.xml' 'Theme\.Aether' # the Android build: a resource identifier
 stays 'android/app/src/main/res/values/themes\.xml' 'Theme\.Aether' # the Android build: a resource identifier
 stays 'android/app/src/main/res/values-night/themes\.xml' 'Theme\.Aether' # the Android build: a resource identifier
