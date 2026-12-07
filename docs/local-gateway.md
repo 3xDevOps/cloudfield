@@ -2320,7 +2320,8 @@ A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
 minutes, which include waiting for the server to record it, and the VM
 computes no file stats: the server computes them from the tree. The server
 records a VM's snapshot within one 30-second limit. On an Azure D4s_v4,
-40,000 changed files and a 100 MiB file fit within it; 80,000 do not, and a
+40,000 changed files and a 100 MiB file fit within it; 80,000 do not fit
+reliably (one of two measured runs was recorded), and a
 change set the server cannot record in 30 seconds fails that record on every
 retry, so no snapshot of it is recorded.
 A cumulative response after checkout cleanup is the last recorded snapshot,
