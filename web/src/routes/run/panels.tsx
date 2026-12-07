@@ -186,8 +186,7 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
       className={cn(
         'relative flex shrink-0 flex-col border-l',
         // Over the main view the column is a raised surface with a control edge, which a dark canvas shows where its shadow cannot.
-        // Over the main view the panels' own canvas is raised too, so the column reads as a sheet above it.
-        overlay ? 'absolute inset-y-0 right-0 z-20 border-control bg-raised shadow-overlay [--canvas:var(--raised)]' : 'border-seam bg-canvas',
+        overlay ? 'absolute inset-y-0 right-0 z-20 border-control bg-raised shadow-overlay' : 'border-seam bg-canvas',
         !panels.length && 'invisible absolute inset-y-0 right-0',
       )}
     >
@@ -214,7 +213,13 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
             aria-label={runViewLabel[view]}
             inert={index < 0}
             style={index < 0 ? undefined : { flex: `${share(view) / total} 1 0` }}
-            className={cn('flex min-h-0 flex-col', index > 0 && 'border-t border-seam', index < 0 && 'invisible absolute inset-0')}
+            className={cn(
+              'flex min-h-0 flex-col',
+              index > 0 && 'border-t border-seam',
+              index < 0 && 'invisible absolute inset-0',
+              // Raised too over the main view, so the column reads as a sheet; a terminal keeps the canvas it painted its grid with.
+              overlay && view !== 'terminal' && '[--canvas:var(--raised)]',
+            )}
           >
             <div className="flex h-8 shrink-0 items-center gap-1 pr-1 pl-2">
               <span

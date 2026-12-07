@@ -694,7 +694,8 @@ a floating assistant, each under a 32px title row and parted by `--seam` lines. 
 column is `--canvas` with a `--seam` left edge; where the main view would
 keep under 560px it lies over it on `--raised` with a `--control-border`
 left edge and `shadow-overlay`, an edge a dark canvas shows where the
-shadow does not. Details is a
+shadow does not, and its panels but Terminal paint `--raised` for
+`--canvas`, so it reads as a sheet. Details is a
 side panel under the header row, 320px to 560px wide, in a tile that is alone on screen and wide
 enough, a side sheet otherwise and a bottom sheet on phones; it
 never overlays the terminal on wide screens. Standard sessions keep control in
