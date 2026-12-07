@@ -547,7 +547,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         <SleepCallout run={run} />
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      <ChangesBar run={run} />
+      <ChangesBar run={run} go={nav.go} />
       <AgentsBar runID={run.id} />
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={reportDropStatus} />

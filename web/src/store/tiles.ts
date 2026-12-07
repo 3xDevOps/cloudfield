@@ -283,7 +283,8 @@ export function showsRoute(layout: TileLayout, params: Record<string, string>, c
 /** On a desktop a panel view opens beside the view a tab shows; a phone shows it in place. */
 export function opensBeside(ctx: ViewContext, runId: string, view: RunView): boolean {
   const run = ctx.runs[runId]
-  return !ctx.phone && run !== undefined && isPanelView(run, view)
+  // A link can arrive before the session list; only these views are panels whatever the session's mode.
+  return !ctx.phone && (run ? isPanelView(run, view) : view === 'changes' || view === 'files' || view === 'browser')
 }
 
 export function withoutPanel(layout: TileLayout, runId: string, view: RunView): TileLayout {
@@ -327,7 +328,8 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
     held[0]
   if (!target) {
     const fresh = { id: randomID('tab'), runId: params.runId }
-    return addTab(layout, layout.focused, panel ? withPanels({ ...fresh, ...(params.repo && { repo: params.repo }) }, [shown!]) : placed(fresh), true)
+    // Beside Chat in either mode: not a remembered Trace, nor a Standard session's terminal, which would take control just to review.
+    return addTab(layout, layout.focused, panel ? withPanels({ ...fresh, view: 'session', ...(params.repo && { repo: params.repo }) }, [shown!]) : placed(fresh), true)
   }
   const root = inTile(layout, target.tile.id, (tile) => ({
     ...tile,

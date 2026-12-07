@@ -161,7 +161,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
     />
   )
   return (
-    <div className="@container flex h-full min-h-0 min-w-0 bg-canvas">
+    <div className="@container-size flex h-full min-h-0 min-w-0 bg-canvas">
       {files.length > 0 && <FileList files={files} current={current} onJump={jump} />}
       <div
         ref={scroller}
@@ -170,7 +170,8 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       >
         <div ref={setContent} className="relative">
           <Land run={run} />
-          <div className="p-2 empty:hidden">
+          {/* A short view keeps 12rem under the card for the strip and the first file; the card scrolls instead. */}
+          <div className="max-h-[calc(100cqh-12rem)] overflow-y-auto p-2 empty:hidden">
             <GitFlow runId={run.id} />
           </div>
           <div ref={setToolbar} className="sticky top-0 z-20">

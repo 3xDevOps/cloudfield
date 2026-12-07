@@ -1,15 +1,16 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { focusView } from '@/components/shell/center-view'
-import { changeTiles, focusInTile, narrowBelow, TileAreaContext, tileNode, viewsElsewhere, type TileAreaValue } from '@/components/tiles/area'
+import { changeTiles, focusHeading, narrowBelow, takeDetachedFrom, TileAreaContext, tileNode, viewsElsewhere, type TileAreaValue } from '@/components/tiles/area'
 import { TileDragLayer } from '@/components/tiles/drag'
 import { fits, tileRects, type Rect } from '@/components/tiles/geometry'
 import { Tile } from '@/components/tiles/tile'
+import { Moved } from '@/components/ui/empty-state'
 import { Splitter } from '@/components/ui/splitter'
 import { useIsMobile } from '@/lib/breakpoints'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
-import { play, playEntrance, time } from '@/lib/motion'
+import { landingFade, play, playEntrance, time } from '@/lib/motion'
 import { runLabel } from '@/lib/status'
 import { redirectRoute } from '@/lib/url-state'
 import type { FrameTile, RunFrame } from '@/routes/run'
@@ -35,14 +36,15 @@ import {
   visibleTiles,
   type Tile as TileNode,
   type TileSide,
+  type TileLayout,
   type TileTab,
 } from '@/store/tiles'
-
-const focusHeading = (tileId: string) => focusInTile(tileId, 'h1[tabindex], h2[tabindex], input')
 
 const full: Rect = { left: 0, top: 0, width: 100, height: 100 }
 const sides = ['left', 'top', 'width', 'height'] as const
 const glides = new WeakMap<HTMLElement, Animation>()
+const glideMotion = { duration: '--duration-glide', easing: '--ease-glide' } as const
+const percent = (rect: Rect) => Object.fromEntries(sides.map((side) => [side, `${rect[side]}%`]))
 /** A gliding tile draws its own edge: its moving side has no seam, and would cut the tile under it mid-word. */
 const lifted = { zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }
 
@@ -50,27 +52,26 @@ const lifted = { zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }
  * Plays a tile from the rectangle it had, in percent of the area, to the one
  * it has now. Its body takes the final width at once and the tile clips it, so
  * nothing rewraps on the way, and so does a strip that grows, which then picks
- * its controls once; a terminal or Browser on show takes the final height too,
- * and is sized once, not on every frame. The end keyframe is
- * spelled out so that a glide cut short by the next one reads where the tile
+ * its controls once; a tile that grows in, or a terminal or Browser on show,
+ * takes the final height too, so a view is sized once, not on every frame. The
+ * end keyframe is spelled out so that a glide cut short by the next one reads where the tile
  * is drawn, not a value already moving to the new rectangle.
  */
-function glideTile(tile: HTMLElement, from: Rect, to: Rect): Animation {
+function glideTile(tile: HTMLElement, from: Rect, to: Rect, grows: boolean): Animation {
   const strip = tile.firstElementChild as HTMLElement
   const body = tile.lastElementChild as HTMLElement
   const running = glides.get(tile)
-  const start = Object.fromEntries(sides.map((side) => [side, running ? getComputedStyle(tile)[side] : `${from[side]}%`]))
+  const start = running ? Object.fromEntries(sides.map((side) => [side, getComputedStyle(tile)[side]])) : percent(from)
   running?.cancel()
   body.style.width = body.style.height = body.style.flex = ''
   const { width, height } = body.getBoundingClientRect()
   body.style.width = strip.style.minWidth = `${width}px`
-  if ([...body.querySelectorAll('.xterm, canvas')].some((surface) => !surface.closest('[inert]'))) {
+  if (grows || [...body.querySelectorAll('.xterm, canvas')].some((surface) => !surface.closest('[inert]'))) {
     body.style.height = `${height}px`
     body.style.flex = 'none'
   }
   tile.style.overflow = 'clip'
-  const end = Object.fromEntries(sides.map((side) => [side, `${to[side]}%`]))
-  const animation = play(tile, [{ ...start, ...lifted }, { ...end, ...lifted }], { duration: '--duration-glide', easing: '--ease-glide' })
+  const animation = play(tile, [{ ...start, ...lifted }, { ...percent(to), ...lifted }], glideMotion)
   glides.set(tile, animation)
   // Held at its start for the frame that paints what the change mounted: the clock would count that work as time passed, and the glide would begin part of the way in.
   animation.pause()
@@ -86,15 +87,68 @@ function glideTile(tile: HTMLElement, from: Rect, to: Rect): Animation {
   return animation
 }
 
-const fade = { motion: { duration: '--duration-200', easing: '--ease-enter' } } as const
-/** No tile is growing in. `onScreen` is the tabs that were shown before one did. */
+/** What a glide follows: the tree and the maximized tile. A seam drag moves a ratio and changes no shape. */
+const shapeOf = (layout: TileLayout) => JSON.stringify([layout.maximized && layout.focused, layout.root], (key, value: unknown) =>
+  key === 'ratio' || key === 'tabs' || key === 'active' ? undefined : value,
+)
+
+function columnPlaces(): Map<string, number> {
+  return new Map([...document.querySelectorAll<HTMLElement>('[data-tile]')].flatMap((tile) => {
+    const column = tile.querySelector('[data-slot=panel-column]:not([inert])')
+    return column ? [[tile.dataset.tile!, leftIn(column, tile)]] : []
+  }))
+}
+
+const leftIn = (el: Element, tile: Element) => el.getBoundingClientRect().left - tile.getBoundingClientRect().left
+
+/**
+ * Glides a tile's panel column from where it sat in the tile, on the tile's
+ * glide, so a column that docked beside the view and now lies over it, or the
+ * reverse, travels instead of leaping. It takes its final width at once. Its
+ * new place is known once the session frame has measured the tile's new
+ * width, in a resize observer before the next paint; this observer is made
+ * later, so it is notified after that one. `beside` starts the tile that grows
+ * in from this tile's right edge at the column's right edge, so the two share
+ * one moving edge and no canvas opens between them.
+ */
+function rideColumn(tile: HTMLElement, glide: Animation, from: number, beside: () => ((edge: number) => void) | undefined) {
+  const watch = new ResizeObserver(() => {
+    watch.disconnect()
+    const column = tile.querySelector<HTMLElement>('[data-slot=panel-column]:not([inert])')
+    if (!column || glides.get(tile) !== glide) return
+    const shift = from - leftIn(column, tile)
+    if (Math.abs(shift) < 1) return
+    // The row's clip is for the column's slide-in; the gliding tile clips this.
+    const row = column.parentElement!
+    row.style.overflowX = 'visible'
+    // `right`, not a translate: on the main thread, sampled in the same frames as the tile glides, which a compositor translate runs ahead of under load.
+    const ride = play(column, [{ right: `${-shift}px` }, { right: '0px' }], glideMotion)
+    ride.pause()
+    beside()?.(column.getBoundingClientRect().right)
+    // Started in the frame the glide's held start ends, so both run on one clock.
+    requestAnimationFrame(() => {
+      if (glides.get(tile) === glide) ride.play()
+    })
+    glide.finished.catch(() => ride.cancel())
+    const settle = () => {
+      row.style.overflowX = ''
+    }
+    ride.finished.then(settle, settle)
+  })
+  watch.observe(tile)
+}
+
+/** No tile is growing in. `onScreen` is the tabs whose view was on screen before one did, as a tab or as a panel. */
 const settled = { tiles: [] as string[], onScreen: [] as string[] }
 
-/** Where a tile that was not on screen grows from: the far edge of the room a tile of `before` gave up for it. */
-function grownFrom(before: Record<string, Rect>, to: Rect): Rect | undefined {
-  const host = Object.values(before).find((rect) =>
-    rect.left <= to.left && rect.top <= to.top && rect.left + rect.width >= to.left + to.width && rect.top + rect.height >= to.top + to.height)
-  if (!host) return undefined
+/** The tile of `before` that gave up its room for `to`, a tile that was not on screen. */
+const hostOf = (before: Record<string, Rect>, to: Rect) => Object.keys(before).find((id) => {
+  const rect = before[id]
+  return rect.left <= to.left && rect.top <= to.top && rect.left + rect.width >= to.left + to.width && rect.top + rect.height >= to.top + to.height
+})
+
+/** Where a tile that was not on screen grows from: the far edge of the room `host` gave up for it. */
+function grownFrom(host: Rect, to: Rect): Rect | undefined {
   if (to.left > host.left) return { ...to, left: to.left + to.width, width: 0 }
   if (to.top > host.top) return { ...to, top: to.top + to.height, height: 0 }
   if (to.width < host.width) return { ...to, width: 0 }
@@ -106,6 +160,8 @@ interface FrameProps {
   tab: TileTab
   view: RunView
   slot: HTMLElement | null
+  /** The view was on screen before its tile grew in, and mounts there only because it moved. */
+  moved: boolean
   tile: FrameTile
 }
 
@@ -118,10 +174,10 @@ interface SessionProps {
 }
 
 const sameFrame = (before: FrameProps, now: FrameProps) =>
-  before.tab === now.tab && before.view === now.view && before.slot === now.slot && JSON.stringify(before.tile) === JSON.stringify(now.tile)
+  before.tab === now.tab && before.view === now.view && before.slot === now.slot && before.moved === now.moved && JSON.stringify(before.tile) === JSON.stringify(now.tile)
 
 /** One session view inside its tile. The focused tile's frame reads the route; the others only their tab. */
-const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view, slot, tile }: Omit<SessionProps, 'frames'> & FrameProps & { slot: HTMLElement }) {
+const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view, slot, moved, tile }: Omit<SessionProps, 'frames'> & FrameProps & { slot: HTMLElement }) {
   const params = useMemo(
     () => (tile.focused ? { ...route, runId: run.id, view } : { runId: run.id, view, ...(tab.repo && { repo: tab.repo }) }),
     [tile.focused, route, run.id, view, tab.repo],
@@ -130,7 +186,7 @@ const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view,
   useEffect(() => {
     if (tile.focused && document.activeElement?.id === 'main') focusView()
   }, [])
-  return createPortal(<Frame run={run} params={params} tile={phone ? undefined : tile} />, slot, tab.id)
+  return createPortal(<Moved value={moved}><Frame run={run} params={params} tile={phone ? undefined : tile} /></Moved>, slot, tab.id)
 }, (before, now) => before.Frame === now.Frame && before.phone === now.phone && before.run === now.run && (!now.tile.focused || before.route === now.route) && sameFrame(before, now))
 
 /**
@@ -205,39 +261,63 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   })
 
   // A seam drag and a window resize change no shape, so they never glide.
-  const shape = JSON.stringify([layout.maximized && layout.focused, layout.root], (key, value: unknown) =>
-    key === 'ratio' || key === 'tabs' || key === 'active' ? undefined : value,
-  )
-  const last = useRef({ shape, cramped, drawn, tabs: [] as string[] })
+  const shape = shapeOf(layout)
+  const last = useRef({ shape, cramped, drawn, onScreen: [] as string[] })
   const ghosts = useRef<HTMLElement[]>([])
+  const columns = useRef(new Map<string, number>())
   // A tile that grows in is an empty pane until it lands, and a session that was not on screen mounts then: its strip
   // would be cut by the edge it grows from, and the mount would cost the glide its frames.
   const [opening, setOpening] = useState(settled)
   useLayoutEffect(() => {
     const before = last.current
-    last.current = { shape, cramped, drawn, tabs: shown.map((frame) => frame.tab.id) }
+    last.current = { shape, cramped, drawn, onScreen: shown.flatMap(({ tab }) => [tab.id, ...(tab.panels ?? []).map((panel) => `${tab.runId} ${panel}`)]) }
     const closed = ghosts.current.splice(0)
+    const placed = columns.current
+    columns.current = new Map()
     const glided: Animation[] = []
     const grew: HTMLElement[] = []
+    const detached = takeDetachedFrom()
+    const box = detached && document.querySelector('[data-tile]')?.parentElement?.getBoundingClientRect()
+    // A detached panel's tile grows from where the panel sat, one strip row higher: its header lands on the panel's
+    // title row, so its view never leaves the screen and never moves the wrong way.
+    const panel = (strip: number): Rect | undefined => detached && box ? {
+      left: ((detached.left - box.left) / box.width) * 100,
+      top: ((detached.top - strip - box.top) / box.height) * 100,
+      width: (detached.width / box.width) * 100,
+      height: ((detached.height + strip) / box.height) * 100,
+    } : undefined
     if (before.shape !== shape && before.cramped === cramped && !prefersReducedMotion()) {
+      // Keyed by the tile whose right edge they grow from.
+      const growing = new Map<string, (edge: number) => void>()
       for (const tile of document.querySelectorAll<HTMLElement>('[data-tile]')) {
-        const from = before.drawn[tile.dataset.tile!]
-        const to = drawn[tile.dataset.tile!]
-        const grown = from ?? grownFrom(before.drawn, to)
-        if (!grown) playEntrance(tile.lastElementChild!, fade)
+        const id = tile.dataset.tile!
+        const from = before.drawn[id]
+        const to = drawn[id]
+        const host = from ? undefined : hostOf(before.drawn, to)
+        const grown = from ?? panel(tile.firstElementChild!.getBoundingClientRect().height) ?? (host ? grownFrom(before.drawn[host], to) : undefined)
+        if (!grown) playEntrance(tile.lastElementChild!, landingFade)
         else if (sides.some((side) => grown[side] !== to[side])) {
-          glided.push(glideTile(tile, grown, to))
+          const glide = glideTile(tile, grown, to, !from)
+          glided.push(glide)
           if (!from) grew.push(tile)
+          else if (placed.has(id)) rideColumn(tile, glide, placed.get(id)!, () => growing.get(id))
+          if (host && to.left > before.drawn[host].left) growing.set(host, (edge) => {
+            const room = tile.parentElement!.getBoundingClientRect()
+            const left = ((edge - room.left) / room.width) * 100
+            ;(glide.effect as KeyframeEffect).setKeyframes([{ ...percent({ ...to, left, width: to.left + to.width - left }), ...lifted }, { ...percent(to), ...lifted }])
+          })
         }
       }
     }
     if (grew.length && time('--duration-glide')) {
-      setOpening({ tiles: grew.map((tile) => tile.dataset.tile!), onScreen: before.tabs })
+      // A panel detached or dragged into a tile of its own stays on show while that tile grows, as a moved tab does.
+      const onScreen = shown.filter(({ tab, view }) => before.onScreen.includes(tab.id) || before.onScreen.includes(`${tab.runId} ${view}`)).map(({ tab }) => tab.id)
+      setOpening({ tiles: grew.map((tile) => tile.dataset.tile!), onScreen })
       void Promise.allSettled(glided.map((glide) => glide.finished)).then(() => {
         setOpening(settled)
         for (const tile of grew) {
-          const kept = before.tabs.includes(tiles.find((each) => each.id === tile.dataset.tile)?.active ?? '')
-          for (const part of [...tile.firstElementChild!.children, ...(kept ? [] : [tile.lastElementChild!])]) playEntrance(part, fade)
+          const kept = onScreen.includes(tiles.find((each) => each.id === tile.dataset.tile)?.active ?? '')
+          for (const part of [...tile.firstElementChild!.children, ...(kept ? [] : [tile.lastElementChild!])]) playEntrance(part, landingFade)
         }
       })
     }
@@ -245,8 +325,10 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   })
 
   // A closed tile's picture stays under the glides of the tiles that take its room, so the moving edge covers a tile and not a hole.
+  // Panel columns are placed before the change too, for their ride.
   useEffect(() => useStore.subscribe((s, before) => {
     if (s.tiles === before.tiles || !time('--duration-glide') || prefersReducedMotion()) return
+    if (shapeOf(s.tiles) !== shapeOf(before.tiles)) columns.current = columnPlaces()
     const kept = new Set(tileList(s.tiles.root).map((tile) => tile.id))
     for (const closed of tileList(before.tiles.root)) {
       const node = kept.has(closed.id) ? null : tileNode(closed.id)
@@ -501,10 +583,12 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
               frames={frames.map(({ tile, tab, view }) => {
                 // A parked tile is told what it was told before it was parked.
                 const on = visible.includes(tile) ? layout : { ...layout, maximized: false }
+                const opens = opening.tiles.includes(tile.id)
                 return {
                   tab,
                   view,
-                  slot: opening.tiles.includes(tile.id) && !opening.onScreen.includes(tab.id) ? null : slots[tile.id] ?? null,
+                  slot: opens && !opening.onScreen.includes(tab.id) ? null : slots[tile.id] ?? null,
+                  moved: opens,
                   tile: {
                     panels: phone ? [] : runViews.filter((item) => tab.panels?.includes(item)),
                     focused: tile.id === layout.focused,

@@ -53,7 +53,7 @@ import { stateContextOf } from '@/store/selectors'
 import { runWatch } from '@/store/watches'
 
 export interface RunNavigation {
-  go: (view: RunView, options?: NavigateOptions) => void
+  go: (view: RunView, options?: NavigateOptions, params?: Record<string, string>) => void
   reveal: (cardID: string) => void
   /** Opens Chat with its composer focused. */
   focusComposer: () => void
@@ -132,7 +132,7 @@ function WaitLine({ run }: { run: RunRecord }) {
 
 /**
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
- * `compact` is a row whose views show as icons, where the per-use badge names who pays instead of the account line.
+ * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
  * `squeeze` is a run that names a login or is billed per use, whose row folds the label and keeps the mode to make room for it.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; controls: boolean; chip?: React.ReactNode }) {
@@ -295,7 +295,7 @@ function MainViewMenu({ view, views, go, arrows }: {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={`View: ${runViewLabel[view]}`} className="shrink-0 gap-1 px-1.5">
+        <Button variant="ghost" size="sm" aria-label={`View: ${runViewLabel[view]}`} className="shrink-0 gap-1 px-1.5 aria-expanded:bg-hover-chrome aria-expanded:text-text">
           <Icon aria-hidden />
           {runViewLabel[view]}
           <ChevronDown aria-hidden className="size-3 text-muted" />
@@ -375,10 +375,9 @@ export function RunHeader({
   onMenuClose: () => void
 }) {
   const mobile = useIsMobile()
-  // The row is sized from itself, not its tile: docked Details and Session tree take their width out of it.
   const [rowRef, row] = useElementSize<HTMLElement>()
   const narrow = row.width > 0 && row.width < narrowBelow
-  const icons = row.width > 0 && row.width < 800
+  const compact = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
@@ -436,6 +435,7 @@ export function RunHeader({
     <PanelToggles
       runId={run.id}
       views={panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))}
+      main={view}
       shown={shown}
       arrows={arrows}
       onArrow={onArrow}
@@ -448,12 +448,14 @@ export function RunHeader({
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
         {controls && run.mode === 'acp' && <PresenceControls run={run} agent={agent} wide={!narrow} />}
         <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} arrows={arrows} />
-        <StateLine run={run} agentName={agentName} narrow={narrow} compact={icons} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
-        {controls ? (
-          <div role="toolbar" aria-label="Session actions" className="flex shrink-0 items-center gap-1">
-            {!narrow && pullRequest.status}
-            {primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
-            {toggles}
+        <StateLine run={run} agentName={agentName} narrow={narrow} compact={compact} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
+        {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
+        <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1">
+          {controls && !narrow && pullRequest.status}
+          {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
+          {toggles}
+          {/* Held in every tile, so the press that moves the controls here does not move the switches out from under it. */}
+          <div aria-hidden={!controls || undefined} inert={!controls} className={cn('flex items-center gap-1', !controls && 'invisible')}>
             <Button
               variant="ghost"
               size="icon"
@@ -474,7 +476,7 @@ export function RunHeader({
               onAtClose={onMenuClose}
             />
           </div>
-        ) : toggles}
+        </div>
         {controls && agent.takeover.holderProgress !== undefined && !agent.takeover.review && (
           <ProgressBar
             role="progressbar"
