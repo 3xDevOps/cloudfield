@@ -480,6 +480,53 @@ func TestAFailedFinalCommitIsRetriedWhileTheCheckoutIsKept(t *testing.T) {
 	}
 }
 
+// A retry of a failed final commit whose commit succeeds but whose publish
+// the bound refuses leaves the refusal as the row, never a note that the
+// branch was published.
+func TestAFailedFinalCommitRetryRefusedAtTheBoundKeepsTheRefusal(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	bare := seed(e.ws.ID)
+	sub := e.subscribe(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "locked big checkout", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBig(t, run.Worktree)
+	runGit(t, bare, "config", "receive.maxInputSize", "20000")
+	lock := filepath.Join(runGit(t, run.Worktree, "rev-parse", "--absolute-git-dir"), "refs", "heads", run.Branch+".lock")
+	if err = os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCommitFailed {
+		t.Fatalf("rows %+v, want the failed commit", rows)
+	}
+	if err = os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	e.retryNow(t, run.ID)
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishRefused {
+		t.Fatalf("rows after the retry %+v, want the bound's refusal", rows)
+	}
+	for drained := false; !drained; {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineNote && strings.Contains(p.Message, "Cloudfield published branch") {
+				t.Fatalf("a retry refused at the bound noted %q", p.Message)
+			}
+		case <-time.After(time.Second):
+			drained = true
+		}
+	}
+}
+
 // waitTimelineNote waits for a timeline note on run that holds text.
 func waitTimelineNote(t *testing.T, sub events.Subscription, run domain.RunID, text string) {
 	t.Helper()

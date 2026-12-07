@@ -180,7 +180,13 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 		}
 		s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, was, *failed)
 	case res.commitErr == nil && i >= 0 && held[i].Outcome.Failed():
-		s.dropPublishRefusalLocked(ctx, r.WorkspaceID, held[i], publishedNote)
+		// recordPublish leaves a failed commit's row to this commit's outcome.
+		refusals := gitengine.PublishRefusals(res.publishErr)
+		if j := slices.IndexFunc(refusals, func(p domain.PublishRefusal) bool { return p.Key == run }); j >= 0 {
+			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, held[i].Outcome, refusals[j])
+		} else {
+			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, held[i], publishedNote)
+		}
 	}
 }
 
