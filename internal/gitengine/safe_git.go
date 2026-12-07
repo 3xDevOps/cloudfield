@@ -512,6 +512,25 @@ func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout str
 	return call, release, nil
 }
 
+// checkoutPaths lists what `git ls-files -z` with --cached, with --others
+// --exclude-standard, and with --others --ignored --exclude-standard
+// --directory would for dir/ in the checkout, as git reads the checkout's
+// ignore rules and index, but walks the worktree through the checkout's
+// root: git's walk reads the .git of a nested repository. dir is "." for
+// the whole checkout.
+func (e *Engine) checkoutPaths(ctx context.Context, run domain.RunID, checkout, dir string) (checkoutListing, error) {
+	argv, env, release, err := e.checkoutGit(ctx, run, checkout)
+	if err != nil {
+		return checkoutListing{}, err
+	}
+	defer release()
+	worktrees, err := e.linkedWorktreeDirs(checkout)
+	if err != nil {
+		return checkoutListing{}, err
+	}
+	return e.listCheckoutPaths(ctx, checkout, argv, env, worktrees, dir)
+}
+
 // gitStaged runs a Git command with a server-owned scratch repository,
 // worktree, and index. The checkout's own Git database is never consulted.
 func (e *Engine) gitStaged(ctx context.Context, workTree, index string, limit int, args ...string) (string, bool, error) {
