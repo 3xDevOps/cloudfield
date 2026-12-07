@@ -59,14 +59,19 @@ func (s *Scheduler) finalCommitPublish(ctx context.Context, run domain.RunID, me
 // drops a failed one's row that the publish left. A checkout that is gone
 // is not a failure.
 func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res finalResult) {
-	var failed *domain.PublishRefusal
-	switch {
-	case res.commitErr != nil && !errors.Is(res.commitErr, gitengine.ErrCheckoutNotFound):
-		failed = &domain.PublishRefusal{Outcome: domain.PublishCommitFailed, Failure: boundedError(res.commitErr)}
-	case res.commitErr == nil && res.publishErr != nil && !errors.Is(res.publishErr, gitengine.ErrCheckoutNotFound) &&
-		len(gitengine.PublishRefusals(res.publishErr)) == 0:
-		failed = &domain.PublishRefusal{Outcome: domain.PublishFailed, Head: res.committed, Failure: boundedError(res.publishErr)}
+	commitFailed := finalFailures(domain.PublishRefusal{Key: run, Outcome: domain.PublishCommitFailed}, res.commitErr)
+	publishFailed := finalFailures(domain.PublishRefusal{Key: run, Outcome: domain.PublishFailed, Head: res.committed}, res.publishErr)
+	failed := commitFailed
+	for _, f := range publishFailed {
+		if !slices.ContainsFunc(commitFailed, func(c domain.PublishRefusal) bool { return c.Key == f.Key }) {
+			failed = append(failed, f)
+		}
 	}
+	// A repository without its own failure committed what it had to, unless
+	// no commit was made; a failed publish of the main repository publishes
+	// no other.
+	committed := res.commitErr == nil || len(gitengine.FinalFailures(res.commitErr)) > 0
+	extrasPublished := !slices.ContainsFunc(publishFailed, func(f domain.PublishRefusal) bool { return f.Key == run })
 	s.publishRefusedMu.Lock()
 	defer s.publishRefusedMu.Unlock()
 	r, err := s.cfg.Store.GetRun(ctx, run)
@@ -74,13 +79,16 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 		slog.Warn("scheduler: record a failed final commit or publish", "run", run, "error", err)
 		return
 	}
-	if failed != nil {
-		failed.Run, failed.Key, failed.Workspace, failed.Branch = run, run, r.WorkspaceID, r.Branch
+	for i := range failed {
+		failed[i].Run, failed[i].Workspace = run, r.WorkspaceID
+		if failed[i].Branch == "" {
+			failed[i].Branch = r.Branch
+		}
 	}
 	if !r.Status.Terminal() {
-		if failed != nil {
-			pending := slices.DeleteFunc(s.publishRefused[run], func(p domain.PublishRefusal) bool { return p.Key == run })
-			s.publishRefused[run] = append(pending, *failed)
+		for _, f := range failed {
+			pending := slices.DeleteFunc(s.publishRefused[run], func(p domain.PublishRefusal) bool { return p.Key == f.Key })
+			s.publishRefused[run] = append(pending, f)
 		}
 		return
 	}
@@ -89,23 +97,51 @@ func (s *Scheduler) recordFinal(ctx context.Context, run domain.RunID, res final
 		slog.Warn("scheduler: read a session's refused publishes", "run", run, "error", err)
 		return
 	}
-	i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == run })
-	switch {
-	case failed != nil:
-		var was domain.PublishOutcome
-		if i >= 0 {
-			was = held[i].Outcome
+	outcome := func(key domain.RunID) domain.PublishOutcome {
+		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == key }); i >= 0 {
+			return held[i].Outcome
 		}
-		s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, was, *failed)
-	case res.commitErr == nil && i >= 0 && held[i].Outcome.Failed():
-		// recordPublish leaves a failed commit's row to this commit's outcome.
-		refusals := gitengine.PublishRefusals(res.publishErr)
-		if j := slices.IndexFunc(refusals, func(p domain.PublishRefusal) bool { return p.Key == run }); j >= 0 {
-			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, held[i].Outcome, refusals[j])
+		return ""
+	}
+	for _, f := range failed {
+		s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, outcome(f.Key), f)
+	}
+	if !committed {
+		return
+	}
+	// recordPublish leaves a failed commit's row to this commit's outcome.
+	refusals := gitengine.PublishRefusals(res.publishErr)
+	for _, h := range held {
+		if !h.Outcome.Failed() || h.Key != run && !extrasPublished ||
+			slices.ContainsFunc(failed, func(f domain.PublishRefusal) bool { return f.Key == h.Key }) {
+			continue
+		}
+		if j := slices.IndexFunc(refusals, func(p domain.PublishRefusal) bool { return p.Key == h.Key }); j >= 0 {
+			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, h.Outcome, refusals[j])
 		} else {
-			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, held[i], publishedNote)
+			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, h, publishedNote)
 		}
 	}
+}
+
+// finalFailures are the rows of err, a run's final commit or publish, one
+// per repository that failed other than by a refusal; an error no
+// repository claims is main's, the main repository's row.
+func finalFailures(main domain.PublishRefusal, err error) []domain.PublishRefusal {
+	if err == nil || errors.Is(err, gitengine.ErrCheckoutNotFound) && len(gitengine.FinalFailures(err)) == 0 {
+		return nil
+	}
+	var rows []domain.PublishRefusal
+	for _, f := range gitengine.FinalFailures(err) {
+		row := f.PublishRefusal
+		row.Failure = boundedError(f.Err)
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 && len(gitengine.PublishRefusals(err)) == 0 {
+		main.Failure = boundedError(err)
+		rows = append(rows, main)
+	}
+	return rows
 }
 
 // boundedError is err's text cut to domain.PublishErrorLimit bytes.

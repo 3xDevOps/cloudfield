@@ -478,8 +478,10 @@ request that started them does, and their outcome is kept even when
 that request has gone. A kill or close answers once both have ended.
 When the commit, or the
 publish for a reason other than the bound, fails, the server keeps git's
-error, cut to 2 KiB, with the session, and its timeline gets the same
-words:
+error, cut to 2 KiB, with the session, for each repository of the session
+that failed, under that repository's branch; the commit to publish is the
+checkout's HEAD, also when the agent committed everything itself. The
+session's timeline gets the same words:
 
 ```
 Cloudfield could not publish commit <commit> to branch cloudfield/run-<task>-<id>:

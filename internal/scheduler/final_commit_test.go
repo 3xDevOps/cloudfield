@@ -423,6 +423,89 @@ func TestAFailedFinalCommitRetryRefusedAtTheBoundKeepsTheRefusal(t *testing.T) {
 	}
 }
 
+// A failed final publish of a checkout whose work its agent committed
+// itself keeps the checkout's HEAD as the commit to publish.
+func TestAFailedFinalPublishOfACleanCheckoutKeepsItsHead(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	bare := seed(e.ws.ID)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "committed itself", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(run.Worktree, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, run.Worktree, "add", "work.txt")
+	runGit(t, run.Worktree, "commit", "-q", "-m", "the agent's commit")
+	head := runGit(t, run.Worktree, "rev-parse", "HEAD")
+	if err = os.WriteFile(filepath.Join(bare, "refs", "heads", run.Branch+".lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishFailed || rows[0].Head != head {
+		t.Fatalf("rows %+v, want the failed publish of HEAD %s", rows, head)
+	}
+}
+
+// An extra repository's failed final publish is kept under its own key and
+// branch and retried there; the main repository is published and has no
+// row.
+func TestAnExtraRepositorysFailedPublishIsKeptAndRetriedUnderItsOwnKey(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	primaryBare := seed(e.ws.ID)
+	api := &domain.Workspace{Name: "api", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), api); err != nil {
+		t.Fatal(err)
+	}
+	apiBare := seed(api.ID)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "two repositories", "fake", domain.LaunchTUI,
+		domain.LaunchOptions{ExtraWorkspaces: []domain.WorkspaceID{api.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := run.Extras[0]
+	for _, dir := range []string{run.Worktree, extra.Worktree} {
+		if err = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("work\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock := filepath.Join(apiBare, "refs", "heads", extra.Branch+".lock")
+	if err = os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	key := domain.RepoKey(run.ID, 1)
+	head := runGit(t, extra.Worktree, "rev-parse", "HEAD")
+	rows := e.refusals(t, run.ID)
+	if len(rows) != 1 || rows[0].Key != key || rows[0].Branch != extra.Branch || rows[0].Outcome != domain.PublishFailed || rows[0].Head != head {
+		t.Fatalf("rows %+v, want the api repository's failed publish of %s on %s", rows, head, extra.Branch)
+	}
+	if got := runGit(t, primaryBare, "ls-tree", "--name-only", run.Branch, "work.txt"); got != "work.txt" {
+		t.Fatalf("%s lacks the main repository's work", run.Branch)
+	}
+	if err = os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	e.retryNow(t, run.ID)
+	if rows = e.refusals(t, run.ID); len(rows) != 0 {
+		t.Fatalf("rows after the retry %+v, want none", rows)
+	}
+	if got := runGit(t, apiBare, "rev-parse", extra.Branch); got != head {
+		t.Fatalf("%s is at %s after the retry, want %s", extra.Branch, got, head)
+	}
+}
+
 // waitTimelineNote waits for a timeline note on run that holds text.
 func waitTimelineNote(t *testing.T, sub events.Subscription, run domain.RunID, text string) {
 	t.Helper()

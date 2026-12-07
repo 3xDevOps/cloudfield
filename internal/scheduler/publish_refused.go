@@ -181,9 +181,14 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	if !r.Status.Terminal() || elsewhere(r) {
 		return
 	}
+	recommitted := false
 	for _, row := range rows {
 		if row.Outcome == domain.PublishCommitFailed {
-			s.retryFailedCommit(ctx, r)
+			// One commit and publish covers every repository of the run.
+			if !recommitted {
+				s.retryFailedCommit(ctx, r)
+				recommitted = true
+			}
 			continue
 		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
