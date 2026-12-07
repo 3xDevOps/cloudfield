@@ -1570,3 +1570,23 @@ func TestAStoreAnOlderServerLeftIsChecked(t *testing.T) {
 		})
 	}
 }
+
+// TestAPackCheckThatCannotRunFailsOnlyThatRead fails the git init of a
+// pack check's quarantine once: that read fails with the error, refusing
+// nothing, and the next read checks the pack again and reads it.
+func TestAPackCheckThatCannotRunFailsOnlyThatRead(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	newPack(t, checkout, 1<<10)
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	dir := t.TempDir()
+	once := filepath.Join(dir, "once")
+	putFile(t, once, "")
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`case "$*" in *"init --bare"*/check-*) if [ -e %[1]s ]; then rm -f %[1]s; echo "made-up init failure" >&2; exit 1; fi;; esac`, q(once)))
+	if _, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err == nil || errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "made-up init failure") {
+		t.Fatalf("cat-file -t %s while the check cannot run = %v, want the init's error and no refusal", head, err)
+	}
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", head); err != nil || kind != "commit" {
+		t.Fatalf("cat-file -t %s once the check can run = %q, %v", head, kind, err)
+	}
+}

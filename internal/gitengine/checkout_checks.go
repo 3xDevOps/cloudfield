@@ -129,7 +129,7 @@ func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, cop
 			unchecked = true
 			continue
 		} else if result.err != nil {
-			return fmt.Errorf("pack/%s: %w: %w", base, ErrObjectsRefused, result.err)
+			return fmt.Errorf("pack/%s: %w", base, result.err)
 		}
 		for _, name := range result.names {
 			if _, err = os.Lstat(filepath.Join(dst, name)); err != nil {
@@ -192,8 +192,8 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 	}
 }
 
-// checkPacks records each pack's outcome, a check past its limit as a
-// refusal, but not a refusal of the free disk or the server's end.
+// checkPacks records each pack that passed or was refused, a check past its
+// limit as a refusal; any other error fails only this check.
 func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) error {
 	ctx := e.pruneCtx
 	store, err := e.snapshotStorePath(run)
@@ -259,8 +259,11 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		e.checkTurns.release(c)
 		if checkErr != nil && errors.Is(packCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			checkErr = fmt.Errorf("gitengine: the check of the %d-byte pack passed its %s limit: %w", p.info.Size(), limit, checkErr)
+			if !errors.Is(checkErr, ErrObjectsRefused) {
+				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)
+			}
 		}
-		if checkErr != nil && (ctx.Err() != nil || errors.Is(checkErr, ErrSnapshotStorageLimit)) {
+		if checkErr != nil && (ctx.Err() != nil || !errors.Is(checkErr, ErrObjectsRefused)) {
 			return checkErr
 		}
 		c.mu.Lock()
@@ -330,7 +333,7 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 	cmd := e.quarantineGit(ctx, quarantine, "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		return nil, fmt.Errorf("gitengine: index-pack of the checkout's pack: %w: %s", runErr, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w: %s", ErrObjectsRefused, runErr, strings.TrimSpace(string(out)))
 	}
 	if err = e.fsckAlone(ctx, run, quarantine, "the checkout's pack"); err != nil {
 		return nil, err
