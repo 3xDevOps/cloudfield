@@ -19,13 +19,19 @@ import (
 )
 
 const (
-	// prSearchEvery is how often a session's pull requests are searched
-	// for at most, and how long one search may take.
-	prSearchEvery = time.Minute
+	// defaultPRSearchEvery is how often a session's pull requests are
+	// searched for at most, and how long one search may take.
+	defaultPRSearchEvery = time.Minute
 	// prSearchesPerMinute is a third of the 30 searches a minute GitHub
 	// allows a login, which the member's own gh shares.
 	prSearchesPerMinute = 10
 )
+
+// newPRSearchLimiter allows a login prSearchesPerMinute searches in any
+// minute: half at once, the other half spread over the minute.
+func newPRSearchLimiter() *rate.Limiter {
+	return rate.NewLimiter(rate.Every(2*time.Minute/prSearchesPerMinute), prSearchesPerMinute/2)
+}
 
 // followReports has every report of a session's agent search for the
 // pull requests it opened, since a report is when it has opened one.
@@ -57,26 +63,45 @@ func (s *Server) followReports(ctx context.Context) {
 
 // discoverPullRequests records, in the background, the pull requests the
 // agent of run opened with its own gh. They are searched for with the
-// GitHub login of the run's home, the one gh used there.
+// GitHub login of the run's home, the one gh used there. A run asked
+// again within prSearchEvery of its search is searched once more when
+// that ends.
 func (s *Server) discoverPullRequests(run domain.RunID) {
 	if s.cfg.Services.GitHub == nil {
 		return
 	}
-	at := time.Now()
-	if _, searched := s.prSearched.LoadOrStore(run, at); searched {
+	s.prMu.Lock()
+	_, searching := s.prSearched[run]
+	s.prSearched[run] = searching
+	s.prMu.Unlock()
+	if searching || !s.beginHandler() {
 		return
 	}
-	time.AfterFunc(prSearchEvery, func() { s.prSearched.CompareAndDelete(run, at) })
 	go func() {
-		ctx, cancel := context.WithTimeout(s.authCtx(), prSearchEvery)
-		defer cancel()
-		if err := s.searchPullRequests(ctx, run, at); err != nil {
-			slog.Warn("sshd: find the pull requests a session's agent opened", "run", run, "error", err)
+		defer s.wg.Done()
+		base := s.authCtx()
+		for again := true; again; {
+			ctx, cancel := context.WithTimeout(base, s.cfg.prSearchEvery)
+			if err := s.searchPullRequests(ctx, run); err != nil {
+				slog.Warn("sshd: find the pull requests a session's agent opened", "run", run, "error", err)
+			}
+			<-ctx.Done()
+			cancel()
+			if base.Err() != nil {
+				return
+			}
+			s.prMu.Lock()
+			if again = s.prSearched[run]; again {
+				s.prSearched[run] = false
+			} else {
+				delete(s.prSearched, run)
+			}
+			s.prMu.Unlock()
 		}
 	}()
 }
 
-func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID, at time.Time) error {
+func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID) error {
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
@@ -85,7 +110,8 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID, at tim
 	if err != nil {
 		return err
 	}
-	if (run.LastCommit == "" || run.LastCommit == run.BaseCommit) && len(recorded) == 0 {
+	// Commits of extra repositories do not move run.LastCommit.
+	if len(run.Extras) == 0 && (run.LastCommit == "" || run.LastCommit == run.BaseCommit) && len(recorded) == 0 {
 		return nil
 	}
 	repos := map[string]domain.WorkspaceID{}
@@ -103,9 +129,11 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID, at tim
 		return nil
 	}
 	home := run.HomeMember()
-	limiter, _ := s.prSearches.LoadOrStore(home, rate.NewLimiter(rate.Every(time.Minute/prSearchesPerMinute), prSearchesPerMinute))
+	limiter, _ := s.prSearches.LoadOrStore(home, newPRSearchLimiter())
 	if !limiter.(*rate.Limiter).Allow() {
-		s.prSearched.CompareAndDelete(id, at)
+		s.prMu.Lock()
+		s.prSearched[id] = true
+		s.prMu.Unlock()
 		return nil
 	}
 	prs, err := s.cfg.Services.GitHub.SessionPullRequests(ctx, home, id)
