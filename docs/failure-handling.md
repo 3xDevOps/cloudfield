@@ -2488,14 +2488,14 @@ minutes later, doubling up to 6 hours, and the checkout stays; for a closed
 session's kept VM these tries end after the sixth failure, as above. Only once the VM is gone,
 so that no boot can make the commit, the reason gains `work could not be
 captured: the session VM stopped before its final commit and is gone`.
-Cleanup then keeps the disk of a session whose diff watch started, which
-`checkouts/<run-id>.diffsnap/watched` records, or, for a watch an older
-server started, whose `reported-head` or staged branch is in that
-directory, with `its VM is gone and
-stopped before the session's final commit, so the changes it made after its
-last publish are on its disk alone`, as below. The checkout of a session
-whose diff watch never started, such as a launch that failed before it, is
-removed.
+Cleanup then keeps the disk, with `its VM is gone and stopped before the
+session's final commit, so the changes it made after its last publish are
+on its disk alone`, as below, of a session whose diff watch started, which
+`checkouts/<run-id>.diffsnap/watched` records. It keeps it too for every
+session whose checkout an older server made, which recorded no watch: its
+`checkouts/<run-id>.json` lacks `records_watch`. The checkout of any other
+session whose diff watch never started, such as a launch that failed
+before it, is removed.
 
 In a container session, an evidence capture may add at most 64 MiB of file
 content the workspace repository does not already hold; a diff snapshot, a

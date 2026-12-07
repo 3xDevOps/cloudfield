@@ -1,11 +1,11 @@
 package helper
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -58,24 +58,29 @@ func TestARemovalKeepsTheDiskOfAVMThatIsGoneBeforeItsFinalCommit(t *testing.T) {
 	}
 }
 
-func TestARemovalKeepsTheDiskOfAGoneVMWatchedBeforeTheWatchWasRecorded(t *testing.T) {
+func TestARemovalKeepsTheDiskOfAGoneVMWhoseCheckoutAnOlderServerMade(t *testing.T) {
 	p := newGitPair(t, nil)
 	ctx := testContext(t)
-	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+	identity := p.hostDisk() + ".json"
+	data, err := os.ReadFile(identity)
+	if err != nil {
 		t.Fatal(err)
 	}
-	store := p.hostDisk() + ".diffsnap"
-	for _, err := os.Stat(filepath.Join(store, "reported-head")); err != nil; _, err = os.Stat(filepath.Join(store, "reported-head")) {
-		if ctx.Err() != nil {
-			t.Fatalf("the watch never recorded the VM's HEAD: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var meta map[string]any
+	if err = json.Unmarshal(data, &meta); err != nil || meta["records_watch"] != true {
+		t.Fatalf("the checkout's identity record = %s, %v; want records_watch set", data, err)
 	}
-	p.host.StopDiffWatch(testRun)
-	if err := os.Remove(filepath.Join(store, "watched")); err != nil {
+	delete(meta, "records_watch")
+	if data, err = json.Marshal(meta); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(identity, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p.gone.Store(true)
+	if _, err = p.host.CaptureEvidence(ctx, testRun, "cleanup"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("capture of a session whose VM is gone = %v, want it to find no VM", err)
+	}
 	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept", err)
 	}

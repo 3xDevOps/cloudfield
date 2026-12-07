@@ -607,7 +607,8 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // VM's HEAD is the one its last publish staged, unless the VM reported, or
 // the server's commit installed, one that was never staged. A VM the
 // runtime no longer has, which stopped before the session's final commit,
-// keeps its disk once its diff watch had started.
+// keeps its disk once its diff watch had started, or always when a server
+// that kept no record of its watches made the checkout.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
@@ -654,11 +655,8 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
 			err = errors.New(string(refused))
 		}
-		// An older server's watch wrote no vmWatchedFile, but its first HEAD
-		// report left reported-head or a staged HEAD, which no evidence
-		// capture of a VM that is gone writes.
 		_, statErr := os.Stat(filepath.Join(store, vmWatchedFile))
-		if watched := statErr == nil || head != "" || reported != ""; err == nil && watched && gone && meta.FinalTree == "" {
+		if watched := statErr == nil || !meta.RecordsWatch; err == nil && watched && gone && meta.FinalTree == "" {
 			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
 		}
 	} else if err == nil {
