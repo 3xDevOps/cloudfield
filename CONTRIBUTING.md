@@ -157,9 +157,7 @@ The server needs Linux, Docker and systemd; see
 
 ## Test your change
 
-Pull request CI runs these. Before you open a pull request, run the ones
-that cover what you changed, narrowed to your own tests (`go test -run`)
-where you can:
+Run these before you open a pull request:
 
 | Command | Catches |
 | --- | --- |
@@ -176,13 +174,9 @@ where you can:
 pinned toolchain can flag files CI accepts. Check with the pinned one:
 `"$(GOTOOLCHAIN=go1.26.11 go env GOROOT)/bin/gofmt" -l .`
 
-The merge queue runs the integration and dashboard end-to-end suites, so
-you need not run them before you open a pull request. Run one locally to
-reproduce or debug a failure: `make test-integration` (real Docker and git)
-for server work that touches containers, git or storage, and
-`make test-e2e` for dashboard flows. No job before `main` runs the
-Assistant eval, the Session prompt eval, `make android` or the edge image,
-so run the one your change touches.
+Then run the suites for what you changed: `make test-integration` (real
+Docker and git) for server work that touches containers, git or storage, and
+`make test-e2e` for dashboard flows.
 [docs/testing.md](docs/testing.md#which-suite-to-run) maps each kind of
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 

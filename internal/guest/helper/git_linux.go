@@ -621,7 +621,7 @@ func (s *gitService) Flush(ctx context.Context, req *guestpb.FlushRequest) (*gue
 		case <-ctx.Done():
 		}
 	}
-	s.engine.FinishWatch(domain.RunID(key))
+	s.engine.FinishWatch(ctx, domain.RunID(key))
 	return &guestpb.FlushReply{}, nil
 }
 

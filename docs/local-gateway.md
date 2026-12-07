@@ -2316,6 +2316,13 @@ Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
 workspace repository does not already hold (evidence keeps its 64 MiB bound,
 counted the same way); in a VM session both bound every file. These limits do
 not evict history.
+A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
+minutes, which include waiting for the server to record it, and the VM
+computes no file stats: the server computes them from the tree. The server
+records a VM's snapshot within one 30-second limit. On an Azure D4s_v4,
+40,000 changed files and a 100 MiB file fit within it; 80,000 do not, and a
+change set the server cannot record in 30 seconds fails that record on every
+retry, so no snapshot of it is recorded.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
@@ -2378,7 +2385,7 @@ overlaps read the newest `run.diff` without `not_current`.
   when a requested tree has expired from retained snapshot history (possibly
   before checkout cleanup), or when rendering ran past the engine's 30s
   ceiling (`run.patch: rendering the diff took longer than 30s: ...`) - the
-  same bound a diff snapshot's git work gets, because staging re-hashes every
+  same bound a diff snapshot's git work gets on the server's disk, because staging re-hashes every
   untracked file and a worktree holding a large un-ignored tree would
   otherwise be unbounded. Any other failure returns `run.patch:` followed by
   the engine's error, including the Git command and its output.
