@@ -455,7 +455,7 @@ top to bottom:
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
 4. **Manage workspaces**, **Members** and **Settings**, for every member.
-   Board through Templates live in the header instead, leaving the sidebar's
+   Home through Activity live in the header instead, leaving the sidebar's
    height for sessions. The current destination carries
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
    current. Gates come from `src/lib/surfaces.ts`, which also feeds the
@@ -553,7 +553,7 @@ checkout flow · Agent working · 15 minutes ago · Bob's session · Vera contro
 you watching"). Its description is the exact time the age counts from.
 
 A Needs you row offers the condition's primary action on hover, focus and a
-coarse pointer, the same one its board card shows (see [Board](#board)):
+coarse pointer, the same one its board card shows (see [Home page](#home-page)):
 **Reply** opens the session's Chat view with the composer focused, and every
 other action goes to the view the condition names. Session rows share one tab stop (roving `tabindex`);
 Arrow keys, Home and End move within them. `j` and `k` move from anywhere (starting at the open
@@ -607,13 +607,17 @@ square left corners, so the bar meets the selected fill; the selected row
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
-Its first row shows the Cloudfield mark on the left
-([Styles](styles.md#type)), then **Board**,
-**Activity**, **Insights**, **Linear** (once the member saved a Linear key), **Memory**, **Files**, **Environment**, **Agents** and
-**Templates** in `nav` "Main navigation". These use the sidebar's `ListRow`
+Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
+**Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
+(once the member saved a Linear key) in `nav` "Main navigation". The
+Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
+at its right end, before the desktop
+window controls. The tag is the release `server.info`'s `server_version` is
+or descends from (`v0.9.0-beta.2` for `v0.9.0-beta.2-45-g1a2b3c4`), or `dev`
+for a build from no tag; hovering it shows the whole version. These use the sidebar's `ListRow`
 styling and current-page selection. A `ResizeObserver` measures the row and
 its buttons, including font and text-size changes. Destinations that do not
-fit move into **More navigation**, a click-to-open menu; Board
+fit move into **More navigation**, a click-to-open menu; Home
 never moves into it. The current page's selection is one `SlidingIndicator`
 that glides between buttons; it sits beside the list, not in it, so the
 overflow measuring still counts only buttons, and it hides while the current
@@ -1246,12 +1250,13 @@ instead. `desktop/zoom.js` scales the window's 960×600 minimum size with
 the zoom, so the layout never narrows into the phone toolbar, which has no
 window controls or drag region. It refuses a zoom whose minimum would not fit
 the display, and on macOS moves the traffic lights to stay centred in the
-row, stopping at 91% where the logo would reach them.
+row, stopping at 91% where **Home** would reach them.
 
 On macOS, the shell keeps the native traffic lights, centers them in the
-44px navigation row and reserves 80px before the logo. The row uses
+40px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
-`no-drag`. The logo and unused row space remain draggable at narrow widths.
+`no-drag`, and so does the release tag, so hovering it shows the whole
+version. The logo and unused row space remain draggable at narrow widths.
 On an initial connection failure, `App.tsx` renders the same header without
 navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.
@@ -1472,7 +1477,7 @@ What gives way first:
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
 - **The board** places its three columns side by side when its own width
-  fits them and otherwise stacks them into one list (see [Board](#board)).
+  fits them and otherwise stacks them into one list (see [Home page](#home-page)).
 
 ## Data flow
 
@@ -1933,10 +1938,10 @@ where a resend is deduped or refused and the eventual result still shows:
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
 
-## Board
+## Home page
 
-`src/routes/board/` is the default center view and the triage surface,
-reached through **Board** in the app header; the sidebar owns the session
+`src/routes/board/` is **Home**, the default center view and the triage surface,
+reached through **Home** in the app header; the sidebar owns the session
 explorer and primary New session action. The **Board / List / Map / Lanes** tabs
 in the view header choose the layout, stored per workspace in `aether.ui`:
 triage columns, the same groups as one list, a session canvas, or a timeline of
@@ -2950,7 +2955,7 @@ and the command is disabled until it ends. It is hidden in the Android app,
 whose WebView has no download handler. Pull branch fetches the session branch into the linked
 repository; unless you are already on that branch, its toast offers **Switch
 to it** (`pull.switch`, which refuses a dirty checkout with git's own
-reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open the board**, **Open
+reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open Home**, **Open
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
 serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
@@ -3098,7 +3103,7 @@ the sidebar or the phone top bar, `⌘K` on macOS or `Ctrl+K` elsewhere;
 verbs' destinations and the gated `src/lib/surfaces.ts` list), **Sessions**,
 **Workspaces**, **Focused session · <title>** on a session page, and **Board
 actions**. Navigation comes first, so opening the palette initially selects
-**Open the board**, not a mutation. With an empty query **Sessions** lists the
+**Open Home**, not a mutation. With an empty query **Sessions** lists the
 first 50 sessions in group order, Needs you first; a query searches every session:
 the ones the store holds, and after 200 ms the active workspace's sessions the
 server finds by the words typed (`run.list` with `query`), which stay rows of
@@ -9913,7 +9918,7 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `n` | global | New session |
 | `u` | global | Open the next session that needs you |
 | `j` / `k` | global | Focus the next or previous session in the sidebar |
-| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to the board, all workspaces, activity, files, agents, environment, settings |
+| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to Home, all workspaces, activity, files, agents, environment, settings |
 | `[` / `]` | run | Show the previous or next session view in the focused tile, Trace included on an Enhanced session; views another tab holds are skipped |
 | `⌘.` / `Ctrl+.` | run | Show or hide session details |
 | `c` | run | Message the agent: the session's Chat composer when Chat is on screen, else the focused tile's one-line field |

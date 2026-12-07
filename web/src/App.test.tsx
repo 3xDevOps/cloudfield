@@ -58,7 +58,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Workspace: main-repo' })).toBeDefined()
     // Completed members keep the default board route. By role: the sidebar
     // nav entry carries the same words.
-    expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeDefined()
+    expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeDefined()
     // The footer, from server.info.
     expect(screen.getByRole('button', { name: /^Alice, / })).toBeDefined()
     expect(preloadChunks).toHaveBeenCalledTimes(1)

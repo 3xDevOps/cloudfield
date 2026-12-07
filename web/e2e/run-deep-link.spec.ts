@@ -44,6 +44,6 @@ test('a run deep link opens that run and the address follows navigation', async 
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
   await page.getByRole('heading', { name: task, exact: true }).focus()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
   expect(new URL(page.url()).search).toBe('')
 })

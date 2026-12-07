@@ -7,7 +7,7 @@ import {
   FolderGit2,
   FolderTree,
   History,
-  LayoutGrid,
+  House,
   Linear,
   MonitorSmartphone,
   ScrollText,
@@ -32,26 +32,26 @@ interface Surface {
 }
 
 export function surfaces(cap: Capability): Surface[] {
-  const list: Surface[] = [{ name: 'board', label: 'Board', Icon: LayoutGrid, place: 'nav' }]
-  if (cap.hasMethod('workspace.timeline'))
-    list.push({ name: 'timeline', label: 'Activity', Icon: History, place: 'nav', keywords: 'log history events timeline' })
-  // A server older than insights.get still reports disk use, which Insights › System shows.
-  if (cap.hasMethod('insights.get') || cap.hasMethod('server.disk'))
-    list.push({ name: 'insights', label: 'Insights', Icon: ChartColumn, place: 'nav', keywords: 'Statistics outcomes' })
-  if (cap.hasMethod('linear.issues') && cap.linearConnected)
-    list.push({ name: 'linear', label: 'Linear', Icon: Linear, place: 'nav', keywords: 'issues tickets assigned' })
+  const list: Surface[] = [{ name: 'board', label: 'Home', Icon: House, place: 'nav' }]
+  if (cap.hasMethod('agent.list'))
+    list.push({ name: 'agents', label: 'Agents', Icon: Bot, place: 'nav', keywords: 'Agent config files configuration' })
+  if (cap.hasWS('terminal'))
+    list.push({ name: 'environment', label: 'Environment', Icon: SquareTerminal, place: 'nav', keywords: 'terminal shell console container sandbox' })
+  if (cap.hasMethod('files.tree') || cap.hasMethod('home.tree'))
+    list.push({ name: 'files', label: 'Files', Icon: FolderTree, place: 'nav' })
   if (cap.hasMethod('memory.search'))
     list.push({ name: 'memory', label: 'Memory', Icon: BookMarked, place: 'nav', keywords: 'Team memory notes brief pins' })
   if (cap.hasMethod('knowledge.list') && cap.knowledgeOn)
     list.push({ name: 'knowledge', label: 'Knowledge', Icon: ScrollText, place: 'nav', keywords: 'Rules directives proposals hold' })
-  if (cap.hasMethod('files.tree') || cap.hasMethod('home.tree'))
-    list.push({ name: 'files', label: 'Files', Icon: FolderTree, place: 'nav' })
-  if (cap.hasWS('terminal'))
-    list.push({ name: 'environment', label: 'Environment', Icon: SquareTerminal, place: 'nav', keywords: 'terminal shell console container sandbox' })
-  if (cap.hasMethod('agent.list'))
-    list.push({ name: 'agents', label: 'Agents', Icon: Bot, place: 'nav', keywords: 'Agent config files configuration' })
   if (cap.hasMethod('template.save'))
     list.push({ name: 'templates', label: 'Templates', Icon: FileText, place: 'nav' })
+  // A server older than insights.get still reports disk use, which Insights › System shows.
+  if (cap.hasMethod('insights.get') || cap.hasMethod('server.disk'))
+    list.push({ name: 'insights', label: 'Insights', Icon: ChartColumn, place: 'nav', keywords: 'Statistics outcomes' })
+  if (cap.hasMethod('workspace.timeline'))
+    list.push({ name: 'timeline', label: 'Activity', Icon: History, place: 'nav', keywords: 'log history events timeline' })
+  if (cap.hasMethod('linear.issues') && cap.linearConnected)
+    list.push({ name: 'linear', label: 'Linear', Icon: Linear, place: 'nav', keywords: 'issues tickets assigned' })
   if (cap.hasMethod('workspace.list'))
     list.push({ name: 'workspaces', label: 'Manage workspaces', Icon: FolderGit2, place: 'admin', tabs: ['workspace'], keywords: 'repository environment access owner' })
   if (cap.hasMethod('member.list'))

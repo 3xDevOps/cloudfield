@@ -410,6 +410,25 @@ func (s *Scheduler) standingPack(ctx context.Context, open *standardOpen) error 
 	return s.removeContextLocked(open.run.ID)
 }
 
+// standingLaunchPack is pack, a launch's context pack, as the system
+// prompt, first prompt or command that carries it is built: nil once
+// packWithdrawn finds it withdrawn, with packed the knowledge switch then.
+// A withdrawn pack is recorded as not written, for its reason, and the
+// context file is taken out unless a newer pack replaced it.
+func (s *Scheduler) standingLaunchPack(ctx context.Context, run *domain.Run, pack *contextPack) (bool, *contextPack, error) {
+	unlock := s.lockPackFiles(run.ID)
+	defer unlock()
+	packed, why, err := s.packWithdrawn(ctx, run, pack)
+	if err != nil || why == nil {
+		return packed, pack, err
+	}
+	s.startedPack(ctx, run, pack, fmt.Errorf("%w: %w", errPackWithdrawn, why))
+	if errors.Is(why, errPackReplaced) {
+		return packed, nil, nil
+	}
+	return packed, nil, s.removeContextLocked(run.ID)
+}
+
 // packPurged reports whether a purge deleted the text of delivery d.
 func (s *Scheduler) packPurged(ctx context.Context, d *store.KnowledgeDelivery) (bool, error) {
 	got, err := s.cfg.Store.GetKnowledgeDelivery(ctx, d.ID)
