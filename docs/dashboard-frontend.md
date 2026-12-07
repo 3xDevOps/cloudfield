@@ -2814,38 +2814,58 @@ has three forms.
 or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
 changes, when a `run.pr` event arrives for it, when one of its direct
-subsessions ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
-that check says, most pressing first:
+subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
+It is one row: "Finished · *fact*" behind a disclosure arrow, then its
+buttons, which wrap to a second line on a narrow screen. The fact is what
+the check says of the session's own work: "merged into *base branch*" (in
+the done colour) when it reports `merged_pull_request` and no pull request
+of the session is still open, then one short phrase per warning, most
+pressing first, joined with " · ":
 
-| Check | Title | Lead button |
-| --- | --- | --- |
-| not answered yet | Finished · checking what closing affects… | **Checking…**, disabled |
-| `error` | Finished · could not check what closing affects, then the server's error and **Check again** | **Close anyway** |
-| an open pull request | Finished · pull request #412 open (with the checks summary the header already holds) | **Close anyway** |
-| `merged_pull_request` | Finished · pull request merged | **Close as merged**, or **Close anyway** when another warning remains |
-| `unmerged_work` | Finished · commits not in a merged pull request | **Close anyway** |
-| only `subsessions` | Finished · unfinished subsessions | **Close anyway** |
-| no warning | Finished · no open pull request or unmerged commits | **Mark complete** |
+| Warning | Phrase |
+| --- | --- |
+| one open pull request | PR #412 open, with the checks summary the header already holds |
+| several | 3 PRs open |
+| `unmerged_work` | not merged into main |
+| `messages` | 3 recent messages |
+| `awaited` | 2 sessions wait on it |
+| `subsessions` | 2 unfinished subsessions |
+| `cleanup_pending` | the server's detail |
+| `protected` | protected |
 
-Under the title come the summary of the session's latest success report (one
-line, with **Show more** when it overflows; opened, it scrolls within 30% of
-the viewport), every warning of the check as `CloseWarningLines` writes it
-(scrolling within 10rem), "Asleep: closing tries to wake it to commit its
-files; its processes end either way." for a session saved to disk, and the
-line that describes the lead button to assistive technology: "Mark complete
-commits any uncommitted files to *branch* and closes the session. The branch
-stays; Relaunch can reopen it while its sandbox is kept." The warnings are
-in the box, so the click is the acknowledgement and no `CloseConfirmation`
-opens. The close is a merged one (`run.close` with outcome `merged`) when the
-check reports `merged_pull_request` and no pull request of the session is
-still open; the session's own `unmerged_work` is then no warning, a
-subsession's still is. Otherwise it is the `complete` command
-(`run.review {action: "complete"}`). **Close anyway** is whichever of the two
-applies, with warnings listed; a merged one made while the session's own
-`cleanup_pending` warning shows its `boot_error` sends that text as `acknowledged`. A lead button with nothing to warn of carries
-the suggested-button accent ([styles.md](styles.md#primitives)). On a
-`completed` session the button is always **Mark complete** and the line reads
-"The session has already ended; Mark complete records that its result is
+With none of these it reads "no unmerged commits"; without a base branch,
+"work merged" and "commits not merged". Before the check answers it reads
+"checking what closing affects…" and the lead button **Checking…**,
+disabled. A failed check reads "could not check what closing affects", with
+the server's error and **Check again** on a red line under the row.
+
+The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
+warning of the check as `CloseWarningLines` writes it, the line that
+describes the lead button ("Mark complete commits any uncommitted files to
+*branch* and closes the session. The branch stays; Relaunch can reopen it
+while its sandbox is kept.", plus "Asleep: closing tries to wake it to
+commit its files; its processes end either way." for a session saved to
+disk), and the summary of the session's latest success report. That line
+is the lead button's `aria-describedby` and its tooltip. The panel starts
+closed and is not remembered.
+
+The lead button is **Mark complete**, or **Close as merged** when the work
+is merged; with a warning or a failed check it is **Close anyway**, the
+same close. The close is a merged one (`run.close` with outcome `merged`)
+when the check reports `merged_pull_request` and no pull request of the
+session is still open; the session's own `unmerged_work` is then no
+warning, a subsession's still is. Otherwise it is the `complete` command
+(`run.review {action: "complete"}`). A merged one made while the session's
+own `cleanup_pending` warning shows its `boot_error` sends that text as
+`acknowledged`. The row states the git facts, an open pull request and
+unmerged commits, so a click over those alone closes at once. Over any
+other warning of the session's own the button reads **Close anyway…** and
+the click opens `CloseConfirmation`, which lists them, a boot error worded
+as a merged close acknowledges it. A lead button with
+nothing to warn of carries the suggested-button accent
+([styles.md](styles.md#primitives)). On a `completed` session the button is
+always **Mark complete**, never opens the dialog, and the line reads "The
+session has already ended; Mark complete records that its result is
 accepted."
 Every button is `secondary`: the header's **Review** stays the one filled
 action. No button takes focus on its own.
@@ -2853,8 +2873,9 @@ action. No button takes focus on its own.
 A click first reads the check again. If the signed-in identity changed
 meanwhile nothing happens; if the session changed (`closeState`) or another
 verb on it is pending, nothing is sent and a toast says so; if the check now says
-something else the box shows the new facts with "This changed since it was
-shown. Read it again, then close." and waits for another click. A refusal puts
+something else the box shows the new facts and opens its panel with "This
+changed since it was shown. Read it again, then close." first, and waits for
+another click. A refusal puts
 the box back and toasts the server's error.
 
 **Not yet** (`not-yet`, a live session only) sends `action: "not-yet"` and
@@ -2866,17 +2887,17 @@ Not yet the session reads Answered, "Not finished yet" (`notFinishedYet` in
 finished yet" from the `run.review` event, and the box stays hidden until a
 new success report sets `ready` again. **Review later** (`review-later`)
 sends `action: "later"` and predicts `later`; the box then keeps one row,
-"Kept for later · Finished · pull request merged" with **Review now**, which
+"Kept for later · Finished · merged into main" with **Review now**, which
 opens it again. A session with no recorded `review` has no **Review later**.
 
 The box shows to whoever may close the session: the `complete` command of
 `runCommands` exists, which needs the gateway's `run.review` method and the
 kill permission (an admin, the owner, or a collaborator on an unprotected
 session where `steer_others` allows it). When the viewer is not the owner the
-title names the owner in place of "Finished" ("Bob's session · pull request
-merged") and the line ends "The close is recorded in your name." A viewer who
-may not close it sees one line and no button: "The agent reports this task is
-finished. Bob owns this session and is asked to mark it complete." An
+row names the owner in place of "Finished" ("Bob's session · merged into
+main") and the line ends "The close is recorded in your name." A viewer who
+may not close it sees one line and no button: "Finished · Bob owns this
+session and is asked to mark it complete." An
 attached subsession, which closes with its parent, shows "This subsession
 reported to its parent and closes with it:" and a link to the parent.
 
@@ -2887,15 +2908,19 @@ ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
 `internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it, pending cleanup) the strip says "The server refuses
-to archive it while:" with those warnings, the pull request linked, and
-**Check again**, in place of the button. A check that failed shows its error
+sessions waiting on it, pending cleanup) the strip adds " · archive blocked:"
+and the phrases above ("Marked complete 2 minutes ago · archive blocked: PR
+#412 open"), with **Check again** in place of the button; its arrow opens
+"The server refuses to archive it while:" and those warnings, the pull
+request linked. A check that failed shows its error
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
-outcome and lists the session's open pull requests and commits in no merged
-pull request below the line, as information, to any viewer, one who may not
-archive it included: the server refuses only a completed session's archive,
-so **Archive** stays. A check that failed shows its error with **Check
+outcome and names the session's open pull requests and unmerged commits on
+the strip ("Interrupted 5 minutes ago · … · PR #412 open · not merged into
+main"), its arrow opening their lines, as information, to any viewer, one
+who may not archive it included: the server refuses only a completed
+session's archive, so **Archive** stays. With nothing to name the strip has
+no arrow. A check that failed shows its error with **Check
 again**. While they include an unmerged-commits warning, or an open pull
 request on a branch whose last commit is not its base (a pull request
 warning names no repository), a local gateway with the `pull` verb puts
@@ -3154,8 +3179,10 @@ try captures it or the session is deleted; that lets a session whose VM cannot b
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
-actions menu or the palette, outcome `completed`; the finish box lists the
-warnings itself and runs the command without `closes`)
+actions menu or the palette, outcome `completed`; the finish box names the
+warnings on its row, runs the command without `closes`, and opens
+`CloseConfirmation` itself only for a warning other than an open pull
+request or unmerged commits, with outcome `merged` for a merged close)
 is checked by the runner itself before it runs, once at a time per session
 (`closeChecking`): with warnings, or a check that failed, the runner opens
 `CloseConfirmation` instead, and **Close anyway** runs the command. More locks
@@ -4296,7 +4323,9 @@ workflow that reports rows. Running rows come first, oldest launch first,
 then failed, stopped and the rest, each newest first (`topAgents` in
 `store/subagents.ts`, which returns one string so the bar re-renders only
 when a row's state changes). A row opens the subagent inspector; the open
-one carries `aria-current`.
+one carries `aria-current`. Once every one is done the bar leaves a
+finished or ended session; the transcript's cards and the Session tree
+still list them.
 
 The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
 the composer when there is none: one line, "14 files changed +612 −140" and

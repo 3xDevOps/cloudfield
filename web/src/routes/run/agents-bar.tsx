@@ -6,6 +6,7 @@ import { useRunParams } from '@/routes/run/agent-context'
 import { sessionColumn } from '@/routes/run/session-rows'
 import { AgentDot, AgentElapsed, agentStateWord, openAgent, summary, useAgent } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
+import { isTerminal } from '@/store/runs'
 import { agentLabel, agentState, noAgents, topAgents } from '@/store/subagents'
 
 const rowID = 'agents-bar'
@@ -40,10 +41,15 @@ function BarRow({ runID, id }: { runID: string; id: string }) {
 export function AgentsBar({ runID }: { runID: string }) {
   const agents = useStore((s) => topAgents(s.acpSessions[runID]?.agents ?? noAgents))
   const open = useStore((s) => s.expandedRows[runID]?.[rowID] === true)
+  const finished = useStore((s) => {
+    const run = s.runs[runID]
+    return run !== undefined && (run.state === 'finished' || isTerminal(run.status))
+  })
   const listID = useId()
   if (!agents) return null
   const kinds = agents.split('\n')
   const tone = kinds.some((kind) => kind.includes(':running:')) ? 'working' : kinds.some((kind) => kind.includes(':failed:')) ? 'failed' : kinds.every((kind) => kind.includes(':done:')) ? 'done' : 'neutral'
+  if (tone === 'done' && finished) return null
   return (
     <section aria-label="Subagents and workflows" data-slot="agents-bar" className={cn(sessionColumn, 'flex shrink-0 flex-col pb-2')}>
       <div className="flex flex-col rounded-control border border-seam bg-chrome px-2">

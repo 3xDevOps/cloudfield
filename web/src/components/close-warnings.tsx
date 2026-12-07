@@ -55,7 +55,7 @@ const icons: Record<CloseWarningKind, typeof Lock> = {
 /** The height a confirmation without its own scrolling body gives the warnings, so its buttons stay in view. */
 export const warningScroll = 'max-h-[min(50dvh,24rem)] overflow-y-auto'
 
-const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
+export const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
 
 /** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. acknowledges: the close sends the boot error it shows (closeAcknowledges). */
 export function CloseWarnings({ check, run, onLeave, className, acknowledges = false }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string; acknowledges?: boolean }) {
@@ -256,7 +256,7 @@ export function CloseConfirmation() {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">
-          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
+          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} acknowledges={pending.outcome === 'merged'} />
         </div>
         <AlertDialogFooter className="flex-col sm:flex-row">
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}

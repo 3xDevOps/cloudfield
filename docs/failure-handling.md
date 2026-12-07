@@ -315,33 +315,34 @@ woken, which is inexact for unread mail from another session.
 
 ### Review
 
-A reported success puts the session up for review. A box above the message
-box on the session page says what is true of its work, such as **Finished ·
-pull request merged** or **Finished · commits not in a merged pull request**,
-lists what closing affects, and offers the close that fits:
+A reported success puts the session up for review. A row above the message
+box on the session page says what is true of its work and names what closing
+affects, such as **Finished · merged into main** or **Finished · not merged
+into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
-  the branch and keeps the container like **Close**. The box offers it when
-  the close affects nothing it would have to list.
+  the branch and keeps the container like **Close**. The row offers it when
+  the close affects nothing it would have to name.
 - **Close as merged** is offered instead when the session's work is merged
   and none of its pull requests is still open; it records the session as
   `merged`. The server reads that from its own copy of the repository, so a
   pull request the agent opened and merged itself with `gh` counts.
 - **Close anyway** is whichever of those two closes applies, offered when the
-  box lists something the close affects. The list is in the box, so no second
-  question follows.
+  row names something the close affects. It closes on the click when the row
+  names only an open pull request or unmerged commits; anything else asks in
+  a dialog that lists it.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
   accepts it, the session's Chat view opens with the composer focused so you
   can say what is left.
 - **Review later** keeps the session open and in review without a new
-  notification; the box keeps one row, "Kept for later" with the same fact,
-  and **Review now** to open it again.
+  notification; the row reads "Kept for later" with the same fact, and
+  **Review now** to open it again.
 
-Anyone who may close the session sees the box: an admin, the owner, or a
+Anyone who may close the session sees the row: an admin, the owner, or a
 collaborator where the workspace lets members steer each other's unprotected
 sessions. On a teammate's session it names the owner and says the close is
-recorded in your name. After the close the box becomes a strip with
+recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
@@ -357,8 +358,9 @@ are not merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
-actions menu) and Cancel holds the focus. The box on the session page lists
-the same warnings itself. A check that fails shows its error and
+actions menu) and Cancel holds the focus. The row on the session page names
+the same warnings itself and asks only over those other than an open pull
+request or unmerged commits. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
