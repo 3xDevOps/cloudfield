@@ -642,17 +642,17 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	if err == nil && meta.VM {
 		var reported string
 		store, head, reported, err = e.stagedHead(ctx, run, meta)
-		if err == nil && reported != "" && reported != head {
-			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
-		}
-		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
-			err = errors.New(string(refused))
-		}
 		if failed, readErr := os.ReadFile(filepath.Join(store, vmCommitRefusedFile)); err == nil && readErr == nil {
 			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
 			if len(failed) > 0 {
 				err = fmt.Errorf("the server's commit of its VM's changes failed, so they are on the VM's disk alone: %s", failed)
 			}
+		}
+		if err == nil && reported != "" && reported != head {
+			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
+		}
+		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
+			err = errors.New(string(refused))
 		}
 		if _, statErr := os.Stat(filepath.Join(store, vmWatchedFile)); err == nil && statErr == nil && gone && meta.FinalTree == "" {
 			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
