@@ -224,18 +224,19 @@ describe('run rows', () => {
       const row = runList().getByRole('button', { name: new RegExp(`^${state} · ${task} · `) })
       return {
         unopened: row.getAttribute('aria-label')!.includes(' · Not opened yet · '),
-        muted: within(row).getByText(task).className.includes('text-muted'),
+        muted: within(row).getByText(task).className.includes('text-recede'),
+        medium: within(row).getByText(task).className.includes('font-medium'),
       }
     }
 
     fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false })
-    expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false })
-    expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, medium: true })
+    expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, medium: true })
+    expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, medium: false })
 
     act(() => useStore.getState().applyFinishOpened('run_5'))
 
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true, medium: false })
   })
 
   it('folds a session’s subsessions independently and keeps Needs you subsessions visible', () => {

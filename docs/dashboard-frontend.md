@@ -499,7 +499,8 @@ the All workspaces list, the session header and its tab show the same time
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
-members' working rows recede: their title is in the muted colour.
+members' working rows recede: their title is in `text-recede`, 2:1 dimmer than
+the text colour. Every other row's title is weight 500.
 
 **Who is on a session** is every member with a terminal or an Enhanced session
 attached to it, the viewer included: the `watching` lists of
