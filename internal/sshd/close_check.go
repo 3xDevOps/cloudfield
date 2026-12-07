@@ -52,6 +52,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 		check := protocol.RunCloseCheck{RunID: id, Warnings: []protocol.CloseWarning{}}
 		warnings, merged, perr := s.closeWarnings(ctx, actor, domain.RunID(id), outcome)
 		if perr == nil {
+			s.discoverPullRequests(domain.RunID(id))
 			check.MergedPullRequest = merged
 			if since, err := s.cfg.Store.RunLastChange(ctx, domain.RunID(id)); err != nil {
 				perr = rpcError(err)

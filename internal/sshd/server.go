@@ -173,6 +173,9 @@ type Config struct {
 	// re-checks its authorization; zero means defaultRevalidateInterval.
 	// Unexported test knob.
 	revalidateInterval time.Duration
+	// prSearchEvery is how often a session's pull requests are searched
+	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
+	prSearchEvery time.Duration
 	// release, build and hotfix are the release this server reports and
 	// gates clients on; an empty release means this binary's.
 	// Unexported test knobs.
@@ -190,6 +193,13 @@ type Server struct {
 	landedRefreshed map[domain.WorkspaceID]time.Time
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
+	// prSearched holds, under prMu, the sessions whose pull requests were
+	// searched for in the last prSearchEvery, true for one to search again
+	// when that ends. prSearches holds each member's *rate.Limiter of
+	// those searches.
+	prMu       sync.Mutex
+	prSearched map[domain.RunID]bool
+	prSearches sync.Map
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a
 	// flood relayed by an edge cannot shed direct and tailnet clients.
 	handshakes     chan struct{}
@@ -346,6 +356,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.revalidateInterval <= 0 {
 		cfg.revalidateInterval = defaultRevalidateInterval
 	}
+	if cfg.prSearchEvery <= 0 {
+		cfg.prSearchEvery = defaultPRSearchEvery
+	}
 	if cfg.release == "" {
 		running := selfupdate.Running()
 		cfg.release, cfg.build, cfg.hotfix = running.Version, running.Build, running.Hotfix
@@ -368,6 +381,7 @@ func New(cfg Config) (*Server, error) {
 		controlFrames:    make(map[domain.MemberID]struct{}),
 		controlAttaches:  make(map[string]map[string]controlAttach),
 		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
+		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
 		hosts:            newHostRegistry(),
@@ -554,6 +568,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer s.wg.Done()
 		s.replayHandoffOutbox(serveCtx, outbox, rooms, evidenceCapture)
 	}()
+	s.followReports(serveCtx)
 	s.mu.Unlock()
 
 	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
@@ -650,7 +665,8 @@ func (s *Server) isClosed() bool {
 }
 
 // authCtx is the context the publickey callback derives its store lookup
-// from: the Serve context once serving, Background before.
+// from, and a pull request search its GitHub calls: the Serve context once
+// serving, Background before.
 func (s *Server) authCtx() context.Context {
 	s.mu.Lock()
 	defer s.mu.Unlock()

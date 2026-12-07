@@ -16,12 +16,12 @@ import (
 // InsightsStore records the measurements insights.get reads and aggregates
 // them. See docs/insights.md for what each number means.
 type InsightsStore interface {
-	// RecordRunPullRequest stores a pull request a run opened through
-	// run.pr.create, with the run's workspace. Recording the same
-	// PR again updates its observed state.
+	// RecordRunPullRequest stores a pull request a run opened, through
+	// run.pr.create or by its agent with gh, with the run's workspace.
+	// Recording the same PR again updates its observed state.
 	RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error
-	// ObserveRunPullRequest updates the state of a recorded pull request.
-	// A PR the run did not open through run.pr.create is not recorded.
+	// ObserveRunPullRequest updates the state of a recorded pull request
+	// and records none.
 	ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) error
 	// RunPullRequests lists the pull requests recorded for run, newest
 	// first.
@@ -43,6 +43,9 @@ type RunPullRequest struct {
 	State         string
 	MergedAt      *time.Time
 	ObservedAt    time.Time
+	// CreatedAt is when it was opened, if known when it is first recorded;
+	// zero takes ObservedAt.
+	CreatedAt time.Time
 }
 
 // Interval is the half-open time range [Start, End).
@@ -216,6 +219,10 @@ func (q InsightsQuery) prScope() string {
 
 func (d *DB) RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error {
 	at, merged, err := encodePullRequestTimes(pr)
+	created := at
+	if err == nil && !pr.CreatedAt.IsZero() {
+		created, err = encodeTime(pr.CreatedAt)
+	}
 	if err != nil {
 		return fmt.Errorf("store: record session pull request: %w", err)
 	}
@@ -225,7 +232,7 @@ func (d *DB) RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error
 		 ON CONFLICT (run_id, repo, number) DO UPDATE SET
 		     url = excluded.url, state = CASE WHEN state = 'merged' THEN state ELSE excluded.state END,
 		     merged_at = COALESCE(excluded.merged_at, merged_at), checked_at = excluded.checked_at`,
-		pr.RepoWorkspace, pr.Repository, pr.Number, pr.URL, pr.State, at, merged, at, pr.RunID)
+		pr.RepoWorkspace, pr.Repository, pr.Number, pr.URL, pr.State, created, merged, at, pr.RunID)
 	if err = notFoundOnZeroRows(res, err); err != nil {
 		return fmt.Errorf("store: record session pull request: %w", err)
 	}

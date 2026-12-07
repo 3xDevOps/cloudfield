@@ -482,6 +482,30 @@ func TestInsightsGet(t *testing.T) {
 		t.Errorf("pull requests after the merge was observed = %+v, %+v", merged.PullRequests, perr)
 	}
 
+	// top5's agent opened and merged its pull request with gh: a close
+	// check finds it, and it counts when it was opened and as a success.
+	exec(`UPDATE runs SET base_commit = 'aaaa', last_commit = 'bbbb' WHERE id = 'top5'`)
+	if err := db.SetWorkspaceOrigin(ctx, beta, "https://github.com/acme/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	gh.mu.Lock()
+	gh.session = []githubservice.SessionPullRequest{{Repository: "acme/app", Number: 5, CreatedAt: at("2026-03-08T09:30:00-07:00"),
+		PullRequest: githubservice.PullRequest{URL: "https://github.com/acme/app/pull/5", State: "merged", MergedAt: ptr("2026-03-08T09:50:00-07:00")}}}
+	gh.mu.Unlock()
+	if _, perr = e.srv.dispatch(ctx, bob, protocol.MethodRunCloseCheck, repoParams(t, protocol.RunCloseCheckParams{RunIDs: []string{"top5"}})); perr != nil {
+		t.Fatalf("run.close_check: %+v", perr)
+	}
+	eventually(t, "top5's pull request", func() bool {
+		found, err := db.RunPullRequests(ctx, "top5")
+		return err == nil && len(found) == 1
+	})
+	discovered, perr := get(bob, week)
+	if perr != nil || discovered.PullRequests != (protocol.InsightsPullRequests{Opened: 1, Merged: 1}) ||
+		discovered.Success != (protocol.InsightsSuccess{Runs: protocol.InsightsSuccessCount{Succeeded: 1, Finished: 1}}) {
+		t.Errorf("bob's insights after his agent's pull request was found = %+v, success %+v, %+v; want it opened, merged and a success",
+			discovered.PullRequests, discovered.Success, perr)
+	}
+
 	top5, getErr := db.GetRun(ctx, "top5")
 	if getErr != nil {
 		t.Fatal(getErr)

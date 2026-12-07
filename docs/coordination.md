@@ -1225,7 +1225,15 @@ automatic screenshot publication, or disabling commit signing.
 
 Every pull request description ends with `Opened from Cloudfield session <session id>`;
 `skill git` prints that line with the session's `run_id` from `status` filled in.
-[Success rate](insights.md#success-rate) counts pull requests opened through Cloudfield, not this line.
+The server records a pull request for the session when its description has
+that line and the GitHub login of the session's home opened it in one of the
+session's repositories: the workspace's GitHub source, else its origin. It
+searches GitHub with that login after each report of the agent and on each
+`run.close_check`, at most once a minute for a session and 10 times in any
+minute for a login. A report or check during a session's minute, or a search
+the login's limit held back, searches once more when that minute ends.
+A recorded pull request counts in
+[Success rate](insights.md#success-rate), the close check and session watches.
 
 Custom or argv-overridden agents still receive the staged CLI and run socket
 but no guessed vendor startup flags. In taskless mode their authors must invoke
