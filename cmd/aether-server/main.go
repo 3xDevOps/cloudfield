@@ -286,11 +286,11 @@ func exitOn(err error) {
 	os.Exit(1)
 }
 
-// errorPrefix is the command an error line names: the one that was run,
-// except the real file aether-server, which systemd and the installer
-// run, is called by the name a person types.
+// errorPrefix is the command an error line names: under any of the
+// server's names, the one its usage and hints name; under any other name,
+// such as a test binary or a staged file, that name.
 func errorPrefix() string {
-	if name := filepath.Base(os.Args[0]); name != "aether-server" {
+	if name := filepath.Base(os.Args[0]); !slices.Contains([]string{"aether-server", "cloudfield-server", "cfd-server"}, name) {
 		return name
 	}
 	return selfupdate.ServerCommand()

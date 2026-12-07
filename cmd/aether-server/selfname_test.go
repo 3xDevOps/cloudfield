@@ -15,7 +15,8 @@ import (
 // TestHelpNamesTheServerCommandThatRunsIt runs this binary installed as
 // aether-server under three layouts: help, a command's help, the version
 // line and the error prefix name cfd-server only where the cfd-server PATH
-// finds is the link beside it, else cloudfield-server.
+// finds is the link beside it, else cloudfield-server, whichever server
+// name ran it.
 func TestHelpNamesTheServerCommandThatRunsIt(t *testing.T) {
 	if argv := os.Getenv("AETHER_SERVER_TEST_ARGV"); argv != "" {
 		os.Args = strings.Split(argv, "\x1f")
@@ -50,7 +51,7 @@ func TestHelpNamesTheServerCommandThatRunsIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, "cfd-server"), []byte("#!/bin/sh\necho another program\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run := func(dir, path string, args ...string) (string, string) {
+	run := func(dir, path, arg0 string, args ...string) (string, string) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(dir, "aether-server"), "-test.run=^TestHelpNamesTheServerCommandThatRunsIt$")
 		for _, kv := range os.Environ() {
@@ -59,7 +60,7 @@ func TestHelpNamesTheServerCommandThatRunsIt(t *testing.T) {
 			}
 		}
 		cmd.Env = append(cmd.Env, "PATH="+path, "HOME="+t.TempDir(),
-			"AETHER_SERVER_TEST_ARGV="+strings.Join(append([]string{"aether-server"}, args...), "\x1f"))
+			"AETHER_SERVER_TEST_ARGV="+strings.Join(append([]string{arg0}, args...), "\x1f"))
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		_ = cmd.Run()
@@ -67,28 +68,29 @@ func TestHelpNamesTheServerCommandThatRunsIt(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		layout, dir, path, name, also string
+		layout, dir, path, arg0, name, also string
 	}{
-		{"cfd-server ours, on PATH", linked, linked, "cfd-server", "cloudfield-server and aether-server still work in place of cfd-server\n"},
-		{"another cfd-server first on PATH", linked, other + string(os.PathListSeparator) + linked, "cloudfield-server", ""},
-		{"no cfd-server", bare, bare, "cloudfield-server", ""},
+		{"cfd-server ours, on PATH", linked, linked, "aether-server", "cfd-server", "cloudfield-server and aether-server still work in place of cfd-server\n"},
+		{"cfd-server ours, typed as cloudfield-server", linked, linked, "cloudfield-server", "cfd-server", "cloudfield-server and aether-server still work in place of cfd-server\n"},
+		{"another cfd-server first on PATH", linked, other + string(os.PathListSeparator) + linked, "aether-server", "cloudfield-server", ""},
+		{"no cfd-server", bare, bare, "aether-server", "cloudfield-server", ""},
 	} {
 		t.Run(tc.layout, func(t *testing.T) {
-			if out, _ := run(tc.dir, tc.path, "help"); !strings.HasPrefix(out, "usage: "+tc.name+" <command>\n"+tc.also+"\ncommands:\n") ||
+			if out, _ := run(tc.dir, tc.path, tc.arg0, "help"); !strings.HasPrefix(out, "usage: "+tc.name+" <command>\n"+tc.also+"\ncommands:\n") ||
 				!strings.Contains(out, `run "`+tc.name+` serve -h"`) {
 				t.Errorf("help =\n%s\nwant usage naming %s", out, tc.name)
 			}
-			if out, _ := run(tc.dir, tc.path, "config", "--help"); !strings.HasPrefix(out, "usage: "+tc.name+" config show") ||
+			if out, _ := run(tc.dir, tc.path, tc.arg0, "config", "--help"); !strings.HasPrefix(out, "usage: "+tc.name+" config show") ||
 				!strings.Contains(out, "\n       "+tc.name+" config path") || !strings.Contains(out, "sudo "+tc.name+" config set") {
 				t.Errorf("config --help =\n%s\nwant usage and example naming %s", out, tc.name)
 			}
-			if out, _ := run(tc.dir, tc.path, "version"); !strings.HasPrefix(out, tc.name+" "+version.String()+"\n") {
+			if out, _ := run(tc.dir, tc.path, tc.arg0, "version"); !strings.HasPrefix(out, tc.name+" "+version.String()+"\n") {
 				t.Errorf("version = %q, want %s %s", out, tc.name, version.String())
 			}
-			if _, errOut := run(tc.dir, tc.path, "nope"); !strings.HasPrefix(errOut, tc.name+": unknown command \"nope\"\nusage: "+tc.name+" <command>\n") {
+			if _, errOut := run(tc.dir, tc.path, tc.arg0, "nope"); !strings.HasPrefix(errOut, tc.name+": unknown command \"nope\"\nusage: "+tc.name+" <command>\n") {
 				t.Errorf("nope printed\n%s\nwant the %s: error prefix", errOut, tc.name)
 			}
-			if _, errOut := run(tc.dir, tc.path, "sysbox"); !strings.HasPrefix(errOut, tc.name+": usage: "+tc.name+" sysbox status | install\n") {
+			if _, errOut := run(tc.dir, tc.path, tc.arg0, "sysbox"); !strings.HasPrefix(errOut, tc.name+": usage: "+tc.name+" sysbox status | install\n") {
 				t.Errorf("sysbox printed %q, want its usage naming %s", errOut, tc.name)
 			}
 		})

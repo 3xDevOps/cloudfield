@@ -103,11 +103,11 @@ number, since prereleases of one version differ:
 cloudfield-server edge
 ```
 
-It prints `cloudfield-server: usage: cfd-server edge <status|claim-code
+It prints `cfd-server: usage: cfd-server edge <status|claim-code
 [--admin <member id>]|trust|move <address>|leave> [--config <file>]`, with
-`usage: cloudfield-server edge` on a host without the `cfd-server` link or a
-build before it; a slightly older build prints `aether-server: usage: cloudfield-server edge
-...`. With
+`cloudfield-server` for both names on a host without the `cfd-server` link
+or a build before it; a slightly older build prints `aether-server: usage:
+cloudfield-server edge ...`. With
 `move <address>` in it, do steps 2 to 4. Without, as in v0.8.7's
 `aether-server: usage: aether-server edge <status|claim-code [--admin
 <member id>]|trust|leave> [--config <file>]`, or where the command is
