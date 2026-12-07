@@ -471,8 +471,8 @@ top to bottom:
    "Loading sessions". Needs you lists every workspace; a row outside the
    selected workspace leads with that workspace's name. Working and Finished
    list the selected workspace, narrowed by the owner filter. When the filter
-   leaves nothing listed but Needs you, and none of its rows is the chosen
-   person's, while the workspace holds someone else's session, it reads
+   leaves nothing listed but Needs you, and none of its rows in this workspace
+   is the chosen person's, while the workspace holds someone else's session, it reads
    "No sessions of Bob here." ("No sessions of yours here." for you) and
    **Show everyone** clears the filter. The region
    scrolls on its own, and while more rows sit below the fold its bottom edge

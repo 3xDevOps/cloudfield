@@ -758,6 +758,19 @@ describe('run rows', () => {
     expect(runList().queryByText(/^No sessions of yours here\./)).toBeNull()
   })
 
+  it("still says so when the chosen person's only Needs you row is in another workspace", () => {
+    useStore.setState({
+      ownerFilter: alice.id,
+      runs: {
+        run_mine: toRecord(run({ id: 'run_mine', task: 'my stuck migration', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?', workspace_id: otherWorkspace.id })),
+        run_theirs: toRecord(run({ id: 'run_theirs', task: 'teammate session', member_id: bob.id })),
+      },
+    })
+    render(<AppShell />)
+    expect(runList().getByText('my stuck migration')).toBeDefined()
+    expect(runList().getByText(/^No sessions of yours here\./)).toBeDefined()
+  })
+
   it('opens the palette from the search bar', () => {
     render(<AppShell />)
     fireEvent.click(nav().getByRole('button', { name: 'Search' }))

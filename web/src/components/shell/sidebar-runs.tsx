@@ -105,7 +105,7 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   // Needs you ignores the owner filter, so it can be the only group left while the filter hides every other session.
   const filteredOut = hydrated && hiddenByOwner({ workspace, owner, ctx }) && groups.every((group) =>
-    group.key === 'needs-you' && group.runs.every((tree) => [tree, ...tree.children].every((row) => !ownedBy(ctx, row.run, owner))))
+    group.key === 'needs-you' && group.runs.every((tree) => [tree, ...tree.children].every((row) => (workspace !== '' && row.run.workspace_id !== workspace) || !ownedBy(ctx, row.run, owner))))
   const loading = useDelayed(!hydrated && error === null && groups.length === 0)
   const region = useRef<HTMLElement>(null)
   const roving = useRovingRows(region)
