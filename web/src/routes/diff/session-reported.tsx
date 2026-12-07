@@ -3,7 +3,7 @@ export function SessionReported({ text }: { text?: string }) {
   if (!text) return null
   return (
     <p data-slot="session-reported" className="min-w-0 break-words text-muted">
-      Reported by the session: <span className="text-text">{text}</span>
+      Reported by the session: <span className="font-mono">{text}</span>
     </p>
   )
 }

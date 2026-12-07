@@ -2372,12 +2372,20 @@ the watch's timer. The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
 session's snapshot store carries that across a server restart. Only the
 server sets the field. For a session in a VM it does so when the VM reports
-a snapshot without a tree, or when the server cannot record one: `since` is
-the server's time of the first such failure, and `error` is the server's
-own. A VM's snapshot without a tree may carry `not_current.error`, its own
-error; the server takes only that text from it and publishes it as
-`not_current.reported`: valid UTF-8 with control, invisible and direction
-characters removed, each run of white space one space, at most 1 KiB. The
+a snapshot without a tree, when the server cannot record one, and when the
+changed files of a recorded tree are too many to list within 16 MiB of
+`git diff --raw --numstat` output: `since` is the server's time of the
+first such failure, kept until a later record is acknowledged, and `error`
+is one of the server's own sentences, such as `120000 files changed: too
+many to list.` with the count from the server's own git; the failure itself
+goes only to the server log, quoted with `%q`. The `not-current` file is
+written before the state is published and removed before a current list
+is, and a server that starts over one publishes it again. A VM's snapshot
+without a tree may carry `not_current.error`, its own error; the server
+takes only that text from it and publishes it as `not_current.reported`:
+valid UTF-8 with control and format characters (invisible, direction and
+joiner characters among them) removed, each run of white space one space,
+at most 1 KiB. The
 dashboard shows it as plain text after "Reported by the session:", the CLI
 quotes it, and the server log quotes it with `%q`; nothing on the server
 acts on it. An older VM that sends no error has its `snapshot_error` shown

@@ -4259,7 +4259,7 @@ A snapshot with `not_current` replaces the bar with one `state-failed` line,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
 until a snapshot succeeds; under it, `not_current.reported`, the error a
 session's VM gave for its failed snapshot, follows "Reported by the
-session:" as plain text in its own element (`SessionReported`). The phone
+session:" as plain text in muted monospace in its own element (`SessionReported`). The phone
 header's Changes tab says "not current"
 in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout; a
