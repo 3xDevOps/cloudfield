@@ -9,7 +9,7 @@ import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
 import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
-import { commandName } from '@/store/updates'
+import { commandName, serverCommand } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
 import { useStore, type RootState } from '@/store'
@@ -172,6 +172,11 @@ export function useCapability(): Capability {
 /** The client command for text a person runs on this machine; see commandName. */
 export function useCommandName(): ReturnType<typeof commandName> {
   return useStore((s) => commandName(s.update))
+}
+
+/** The command for text an admin runs on the connected server's host; see serverCommand. */
+export function useServerCommand(): ReturnType<typeof serverCommand> {
+  return useStore((s) => serverCommand(s.info?.server_version))
 }
 
 /** Null before hydration. An admin affordance needs this as well as the

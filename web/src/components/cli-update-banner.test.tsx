@@ -334,7 +334,7 @@ test('a binary the gateway cannot write gets the sudo command and no button', as
   ).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Copy sudo cloudfield update' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
-  expect(screen.queryByText(/Updating replaces the aether binary/)).toBeNull()
+  expect(screen.queryByText(/Updating replaces the Cloudfield CLI/)).toBeNull()
 })
 
 test('a Windows binary the gateway cannot write gets no sudo, only an elevated terminal', async () => {

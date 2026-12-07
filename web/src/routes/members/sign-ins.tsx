@@ -271,7 +271,7 @@ function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onCl
             <CopyField label="Join link" value={created.link} />
             <p className="text-ui text-text">
               Open this link on a device signed in to GitHub as {created.invitation.login ?? created.invitation.email}, or run{' '}
-              <Code>aether link &apos;{created.link}&apos;</Code> there.
+              <Code>cloudfield link &apos;{created.link}&apos;</Code> there.
             </p>
             <p className="text-ui-sm text-muted">
               That device then waits until you approve it from here: <strong>Approve</strong> on its Needs you card, or{' '}

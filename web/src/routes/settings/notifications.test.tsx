@@ -6,7 +6,7 @@ import type { SlackStatusResult } from '@/lib/types'
 import { disablePush, enablePush, readPush, testPush, type PushState } from '@/lib/push'
 import { PushSection, SlackSection } from '@/routes/settings/notifications'
 import { useStore } from '@/store'
-import { fakeApi } from '@/test/fixtures'
+import { fakeApi, serverInfo } from '@/test/fixtures'
 
 vi.mock('@/lib/push', () => ({
   readPush: vi.fn(),
@@ -152,11 +152,18 @@ describe('notification settings', () => {
     it('points to the admin command when the server has no bot', async () => {
       show({ kind: 'off' })
       expect(screen.getByText('Reading Slack…')).toBeDefined()
-      expect(await screen.findByText('sudo aether-server slack setup')).toBeDefined()
+      expect(await screen.findByText('sudo cloudfield-server slack setup')).toBeDefined()
       expect(screen.getByRole('link', { name: 'Slack guide' }).getAttribute('href')).toBe(
         'https://github.com/3xDevOps/cloudfield/blob/main/docs/slack.md',
       )
       expect(screen.queryByRole('button', { name: 'Link Slack' })).toBeNull()
+    })
+
+    it('names aether-server for a server before v0.8.7-beta.15, which has no cloudfield-server', async () => {
+      useStore.setState({ info: { ...serverInfo, server_version: 'v0.8.7-beta.14' } })
+      onTestFinished(() => void useStore.setState({ info: null }))
+      show({ kind: 'off' })
+      expect(await screen.findByText('sudo aether-server slack setup')).toBeDefined()
     })
 
     it('shows the code to send the bot, then the link once it is made', async () => {

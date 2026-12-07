@@ -8388,7 +8388,7 @@ tailnet login, SSH key fingerprint, GitHub accounts and devices with their
 status, re-read whenever the devices are (a `member.device` event or a
 wake), since approving a device binds an account. **Link a GitHub account**
 sends `member.identity.link` for the viewer and shows the join link with
-the next step: open it on a device signed in as that account, or `aether
+the next step: open it on a device signed in as that account, or `cloudfield
 link '<link>'`, then approve that device. **Merge with another member**
 opens a dialog with two tabs:
 
@@ -9530,8 +9530,9 @@ the admin's side is the Needs you card ([Session state](#session-state)). A join
 or claim that succeeds but could not move the clone's `aether` remote
 shows the gateway's `remote_error` as an error toast; the link stays. A
 gateway without `edge.join` or `edge.claim`, such as the Android app's
-Tailscale-mode dashboard, shows the link and the `aether link` command to copy
-instead, with **Continue**.
+Tailscale-mode dashboard, shows the link and the `cloudfield link` command to copy
+instead, with **Continue**. The command names a join link in its https form,
+since `cloudfield.cmd` on Windows splits an `aether://join` link at its `&`.
 
 The Agent step opens with the agent list, **Add agent…** and the extras
 described under [Agents](#agents); each agent's setup starts with the

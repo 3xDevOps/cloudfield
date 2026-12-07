@@ -14,6 +14,7 @@ import { androidShell } from '@/lib/android-push'
 import { disablePush, enablePush, readPush, testPush, watchAndroidPushState, type PushState } from '@/lib/push'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { useServerCommand } from '@/store/hooks'
 
 const docs = 'https://github.com/3xDevOps/cloudfield/blob/main/docs'
 
@@ -64,6 +65,7 @@ export function SlackSection({ client }: { client: Api }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const server = useServerCommand()
 
   const read = () => client.slackStatus().then(setStatus)
   useEffect(() => {
@@ -94,7 +96,7 @@ export function SlackSection({ client }: { client: Api }) {
   let help: ReactNode = error ? null : 'Reading Slack…'
   let control: ReactNode
   if (status && !status.configured) {
-    help = <>This server has no Slack bot. An admin sets one up with <Code>sudo aether-server slack setup</Code>. <Guide page="slack">Slack guide</Guide></>
+    help = <>This server has no Slack bot. An admin sets one up with <Code>sudo {server} slack setup</Code>. <Guide page="slack">Slack guide</Guide></>
   } else if (status?.link) {
     help = `Linked to Slack user ${status.link.user_id}. Sessions that need you arrive as direct messages from ${bot}.`
     control = <Button size="sm" variant="secondary" disabled={busy} onClick={unlink}>Unlink</Button>

@@ -15,7 +15,7 @@ import { shellQuote } from '@/lib/shell'
 import type { EdgeLinkResult, LinkApplyResult, LinkStatus } from '@/lib/types'
 import { forgetHandedLink, handedLink, onHandedLink } from '@/lib/url-state'
 import { cn, focusRing } from '@/lib/utils'
-import { EdgeSignIn, JoinLink, LinkBeforeSignIn, LinkByCommand } from '@/routes/onboarding/edge-link'
+import { EdgeSignIn, ErrorLine, JoinLink, LinkBeforeSignIn, LinkByCommand } from '@/routes/onboarding/edge-link'
 import { GitIdentityForm } from '@/routes/onboarding/git-identity'
 import { Step } from '@/routes/onboarding/layout'
 import { useStore } from '@/store'
@@ -280,12 +280,14 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
       {relay && joining && (
         <JoinLink key={handed.link} client={client} caps={caps} link={handed.link} onLinked={(result) => void linkedThroughEdge(result)} />
       )}
-      {handed?.kind === 'claim' && claim && !caps.hasLocal('edge.claim') && (
-        <LinkByCommand
-          link={handed.link}
-          command={`aether link --claim ${shellQuote(claim.code)}${claim.edge ? ` --edge ${shellQuote(claim.edge)}` : ''}`}
-        />
-      )}
+      {handed?.kind === 'claim' && !caps.hasLocal('edge.claim') && (claim
+        ? (
+          <LinkByCommand
+            link={handed.link}
+            command={`cloudfield link --claim ${shellQuote(claim.code)}${claim.edge ? ` --edge ${shellQuote(claim.edge)}` : ''}`}
+          />
+        )
+        : <ErrorLine>{`${handed.link} is not a claim link`}</ErrorLine>)}
       {(relay || choosing) && !joining && (
         // Hidden rather than unmounted, so a link in flight keeps its busy
         // state while another card is shown.

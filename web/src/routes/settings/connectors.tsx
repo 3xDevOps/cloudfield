@@ -15,7 +15,7 @@ import type { Connector, ConnectorCode, ConnectorList, ServerEdge } from '@/lib/
 import { randomID } from '@/lib/utils'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability, useCommandName } from '@/store/hooks'
+import { useCapability, useCommandName, useServerCommand } from '@/store/hooks'
 
 /** The section's element id and its `section` route param. */
 export const CONNECTORS_SECTION_ID = 'connectors'
@@ -274,6 +274,7 @@ export function ConnectorsSection({ client }: { client: Api }) {
 function Connectors({ client }: { client: Api }) {
   const servesEdge = useCapability().hasMethod('server.edge')
   const cli = useCommandName()
+  const server = useServerCommand()
   const route = useStore((s) => s.route)
   const [connectors, setConnectors] = useState<Connector[] | null>(null)
   const [info, setInfo] = useState<ListInfo>({})
@@ -523,7 +524,7 @@ function Connectors({ client }: { client: Api }) {
     ? <p className="text-muted">This server has no edge, so ChatGPT and Claude cannot reach it. An admin turns one on: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link>.</p>
     : edgeError && <p className="text-muted">The URL appears with the code. Reading the server's edge failed: {edgeError}</p>
   const offline = edge?.edge_url && !edge.connected
-    ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo aether-server edge status</Code>.</p>
+    ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo {server} edge status</Code>.</p>
     : null
 
   return (

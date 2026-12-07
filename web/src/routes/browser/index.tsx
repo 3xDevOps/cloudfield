@@ -154,7 +154,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const logKey = page ? `${page.session_id}:${page.page_id}` : ''
   const unseenLogs = logsOpen ? 0 : logs.entries.filter((entry) => entry.sequence > (seenLog[logKey] ?? 0)).length
   const unannotatable = !cap.hasMethod('dev.browser.inspect')
-    ? 'This server does not serve dev.browser.inspect, so a page cannot be annotated. Update aether-server.'
+    ? 'This server does not serve dev.browser.inspect, so a page cannot be annotated. Update the server.'
     : refused && refused.session === status?.session_id ? refused.reason : ''
 
   const hold = (next: Lease | null) => {

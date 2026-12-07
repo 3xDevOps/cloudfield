@@ -47,7 +47,7 @@ import { useStore } from '@/store'
 import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import type { UpdateKind } from '@/store/ui'
-import { checkForUpdates, clientTarget, serverPrompt, serverTarget, type UpdateTarget } from '@/store/updates'
+import { checkForUpdates, clientTarget, serverCommand, serverPrompt, serverTarget, type UpdateTarget } from '@/store/updates'
 
 /** A shell built by another release than the CLI serving it, in either
  * direction; a dev shell's "0.1.0" counts, two builds of one tag do not. */
@@ -351,10 +351,13 @@ function confirmLine(active: number): string {
   return `${runs} active right now. They keep running: the server reattaches to their sandboxes when it comes back, and attached terminals reconnect on their own.`
 }
 
+/** A server that can update itself sends no manual commands. Its own
+ * advice as root is its update command, which a host installed with
+ * --server has, unlike aether. */
 function manualCommands(status: ServerUpdateStatus | null): string[] {
-  return status?.manual_commands?.length
-    ? status.manual_commands
-    : ['sudo aether update', 'sudo systemctl restart aether-server']
+  if (status?.manual_commands?.length) return status.manual_commands
+  if (status) return [`sudo ${serverCommand(status.server_version)} update`]
+  return ['sudo aether update', 'sudo systemctl restart aether-server']
 }
 
 const serverHeadline: Partial<Record<UpdateTarget['state'], (latest: string, running: string) => string>> = {
@@ -566,7 +569,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
           <>
             <p className="text-muted">
               {capable
-                ? 'Run these on the server host instead:'
+                ? 'Run this on the server host instead:'
                 : noButtonsLine(status, statusError)}
             </p>
             <div className="space-y-1">
