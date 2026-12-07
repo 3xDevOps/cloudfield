@@ -59,7 +59,8 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
   returnFocus: (event: Event) => void
 }) {
   const currentOwner = useStore((s) => memberName(s, run.account_member_id || run.member_id))
-  const current = [currentOwner, runLoginName(run) || 'Default'].join(' · ')
+  const login = runLoginName(run)
+  const current = login ? `${currentOwner} (${login})` : currentOwner
   const [choices, setChoices] = useState<RunSubscription[] | null>(null)
   const [readError, setReadError] = useState('')
   const [error, setError] = useState('')
@@ -107,10 +108,13 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
       >
         <DialogHeader>
           <DialogTitle>Switch subscription</DialogTitle>
-          <DialogDescription>The sandbox restarts and running processes stop. Your checkout and conversation stay with this session.</DialogDescription>
+          <DialogDescription>The agent continues this conversation on the subscription you pick. The sandbox restarts and running processes stop; your checkout stays.</DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-2">
-          <p className="text-ui-sm text-muted">Current login · {current}</p>
+          <div className="mb-2 flex flex-col gap-1">
+            <p className="text-ui-sm text-muted">Current subscription</p>
+            <p className="text-ui">{current}</p>
+          </div>
           {readError ? (
             <>
               <p role="alert" className="break-words text-ui-sm text-state-failed">{readError}</p>
@@ -130,7 +134,7 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
                   ))}
                 </SelectContent>
               </Select>
-              {choices?.every((choice) => choice.refusal) && <p className="text-ui-sm text-muted">No other subscription is available for this session.</p>}
+              {choices?.every((choice) => choice.refusal) && <p className="text-ui-sm text-muted">No other subscription is available for this session. Add one with <strong className="font-medium text-text">Add login</strong> on the Agents page.</p>}
             </>
           )}
           {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}

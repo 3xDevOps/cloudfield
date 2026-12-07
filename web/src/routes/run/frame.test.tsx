@@ -663,7 +663,7 @@ it('lists a login the session cannot switch to, disabled, with the reason', asyn
   await userEvent.keyboard('{Enter}')
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Switch subscription…' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Switch subscription' }))
-  await dialog.findByText('No other subscription is available for this session.')
+  await dialog.findByText(/^No other subscription is available for this session\./)
   const select = dialog.getByRole('combobox', { name: 'New subscription' })
   select.focus()
   await userEvent.keyboard('{Enter}')
