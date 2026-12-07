@@ -818,8 +818,9 @@ that the session's pull request changed.
 
 - `pull_requests`: the first 20 pull requests the session opened
   (`pull_requests_total` when there are more), as Cloudfield recorded it
-  (`source: "cloudfield record"`, with the `checked_at` of that record), or as
-  GitHub just showed it (`source: "github"`). Only a lookup that reached
+  (`source: "cloudfield record"`, `"aether record"` from a server before this
+  release, with the `checked_at` of that record), or as GitHub just showed it
+  (`source: "github"`). Only a lookup that reached
   GitHub without an error relabels one; a finished session's lookup can answer
   from Cloudfield's record without asking GitHub, and a recorded merge stays as
   recorded. A pull request not merged that no lookup confirmed has
