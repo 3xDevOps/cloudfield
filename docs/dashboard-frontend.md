@@ -4876,7 +4876,12 @@ Details sheet and focuses the card; on other views it lists the cards. `routes/r
 **Retry Enhanced** and **Open in Standard**, which starts a new Standard
 session when the switch is refused with `session_not_reported`, and a sign-in failure with the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
-since signing in does not start it. **Open in Standard** that starts a replacement keeps,
+since signing in does not start it. Each is one row above the message box
+(`CalloutRow` in `components/ui/callout.tsx`): the title, the first two lines
+of the real error, then the buttons. A sign-in failure's row quotes the
+first it has of: the error, a login problem that blocks launches, the
+`added_refused` reason, the auth status. The row's arrow opens the steps, the auth methods and the
+whole error. **Open in Standard** that starts a replacement keeps,
 when the viewer owns the run, its account, fallback and subsession setting,
 naming no login: a run does not say whether its login was named at launch or
 chosen by the server, so the replacement is chosen as a launch that names
@@ -4885,14 +4890,17 @@ their own account and settings. On a run on the viewer's own account it adds **S
 again** as its primary action (the terminal buttons turn secondary), where the
 gateway serves the terminal socket, which opens the
 sign-in dialog in place on the run's login (`account_login`: an added one,
-or else the default login). On the default login, when that agent's
+or else the default login). On the default login its hint names the next
+step (send the message again, or choose **Retry Enhanced** when the agent
+stopped), and when that agent's
 `agent.list` row has `login_problem` its title is the alert's ("Claude Code
 is signed out" or "Claude Code's sign-in was refused"); a login-file problem
-shows verbatim, while a refusal is already the failure quoted below. On an
+shows verbatim, while a refusal is already the failure the row quotes. On an
 added login the title is "Claude Code's sign-in to <name> was refused", the
 button reads **Sign in to <name> again**, and the text says the session keeps
 its old sign-in until it ends, so the fix is that sign-in and then a new
-session on the login, or a login from a terminal in this session. Where
+session on the login, or a login from a terminal in this session. That row
+starts open, since signing in alone does not fix the session. Where
 `agent.login.list` returns `added_refused` (the card reads it once), there is
 no such button: the text says to log in from a terminal in this session, with
 that reason verbatim under it. On a run on another member's default login it

@@ -37,7 +37,7 @@ function renderCallout(session: AcpSession, over: Parameters<typeof run>[0] = {}
     open: vi.fn(async () => ({ terminal_id: 'tab-1', incarnation: 'shell-1' })),
   } as unknown as RunShells
   const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
-  render(<SessionFailureCallout run={record} session={session} switchable={false} shells={shells} nav={nav} />)
+  return render(<SessionFailureCallout run={record} session={session} switchable={false} shells={shells} nav={nav} />)
 }
 
 describe('terminal login', () => {
@@ -159,16 +159,42 @@ describe('a launched session whose agent failed to start', () => {
   it('offers a retry and Standard under the real error', () => {
     renderCallout(failed('start the agent: exec: "claude-agent-acp": executable file not found in $PATH'))
     expect(screen.getByText('Enhanced agent failed')).toBeDefined()
-    expect(screen.getByText(/executable file not found in \$PATH/)).toBeDefined()
+    expect(screen.getByText(/executable file not found in \$PATH/, { selector: 'pre' })).toBeDefined()
     for (const name of ['Retry Enhanced', 'Open in Standard']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
   it('offers the sign-in steps when the agent refused the login', () => {
     renderCallout(failed('the agent refused: Authentication required; sign in again on the Agents page'))
     expect(screen.getByText('The agent is not signed in')).toBeDefined()
-    expect(screen.getByText(/Authentication required; sign in again on the Agents page/)).toBeDefined()
+    expect(screen.getByText(/Authentication required; sign in again on the Agents page/, { selector: 'pre' })).toBeDefined()
     expect(screen.getByText(/then choose Retry Enhanced/)).toBeDefined()
     for (const name of ['Sign in again', 'Open a terminal', 'Retry Enhanced']) expect(screen.getByRole('button', { name })).toBeDefined()
+  })
+
+  it("shows the title and the agent's error on one row, the steps behind its arrow, and opens the added-login steps", () => {
+    const panel = (row: HTMLElement) => document.getElementById(row.getAttribute('aria-controls')!)!
+    let view = renderCallout(failed('start the agent: exit status 1\nstderr: spawn claude-code-acp ENOENT'))
+    let row = screen.getByRole('button', { name: /^Enhanced agent failed · start the agent: exit status 1\sstderr: spawn claude-code-acp ENOENT$/ })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    expect(panel(row).hidden).toBe(true)
+    fireEvent.click(row)
+    expect(panel(row).hidden).toBe(false)
+    expect(panel(row).querySelector('pre')!.textContent).toBe('start the agent: exit status 1\nstderr: spawn claude-code-acp ENOENT')
+    expect(row.textContent).toBe('Enhanced agent failed')
+    for (const name of ['Retry Enhanced', 'Open in Standard']) expect(screen.getByRole('button', { name })).toBeDefined()
+    view.unmount()
+
+    view = renderCallout(failed('the agent refused: Authentication required'))
+    row = screen.getByRole('button', { name: 'The agent is not signed in · the agent refused: Authentication required' })
+    expect(panel(row).hidden).toBe(true)
+    expect(panel(row).textContent).toContain('Log the agent in from a terminal in this session, then choose Retry Enhanced.')
+    view.unmount()
+
+    renderCallout(signedOutSession(), { account_login: 'lgn-work0000001', account_login_name: 'work' })
+    row = screen.getByRole('button', { name: /'s sign-in to work was refused$/ })
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    expect(panel(row).hidden).toBe(false)
+    expect(panel(row).textContent).toContain('This session keeps its old sign-in until it ends.')
   })
 
   it('keeps "send your message again" for a refused turn on an agent that is asleep', () => {

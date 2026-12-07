@@ -110,7 +110,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   expect(await reason()).toContain(`Refused again? Sign in: ${signInSteps}`)
   await expect(page.getByText(/Turn failed: .*Authentication required/).first()).toBeVisible()
   const callout = page.locator('[data-slot="callout"]').filter({ hasText: "Claude Code's sign-in was refused" })
-  await expect(callout.getByRole('button', { name: 'Sign in again' })).toBeVisible()
+  await expect(callout.getByRole('button', { name: 'Sign in again', exact: true })).toBeVisible()
   await expect(alert).toHaveCount(0)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(alert).toContainText("Claude Code's sign-in was refused")
