@@ -52,14 +52,16 @@ The project has not yet run `--gpu` on GPU hardware.
 ## Install
 
 ```sh
-sudo cloudfield-server dictation install          # CPU
-sudo cloudfield-server dictation install --gpu    # NVIDIA GPU
-sudo cloudfield-server dictation status
-sudo cloudfield-server dictation remove
+sudo cfd-server dictation install          # CPU
+sudo cfd-server dictation install --gpu    # NVIDIA GPU
+sudo cfd-server dictation status
+sudo cfd-server dictation remove
 ```
 
-All three read `--data-dir` and `--config` like `serve`. `install` downloads
-the two pinned tarballs below over HTTPS, checks each one's size and SHA-256
+Where `cfd-server` is not found, type `cloudfield-server`, the same command
+([Old names](install.md#old-names)). All three read `--data-dir` and
+`--config` like `serve`. `install` downloads the two pinned tarballs below
+over HTTPS, checks each one's size and SHA-256
 before reading it, and keeps only the files the engine runs, in a new
 `files-<n>/` directory (`runtime/bin/`, `runtime/lib/` and `model/`) below
 `<data-dir>/dictation/` (default `/var/lib/aether/dictation`). It then pulls
@@ -119,7 +121,7 @@ a VM with no network device instead, in the systemd unit
 limit, the memory cap, and no swap. Its socket stays inside the VM, on a directory its user
 owns; the server listens on `<data-dir>/dictation/sock/engine.sock` itself
 once the engine accepts, and relays each connection through the VM's helper.
-`cloudfield-server dictation install` then pulls nothing into Docker: the first
+`cfd-server dictation install` then pulls nothing into Docker: the first
 clip builds the VM disk from the engine's image. `--gpu` is refused, since
 the VM has no GPU. A server switched to `vm` removes an engine container
 Docker still has at its start.

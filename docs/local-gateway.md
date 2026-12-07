@@ -3158,8 +3158,9 @@ the server snapshot from loading.
   then runs the swap `cfd update` runs, on the `aether` binary this gateway
   is served from - and `cloudfield-server` beside it on a Linux server host, in
   which case `restart_command` carries the `sudo systemctl restart
-  aether-server` the command prints, because the running server keeps the
-  old code until its unit restarts. On a supervised gateway it answers
+  cloudfield-server` the command prints (`aether-server` where systemd does
+  not resolve that name), because the running server keeps the old code
+  until its unit restarts. On a supervised gateway it answers
   `restarting: true`; started from a terminal it answers
   `restarting: false` and a note telling the user to rerun `cloudfield gui`. It
   never updates a *remote* server: the dashboard has no authority there,

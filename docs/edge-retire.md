@@ -8,7 +8,7 @@
   <address>`, its answers carry the header `aether-edge-retiring: <new
   relay origin>; date=<date>` (read it from `GET /v1/edge`; `GET /healthz`
   and `OPTIONS *` carry none), and on a
-  server enrolled there `sudo cloudfield-server edge status` prints a
+  server enrolled there `sudo cfd-server edge status` prints a
   `retiring` row with the command that moves it
   ([Moving a server](#moving-a-server)).
 - A **retired** pair answers `410 Gone` naming the new address: JSON to a
@@ -21,7 +21,9 @@
 
 The examples use `auth-old.example.com` + `edge-old.example.com` for the
 retiring pair and `auth-new.example.com` + `edge-new.example.com` for its
-replacement. Use the addresses your edge's operator gives you.
+replacement. Use the addresses your edge's operator gives you. Where
+`cfd-server` is not found, type `cloudfield-server`, the same command
+([Old names](install.md#old-names)).
 
 ## Moving a server
 
@@ -38,8 +40,8 @@ runs, and what the edge says about the address:
 ```sh
 systemctl cat aether-server | grep ExecStart
 grep -e edge-url -e data-dir /etc/aether/server.conf
-sudo cloudfield-server edge status
-cloudfield-server version
+sudo cfd-server edge status
+cfd-server version
 curl -fsS -H 'aether-edge-version: 6' https://edge-old.example.com/v1/edge | jq -r '.retiring, .retiring_date'
 ```
 
@@ -54,7 +56,7 @@ nothing changed, run it again without --edge-url or --data-dir`, and
 without the flag it reads the file's directory, not the service's. `move`
 works only once the options file's `data-dir` is the directory the
 service uses. With another `--config <file>`, read that file instead and
-pass `--config <file>` to every `cloudfield-server edge` and `config`
+pass `--config <file>` to every `cfd-server edge` and `config`
 command below; `update` and `version` take neither.
 
 The server is on the old pair when the second prints `edge-url =
@@ -66,7 +68,9 @@ names another address the running server is at or last dialed. Any other
 ([edge.md](edge.md#checking-the-connection)); `connected since <time>,
 unchecked: ...` exits 0 too, and only says that a server from before
 heartbeats once connected. The version line is
-`aether-server <version> (<commit>)`. The last command prints the
+`cfd-server <version> (<commit>)`, with `cloudfield-server` on a host
+without the `cfd-server` link and `aether-server` from an older release,
+such as v0.10.0. The last command prints the
 replacement and the date, or `null` twice when the address is not
 retiring.
 
@@ -138,16 +142,19 @@ runs sudo aether-server update`.
    with `server is not connected to the edge`.
 
    ```sh
-   sudo cloudfield-server edge move https://edge-new.example.com
+   sudo cfd-server edge move https://edge-new.example.com
    ```
 
    ```
    enrolled at https://edge-new.example.com, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge announces https://edge-old.example.com too, so links and connectors made there keep working until it is retired; it is retiring, so there is no moving back
    /etc/aether/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
    apply it with:
-     sudo systemctl restart aether-server
+     sudo systemctl restart cloudfield-server
    ```
 
+   A server names the unit `cloudfield-server` in its restart lines where
+   systemd resolves that name, and `aether-server` where it does not and in
+   an older release, such as v0.10.0; both restart the same unit.
    A build from before the notices ends the first line at `keep working`
    and adds `to move back:` with `sudo aether-server edge move
    https://edge-old.example.com`. With another options file, pass `--config
@@ -165,8 +172,8 @@ runs sudo aether-server update`.
 4. Check it. `edge status` exits 0 once the server is connected:
 
    ```sh
-   timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'
-   sudo cloudfield-server edge status
+   timeout 300 sh -c 'until sudo cfd-server edge status >/dev/null; do sleep 5; done'
+   sudo cfd-server edge status
    ```
 
    Expect `edge         https://edge-new.example.com`, connector URLs under
@@ -183,7 +190,7 @@ devices and connectors ([Moving a device](#moving-a-device),
 
 ### If the address is retired before the server moved
 
-`sudo cloudfield-server edge status` exits 3 with:
+`sudo cfd-server edge status` exits 3 with:
 
 ```
 connection   disconnected since <time>: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com
@@ -196,7 +203,7 @@ connection ended; reconnecting` with the same error, and retries. Nobody
 reaches the server through the edge; member SSH keys and tailnet access are
 not affected.
 
-`sudo cloudfield-server edge move https://edge-new.example.com` still moves
+`sudo cfd-server edge move https://edge-new.example.com` still moves
 it. When the old address refuses with `410`, the command enrolls at the new
 address only, and moves only when that answer carries a notice, signed with
 the pinned edge key for this enrollment, that the old address is retired in
@@ -208,7 +215,7 @@ notice stored earlier moves nothing. It prints no way back:
 enrolled at https://edge-new.example.com, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge says https://edge-old.example.com is retired
 /etc/aether/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
 apply it with:
-  sudo systemctl restart aether-server
+  sudo systemctl restart cloudfield-server
 ```
 
 Restart as in step 3 and check as in step 4.
@@ -216,7 +223,7 @@ Restart as in step 3 and check as in step 4.
 Without that notice it changes nothing and says what to do by hand:
 
 ```
-cloudfield-server: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com; the edge at https://edge-new.example.com sends no notice signed with the pinned key that https://edge-old.example.com is retired, and a refusal alone does not show it, so nothing changed. If https://edge-old.example.com no longer answers for this edge: confirm https://edge-new.example.com and the edge key's fingerprint with whoever runs the edge, then run sudo cloudfield-server config set edge-url https://edge-new.example.com and sudo systemctl restart aether-server
+cloudfield-server: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com; the edge at https://edge-new.example.com sends no notice signed with the pinned key that https://edge-old.example.com is retired, and a refusal alone does not show it, so edge-url was not changed. If https://edge-old.example.com no longer answers for this edge: confirm https://edge-new.example.com and the edge key's fingerprint with whoever runs the edge, then run sudo cloudfield-server config set edge-url https://edge-new.example.com and sudo systemctl restart cloudfield-server
 ```
 
 It ends with the same steps when no connection to the old address could be
@@ -240,7 +247,7 @@ address that does not match: stop and ask the operator.
 fingerprint):
 
 ```sh
-sudo cloudfield-server edge status | grep 'edge key'
+sudo cfd-server edge status | grep 'edge key'
 curl -fsS -H 'aether-edge-version: 6' https://edge-new.example.com/v1/edge | jq -r .fingerprint
 ```
 
@@ -250,14 +257,14 @@ nothing by itself: the second line is the new address's own statement,
 and an edge key is public. If the three do not agree, stop. If they do:
 
 ```sh
-sudo cloudfield-server config set edge-url https://edge-new.example.com
+sudo cfd-server config set edge-url https://edge-new.example.com
 sudo systemctl restart aether-server
 ```
 
 ```
 /etc/aether/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
 apply it with:
-  sudo systemctl restart aether-server
+  sudo systemctl restart cloudfield-server
 ```
 
 `config set` leaves the pin in place, and the pin is what protects the
@@ -287,7 +294,7 @@ this server:
 
 ```sh
 sudo systemctl stop aether-server
-sudo cloudfield-server edge status | grep 'edge key'
+sudo cfd-server edge status | grep 'edge key'
 ```
 
 The row must still read `not pinned yet`. If it shows a fingerprint, the
@@ -299,8 +306,8 @@ nothing runs after a refusal. `edge trust` asks the address given as
 does, and exits non-zero unless it pinned:
 
 ```sh
-sudo cloudfield-server edge trust --edge-url https://edge-new.example.com &&
-  sudo cloudfield-server config set edge-url https://edge-new.example.com &&
+sudo cfd-server edge trust --edge-url https://edge-new.example.com &&
+  sudo cfd-server config set edge-url https://edge-new.example.com &&
   sudo systemctl restart aether-server
 ```
 
@@ -762,7 +769,7 @@ Nothing made at the old address carries over once it is retired:
   that says `This link was made at the retired address and no longer
   works. Ask whoever sent it for a new one.`
 - **Claim links** name it too. A moved server keeps its owner and needs
-  none: `sudo cloudfield-server edge claim-code` answers `this server is
+  none: `sudo cfd-server edge claim-code` answers `this server is
   already claimed by <account>`, with `--admin` too. A server with no
   owner and no members gets a new link from that command, valid 30
   minutes. One with no owner that has members is refused without `--admin

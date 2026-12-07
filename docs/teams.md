@@ -23,8 +23,10 @@ the server.
 
 ### Over a tailnet
 
-The server must have tailnet sign-in on. `cloudfield-server setup` turns it on when
+The server must have tailnet sign-in on. `cfd-server setup` turns it on when
 you answer yes to its tailnet question ([install.md](install.md#first-boot)).
+Where `cfd-server` is not found on the server, type `cloudfield-server`, the
+same command.
 The teammate joins your tailnet and runs:
 
 ```sh
@@ -104,7 +106,7 @@ Approve from the dashboard's **Needs you** card, or:
 cfd device list                         # yours; a super admin sees everyone's
 cfd device approve <code or device-id>
 cfd device revoke <device-id>
-sudo cloudfield-server device review           # on the server
+sudo cfd-server device review           # on the server
 ```
 
 `cfd device approve` shows who the device would be admitted as and asks
@@ -114,7 +116,7 @@ Any answer other than `y`, or no answer on stdin, fails with `device approve:
 not approved; a person must check the device shown above and confirm with y in
 their own terminal: cloudfield device approve <code or device-id>, or approve it
 from the dashboard's Needs you card`. If the only super admin has no approved device,
-the refusal includes a code, and they run `sudo cloudfield-server device
+the refusal includes a code, and they run `sudo cfd-server device
 approve <code>` on the server. At most 10 devices wait per account.
 
 ### By invite code
@@ -241,11 +243,11 @@ code does, and another member's connector as an unknown connector id.
 
 ```sh
 cfd member role <id> super_admin|admin|collaborator|viewer
-sudo cloudfield-server member role <id> super_admin   # on the server
+sudo cfd-server member role <id> super_admin   # on the server
 ```
 
-`cloudfield-server member role <member-id> <role>` writes the role straight to the
-server's database, like `cloudfield-server device approve`. Use it from a script or
+`cfd-server member role <member-id> <role>` writes the role straight to the
+server's database, like `cfd-server device approve`. Use it from a script or
 to restore a locked-out server. The role applies to connections that are
 already open: a demoted member's live attach drops with `detached: you can no
 longer control this session`. An approval, removal, role or owner change,
@@ -289,7 +291,7 @@ promote an approved member on the server itself. Find their member id with
 `cfd member list` from that member's own sign-in, then run:
 
 ```sh
-sudo cloudfield-server member role <member-id> super_admin
+sudo cfd-server member role <member-id> super_admin
 ```
 
 To limit who can control sessions:
