@@ -485,8 +485,10 @@ top to bottom:
    would stop the reload. **Link another server** opens onboarding's
    Connect step where the gateway serves `edge.link`; that step's callout
    reads **Linked, but not answering** in place of **Connected** while the
-   linked server is unreachable. The group stays in reach while the server is
-   unreachable, because the gateway answers it, not the server.
+   linked server is unreachable. A button with more than one saved server
+   carries the workspace picker's up-down mark. While the server is
+   unreachable the group stays in reach wherever the shell does (a saved
+   page is painted), because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled

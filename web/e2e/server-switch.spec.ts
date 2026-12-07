@@ -1,6 +1,8 @@
 // A person with two saved servers moves between them from the profile
 // menu, and from the full-window page when the one they are on stops.
 
+import { rmSync } from 'node:fs'
+
 import type { Page } from '@playwright/test'
 
 import { expect, test } from './fixtures'
@@ -9,12 +11,13 @@ import { startServer } from './harness/server'
 
 test('a stopped server does not lock a person out of their other saved server', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
-  const lab = await startServer(scratchDir())
+  const labDir = scratchDir()
+  const lab = await startServer(labDir)
   try {
     await alice.api.local('link.apply', { addr: aether.server.addr, name: 'home' })
     await alice.api.local('link.apply', { addr: lab.addr, name: 'lab' })
     const active = async () => (await alice.api.local<{ active?: string }>('link.status')).active ?? ''
-    // The button names the server once the page knows it, so a click never lands on a page still loading.
+    // The button names the server once the page knows its saved servers, which the menu needs.
     const profileOn = (on: Page, server: string) =>
       on.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: new RegExp(`^admin, server ${server}, `) })
 
@@ -50,5 +53,6 @@ test('a stopped server does not lock a person out of their other saved server', 
     await context.close()
   } finally {
     await lab.stop()
+    rmSync(labDir, { recursive: true, force: true })
   }
 })
