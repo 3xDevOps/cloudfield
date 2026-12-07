@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
@@ -604,8 +605,9 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // so does a spare no session claimed, whose commits are its setup's alone.
 // A running VM is asked for its HEAD, which is published first. A stopped
 // VM's HEAD is the one its last publish staged, unless the VM reported, or
-// the server's commit installed, one that was never staged; a VM that
-// staged none and holds nothing of the session goes as before.
+// the server's commit installed, one that was never staged. A VM the
+// runtime no longer has, which stopped before the session's final commit,
+// keeps its disk unless the session never made a store.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
@@ -620,13 +622,14 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return nil
 	}
 	var repo, tip, head, store string
+	var gone bool
 	if err == nil {
 		repo, tip, err = e.publishedTip(ctx, run, meta)
 	}
 	if err == nil && meta.VM {
 		var g *guest.Git
 		if g, err = e.vmGit(ctx, run); errors.Is(err, guest.ErrVMNotRunning) {
-			err = nil
+			gone, err = errors.Is(err, runtime.ErrNotFound), nil
 		} else if err == nil {
 			var vmHead string
 			if vmHead, err = g.Head(ctx, string(run)); err != nil {
@@ -641,6 +644,9 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		store, head, reported, err = e.stagedHead(ctx, run, meta)
 		if err == nil && reported != "" && reported != head {
 			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
+		}
+		if _, statErr := os.Stat(store); err == nil && statErr == nil && gone && meta.FinalTree == "" {
+			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
 		}
 		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
 			err = errors.New(string(refused))

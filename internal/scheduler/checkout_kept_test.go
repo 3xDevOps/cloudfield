@@ -102,3 +102,9 @@ func TestACheckoutKeptAfterAnotherCleanupFailureIsSaidOnTheSession(t *testing.T)
 	sweep()
 	noNoteSince(t, e, sub, row.ID)
 }
+
+func TestAReasonStoredWithTheOlderUncapturedWorkNoteStillReadsAsNoted(t *testing.T) {
+	if base, note := withoutCleanupNote("agent exited 1; " + workLostReason); base != "agent exited 1" || note != workLostReason {
+		t.Fatalf("withoutCleanupNote = %q, %q", base, note)
+	}
+}

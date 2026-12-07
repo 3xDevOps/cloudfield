@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	livesync "github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -48,8 +50,8 @@ type gitPair struct {
 	socket   string
 	diffs    <-chan events.Event
 	stop     func()
-	// down makes the VM read as not running.
-	down atomic.Bool
+	// down makes the VM read as not running, and gone as not found.
+	down, gone atomic.Bool
 	// told is what the server told the session, by idempotency key.
 	told sync.Map
 }
@@ -120,6 +122,9 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
+			if p.gone.Load() {
+				return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, runtime.ErrNotFound)
+			}
 			if p.down.Load() {
 				return nil, guest.ErrVMNotRunning
 			}
