@@ -1472,6 +1472,20 @@ func TestEachKindOfCheckoutIsChecked(t *testing.T) {
 			t.Fatalf("cat-file -t %s in the session's own checkout = %q, %v", bad, kind, err)
 		}
 	})
+	t.Run("an extra repository whose workspace was removed", func(t *testing.T) {
+		e, _ := checkedCheckout(t)
+		const extraWS = domain.WorkspaceID("ws-extra")
+		seedEvidenceWorkspace(t, e, extraWS)
+		extra := domain.RepoKey(readerRun, 1)
+		checkout, _, err := e.CreateRunCheckout(t.Context(), extraWS, extra, "main", "write", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = e.RemoveWorkspaceRepo(t.Context(), extraWS); err != nil {
+			t.Fatal(err)
+		}
+		requireChecked(t, e, extra, checkout)
+	})
 	t.Run("after the server starts again", func(t *testing.T) {
 		e, checkout := checkedCheckout(t)
 		newPack(t, checkout, 1<<10)

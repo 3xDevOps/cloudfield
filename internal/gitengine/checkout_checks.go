@@ -271,8 +271,9 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 }
 
 // checkRepo is the workspace repository of run's check, or "" in a
-// session VM's guest or for a checkout without its identity record, which
-// commits all the same (commitAll).
+// session VM's guest, for a checkout without its identity record, which
+// commits all the same (commitAll), and for an extra repository's checkout
+// whose workspace was removed while its session runs.
 func (e *Engine) checkRepo(run domain.RunID) (string, error) {
 	if e.cfg.Relay != nil {
 		return "", nil
@@ -283,7 +284,11 @@ func (e *Engine) checkRepo(run domain.RunID) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	return e.repoPath(meta.Workspace)
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if errors.Is(err, ErrRepoNotFound) {
+		return "", nil
+	}
+	return repo, err
 }
 
 // checkPack takes a pack holding the same bytes as one of repo's from repo;
