@@ -963,6 +963,31 @@ func TestAPackWithABadTreeEntryIsRefused(t *testing.T) {
 	}
 }
 
+// TestAGuestCheckoutWithNoWorkspaceRepositoryReads reads, as a session VM's
+// guest does, a checkout whose workspace repository is not there: a pack
+// git indexes reads, and fsck severities are the server's to apply.
+func TestAGuestCheckoutWithNoWorkspaceRepositoryReads(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	e.cfg.Relay = struct{ Relay }{}
+	repo, err := e.repoPath(readerWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := hex.DecodeString(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(name string) string { return "100644 " + name + "\x00" + string(blob) }
+	unsorted := rawObject(t, checkout, "tree", entry("b.txt")+entry("a.txt"))
+	packLoose(t, checkout, unsorted)
+	if kind, err := checkedGit(t, e, checkout, "cat-file", "-t", unsorted); err != nil || kind != "tree" {
+		t.Fatalf("cat-file -t %s = %q, %v", unsorted, kind, err)
+	}
+}
+
 // TestAFilteredPackMissingItsAttributesIsTaken clones, without blobs, a
 // main whose tree holds .gitattributes and puts the clone's pack into the
 // checkout: its commits read.

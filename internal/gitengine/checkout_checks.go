@@ -258,7 +258,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		}
 		limit := checkLimit(p.info.Size())
 		packCtx, cancel := context.WithTimeout(ctx, limit)
-		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), repo, store)
+		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), meta.Base, repo, store)
 		cancel()
 		e.checkTurns.release(c)
 		if checkErr != nil && errors.Is(packCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
@@ -276,7 +276,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 
 // checkPack takes a pack holding the same bytes as one of repo's from repo;
 // any other is indexed in a quarantine and checked there (fsckAlone).
-func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, size int64, repo, store string) ([]string, error) {
+func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, size int64, base, repo, store string) ([]string, error) {
 	reader := filepath.Join(store, checkoutReaderDir)
 	dst := filepath.Join(reader, "objects", "pack")
 	sum, err := fileSum(ctx, in, size)
@@ -291,9 +291,13 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 		return nil, err
 	}
 	defer release()
-	format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
-	if err != nil {
-		return nil, err
+	// The guest has no workspace repository; its base commit, from the
+	// server, names the format.
+	format := map[int]string{40: "sha1", 64: "sha256"}[len(base)]
+	if e.cfg.Relay == nil {
+		if format, err = e.git(ctx, repo, "rev-parse", "--show-object-format"); err != nil {
+			return nil, err
+		}
 	}
 	quarantine, err := e.newQuarantine(ctx, format, reader)
 	if err != nil {
@@ -347,6 +351,12 @@ func (e *Engine) quarantineGit(ctx context.Context, quarantine string, args ...s
 // fsckAlone checks quarantine's objects without checkoutFsck, or the ids git
 // does not know, then with the workspace's fetch.fsck severities.
 func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, what string) error {
+	// A session VM's guest holds no workspace repository, so not its
+	// fetch.fsck severities, which the server applies when it takes the
+	// guest's objects: the guest refuses only what git cannot index.
+	if e.cfg.Relay != nil {
+		return nil
+	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return err
