@@ -968,6 +968,9 @@ func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message strin
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		g.commitBudget = time.Until(deadline)
 	}

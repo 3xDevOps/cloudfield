@@ -1370,10 +1370,7 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 	}
 	var committed, published string
 	if r.Worktree != "" && !r.Spare {
-		res, finalErr := s.commitAndPublish(ctx, run, "wip: "+taskLine(task))
-		if finalErr != nil {
-			return finalErr
-		}
+		res := s.commitAndPublish(ctx, run, "wip: "+taskLine(task))
 		committed, published = res.committed, res.published
 	}
 	// PublishRunBranch returns the authoritative bare-branch tip. If that

@@ -474,12 +474,9 @@ Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it 
 A session's final commit, as it ends, is killed or closed, during
 recovery after a restart, or when a kill stops its launch, has 1 minute,
 and the publish after it has 1 minute of its own; neither ends when the
-request that started them does. A close, or a kill of a session the
-server has not yet taken back after a restart, waits for them at most 20
-seconds; then it answers, the session's timeline says `Cloudfield is
-ending this session: its final commit and publish are still running, and
-the session ends once they do.`, and the session ends once they end. A
-closed terminal session stays paused meanwhile. When the commit, or the
+request that started them does, and their outcome is kept even when
+that request has gone. A kill or close answers once both have ended.
+When the commit, or the
 publish for a reason other than the bound, fails, the server keeps git's
 error, cut to 2 KiB, with the session, and its timeline gets the same
 words:
@@ -494,8 +491,11 @@ The hourly try, and the one at start, publish exactly that commit, never
 a later HEAD of the checkout, under the same bound and the same rules for
 a branch a member moved or deleted. A failed commit is tried again, commit
 then publish, only while the session's checkout is a directory on the
-server; a VM's is committed by the boot that captures its work. The next
-commit or publish of the session that succeeds removes the error.
+server; a VM's is committed by the boot that captures its work. A failed
+commit's error stays until a commit succeeds; then the publish after it
+decides what the session keeps: nothing once the branch is published, or
+the publish's own refusal or error. A failed publish's error goes with
+the next publish that succeeds.
 
 A parent's `aether-internal subsession fetch` of an ended subsession
 publishes the checkout of the branch it fetches as cleanup does, without

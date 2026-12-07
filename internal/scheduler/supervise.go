@@ -195,7 +195,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	// or published.
 	var committed, published string
 	if !spare {
-		res, _ := s.commitAndPublish(context.Background(), entry.runID, msg+taskLine(entry.task))
+		res := s.finalCommitPublish(context.Background(), entry.runID, msg+taskLine(entry.task))
 		committed, published = res.committed, res.published
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)

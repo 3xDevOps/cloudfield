@@ -917,7 +917,7 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	}
 	s.mu.Unlock()
 	if killed && run.Worktree != "" {
-		_, _ = s.commitAndPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
+		s.finalCommitPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

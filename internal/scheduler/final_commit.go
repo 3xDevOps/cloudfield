@@ -3,14 +3,12 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
@@ -21,96 +19,16 @@ const (
 	finalPublishTimeout = time.Minute
 )
 
-// finalRunning is commitAndPublish's answer to a person's call that
-// stopped waiting while job, run's final commit and publish, still runs.
-type finalRunning struct {
-	run domain.RunID
-	job *finalJob
-}
-
-func (f *finalRunning) Error() string {
-	return fmt.Sprintf("scheduler: session %s: the final commit and publish are still running", f.run)
-}
-
-// finalDoneKey holds, for the kill or close endAfterFinal runs again, the
-// finalResult of the final commit and publish it waited for.
-type finalDoneKey struct{}
-
-// endingNote is the timeline's note of a kill or close that answered
-// before the final commit and publish ended, and finishes after them.
-const endingNote = "Cloudfield is ending this session: its final commit and publish are still running, and the session ends once they do."
-
-// finalJob is a run's final commit and publish under way; res is set
-// before done closes.
-type finalJob struct {
-	done chan struct{}
-	res  finalResult
-}
-
 type finalResult struct {
 	committed, published  string
 	commitErr, publishErr error
 }
 
-// commitAndPublish makes run's final commit with message and publishes its
-// branch, off the caller's context, each on its budget, and keeps a
-// failure of either as the run's row (recordFinal). A call while run's are
-// under way waits for those. The caller waits until they are done, ctx
-// ends or, for a call a person waits for (answering), it answers; the
-// commit and publish go on either way, tracked by wg.
-func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, message string) (finalResult, error) {
-	if res, ok := ctx.Value(finalDoneKey{}).(finalResult); ok {
-		return res, nil
-	}
-	s.mu.Lock()
-	job := s.finalJobs[run]
-	if job == nil {
-		job = &finalJob{done: make(chan struct{})}
-		if s.finalJobs == nil {
-			s.finalJobs = make(map[domain.RunID]*finalJob)
-		}
-		s.finalJobs[run] = job
-		detached := context.WithoutCancel(ctx)
-		s.wg.Go(func() {
-			res := s.finalCommitPublish(detached, run, message)
-			s.mu.Lock()
-			delete(s.finalJobs, run)
-			job.res = res
-			s.mu.Unlock()
-			close(job.done)
-		})
-	}
-	s.mu.Unlock()
-	var answer <-chan time.Time
-	if at, ok := ctx.Value(answerKey{}).(time.Time); ok {
-		timer := time.NewTimer(time.Until(at))
-		defer timer.Stop()
-		answer = timer.C
-	}
-	select {
-	case <-job.done:
-		return job.res, nil
-	case <-ctx.Done():
-		return finalResult{}, fmt.Errorf("scheduler: wait for the final commit and publish of session %s: %w", run, ctx.Err())
-	case <-answer:
-		return finalResult{}, &finalRunning{run: run, job: job}
-	}
-}
-
-// endAfterFinal notes on the run's timeline that it is ending, and runs
-// again, in the background, once running's final commit and publish end.
-// again is the kill or close that answered running; it takes their result
-// instead of committing again, and gets the time the steps after them have.
-func (s *Scheduler) endAfterFinal(running *finalRunning, workspace domain.WorkspaceID, again func(context.Context) error) {
-	s.publishTimeline(context.Background(), workspace, running.run, "", events.TimelineNote, endingNote)
-	s.wg.Go(func() {
-		<-running.job.done
-		ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), finalDoneKey{}, running.job.res), finalizeTimeout)
-		defer cancel()
-		if err := again(ctx); err != nil {
-			slog.Warn("scheduler: end a session after its final commit and publish", "run", running.run, "error", err)
-		}
-	})
+// commitAndPublish is finalCommitPublish off the caller's context: a
+// caller that goes away neither cancels the commit and publish nor keeps
+// their outcome from being recorded.
+func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, message string) finalResult {
+	return s.finalCommitPublish(context.WithoutCancel(ctx), run, message)
 }
 
 // finalCommitPublish makes run's final commit and publishes its branch,
@@ -210,7 +128,5 @@ func (s *Scheduler) retryFailedCommit(ctx context.Context, r *domain.Run) {
 	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
 		msg = completedCommitPrefix
 	}
-	if _, err := s.commitAndPublish(ctx, r.ID, msg+taskLine(r.Task)); err != nil {
-		slog.Warn("scheduler: retry a failed final commit", "run", r.ID, "error", err)
-	}
+	s.finalCommitPublish(ctx, r.ID, msg+taskLine(r.Task))
 }

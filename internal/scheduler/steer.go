@@ -23,8 +23,7 @@ func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.Mem
 // completed with a reason naming the parent, not as an abandoned failure.
 // The stop may wait for the child's other operations or its git work, so
 // attached is asked before the child's final commit and again just before
-// the child is stopped, and its error refuses the stop. A stop that answers
-// while that commit still runs is not asked again when it finishes.
+// the child is stopped, and its error refuses the stop.
 func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	return s.kill(ctx, run, "", parent, attached)
 }
@@ -260,16 +259,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 				return err
 			}
 		}
-		res, finalErr := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
-		if running := (*finalRunning)(nil); errors.As(finalErr, &running) {
-			s.endAfterFinal(running, r.WorkspaceID, func(ctx context.Context) error {
-				return s.killUnsupervised(ctx, id, actor, by, nil)
-			})
-			return nil
-		}
-		if finalErr != nil {
-			return finalErr
-		}
+		res := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
 		identity = evidenceCommitIdentity(res.published, res.committed, 137)
 	}
 
@@ -1178,25 +1168,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
 				msg = completedCommitPrefix
 			}
-			res, err := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
-			if running := (*finalRunning)(nil); errors.As(err, &running) {
-				// The close goes on from the paused container once the
-				// commit and publish end.
-				s.setPaused(entry, true)
-				again := spec
-				again.reportedOnly = false
-				s.endAfterFinal(running, workspace, func(ctx context.Context) error {
-					return s.closeRun(ctx, run, again)
-				})
-				return nil
-			} else if err != nil {
-				restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
-				defer cancel()
-				if restoreErr := s.restoreAfterCloseFailure(restoreCtx, entry, alreadyPaused); restoreErr != nil {
-					return errors.Join(err, restoreErr)
-				}
-				return err
-			}
+			res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
 			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			s.mu.Lock()
 			if s.runs[run] == entry {
