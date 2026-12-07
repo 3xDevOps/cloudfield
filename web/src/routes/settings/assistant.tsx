@@ -1,14 +1,16 @@
 import { Fragment, useEffect, useState } from 'react'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
-import { useAssistantAvailable } from '@/components/assistant/button'
+import { useAssistantAllowed } from '@/components/assistant/button'
 import { AssistantSignIn } from '@/components/assistant/sign-in'
 import { Confirm } from '@/components/confirm'
+import { ModelPicker } from '@/components/launch/model-picker'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { Api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
 import { errorSentence } from '@/lib/format'
+import { shortcutLabel } from '@/lib/keybindings'
 import { ApprovalRulesSection } from '@/routes/settings/approval-rules'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
@@ -27,11 +29,11 @@ const scope: [string, string][] = [
 ]
 
 export function AssistantSection({ client }: { client: Api }) {
-  const available = useAssistantAvailable()
+  const available = useAssistantAllowed()
   const cap = useCapability()
-  const [loaded, setLoaded] = useState<boolean | null>(null)
+  const [loaded, setLoaded] = useState<AssistantSettings | null>(null)
   const stored = useStore((s) => s.assistantStatus?.auto_approve)
-  const on = loaded === null ? null : (stored ?? loaded)
+  const on = loaded === null ? null : (stored ?? loaded.auto_approve)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -41,7 +43,7 @@ export function AssistantSection({ client }: { client: Api }) {
     if (!available) return
     let live = true
     client.assistantSettings().then(
-      (s) => live && setLoaded(s.auto_approve),
+      (s) => live && setLoaded(s),
       (err: unknown) => live && setError(errorSentence(err)),
     )
     return () => {
@@ -49,13 +51,30 @@ export function AssistantSection({ client }: { client: Api }) {
     }
   }, [client, available, attempt])
 
+  // The switch may change on another device: read the settings again when the page comes back, as the panel reads the status.
+  useEffect(() => {
+    if (!available) return
+    const reread = () => {
+      if (document.visibilityState !== 'visible') return
+      client.assistantSettings().then(setLoaded, (err: unknown) => setError(errorSentence(err)))
+    }
+    window.addEventListener('focus', reread)
+    document.addEventListener('visibilitychange', reread)
+    return () => {
+      window.removeEventListener('focus', reread)
+      document.removeEventListener('visibilitychange', reread)
+    }
+  }, [client, available])
+
   if (!available) return null
 
   const show = (s: AssistantSettings) => {
-    setLoaded(s.auto_approve)
+    setLoaded(s)
     const status = useStore.getState().assistantStatus
     if (status) useStore.getState().setAssistantStatus({ ...status, ...s })
+    else void refreshAssistant(useStore, client)
   }
+  const used = loaded === null ? null : loaded.use_assistant !== false
   // A refused change may still have been stored, so the row shows what the server holds.
   const save = (next: boolean) => client.assistantSettings({ auto_approve: next }).then(show, async (err: unknown) => {
     await client.assistantSettings().then(show, () => {})
@@ -75,7 +94,9 @@ export function AssistantSection({ client }: { client: Api }) {
 
   return (
     <>
-    <SignInSection client={client} />
+    <UseSection client={client} used={used} onSaved={show} />
+    {used && <SignInSection client={client} />}
+    <ModelSection client={client} settings={loaded} used={used} onSaved={show} />
     <SettingsSection title="Approvals" id="auto-approve" scope="Your account">
       <SettingRow
         label={autoApproveLabel}
@@ -121,6 +142,108 @@ export function AssistantSection({ client }: { client: Api }) {
     </SettingsSection>
     {cap.hasMethod('assistant.rules') && <ApprovalRulesSection client={client} />}
     </>
+  )
+}
+
+/** The Use the Assistant switch. Off, every other assistant surface hides and the server starts nothing for it. */
+function UseSection({ client, used, onSaved }: { client: Api; used: boolean | null; onSaved: (s: AssistantSettings) => void }) {
+  const [saving, setSaving] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const set = (on: boolean) => {
+    setSaving(on)
+    setError(null)
+    client.assistantSettings({ use_assistant: on }).then(onSaved, async (err: unknown) => {
+      setError(errorSentence(err))
+      // Turning off stores the choice before it stops the assistant, so a failure may still have turned it off.
+      await client.assistantSettings().then(onSaved, () => {})
+    }).finally(() => setSaving(null))
+  }
+  const on = saving ?? used
+  // The other assistant surfaces stay hidden until a status read succeeds; this is where a failed one shows.
+  const statusError = useStore((s) => (s.assistantStatus ? null : s.assistantStatusError))
+  const surfaces = `The Assistant button and phone tab, its panel, ${shortcutLabel('assistant')}, and the Ask Cloudfield and Fix this buttons`
+  const help = on === null
+    ? 'Reading the setting…'
+    : on
+      ? `On. ${surfaces} show. Nothing starts for it until you send it a message. Turning it off ends a turn that is running; your conversation is kept.`
+      : `Off. ${surfaces} are hidden, and nothing runs or is kept ready for it. Turn it on to bring them back; the conversation is where you left it.`
+  return (
+    <SettingsSection title="On or off" id="assistant-use" scope="Your account">
+      <SettingRow
+        label="Use the Assistant"
+        labelFor="settings-assistant-use"
+        help={help}
+        control={(
+          <Checkbox
+            id="settings-assistant-use"
+            checked={on === true}
+            disabled={on === null || saving !== null}
+            onCheckedChange={(checked) => set(checked === true)}
+          />
+        )}
+      >
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        {statusError && (
+          <>
+            <Callout tone="failed" role="alert">{`Could not read the assistant’s status, so its other surfaces stay hidden: ${statusError}`}</Callout>
+            <TryAgain onClick={() => void refreshAssistant(useStore, client)} />
+          </>
+        )}
+      </SettingRow>
+    </SettingsSection>
+  )
+}
+
+/** The model the assistant uses, from the list the launch dialog's model picker shows for its agent. */
+function ModelSection({ client, settings, used, onSaved }: { client: Api; settings: AssistantSettings | null; used: boolean | null; onSaved: (s: AssistantSettings) => void }) {
+  const agent = useStore((s) => s.assistantStatus?.agent)
+  const name = useStore((s) => s.assistantStatus?.agents.find((a) => a.name === agent)?.display_name) ?? agent
+  // The pick shows at once while it saves; a refusal goes back to the stored value.
+  const [saving, setSaving] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const value = agent && settings?.model_agent === agent ? (settings.model ?? '') : ''
+  const listed = useStore((s) => (agent ? s.agentModels[`/${agent}`]?.result?.models : undefined))
+  const unlisted = Boolean(value) && saving === null && Boolean(listed?.length) && !listed?.some((model) => model.id === value)
+  const pick = (model: string) => {
+    if (!agent) return
+    setSaving(model)
+    setError(null)
+    client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setSaving(null))
+  }
+  const help = !agent
+    ? used === false ? 'Turn on Use the Assistant above to choose its agent and sign in.' : 'Choose the assistant’s agent first: open the assistant and sign in.'
+    : settings === null
+      ? 'Reading the setting…'
+      : used === false
+        ? 'Turn on Use the Assistant above to change the model.'
+        : `Applies from the assistant’s next turn, while it runs ${name}. If ${name} refuses the model, the assistant answers on its current model and says why.`
+  return (
+    <SettingsSection title="Model" id="assistant-model" scope="Your account">
+      <SettingRow
+        label="Model the assistant uses"
+        labelFor="settings-assistant-model"
+        help={help}
+        stackControl
+        control={agent && settings && (used === false ? (
+          // Listing the models can start the member's environment, which nothing does for the assistant while it is off.
+          <span id="settings-assistant-model" className="text-ui-sm text-muted">{`Model: ${value ? (listed?.find((model) => model.id === value)?.name ?? value) : 'Agent default'}`}</span>
+        ) : (
+          <ModelPicker
+            id="settings-assistant-model"
+            harness={agent}
+            value={saving ?? value}
+            onChange={pick}
+            disabled={saving !== null}
+            align="end"
+            plainDefault
+            className="w-full sm:w-64"
+          />
+        ))}
+      >
+        {unlisted && <p className="text-ui-sm text-muted">{`Not in ${name}’s list now. The assistant still asks for it; pick another model or Agent default to change it.`}</p>}
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      </SettingRow>
+    </SettingsSection>
   )
 }
 

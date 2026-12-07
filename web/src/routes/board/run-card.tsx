@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { CardActionButton, cardAction, ReplyComposer, setReplying, useReply } from '@/routes/board/card-action'
 import type { BoardCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { diffTotals } from '@/store/diff'
+import { diffTotals, notCurrentLine } from '@/store/diff'
 import { childRunsText, type TreeSummary } from '@/store/selectors'
 
 /** Indents a wide card's description and footer under its title, past the 14px glyph and 12px gap. */
@@ -42,7 +42,7 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
   const detail = needsYou ? reason : words.detail
   const description = detail && detail !== label ? detail : undefined
   const owner = card.owner?.display_name ?? run.member_id
-  const since = needsYou ? card.waitingSince : run.stateChangedAt
+  const since = needsYou ? (asking?.since ?? card.since) : run.stateChangedAt
 
   return (
     <Popover open={replying} onOpenChange={(open) => setReplying(run.id, open)}>
@@ -80,7 +80,9 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
             </span>
             {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
             <Avatar name={owner} color={card.owner?.color} />
-            {snapshot?.truncated ? (
+            {snapshot?.notCurrent ? (
+              <span className="shrink-0 text-state-failed" title={notCurrentLine(snapshot.notCurrent, now)}>Diff not current</span>
+            ) : snapshot?.truncated ? (
               <span className="shrink-0 tabular-nums">{snapshot.files.length} files</span>
             ) : (
               totals && (

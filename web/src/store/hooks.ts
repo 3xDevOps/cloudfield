@@ -2,12 +2,13 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
-import { deviceNeeds, type DeviceNeed, type StateContext } from '@/lib/needs-you'
+import { deviceNeeds, needsYou, type DeviceNeed, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
 import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
+import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
 import { useStore } from '@/store'
@@ -72,6 +73,16 @@ export function useRunPresentation(run: RunRecord): RunPresentation {
     const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, StateCause | undefined, RunWait | undefined]
     return { state, reason, ...(next !== undefined && { next }), ...(cause !== undefined && { cause }), ...(wait && { wait }) }
   }, [key])
+}
+
+/** When the state `run` shows began; a need counts as its sidebar row does. */
+export function useRunSince(run: RunRecord, state: PresentationState): string {
+  const now = useClock()
+  const since = useStore((s) => {
+    const ctx = stateContextOf(s, now)
+    return needsYou(run, ctx)?.since(run, ctx)
+  })
+  return since ?? (state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt)
 }
 
 /** Which of these runs need the viewer; stable while that set is. */
@@ -142,7 +153,14 @@ const workspaceAccessFeature = 'workspace-access'
 export function useCapability(): Capability {
   const caps = useStore((s) => s.capabilities)
   const linearConnected = useStore((s) => s.linear?.connected === true)
-  return useMemo(() => ({ ...capability(caps), linearConnected }), [caps, linearConnected])
+  // A painted snapshot may be out of date about the switch; only live state offers the page.
+  const knowledgeOn = useStore((s) => s.hydrated && s.staleSince === null && Object.values(s.workspaces).some((w) => w.knowledge === true))
+  return useMemo(() => ({ ...capability(caps), linearConnected, knowledgeOn }), [caps, linearConnected, knowledgeOn])
+}
+
+/** The client command for text a person runs on this machine; see commandName. */
+export function useCommandName(): ReturnType<typeof commandName> {
+  return useStore((s) => commandName(s.update))
 }
 
 /** Null before hydration. An admin affordance needs this as well as the
@@ -180,6 +198,21 @@ export function useIsAdmin(): boolean {
 /** Whether the server scopes access by workspace; older servers do not. */
 export function useWorkspaceAccessServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes(workspaceAccessFeature))
+}
+
+/** Whether the server keeps added logins: it serves agent.login.* and honours login on run.launch. */
+export function useLoginsServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins'))
+}
+
+/** Whether the server adds a login billed per use with Use for shares off; an older one adds every login shared. */
+export function usePerUseUnsharedServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-per-use-unshared'))
+}
+
+/** Whether the server honours `shared` on agent.login.add and remembers it; an older one adds a subscription login shared. */
+export function useShareChoiceServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-share-choice'))
 }
 
 export function useIsSuperAdmin(): boolean {

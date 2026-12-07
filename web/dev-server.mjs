@@ -75,13 +75,13 @@ function rejectMalformedRequest(response) {
 function proxyHTTP(request, response) {
   proxy.web(request, response, {}, (error) => {
     const detail = error instanceof Error ? error.message : String(error)
-    console.error(`Aether gateway proxy failed: ${detail}`)
+    console.error(`Cloudfield gateway proxy failed: ${detail}`)
     if (response.headersSent) {
       response.destroy(error)
       return
     }
     response.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
-    response.end(`Aether gateway unavailable: ${detail}`)
+    response.end(`Cloudfield gateway unavailable: ${detail}`)
   })
 }
 
@@ -120,7 +120,7 @@ server.on('upgrade', (request, socket, head) => {
   }
   if (shouldProxy(pathname, '/ws')) {
     proxy.ws(request, socket, head, (error) => {
-      if (error) console.error(`Aether gateway WebSocket proxy failed: ${error.message}`)
+      if (error) console.error(`Cloudfield gateway WebSocket proxy failed: ${error.message}`)
       socket.destroy()
     })
     return
@@ -128,5 +128,5 @@ server.on('upgrade', (request, socket, head) => {
 })
 
 server.listen(port, hostname, () => {
-  console.log(`> Aether dashboard Ready on http://${hostname}:${port}`)
+  console.log(`> Cloudfield dashboard Ready on http://${hostname}:${port}`)
 })

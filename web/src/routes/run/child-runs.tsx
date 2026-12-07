@@ -1,5 +1,5 @@
 import { isAdminRole } from '@/lib/permissions'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Network } from '@/components/icons'
@@ -10,6 +10,7 @@ import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { errorSentence, message, money } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
+import { runLoginName } from '@/lib/run-account'
 import { runLabel } from '@/lib/status'
 import type { Child, ChildState, ChildUsage, RunChildrenResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -18,6 +19,7 @@ import { limitsText } from '@/routes/settings/children'
 import { useStore } from '@/store'
 import { useChildTouches } from '@/store/child-touches'
 import { useCapability, useSelf } from '@/store/hooks'
+import { useHeldRuns } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { descendantRuns } from '@/store/selectors'
 
@@ -82,19 +84,27 @@ function useChildren(run: RunRecord, client: Api): { result: RunChildrenResult |
 
 function Account({ child }: { child: Child }) {
   const requested = useStore((s) => s.runs[child.run_id]?.requested_account_member_id)
+  const login = useStore((s) => {
+    const run = s.runs[child.run_id]
+    // The login is the run's, so only while the run is on the account the row names.
+    return run && (run.account_member_id || run.member_id) === child.account_member_id ? runLoginName(run) : ''
+  })
   const name = useStore((s) => memberName(s, child.account_member_id))
   const from = useStore((s) => (requested ? memberName(s, requested) : ''))
   const owner = useStore((s) => memberName(s, child.owner_member_id))
   return (
     <span title={`Owned by ${owner}`}>
-      On {name}&apos;s account{from && ` (fallback from ${from})`}
+      On {name}&apos;s account{login && `, login ${login}`}{from && ` (fallback from ${from})`}
     </span>
   )
 }
 
 function ChildRow({ child }: { child: Child }) {
   const navigate = useStore((s) => s.navigate)
-  const { label, tone } = childState[child.state]
+  const machines = useCapability().hasMethod('server.capacity')
+  // A queued or starting subsession with an error was refused for room on the server and is tried again.
+  const waiting = (child.state === 'queued' || child.state === 'starting') && Boolean(child.error)
+  const { label, tone } = waiting ? { label: 'Waiting to start', tone: 'waiting' as const } : childState[child.state]
   const started = child.state !== 'queued' && child.state !== 'cancelled' && child.state !== 'refused'
   return (
     <li className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0">
@@ -107,9 +117,13 @@ function ChildRow({ child }: { child: Child }) {
         {[label, [child.harness, child.model].filter(Boolean).join(' · ')].join(' · ')} · <Account child={child} /> · {child.cost_usd === undefined ? 'Cost not reported' : money.format(child.cost_usd)}
       </p>
       {child.report && <p className="pl-4 text-ui-sm break-words">{child.report.summary}</p>}
-      {child.error && <p className="pl-4 text-ui-sm break-words text-state-failed">{child.error}</p>}
+      {child.error && (waiting
+        ? <p className="ml-4 max-h-28 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1.5 font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-text">{child.error}</p>
+        : <p className="pl-4 text-ui-sm break-words text-state-failed">{child.error}</p>)}
+      {waiting && <p className="pl-4 text-ui-sm text-muted">The server tries it again until it has room, for up to 24 hours from the request.</p>}
       <div className="flex gap-1 pl-3">
-        {started && <Button size="sm" variant="ghost" onClick={() => navigate('run', { runId: child.run_id })}>Open</Button>}
+        {started && !waiting && <Button size="sm" variant="ghost" onClick={() => navigate('run', { runId: child.run_id })}>Open</Button>}
+        {waiting && machines && <Button size="sm" variant="ghost" onClick={() => navigate('settings', { section: 'machines' })}>Open Machines</Button>}
       </div>
     </li>
   )
@@ -155,8 +169,10 @@ function RunLink({ runID }: { runID: string }) {
 
 /** Where a child run sits: the run that started it and the top of its tree. */
 export function RunLineage({ run }: { run: RunRecord }) {
-  if (!run.parent_run_id) return null
   const root = run.root_run_id && run.root_run_id !== run.parent_run_id ? run.root_run_id : undefined
+  // A parent that finished long ago is named by its title once read.
+  useHeldRuns(useMemo(() => [run.parent_run_id, root].filter((id): id is string => Boolean(id)), [run.parent_run_id, root]))
+  if (!run.parent_run_id) return null
   return (
     <nav aria-label="Session lineage" className="flex min-w-0 items-center gap-1.5 border-b border-seam px-4 py-1 text-ui-sm text-muted">
       {root && (

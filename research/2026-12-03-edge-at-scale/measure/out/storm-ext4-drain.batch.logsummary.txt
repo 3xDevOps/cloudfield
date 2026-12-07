@@ -1,0 +1,52 @@
+log: storm-ext4-drain.edge.log
+servers enrolled (lines): 3460
+enrollments refused (lines): 25506
+
+per minute: enrolled refused
+03:23 1261 74
+03:24 250 3038
+03:25 723 8008
+03:26 766 0
+03:27 207 0
+03:28 247 2946
+03:29 3 3017
+03:30 2 4128
+03:31 1 3945
+03:32 0 350
+
+refusal reasons (server ids and addresses removed):
+  19854 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+   5552 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+     51 "relay: send challenge: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+     30 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+     15 "relay: read hello: failed to get reader: failed to read frame header: EOF"
+      2 "relay: send to server <id>: failed to write msg: use of closed network connection"
+      1 "relay: read hello: failed to get reader: failed to read frame header: read tcp <addr>: read: connection reset by peer"
+      1 "relay: read hello: enrollment not completed within 10s"
+
+goroutine dump: 12389 goroutines; frames by count:
+  11305 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+  11305 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+  11305 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+  10852 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+  10841 github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Enroll
+  10841 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).ServerConnected
+  10840 modernc.org/sqlite/lib._pthreadMutexEnter
+  10840 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+  10817 database/sql.(*DB).retry
+  10471 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+  10471 modernc.org/sqlite/lib._btreeBeginTrans
+  10010 modernc.org/sqlite/lib._unixShmLock
+  10010 modernc.org/sqlite/lib._sqlite3OsShmLock
+   9477 database/sql.withLock
+   9353 modernc.org/sqlite/lib._sqlite3VdbeExec
+   9353 modernc.org/sqlite/lib._sqlite3Step
+   9353 modernc.org/sqlite/lib.Xsqlite3_step
+   9288 github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).EnrollServer
+   9288 database/sql.(*DB).exec
+   9288 database/sql.(*DB).ExecContext.func1
+   9288 database/sql.(*DB).ExecContext
+   9284 database/sql.(*DB).execDC
+   9200 database/sql.ctxDriverExec
+   9200 database/sql.(*DB).execDC.func2()
+   5866 modernc.org/sqlite/lib._walTryBeginRead

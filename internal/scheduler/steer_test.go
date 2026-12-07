@@ -303,7 +303,7 @@ func TestInject(t *testing.T) {
 	ctx := t.Context()
 
 	run, c := e.launchFake(t, "task")
-	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "focus on the tests"}, false, nil); err != nil {
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "focus on the tests", Via: domain.ViaAssistant}, false, nil); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}
 	inj := e.pty.injected()
@@ -315,8 +315,8 @@ func TestInject(t *testing.T) {
 	})
 	ev := waitTimelineEvent(t, sub, run.ID, events.TimelineSteer)
 	p := ev.Payload.(events.TimelinePayload)
-	if p.Message != "focus on the tests" {
-		t.Fatalf("steer message = %q", p.Message)
+	if p.Message != "focus on the tests" || p.Via != domain.ViaAssistant {
+		t.Fatalf("steer message = %q via %q", p.Message, p.Via)
 	}
 	if ev.ActorID != e.member.ID {
 		t.Fatalf("steer actor = %s", ev.ActorID)
@@ -846,7 +846,7 @@ func TestCloseRunWithoutRetentionCommitsAndPublishes(t *testing.T) {
 		defer e.sched.mu.Unlock()
 		return e.sched.runs[run.ID] == nil
 	})
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: no-retention close" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: no-retention close" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {
@@ -1051,21 +1051,22 @@ func TestMemberDismissalOpensAnAlreadyFinishedRun(t *testing.T) {
 
 func TestCloseRunRelabelsWhileExitCleanupFinalizes(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
 	barrier := &destroyBarrierRuntime{
-		Runtime: e.rt,
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+	e := newTestEnv(t, func(cfg *Config) {
+		barrier.Runtime = cfg.Runtime
+		cfg.Runtime = barrier
+	})
 	t.Cleanup(barrier.releaseNow)
-	e.sched.cfg.Runtime = barrier
 
 	run, c := e.launchFake(t, "close during exit cleanup")
 	c.exitNow(0)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 	select {
 	case <-barrier.started:
-	case <-time.After(time.Second):
+	case <-time.After(waitTimeout):
 		t.Fatal("container destroy did not start")
 	}
 

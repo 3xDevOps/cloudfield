@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -33,23 +35,39 @@ type fakeRuntime struct {
 	containerIP string
 	createErr   error
 	createHook  func()
-	stopErr     error
-	destroyErr  error
-	findErr     error
-	waitCalls   int
-	startErr    error
-	waitErr     error
+	// resumeHook, when set, runs as each Resume starts.
+	resumeHook func()
+	idByName   bool // one id per container name, as the VM runtime gives a session
+	stopErr    error
+	destroyErr error
+	findErr    error
+	waitCalls  int
+	startErr   error
+	waitErr    error
+	// waitHook runs at the start of every Wait.
+	waitHook    func()
 	inspectWait time.Duration
 	// inspectHook runs at the start of every Inspect.
 	inspectHook func(id runtime.ID)
 	startHook   func(c *fakeContainer)
 	startDelay  time.Duration
 	stopHook    func()
-	commitErr   error
-	commits     []fakeCommitCall
+	// destroyHook runs at the start of every Destroy.
+	destroyHook func(id runtime.ID)
+	// removedVolumes are the base directories whose subpath volume
+	// RemoveSubpathVolume removed; volumeErr fails it, as an unreachable
+	// daemon does.
+	removedVolumes []string
+	volumeErr      error
+	// removeVolumeHook runs at the start of every RemoveSubpathVolume.
+	removeVolumeHook func(context.Context)
+	commitErr        error
+	commits          []fakeCommitCall
 	// heldImages are tags the fake daemon refuses to remove, as Docker does
-	// while a container still uses them.
-	heldImages map[string]bool
+	// while a container still uses them. removeImageErr fails every removal,
+	// as an unreachable daemon does.
+	heldImages     map[string]bool
+	removeImageErr error
 	// attachHook can inject one-shot adoption failures without changing the
 	// fake container's liveness.
 	attachHook func(context.Context, runtime.ID) (runtime.Attachment, error)
@@ -65,8 +83,12 @@ type fakeRuntime struct {
 	// what an answer built from both streams looks like.
 	execStderr   string
 	execRunCalls []fakeExecCall
+	signals      []syscall.Signal
 	attaches     int
 	images       map[string]string
+	// untagged are the images no tag names, by ID, each with the creation
+	// key of the container it was committed from.
+	untagged map[string]string
 	// imageLabels are the labels Commit set, by image tag.
 	imageLabels map[string]map[string]string
 	// exports are the tar streams ExportImage returns for an image committed
@@ -77,6 +99,9 @@ type fakeRuntime struct {
 	exportHook func()
 	// imageStartErr fails Start of a container created from the image.
 	imageStartErr map[string]error
+	// imageIDs re-point an image reference to another ID; any other is
+	// id-of-<ref>.
+	imageIDs map[string]string
 }
 
 type fakeCommitCall struct {
@@ -117,6 +142,8 @@ func (r *fakeRuntime) setWaitError(err error) {
 type fakeContainer struct {
 	id   runtime.ID
 	spec runtime.Spec
+	// imageID is the ID spec.Image named at Create.
+	imageID string
 
 	mu    sync.Mutex
 	state string // created | running | paused | stopped
@@ -195,8 +222,24 @@ func (r *fakeRuntime) Create(_ context.Context, spec runtime.Spec) (runtime.ID, 
 	}
 	r.seq++
 	id := runtime.ID(fmt.Sprintf("fc-%d", r.seq))
-	r.containers[id] = &fakeContainer{id: id, spec: spec, state: "created", done: make(chan struct{})}
+	if r.idByName {
+		id = runtime.ID("fc-" + spec.Name)
+	}
+	r.containers[id] = &fakeContainer{id: id, spec: spec, imageID: r.imageIDLocked(spec.Image), state: "created", done: make(chan struct{})}
 	return id, nil
+}
+
+func (r *fakeRuntime) imageIDLocked(ref string) string {
+	if id, ok := r.imageIDs[ref]; ok {
+		return id
+	}
+	return "id-of-" + ref
+}
+
+func (r *fakeRuntime) ImageID(_ context.Context, ref string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.imageIDLocked(ref), nil
 }
 
 func (r *fakeRuntime) get(id runtime.ID) (*fakeContainer, error) {
@@ -256,6 +299,9 @@ func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
 }
 
 func (r *fakeRuntime) Resume(_ context.Context, id runtime.ID) error {
+	if r.resumeHook != nil {
+		r.resumeHook()
+	}
 	c, err := r.get(id)
 	if err != nil {
 		return err
@@ -284,7 +330,36 @@ func (r *fakeRuntime) Stop(_ context.Context, id runtime.ID, _ time.Duration) er
 	return nil
 }
 
+func (r *fakeRuntime) RemoveSubpathVolume(ctx context.Context, hostPath string) error {
+	r.mu.Lock()
+	hook := r.removeVolumeHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook(ctx)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.volumeErr != nil {
+		return r.volumeErr
+	}
+	for _, c := range r.containers {
+		for _, m := range c.spec.Mounts {
+			if m.Subpath != "" && m.HostPath == hostPath {
+				return errors.New("volume is in use")
+			}
+		}
+	}
+	r.removedVolumes = append(r.removedVolumes, hostPath)
+	return nil
+}
+
 func (r *fakeRuntime) Destroy(_ context.Context, id runtime.ID) error {
+	r.mu.Lock()
+	hook := r.destroyHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	r.mu.Lock()
 	if r.destroyErr != nil {
 		r.mu.Unlock()
@@ -297,6 +372,31 @@ func (r *fakeRuntime) Destroy(_ context.Context, id runtime.ID) error {
 		c.endProcess(137)
 	}
 	return nil
+}
+
+// Signal ends a container as the run supervisor does: 0 on SIGUSR1, 1 on
+// SIGUSR2.
+func (r *fakeRuntime) Signal(_ context.Context, id runtime.ID, sig syscall.Signal) error {
+	c, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.signals = append(r.signals, sig)
+	r.mu.Unlock()
+	switch sig {
+	case syscall.SIGUSR1:
+		c.exitNow(0)
+	case syscall.SIGUSR2:
+		c.exitNow(1)
+	}
+	return nil
+}
+
+func (r *fakeRuntime) sent() []syscall.Signal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.signals)
 }
 
 func (r *fakeRuntime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
@@ -412,8 +512,11 @@ func (r *fakeRuntime) execTTYCalls() []fakeExecTTYCall {
 func (r *fakeRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
 	r.mu.Lock()
 	r.waitCalls++
-	waitErr := r.waitErr
+	waitErr, hook := r.waitErr, r.waitHook
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if waitErr != nil {
 		return runtime.ExitStatus{}, waitErr
 	}
@@ -465,14 +568,19 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 		env = append(env, key+"="+value)
 	}
 	info := runtime.ContainerInfo{
-		Image: c.spec.Image,
-		User:  c.spec.User,
-		Env:   env,
+		Image:   c.spec.Image,
+		ImageID: c.imageID,
+		User:    c.spec.User,
+		Env:     env,
 
 		Fingerprint: c.spec.Fingerprint,
 	}
+	info.ReadOnlyBinds = map[string]string{}
 	for _, m := range c.spec.Mounts {
 		info.MountTargets = append(info.MountTargets, m.ContainerPath)
+		if m.ReadOnly && (m.Kind == "" || m.Kind == runtime.MountServerBinary) {
+			info.ReadOnlyBinds[m.ContainerPath] = m.HostPath
+		}
 	}
 	c.mu.Lock()
 	if c.exit != nil {
@@ -482,7 +590,10 @@ func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.Contain
 	return info, nil
 }
 
-func (r *fakeRuntime) FindByCreationKey(_ context.Context, key string) (runtime.ID, error) {
+func (r *fakeRuntime) FindByCreationKey(ctx context.Context, key string) (runtime.ID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.findErr != nil {
@@ -510,7 +621,14 @@ func (r *fakeRuntime) Commit(_ context.Context, id runtime.ID, tag string, label
 	if r.imageLabels == nil {
 		r.imageLabels = make(map[string]map[string]string)
 	}
-	r.imageLabels[tag] = maps.Clone(labels)
+	// Like both runtimes, the image keeps the labels of the one the
+	// container started from, labels replacing those of the same keys.
+	inherited := map[string]string{}
+	if c, ok := r.containers[id]; ok {
+		maps.Copy(inherited, r.imageLabels[c.spec.Image])
+	}
+	maps.Copy(inherited, labels)
+	r.imageLabels[tag] = inherited
 	return nil
 }
 
@@ -575,21 +693,38 @@ func (r *fakeRuntime) ListImageTags(_ context.Context, repo string) ([]string, e
 	return tags, nil
 }
 
+func (r *fakeRuntime) ListUntaggedImages(_ context.Context, key string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for id, committedFrom := range r.untagged {
+		if committedFrom == key {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 func (r *fakeRuntime) hasImage(tag string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.images[tag]
-	return ok
+	_, tagged := r.images[tag]
+	_, untagged := r.untagged[tag]
+	return tagged || untagged
 }
 
 // RemoveImage treats a missing tag as success, matching Docker.
 func (r *fakeRuntime) RemoveImage(_ context.Context, tag string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.removeImageErr != nil {
+		return r.removeImageErr
+	}
 	if r.heldImages[tag] {
 		return fmt.Errorf("fake runtime: image %s is in use by a container: %w", tag, cerrdefs.ErrConflict)
 	}
 	delete(r.images, tag)
+	delete(r.untagged, tag)
 	return nil
 }
 
@@ -665,16 +800,31 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
-	root string
+	// switched is the spare checkouts moved to another base, and
+	// switchErr what that answers instead.
+	switched  []string
+	switchErr error
+	// onSwitch runs as a spare checkout is moved.
+	onSwitch func()
+	root     string
 
-	mu            sync.Mutex
+	mu sync.Mutex
+	// historyErr fails RemoveRunHistory.
+	historyErr error
+	// released are the spares ReleaseSpareBranch released, after
+	// releaseHook ran, and nameErr fails NameRunBranch.
+	released      []domain.RunID
+	releaseHook   func(run domain.RunID)
+	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
+	kept          map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
 	lastFile      map[domain.RunID]time.Time
 	baseCommits   map[domain.RunID]string
 	bases         map[domain.RunID]string
 	origins       map[domain.RunID]string
+	copied        map[domain.RunID]bool
 	createErr     error
 	publishErr    error
 	removeErr     error
@@ -684,6 +834,14 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
+	// commitBudget and publishBudget are the time the last CommitAll and
+	// PublishRunBranch had left before their deadlines.
+	commitBudget  time.Duration
+	publishBudget time.Duration
+	// commitFail fails CommitAll; publishHook runs at the top of
+	// PublishRunBranch.
+	commitFail  error
+	publishHook func(run domain.RunID)
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -691,11 +849,13 @@ func newFakeGit(root string) *fakeGit {
 		root:        root,
 		commits:     make(map[domain.RunID][]string),
 		published:   make(map[domain.RunID]int),
+		kept:        make(map[domain.RunID]int),
 		watching:    make(map[domain.RunID]domain.WorkspaceID),
 		lastFile:    make(map[domain.RunID]time.Time),
 		baseCommits: make(map[domain.RunID]string),
 		bases:       make(map[domain.RunID]string),
 		origins:     make(map[domain.RunID]string),
+		copied:      make(map[domain.RunID]bool),
 		authors:     make(map[domain.RunID][]domain.GitIdentity),
 		signed:      make(map[domain.RunID][]bool),
 	}
@@ -705,10 +865,60 @@ func (g *fakeGit) checkoutPath(run domain.RunID) string {
 }
 
 func (g *fakeGit) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseBranch, task, origin string) (string, string, error) {
-	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin)
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseBranch, baseBranch, task, origin, false)
 }
 
-func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string) (string, string, error) {
+func (g *fakeGit) CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, "", origin, copyObjects)
+}
+
+func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, run domain.RunID) error {
+	g.mu.Lock()
+	hook := g.releaseHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.released = append(g.released, run)
+	return nil
+}
+
+// NameRunBranch names the branch after the task, as no branch
+// CreateRunCheckoutAt makes is.
+func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) ([]guest.Step, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.switchErr != nil {
+		return nil, g.switchErr
+	}
+	if g.onSwitch != nil {
+		g.onSwitch()
+	}
+	g.switched = append(g.switched, string(run)+" to "+commit+" on "+baseBranch)
+	return nil, nil
+}
+
+func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, task string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.nameErr != nil {
+		return "", g.nameErr
+	}
+	if task == "" {
+		return "aether/run-" + string(run), nil
+	}
+	return "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run), nil
+}
+
+func (g *fakeGit) releasedSpares() []domain.RunID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.released)
+}
+
+func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, _, origin string, copyObjects bool) (string, string, error) {
 	hook := g.createHook
 	if hook != nil {
 		hook(run)
@@ -724,12 +934,15 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	}
 	branch := "aether/run-" + string(run)
 	g.baseCommits[run] = baseCommit
+	g.copied[run] = copyObjects
 	g.bases[run] = baseBranch
 	g.origins[run] = origin
 	return path, branch, nil
 }
 
 func (g *fakeGit) IsVMCheckout(domain.RunID) bool { return false }
+
+func (g *fakeGit) HostCheckout(domain.RunID) bool { return true }
 
 func (g *fakeGit) baseCommitFor(run domain.RunID) string {
 	g.mu.Lock()
@@ -749,12 +962,21 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	return g.origins[run]
 }
 
-func (g *fakeGit) CommitAll(_ context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	if g.commitHook != nil {
 		g.commitHook(run, message)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		g.commitBudget = time.Until(deadline)
+	}
+	if g.commitFail != nil {
+		return "", g.commitFail
+	}
 	g.commits[run] = append(g.commits[run], message)
 	g.authors[run] = append(g.authors[run], author)
 	g.signed[run] = append(g.signed[run], len(signingKey) > 0)
@@ -767,14 +989,46 @@ func (g *fakeGit) commitSignings(run domain.RunID) []bool {
 	return slices.Clone(g.signed[run])
 }
 
-func (g *fakeGit) PublishRunBranch(_ context.Context, run domain.RunID) (string, error) {
+func (g *fakeGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	g.mu.Lock()
+	hook := g.publishHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		g.publishBudget = time.Until(deadline)
+	}
 	if g.publishErr != nil {
 		return "", g.publishErr
 	}
 	g.published[run]++
 	return "tip", nil
+}
+
+func (g *fakeGit) PublishKept(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.publishErr != nil {
+		return g.publishErr
+	}
+	g.kept[run]++
+	return nil
+}
+
+func (g *fakeGit) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, _ domain.WorkspaceID) error {
+	_, err := g.PublishRunBranch(ctx, r.Key)
+	return err
+}
+
+func (g *fakeGit) PublishRefusalNote(r domain.PublishRefusal) string {
+	return "branch " + r.Branch + " not published: " + string(r.Outcome)
+}
+
+func (g *fakeGit) PublishRefusalCommand(r domain.PublishRefusal) string {
+	return "raise the bound of " + string(r.Workspace)
 }
 
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
@@ -788,6 +1042,12 @@ func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 }
 
 func (g *fakeGit) RemoveRunHistory(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	historyErr := g.historyErr
+	g.mu.Unlock()
+	if historyErr != nil {
+		return historyErr
+	}
 	return errors.Join(os.RemoveAll(g.checkoutPath(run)), os.RemoveAll(g.checkoutPath(run)+".diffsnap"))
 }
 
@@ -863,17 +1123,29 @@ type fakePTY struct {
 	logDir         string
 	// removedTranscripts are the session keys whose transcripts were removed.
 	removedTranscripts []ptyhost.SessionKey
+	// removeTranscriptErr fails every RemoveSessionTranscript.
+	removeTranscriptErr error
+	// pasteOff makes every terminal refuse InjectPasted, as one whose agent
+	// has not turned bracketed paste mode on.
+	pasteOff bool
+	// onAnnotate runs on every Annotate, before it records the annotation.
+	onAnnotate func(run domain.RunID, message string)
 }
 
 type fakePTYSession struct {
 	att        runtime.Attachment
 	generation uint64
+	fresh      bool
 
 	mu    sync.Mutex
 	out   bytes.Buffer
 	last  time.Time
 	typed time.Time
+	draft time.Time
 	ended bool
+	// printing makes every LastOutput report output just now, as a working
+	// agent's spinner does.
+	printing bool
 }
 
 type fakeInject struct {
@@ -917,6 +1189,23 @@ func (p *fakePTY) StartSession(_ context.Context, key ptyhost.SessionKey, att ru
 	return nil
 }
 
+func (p *fakePTY) StartFreshSession(ctx context.Context, key ptyhost.SessionKey, att runtime.Attachment) error {
+	if err := p.StartSession(ctx, key, att); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.sessions[key].fresh = true
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *fakePTY) startedFresh(key ptyhost.SessionKey) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sess := p.sessions[key]
+	return sess != nil && sess.fresh
+}
+
 func (p *fakePTY) SessionGeneration(key ptyhost.SessionKey) uint64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -939,6 +1228,9 @@ func (p *fakePTY) StopSession(_ context.Context, key ptyhost.SessionKey) error {
 func (p *fakePTY) RemoveSessionTranscript(_ context.Context, key ptyhost.SessionKey) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.removeTranscriptErr != nil {
+		return p.removeTranscriptErr
+	}
 	p.removedTranscripts = append(p.removedTranscripts, key)
 	return nil
 }
@@ -995,7 +1287,22 @@ func (p *fakePTY) LastOutput(key ptyhost.SessionKey) (time.Time, bool) {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if sess.printing {
+		return time.Now(), true
+	}
 	return sess.last, true
+}
+
+func (p *fakePTY) Drafting(key ptyhost.SessionKey) time.Time {
+	p.mu.Lock()
+	sess, ok := p.sessions[key]
+	p.mu.Unlock()
+	if !ok {
+		return time.Time{}
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.draft
 }
 
 func (p *fakePTY) LastInput(key ptyhost.SessionKey) (time.Time, bool) {
@@ -1037,6 +1344,12 @@ func (p *fakePTY) LastLine(ctx context.Context, run domain.RunID, wait time.Dura
 func (p *fakePTY) Annotate(_ context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error {
 	run, _ := key.Run()
 	p.mu.Lock()
+	hook := p.onAnnotate
+	p.mu.Unlock()
+	if hook != nil {
+		hook(run, message)
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.annotations = append(p.annotations, fakeInject{run: run, name: actorName, color: actorColor, message: message})
 	return nil
@@ -1059,6 +1372,22 @@ func (p *fakePTY) Inject(_ context.Context, key ptyhost.SessionKey, actorName, a
 	return err
 }
 
+func (p *fakePTY) setPasteOff(off bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pasteOff = off
+}
+
+func (p *fakePTY) InjectPasted(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error {
+	p.mu.Lock()
+	off := p.pasteOff
+	p.mu.Unlock()
+	if off {
+		return ptyhost.ErrPasteModeOff
+	}
+	return p.Inject(ctx, key, actorName, actorColor, message, submit)
+}
+
 func (p *fakePTY) session(run domain.RunID) *fakePTYSession {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1075,4 +1404,22 @@ func (s *fakePTYSession) output() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.out.String()
+}
+
+func (g *fakeGit) keptCount(run domain.RunID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.kept[run]
+}
+
+func (g *fakeGit) lastCommitBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.commitBudget
+}
+
+func (g *fakeGit) lastPublishBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.publishBudget
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -100,6 +101,54 @@ func TestSteeringByTypingIsRecordedOnce(t *testing.T) {
 	}
 	if got := countTimelineEvents(sub, events.TimelineCoAuthor); got != 0 {
 		t.Errorf("co-author events after the first = %d, want 0", got)
+	}
+}
+
+// A run handed back to a member who already steered it stamps no second
+// co-author entry.
+func TestHandoffBackStampsTheCoAuthorOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	run, _ := e.launchFake(t, "add OAuth login")
+	sub := e.subscribe(t)
+
+	e.sched.RecordSteer(t.Context(), run.ID, bob.ID)
+	if ev := waitTimelineEvent(t, sub, run.ID, events.TimelineCoAuthor); ev.ActorID != bob.ID {
+		t.Fatalf("co-author event actor = %s, want %s", ev.ActorID, bob.ID)
+	}
+	handoff := func(to, from domain.MemberID, op string) {
+		t.Helper()
+		if err := e.db.TransferRun(t.Context(), run.ID, to); err != nil {
+			t.Fatalf("TransferRun: %v", err)
+		}
+		if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, from, op, time.Time{}); err != nil {
+			t.Fatalf("RecordHandoffOperation: %v", err)
+		}
+	}
+	handoff(bob.ID, e.member.ID, "handoff-1")
+	if ev := waitTimelineEvent(t, sub, run.ID, events.TimelineCoAuthor); ev.ActorID != e.member.ID {
+		t.Fatalf("co-author event actor = %s, want %s", ev.ActorID, e.member.ID)
+	}
+	handoff(e.member.ID, bob.ID, "handoff-2")
+	handoff(bob.ID, e.member.ID, "handoff-3")
+	if got := countTimelineEvents(sub, events.TimelineCoAuthor); got != 0 {
+		t.Errorf("co-author events after handing the run back = %d, want 0", got)
+	}
+}
+
+// A handoff whose outgoing owner was removed before its co-author phase ran
+// completes that phase with nobody to credit.
+func TestHandoffFromARemovedMemberCompletes(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	run, _ := e.launchFake(t, "add OAuth login")
+	if err := e.db.DeleteMember(t.Context(), bob.ID, ""); err != nil {
+		t.Fatalf("DeleteMember: %v", err)
+	}
+	if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, bob.ID, "handoff-1", time.Time{}); err != nil {
+		t.Fatalf("RecordHandoffOperation from a removed member: %v", err)
 	}
 }
 
@@ -200,8 +249,8 @@ func TestRunCoAuthorsFileTracksSteerers(t *testing.T) {
 	if got := coord.trailers(run.ID); len(got) != 0 {
 		t.Fatalf("co-authors at launch = %v, want empty", got)
 	}
-	if !strings.Contains(container.spec.Command[len(container.spec.Command)-1], coAuthorsPath) {
-		t.Errorf("task prompt %q does not name %s", container.spec.Command, coAuthorsPath)
+	if !strings.Contains(container.spec.Command[len(container.spec.Command)-1], "/run/cloudfield/co-authors") {
+		t.Errorf("task prompt %q does not name /run/cloudfield/co-authors", container.spec.Command)
 	}
 
 	e.sched.RecordSteer(t.Context(), run.ID, bob.ID)
@@ -241,7 +290,9 @@ func TestHandoffRewritesTheCoAuthorList(t *testing.T) {
 	if err := e.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
 		t.Fatalf("TransferRun: %v", err)
 	}
-	e.sched.RecordHandoff(t.Context(), run.ID, e.member.ID)
+	if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, e.member.ID, "handoff-1", time.Time{}); err != nil {
+		t.Fatalf("RecordHandoffOperation: %v", err)
+	}
 
 	// Bob owns the run now and the agent still commits as Ada, so Bob is
 	// who those commits have to credit.
@@ -379,7 +430,9 @@ func TestGitIdentityChangeReachesARunTakenOverInAHandoff(t *testing.T) {
 	if err := e.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
 		t.Fatalf("TransferRun: %v", err)
 	}
-	e.sched.RecordHandoff(t.Context(), run.ID, e.member.ID)
+	if err := e.sched.RecordHandoffOperation(t.Context(), run.ID, e.member.ID, "handoff-1", time.Time{}); err != nil {
+		t.Fatalf("RecordHandoffOperation: %v", err)
+	}
 	want := []string{"Co-authored-by: Bob Steer <bob@example.com>"}
 	if got := coord.trailers(run.ID); !slices.Equal(got, want) {
 		t.Fatalf("co-authors after the handoff = %v, want %v", got, want)
@@ -482,7 +535,7 @@ func TestRunInstructionsCarryTheReportRuleOnlyWithLifecycleReporting(t *testing.
 	for _, enabled := range []bool{false, true} {
 		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), enabled)
 		got := e.sched.runInstructions(coordhooks.Guide{RunID: "run-1", Role: coordhooks.RoleInteractive})
-		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Aether session <session id>"`) || !strings.Contains(got, coAuthorInstruction) || strings.Contains(got, "--outcome") != enabled {
+		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction(coordtransport.MountDir)) || strings.Contains(got, "--outcome") != enabled {
 			t.Fatalf("enabled=%v instructions %q", enabled, got)
 		}
 	}

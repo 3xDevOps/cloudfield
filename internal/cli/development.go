@@ -24,7 +24,7 @@ func (c *Conn) openDevelopment(ctx context.Context, subsystem string, request an
 	if err := ctx.Err(); err != nil {
 		return nil, ack, err
 	}
-	stream, err := c.openSubsystem(subsystem, nil)
+	stream, err := c.openSubsystem(ctx, subsystem, nil)
 	if err != nil {
 		return nil, ack, err
 	}

@@ -24,15 +24,52 @@ set -eu
 coord_dir=$1
 shift
 version=$("$1" --version)
-case "$version" in
+# OpenCode 1 prints 1.19.6; OpenCode 2 prints opencode v2.4.5.
+number=${version##* }
+case "${number#v}" in
   1.*)
     OPENCODE_CONFIG_CONTENT=$(cat "$coord_dir/opencode-native-v1.json")
     export OPENCODE_CONFIG_CONTENT
     ;;
   2.*)
     # Own this session's server; never reuse the member home's detached service.
+    # Until the configured model is listed, the terminal starts a session on
+    # the first model it lists, of any provider; a session it resumes keeps
+    # its own model.
+    resume=
+    for arg do
+      case $arg in
+        --session | --session=* | -s | --continue | -c) resume=--resume ;;
+      esac
+    done
+    status=0
+    config=$(aether-internal hook opencode-config $resume) || status=$?
+    case $status in
+      0) ;;
+      3)
+        printf 'OpenCode has no default model: set ` + "`model`" + ` in ` + "`~/.config/opencode/opencode.json`" + ` or choose one in Cloudfield\n' >&2
+        exit 64
+        ;;
+      *) exit 64 ;;
+    esac
+    OPENCODE_CONFIG_CONTENT=$config
+    export OPENCODE_CONFIG_CONTENT
+    # The terminal client refuses --model; the model is in the config instead.
     executable=$1
     shift
+    skip=
+    for arg do
+      shift
+      if [ -n "$skip" ]; then
+        skip=
+        continue
+      fi
+      case $arg in
+        --model) skip=1 ;;
+        --model=*) ;;
+        *) set -- "$@" "$arg" ;;
+      esac
+    done
     set -- "$executable" --standalone "$@"
     ;;
   *)

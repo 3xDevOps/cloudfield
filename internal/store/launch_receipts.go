@@ -48,7 +48,7 @@ func (d *DB) ReserveLaunchReceipt(ctx context.Context, member domain.MemberID, k
 
 func (d *DB) CompleteLaunchReceipt(ctx context.Context, member domain.MemberID, key string, run domain.RunID) error {
 	res, err := d.db.ExecContext(ctx,
-		`UPDATE run_launch_receipts SET run_id = ? WHERE member_id = ? AND idempotency_key = ? AND run_id = ''`, run, member, key)
+		`UPDATE run_launch_receipts SET run_id = ?1 WHERE member_id = ?2 AND idempotency_key = ?3 AND run_id IN ('', ?1)`, run, member, key)
 	if err != nil {
 		return fmt.Errorf("store: complete launch receipt: %w", err)
 	}

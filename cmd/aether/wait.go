@@ -57,7 +57,7 @@ func parseWaitArgs(args []string) ([]string, time.Duration, bool, error) {
 	var runIDs []string
 	for {
 		if err := fs.Parse(args); err != nil {
-			return nil, 0, false, fmt.Errorf("%w\nusage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]", err)
+			return nil, 0, false, fmt.Errorf(named("%w\nusage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]"), err)
 		}
 		if fs.NArg() == 0 {
 			break
@@ -68,7 +68,7 @@ func parseWaitArgs(args []string) ([]string, time.Duration, bool, error) {
 		args = fs.Args()[1:]
 	}
 	if len(runIDs) == 0 || slices.Contains(runIDs, "") {
-		return nil, 0, false, fmt.Errorf("usage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]")
+		return nil, 0, false, errors.New(named("usage: cloudfield wait <session-id> [<session-id>...] [--timeout <duration>] [--json]"))
 	}
 	return runIDs, *timeout, *asJSON, nil
 }
@@ -246,6 +246,9 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 		case code == waitWaiting:
 			return &exitStatusError{code: code, err: fmt.Errorf("session %s is parked and waits for a message", r.ID)}
 		case code == waitBroken:
+			if r.Warning != "" {
+				return &exitStatusError{code: code, err: fmt.Errorf("session %s will not wake on its own: %s (warning: %s)", r.ID, printable(r.Reason), printable(r.Warning))}
+			}
 			return &exitStatusError{code: code, err: fmt.Errorf("session %s will not wake on its own: %s", r.ID, printable(r.Reason))}
 		}
 		return nil
@@ -257,7 +260,8 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 // shares; one parked with nothing pending waits for a message, which is not a
 // request for a person. Waiting on agents, CI or a process keeps the wait going. A wait
 // whose condition resolved but whose wake never reached the agent, or whose
-// source went unread for an hour, is broken.
+// source went unread for an hour, is broken, as is a run whose unread mail
+// started no turn.
 func waitOutcome(r protocol.Run, items []protocol.AttentionItem) (int, bool) {
 	status := domain.RunStatus(r.Status)
 	switch {
@@ -271,7 +275,9 @@ func waitOutcome(r protocol.Run, items []protocol.AttentionItem) (int, bool) {
 		return waitBroken, true
 	}
 	for _, it := range items {
-		if it.RunID == r.ID && it.Kind != protocol.AttentionKindReady && it.Kind != protocol.AttentionKindFailed {
+		// An ended item beside a session read as live a moment ago says it
+		// has since ended: the next read gives its outcome.
+		if it.RunID == r.ID && it.Kind != protocol.AttentionKindReady && it.Kind != protocol.AttentionKindFailed && it.Kind != protocol.AttentionKindEnded {
 			return waitNeedsYou, true
 		}
 	}
@@ -297,15 +303,15 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 	}
 	switch code {
 	case waitWaiting, waitBroken:
-		_, err := fmt.Fprintf(w, "  aether message %s \"<reply>\"\n", r.ID)
+		_, err := fmt.Fprintf(w, named("  cloudfield message %s \"<reply>\"\n"), r.ID)
 		return err
 	case waitNeedsYou:
 		for _, it := range items {
 			if it.RunID == r.ID {
-				return printNeeds(w, r.ID, items)
+				return printNeeds(w, r.ID, items, r.NeedsYouSince != nil)
 			}
 		}
-		_, err := fmt.Fprintf(w, "  it waits on another member; aether sessions %s shows its state\n", r.ID)
+		_, err := fmt.Fprintf(w, named("  it waits on another member; cloudfield sessions %s shows its state\n"), r.ID)
 		return err
 	}
 	return nil

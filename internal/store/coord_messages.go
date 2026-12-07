@@ -14,6 +14,7 @@ var ErrInvalidCursor = errors.New("invalid page cursor")
 
 type RunMessageHistoryStore interface {
 	ListRunMessages(context.Context, RunMessageFilter) (*RunMessagePage, error)
+	GetRunCoordReport(ctx context.Context, run domain.RunID, id string) (*CoordReport, error)
 }
 
 type RunMessageFilter struct {

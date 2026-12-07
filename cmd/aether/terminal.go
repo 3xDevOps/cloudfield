@@ -78,7 +78,7 @@ func runTerminal(args []string) error {
 }
 
 func terminalUsage() error {
-	return errors.New("usage: cloudfield terminal [--tab <name>] [status|stop|exec <command>...]")
+	return errors.New(named("usage: cloudfield terminal [--tab <name>] [status|stop|exec <command>...]"))
 }
 
 func terminalStatus() error {
@@ -117,7 +117,7 @@ func terminalExec(args []string) error {
 		return err
 	}
 	if result.ExitCode != 0 {
-		os.Exit(result.ExitCode)
+		return exitCode(result.ExitCode)
 	}
 	return nil
 }

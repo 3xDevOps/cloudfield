@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { FolderGit2 } from '@/components/icons'
 import { StatusDot } from '@/components/ui/status-dot'
 import {
@@ -16,11 +17,14 @@ import {
   useCommandRunner,
   type Command,
 } from '@/lib/commands'
+import { api } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
 import { runLabel, stateLabel, stateTone } from '@/lib/status'
 import { surfaces } from '@/lib/surfaces'
 import { useStore } from '@/store'
-import { useCapability, useListedRuns, useSelf, useStale } from '@/store/hooks'
-import type { RunRecord } from '@/store/runs'
+import { useCapability, useSelf, useStale, useStateContext } from '@/store/hooks'
+import { toRecord, type RunRecord } from '@/store/runs'
+import { listedRuns } from '@/store/selectors'
 
 // Browsing shows the most urgent runs; a search reaches every run.
 const browseRunLimit = 50
@@ -55,7 +59,7 @@ export function PaletteBody({
   onConfirm: (run: RunRecord, command: Command & { confirm: NonNullable<Command['confirm']> }) => void
 }) {
   const activeWorkspace = useStore((s) => s.activeWorkspace)
-  const runs = useListedRuns(activeWorkspace)
+  const ctx = useStateContext()
   const runMap = useStore((s) => s.runs)
   const workspaces = useStore((s) => s.workspaces)
   const members = useStore((s) => s.members)
@@ -68,6 +72,34 @@ export function PaletteBody({
   const self = useSelf(activeWorkspace)
   const focusedSelf = useSelf(route.params.runId ? runMap[route.params.runId]?.workspace_id : undefined)
   const [search, setSearch] = useState('')
+  // The store holds the current sessions and the newest finished ones; a server that pages finds older ones by the words typed.
+  // The hits stay with the palette: a list shows what its pages read, and opening a hit reads it into the store.
+  const paged = useStore((s) => s.runsPaged)
+  const [found, setFound] = useState<Record<string, RunRecord>>({})
+  useEffect(() => {
+    const query = search.trim()
+    if (!query || !paged) return
+    let current = true
+    const timer = setTimeout(() => {
+      api.runList({ workspace_id: activeWorkspace, query }).then(
+        (page) => {
+          if (current) setFound((held) => ({ ...held, ...Object.fromEntries(page.runs.map((hit) => [hit.id, toRecord(hit)])) }))
+        },
+        // One toast, replaced as the words change.
+        (err: unknown) => {
+          if (current) toast.error(errorSentence(err), { id: 'palette-search' })
+        },
+      )
+    }, 200)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [search, activeWorkspace, paged])
+  const runs = useMemo(
+    () => listedRuns(activeWorkspace, search ? { ...ctx, runs: { ...found, ...ctx.runs } } : ctx),
+    [activeWorkspace, ctx, found, search],
+  )
   const selected = useRef<Command | null>(null)
   const complete = () => {
     const command = selected.current

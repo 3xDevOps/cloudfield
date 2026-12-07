@@ -78,6 +78,11 @@ jobs:
         if: ${{ !cancelled() && matrix.upgrade }}
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        if: ${{ !cancelled() && matrix.upgrade }}
+        with:
+          mode: restore
       - name: Qualify an edge upgrade
         if: ${{ !cancelled() && matrix.upgrade }}
         run: sudo env "PATH=$PATH" "HOME=$HOME" make test-edge-upgrade

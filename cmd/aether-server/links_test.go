@@ -11,9 +11,10 @@ import (
 
 // TestOnlyServeUnderSystemdLinks runs this binary, installed as
 // aether-server beside an aether, under systemd's INVOCATION_ID in every
-// mode a session runs it in: none creates a link. `serve` does, which is
-// what a release that an older updater installed relies on to complete
-// the layout at its first start.
+// mode a session runs it in: none creates a link. `serve` does once its
+// data directory passed the start guard, even when the start fails later,
+// which is what a release that an older updater installed relies on to
+// complete the layout at its first start.
 func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 	if argv := os.Getenv("AETHER_SERVER_TEST_ARGV"); argv != "" {
 		os.Args = strings.Split(argv, "\x1f")
@@ -77,7 +78,11 @@ func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 		}
 	}
 
-	run(t, dir, "aether-server", "serve", "-h")
+	notADir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dir, "aether-server", "serve", "--data-dir", notADir)
 	for link, target := range map[string]string{"cloudfield": "aether", "cloudfield-server": "aether-server"} {
 		if got, err := os.Readlink(filepath.Join(dir, link)); err != nil || got != target {
 			t.Fatalf("after serve under systemd, %s -> %q, %v; want %s", link, got, err, target)

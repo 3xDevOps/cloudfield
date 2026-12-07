@@ -21,7 +21,8 @@ import (
 // autoEnv is a capable server running nightly build 412 on channel (""
 // leaves it unchosen), with
 // nightly.12 to nightly.14 and beta.1 and beta.2 published and nightly.json
-// naming nightly.13 (build 413).
+// naming nightly.13 (build 413). A server on a channel applies updates when
+// idle.
 func autoEnv(t *testing.T, channel string) *env {
 	t.Helper()
 	setRunning(t, "v0.9.0-nightly.12", 412, 0)
@@ -39,7 +40,15 @@ func autoEnv(t *testing.T, channel string) *env {
 	if err := e.db.SetReleaseChannel(t.Context(), channel); err != nil {
 		t.Fatal(err)
 	}
+	e.setAutoUpdate(t, store.AutoUpdateIdle)
 	return e
+}
+
+func (e *env) setAutoUpdate(t *testing.T, mode string) {
+	t.Helper()
+	if err := e.db.SetAutoUpdate(t.Context(), mode); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *env) pending(t *testing.T) *store.PendingServerUpdate {
@@ -604,7 +613,7 @@ func TestCancelRefusesAnUpdateAlreadyCommitted(t *testing.T) {
 	sched.svc.checkAndSchedule(t.Context())
 	pending := sched.pending(t)
 	sched.busy = domain.ServerBusy{}
-	restart, err := sched.svc.apply(t.Context(), *pending, false, true)
+	restart, err := sched.svc.apply(t.Context(), *pending, false, true, store.AutoUpdateIdle)
 	if err != nil || restart == nil {
 		t.Fatalf("apply = %v", err)
 	}
@@ -803,5 +812,59 @@ func TestCommittedUpdateRefusesANewOne(t *testing.T) {
 	}
 	if p := e.pending(t); p != nil {
 		t.Fatalf("pending = %+v, want none after the applied update", p)
+	}
+}
+
+// A check during the restored server's recovery, before its start records
+// the rollback, does not schedule the rolled-back release again; once the
+// rollback is recorded it stays declined and the next build is scheduled.
+func TestNothingIsScheduledUntilTheRollbackIsRecorded(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	if err := saveRecord(e.state, &swapRecord{
+		Phase: recordRolledBack, FromVersion: "v0.9.0-nightly.12", ToVersion: "v0.9.0-nightly.13", ToBuild: 413,
+		RequestedBy: string(ServerActor), Error: "did not start", At: e.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	trial, err := Boot(e.state, Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "", "")
+	if err := trial.Commit(t.Context(), e.db, e.bus); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "", "")
+	publishPointer(t, e.rel, "nightly", pointer("nightly", "v0.9.0-nightly.14", 414), releasetest.NightlyKey)
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "v0.9.0-nightly.14", ServerActor)
+}
+
+// A pending update the server scheduled is not applied after the host put
+// the same build in place under another label the channel accepts: it is
+// retired as no longer offered, and the release is not declined.
+func TestScheduledUpdateIsRetiredWhenTheHostRunsItsBuild(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+	setRunning(t, "v0.9.0-beta.4", 413, 0)
+	e.underSystemd = true
+	svc := e.restart(t)
+	svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" {
+		t.Fatal("nightly.13 was installed over the same build running as beta.4")
+	}
+	state, err := e.db.GetServerUpdate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending != nil || state.Last == nil || state.Last.Outcome != store.ServerUpdateFailed ||
+		!strings.Contains(state.Last.Detail, "no longer offered") {
+		t.Fatalf("state = %+v, last = %+v; want the update retired as no longer offered", state, state.Last)
+	}
+	if state.Declined != nil {
+		t.Fatalf("declined = %+v, want the release not declined", state.Declined)
 	}
 }

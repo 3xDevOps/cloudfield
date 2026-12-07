@@ -19,8 +19,10 @@ let ackIncarnation = 0
 let refusalCode: number | undefined
 let denied = false
 let controlLost = false
+let lostCause: string | null = null
 let write = false
 let sessionPending = false
+let size = { cols: 120, rows: 40 }
 // Every attachment this file opens, closed in afterEach. A test that fails
 // before its own `close()` would otherwise leave its wake listeners on
 // `document` and open a socket during the next test.
@@ -40,6 +42,7 @@ function attach(
   refusalCode = undefined
   denied = false
   controlLost = false
+  lostCause = null
   receivedControl = null
   const socketURL = typeof url === 'function' ? url : () => url
   const attachment = connectAttach(socketURL, {
@@ -64,12 +67,13 @@ function attach(
       denied = true
       write = false
     },
-    onControlLost: () => {
+    onControlLost: (cause) => {
       controlLost = true
+      lostCause = cause
       write = false
     },
     sessionPending: () => sessionPending,
-    geometry: () => ({ cols: 120, rows: 40 }),
+    geometry: () => size,
     wantsWrite: () => write,
   }, seededSessionID)
   attachments.push(attachment)
@@ -119,9 +123,11 @@ beforeEach(() => {
   refusalCode = undefined
   denied = false
   controlLost = false
+  lostCause = null
   receivedControl = null
   write = false
   sessionPending = false
+  size = { cols: 120, rows: 40 }
 })
 
 afterEach(() => {
@@ -1558,9 +1564,40 @@ describe('connectAttach', () => {
     a.send('after ack')
     a.resize(92, 32)
     expect(replacement.frames().slice(1)).toEqual([
+      { type: 'resize', cols: 91, rows: 31 },
       { type: 'input', data: 'after ack' },
       { type: 'resize', cols: 92, rows: 32 },
     ])
+    a.close()
+  })
+
+  it('sends the last resize asked for while the ack was pending', () => {
+    const a = attach()
+    StubSocket.last().onopen?.()
+    size = { cols: 100, rows: 30 }
+    a.resize(100, 30)
+    size = { cols: 110, rows: 35 }
+    a.resize(110, 35)
+    ack({ cols: 80, rows: 24 })
+    expect(StubSocket.last().frames().slice(1)).toEqual([
+      { type: 'resize', cols: 110, rows: 35 },
+    ])
+
+    a.reopen()
+    StubSocket.last().onopen?.()
+    a.resize(110, 35)
+    ack({ cols: 100, rows: 20 })
+    expect(StubSocket.last().frames()).toHaveLength(1)
+    a.close()
+  })
+
+  it('sends no resize when the pane only stopped measuring before the ack', () => {
+    size = { cols: 160, rows: 40 }
+    const a = attach()
+    StubSocket.last().onopen?.()
+    size = { cols: 80, rows: 24 }
+    ack({ cols: 160, rows: 40 })
+    expect(StubSocket.last().frames()).toHaveLength(1)
     a.close()
   })
 
@@ -1606,6 +1643,7 @@ describe('connectAttach', () => {
     })
 
     expect(controlLost).toBe(true)
+    expect(lostCause).toBe('occupied')
     expect(denied).toBe(false)
     expect(refusal).toBeNull()
 
@@ -1643,6 +1681,7 @@ describe('connectAttach', () => {
       }),
     })
     expect(controlLost).toBe(true)
+    expect(lostCause).toBe('fenced')
     expect(refusal).toBeNull()
 
     StubSocket.last().onclose?.({ code: 1008 })
@@ -2207,6 +2246,7 @@ describe('connectAttach', () => {
 
     StubSocket.last().onclose?.({ code: 1008, reason: 'control taken over' })
     expect(controlLost).toBe(true)
+    expect(lostCause).toBe('takeover')
     expect(receivedControl).toMatchObject({ has_control: false, control_generation: 9 })
     expect(denied).toBe(false)
     expect(write).toBe(false)

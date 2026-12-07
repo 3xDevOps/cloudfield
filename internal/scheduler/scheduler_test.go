@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -208,7 +209,7 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 
 // newScheduler builds a "rebooted server" over the same store, state dir
 // and bus, with fresh PTY state.
-func (e *testEnv) newScheduler(t *testing.T, rt *fakeRuntime, pty *fakePTY) *Scheduler {
+func (e *testEnv) newScheduler(t *testing.T, rt runtime.Runtime, pty *fakePTY) *Scheduler {
 	t.Helper()
 	cfg := e.cfg
 	cfg.Runtime = rt
@@ -474,7 +475,7 @@ func TestHappyPath(t *testing.T) {
 		t.Fatalf("completed StatusChangedAt = %v, want the finish at %v", fresh.StatusChangedAt, fresh.FinishedAt)
 	}
 	completedAt := *fresh.FinishedAt
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: fix the auth bug" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: fix the auth bug" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {
@@ -637,7 +638,7 @@ func (p *testPTYProcess) drainOutput() {
 
 func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 	t.Parallel()
-	wrapped := wrapTUICommand([]string{"/bin/sh", "-c", "printf 'harness-ready\\n'; IFS= read -r line; printf 'harness-input:%s\\n' \"$line\""})
+	wrapped := wrapTUICommand(coordtransport.MountDir, []string{"/bin/sh", "-c", "printf 'harness-ready\\n'; IFS= read -r line; printf 'harness-input:%s\\n' \"$line\""})
 	p := startTestPTYProcess(t, wrapped)
 	defer func() {
 		_ = p.cmd.Process.Kill()
@@ -649,7 +650,7 @@ func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 		t.Fatalf("write harness input: %v", err)
 	}
 	p.waitForOutput(t, "harness-input:from-harness")
-	p.waitForOutput(t, "[aether] harness exited with code 0")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 0")
 	if _, err := p.master.Write([]byte("case $- in *i*) printf 'shell-%s\\n' interactive;; *) printf 'shell-%s\\n' noninteractive;; esac\nexit\n")); err != nil {
 		t.Fatalf("write first shell input: %v", err)
 	}
@@ -681,7 +682,7 @@ func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 	if got := strings.Count(p.output.String(), "shell-hup"); got != 1 {
 		t.Fatalf("login shell HUP observations = %d, output = %q", got, p.output.String())
 	}
-	if got := strings.Count(p.output.String(), "[aether] harness exited with code"); got != 1 {
+	if got := strings.Count(p.output.String(), "[cloudfield] harness exited with code"); got != 1 {
 		t.Fatalf("harness status count = %d, output = %q", got, p.output.String())
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -699,7 +700,7 @@ func TestTUIWrapperForwardsTERMToHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := startTestPTYProcess(t, wrapTUICommand([]string{testBinary, "-test.run=^TestSupervisorSignalChild$", "--", "harness"}))
+	p := startTestPTYProcess(t, wrapTUICommand(coordtransport.MountDir, []string{testBinary, "-test.run=^TestSupervisorSignalChild$", "--", "harness"}))
 	defer func() {
 		_ = p.cmd.Process.Kill()
 		_ = p.master.Close()
@@ -723,7 +724,7 @@ func TestTUIWrapperForwardsTERMToHarness(t *testing.T) {
 	if got := strings.Count(p.output.String(), "harness-term"); got != 1 {
 		t.Fatalf("harness TERM observations = %d, output = %q", got, p.output.String())
 	}
-	if strings.Contains(p.output.String(), "[aether] harness exited with code") {
+	if strings.Contains(p.output.String(), "[cloudfield] harness exited with code") {
 		t.Fatalf("signal shutdown printed normal harness status: output = %q", p.output.String())
 	}
 	_, _ = p.master.Write([]byte("printf 'after-%s\\n' signal\n"))
@@ -1082,7 +1083,7 @@ func TestBaseCaptureFailureLeavesNoRunState(t *testing.T) {
 func TestCommandTemplates(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	argv, profile, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "claude", domain.LaunchHeadless, "do it", "", "")
+	argv, profile, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "claude", domain.LaunchHeadless, false, "do it", "", "")
 	if err != nil {
 		t.Fatalf("command: %v", err)
 	}
@@ -1093,7 +1094,7 @@ func TestCommandTemplates(t *testing.T) {
 	if profile.Name != "claude" || len(profile.CredentialPaths) == 0 {
 		t.Fatalf("claude profile = %+v, want registry profile with credential paths", profile)
 	}
-	if _, _, _, codexErr := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "codex", domain.LaunchTUI, "x", "", ""); codexErr != nil {
+	if _, _, _, codexErr := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "codex", domain.LaunchTUI, false, "x", "", ""); codexErr != nil {
 		t.Fatalf("codex tui: %v", codexErr)
 	}
 	// A Config.Harnesses argv override replaces the registry template but
@@ -1101,7 +1102,7 @@ func TestCommandTemplates(t *testing.T) {
 	e2 := newTestEnv(t, func(cfg *Config) {
 		cfg.Harnesses = map[string]HarnessSpec{"claude": {TUIArgs: []string{"my-claude", "{task}"}}}
 	})
-	argv, profile, _, err = e2.sched.command(t.Context(), e2.ws.ID, e2.member.ID, e2.member.ID, "claude", domain.LaunchTUI, "go", "", "")
+	argv, profile, _, err = e2.sched.command(t.Context(), e2.ws.ID, e2.member.ID, e2.member.ID, "claude", domain.LaunchTUI, false, "go", "", "")
 	if err != nil {
 		t.Fatalf("command with override: %v", err)
 	}
@@ -1112,7 +1113,7 @@ func TestCommandTemplates(t *testing.T) {
 		t.Fatalf("override lost registry profile: %+v", profile)
 	}
 	// "custom" ships with no command of its own: it requires an override.
-	if _, _, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "custom", domain.LaunchTUI, "x", "", ""); err == nil {
+	if _, _, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "custom", domain.LaunchTUI, false, "x", "", ""); err == nil {
 		t.Fatal("custom without an override accepted")
 	}
 }
@@ -1393,12 +1394,18 @@ func TestDeleteRunRemovesTerminalRun(t *testing.T) {
 	if err := e.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
+	if err := os.WriteFile(e.pty.ItemLogPath(run.ID), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("DeleteRun: %v", err)
 	}
 	if _, err := e.db.GetRun(t.Context(), run.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetRun after delete: %v, want store.ErrNotFound", err)
+	}
+	if _, err := os.Stat(e.pty.ItemLogPath(run.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the session's item log after delete: %v, want it removed", err)
 	}
 }
 
@@ -1574,7 +1581,7 @@ func TestCustomHarnessDefinition(t *testing.T) {
 			},
 		}
 	})
-	argv, prof, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "aider", domain.LaunchHeadless, "quoted; task", "", "")
+	argv, prof, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "aider", domain.LaunchHeadless, false, "quoted; task", "", "")
 	if err != nil {
 		t.Fatalf("custom command: %v", err)
 	}
@@ -1584,7 +1591,7 @@ func TestCustomHarnessDefinition(t *testing.T) {
 	if prof.LocalRoot != "/home/aether/.aider" || len(prof.CredentialPaths) != 1 {
 		t.Fatalf("profile = %+v", prof)
 	}
-	if _, _, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "aider", domain.LaunchHeadless, "x", "opus", ""); err == nil || err.Error() != `scheduler: agent "aider" has no model flag; launch it without a model` {
+	if _, _, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "aider", domain.LaunchHeadless, false, "x", "opus", ""); err == nil || err.Error() != `scheduler: agent "aider" has no model flag; launch it without a model` {
 		t.Fatalf("custom command with a model = %v", err)
 	}
 }
@@ -1593,7 +1600,7 @@ func TestValidateLaunchResolvesTheHarnessForTheAccount(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	err := e.sched.ValidateLaunch(t.Context(), e.member.ID, e.member.ID, "legacy", domain.LaunchTUI, "", "")
-	if want := `scheduler: unknown harness "legacy"; register it with: aether agent add legacy`; err == nil || err.Error() != want {
+	if want := `scheduler: unknown harness "legacy"; register it with: cloudfield agent add legacy`; err == nil || err.Error() != want {
 		t.Fatalf("validate an unknown harness = %v, want %q", err, want)
 	}
 	if err := e.sched.ValidateLaunch(t.Context(), e.member.ID, e.member.ID, "claude", domain.LaunchTUI, "", ""); err != nil {
@@ -1621,7 +1628,7 @@ func TestFakeHarnessDefinitionUsesEnvironment(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 
 	t.Setenv(fakeAgentEnv, "fake-agent {task}")
-	argv, _, _, err := s.command(t.Context(), "", "", "", "fake", domain.LaunchTUI, "integration task", "", "")
+	argv, _, _, err := s.command(t.Context(), "", "", "", "fake", domain.LaunchTUI, false, "integration task", "", "")
 	if err != nil {
 		t.Fatalf("fake command: %v", err)
 	}
@@ -1655,10 +1662,12 @@ func TestContainerAddrRequiresSupervisedRun(t *testing.T) {
 
 func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	sub := e.subscribe(t)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
 	run, c := e.launchFake(t, "wait transport retry")
 
 	if got := waitScriptedWaitCall(t, rt); got != c.id {
@@ -1680,16 +1689,18 @@ func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 	})
 	c.exitNow(0)
 	waitStatusEvent(t, sub, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: wait transport retry" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: wait transport retry" {
 		t.Fatalf("commits after eventual exit = %v", got)
 	}
 }
 
 func TestSuperviseWaitCancellationDuringRetryLeavesRunLive(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	run, c := e.launchFake(t, "wait cancellation")
 	waitScriptedWaitCall(t, rt)
 	sendScriptedWaitOutcome(t, rt, scriptedWaitOutcome{err: errors.New("test: daemon unavailable")})

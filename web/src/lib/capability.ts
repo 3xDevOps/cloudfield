@@ -6,6 +6,8 @@ export interface Capability {
   hasWS: (name: string) => boolean
   /** The caller saved a Linear key; only `useCapability` knows. */
   linearConnected?: boolean
+  /** A workspace the caller reaches has the knowledge switch on; only `useCapability` knows. */
+  knowledgeOn?: boolean
 }
 
 /** For a gateway whose /capabilities did not answer: the read-and-steer set

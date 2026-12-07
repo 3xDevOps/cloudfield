@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
@@ -32,7 +34,9 @@ func (h *harness) column(t *testing.T, query string, args ...any) string {
 	return v.String
 }
 
-// newRecordingHarness is newPairsHarness with RecordOrigins set.
+// newRecordingHarness is newPairsHarness with RecordOrigins set, whose
+// queued enrollment times are recorded only when the test calls
+// flushEnrolled or Close.
 func newRecordingHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t, func(cfg *Config, p *fakeProvider) {
@@ -41,6 +45,7 @@ func newRecordingHarness(t *testing.T) *harness {
 		cfg.MorePairs = []Pair{{SigninOrigin: testSignin2, RelayOrigin: testRelay2, GitHub: app}}
 		cfg.RecordOrigins = true
 	})
+	h.svc.flushTick = make(chan time.Time)
 	if err := h.svc.StartRecording(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +141,29 @@ func TestOriginsRecordedPerPair(t *testing.T) {
 	}
 }
 
+// The relay asks Admitted about connections that are already open. It
+// answers as Admit does and records no reach, which only an admission does.
+func TestAdmittedRecordsNoReach(t *testing.T) {
+	h := newRecordingHarness(t)
+	ctx := context.Background()
+	id := testServerID(t)
+	owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1", Login: "owner"}
+	h.claim(t, id, "workstation", owner)
+	relay := relayDirectory{h.svc}
+	reach := func() string { return h.column(t, `SELECT COUNT(*) FROM account_reach`) }
+	before := reach()
+	if err := relay.Admitted(ctx, id, owner); err != nil || reach() != before {
+		t.Fatalf("Admitted for the owner = %v, with %s reach records, was %s; want it admitted and nothing recorded", err, reach(), before)
+	}
+	stranger := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "stranger"}
+	if err := relay.Admitted(ctx, id, stranger); !errors.Is(err, edgeproto.RefusalNotMember) {
+		t.Fatalf("Admitted for a stranger = %v, want %q", err, edgeproto.RefusalNotMember)
+	}
+	if err := relay.Admit(ctx, id, owner); err != nil || reach() == before {
+		t.Fatalf("Admit for the owner = %v, with %s reach records, was %s; want it admitted and its reach recorded", err, reach(), before)
+	}
+}
+
 // TestEnrollmentRecordsOrigin enrolls a claimed server at each relay
 // origin: the last enrollment's origin and build are what the store
 // holds.
@@ -148,7 +176,7 @@ func TestEnrollmentRecordsOrigin(t *testing.T) {
 	}
 	relay := relayDirectory{h.svc}
 	for _, e := range []struct{ origin, build string }{{testRelay2, "v2.0.0"}, {testRelay, "v2.1.0"}} {
-		if claimed, err := relay.Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, e.origin, e.build); err != nil || !claimed {
+		if claimed, _, err := relay.Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, e.origin, e.build, false); err != nil || !claimed {
 			t.Fatalf("enroll at %s: %v %v", e.origin, claimed, err)
 		}
 		if got := h.column(t, `SELECT relay_origin || ' ' || agent_version FROM servers WHERE id = ?`, id); got != e.origin+" "+e.build {
@@ -161,11 +189,54 @@ func TestEnrollmentRecordsOrigin(t *testing.T) {
 	if got := h.column(t, `SELECT relay_origin FROM connector_use WHERE server_id = ?`, id); got != testRelay2 {
 		t.Errorf("connector use records %q", got)
 	}
+	enrollPastTheHour := func() int64 {
+		t.Helper()
+		enrolledAt := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id)
+		h.clock.Advance(time.Hour + time.Second)
+		if claimed, _, err := relay.Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, testRelay, "v2.1.0", false); err != nil || !claimed {
+			t.Fatalf("enroll again past the hour: %v %v", claimed, err)
+		}
+		if got := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id); got != enrolledAt {
+			t.Errorf("an enrollment that changed nothing but its time wrote it at once: %s, was %s", got, enrolledAt)
+		}
+		return h.clock.Now().UnixNano()
+	}
+	seen := enrollPastTheHour()
+	if err := h.svc.flushEnrolled(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.column(t, `SELECT enrolled_at = ? FROM servers WHERE id = ?`, seen, id); got != "1" {
+		t.Errorf("a flush did not record the queued enrollment time")
+	}
+	seen = enrollPastTheHour()
 	if err := h.svc.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if got := h.column(t, `SELECT enrolled_at = ? FROM servers WHERE id = ?`, seen, id); got != "1" {
+		t.Errorf("a recording edge's close did not record the queued enrollment time")
+	}
 	if got := h.column(t, `SELECT stopped_at = ? FROM origin_recording`, h.clock.Now().UnixNano()); got != "1" {
 		t.Errorf("a recording edge's close did not record when it stopped")
+	}
+}
+
+// TestFailedCloseFlushLeavesRunUnclean closes a recording edge whose
+// final flush of a queued enrollment time fails: Close returns the error
+// and does not record a clean stop.
+func TestFailedCloseFlushLeavesRunUnclean(t *testing.T) {
+	h := newRecordingHarness(t)
+	id := testServerID(t)
+	h.claim(t, id, "workstation", edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1", Login: "owner"})
+	h.clock.Advance(time.Hour + time.Second)
+	if claimed, _, err := (relayDirectory{h.svc}).Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, testRelay, "v1.0.0", false); err != nil || !claimed {
+		t.Fatalf("enroll again past the hour: %v %v", claimed, err)
+	}
+	h.exec(t, `CREATE TRIGGER fail_refresh BEFORE UPDATE OF enrolled_at ON servers BEGIN SELECT RAISE(ABORT, 'test: refresh fails'); END`)
+	if err := h.svc.Close(); err == nil || !strings.Contains(err.Error(), "test: refresh fails") {
+		t.Fatalf("close with a failing final flush: %v", err)
+	}
+	if got := h.column(t, `SELECT stopped_at FROM origin_recording`); got != "" {
+		t.Errorf("a close whose final flush failed recorded a clean stop at %s", got)
 	}
 }
 
@@ -203,7 +274,7 @@ func TestOriginsNotRecordedByDefault(t *testing.T) {
 	}
 	id := testServerID(t)
 	h.claim(t, id, "workstation", edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1", Login: "owner"})
-	if _, err := relay.Enroll(ctx, id, "workstation", edgeproto.PolicyAccount, testRelay2, "v2.0.0"); err != nil {
+	if _, _, err := relay.Enroll(ctx, id, "workstation", edgeproto.PolicyAccount, testRelay2, "v2.0.0", false); err != nil {
 		t.Fatal(err)
 	}
 	if c := h.svc.RelayConfig(0).Connectors; c != nil {

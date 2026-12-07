@@ -24,6 +24,8 @@ import {
   pendingDevice,
   roomMessage,
   run,
+  runHistory,
+  runsLeft,
   serverInfo,
   workspace,
 } from '@/test/fixtures'
@@ -71,6 +73,7 @@ function seed(runs: Run[], { active = workspace.id, self = alice } = {}) {
     roomStatus: {},
     diffs: {},
     overlaps: {},
+    runsLeft: {},
     mineOnly: false,
     boardViews: {},
     boardMapAllWorkspaces: false,
@@ -187,6 +190,31 @@ describe('board columns', () => {
 
     expect(cardOf('still going').getByText('+4')).toBeDefined()
     expect(cardOf('still going').queryByText('+900')).toBeNull()
+  })
+
+  it('says the diff is not current in place of its counts, until a snapshot succeeds', () => {
+    seed([working])
+    useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:10:00Z',
+      files: [{ path: 'a.ts', additions: 12, deletions: 3 }],
+    })
+    useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:11:00Z',
+      files: [],
+      notCurrent: { since: '2026-08-14T10:11:00Z', error: 'git diff: exit status 128' },
+    })
+    renderBoard()
+
+    const mark = cardOf('still going').getByText('Diff not current')
+    expect(mark.title).toMatch(/^Diff not current since .*: git diff: exit status 128$/)
+    expect(cardOf('still going').queryByText(/^\+/)).toBeNull()
+
+    act(() => useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:12:00Z',
+      files: [{ path: 'a.ts', additions: 12, deletions: 3 }],
+    }))
+    expect(cardOf('still going').queryByText('Diff not current')).toBeNull()
+    expect(cardOf('still going').getByText('+12')).toBeDefined()
   })
 
   it('shows the file count alone for a snapshot too large to count', () => {
@@ -358,6 +386,25 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
   })
 
+  it('keeps the draft and shows the reason when the server does not send a reply', async () => {
+    seed([stopped])
+    const moving = 'ptyhost: no terminal for session: scheduler: the session is moving to another account or login; send the message when it finishes'
+    vi.mocked(api.runInject).mockResolvedValueOnce({
+      message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'session_unavailable', message: moving } }),
+      receipt: 'not_sent',
+    })
+    renderBoard()
+
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'hello')
+    fireEvent.click(composer.getByRole('button', { name: 'Send' }))
+
+    expect(await composer.findByRole('alert')).toHaveProperty('textContent', `Message not sent: ${moving}`)
+    expect(composer.getByRole('textbox')).toHaveProperty('value', 'hello')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
   it('keeps an open reply and its draft while its group starts and stops virtualizing', async () => {
     sizedViewport(600, 100)
     const others = Array.from({ length: virtualizeAbove - 1 }, (_, i) => run({ ...stopped, id: `run_wait_${i}`, task: `ask ${i}` }))
@@ -392,6 +439,30 @@ describe('Needs you actions', () => {
     expect(composer.getByRole('button', { name: 'Sending…' })).toHaveProperty('disabled', true)
     await act(async () => fail(new Error('session is not running')))
     expect(await composer.findByRole('alert')).toHaveProperty('textContent', 'Send failed: session is not running')
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
+  })
+
+  it('stops an open reply from sending once the session\'s need is one a message does not answer', async () => {
+    const owed = run({ id: 'run_owed', task: 'read the report', status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn', status_seq: 2 })
+    seed([owed])
+    renderBoard()
+    fireEvent.click(cardOf('read the report').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'go on')
+    act(() => useStore.getState().applyRunStatus('run_owed', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', status_seq: 3 }, '2026-11-29T03:45:00Z'))
+    expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    expect(composer.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
+    fireEvent.submit(composer.getByRole('textbox').closest('form')!)
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
+  it('leaves an open reply sendable when a need other than a stall takes the card, as before stalls', async () => {
+    seed([stopped])
+    renderBoard()
+    fireEvent.click(cardOf('waiting on you').getByRole('button', { name: 'Reply' }))
+    const composer = within(await screen.findByRole('dialog'))
+    await userEvent.type(composer.getByRole('textbox'), 'port 8080')
+    act(() => useStore.getState().applyRunInput('run_stopped', [{ id: 'permission_1', session_id: 'session_1', kind: 'permission' }]))
     expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', false)
   })
 
@@ -486,6 +557,33 @@ describe('Needs you actions', () => {
 })
 
 describe('Finished footer', () => {
+  // The store holds a page of finished sessions; the footer counts the rest and reads them on request.
+  it('offers the finished and archived sessions the server has not been asked for', async () => {
+    seed([merged])
+    const left = runsLeft({ finished: 7, finishedMine: 2, archived: 4, archivedMine: 1, before: '1.run_x' })
+    act(() => useStore.setState({ runsLeft: { [workspace.id]: left } }))
+    const older = { ...merged, id: 'run_older', title: 'landed last month' }
+    const filed = { ...archivedMerged, id: 'run_filed', title: 'filed last year' }
+    vi.mocked(api.runList).mockImplementation(async (params = {}) => ({
+      runs: [params.archived ? filed : older],
+      history: [runHistory({ finished: 8, finished_mine: 3, archived: 4, archived_mine: 1 })],
+    }))
+    renderBoard()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older (7)' }))
+    expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: false, top_level: true, ancestors: true, before: '1.run_x' })
+    expect(await column('Finished').findByText('landed last month')).toBeDefined()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show older (6)' })).toBeDefined())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archived (4)' }))
+    expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: true, top_level: true, ancestors: true })
+    expect(await screen.findByText('filed last year')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Show older (3)' })).toBeDefined()
+
+    act(() => useStore.setState({ mineOnly: true }))
+    expect(screen.queryByRole('button', { name: /Show older/ })).toBeNull()
+  })
+
   it('keeps old archived runs reachable through the Finished toggle', () => {
     seed([merged, archivedMerged])
     renderBoard()
@@ -722,6 +820,20 @@ describe('map view', () => {
     expect(screen.queryByRole('button', { name: 'other workspace' })).toBeNull()
     expect(useStore.getState().activeWorkspace).toBe(workspace.id)
   })
+  it('offers no older subsessions under a session from outside the scope, whose finished ones it never shows', async () => {
+    const theirs = run({ ...working, id: 'run_theirs', task: 'teammate lead', member_id: bob.id, controller_member_id: alice.id, pending_inputs: [{ id: 'p', session_id: 's', kind: 'permission' }] })
+    seed([working, theirs])
+    useStore.setState((s) => ({ mineOnly: true, runs: { ...s.runs, run_theirs: { ...s.runs.run_theirs, subsessionsLeft: { finished: 300, failed: 0, read: false } } } }))
+    const read = vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
+    renderBoard()
+    await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
+
+    expect(within(screen.getByRole('region', { name: 'Needs you elsewhere' })).getByRole('button', { name: 'teammate lead' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Sessions 2' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /^Show older/ })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('shows a waiting device above the map', async () => {
     seed([working])
     useStore.setState({ devices: [pendingDevice()] })
@@ -769,6 +881,8 @@ describe('lanes view', () => {
     await userEvent.keyboard('{Enter}')
     const dialog = await screen.findByRole('dialog', { name: /^waiting on you/ })
     expect(within(dialog).getByRole('button', { name: 'Reply' })).toBeDefined()
+    expect(within(dialog).getByText('Claude Code · Needs you', { exact: true })).toBeDefined()
+    expect(within(dialog).getByText(/^Created .+ · \S+ old$/)).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: stopped.id } })
   })

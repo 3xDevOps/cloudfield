@@ -46,6 +46,7 @@ function seed(params: Record<string, string> = {}) {
 }
 
 beforeEach(() => {
+  useStore.setState({ identityKey: crypto.randomUUID() })
   vi.clearAllMocks()
   vi.mocked(api.workspaceTimeline).mockResolvedValue({ events: [], next_seq: 0, more: false })
   vi.mocked(api.runPatch).mockImplementation(async (runID, _range, repo) => ({
@@ -76,6 +77,49 @@ it('lists the repos with their file counts and reads a repo\'s changes through t
   expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', repo: docs.id })
   expect(await screen.findByRole('region', { name: 'guide.md' })).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'cmd/main.go' })).toBeNull()
+})
+
+it('counts the primary repo from its patch while its diff is not current', async () => {
+  seed()
+  act(() => useStore.getState().noteDiffSnapshot(multi.id, {
+    time: '2026-08-14T10:02:00Z', files: [], notCurrent: { since: '2026-08-14T10:02:00Z', error: 'git diff: exit status 128' },
+  }))
+  renderDiff()
+
+  const tabs = within(screen.getByRole('tablist', { name: 'Repos' })).getAllByRole('tab')
+  await waitFor(() => expect(tabs[0]!.textContent).toBe('main-repo1'))
+})
+
+it('gives the primary repo no count while its diff is not current and its patch fails', async () => {
+  vi.mocked(api.runPatch).mockImplementation(async (runID, _range, repo) => {
+    if (!repo) throw new Error('git diff: exit status 128')
+    return { run_id: runID, base: 'basesha0', patch: docsPatch, truncated: false }
+  })
+  seed()
+  act(() => useStore.getState().noteDiffSnapshot(multi.id, {
+    time: '2026-08-14T10:02:00Z', files: [], notCurrent: { since: '2026-08-14T10:02:00Z', error: 'git diff: exit status 128' },
+  }))
+  renderDiff()
+
+  const tabs = within(screen.getByRole('tablist', { name: 'Repos' })).getAllByRole('tab')
+  await waitFor(() => expect(tabs[1]!.textContent).toBe('docs-site2'))
+  await waitFor(() => expect(vi.mocked(api.runPatch).mock.calls.some((call) => !call[2])).toBe(true))
+  await act(async () => {})
+  expect(tabs[0]!.textContent).toBe('main-repo')
+})
+
+it('gives a repo no file count under All repos when its patch cannot be read', async () => {
+  vi.mocked(api.runPatch).mockImplementation(async (runID, _range, repo) => {
+    if (!repo || repo === workspace.id) throw new Error('git diff: exit status 128')
+    return { run_id: runID, base: 'basesha0', patch: docsPatch, truncated: false }
+  })
+  seed({ repo: 'all' })
+  renderDiff()
+
+  const main = await screen.findByRole('region', { name: 'main-repo' })
+  await within(main).findByText('git diff: exit status 128')
+  expect(within(main).queryByText(/files?$/)).toBeNull()
+  await within(screen.getByRole('region', { name: 'docs-site' })).findByText('2 files')
 })
 
 it('opens Publish for the repo, naming it', async () => {

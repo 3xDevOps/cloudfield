@@ -270,7 +270,7 @@ describe('onboarding link through an edge', () => {
         login: {
           ...pending,
           state: 'failed' as const,
-          error: 'sign in: code WDJB-MJHT expired before it was confirmed; run aether login again',
+          error: 'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again',
         },
       })),
     })
@@ -279,7 +279,7 @@ describe('onboarding link through an edge', () => {
 
     expect(
       await screen.findByText(
-        'sign in: code WDJB-MJHT expired before it was confirmed; run aether login again',
+        'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again',
       ),
     ).toBeDefined()
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
@@ -669,6 +669,7 @@ describe('a join link handed to the dashboard', () => {
   })
 
   it('offers a new sign-in when the invitation is for another account, then joins with it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     handOver()
     seed()
     const other = { ...account, id: 'acct_bbbbbbbbbbbbbbbbbbbbbbbbbb', login: 'hubot' }
@@ -695,12 +696,15 @@ describe('a join link handed to the dashboard', () => {
     fireEvent.click(join.getByRole('button', { name: 'Sign in with another account' }))
 
     expect(client.localEdgeLogin).toHaveBeenCalledWith(edge)
+    await screen.findByText('WDJB-MJHT')
+    await vi.advanceTimersByTimeAsync(2000)
     expect((await join.findByText(/This device is signed in/, undefined, { timeout: 3000 })).textContent).toContain('as octocat')
     fireEvent.click(join.getByRole('button', { name: 'Join' }))
     expect(await screen.findByText(/^Linked to/)).toBeDefined()
   })
 
   it('offers a fresh sign-in when the edge says the login is stale, then joins again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     handOver()
     seed()
     const stale = new ApiError(403, 'your login and email were last confirmed over 24 hours ago', undefined, {
@@ -725,6 +729,8 @@ describe('a join link handed to the dashboard', () => {
     fireEvent.click(join.getByRole('button', { name: 'Sign in again' }))
 
     expect(client.localEdgeLogin).toHaveBeenCalledWith(edge)
+    await screen.findByText('WDJB-MJHT')
+    await vi.advanceTimersByTimeAsync(2000)
     expect((await join.findByText(/This device is signed in/, undefined, { timeout: 3000 })).textContent).toContain('as octocat')
     fireEvent.click(join.getByRole('button', { name: 'Join' }))
     expect(await screen.findByText(/^Linked to/)).toBeDefined()
@@ -856,6 +862,7 @@ describe('a claim link handed to the dashboard', () => {
   })
 
   it('signs in to the custom edge the link names and claims through it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const custom = 'https://edge.custom.test:8443'
     const claimLink = `aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`
     window.history.replaceState(null, '', `/?token=t#claim=${encodeURIComponent(claimLink)}`)
@@ -879,6 +886,8 @@ describe('a claim link handed to the dashboard', () => {
     fireEvent.click(await section.findByRole('button', { name: 'Sign in with GitHub' }))
     expect(client.localEdgeLogin).toHaveBeenCalledWith(custom)
 
+    await screen.findByText('WDJB-MJHT')
+    await vi.advanceTimersByTimeAsync(2000)
     fireEvent.click(await screen.findByRole('button', { name: 'Claim and link' }, { timeout: 4000 }))
     expect(await screen.findByText(/^Linked to/)).toBeDefined()
     expect(client.localEdgeClaim).toHaveBeenCalledWith(`${serverID}-abcdefghijk23456`, custom)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -353,6 +354,13 @@ func (r *e2eRuntime) Exec(_ context.Context, id runtime.ID, _ []string, _ string
 	return 127, "", "exec: not supported by the e2e runtime", nil
 }
 
+func (r *e2eRuntime) Signal(_ context.Context, id runtime.ID, _ syscall.Signal) error {
+	if _, err := r.get(id); err != nil {
+		return err
+	}
+	return errors.New("signal: not supported by the e2e runtime")
+}
+
 func (r *e2eRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
 	c, err := r.get(id)
 	if err != nil {
@@ -468,6 +476,10 @@ func (r *e2eRuntime) RemoveImage(_ context.Context, ref string) error {
 	defer r.mu.Unlock()
 	delete(r.images, ref)
 	return nil
+}
+
+func (r *e2eRuntime) ListUntaggedImages(context.Context, string) ([]string, error) {
+	return nil, nil
 }
 
 type e2eAttachment struct {

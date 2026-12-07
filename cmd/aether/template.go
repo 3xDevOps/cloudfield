@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -93,10 +94,10 @@ func templateSave(args []string) error {
 	fs.Var(params, "param", "default for a task parameter, name=value (repeatable)")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--param k=v] [--budget] [--workspace]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--param k=v] [--budget] [--workspace]"), err)
 	}
 	if name == "" || *task == "" || *agent == "" {
-		return fmt.Errorf("usage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--param k=v] [--budget] [--workspace]")
+		return errors.New(named("usage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--param k=v] [--budget] [--workspace]"))
 	}
 	wireMode, err := parseLaunchMode(*mode)
 	if err != nil {
@@ -139,10 +140,10 @@ func templateDelete(args []string) error {
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield template delete <name> [--workspace]", err)
+		return fmt.Errorf(named("%w\nusage: cloudfield template delete <name> [--workspace]"), err)
 	}
 	if name == "" {
-		return fmt.Errorf("usage: cloudfield template delete <name> [--workspace]")
+		return errors.New(named("usage: cloudfield template delete <name> [--workspace]"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		wsID, err := resolveWorkspace(c, *workspace)

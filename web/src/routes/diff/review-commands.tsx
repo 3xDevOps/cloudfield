@@ -47,13 +47,15 @@ export function ReviewCommands({ run }: { run: RunRecord }) {
   const base = useStore((s) => s.diffs[run.id]?.base ?? '')
   const pulled = useStore((s) => s.pulls[run.id])
   if (!useCanReviewLocally(run)) return null
+  // The pull lands the branch under the clone's own remote for this server.
+  const tracking = pulled?.ref.startsWith('refs/remotes/') ? pulled.ref.slice('refs/remotes/'.length) : `aether/${run.branch}`
 
   return (
     <section aria-label="Review locally" className="grid min-w-0 gap-2">
       {run.branch && (
         <>
-          <CopyableCommand command={`git log --oneline aether/${run.branch}`} />
-          <CopyableCommand command={`git diff ${base.slice(0, 8) || 'main'}...aether/${run.branch}`} />
+          <CopyableCommand command={`git log --oneline ${tracking}`} />
+          <CopyableCommand command={`git diff ${base.slice(0, 8) || 'main'}...${tracking}`} />
         </>
       )}
       {pulled && (

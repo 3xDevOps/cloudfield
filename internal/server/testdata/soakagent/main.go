@@ -60,6 +60,7 @@ func main() {
 	every := flag.Duration("every", 2*time.Second, "interval of the CLI and bridge status probes")
 	burstMode := flag.Bool("burst", false, "send a burst of keyed sends and one terminal input when <dir>/burst appears")
 	tickN := flag.Int("ticks", 0, "only stream this many numbered lines, 100 ms apart, recording when each was written")
+	gateAt := flag.Int("gate", 0, "with -ticks, wait after this many lines until <dir>/gate exists")
 	long := flag.Int("long", 120, "seconds the long shell command runs")
 	flag.Parse()
 
@@ -77,6 +78,12 @@ func main() {
 		for i := 1; i <= *tickN; i++ {
 			rec.add("tick", time.Now(), fmt.Sprint(i), nil)
 			fmt.Printf("tick %d\n", i)
+			for i == *gateAt {
+				if _, err = os.Stat(filepath.Join(*dir, "gate")); err == nil {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		return

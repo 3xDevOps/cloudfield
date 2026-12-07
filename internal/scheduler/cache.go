@@ -25,8 +25,6 @@ const (
 	cacheTotalTarget uint64 = 16 << 30
 	cacheInactiveAge        = 7 * 24 * time.Hour
 	memberCacheCap   uint64 = 20 << 30
-	// Must exceed the longest go command by more than Go's hourly mtime refresh.
-	goBuildCacheInUseAge = 2 * time.Hour
 )
 
 // CacheRetentionInfo describes ownership, not a promise of physically freed
@@ -215,6 +213,13 @@ type vmImageSweeper interface {
 	DropKeptCheckoutDisks() error
 }
 
+// replacedContainerRemover is a runtime that keeps the Docker container a VM
+// replaced as a member's terminal. RemoveReplacedContainer reports whether it
+// removed the one created with key; with onlyStopped a running one stays.
+type replacedContainerRemover interface {
+	RemoveReplacedContainer(ctx context.Context, key string, onlyStopped bool) (bool, error)
+}
+
 // sweepCaches is shared by startup, the existing hourly maintenance and one
 // pressure retry. It never waits for a busy owner, kills idle work or prunes
 // unrelated runtime resources. Lock order is terminal -> cache -> short mu.
@@ -237,7 +242,6 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	if err != nil {
 		return
 	}
-	current := make(map[domain.MemberID]bool, len(members))
 	ids, err := s.cfg.Homes.CacheMembers()
 	if err != nil {
 		return
@@ -247,7 +251,6 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 		known[id] = true
 	}
 	for _, member := range members {
-		current[member.ID] = true
 		if !known[member.ID] {
 			ids = append(ids, member.ID)
 			known[member.ID] = true
@@ -271,6 +274,16 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	infos, err := s.cfg.Homes.ListCaches()
 	if err != nil {
 		return
+	}
+	// Read after the homes and caches were listed: a member is created
+	// before their home or cache, so a member who has one listed is current.
+	members, err = s.cfg.Store.ListMembers(ctx)
+	if err != nil {
+		return
+	}
+	current := make(map[domain.MemberID]bool, len(members))
+	for _, member := range members {
+		current[member.ID] = true
 	}
 	for _, info := range infos {
 		if info.MetadataError != "" {
@@ -398,7 +411,7 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 	// Unlocked so a long trim never delays a launch: owners keep using the
 	// pools, and Go tolerates removal of entries older than the cutoff while
 	// it builds. Under the cap no Go build cache is walked.
-	cutoff := s.cfg.Now().Add(-goBuildCacheInUseAge)
+	cutoff := s.cfg.Now().Add(-disk.GoBuildInUseAge)
 	for member, pools := range trim {
 		if ctx.Err() != nil {
 			return

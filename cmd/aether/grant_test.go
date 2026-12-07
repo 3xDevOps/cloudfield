@@ -1,0 +1,78 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// grant set writes on the version grant show read and prints the version
+// the server wrote; ceiling --set does the same for the ceiling; a refusal
+// shows the server's message.
+func TestGrantCommands(t *testing.T) {
+	list := &fakeReply{result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-1", Name: "app"}}}}
+	current := protocol.Grant{ID: "grant-1", WorkspaceID: "ws-1", Version: 2, Capabilities: []string{"observe"}}
+	set := &fakeReply{result: protocol.GrantResult{Grant: protocol.Grant{ID: "grant-1", WorkspaceID: "ws-1", Version: 3,
+		Capabilities: []string{"answer.questions", "observe"}}}}
+	ceilingSet := &fakeReply{result: protocol.CeilingResult{Ceiling: protocol.GrantCeiling{WorkspaceID: "ws-1", Version: 1, Capabilities: []string{"observe"}}}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList: list,
+		protocol.MethodGrantGet: {result: protocol.GrantGetResult{Grant: &current,
+			Ceiling: protocol.GrantCeiling{WorkspaceID: "ws-1", Capabilities: []string{"answer.questions", "observe"}}}},
+		protocol.MethodGrantSet:    set,
+		protocol.MethodGrantRevoke: {result: protocol.GrantResult{Grant: protocol.Grant{ID: "grant-1", WorkspaceID: "ws-1", Version: 4, Revoked: true}}},
+		protocol.MethodCeilingGet:  {result: protocol.CeilingResult{Ceiling: protocol.GrantCeiling{WorkspaceID: "ws-1", Capabilities: []string{"observe"}}}},
+		protocol.MethodCeilingSet:  ceilingSet,
+		protocol.MethodDelegatePause: {result: protocol.DelegatePauseResult{Pause: protocol.DelegatePause{
+			PausedAt: time.Date(2026, 12, 5, 3, 20, 0, 0, time.UTC), Via: "cli"}}},
+		protocol.MethodDelegateResume: {result: protocol.DelegateResumeResult{Resumed: true}},
+	})
+
+	out, err := captureStdout(t, func() error { return runGrant([]string{"show"}) })
+	if err != nil || !strings.Contains(out, "grant      v2 observe") || !strings.Contains(out, "ceiling    v0 (default) answer.questions, observe") ||
+		!strings.Contains(out, "pause      off") {
+		t.Fatalf("grant show = %q, %v", out, err)
+	}
+
+	out, err = captureStdout(t, func() error {
+		return runGrant([]string{"set", "--workspace", "app", "--allow", "observe, answer.questions", "--expires", "72h"})
+	})
+	if err != nil || out != "grant in ws-1: v3 answer.questions, observe\n" {
+		t.Fatalf("grant set = %q, %v", out, err)
+	}
+	var sent protocol.GrantSetParams
+	if jerr := json.Unmarshal(set.params(), &sent); jerr != nil || sent.WorkspaceID != "ws-1" || sent.BaseVersion != 2 ||
+		strings.Join(sent.Capabilities, ",") != "observe,answer.questions" || sent.ExpiresAt == nil ||
+		time.Until(*sent.ExpiresAt) < 71*time.Hour {
+		t.Fatalf("grant.set params = %s, %v", set.params(), jerr)
+	}
+	set.mu.Lock()
+	set.err = &protocol.Error{Code: protocol.CodeConflict, Message: "store: set grant: store: conflict: the grant is at version 3, not 2"}
+	set.mu.Unlock()
+	if err = runGrant([]string{"set", "--workspace", "app", "--allow", "observe"}); err == nil || !strings.Contains(err.Error(), "the grant is at version 3, not 2") {
+		t.Fatalf("grant set on a stale version = %v, want the server's message", err)
+	}
+
+	out, err = captureStdout(t, func() error { return runGrant([]string{"revoke", "--workspace", "app"}) })
+	if err != nil || out != "grant in ws-1: v4 revoked\n" {
+		t.Fatalf("grant revoke = %q, %v", out, err)
+	}
+
+	out, err = captureStdout(t, func() error { return runGrant([]string{"ceiling", "--set", "observe"}) })
+	var ceiling protocol.CeilingSetParams
+	if err != nil || out != "ceiling in ws-1: v1 observe\n" || json.Unmarshal(ceilingSet.params(), &ceiling) != nil || ceiling.BaseVersion != 0 {
+		t.Fatalf("grant ceiling --set = %q, %v, sent %s", out, err, ceilingSet.params())
+	}
+
+	out, err = captureStdout(t, func() error { return runGrant([]string{"pause"}) })
+	if err != nil || !strings.HasPrefix(out, "paused since ") {
+		t.Fatalf("grant pause = %q, %v", out, err)
+	}
+	out, err = captureStdout(t, func() error { return runGrant([]string{"resume"}) })
+	if err != nil || out != "resumed: your grants apply again\n" {
+		t.Fatalf("grant resume = %q, %v", out, err)
+	}
+}

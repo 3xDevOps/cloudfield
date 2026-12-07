@@ -164,6 +164,18 @@ func validLaunchAgentName(name string) error {
 // against what a launch could use now. A choice that fails stays saved and
 // is reported, never rewritten.
 func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberID) (protocol.LaunchDefaultsResult, *protocol.Error) {
+	out, perr := s.savedLaunchDefaults(ctx, member)
+	if perr != nil {
+		return out, perr
+	}
+	var err error
+	if out.PermissionPrompts, err = s.permissionPrompts(ctx, member); err != nil {
+		return out, rpcError(err)
+	}
+	return out, nil
+}
+
+func (s *Server) savedLaunchDefaults(ctx context.Context, member domain.MemberID) (protocol.LaunchDefaultsResult, *protocol.Error) {
 	saved, err := s.cfg.Store.LaunchDefaults(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
 		return protocol.LaunchDefaultsResult{}, nil
@@ -256,9 +268,9 @@ func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberI
 		}
 		i := slices.IndexFunc(agents, func(info protocol.AgentInfo) bool { return info.Name == name })
 		if problem := agents[i].LoginProblem; problem != "" {
-			way := "aether agent login " + name
+			way := "cloudfield agent login " + name
 			if agents[i].LoginCommand == "" {
-				way = "aether terminal"
+				way = "cloudfield terminal"
 			}
 			unknown("agents."+name, name, name+"'s login on this account is signed out: "+problem+"; sign in with: "+way)
 		} else if login := agents[i].LoginFound; login != nil && !*login {

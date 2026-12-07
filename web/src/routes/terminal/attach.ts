@@ -232,9 +232,12 @@ export interface AttachHandlers {
   onWriteDenied: (message?: string) => void
   /**
    * Another session took or released writable control. This is an ephemeral
-   * lease loss, not a permission denial.
+   * lease loss, not a permission denial. `occupied`: a plain ask found
+   * another client holding the lease. `fenced`: an ask carrying a takeover
+   * or this terminal's old generation was refused. `takeover`: another
+   * client took the lease this terminal held.
    */
-  onControlLost?: () => void
+  onControlLost?: (cause: 'occupied' | 'fenced' | 'takeover') => void
   /** A geometry update from the session; replay draining awaits its reflow. */
   onGeometry?: (cols: number, rows: number) => AttachDataResult
   /** Whether this client follows the session geometry. */
@@ -429,6 +432,8 @@ export function connectAttach(
   // completely; no later resume may trust that partial screen.
   let replayInvalid = false
   let attached = false
+  // The last resize asked for between an attach's header and its ack.
+  let resizeBeforeAck: { cols: number; rows: number } | null = null
   let pendingControl: { write: boolean; takeover: boolean } | null = null
   // Sticky for the life of the attachment: once the server has said this
   // member cannot steer, every reconnect is a mirror.
@@ -951,6 +956,8 @@ export function connectAttach(
     // The server closes a refused attach with 1008 too, so the close handler
     // needs to know whether this socket already got its answer.
     let answered = false
+    let askedTakeover = false
+    let headerSize = standardGeometry
 
     ws.onopen = () => {
       if (disposed || refused || socket !== ws) return
@@ -958,7 +965,9 @@ export function connectAttach(
       pendingControl = null
       const queuedTakeover = queued?.takeover === true
       askedWrite = (queued ? queued.write : handlers.wantsWrite()) && !writeDenied
+      resizeBeforeAck = null
       const { cols, rows } = handlers.geometry()
+      headerSize = { cols, rows }
       // A mirror sends no "write" key at all; every attach still carries
       // its stable control-session identity alongside geometry.
       const header: AttachHeader = {
@@ -977,6 +986,7 @@ export function connectAttach(
         header.control_generation = handlers.takeoverGeneration?.() ?? controlGeneration
       }
       if (options.takeover || queuedTakeover || (askedWrite && hasControl)) header.takeover = true
+      askedTakeover = header.takeover === true
       if (options.releaseControl) header.release_control = true
       if (askedWrite) header.write = true
       writeUnanswered = header.write === true || header.takeover === true
@@ -1158,6 +1168,12 @@ export function connectAttach(
         // serialized, so replayGate is muted before the first binary frame.
         handlers.onReplayStart?.(replayBytes, replayIsFull)
         if (disposed || refused || socket !== ws) return
+        // A resize asked for before the ack was dropped.
+        const asked = resizeBeforeAck
+        resizeBeforeAck = null
+        if (asked && (asked.cols !== headerSize.cols || asked.rows !== headerSize.rows)) {
+          sendControlFrame({ type: 'resize', cols: asked.cols, rows: asked.rows })
+        }
         if (replayReady) {
           if (replayIsFull) replayInvalid = false
           maybeCutover()
@@ -1198,7 +1214,7 @@ export function connectAttach(
           attempt = Math.max(attempt, 1)
           return
         }
-        handlers.onControlLost?.()
+        handlers.onControlLost?.(askedTakeover ? 'fenced' : 'occupied')
         attempt = 0
         return
       }
@@ -1247,7 +1263,7 @@ export function connectAttach(
         if (controlTakenOver) {
           // This loss is ephemeral: clear the caller's write preference but
           // leave the permanent permission-denied latch untouched.
-          handlers.onControlLost?.()
+          handlers.onControlLost?.('takeover')
         } else {
           writeDenied = true
           handlers.onWriteDenied()
@@ -1588,7 +1604,10 @@ export function connectAttach(
         at = end
       }
     },
-    resize: (cols, rows) => sendControlFrame({ type: 'resize', cols, rows }),
+    resize: (cols, rows) => {
+      if (!attached) resizeBeforeAck = { cols, rows }
+      sendControlFrame({ type: 'resize', cols, rows })
+    },
     setControl,
     requestTakeover,
     controlMetadata: () => {

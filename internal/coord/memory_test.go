@@ -16,11 +16,11 @@ import (
 
 var memoryMethods = []string{protocol.MethodMemoryAdd, protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief}
 
-// newMemoryHarness serves real team memory on every run's socket, with
+// newMemoryHarness serves real team memory on one run's socket, with
 // conflict coordination disabled to show memory does not depend on it.
-func newMemoryHarness(t *testing.T, runs int) *coordHarness {
+func newMemoryHarness(t *testing.T) *coordHarness {
 	t.Helper()
-	h := newHarness(t, runs, func(c *Config) { c.Disabled = true })
+	h := newHarness(t, 1, func(c *Config) { c.Disabled = true })
 	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "aether.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func wantRPCError(t *testing.T, err error, code int, message string) {
 }
 
 func TestMemoryOverRunSocket(t *testing.T) {
-	h := newMemoryHarness(t, 1)
+	h := newMemoryHarness(t)
 	client := h.dial(t, h.run(0))
 	var status protocol.CoordStatusResult
 	if err := client.Call(protocol.MethodCoordStatus, nil, &status); err != nil {
@@ -111,7 +111,7 @@ func TestMemoryOverRunSocket(t *testing.T) {
 }
 
 func TestMemoryDeniesViewerOwnedRun(t *testing.T) {
-	h := newMemoryHarness(t, 1)
+	h := newMemoryHarness(t)
 	h.ownBy(0, h.member(domain.RoleViewer).ID, false)
 	client := h.dial(t, h.run(0))
 	var status protocol.CoordStatusResult
@@ -138,7 +138,7 @@ func TestUnconfiguredMemoryIsNotDispatched(t *testing.T) {
 }
 
 func TestIsolatedRunCannotWriteWhereOtherRunsRead(t *testing.T) {
-	h := newMemoryHarness(t, 1)
+	h := newMemoryHarness(t)
 	isolated := *h.runs[0]
 	isolated.ID, isolated.Permission = "", domain.PermissionIsolated
 	if err := h.db.CreateRun(t.Context(), &isolated); err != nil {
@@ -148,11 +148,56 @@ func TestIsolatedRunCannotWriteWhereOtherRunsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := h.dial(t, isolated.ID)
+	// With the knowledge switch off, that refusal comes before isolation's.
+	for _, method := range []string{protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose} {
+		err := client.Call(method, protocol.KnowledgeWriteParams{Type: "rule", Text: "Planted rule."}, nil)
+		wantRPCError(t, err, protocol.CodeInvalidState, method+": knowledge is not switched on in this workspace")
+	}
+	if err := h.db.SetWorkspaceKnowledge(t.Context(), h.workspace, true); err != nil {
+		t.Fatal(err)
+	}
 	err := client.Call(protocol.MethodCoordSend, sendParams(h.run(0), "hello"), nil)
 	wantRPCError(t, err, protocol.CodeDenied, "coord.send: an isolated session cannot message other sessions or write team memory")
 	err = client.Call(protocol.MethodMemoryAdd, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Planted note."}, nil)
 	wantRPCError(t, err, protocol.CodeDenied, "memory.add: an isolated session cannot message other sessions or write team memory")
-	if err := client.Call(protocol.MethodMemorySearch, protocol.MemorySearchParams{Words: "note"}, nil); err != nil {
+	if err = client.Call(protocol.MethodMemorySearch, protocol.MemorySearchParams{Words: "note"}, nil); err != nil {
 		t.Fatalf("memory.search from an isolated session: %v", err)
+	}
+	for _, method := range []string{protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose, protocol.MethodKnowledgeActivate} {
+		err = client.Call(method, protocol.KnowledgeWriteParams{Type: "rule", Text: "Planted rule."}, nil)
+		wantRPCError(t, err, protocol.CodeDenied, method+": an isolated session cannot message other sessions or write team memory")
+	}
+	if err = client.Call(protocol.MethodKnowledgeList, protocol.KnowledgeListParams{}, nil); err != nil {
+		t.Fatalf("knowledge.list from an isolated session: %v", err)
+	}
+	err = h.dial(t, h.run(0)).Call(protocol.MethodKnowledgeContext, protocol.KnowledgeContextParams{RunID: string(h.run(0))}, nil)
+	wantRPCError(t, err, protocol.CodeMethodNotFound, "")
+}
+
+// A session reaches no knowledge method until its workspace's switch is
+// on; then a proposal is written as before.
+func TestKnowledgeOffUntilTheWorkspaceSwitchIsOn(t *testing.T) {
+	h := newMemoryHarness(t)
+	client := h.dial(t, h.run(0))
+	rule := protocol.KnowledgeWriteParams{Type: "rule", Text: "Run make lint before every push."}
+	for method, params := range map[string]any{
+		protocol.MethodKnowledgeList:    protocol.KnowledgeListParams{},
+		protocol.MethodKnowledgeSearch:  protocol.KnowledgeSearchParams{Words: "lint"},
+		protocol.MethodKnowledgeShow:    protocol.KnowledgeShowParams{ID: "kn-missing"},
+		protocol.MethodKnowledgeWrite:   rule,
+		protocol.MethodKnowledgePropose: rule,
+	} {
+		wantRPCError(t, client.Call(method, params, nil), protocol.CodeInvalidState, method+": knowledge is not switched on in this workspace")
+	}
+
+	if err := h.db.SetWorkspaceKnowledge(t.Context(), h.workspace, true); err != nil {
+		t.Fatal(err)
+	}
+	var proposed protocol.KnowledgeItemResult
+	if err := client.Call(protocol.MethodKnowledgePropose, rule, &proposed); err != nil {
+		t.Fatalf("knowledge.propose with the switch on: %v", err)
+	}
+	if proposed.Item.State != "proposed" || proposed.Item.WorkspaceID != string(h.workspace) {
+		t.Fatalf("proposed = %+v, want a proposal in the session's workspace", proposed.Item)
 	}
 }

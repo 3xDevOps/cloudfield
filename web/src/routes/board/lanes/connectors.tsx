@@ -98,7 +98,7 @@ export const EdgeStrokes = memo(function EdgeStrokes({ shapes, g, height }: { sh
       </svg>
       {shapes.map(({ edge, shape, tone }) => {
         const count = edge.messages && edge.messages.ids.length > 1 ? edge.messages.ids.length : undefined
-        const files = edge.kind === 'overlap' ? edge.files?.length : undefined
+        const files = edge.kind === 'overlap' ? edge.fileCount : undefined
         if (!count && !files) return null
         return (
           <span

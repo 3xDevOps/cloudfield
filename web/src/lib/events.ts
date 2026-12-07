@@ -15,6 +15,7 @@ export const eventLabel = {
   'run.protected': 'Session protection',
   'run.children': 'Subsessions',
   'run.wait.changed': 'Wait conditions',
+  'run.question': 'Questions to the owner',
   'run.controller': 'Session control',
   'run.mode': 'Session mode',
   'run.account': 'Account changed',

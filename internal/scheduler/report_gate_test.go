@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -117,6 +119,70 @@ func TestEnhancedReminderRefusedByAdmissionEndsTheTurn(t *testing.T) {
 	}
 }
 
+// Close returns only after a report reminder in flight has finished, so it
+// writes nothing once the scheduler is closed.
+func TestCloseWaitsForTheReportReminder(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	coord, _ := withCoordination(t, e)
+	reminding := make(chan *acphost.Session, 1)
+	var finished atomic.Bool
+	coord.remind = func(ctx context.Context, id domain.RunID, _ string) error {
+		e.sched.acp.mu.Lock()
+		sess := e.sched.acp.runs[id].session
+		e.sched.acp.mu.Unlock()
+		reminding <- sess
+		select {
+		case <-ctx.Done():
+		case <-t.Context().Done():
+		}
+		<-sess.Done()
+		finished.Store(true)
+		return errors.New("not sent")
+	}
+	e.launchACP(t, "say pong")
+	select {
+	case <-reminding:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn's end was never reminded")
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !finished.Load() {
+		t.Fatal("Close returned while the report reminder was still running")
+	}
+}
+
+// shutdown returns only once every report reminder it started has finished.
+func TestShutdownWaitsForTheReportReminder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &acpDriver{}
+		d.mu.Lock()
+		d.reminders.Add(1)
+		d.mu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			d.shutdown()
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("shutdown returned while a report reminder was running")
+		default:
+		}
+		d.reminders.Done()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("shutdown did not return once the report reminder finished")
+		}
+	})
+}
+
 // A run that takes no reports is never asked for one.
 func TestEnhancedRunWithoutCoordinationIsNeverAsked(t *testing.T) {
 	t.Parallel()
@@ -157,11 +223,11 @@ func TestStandardTurnIsHeldOnceAndEndsWhenTheHookGoesQuiet(t *testing.T) {
 		}
 	}
 	start()
-	reminder, err := e.sched.HoldTurnEnd(t.Context(), run.ID)
+	reminder, err := e.sched.HoldTurnEnd(t.Context(), run.ID, "")
 	if err != nil || !strings.HasPrefix(reminder, reminderPrefix) {
 		t.Fatalf("HoldTurnEnd = %q, %v; want the reminder", reminder, err)
 	}
-	if again, err := e.sched.HoldTurnEnd(t.Context(), run.ID); err != nil || again != "" {
+	if again, err := e.sched.HoldTurnEnd(t.Context(), run.ID, ""); err != nil || again != "" {
 		t.Fatalf("second HoldTurnEnd of the turn = %q, %v; want none", again, err)
 	}
 	if got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); got.Reason != turnEndedReason {
@@ -171,11 +237,11 @@ func TestStandardTurnIsHeldOnceAndEndsWhenTheHookGoesQuiet(t *testing.T) {
 	// Claude Code can start the held stop's continuation as a new turn; it
 	// is not held again before a stop is applied.
 	start()
-	if reminder, err := e.sched.HoldTurnEnd(t.Context(), run.ID); err != nil || reminder == "" {
+	if reminder, err := e.sched.HoldTurnEnd(t.Context(), run.ID, ""); err != nil || reminder == "" {
 		t.Fatalf("HoldTurnEnd of the next turn = %q, %v; want the reminder", reminder, err)
 	}
 	start()
-	if again, err := e.sched.HoldTurnEnd(t.Context(), run.ID); err != nil || again != "" {
+	if again, err := e.sched.HoldTurnEnd(t.Context(), run.ID, ""); err != nil || again != "" {
 		t.Fatalf("HoldTurnEnd of the held stop's continuation = %q, %v; want none", again, err)
 	}
 	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
@@ -187,7 +253,7 @@ func TestStandardTurnIsHeldOnceAndEndsWhenTheHookGoesQuiet(t *testing.T) {
 	if _, err := e.db.RecordCoordStateReport(t.Context(), receipt); err != nil {
 		t.Fatal(err)
 	}
-	if reminder, err := e.sched.HoldTurnEnd(t.Context(), run.ID); err != nil || reminder != "" {
+	if reminder, err := e.sched.HoldTurnEnd(t.Context(), run.ID, ""); err != nil || reminder != "" {
 		t.Fatalf("HoldTurnEnd of a reported turn = %q, %v; want none", reminder, err)
 	}
 }
@@ -260,7 +326,7 @@ func TestStandardReminderOffersWaitingOnlyWithAnIdleWake(t *testing.T) {
 			if err = s2.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true}); err != nil {
 				t.Fatal(err)
 			}
-			reminder, err := s2.HoldTurnEnd(t.Context(), run.ID)
+			reminder, err := s2.HoldTurnEnd(t.Context(), run.ID, "")
 			if err != nil || reminder != reminderPrefix+" ("+tc.outcomes+") before ending the turn." {
 				t.Fatalf("HoldTurnEnd = %q, %v; want the outcomes %s", reminder, err, tc.outcomes)
 			}

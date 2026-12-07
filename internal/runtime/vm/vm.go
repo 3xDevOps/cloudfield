@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -26,23 +28,28 @@ const idPrefix = "vm-"
 type Runtime struct {
 	*runtime.Docker
 	vms *engine
-	// stopped are the Docker containers StopDockerContainers stopped. This
-	// server never removes them, so a server switched back to docker finds
-	// them as they were, even when a terminal open finds one first by the
-	// ID its record kept.
+	// stopped are the Docker terminal containers RetireDockerContainers
+	// kept, with their creation keys. Only RemoveReplacedContainer removes
+	// them, so a server switched back to docker finds them as they were,
+	// even when a terminal open finds one first by the ID its record kept.
 	stopped sync.Map
+	// remote runs the session VMs on hosts; nil on a server with none.
+	remote *remote
 }
 
 var (
-	_ runtime.Runtime             = (*Runtime)(nil)
-	_ runtime.ManagedExecRuntime  = (*Runtime)(nil)
-	_ runtime.SudoRuntime         = (*Runtime)(nil)
-	_ runtime.CapacityRuntime     = (*Runtime)(nil)
-	_ runtime.InitPIDRuntime      = (*Runtime)(nil)
-	_ runtime.MemoryEventsRuntime = (*Runtime)(nil)
-	_ runtime.MemoryUseRuntime    = (*Runtime)(nil)
-	_ runtime.BrowserRuntime      = (*Runtime)(nil)
-	_ runtime.SaveRuntime         = (*Runtime)(nil)
+	_ runtime.Runtime              = (*Runtime)(nil)
+	_ runtime.ManagedExecRuntime   = (*Runtime)(nil)
+	_ runtime.SudoRuntime          = (*Runtime)(nil)
+	_ runtime.CapacityRuntime      = (*Runtime)(nil)
+	_ runtime.InitPIDRuntime       = (*Runtime)(nil)
+	_ runtime.MemoryEventsRuntime  = (*Runtime)(nil)
+	_ runtime.MemoryUseRuntime     = (*Runtime)(nil)
+	_ runtime.BrowserRuntime       = (*Runtime)(nil)
+	_ runtime.SaveRuntime          = (*Runtime)(nil)
+	_ runtime.StartPriorityRuntime = (*Runtime)(nil)
+	_ runtime.HaltRuntime          = (*Runtime)(nil)
+	_ runtime.EndRuntime           = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs
@@ -64,18 +71,43 @@ type Config struct {
 	// ~/.local/bin/<executable> runs from, which a session VM may load from a
 	// disk of its own (memberhome.ProgramUnit).
 	ProgramUnit func(home, executable string) (string, error)
+	// MinFreeDisk is the server's free-disk reserve override, which every
+	// VM's file service holds the data filesystem to (home.Reserve).
+	MinFreeDisk int64
+	// HostCheck runs before each new VM: its error is why this host may
+	// start none, and Create fails with it. VMs that exist keep running,
+	// sleeping and waking.
+	HostCheck func() error
+	// Hosts, when set, is how a session whose run lives on another machine
+	// reaches its VM there.
+	Hosts Hosts
+	// PinnedLogin, when set, reports whether an unmarked mount of a VM is a
+	// login file the scheduler now marks runtime.MountPinned. A cold start
+	// marks it, so a VM made before the mark gets it with no guest handle of
+	// the file alive.
+	PinnedLogin func(runtime.Mount) bool
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
 // building the browser's disk.
 func New(cfg Config) (*Runtime, error) {
-	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" {
-		return nil, errors.New("vm runtime: Docker, the image store, the monitor command and the helper binary are required")
+	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
+		return nil, errors.New("vm runtime: Docker, the image store, the monitor command, the helper binary and the host check are required")
 	}
-	e := newEngine(cfg, SystemdUnits{}, dialHelper)
-	go e.lingering(context.Background())
-	e.warmBrowser()
-	return &Runtime{Docker: cfg.Docker, vms: e}, nil
+	rt := &Runtime{Docker: cfg.Docker}
+	if cfg.Hosts != nil {
+		var err error
+		if rt.remote, err = newRemote(context.Background(), cfg.Hosts); err != nil {
+			return nil, err
+		}
+	}
+	rt.vms = newEngine(cfg, SystemdUnits{}, dialHelper)
+	if rt.remote != nil {
+		rt.vms.remoteGuest = rt.remote.guest
+	}
+	go rt.vms.settle(context.Background())
+	rt.vms.warmBrowser()
+	return rt, nil
 }
 
 // kinds are the containers besides sessions that run in VMs, by the prefix
@@ -85,15 +117,24 @@ var kinds = []struct {
 	key, name string
 	opts      options
 }{
-	{"terminal:", "terminal-", options{}},
+	{terminalKind, "terminal-", options{}},
 	{"assistant:", "assistant-", options{}},
 	{"assistant-install:", "assistant-install-", options{}},
+	{"assistant-next:", "assistant-next-", options{}},
 	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
+	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
 }
+
+// terminalKind is the one kind whose Docker container holds anything.
+const terminalKind = "terminal:"
 
 // updaterLifetime ends an agent updater's VM that a server crash left
 // running: the container's own sleep 900 would have ended it.
 const updaterLifetime = 20 * time.Minute
+
+// signInLifetime ends a login's sign-in VM that a server crash left
+// running, after the 30 minutes protocol.AgentLoginSignIn* give a sign-in.
+const signInLifetime = 35 * time.Minute
 
 // isSession matches a session container, which carries its run ID both as
 // creation key and in AETHER_RUN_ID.
@@ -129,6 +170,21 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 	if !ok {
 		return r.Docker.Create(ctx, spec)
 	}
+	if r.remote != nil && isSession(spec) {
+		host, generation, err := r.remote.hosts.Machine(ctx, name)
+		if err != nil {
+			return "", fmt.Errorf("vm runtime: find the machine of session %s: %w", name, err)
+		}
+		if host != "" {
+			if err = r.remote.create(ctx, name, host, generation, spec); err != nil {
+				return "", err
+			}
+			return runtime.ID(idPrefix + name), nil
+		}
+	}
+	if err := r.vms.cfg.HostCheck(); err != nil {
+		return "", err
+	}
 	return r.vms.create(ctx, name, spec, opts)
 }
 
@@ -136,31 +192,72 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 // and a kill loses nothing of a container's filesystem.
 const dockerStopGrace = time.Second
 
-// StopDockerContainers stops the containers Docker still runs of members'
+// RetireDockerContainers ends the containers Docker still has of members'
 // kinds that now run in VMs, as the server left them when it ran them in
 // Docker. FindByCreationKey no longer finds them, so each is replaced by a
-// VM at its next use, and a stopped terminal keeps its unsaved changes for a
-// server switched back to docker. Only these members' containers are
-// touched: another server may share the daemon. The server runs it at
-// start, before it recovers anything; it logs each container, and one that
-// will not stop stays in Docker until it ends.
-func (r *Runtime) StopDockerContainers(ctx context.Context, members []string) {
+// VM at its next use. A terminal's is stopped and kept: it holds its
+// member's unsaved changes for a server switched back to docker, until
+// RemoveReplacedContainer. The others are removed: a docker server reuses
+// none of them, it removes each before it creates the next. Only these
+// members' containers are touched: another server may share the daemon. The
+// server runs it at start, before it recovers anything; it logs each
+// container.
+func (r *Runtime) RetireDockerContainers(ctx context.Context, members []string) {
 	keys, err := r.CreationKeys(ctx)
 	if err != nil {
-		slog.Warn("vm runtime: list Docker's containers to stop the ones VMs replace", "error", err)
+		slog.Warn("vm runtime: list Docker's containers to retire the ones VMs replace", "error", err)
 		return
 	}
 	for key, id := range keys {
 		if !memberKind(key, members) {
 			continue
 		}
-		r.stopped.Store(id, true)
-		if err := r.Docker.Stop(ctx, id, dockerStopGrace); err != nil {
-			slog.Warn("vm runtime: stop a container a VM replaces", "creation_key", key, "container", id, "error", err)
+		if !strings.HasPrefix(key, terminalKind) {
+			if err := r.Docker.Destroy(ctx, id); err != nil {
+				slog.Warn("vm runtime: remove a container a VM replaces", "creation_key", key, "container", id, "error", err)
+				continue
+			}
+			slog.Info("vm runtime: removed a container a VM replaces", "creation_key", key, "container", id)
 			continue
 		}
-		slog.Info("vm runtime: stopped a container a VM replaces; it stays in Docker", "creation_key", key, "container", id)
+		r.stopped.Store(id, key)
+		if err := r.Docker.Stop(ctx, id, dockerStopGrace); err != nil {
+			slog.Warn("vm runtime: stop a terminal container a VM replaces", "creation_key", key, "container", id, "error", err)
+			continue
+		}
+		slog.Info("vm runtime: stopped a terminal container a VM replaces; it stays in Docker until its member resets or is removed, or disk space runs low", "creation_key", key, "container", id)
 	}
+}
+
+// RemoveReplacedContainer removes the terminal container that
+// RetireDockerContainers kept for key, with the unsaved changes it holds,
+// and reports whether it did. With onlyStopped it leaves a running one: a
+// terminal open adopts a container that would not stop as the live terminal.
+func (r *Runtime) RemoveReplacedContainer(ctx context.Context, key string, onlyStopped bool) (bool, error) {
+	var id runtime.ID
+	r.stopped.Range(func(kept, of any) bool {
+		if of == key {
+			id = kept.(runtime.ID)
+		}
+		return id == ""
+	})
+	if id == "" {
+		return false, nil
+	}
+	if onlyStopped {
+		switch pid, err := r.Docker.InitPID(ctx, id); {
+		case err != nil && !errors.Is(err, runtime.ErrNotFound):
+			return false, fmt.Errorf("vm runtime: inspect the container a VM replaced as %s: %w", key, err)
+		case pid != 0:
+			return false, nil
+		}
+	}
+	if err := r.Docker.Destroy(ctx, id); err != nil {
+		return false, fmt.Errorf("vm runtime: remove the container a VM replaced as %s: %w", key, err)
+	}
+	r.stopped.Delete(id)
+	slog.Info("vm runtime: removed a terminal container a VM replaced", "creation_key", key, "container", id)
+	return true, nil
 }
 
 // memberKind reports whether key is the creation key of one of members'
@@ -177,6 +274,9 @@ func memberKind(key string, members []string) bool {
 }
 
 func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "boot")
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.startBrowser(ctx, key)
 	}
@@ -187,6 +287,9 @@ func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "pause")
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, true)
 	}
@@ -197,6 +300,9 @@ func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "resume")
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, false)
 	}
@@ -207,13 +313,31 @@ func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "stop")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.stop(ctx, key, grace)
 	}
 	return r.Docker.Stop(ctx, id, grace)
 }
 
+// End kills a VM's unit, which a halted or frozen guest does not hold up as
+// it does a graceful stop; a container is killed with no grace.
+func (r *Runtime) End(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "end")
+	}
+	if key, ok := vmKey(id); ok {
+		return r.vms.end(ctx, key)
+	}
+	return r.Docker.Stop(ctx, id, 0)
+}
+
 func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.destroy(ctx, v)
+	}
 	if _, ok := r.stopped.Load(id); ok {
 		return nil
 	}
@@ -227,6 +351,9 @@ func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.attach(ctx, v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.attach(ctx, key)
 	}
@@ -234,6 +361,9 @@ func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment
 }
 
 func (r *Runtime) ContainerIP(ctx context.Context, id runtime.ID) (string, error) {
+	if v, ok := r.onHost(id); ok {
+		return "", v.notHere("read the address of")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.containerIP(ctx, key)
 	}
@@ -254,7 +384,20 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }
 
+func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("signal")
+	}
+	if key, ok := vmKey(id); ok {
+		return r.vms.signal(ctx, key, sig)
+	}
+	return r.Docker.Signal(ctx, id, sig)
+}
+
 func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.wait(ctx, v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.wait(ctx, key)
 	}
@@ -262,6 +405,9 @@ func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, 
 }
 
 func (r *Runtime) Inspect(ctx context.Context, id runtime.ID) (runtime.ContainerInfo, error) {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.inspect(ctx, v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.inspect(ctx, key)
 	}
@@ -271,6 +417,9 @@ func (r *Runtime) Inspect(ctx context.Context, id runtime.ID) (runtime.Container
 // FindByCreationKey finds the kinds only among VMs, and a session among VMs
 // first: its key names a VM only when it was created under this runtime.
 func (r *Runtime) FindByCreationKey(ctx context.Context, key string) (runtime.ID, error) {
+	if _, ok := r.remote.on(key); ok {
+		return runtime.ID(idPrefix + key), nil
+	}
 	if name, _, ok := kindVM(key); ok {
 		return r.vms.find(name)
 	}
@@ -300,7 +449,22 @@ func (r *Runtime) EgressCreationKey(_ context.Context, ip netip.Addr) (string, e
 	return r.vms.egressKey(ip)
 }
 
+// Cgroups names a VM's unit, in which its monitor runs, and a container's
+// Docker cgroup.
+func (r *Runtime) Cgroups(ctx context.Context) func(runtime.ID) (string, error) {
+	docker := r.Docker.Cgroups(ctx)
+	return func(id runtime.ID) (string, error) {
+		if key, ok := vmKey(id); ok {
+			return "/" + runtime.SessionSlice + "/" + unitName(key), nil
+		}
+		return docker(id)
+	}
+}
+
 func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
+	if v, ok := r.onHost(id); ok {
+		return 0, v.notHere("read the init process of")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.initPID(ctx, key)
 	}
@@ -308,6 +472,9 @@ func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
 }
 
 func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.MemoryEvents, bool, error) {
+	if v, ok := r.onHost(id); ok {
+		return runtime.MemoryEvents{}, true, v.notHere("read the memory events of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return runtime.MemoryEvents{}, false, nil
@@ -317,6 +484,9 @@ func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.Memo
 }
 
 func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, true)
 	}
@@ -324,6 +494,9 @@ func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.
 }
 
 func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, false)
 	}
@@ -331,13 +504,29 @@ func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime
 }
 
 func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	if v, ok := r.onHost(identity.ContainerID); ok {
+		return nil, v.notHere("recover a command in")
+	}
 	if key, ok := vmKey(identity.ContainerID); ok {
 		return r.vms.recoverExec(ctx, key, identity)
 	}
 	return r.Docker.RecoverExec(ctx, identity)
 }
 
+func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("dial the socket of")
+	}
+	if key, ok := vmKey(id); ok {
+		return r.vms.dialSocket(ctx, key, path)
+	}
+	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
+}
+
 func (r *Runtime) SettingUp(id runtime.ID) bool {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.booting(v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.settingUp(key)
 	}
@@ -352,6 +541,9 @@ func (r *Runtime) ExecAttached(ctx context.Context, id runtime.ID, spec runtime.
 }
 
 func (r *Runtime) CreateBrowser(ctx context.Context, spec runtime.BrowserSpec) (runtime.ID, error) {
+	if v, ok := r.onHost(spec.RunContainer); ok {
+		return "", v.notHere("start a browser beside")
+	}
 	if key, ok := vmKey(spec.RunContainer); ok {
 		return r.vms.createBrowser(ctx, key, spec)
 	}
@@ -392,6 +584,9 @@ func (r *Runtime) Saves(id runtime.ID) bool {
 }
 
 func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "save")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM can be saved; Docker containers cannot")
@@ -399,23 +594,51 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 	return r.vms.save(ctx, key)
 }
 
-func (r *Runtime) Park(ctx context.Context, id runtime.ID) error {
+func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("halt")
+	}
 	key, ok := vmKey(id)
 	if !ok {
-		return errors.New("vm runtime: only a session VM can be parked; Docker containers cannot")
+		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
 	}
-	return r.vms.park(ctx, key)
+	return r.vms.halt(ctx, key)
 }
 
-func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
+func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("unhalt")
+	}
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
+	}
+	return r.vms.unhalt(ctx, key)
+}
+
+func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
+	if _, ok := r.onHost(id); ok {
+		return false
+	}
+	key, ok := vmKey(id)
+	return ok && r.vms.halted(ctx, key)
+}
+
+func (r *Runtime) SavedMemory(ctx context.Context, id runtime.ID) (uint64, error) {
+	if v, ok := r.onHost(id); ok {
+		return 0, v.notHere("read the saved memory of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return 0, nil
 	}
-	return r.vms.savedMemory(key)
+	return r.vms.savedMemory(ctx, key)
 }
 
 func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "restore")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM can be restored; Docker containers cannot")
@@ -426,6 +649,9 @@ func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) SetCommand(_ context.Context, id runtime.ID, command []string) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("set the command of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM takes a new command; Docker containers cannot")
@@ -441,6 +667,63 @@ func (e *engine) setCommand(key string, command []string) error {
 		return err
 	}
 	rec.Command = command
+	return e.store(rec)
+}
+
+func (r *Runtime) PublishCache(_ context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("publish the cache of")
+	}
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM has a cache disk to publish; Docker containers cannot")
+	}
+	return r.vms.publishCache(key)
+}
+
+func (e *engine) publishCache(key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	rec.CacheUnpublished = false
+	return e.store(rec)
+}
+
+func (r *Runtime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("set the cache mount of")
+	}
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM has a cache mount; Docker containers cannot")
+	}
+	return r.vms.setCacheMount(key, m)
+}
+
+// setCacheMount sets the record's cache mount, which names the pool a cold boot
+// builds a disk over and a stop promotes one to, and whose overlay keeps an
+// isolated session's cache out of the pool. It adds the mount when the record
+// has none, as a migrated record does, and overwrites one already present.
+func (e *engine) setCacheMount(key string, m runtime.Mount) error {
+	unlock := e.lock(key)
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	for i := range rec.Mounts {
+		if rec.Mounts[i].Kind == runtime.MountCache {
+			if rec.Mounts[i] == m {
+				return nil
+			}
+			rec.Mounts[i] = m
+			return e.store(rec)
+		}
+	}
+	rec.Mounts = append(rec.Mounts, m)
 	return e.store(rec)
 }
 

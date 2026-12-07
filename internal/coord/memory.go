@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -18,6 +19,37 @@ func isMemoryMethod(method string) bool {
 	default:
 		return false
 	}
+}
+
+// isKnowledgeMethod is the run socket's knowledge allowlist: reading, and
+// writing a proposal. Activation, withdrawal and restoring are for members
+// only. No capability lists them until Release 1 of the knowledge layer is
+// on.
+func isKnowledgeMethod(method string) bool {
+	switch method {
+	case protocol.MethodKnowledgeList, protocol.MethodKnowledgeSearch, protocol.MethodKnowledgeShow,
+		protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose:
+		return true
+	default:
+		return false
+	}
+}
+
+// refuseKnowledgeOff refuses every knowledge method while the session's
+// workspace has the knowledge switch off, before any other refusal.
+func (s *Service) refuseKnowledgeOff(ctx context.Context, run domain.RunID, method string) *protocol.Error {
+	r, err := s.cfg.Self(ctx, run)
+	if err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s: read session %s: %v", method, run, err)}
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID)
+	if err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s: read workspace %s: %v", method, r.WorkspaceID, err)}
+	}
+	if !ws.Knowledge {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": knowledge is not switched on in this workspace"}
+	}
+	return nil
 }
 
 // memoryCapabilities adds the memory methods a live run may call now.

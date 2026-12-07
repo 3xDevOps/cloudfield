@@ -475,6 +475,14 @@ func testExitDuringFailedMove(t *testing.T, probeFails bool) {
 		t.Fatal(err)
 	}
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].pendingInputs = []domain.RunInputRequest{{ID: "permission-1", SessionID: "session-1", Kind: "permission"}}
+	e.sched.mu.Unlock()
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
 	mu.Lock()
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 	waitFor(t, "the move's claim", func() bool {
@@ -498,10 +506,29 @@ func testExitDuringFailedMove(t *testing.T, probeFails bool) {
 		if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || got.Status.Terminal() {
 			t.Fatalf("run = %+v, %v; want it live until the runtime answers", got, err)
 		}
+		// The container exited: nobody can answer its request.
+		if _, held := e.sched.InputState(run.ID); !held {
+			t.Fatal("the exited container's request is not held while the runtime cannot be read")
+		}
 		e.rt.setWaitError(nil)
 	}
 	if got := e.waitStoreStatus(t, run.ID, domain.RunFailed); !strings.HasPrefix(got.Reason, exitedFailedReasonPrefix) {
 		t.Fatalf("reason %q, want the exit", got.Reason)
+	}
+	// The final status clears the request; nothing announced it before.
+	for {
+		select {
+		case ev := <-sub.Events():
+			p, ok := ev.Payload.(events.RunInputPayload)
+			if ok && len(p.PendingInputs) != 0 {
+				t.Fatalf("published %+v: the exited container's request was announced again", p.PendingInputs)
+			}
+			if ok {
+				return
+			}
+		case <-time.After(waitTimeout):
+			t.Fatal("the final status did not clear the request")
+		}
 	}
 }
 
@@ -845,18 +872,209 @@ func TestMoveKeepsOnlyTheReplacementsLimit(t *testing.T) {
 		t.Fatalf("old container's report: err %v, mark %q; want it ignored", err, marked())
 	}
 	e.sched.mu.Lock()
-	entry.moveFrom = "old"
+	entry.replacing = true
 	e.sched.mu.Unlock()
 	limit.SessionID = "sess-2"
 	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil || marked() != limit.Reason {
 		t.Fatalf("replacement's report: err %v, mark %q; want %q", err, marked(), limit.Reason)
 	}
 	e.sched.mu.Lock()
-	entry.moving = false
+	entry.moving, entry.replacing = false, false
 	session := entry.agentSessionID
 	e.sched.mu.Unlock()
 	if session != "sess-2" {
 		t.Fatalf("session after the replacement's report = %q, want the one it reported", session)
+	}
+}
+
+// A request the replacement's agent opens before its terminal attaches is
+// the run's, while a report that reaches the scheduler from the replaced
+// container during the move is still refused. On the VM runtime the
+// replacement has the replaced container's id.
+func TestMoveTakesARequestTheReplacementOpensBeforeItsTerminalAttaches(t *testing.T) {
+	t.Parallel()
+	for _, runtimeName := range []string{"docker", "vm"} {
+		t.Run(runtimeName, func(t *testing.T) {
+			t.Parallel()
+			testMoveTakesTheReplacementsRequest(t, runtimeName == "vm")
+		})
+	}
+}
+
+func testMoveTakesTheReplacementsRequest(t *testing.T, sameID bool) {
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	e.share(t)
+	e.rt.mu.Lock()
+	e.rt.idByName = sameID
+	e.rt.mu.Unlock()
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	old := e.rt.byName(string(run.ID)).id
+	request := permissionInput("open")
+	late := make(chan error, 2)
+	var created, destroyed atomic.Bool
+	e.rt.createHook = func() {
+		if !created.Swap(true) {
+			late <- e.sched.ReportAgentState(context.Background(), run.ID, request)
+		}
+	}
+	opened := make(chan error, 1)
+	e.rt.mu.Lock()
+	e.rt.destroyHook = func(id runtime.ID) {
+		if id == old && !destroyed.Swap(true) {
+			late <- e.sched.ReportAgentState(context.Background(), run.ID, request)
+		}
+	}
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		opened <- e.sched.ReportAgentState(context.Background(), run.ID, request)
+		return e.rt.Attach(ctx, id)
+	}
+	e.rt.mu.Unlock()
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	e.assertMovedToOwner(t, run.ID, notes)
+	if replacement := e.rt.byName(string(run.ID)).id; (replacement == old) != sameID {
+		t.Fatalf("replacement id %q, replaced %q; want them the same only on the VM runtime", replacement, old)
+	}
+	for range 2 {
+		if err := <-late; err == nil || !strings.Contains(err.Error(), "no longer active") {
+			t.Fatalf("the replaced container's report during the move: %v, want it refused", err)
+		}
+	}
+	if err := <-opened; err != nil {
+		t.Fatalf("the replacement's request before its terminal attached: %v", err)
+	}
+	waitFor(t, "the move to end", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && !entry.moving && !entry.finalizing
+	})
+	want := domain.RunInputRequest{ID: "permission-1", SessionID: "session-1", Kind: "permission"}
+	if got := e.sched.PendingInputs(run.ID); !slices.Equal(got, []domain.RunInputRequest{want}) {
+		t.Fatalf("open requests after the move = %+v, want the replacement's", got)
+	}
+	waitFor(t, "the session needing a member", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && row.Activity == domain.ActivityNeedsYou
+	})
+	// The request is published once, however long it stays open; closing
+	// it publishes the list without it.
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, permissionInput("close")); err != nil {
+		t.Fatal(err)
+	}
+	published := 0
+	for {
+		select {
+		case ev := <-sub.Events():
+			p, ok := ev.Payload.(events.RunInputPayload)
+			switch {
+			case !ok:
+			case slices.Contains(p.PendingInputs, want):
+				published++
+			case published > 0:
+				if published != 1 {
+					t.Fatalf("the replacement's request was published %d times, want once", published)
+				}
+				return
+			}
+		case <-time.After(waitTimeout):
+			t.Fatal("the closed request was not published")
+		}
+	}
+}
+
+// A Standard replacement that opens a request and then stops on its own
+// usage limit before the move lets the run go closes the request: with no
+// account left the run parks with nothing for a member to answer.
+func TestMoveKeepsTheClearOfAReplacementThatHitsItsLimit(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	e.share(t)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	reported := make(chan error, 1)
+	e.rt.mu.Lock()
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		reported <- errors.Join(
+			e.sched.ReportAgentState(context.Background(), run.ID, permissionInput("open")),
+			e.sched.ReportAgentState(context.Background(), run.ID, limit))
+		return e.rt.Attach(ctx, id)
+	}
+	e.rt.mu.Unlock()
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	e.assertMovedToOwner(t, run.ID, notes)
+	if err := <-reported; err != nil {
+		t.Fatalf("the replacement's reports: %v", err)
+	}
+	if got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention); !strings.HasPrefix(got.Reason, usageLimitReason) {
+		t.Fatalf("reason %q, want the usage limit", got.Reason)
+	}
+	if got := e.sched.PendingInputs(run.ID); len(got) != 0 {
+		t.Fatalf("open requests after the replacement's limit = %+v, want none", got)
+	}
+}
+
+// A request list the replaced Enhanced agent sends after the replacement's
+// agent opened a request, as its close does once its callbacks outlast the
+// stop grace, does not clear the replacement's request.
+func TestMoveIgnoresTheReplacedEnhancedAgentsRequests(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	old := e.sched.acp.current(run.ID)
+	want := domain.RunInputRequest{ID: "permission-1", SessionID: "session-1", Kind: "permission"}
+	kept := make(chan []domain.RunInputRequest, 1)
+	e.rt.mu.Lock()
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		if err := e.sched.ReportAgentState(context.Background(), run.ID, permissionInput("open")); err != nil {
+			panic(err)
+		}
+		e.sched.acp.inputs(run.ID, old, nil)
+		e.sched.mu.Lock()
+		kept <- slices.Clone(e.sched.runs[run.ID].pendingInputs)
+		e.sched.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
+	e.rt.mu.Unlock()
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	e.assertMovedToOwner(t, run.ID, notes)
+	if got := <-kept; !slices.Equal(got, []domain.RunInputRequest{want}) {
+		t.Fatalf("open requests after the replaced agent's list = %+v, want the replacement's", got)
 	}
 }
 
@@ -871,16 +1089,6 @@ func TestBackgroundRunMovedToAnAccountThatRefusesItsModelEnds(t *testing.T) {
 	e.share(t)
 	writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
 	e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
-	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		c, err := e.rt.get(id)
-		if err != nil {
-			return 1, "", err
-		}
-		if strings.Join(argv, " ") == "/bin/sh -c kill -USR2 1" {
-			c.exitNow(1)
-		}
-		return 0, "", nil
-	}
 	var creates atomic.Int32
 	e.rt.createHook = func() {
 		if creates.Add(1) == 2 {
@@ -902,6 +1110,34 @@ func TestBackgroundRunMovedToAnAccountThatRefusesItsModelEnds(t *testing.T) {
 		if slices.Contains(exec.agent.Methods(), acp.AgentMethodSessionPrompt) {
 			t.Fatal("the continuation ran on the agent's default model")
 		}
+	}
+}
+
+// A Background run moved off a usage limit to an account whose agent cannot
+// be opened ends failed with the reason, not Working.
+func TestBackgroundRunMovedToAnAgentThatCannotOpenEnds(t *testing.T) {
+	t.Parallel()
+	e, rt, notes := newFallbackEnv(t, func(cfg *Config) {
+		cfg.Harnesses["codex"] = HarnessSpec{HeadlessArgs: []string{"fake-agent", "-p", "{task}"}, ACPArgs: []string{"acp-mock"}}
+	})
+	e.share(t)
+	writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
+	e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	var creates atomic.Int32
+	e.rt.createHook = func() {
+		if creates.Add(1) == 2 {
+			rt.mu.Lock()
+			rt.startErr = errors.New("start acp-mock: exec: no such file")
+			rt.mu.Unlock()
+		}
+	}
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, acpmock.PromptUsageLimit, "codex", domain.LaunchHeadless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.Contains(got.Reason, "no such file") {
+		t.Fatalf("reason %q, want the failed open", got.Reason)
 	}
 }
 
@@ -929,7 +1165,7 @@ func TestRestartSettlesAnInterruptedAccountMove(t *testing.T) {
 			if err = e.sched.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = e.db.SetRunAccount(t.Context(), run.ID, e.owner.ID, usageLimitSegment, time.Now()); err != nil {
+			if _, err = e.db.SetRunAccount(t.Context(), run.ID, domain.AccountOf(e.owner.ID), false, usageLimitSegment, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			sc, err := e.sched.readSidecar(run.ID)
@@ -1484,5 +1720,103 @@ func TestNoFallbackReason(t *testing.T) {
 		if got := noFallbackReason("Ada", tc.harness, tc.measured, ada); got != "Usage limit reached on Ada's account; "+tc.want {
 			t.Errorf("%s %v: %q, want the reason to end %q", tc.harness, tc.measured, got, tc.want)
 		}
+	}
+}
+
+// A move records its target only while the run's members may still use
+// that login: Grace turning her default login off for shares after the move
+// chose it, while the old container goes, fails the move, and the run stays
+// recorded on the account it ran on. Turning it automatic off governs the
+// next choice, not the move in flight, which carries on.
+func TestMoveIsNotRecordedOnALoginTurnedOffMeanwhile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		turn  func(db store.Store, owner domain.MemberID) error
+		moves bool
+	}{
+		{name: "off for shares", turn: func(db store.Store, owner domain.MemberID) error {
+			return db.SetAgentLoginShared(context.Background(), owner, "claude", domain.DefaultLogin, false)
+		}},
+		{name: "automatic off", moves: true, turn: func(db store.Store, owner domain.MemberID) error {
+			return db.SetAgentLoginAutomatic(context.Background(), owner, "claude", domain.DefaultLogin, false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _, notes := newFallbackEnv(t, enhancedClaude)
+			e.share(t)
+			if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+			var turnedOff atomic.Bool
+			old := e.rt.byName(string(run.ID)).id
+			e.rt.mu.Lock()
+			e.rt.destroyHook = func(id runtime.ID) {
+				if id == old && turnedOff.CompareAndSwap(false, true) {
+					if setErr := tc.turn(e.db, e.owner.ID); setErr != nil {
+						panic(setErr)
+					}
+				}
+			}
+			e.rt.mu.Unlock()
+			_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+			if tc.moves {
+				e.assertMovedToOwner(t, run.ID, notes)
+				if !turnedOff.Load() {
+					t.Fatal("the switch was not turned while the old container went")
+				}
+				return
+			}
+			waitFor(t, "the move to give up", func() bool {
+				row, getErr := e.db.GetRun(t.Context(), run.ID)
+				if getErr == nil && row.Status.Terminal() && !strings.Contains(row.Reason, "not shared with you") {
+					t.Fatalf("run %s (%q), hook ran %v; want the move refused for the login", row.Status, row.Reason, turnedOff.Load())
+				}
+				return turnedOff.Load() && getErr == nil && strings.Contains(row.Reason, "not shared with you")
+			})
+			got, err := e.db.GetRun(t.Context(), run.ID)
+			if err != nil || got.AccountMemberID != e.member.ID || len(notes.all()) != 0 {
+				t.Fatalf("run %s on %s (%q), notes %v, %v; want it left on Ada's account", got.Status, got.AccountMemberID, got.Reason, notes.all(), err)
+			}
+			if segments, err := e.db.ListRunAccountSegments(t.Context(), run.ID); err != nil || len(segments) != 0 {
+				t.Fatalf("segments = %+v, %v; want no move recorded", segments, err)
+			}
+		})
+	}
+}
+
+// A move onto the home's own default login, whose kind cannot be read
+// beside an added login, is recorded: whether it is billed per use is read
+// before the old container goes, and an unreadable kind is not.
+func TestAMoveOntoAnUnreadableDefaultLoginIsRecorded(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 100}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	writeHomeFile(t, e.adaHome, ".claude.json", `{"primaryApiKey":"test-not-a-key-of-ada"`)
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	waitFor(t, "the move to Ada's account", func() bool {
+		row, getErr := e.db.GetRun(t.Context(), run.ID)
+		if getErr == nil && row.Status.Terminal() {
+			t.Fatalf("run %s (%q); want it moved to Ada's default login", row.Status, row.Reason)
+		}
+		return getErr == nil && row.AccountMemberID == e.member.ID
+	})
+	if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || got.AccountLoginPerUse {
+		t.Fatalf("moved run marked billed per use %v, %v; want not", got.AccountLoginPerUse, err)
 	}
 }

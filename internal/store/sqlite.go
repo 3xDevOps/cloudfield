@@ -21,10 +21,16 @@ import (
 
 // DB is the SQLite-backed Store implementation.
 type DB struct {
-	db *sql.DB
+	db     *sql.DB
+	spares bool
 }
 
 var _ Store = (*DB)(nil)
+
+// WithSpares returns a handle on the same database whose run snapshot reads,
+// GetRun and the run lists, include spare runs. Only the scheduler, which
+// owns spares, takes this handle.
+func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true} }
 
 // Open opens (creating if necessary) the SQLite database at path, enables
 // foreign keys and WAL, and applies any pending migrations. The file is
@@ -61,6 +67,21 @@ func Open(path string) (*DB, error) {
 	if err := migrate(db); err != nil {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
+	}
+	return &DB{db: db}, nil
+}
+
+// OpenReadOnly opens the database at path for reading alone: it creates
+// nothing and applies no migration, so a command may read the database of a
+// running server of another version. A table that server has not created
+// is that query's error.
+func OpenReadOnly(path string) (*DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	db, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
 	return &DB{db: db}, nil
 }
@@ -138,6 +159,14 @@ func mapConstraint(err, fkErr error) error {
 		}
 	}
 	return err
+}
+
+// IsInterrupted reports whether err is SQLITE_INTERRUPT. The driver interrupts
+// a statement when its context ends, and a later rows.Next can return the
+// interrupt instead of the context's error.
+func IsInterrupted(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_INTERRUPT
 }
 
 // normalizePublicKey canonicalizes an authorized_keys line to
@@ -223,8 +252,8 @@ func (d *DB) CreateWorkspace(ctx context.Context, w *domain.Workspace) error {
 	// another process, such as aether-server member role, cannot land
 	// between a caller's check and the workspace it creates.
 	res, err := d.db.ExecContext(ctx,
-		`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id)
-		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+		`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions)
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1
 		 WHERE ?8 = '' OR EXISTS (SELECT 1 FROM members
 		 	WHERE id = ?8 AND role IN ('admin', 'super_admin') AND pending = 0 AND merged_into = '')`,
 		id, w.Name, createdAt, string(environment), baseBranch, w.SteerOthers, w.Origin, w.OwnerID,
@@ -237,7 +266,7 @@ func (d *DB) CreateWorkspace(ctx context.Context, w *domain.Workspace) error {
 	} else if n == 0 {
 		return fmt.Errorf("store: create workspace: %w: %s is not an approved admin or super admin", ErrConflict, w.OwnerID)
 	}
-	w.ID, w.CreatedAt, w.Environment, w.BaseBranch = domain.WorkspaceID(id), ts, envDef, baseBranch
+	w.ID, w.CreatedAt, w.Environment, w.BaseBranch, w.Questions = domain.WorkspaceID(id), ts, envDef, baseBranch, true
 	return nil
 }
 
@@ -247,7 +276,7 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*domain.Workspace, erro
 		environment string
 		createdAt   int64
 	)
-	if err := row.Scan(&w.ID, &w.Name, &createdAt, &environment, &w.BaseBranch, &w.SteerOthers, &w.Origin, &w.OwnerID); err != nil {
+	if err := row.Scan(&w.ID, &w.Name, &createdAt, &environment, &w.BaseBranch, &w.SteerOthers, &w.Origin, &w.OwnerID, &w.Questions, &w.Knowledge); err != nil {
 		return nil, err
 	}
 	if environment != "" && environment != "{}" {
@@ -259,7 +288,7 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*domain.Workspace, erro
 	return &w, nil
 }
 
-const workspaceCols = `id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id`
+const workspaceCols = `id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions, knowledge`
 
 func (d *DB) GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
 	w, err := scanWorkspace(d.db.QueryRowContext(ctx,
@@ -306,6 +335,26 @@ func (d *DB) UpdateWorkspace(ctx context.Context, w *domain.Workspace) error {
 		err = fmt.Errorf("store: update workspace: %w", mapConstraint(err, ErrNotFound))
 	} else if err == nil {
 		w.Environment, w.BaseBranch = envDef, baseBranch
+	}
+	return err
+}
+
+// SetWorkspaceQuestions turns the workspace's questions on or off and
+// records that by chose it.
+func (d *DB) SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool, by domain.MemberID) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET questions = ?, questions_set_at = ?, questions_set_by = ? WHERE id = ?`,
+		on, time.Now().UnixNano(), by, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set workspace questions: %w", err)
+	}
+	return err
+}
+
+// SetWorkspaceKnowledge turns the workspace's knowledge switch on or off.
+func (d *DB) SetWorkspaceKnowledge(ctx context.Context, id domain.WorkspaceID, on bool) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET knowledge = ? WHERE id = ?`, on, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set workspace knowledge: %w", err)
 	}
 	return err
 }
@@ -601,12 +650,16 @@ func insertMember(ctx context.Context, q execer, m *domain.Member) error {
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", err)
 	}
-	if _, err := q.ExecContext(ctx,
+	err = notFoundOnZeroRows(q.ExecContext(ctx,
 		`INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at, image, git_name, git_email)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE ?3 = '' OR `+keyFree("members", "?3"),
 		id, m.DisplayName, key, m.TailnetLogin, m.Pending, m.Color, m.Role, createdAt, m.Image,
 		m.GitName, m.GitEmail,
-	); err != nil {
+	))
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("store: create member: %w", ErrKeyHeld)
+	}
+	if err != nil {
 		return fmt.Errorf("store: create member: %w", mapConstraint(err, ErrNotFound))
 	}
 	m.ID, m.PublicKey, m.CreatedAt = domain.MemberID(id), key, ts
@@ -783,11 +836,21 @@ func (d *DB) UpdateMember(ctx context.Context, m *domain.Member) error {
 	if err != nil {
 		return err
 	}
+	// A key the member already has is not checked again.
 	err = notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE members SET display_name = ?, public_key = ?, tailnet_login = ?, pending = ?,
-		 color = ?, role = ?
-		 WHERE id = ?`,
+		`UPDATE members SET display_name = ?1, public_key = ?2, tailnet_login = ?3, pending = ?4,
+		 color = ?5, role = ?6
+		 WHERE id = ?7 AND (?2 = '' OR public_key = ?2 OR `+keyFree("members", "?2")+`)`,
 		m.DisplayName, key, m.TailnetLogin, m.Pending, m.Color, m.Role, m.ID))
+	if errors.Is(err, ErrNotFound) {
+		var exists bool
+		if qerr := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE id = ?)`, m.ID).Scan(&exists); qerr != nil {
+			return fmt.Errorf("store: update member: %w", qerr)
+		}
+		if exists {
+			return fmt.Errorf("store: update member: %w", ErrKeyHeld)
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			err = fmt.Errorf("store: update member: %w", mapConstraint(err, ErrNotFound))

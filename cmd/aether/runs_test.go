@@ -146,7 +146,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	r := protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention", Activity: "needs-you", Reason: "needs input: which build dir?",
 		Branch: "aether/run-x", PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}},
 		Harness: "claude", Mode: "acp", Model: "opus", ParentRunID: "r0", RootRunID: "r0", ChildPurpose: "fix the build", Detached: true, Children: "off",
-		UnackedMessages: 2, OldestUnackedAt: &oldest, ControllerMemberID: "m1",
+		UnackedMessages: 2, OldestUnackedAt: &oldest, ControllerMemberID: "m1", Stalled: "owed-wake", NeedsYouSince: &oldest,
 		WaitConditions: []protocol.WaitCondition{{ID: "wat-1", Spec: "pr:acme/app#7:checks", Kind: protocol.WaitKindPRChecks, State: "resolved", Outcome: "failed"}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunGet:        {result: protocol.RunResult{Run: r}},
@@ -167,7 +167,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	}
 	want := map[string]any{
 		"id": "r1", "workspace_id": "ws1", "workspace": "demo", "status": "Needs you", "state": "needs-attention",
-		"reason": "needs input: which build dir?", "branch": "aether/run-x",
+		"reason": "needs input: which build dir?", "stalled": "owed-wake", "needs_you_since": oldest, "branch": "aether/run-x",
 		"pending_inputs": []any{map[string]any{"kind": "permission", "request_id": "req-1", "options": []any{
 			map[string]any{"id": "allow-1", "label": "Allow once", "kind": "allow_once"},
 			map[string]any{"id": "reject-1", "label": "Reject", "kind": "reject_once"},
@@ -194,7 +194,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	for _, line := range []string{"agent       claude\n", "mode        enhanced\n", "parent      r0 (detached)\n",
 		"mail        2 not acknowledged, oldest sent 2026-11-26T10:00:00Z\n", "controller  Ada\n", "until       wat-1 pr:acme/app#7:checks failed\n",
 		"report      blocked: no build dir\n", "pending     permission req-1\n",
-		"r1 permission req-1: Run rm -rf build\n", "  aether answer r1 req-1 allow-1    # Allow once\n", "  aether answer r1 req-1 reject-1    # Reject\n"} {
+		"r1 permission req-1: Run rm -rf build\n", named("  cloudfield answer r1 req-1 allow-1    # Allow once\n"), named("  cloudfield answer r1 req-1 reject-1    # Reject\n")} {
 		if !strings.Contains(text, line) {
 			t.Errorf("runs <id> = %q, want the line %q", text, line)
 		}
@@ -253,19 +253,19 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 		protocol.MethodAttentionList: attention,
 	})
 	var stdout, stderr bytes.Buffer
-	if err := listRuns(c, &stdout, &stderr, false, false, false); err != nil {
+	if err := listRuns(c, &stdout, &stderr, false, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if attention.params() != nil {
 		t.Error("sessions without --needs-you called attention.list")
 	}
-	if got, want := stderr.String(), "\n2 sessions are waiting for a member: aether sessions --needs-you\n"; got != want {
+	if got, want := stderr.String(), named("\n2 sessions are waiting for a member: cloudfield sessions --needs-you\n"); got != want {
 		t.Errorf("sessions stderr = %q, want %q", got, want)
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	if err := listRuns(c, &stdout, &stderr, true, false, false); err != nil {
+	if err := listRuns(c, &stdout, &stderr, true, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	wantTable := "ID  STATUS     AGENT   MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE   TASK\n" +
@@ -276,9 +276,9 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	}
 	wantNeeds := "\n" +
 		"r2 permission req-1: Run rm -rf build\n" +
-		"  aether answer r2 req-1 allow-1    # Allow once\n" +
-		"  aether answer r2 req-1 reject-1    # Reject\n" +
-		"r5 waits on another member; aether sessions r5 shows its state\n"
+		named("  cloudfield answer r2 req-1 allow-1    # Allow once\n") +
+		named("  cloudfield answer r2 req-1 reject-1    # Reject\n") +
+		named("r5 waits on another member; cloudfield sessions r5 shows its state\n")
 	if got := stderr.String(); got != wantNeeds {
 		t.Errorf("sessions --needs-you stderr = %q, want %q", got, wantNeeds)
 	}
@@ -339,5 +339,64 @@ func TestASubsessionOutcomeReadsAsItsParents(t *testing.T) {
 	}
 	if needsYou(protocol.Run{ID: "leaf", ParentRunID: "lead", Status: "needs-attention", Activity: "failed", OutcomeUnseen: true}) {
 		t.Error("a subsession's failure needs someone")
+	}
+}
+
+func TestRenderRunsNamesTheLoginASessionIsOn(t *testing.T) {
+	runs := []protocol.Run{
+		{ID: "r1", Status: "running", Activity: "working", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", AccountLogin: "lgn-test1", AccountLoginName: "work", Title: "On work", Task: "one"},
+		{ID: "r2", Status: "running", Activity: "working", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", AccountLogin: "lgn-test2", Title: "Removed", Task: "two"},
+		{ID: "r3", Status: "running", Activity: "working", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "Default", Task: "three"},
+	}
+	var buf bytes.Buffer
+	if err := renderRuns(&buf, io.Discard, runs, func(id string) string { return id }, map[string]string{}, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "ID  STATUS   AGENT   MODE  MEMBER  ACCOUNT              PARENT  MAIL  OVERLAP  TITLE    TASK\n" +
+		"r1  Working  claude        m1      m1, login work                              On work  one\n" +
+		"r2  Working  claude        m1      m1, login lgn-test2                         Removed  two\n" +
+		"r3  Working  claude        m1      m1                                          Default  three\n"
+	if buf.String() != want {
+		t.Errorf("renderRuns =\n%s\nwant\n%s", buf.String(), want)
+	}
+}
+
+func TestRunViewCarriesTheLoginASessionIsOn(t *testing.T) {
+	for _, tc := range []struct {
+		run  protocol.Run
+		json map[string]any
+		line string
+	}{
+		{protocol.Run{ID: "r1", Status: "running", AccountMemberID: "m1", AccountLogin: "lgn-test1", AccountLoginName: "console", AccountLoginPerUse: true},
+			map[string]any{"account_login": "lgn-test1", "account_login_name": "console", "account_login_per_use": true},
+			"login      console (lgn-test1), billed per use\n"},
+		{protocol.Run{ID: "r2", Status: "running", AccountMemberID: "m1", AccountLogin: "lgn-test2"},
+			map[string]any{"account_login": "lgn-test2"},
+			"login      lgn-test2\n"},
+		{protocol.Run{ID: "r3", Status: "needs-attention", Reason: "turn interrupted", Warning: "Codex dismissed questions that could not be recorded for you to see: no space left on device"},
+			map[string]any{"reason": "turn interrupted", "warning": "Codex dismissed questions that could not be recorded for you to see: no space left on device"},
+			"warning    Codex dismissed questions that could not be recorded for you to see: no space left on device\n"},
+	} {
+		v := viewOf(tc.run, "demo", nil, nil)
+		var buf bytes.Buffer
+		if err := writeJSON(&buf, v); err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		for k, want := range tc.json {
+			if got[k] != want {
+				t.Errorf("sessions %s --json %s = %v, want %v", tc.run.ID, k, got[k], want)
+			}
+		}
+		buf.Reset()
+		if err := printRunView(&buf, v, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), tc.line) {
+			t.Errorf("sessions %s =\n%s\nwant the line %q", tc.run.ID, buf.String(), tc.line)
+		}
 	}
 }

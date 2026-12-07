@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,9 +243,18 @@ type fakeRuns struct {
 	inputs  map[domain.RunID][]domain.RunInputRequest
 	pending map[domain.RunID][]acphost.Request
 	paused  map[domain.RunID]bool
+	// held is a hold other than a pause, such as a move's claim.
+	held map[domain.RunID]bool
+	// afterState runs once, at the next InputState, after it read.
+	afterState atomic.Pointer[func()]
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.inputs[run]
@@ -256,10 +266,30 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return f.pending[run]
 }
 
+func (f *fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall { return "" }
+func (f *fakeRuns) UsageLimited(domain.RunID) bool                        { return false }
+
 func (f *fakeRuns) Paused(run domain.RunID) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.paused[run]
+}
+
+func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	inputs := f.PendingInputs(run)
+	f.mu.Lock()
+	held := f.paused[run] || f.held[run]
+	f.mu.Unlock()
+	if hook := f.afterState.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return inputs, held
+}
+
+func (f *fakeRuns) hold(run domain.RunID, held bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held[run] = held
 }
 
 func (f *fakeRuns) pause(run domain.RunID, paused bool) {
@@ -307,9 +337,9 @@ func (h *harness) quiet(member *domain.Member) {
 	}
 }
 
-func (h *harness) level(member *domain.Member, level string) {
+func (h *harness) notifyAll(member *domain.Member) {
 	h.t.Helper()
-	if _, err := h.svc.SetPrefs(h.ctx, member.ID, protocol.NotifyPrefs{Level: level}); err != nil {
+	if _, err := h.svc.SetPrefs(h.ctx, member.ID, protocol.NotifyPrefs{Level: protocol.NotifyAll}); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -440,7 +470,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
 	h := &harness{t: t, ctx: ctx, path: filepath.Join(t.TempDir(), "aether.db"), clock: &clock{},
-		runs: &fakeRuns{inputs: map[domain.RunID][]domain.RunInputRequest{}, pending: map[domain.RunID][]acphost.Request{}, paused: map[domain.RunID]bool{}}}
+		runs: &fakeRuns{inputs: map[domain.RunID][]domain.RunInputRequest{}, pending: map[domain.RunID][]acphost.Request{}, paused: map[domain.RunID]bool{}, held: map[domain.RunID]bool{}}}
 	db, err := storetest.Open(h.path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -688,6 +718,9 @@ func TestRunNeedsAreNotifiedOncePerNeedAndFinishWordsStayApart(t *testing.T) {
 	h.status(run, domain.RunRunning, domain.ActivityWaitingCI, "waiting for CI")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityAnswered, "answered")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityWaiting, "turn ended without a report")
+	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
+	// A message behind a turn is shown in Needs you and announced to nobody.
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.WaitBrokenReasonPrefix+"a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress"+domain.InterruptOrWait)
 	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
 	h.settle()
 	if got := h.notices(w.ID); len(got) != 0 {
@@ -1092,6 +1125,40 @@ func TestConcurrentEvaluatorsRecordOneNotice(t *testing.T) {
 	}
 }
 
+func TestARequestClosedDuringAReadIsNotReadAsAStatusNeed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	run := h.run(h.ada, "Clean the build")
+	w := h.watch(h.ada, runTarget(run)).Watch
+	h.runs.request(run.ID, "p1", "permission", "rm -rf build")
+	if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.evaluate(h.ctx, w.ID); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	h.settle()
+	// The scheduler closes the request and moves the row in one step; it
+	// lands after the evaluation read the row and before it reads requests.
+	closeRequest := func() {
+		h.runs.answer(run.ID)
+		if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "", domain.ActivityWorking, nil, nil); err != nil {
+			t.Errorf("UpdateRunStatus: %v", err)
+		}
+	}
+	h.runs.beforeInputs.Store(&closeRequest)
+	if err := h.svc.evaluate(h.ctx, w.ID); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if h.runs.beforeInputs.Load() != nil {
+		t.Fatal("the evaluation never read the requests")
+	}
+	want := []string{protocol.WatchNeedsYou + ": Permission requested: rm -rf build"}
+	if got := bodies(h.notices(w.ID)); !slices.Equal(got, want) {
+		t.Fatalf("notices = %q, want %q", got, want)
+	}
+}
+
 func TestNeedAnsweredBeforeThePushIsDropped(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -1121,7 +1188,7 @@ func TestNeedAnsweredBeforeThePushIsDropped(t *testing.T) {
 func TestDeliveredNeedIsWithdrawnWhenItEnds(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.level(h.bob, protocol.NotifyAll)
+	h.notifyAll(h.bob)
 	phone := h.subscribe(h.bob)
 	run := h.run(h.ada, "Rotate the keys")
 	w := h.watch(h.bob, runTarget(run)).Watch
@@ -1143,6 +1210,92 @@ func TestDeliveredNeedIsWithdrawnWhenItEnds(t *testing.T) {
 	if n := phone.received.Load(); n != 3 {
 		t.Fatalf("device received %d pushes, want the need, its withdrawal and the finish", n)
 	}
+}
+
+// A move's claim holds a run's needs while they can still come back: its
+// delivered push stays, and a request still open when the claim is given
+// up is not announced twice.
+func TestADeliveredNeedOutlastsAHold(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.bob)
+	run := h.run(h.ada, "Rotate the keys")
+	w := h.watch(h.bob, runTarget(run)).Watch
+	h.runs.ask(run.ID, "q1", "Rotate prod too?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.eventually("the push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusDelivered })
+
+	h.runs.hold(run.ID, true)
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	if s := h.pushStatus(w.ID); s != protocol.WatchStatusDelivered {
+		t.Fatalf("push during the hold = %s, want it still delivered", s)
+	}
+	h.runs.hold(run.ID, false)
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	if s, got := h.pushStatus(w.ID), phone.received.Load(); s != protocol.WatchStatusDelivered || got != 1 {
+		t.Fatalf("after the hold: push %s, device received %d; want the one notice's push, delivered once", s, got)
+	}
+}
+
+// A move's claim that starts or ends while a queued push is checked does
+// not change what the check read: the push is sent when the read found the
+// need, and stays queued when it found the needs held.
+func TestAQueuedPushIsCheckedOnOneRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		held bool
+		want string
+	}{"claim starts after the read": {false, protocol.WatchStatusDelivered}, "claim ends after the read": {true, protocol.WatchStatusHeldQuiet}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.subscribe(h.ada)
+			h.quiet(h.ada)
+			run := h.run(h.bob, "Moving mid-question")
+			w := h.watch(h.ada, runTarget(run)).Watch
+			h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: keep going?")
+			h.eventually("the held push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+			h.queued(h.ada.ID, 1)
+			h.runs.hold(run.ID, tc.held)
+			h.settle()
+			flip := func() { h.runs.hold(run.ID, !tc.held) }
+			h.runs.afterState.Store(&flip)
+			h.digest(h.ada.ID)
+			if s := h.pushStatus(w.ID); s != tc.want {
+				t.Fatalf("push = %s, want %s", s, tc.want)
+			}
+		})
+	}
+}
+
+// A move's claim that ends between a watch's read of a run and its
+// withdrawal of a delivered question leaves the question's push, as the
+// read found the needs held. Answered later, the push is cleared.
+func TestAClaimEndingAfterTheReadKeepsADeliveredQuestion(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.bob)
+	run := h.run(h.ada, "Rotate the keys")
+	w := h.watch(h.bob, runTarget(run)).Watch
+	h.runs.ask(run.ID, "q1", "Rotate prod too?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.eventually("the push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusDelivered })
+
+	h.runs.hold(run.ID, true)
+	h.settle()
+	release := func() { h.runs.hold(run.ID, false) }
+	h.runs.afterState.Store(&release)
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	if s := h.pushStatus(w.ID); s != protocol.WatchStatusDelivered {
+		t.Fatalf("push after the claim ended = %s, want it still delivered", s)
+	}
+	h.runs.answer(run.ID)
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{}})
+	h.eventually("the withdrawal", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusWithdrawn })
+	h.eventually("the clear on the device", func() bool { return phone.received.Load() == 2 })
 }
 
 func TestEveryOpenRequestIsItsOwnNeed(t *testing.T) {
@@ -1387,26 +1540,33 @@ func TestPushResultsAreTheDevicesOwn(t *testing.T) {
 	}
 }
 
-func TestPushOfAPausedRunWaitsForItsResumption(t *testing.T) {
+// A push queued for a run whose needs are held, by a pause or by a move's
+// claim, waits for the hold to end.
+func TestPushOfAHeldRunWaitsForTheHoldToEnd(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	h.subscribe(h.ada)
-	h.quiet(h.ada)
-	run := h.run(h.bob, "Paused mid-question")
-	w := h.watch(h.ada, runTarget(run)).Watch
-	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: keep going?")
-	h.eventually("the held push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
-	h.queued(h.ada.ID, 1)
+	for name, hold := range map[string]func(*fakeRuns, domain.RunID, bool){"paused": (*fakeRuns).pause, "held": (*fakeRuns).hold} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.subscribe(h.ada)
+			h.quiet(h.ada)
+			run := h.run(h.bob, "Held mid-question")
+			w := h.watch(h.ada, runTarget(run)).Watch
+			h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: keep going?")
+			h.eventually("the held push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+			h.queued(h.ada.ID, 1)
 
-	h.runs.pause(run.ID, true)
-	h.digest(h.ada.ID)
-	if s := h.pushStatus(w.ID); s != protocol.WatchStatusHeldQuiet {
-		t.Fatalf("push while the run is paused = %s, want it still queued", s)
-	}
-	h.runs.pause(run.ID, false)
-	h.digest(h.ada.ID)
-	if s := h.pushStatus(w.ID); s != protocol.WatchStatusDelivered {
-		t.Fatalf("push after resumption = %s, want delivered", s)
+			hold(h.runs, run.ID, true)
+			h.digest(h.ada.ID)
+			if s := h.pushStatus(w.ID); s != protocol.WatchStatusHeldQuiet {
+				t.Fatalf("push while the run is %s = %s, want it still queued", name, s)
+			}
+			hold(h.runs, run.ID, false)
+			h.digest(h.ada.ID)
+			if s := h.pushStatus(w.ID); s != protocol.WatchStatusDelivered {
+				t.Fatalf("push after the hold = %s, want delivered", s)
+			}
+		})
 	}
 }
 
@@ -1548,7 +1708,7 @@ func TestTheLevelBatchesWhatDoesNotBlock(t *testing.T) {
 		t.Fatalf("push of the end = %+v, want delivered in the digest", d)
 	}
 
-	h.level(h.ada, protocol.NotifyAll)
+	h.notifyAll(h.ada)
 	c := h.run(h.bob, "Ends at once")
 	wc := h.watch(h.ada, runTarget(c)).Watch
 	h.status(c, domain.RunInterrupted, "", "")

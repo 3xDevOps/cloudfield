@@ -91,6 +91,8 @@ func TestNativeSilentWorkingHeartbeat(t *testing.T) {
 					e.sched.mu.Unlock()
 				}
 				for _, report := range checkpoint.Reports {
+					// As coord's run.report does.
+					report.Reason = agentstatus.StateReason(report.State, report.TurnEnd, report.Tasks, report.UsageLimit, report.Reason)
 					if err := e.sched.ReportAgentState(t.Context(), run.ID, report); err != nil {
 						t.Fatalf("%s report: %v", checkpoint.Phase, err)
 					}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -131,9 +132,14 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	ctx = context.WithoutCancel(ctx)
 	s.publishMode(ctx, entry, actor, events.RunModePayload{Mode: mode, Previous: from, Switching: mode, Reason: "Switching to " + modeName(mode) + "…"})
 	sw := modeSwitch{s: s, c: c, entry: entry, run: r, profile: profile, cid: cid, session: session}
-	if mode == domain.LaunchTUI {
+	// Before either agent stops: a context file that cannot be taken out
+	// refuses the switch with the session as it was. The new mode's open
+	// writes it again.
+	switch err = s.removeContext(run); {
+	case err != nil:
+	case mode == domain.LaunchTUI:
 		err = sw.toStandard(ctx)
-	} else {
+	default:
 		err = sw.toEnhanced(ctx)
 	}
 	s.mu.Lock()
@@ -192,19 +198,32 @@ func (m modeSwitch) toStandard(ctx context.Context) error {
 	if err := m.s.acp.stopAdapter(ctx, m.entry.runID); err != nil {
 		return errors.Join(err, m.reopenEnhanced(ctx))
 	}
-	nonce, reporter, idleWake, err := m.writeTerminal(ctx)
+	// A terminal that never started leaves the agent Enhanced, on the
+	// pack it had before the switch. The notice is owed before the
+	// rollback records its own pack, which inherits it or, reaching the
+	// agent, retires it.
+	open, nonce, reporter, idleWake, err := m.writeTerminal(ctx)
+	back := func(err error, restore func(context.Context) error) error {
+		m.s.finishStandard(ctx, m.entry, open, err)
+		m.s.reopenNotice(ctx, open)
+		return errors.Join(err, restore(ctx))
+	}
 	if err != nil {
-		return errors.Join(err, m.reopenEnhanced(ctx))
+		return back(err, m.reopenEnhanced)
 	}
-	if err := m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
-		return errors.Join(err, m.reopenEnhanced(ctx))
+	if err = m.recordIntent(&switchIntent{Mode: domain.LaunchTUI, Nonce: nonce, Reporter: reporter, IdleWake: idleWake}); err != nil {
+		return back(err, m.reopenEnhanced)
 	}
-	if err := m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
-		return errors.Join(err, m.restoreEnhanced(ctx))
+	if err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle); err != nil {
+		return back(err, m.restoreEnhanced)
 	}
 	m.s.acp.switchNotice(m.entry.runID, "info", "Switched to Standard",
 		"The conversation continues in the agent's terminal and is not recorded here until the session switches back to Enhanced.")
-	if err := m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake); err != nil {
+	err = m.s.commitMode(ctx, m.entry, domain.LaunchTUI, reporter, idleWake)
+	// After commitMode: a pack deferred to the hold's release is given
+	// only to a session already Standard.
+	m.s.finishStandard(ctx, m.entry, open, nil)
+	if err != nil {
 		return err
 	}
 	if err := m.s.ReportAgentState(ctx, m.entry.runID, agentstatus.Report{
@@ -262,10 +281,11 @@ func (m modeSwitch) reopenEnhanced(ctx context.Context) error {
 }
 
 func (m modeSwitch) restoreStandard(ctx context.Context) error {
-	nonce, _, _, err := m.writeTerminal(ctx)
+	open, nonce, _, _, err := m.writeTerminal(ctx)
 	if err == nil {
 		err = m.s.swapChild(ctx, m.cid, nonce, tuiSettle)
 	}
+	m.s.finishStandard(ctx, m.entry, open, err)
 	if err != nil {
 		return fmt.Errorf("restore the agent's terminal: %w", err)
 	}
@@ -286,37 +306,57 @@ func (m modeSwitch) recordIntent(intent *switchIntent) error {
 	return nil
 }
 
-// writeTerminal returns the next-command file's nonce, the reporter the
-// command gives the run and whether it loads an idle wake.
-func (m modeSwitch) writeTerminal(ctx context.Context) (string, harness.Reporter, bool, error) {
+// writeTerminal returns the open whose pack the terminal's command
+// carries, which the caller finishes once that command started or failed,
+// even when writeTerminal fails, the next-command file's nonce, the reporter the command gives the run
+// and whether it loads an idle wake.
+func (m modeSwitch) writeTerminal(ctx context.Context) (*standardOpen, string, harness.Reporter, bool, error) {
 	current, err := m.s.cfg.Store.GetRun(ctx, m.entry.runID)
 	if err != nil {
-		return "", 0, false, fmt.Errorf("load the session's model: %w", err)
+		return nil, "", 0, false, fmt.Errorf("load the session's model: %w", err)
+	}
+	tui := *current
+	tui.Mode, tui.ACP = domain.LaunchTUI, false
+	open, err := m.s.openStandard(ctx, &tui, m.profile)
+	if err != nil {
+		return nil, "", 0, false, err
 	}
 	nonce := rand.Text()
-	script, files, reporter, idleWake, err := m.terminalScript(ctx, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	unlock := m.s.lockPackFiles(m.entry.runID)
+	var script []byte
+	var files map[string][]byte
+	var reporter harness.Reporter
+	var idleWake bool
+	if err = m.s.standingPack(ctx, open); err == nil {
+		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, m.profile.ResumeCommand(m.session, current.Model, current.Effort), current.Model)
+	}
+	if err == nil {
+		files[coordtransport.NextCommandName] = script
+		if err = m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
+			err = fmt.Errorf("write the agent's command: %w", err)
+		}
+	}
+	unlock()
 	if err != nil {
-		return "", 0, false, err
+		return open, "", 0, false, err
 	}
-	files[coordtransport.NextCommandName] = script
-	if err := m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
-		return "", 0, false, fmt.Errorf("write the agent's command: %w", err)
-	}
-	return nonce, reporter, idleWake, nil
+	return open, nonce, reporter, idleWake, nil
 }
 
 // terminalScript is the next-command script that runs argv as the session's
 // Standard agent with the arguments and environment a launch gives it, the
 // session directory files that launch reads, the reporter it gives the run
-// and whether it loads an idle wake.
-func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []string, model string) ([]byte, map[string][]byte, harness.Reporter, bool, error) {
+// and whether it loads an idle wake. It carries open's pack, resolved for
+// its owner.
+func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonce string, argv []string, model string) ([]byte, map[string][]byte, harness.Reporter, bool, error) {
 	base, err := m.s.harnessEnvironment(ctx, m.run, m.profile, model)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
+	dir := m.s.containerDir(ctx, m.cid)
 	var native harness.NativeLaunch
 	if m.c.enabled {
-		if native, err = m.profile.PrepareNativeLaunch(coordtransport.MountDir, argv, base); err != nil {
+		if native, err = m.profile.PrepareNativeLaunch(dir, argv, base); err != nil {
 			return nil, nil, 0, false, fmt.Errorf("prepare native coordination: %w", err)
 		}
 	}
@@ -329,11 +369,15 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 	}
 	tui := *m.run
 	tui.Mode, tui.ACP = domain.LaunchTUI, false
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid))
+	packed := open != nil && open.packed
+	if packed {
+		tui.MemberID = open.run.MemberID
+	}
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), dir, packed, open.givenPack())
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	launch, err := newCoordinationLaunch(m.c.enabled, &tui, m.profile, native, instructions)
+	launch, err := newCoordinationLaunch(m.c.enabled, dir, &tui, m.profile, native, instructions, true)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -352,16 +396,16 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 		env[key] = merged[key]
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(launch.args, argv)
+		argv = codexapp.LaunchCommand(m.s.containerServer(ctx, m.cid), launch.args, argv)
 	} else {
 		argv = append(argv, launch.args...)
 	}
-	return nextCommand(nonce, native.Command(argv), env), maps.Clone(launch.files), launch.reporter, native.IdleWake, nil
+	return nextCommand(nonce, dir, native.Command(argv), env), maps.Clone(launch.files), launch.reporter, native.IdleWake, nil
 }
 
 func (m modeSwitch) writeShell() (string, error) {
 	nonce := rand.Text()
-	if err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, nil, nil)}); err != nil {
+	if err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, "", nil, nil)}); err != nil {
 		return "", fmt.Errorf("write the shell command: %w", err)
 	}
 	return nonce, nil
@@ -378,6 +422,8 @@ func (s *Scheduler) commitMode(ctx context.Context, entry *supervised, mode doma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.launchMode, entry.acp, entry.reporter, entry.idleWake = mode, acp, reporter, idleWake
+	// The new mode's wake is first tried now.
+	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
 	if err == nil {
 		entry.switchIntent = nil
 	}
@@ -399,13 +445,13 @@ func (s *Scheduler) settleSwitch(ctx context.Context, entry *supervised) {
 		return
 	}
 	readCtx, cancel := context.WithTimeout(ctx, recoveryStepTimeout)
-	_, stdout, _, err := s.cfg.Runtime.Exec(readCtx, cid, []string{"/bin/sh", "-c", `cat "$1" 2>/dev/null || :`, "aether-switch", supervisorStateFile}, "")
+	state, err := s.supervisorState(readCtx, cid)
 	cancel()
 	if err != nil {
 		slog.Warn("scheduler: read the run supervisor's state", "run", entry.runID, "error", err)
 		return
 	}
-	if nonce, _, _ := strings.Cut(stdout, " "); nonce == intent.Nonce {
+	if nonce, _, _ := strings.Cut(state, " "); nonce == intent.Nonce {
 		if err := s.commitMode(ctx, entry, intent.Mode, intent.Reporter, intent.IdleWake); err != nil {
 			slog.Warn("scheduler: finish an interrupted mode switch", "run", entry.runID, "error", err)
 		}
@@ -427,22 +473,54 @@ type switchIntent struct {
 	IdleWake bool              `json:"idle_wake,omitempty"`
 }
 
+// The instruction argument's value in a next-command argv, plain and
+// quoted. The script reads it from the session directory's
+// InstructionArgName file as it runs, so the next-command file never
+// holds it. NUL is in no argument.
+const (
+	instructionArgMarker       = "\x00instructions\x00"
+	quotedInstructionArgMarker = "\x00instructions_quoted\x00"
+)
+
 // nextCommand is the supervisor's next-command file: "# <nonce>", then a
-// script that runs argv with env, or nothing for a login shell.
-func nextCommand(nonce string, argv []string, env map[string]string) []byte {
+// script that runs argv with env, or nothing for a login shell. dir is
+// the container path of the session directory. A value file that is
+// missing gives empty instructions.
+func nextCommand(nonce, dir string, argv []string, env map[string]string) []byte {
 	var b strings.Builder
 	b.WriteString("# " + nonce + "\n")
 	if len(argv) == 0 {
 		return []byte(b.String())
 	}
-	b.WriteString("unset " + coordtransport.EnhancedEnv + " " + envname.New(coordtransport.EnhancedEnv) + "\n")
-	for _, key := range slices.Sorted(maps.Keys(env)) {
-		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(env[key]) + "\n")
+	b.WriteString("unset " + strings.Join(envname.Names(coordtransport.EnhancedEnv), " ") + "\n")
+	exports := maps.Clone(env)
+	for key, value := range env {
+		if slices.Contains(coordtransport.SessionEnv, key) {
+			exports[envname.New(key)] = value
+		}
 	}
-	b.WriteString("exec")
-	for _, arg := range argv {
-		b.WriteString(" " + shellquote.QuoteAlways(arg))
+	for _, key := range slices.Sorted(maps.Keys(exports)) {
+		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(exports[key]) + "\n")
 	}
-	b.WriteString("\n")
+	words := make([]string, len(argv))
+	var read, quoted bool
+	for i, arg := range argv {
+		words[i] = shellquote.QuoteAlways(arg)
+		for _, marker := range []string{instructionArgMarker, quotedInstructionArgMarker} {
+			if before, after, ok := strings.Cut(arg, marker); ok {
+				words[i] = shellquote.QuoteAlways(before) + `"$instructions"` + shellquote.QuoteAlways(after)
+				read, quoted = true, quoted || marker == quotedInstructionArgMarker
+			}
+		}
+	}
+	if read {
+		// printf keeps the value's trailing newlines from the substitution.
+		b.WriteString("instructions=$(cat " + shellquote.QuoteAlways(path.Join(dir, coordtransport.InstructionArgName)) + " 2>/dev/null; printf x)\n")
+		b.WriteString("instructions=${instructions%x}\n")
+	}
+	if quoted {
+		b.WriteString(`[ -n "$instructions" ] || instructions='""'` + "\n")
+	}
+	b.WriteString("exec " + strings.Join(words, " ") + "\n")
 	return []byte(b.String())
 }

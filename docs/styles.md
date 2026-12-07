@@ -39,7 +39,6 @@ Fonts ship in the bundle; nothing is fetched from Google.
 | --- | --- | --- |
 | DM Sans (variable, Latin subset) | All UI text | `@fontsource-variable/dm-sans`, one WOFF2 |
 | Open Sans (variable, Latin subset) | `text-title` only | `@fontsource-variable/open-sans`, one WOFF2 |
-| VT323 (Latin subset, 400) | Play listing wordmark drawn by `scripts/make-icons.py`; the dashboard does not load it | `web/src/fonts/vt323-latin.woff2` |
 | JetBrainsMono NFM | xterm primary font; UI private-use symbols through `Aether Nerd Symbols` | `web/src/fonts/jetbrains-mono-nfm-*.woff2` |
 | Noto Sans Symbols 2 | Braille and geometric symbols through `Aether Symbols` | `web/src/fonts/noto-sans-symbols-2-spinners.woff2` |
 | `ui-monospace, 'SF Mono', Menlo, Consolas, monospace` | Code, paths and SHAs (`font-code`), after symbol fallbacks | system |
@@ -55,9 +54,13 @@ Other scripts and symbols outside those ranges still use platform fallbacks.
 The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
-The header shows the Cloudfield mark alone, 28px square with no tile behind
-it: `web/public/cloudfield-mark.svg`, white, in the dark theme and
-`cloudfield-mark-for-light-backgrounds.svg`, black, in the light one. Both draw
+The header shows the Cloudfield mark at its right end, 24px square with no
+tile behind it, beside the server's release tag, `v0.9.0` (or `dev` for a
+build from no tag), cut to 112px, with the whole version on hover; the
+desktop app's window controls follow past a seam.
+The mark is `web/public/cloudfield-mark.svg`,
+white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
+black, in the light one. Both draw
 the c with nine outer and seven inner segments, alternating solid and hollow,
 around a centre dot. The dot is the centre of the file, so centring the image
 in the header row puts it on the navigation buttons' centre line.
@@ -192,7 +195,7 @@ session.
 Member colours are the only arbitrary server data applied inline: avatar
 rings, the owner rail in session lists, the owner mark on sidebar session rows and
 member names on conflict chips.
-Identity colour never replaces run-state colour.
+Identity colour never replaces session-state colour.
 
 ## Primitives
 
@@ -219,7 +222,7 @@ than restyling it.
 | `secondary` | Seam border on `bg-raised`, `shadow-button` | Other actions |
 | `ghost` | Muted text, `bg-hover-chrome` on hover | Toolbar and icon buttons |
 | `danger` | `bg-state-failed`, `text-on-failed` | Confirming a destructive action |
-| `confirm` | `bg-state-done`, `text-on-done` | Approve, beside a `danger` Deny |
+| `confirm` | `bg-state-done`, `text-on-done` | Approve, beside a `danger` Deny; Type it now, beside a `secondary` Dismiss |
 | `link` | Accent text, underline on hover | Inline actions that read as links |
 | `quiet` | Muted text; `text-text` and an underline on hover | Inline secondary actions inside muted copy |
 
@@ -308,7 +311,7 @@ The other primitives with motion or a fixed size:
   shows three rows, then **N more**, whose rows fade in 30ms apart; a row
   that opens its detail takes a `bg-hover` fill on hover. The card's focus
   outline sits inside its border, so a scrolling parent never clips it, and
-  the Session dock draws the frame on its scroll box so the frame stays
+  the Chat dock draws the frame on its scroll box so the frame stays
   closed around the sticky footer. `RequestFooter` (`request-choice.tsx`) is the `bg-chrome` band that sticks
   to the bottom of a scrolling parent; `RequestPills` are its 26px **How
   long** pills (34px coarse) on a `bg-hover-chrome` track, the chosen one
@@ -342,9 +345,9 @@ Insights > System charts use recharts through `ChartContainer` in
 `web/src/components/ui/chart.tsx`, with recharts' animation off. Marks use
 `fill-*` and `stroke-*` token utilities or `currentColor`, never inline
 colours. Outcomes use the session state tokens (`state-done`, `state-failed`,
-`state-paused`). A neutral count such as sessions launched is outlined in
-`stroke-icon-faint` on `fill-chrome`, so it never reads as the solid paused
-grey. A sequential scale steps one hue: `fill-accent` at 25%, 50%, 75% and
+`state-paused`). A neutral count such as sessions launched is a
+`fill-icon-faint` bar on a `fill-chrome` track, so it never reads as the solid
+paused grey. A sequential scale steps one hue: `fill-accent` at 25%, 50%, 75% and
 100% over `fill-chrome` for zero. Every colour has a text legend, and every
 mark is named by its own label or a summary, so nothing depends on colour
 alone. Axis and legend text stays at `text-ui-xs` or `text-ui-sm` in
@@ -491,7 +494,7 @@ the file's own viewBox, so both sit the same.
 Use compact workbench geometry rather than landing-page ornament:
 
 - A branded header with horizontal navigation; destinations that do not fit
-  move into **More navigation**, except Board. One sidebar, 260px
+  move into **More navigation**, except Home. One sidebar, 260px
   by default and resizable from 220px to 400px; under 768px it is a side
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
 - 44px view headers (`PaneHeader`), 32px terminal
@@ -554,7 +557,7 @@ Use compact workbench geometry rather than landing-page ornament:
   slot and the action). A Needs you reason reads in the text colour, the
   others in `muted`, never with a second dot or a **New** pill. From 365px
   of card width (`@container`) the description and footer indent under the
-  title. See [Dashboard SPA: Board](dashboard-frontend.md#board).
+  title. See [Dashboard SPA: Home page](dashboard-frontend.md#home-page).
 - Board's **Map** draws its own compact cards (288×128 by default, larger
   for the larger text sizes, 20px taller on a coarse pointer) on a
   `bg-chrome` canvas: `bg-canvas` with `shadow-card`, a 22px `bg-chrome` agent
@@ -595,10 +598,11 @@ control** or **Release** ([terminal.md](terminal.md)). A session shell adds
 ## Shell, palette and focus
 
 The shell has a branded navigation header above one sidebar and the content
-view, with no icon rail or status bar. The Cloudfield logo sits at its
-left; Board through Templates follow as horizontal `ListRow`s. Measure
+view, with no icon rail or status bar. Home through Activity start it as
+horizontal `ListRow`s; the Cloudfield logo and the server's version in
+`text-ui-xs` muted sit at its right end. Measure
 available width rather than assuming every label fits a breakpoint, and
-keep Board outside the overflow menu. The header and sidebar use
+keep Home outside the overflow menu. The header and sidebar use
 `bg-chrome` with seams against the content; navigation rows have muted icons
 and the open page in `bg-selection`. **New session** at the sidebar's top is the
 only filled button in the shell.
@@ -689,7 +693,7 @@ line. The roster scrolls horizontally, and below 34rem watchers show as avatars 
 below 30rem **Multiplayer** as its icon.
 Takeover progress uses `state-failed` with `on-failed` text in both themes.
 One session-owned holder decision dialog sits above every sheet and dialog.
-Request cards are neutral, with a needs-you dot in the header; the Session
+Request cards are neutral, with a needs-you dot in the header; the Chat
 transcript column is 736px wide with no row borders and no card around a
 block of steps. In it a person's message is a `bg-chrome` bubble at the
 right, at most 85% wide, with `rounded-composer`; everything the agent wrote
@@ -740,7 +744,7 @@ literal time or curve.
   session's details box wipes in from the row it docks to.
 - `Collapsible` bodies glide their height, clipped only while they move, and
   unmount once shut.
-- The Session request dock fades a request that left `pending` out over
+- The Chat request dock fades a request that left `pending` out over
   200ms, then glides its height (`--duration-glide`) to the next card, which
   fades in over 250ms, or to nothing. A preview that arrives late glides the
   card open; nothing animates on hydration.
@@ -755,7 +759,7 @@ literal time or curve.
   still; under reduced motion it cuts in when the fade would end (500ms).
 - Only rows added after the first render enter: `animate-entrance` fades in
   and rises 4px. `playEntrance` staggers a burst by `--stagger-row` (30ms) up
-  to the eighth row; the rest arrive with it. The Session list plays it only
+  to the eighth row; the rest arrive with it. The Chat list plays it only
   for rows new since its last render: a streamed burst of at most eight, or
   the steps a viewer just opened, never a first load, replay or history page.
   A streaming answer's new Markdown blocks fade in from `--blur-fade` over
@@ -767,7 +771,7 @@ literal time or curve.
 - `web/src/lib/flip.ts` glides reordered items, translating only, for short
   lists the viewer reorders; never a virtualized list. The one store-driven
   use is Board moving at most eight cards between columns; see
-  [Board](dashboard-frontend.md#board).
+  [Home page](dashboard-frontend.md#home-page).
 - Session tiles glide their rectangle, position and size, on
   `--duration-glide` / `--ease-glide` when a split, close, move, maximize or
   restore changes the layout. A tile's body takes its final width at once and

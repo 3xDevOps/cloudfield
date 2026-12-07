@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,8 +28,9 @@ import (
 const Protocol = 2
 
 const (
-	// maxReply bounds every message the helper sends. Read replies, the
-	// largest, carry at most readChunk bytes.
+	// maxReply bounds every message the helper sends but a list of free
+	// frames (Sync). Read replies, the largest, carry at most readChunk
+	// bytes.
 	maxReply = 1 << 20
 	// readChunk and writeChunk bound one Read and one Write call.
 	readChunk  = 64 << 10
@@ -43,6 +45,12 @@ var (
 	// ErrNotFound reports a process the helper has no record of: it is not
 	// running.
 	ErrNotFound = errors.New("guest: no such process")
+	// ErrNoSocket reports a Unix socket in the VM that nobody listens on.
+	ErrNoSocket = errors.New("guest: nobody listens on the socket")
+	// ErrNotFrozen reports a freeze of the session the helper answered
+	// with a failure. It thaws back a freeze that does not complete, so the
+	// session runs on; a freeze nobody answered may have taken hold.
+	ErrNotFrozen = errors.New("the session runs on")
 )
 
 // SetupError reports a setup script that exited nonzero; the main process
@@ -60,11 +68,20 @@ func (e *SetupError) Error() string {
 }
 
 // StartError reports a program that could not be executed: Code is 127 when
-// it was not found and 126 when it could not run.
+// it was not found and 126 when it could not run. TimedOut reports that the
+// helper gave up waiting for the program to start and killed it before it
+// ran, as in a guest short of CPU or still loading its memory: nothing of
+// it runs, and the same spawn may work a moment later.
 type StartError struct {
-	Code int
-	Err  error
+	Code     int
+	Err      error
+	TimedOut bool
 }
+
+// slowStartWords is how a helper from before StartError.TimedOut reports a
+// start it gave up on: by its message alone, with the code of any other
+// failed start.
+const slowStartWords = "the program did not start within"
 
 func (e *StartError) Error() string { return e.Err.Error() }
 func (e *StartError) Unwrap() error { return e.Err }
@@ -117,6 +134,28 @@ type BootSpec struct {
 	PidsLimit    int64
 }
 
+// Step is one thing the helper did and how long it took.
+type Step struct {
+	Name string
+	Took time.Duration
+}
+
+// stepLimit bounds the steps of one reply, and stepName what a step may be
+// called: the server logs each under its name.
+const stepLimit = 32
+
+var stepName = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
+
+func steps(reply []*guestpb.Step) []Step {
+	var out []Step
+	for _, s := range reply {
+		if len(out) < stepLimit && stepName.MatchString(s.GetName()) && s.GetMicros() <= uint64(time.Hour.Microseconds()) {
+			out = append(out, Step{Name: s.GetName(), Took: time.Duration(s.GetMicros()) * time.Microsecond})
+		}
+	}
+	return out
+}
+
 // State is a process's lifecycle.
 type State struct {
 	Exited bool
@@ -145,7 +184,17 @@ type Client struct {
 // Cloud Hypervisor vsock device. It does not connect yet: the first call
 // does, and the client reconnects by itself after the VM is restored.
 func Dial(vsockPath string) (*Client, error) {
-	conn, err := dial(vsockPath, APIPort)
+	return NewClient(vsockDialer(vsockPath, APIPort))
+}
+
+// Dialer opens one connection to a port of a VM's guest.
+type Dialer func(ctx context.Context) (net.Conn, error)
+
+// NewClient returns a client of the helper over the connections dial
+// opens, as a host's tunnel does for a VM on another machine; it connects
+// and reconnects as Dial's does.
+func NewClient(dial Dialer) (*Client, error) {
+	conn, err := dialWith(dial)
 	if err != nil {
 		return nil, err
 	}
@@ -161,12 +210,14 @@ func (c *Client) Redial() {
 	}
 }
 
-func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
+func vsockDialer(vsockPath string, port uint32) Dialer {
+	return func(ctx context.Context) (net.Conn, error) { return DialVsock(ctx, vsockPath, port) }
+}
+
+func dialWith(dial Dialer) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient("passthrough:///guest",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return dialVsock(ctx, vsockPath, port)
-		}),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return dial(ctx) }),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff:           backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
 			MinConnectTimeout: 5 * time.Second,
@@ -179,9 +230,9 @@ func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
-// dialVsock connects to port in the VM through Cloud Hypervisor's hybrid
+// DialVsock connects to port in the VM through Cloud Hypervisor's hybrid
 // vsock: a CONNECT line on the device's Unix socket, answered by OK.
-func dialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error) {
+func DialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return nil, err
@@ -204,7 +255,7 @@ func dialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error
 // DialServed connects to the socket the helper serves on port (a
 // Config.Serves entry) and returns once the socket in the VM accepted.
 func DialServed(ctx context.Context, vsockPath string, port uint32) (net.Conn, error) {
-	conn, err := dialVsock(ctx, vsockPath, port)
+	conn, err := DialVsock(ctx, vsockPath, port)
 	if err != nil {
 		return nil, fmt.Errorf("guest: served socket: %w", err)
 	}
@@ -267,29 +318,31 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 	return info, nil
 }
 
-// Boot starts the session and returns once its main process runs, or with
-// *SetupError when the setup script failed. Every later call, including one
-// from a restarted server, returns the first call's result.
-func (c *Client) Boot(ctx context.Context, spec BootSpec) error {
+// Boot starts the session and returns once its main process runs, with the
+// helper's own steps as PID 1, or with *SetupError when the setup script
+// failed. Every later call, including one from a restarted server, returns
+// the first call's result. A helper from before it timed its steps returns
+// none.
+func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]Step, error) {
 	req := &guestpb.BootRequest{
 		Main: spec.Main.proto(), SetupScript: spec.SetupScript, NestedDocker: spec.NestedDocker, PidsLimit: spec.PidsLimit,
 	}
 	reply, err := retry(ctx, func() (*guestpb.BootReply, error) { return c.api.Boot(ctx, req) })
 	if err != nil {
-		return fmt.Errorf("guest: boot: %w", err)
+		return nil, fmt.Errorf("guest: boot: %w", err)
 	}
 	code := reply.GetSetupExitCode()
 	if code < 0 || code > 255 {
-		return fmt.Errorf("guest: boot: helper reports setup exit code %d", code)
+		return nil, fmt.Errorf("guest: boot: helper reports setup exit code %d", code)
 	}
 	if code != 0 {
 		output, cut := reply.GetSetupOutput(), reply.GetSetupOutputCut()
 		if len(output) > SetupOutputLimit {
 			output, cut = output[len(output)-SetupOutputLimit:], true
 		}
-		return &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
+		return nil, &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
 	}
-	return nil
+	return steps(reply.GetBootSteps()), nil
 }
 
 // Spawn starts a process. A spec whose ID was already used fails, also when
@@ -298,14 +351,38 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) error {
 func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) {
 	_, err := c.api.Spawn(ctx, &guestpb.SpawnRequest{Process: spec.proto()})
 	if err != nil {
-		for _, detail := range status.Convert(err).Details() {
+		st := status.Convert(err)
+		for _, detail := range st.Details() {
 			if failure, ok := detail.(*guestpb.SpawnFailure); ok && (failure.GetExitCode() == 126 || failure.GetExitCode() == 127) {
-				return nil, &StartError{Code: int(failure.GetExitCode()), Err: fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(status.Convert(err).Message()))}
+				return nil, &StartError{
+					Code:     int(failure.GetExitCode()),
+					Err:      fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(st.Message())),
+					TimedOut: st.Code() == codes.DeadlineExceeded || strings.Contains(st.Message(), slowStartWords),
+				}
 			}
 		}
 		return nil, fmt.Errorf("guest: spawn %s: %w", spec.ID, err)
 	}
 	return c.Process(spec.ID), nil
+}
+
+// Connect connects the helper to the Unix socket path in the VM, without
+// starting a process there, and returns the connection as the process id
+// names: its output is what the socket sends, closing its input closes the
+// connection's write side, and it exits once the socket's peer closed it.
+// ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
+// a helper from before the call: a VM keeps the helper it booted with.
+func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
+	_, err := c.api.Connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	switch status.Code(err) {
+	case codes.OK:
+		return c.Process(id), nil
+	case codes.Unimplemented:
+		return nil, fmt.Errorf("guest: connect to %s: the VM's helper predates it: %w", path, errors.ErrUnsupported)
+	case codes.NotFound:
+		return nil, fmt.Errorf("%w: %s", ErrNoSocket, truncate(status.Convert(err).Message()))
+	}
+	return nil, fmt.Errorf("guest: connect to %s: %w", path, err)
 }
 
 // Process returns a handle on the process named id, such as one a previous
@@ -338,15 +415,45 @@ func (c *Client) SyncClock(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+// FreeFrames is the guest's list of the page frames its kernel holds free:
+// one bit per frame, from frame 0 to the end of the last range of RAM,
+// lowest bit first. Error is why the guest made no list. Both are empty
+// from a helper older than the list, and when none was asked for.
+type FreeFrames struct {
+	Bits  []byte
+	Error string
+}
+
 // Sync writes the guest's dirty data to the VM's disks and hands its page
-// cache back to the host, before a save.
-func (c *Client) Sync(ctx context.Context) error {
-	if _, err := retry(ctx, func() (*guestpb.SyncReply, error) {
-		return c.api.Sync(ctx, &guestpb.SyncRequest{})
-	}); err != nil {
-		return fmt.Errorf("guest: sync: %w", err)
+// cache back to the host, before a save. With frameBytes above 0 it also
+// asks for the guest's free page frames, which no Sync fails for: a list of
+// frameBytes fits in the reply, which one bit per frame takes past maxReply
+// from 32 GiB of guest addresses on.
+func (c *Client) Sync(ctx context.Context, frameBytes int) (FreeFrames, error) {
+	r, err := retry(ctx, func() (*guestpb.SyncReply, error) {
+		return c.api.Sync(ctx, &guestpb.SyncRequest{ReportFreeFrames: frameBytes > 0}, grpc.MaxCallRecvMsgSize(maxReply+frameBytes))
+	})
+	if err != nil {
+		return FreeFrames{}, fmt.Errorf("guest: sync: %w", err)
 	}
-	return nil
+	return FreeFrames{Bits: r.GetFreeFrames(), Error: r.GetFreeFramesError()}, nil
+}
+
+// CacheUse is what the guest counts free on its cache volume.
+type CacheUse struct {
+	FreeBlocks uint64
+	FreeInodes uint64
+}
+
+// CacheUse counts what the cache volume has free. Two equal counts mean the
+// session between them added nothing to its caches: mounting the volume
+// changes neither number.
+func (c *Client) CacheUse(ctx context.Context) (CacheUse, error) {
+	r, err := retry(ctx, func() (*guestpb.CacheUseReply, error) { return c.api.CacheUse(ctx, &guestpb.CacheUseRequest{}) })
+	if err != nil {
+		return CacheUse{}, fmt.Errorf("guest: cache use: %w", err)
+	}
+	return CacheUse{FreeBlocks: r.GetFreeBlocks(), FreeInodes: r.GetFreeInodes()}, nil
 }
 
 // PowerOff flushes the VM's disks and powers it off. It returns once the
@@ -384,18 +491,21 @@ func (c *Client) Thaw(ctx context.Context, id string) (bool, error) {
 
 // FreezeSession freezes or thaws every process of the session; either is
 // idempotent. A helper from before the call fails with
-// errors.ErrUnsupported: a VM keeps the helper it booted with.
+// errors.ErrUnsupported: a VM keeps the helper it booted with. A freeze the
+// helper answers with a failure fails with ErrNotFrozen.
 func (c *Client) FreezeSession(ctx context.Context, frozen bool) error {
 	_, err := retry(ctx, func() (*guestpb.FreezeSessionReply, error) {
 		return c.api.FreezeSession(ctx, &guestpb.FreezeSessionRequest{Frozen: frozen})
 	})
-	if status.Code(err) == codes.Unimplemented {
+	switch code := status.Code(err); {
+	case code == codes.OK:
+		return nil
+	case code == codes.Unimplemented:
 		return fmt.Errorf("guest: freeze the session: the VM's helper predates it; restart the session: %w", errors.ErrUnsupported)
+	case frozen && code != codes.DeadlineExceeded && code != codes.Canceled && code != codes.Unavailable:
+		return fmt.Errorf("guest: freeze the session: %w: %w", err, ErrNotFrozen)
 	}
-	if err != nil {
-		return fmt.Errorf("guest: freeze the session: %w", err)
-	}
-	return nil
+	return fmt.Errorf("guest: freeze the session: %w", err)
 }
 
 // BrowserSpec is the development browser's companion: its process, whose

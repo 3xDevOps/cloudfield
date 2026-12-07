@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -81,7 +82,7 @@ func seedTeamMemory(t *testing.T, e *testEnv) teamMemory {
 
 func (m teamMemory) check(t *testing.T, where, text string) {
 	t.Helper()
-	if rule := strings.Index(text, coordhooks.Named(coAuthorInstruction, coordhooks.NewCLI)); rule < 0 || strings.Index(text, "<team-memory") < rule {
+	if rule := strings.Index(text, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)); rule < 0 || strings.Index(text, "<team-memory") < rule {
 		t.Fatalf("%s %q lacks the co-author rule before the brief", where, text)
 	}
 	if !strings.Contains(text, m.pin) || !strings.Contains(text, m.recentRun) {
@@ -183,6 +184,10 @@ type failingMemory struct{}
 
 func (failingMemory) Brief(context.Context, domain.WorkspaceID, domain.MemberID, domain.MemberID, domain.RunID) (string, error) {
 	return "", errors.New("memory.brief: database is locked")
+}
+
+func (failingMemory) KnowledgePack(context.Context, domain.MemberID, protocol.KnowledgeContextParams, bool, func(string) int) (protocol.KnowledgeContextResult, protocol.KnowledgeContextResult, error) {
+	return protocol.KnowledgeContextResult{}, protocol.KnowledgeContextResult{}, errors.New("knowledge.context: database is locked")
 }
 
 func TestBriefErrorFailsTheLaunch(t *testing.T) {

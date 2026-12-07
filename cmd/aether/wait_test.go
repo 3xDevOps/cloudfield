@@ -33,16 +33,16 @@ func TestWaitExitsWithTheRunsOutcome(t *testing.T) {
 			lines: []string{"session r1 Failed: agent exited 1: boom\n"}},
 		{name: "permission request", run: protocol.Run{Status: "needs-attention", Activity: "needs-you"},
 			items: []protocol.AttentionItem{permissionItem()}, code: waitNeedsYou,
-			lines: []string{"r1 permission req-1: Run rm -rf build\n", "  aether answer r1 req-1 allow-1    # Allow once\n"}},
+			lines: []string{"r1 permission req-1: Run rm -rf build\n", named("  cloudfield answer r1 req-1 allow-1    # Allow once\n")}},
 		{name: "turn ended without a report", run: protocol.Run{Status: "needs-attention", Activity: "waiting", Reason: "turn ended without a report"},
-			code: waitWaiting, lines: []string{"session r1 Waiting: turn ended without a report\n", "  aether message r1 \"<reply>\"\n"}},
+			code: waitWaiting, lines: []string{"session r1 Waiting: turn ended without a report\n", named("  cloudfield message r1 \"<reply>\"\n")}},
 		{name: "answered", run: protocol.Run{Status: "needs-attention", Activity: "answered", Reason: "explained the retry policy"},
-			code: waitWaiting, lines: []string{"session r1 Answered: explained the retry policy\n", "  aether message r1 \"<reply>\"\n"}},
+			code: waitWaiting, lines: []string{"session r1 Answered: explained the retry policy\n", named("  cloudfield message r1 \"<reply>\"\n")}},
 		{name: "blocked", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "blocked: no token"}, code: waitNeedsYou,
-			lines: []string{"session r1 Needs you: blocked: no token\n", "  it waits on another member; aether sessions r1 shows its state\n"}},
+			lines: []string{"session r1 Needs you: blocked: no token\n", named("  it waits on another member; cloudfield sessions r1 shows its state\n")}},
 		{name: "disconnected", run: protocol.Run{Status: "needs-attention", Activity: "disconnected"}, code: waitNeedsYou},
 		{name: "stalled", run: protocol.Run{Status: "needs-attention", Activity: "waiting", Reason: "stalled: no output or file changes for 10m"},
-			code: waitWaiting, lines: []string{"  aether message r1 \"<reply>\"\n"}},
+			code: waitWaiting, lines: []string{named("  cloudfield message r1 \"<reply>\"\n")}},
 		{name: "waiting for agents", run: protocol.Run{Status: "needs-attention", Activity: "waiting-agents"}, deadline: timedOut, code: waitTimedOut},
 		{name: "waiting on an unreadable condition", run: protocol.Run{Status: "needs-attention", Activity: "waiting-ci", Reason: "CI on #12",
 			Wait: &domain.RunWait{Kind: domain.WaitSourceUnknown, Detail: "pr:o/r#12:checks: status unknown", Error: "gh: API rate limit exceeded"}},
@@ -50,7 +50,7 @@ func TestWaitExitsWithTheRunsOutcome(t *testing.T) {
 			lines: []string{"session r1 Waiting for CI (status unknown): CI on #12\n  pr:o/r#12:checks: status unknown: gh: API rate limit exceeded\n"}},
 		{name: "broken wait", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Cause: "wait-fault",
 			Reason: "wait broken: pr:o/r#12:checks resolved, but the agent was not woken"}, code: waitBroken,
-			lines: []string{"session r1 Needs you: wait broken: pr:o/r#12:checks resolved, but the agent was not woken\n", "  aether message r1 \"<reply>\"\n"}},
+			lines: []string{"session r1 Needs you: wait broken: pr:o/r#12:checks resolved, but the agent was not woken\n", named("  cloudfield message r1 \"<reply>\"\n")}},
 		{name: "paused", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Paused: true}, deadline: timedOut, code: waitTimedOut},
 		{name: "working", run: protocol.Run{Status: "running", Activity: "working"}, deadline: timedOut, code: waitTimedOut,
 			lines: []string{"session r1 Working\n"}},
@@ -173,7 +173,7 @@ func TestParseWaitArgs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ids, timeout, asJSON, err := parseWaitArgs(tc.args)
 			if tc.ids == nil {
-				if err == nil || !strings.HasPrefix(err.Error(), "usage: cloudfield wait ") {
+				if err == nil || !strings.HasPrefix(err.Error(), named("usage: cloudfield wait ")) {
 					t.Fatalf("parseWaitArgs = %q, %v, want the usage error", ids, err)
 				}
 				return

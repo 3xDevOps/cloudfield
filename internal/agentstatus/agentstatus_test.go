@@ -58,10 +58,11 @@ func TestClaudeDoesNotInventInput(t *testing.T) {
 	if got, ok := FromClaudeHook([]byte(`{"hook_event_name":"UserPromptSubmit","session_id":"root"}`)); !ok || got.State != Working || !got.TurnStart {
 		t.Errorf("a prompt must start a turn: %+v", got)
 	}
+	ended := []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
 	for _, event := range []string{"Stop", "StopFailure"} {
 		got, ok := FromClaudeHook([]byte(`{"hook_event_name":"` + event + `","session_id":"root"}`))
-		if !ok || got.State != Idle || len(got.InputUpdates) != 0 {
-			t.Errorf("%s must only end execution: %+v", event, got)
+		if !ok || got.State != Idle || got.SessionEnd || !reflect.DeepEqual(got.InputUpdates, ended) {
+			t.Errorf("%s must end execution and every request: %+v", event, got)
 		}
 	}
 	if got, _ := FromClaudeHook([]byte(`{"hook_event_name":"Stop","session_id":"root"}`)); !got.Stop {
@@ -80,19 +81,20 @@ func TestClaudeDoesNotInventInput(t *testing.T) {
 		tasks string
 		want  Report
 	}{
-		{`[{"id":"a","type":"local_agent"},{"id":"m","type":"monitor_mcp"},{"id":"s","type":"local_bash"}]`, Report{State: Working, Reason: "working in background: 2 tasks"}},
-		{`[{"id":"w","type":"local_workflow"}]`, Report{State: Working, Reason: "working in background: 1 task"}},
-		{`[{"id":"m","type":"monitor_mcp"}]`, Report{State: Working, Reason: "working in background: 1 task", Tools: true}},
-		{`[{"id":"s","type":"local_bash","description":"dev server"}]`, Report{State: Idle, Reason: ReasonIdle}},
+		{`[{"id":"a","type":"local_agent"},{"id":"m","type":"monitor_mcp"},{"id":"s","type":"local_bash"}]`, Report{State: Working, Tasks: 2}},
+		{`[{"id":"w","type":"local_workflow"}]`, Report{State: Working, Tasks: 1}},
+		{`[{"id":"m","type":"monitor_mcp"}]`, Report{State: Working, Tasks: 1, Tools: true}},
+		{`[{"id":"s","type":"local_bash","description":"dev server"}]`, Report{State: Idle, TurnEnd: TurnDone, InputUpdates: ended}},
 	} {
 		got, ok := FromClaudeHook([]byte(`{"hook_event_name":"Stop","background_tasks":` + tc.tasks + `}`))
-		if !ok || got.State != tc.want.State || got.Reason != tc.want.Reason || got.Tools != tc.want.Tools || len(got.InputUpdates) != 0 {
+		if !ok || got.State != tc.want.State || got.Reason != "" || got.TurnEnd != tc.want.TurnEnd || got.Tasks != tc.want.Tasks ||
+			got.Tools != tc.want.Tools || !reflect.DeepEqual(got.InputUpdates, tc.want.InputUpdates) {
 			t.Errorf("Stop with background tasks %s = %+v, want %+v", tc.tasks, got, tc.want)
 		}
 	}
 	got, ok := FromClaudeHook([]byte(`{"hook_event_name":"SessionEnd","session_id":"root"}`))
-	if !ok || len(got.InputUpdates) != 1 || got.InputUpdates[0].Operation != "replace" || got.InputUpdates[0].Requests == nil {
-		t.Fatalf("terminated session did not clear its request snapshot: %+v", got)
+	if !ok || !got.SessionEnd || len(got.InputUpdates) != 1 || got.InputUpdates[0].Operation != "replace" || got.InputUpdates[0].Requests == nil {
+		t.Fatalf("terminated session did not clear its request snapshot as a session's end: %+v", got)
 	}
 }
 
@@ -134,13 +136,79 @@ func TestClaudeSubagentHooksLeaveTheTurnAlone(t *testing.T) {
 // 429 that shares its error kind.
 func TestClaudeStopFailureUsageLimit(t *testing.T) {
 	limit := "You've hit your session limit · resets 3pm (UTC)"
+	ended := []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
 	got, ok := FromClaudeHook([]byte(`{"session_id":"s1","transcript_path":"/root/.claude/projects/x/s1.jsonl","cwd":"/workspace","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"` + limit + `"}`))
-	if want := (Report{State: Idle, Reason: limit, SessionID: "s1", UsageLimit: true}); !ok || !reflect.DeepEqual(got, want) {
+	if want := (Report{State: Idle, Reason: limit, InputUpdates: ended, SessionID: "s1", UsageLimit: true}); !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("usage limit = %+v, mapped=%v; want %+v", got, ok, want)
 	}
 	got, ok = FromClaudeHook([]byte(`{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited"}`))
-	if want := (Report{State: Idle, Reason: "agent failed", SessionID: "s1"}); !ok || !reflect.DeepEqual(got, want) {
+	if want := (Report{State: Idle, TurnEnd: TurnFailed, InputUpdates: ended, SessionID: "s1"}); !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("transient 429 = %+v, mapped=%v; want %+v", got, ok, want)
+	}
+}
+
+// The exact reasons reporters staged before turn_end and tasks send, and
+// only those, say what those values say.
+func TestLegacyReasons(t *testing.T) {
+	for _, tc := range []struct {
+		state   State
+		reason  string
+		turnEnd TurnEnd
+		tasks   int
+	}{
+		{Idle, "agent idle", TurnDone, 0},
+		{Idle, "agent failed", TurnFailed, 0},
+		{Idle, "turn cancelled", TurnCancelled, 0},
+		{Working, "working in background: 1 task", "", 1},
+		{Working, "working in background: 2 tasks", "", 2},
+		{Working, "working in background: 17 tasks", "", 17},
+		{Working, "agent idle", "", 0},
+		{Idle, "working in background: 1 task", "", 0},
+		{Working, "working in background", "", 0},
+		{Working, "working in background: 1 tasks", "", 0},
+		{Working, "working in background: +2 tasks", "", 0},
+		{Working, "working in background: 0 tasks", "", 0},
+		{Idle, "agent idle ", "", 0},
+		{Idle, "Agent failed", "", 0},
+		{Idle, "agent reported failure", "", 0},
+	} {
+		if turnEnd, tasks := Legacy(tc.state, tc.reason); turnEnd != tc.turnEnd || tasks != tc.tasks {
+			t.Errorf("Legacy(%s, %q) = %q, %d; want %q, %d", tc.state, tc.reason, turnEnd, tasks, tc.turnEnd, tc.tasks)
+		}
+	}
+}
+
+// The reported values decide the reason the scheduler reads; any other text
+// is shown as the reporter's own.
+func TestStateReasonComesFromValues(t *testing.T) {
+	limit := "You've hit your session limit · resets 3pm (UTC)"
+	for _, tc := range []struct {
+		state      State
+		turnEnd    TurnEnd
+		tasks      int
+		usageLimit bool
+		text, want string
+	}{
+		{Idle, TurnDone, 0, false, "", ReasonIdle},
+		{Idle, TurnFailed, 0, false, "", ReasonFailed},
+		{Idle, TurnCancelled, 0, false, "", ReasonCancelled},
+		{Idle, TurnDone, 0, false, "needs input: which one?", ReasonIdle},
+		{Working, "", 3, false, "", "working in background: 3 tasks"},
+		{Idle, "", 0, false, "agent failed", ReasonFailed},
+		{Idle, "", 0, true, limit, limit},
+		{Idle, "", 0, false, limit, "agent: " + limit},
+		{Idle, "", 0, true, "Usage limit reached on x", "agent: Usage limit reached on x"},
+		{Idle, "", 0, false, "needs input: which one?", "agent: needs input: which one?"},
+		{Idle, "", 0, false, "agent reported failure", "agent: agent reported failure"},
+		{Idle, "", 0, false, "agent: reported success", "agent: agent: reported success"},
+		{Idle, "", 0, false, "stalled: possibly — no output", "agent: stalled: possibly — no output"},
+		{Working, "", 0, false, "working in background", "agent: working in background"},
+		{Idle, "", 0, false, "", ""},
+		{"", "", 0, false, "agent idle", ""},
+	} {
+		if got := StateReason(tc.state, tc.turnEnd, tc.tasks, tc.usageLimit, tc.text); got != tc.want {
+			t.Errorf("StateReason(%s, %q, %d, %v, %q) = %q, want %q", tc.state, tc.turnEnd, tc.tasks, tc.usageLimit, tc.text, got, tc.want)
+		}
 	}
 }
 

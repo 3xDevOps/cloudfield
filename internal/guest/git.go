@@ -49,6 +49,23 @@ type GitError struct {
 
 func (e *GitError) Error() string { return e.Message }
 
+// PackTooLargeError is a pack longer than Limit: Size bytes in all, or at
+// least Size when the stream ended before the pack did.
+type PackTooLargeError struct {
+	Limit, Size int64
+	Whole       bool
+}
+
+func (e *PackTooLargeError) Error() string {
+	size := fmt.Sprintf("%d bytes", e.Size)
+	if !e.Whole {
+		size = "at least " + size
+	}
+	return fmt.Sprintf("%v: %s, over %d bytes", ErrPackTooLarge, size, e.Limit)
+}
+
+func (e *PackTooLargeError) Unwrap() error { return ErrPackTooLarge }
+
 var (
 	// ErrPackTooLarge reports a pack longer than the caller's limit.
 	ErrPackTooLarge = errors.New("guest: pack exceeds its size limit")
@@ -66,7 +83,13 @@ type Git struct {
 // DialGit returns a client of the git service behind vsockPath, which
 // connects and reconnects as Dial's does.
 func DialGit(vsockPath string) (*Git, error) {
-	conn, err := dial(vsockPath, GitPort)
+	return NewGit(vsockDialer(vsockPath, GitPort))
+}
+
+// NewGit returns a client of the git service over the connections dial
+// opens, as NewClient does for the helper.
+func NewGit(dial Dialer) (*Git, error) {
+	conn, err := dialWith(dial)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +102,8 @@ func (g *Git) Close() error { return g.conn.Close() }
 // Checkout is the identity of a checkout the configuration mounted under
 // Key: on its first boot it gets Branch at Base, and Origin as its origin
 // remote when set. UID and GID are the session user, who must own its
-// files.
+// files. Spare marks a spare session's checkout, whose first boot also
+// refreshes its index for the Switch of a claim.
 type Checkout struct {
 	Key        string
 	Workspace  string
@@ -88,6 +112,7 @@ type Checkout struct {
 	BaseBranch string
 	Origin     string
 	UID, GID   int
+	Spare      bool
 }
 
 // Setup sets up the checkouts, which must come before the session's first
@@ -97,7 +122,7 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID),
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare,
 		})
 	}
 	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {
@@ -107,13 +132,17 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 }
 
 // WatchEvent is one event of a checkout's diff watch. Exactly one of Diff,
-// Head and Changed is set; Seq is nonzero for the first two, which need an
-// acknowledgement.
+// Head, Held and Changed is set; Seq is nonzero for all but Changed, which
+// needs no acknowledgement. Held asks which of its blob ids the workspace
+// repository lacks, HeldStart marking a count's first question; Answer
+// acknowledges it.
 type WatchEvent struct {
-	Seq     uint64
-	Diff    []byte
-	Head    string
-	Changed bool
+	Seq       uint64
+	Diff      []byte
+	Head      string
+	Held      []string
+	HeldStart bool
+	Changed   bool
 }
 
 // Watch is one checkout's open diff watch.
@@ -128,7 +157,7 @@ func (g *Git) Watch(ctx context.Context, key string) (*Watch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("guest: watch %s: %w", key, err)
 	}
-	if err := stream.Send(&guestpb.WatchAck{Key: key}); err != nil {
+	if err := stream.Send(&guestpb.WatchAck{Key: key, Counts: true}); err != nil {
 		return nil, fmt.Errorf("guest: watch %s: %w", key, err)
 	}
 	return &Watch{stream: stream}, nil
@@ -148,6 +177,11 @@ func (w *Watch) Next() (WatchEvent, error) {
 		out.Head = truncate(kind.Head)
 	case *guestpb.WatchEvent_Changed:
 		out.Changed = true
+	case *guestpb.WatchEvent_Held:
+		out.Held, out.HeldStart = kind.Held.GetIds(), kind.Held.GetStart()
+		if len(out.Held) == 0 || len(out.Held) > MaxHeldQuery {
+			return WatchEvent{}, fmt.Errorf("guest: watch asked about %d blobs at once, not 1 to %d", len(out.Held), MaxHeldQuery)
+		}
 	default:
 		return WatchEvent{}, errors.New("guest: watch event of unknown kind")
 	}
@@ -157,13 +191,20 @@ func (w *Watch) Next() (WatchEvent, error) {
 	return out, nil
 }
 
-// Ack acknowledges event seq; a non-nil failure refuses it.
-func (w *Watch) Ack(seq uint64, failure error) error {
+// Ack acknowledges event seq; a non-nil failure refuses it, for reason
+// when the server has a name for it.
+func (w *Watch) Ack(seq uint64, failure error, reason GitReason) error {
 	ack := &guestpb.WatchAck{Seq: seq}
 	if failure != nil {
-		ack.Error = truncate(failure.Error())
+		ack.Error, ack.Reason = truncate(failure.Error()), string(reason)
 	}
 	return w.stream.Send(ack)
+}
+
+// Answer acknowledges held event seq with the ids the workspace repository
+// lacks.
+func (w *Watch) Answer(seq uint64, missing []string) error {
+	return w.stream.Send(&guestpb.WatchAck{Seq: seq, Missing: missing})
 }
 
 // Flush takes the checkout's last snapshot, returns once its Watch
@@ -176,7 +217,8 @@ func (g *Git) Flush(ctx context.Context, key string) error {
 }
 
 // Objects writes to w a pack of every object reachable from wants and from
-// none of haves, failing with ErrPackTooLarge past limit bytes.
+// none of haves. Past limit bytes it writes no more, reads the rest of the
+// pack to count it until ctx ends, and fails with a *PackTooLargeError.
 func (g *Git) Objects(ctx context.Context, key string, wants, haves []string, w io.Writer, limit int64) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -187,15 +229,21 @@ func (g *Git) Objects(ctx context.Context, key string, wants, haves []string, w 
 	var written int64
 	for {
 		chunk, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
+		switch {
+		case written > limit:
+			if err == nil {
+				written += int64(len(chunk.GetData()))
+				continue
+			}
+			return fmt.Errorf("guest: objects %s: %w", key, &PackTooLargeError{Limit: limit, Size: written, Whole: errors.Is(err, io.EOF)})
+		case errors.Is(err, io.EOF):
 			return nil
-		}
-		if err != nil {
+		case err != nil:
 			return gitErr("objects", key, err)
 		}
 		data := chunk.GetData()
 		if written += int64(len(data)); written > limit {
-			return fmt.Errorf("guest: objects %s: %w (%d bytes)", key, ErrPackTooLarge, limit)
+			continue
 		}
 		if _, err := w.Write(data); err != nil {
 			return fmt.Errorf("guest: objects %s: %w", key, err)
@@ -222,7 +270,9 @@ type Patch struct {
 }
 
 // Patch renders the checkout's live diff from the snapshot tree from, or
-// from its effective base when from is empty.
+// from its effective base when from is empty, within the snapshot bound,
+// which counts every blob. It is the call a guest older than Counted
+// answers.
 func (g *Git) Patch(ctx context.Context, key, from string, maxBytes int) (Patch, error) {
 	maxBytes = min(max(maxBytes, 0), MaxPatchBytes)
 	reply, err := g.api.Patch(ctx, &guestpb.PatchRequest{Key: key, From: from, MaxBytes: uint32(maxBytes)},
@@ -230,15 +280,31 @@ func (g *Git) Patch(ctx context.Context, key, from string, maxBytes int) (Patch,
 	if err != nil {
 		return Patch{}, gitErr("patch", key, err)
 	}
+	return checkedPatch("patch", key, reply, maxBytes)
+}
+
+// CountedPatch is Patch whose snapshot bound counts only the blobs held
+// says the workspace repository lacks.
+func (g *Git) CountedPatch(ctx context.Context, key, from string, maxBytes int, held Held) (Patch, error) {
+	maxBytes = min(max(maxBytes, 0), MaxPatchBytes)
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_Patch{Patch: &guestpb.PatchRequest{Key: key, From: from, MaxBytes: uint32(maxBytes)}}}
+	reply, err := g.countedPatch(ctx, "patch", key, call, held)
+	if err != nil {
+		return Patch{}, err
+	}
+	return checkedPatch("patch", key, reply, maxBytes)
+}
+
+func checkedPatch(op, key string, reply *guestpb.PatchReply, maxBytes int) (Patch, error) {
 	if maxBytes > 0 && len(reply.GetText()) > maxBytes {
-		return Patch{}, fmt.Errorf("guest: patch %s: helper sent %d bytes for a %d-byte limit", key, len(reply.GetText()), maxBytes)
+		return Patch{}, fmt.Errorf("guest: %s %s: helper sent %d bytes for a %d-byte limit", op, key, len(reply.GetText()), maxBytes)
 	}
 	return Patch{Base: truncate(reply.GetBase()), Text: reply.GetText(), Truncated: reply.GetTruncated(), ForkTree: truncate(reply.GetForkTree())}, nil
 }
 
-// Stage writes a tree of the whole checkout for the server's final commit,
-// or within the evidence bound when evidence is set, and returns it with
-// the commit HEAD names.
+// Stage writes a tree of the whole checkout and returns it with the commit
+// HEAD names: for the server's final commit, or for evidence within the
+// evidence bound, which then counts every blob.
 func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head string, err error) {
 	purpose := guestpb.StageRequest_PURPOSE_COMMIT
 	if evidence {
@@ -251,24 +317,81 @@ func (g *Git) Stage(ctx context.Context, key string, evidence bool) (tree, head 
 	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
 }
 
+// StageEvidence writes a tree of the whole checkout within the evidence
+// bound, which counts only the blobs held says the workspace repository
+// lacks, and returns it with the commit HEAD names.
+func (g *Git) StageEvidence(ctx context.Context, key string, held Held) (tree, head string, err error) {
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_Stage{Stage: &guestpb.StageRequest{Key: key, Purpose: guestpb.StageRequest_PURPOSE_EVIDENCE}}}
+	var reply *guestpb.StageReply
+	err = g.counted(ctx, "stage", key, call, held, func(out *guestpb.CountedOut) (bool, error) {
+		if reply = out.GetStage(); reply == nil {
+			return false, fmt.Errorf("guest: stage %s: helper sent %T, not a tree", key, out.GetKind())
+		}
+		return true, nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if reply == nil {
+		return "", "", fmt.Errorf("guest: stage %s: the call ended without a tree", key)
+	}
+	return truncate(reply.GetTree()), truncate(reply.GetHead()), nil
+}
+
+// CountedObjects is Objects for a snapshot or evidence tree: the pack holds
+// of the blobs only those held says the workspace repository lacks.
+func (g *Git) CountedObjects(ctx context.Context, key string, wants, haves []string, held Held, w io.Writer, limit int64) error {
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_Objects{Objects: &guestpb.ObjectsRequest{Key: key, Wants: wants, Haves: haves}}}
+	var written int64
+	return g.counted(ctx, "objects", key, call, held, func(out *guestpb.CountedOut) (bool, error) {
+		data := out.GetChunk().GetData()
+		if len(data) == 0 {
+			return false, fmt.Errorf("guest: objects %s: helper sent %T, not pack bytes", key, out.GetKind())
+		}
+		if written += int64(len(data)); written > limit {
+			return false, fmt.Errorf("guest: objects %s: %w (%d bytes)", key, ErrPackTooLarge, limit)
+		}
+		if _, err := w.Write(data); err != nil {
+			return false, fmt.Errorf("guest: objects %s: %w", key, err)
+		}
+		return false, nil
+	})
+}
+
 // RefUpdate moves Ref to New, only from Old when Old is set.
 type RefUpdate struct {
 	Ref, New, Old string
 }
 
-// Install adds pack's objects to the checkout and applies updates with
-// reflogMessage. A non-empty index makes the index Stage wrote for a
-// commit the checkout's, when its tree is index.
+// Install adds pack's objects to the checkout, synced to disk, and applies
+// updates with reflogMessage. A non-empty index makes the index Stage wrote
+// for a commit the checkout's, when its tree is index.
 func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, reflogMessage, index string, pack io.Reader) error {
+	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
+	for _, u := range updates {
+		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
+	}
+	return g.install(ctx, first, pack)
+}
+
+// InstallUnsynced adds pack's objects to the checkout without syncing a
+// small pack's to disk. It is for the Switch of a spare's claim, whose own
+// writes to the files, the index and the refs are not synced either. The
+// session is a person's from then on, and a VM that stops without a clean
+// shutdown before those writes reach the disk can keep refs that name
+// missing or empty objects. The helper bounds that: it syncs the checkout's
+// filesystem as soon as Switch is done, without holding its reply.
+func (g *Git) InstallUnsynced(ctx context.Context, key string, pack io.Reader) error {
+	return g.install(ctx, &guestpb.InstallChunk{Key: key, Unsynced: true}, pack)
+}
+
+func (g *Git) install(ctx context.Context, first *guestpb.InstallChunk, pack io.Reader) error {
+	key := first.GetKey()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := g.api.Install(ctx)
 	if err != nil {
 		return gitErr("install", key, err)
-	}
-	first := &guestpb.InstallChunk{Key: key, ReflogMessage: reflogMessage, Index: index}
-	for _, u := range updates {
-		first.Updates = append(first.Updates, &guestpb.RefUpdate{Ref: u.Ref, New: u.New, Old: u.Old})
 	}
 	buf := make([]byte, ObjectsChunk)
 	chunk := first
@@ -291,6 +414,22 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 		return gitErr("install", key, err)
 	}
 	return nil
+}
+
+// Switch moves the checkout c names, which nothing has written to since it
+// was set up at the commit from, to c.Base, a commit Install brought, and
+// starts its identity, snapshot store and diff watch again from there. It
+// returns the helper's own steps; a helper from before it timed them
+// returns none.
+func (g *Git) Switch(ctx context.Context, c Checkout, from string) ([]Step, error) {
+	reply, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
+		Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
+		Uid: uint32(c.UID), Gid: uint32(c.GID),
+	}})
+	if err != nil {
+		return nil, gitErr("switch", c.Key, err)
+	}
+	return steps(reply.GetSteps()), nil
 }
 
 // TreeEntry is one child of a checkout directory.
@@ -372,13 +511,107 @@ func (g *Git) WriteFile(ctx context.Context, key, path string, content []byte, r
 	return nil
 }
 
-// FileDiff renders path in the checkout against the checkout's base.
+// FileDiff renders path in the checkout against the checkout's base, within
+// the snapshot bound, which counts every blob.
 func (g *Git) FileDiff(ctx context.Context, key, path string) (Patch, error) {
 	reply, err := g.api.FileDiff(ctx, &guestpb.FileDiffRequest{Key: key, Path: path}, grpc.MaxCallRecvMsgSize(MaxPatchBytes+64<<10))
 	if err != nil {
 		return Patch{}, gitErr("file diff", key, err)
 	}
-	return Patch{Base: truncate(reply.GetBase()), Text: reply.GetText(), Truncated: reply.GetTruncated(), ForkTree: truncate(reply.GetForkTree())}, nil
+	return checkedPatch("file diff", key, reply, 0)
+}
+
+// CountedFileDiff is FileDiff whose snapshot bound counts only the blobs
+// held says the workspace repository lacks.
+func (g *Git) CountedFileDiff(ctx context.Context, key, path string, held Held) (Patch, error) {
+	call := &guestpb.CountedCall{Call: &guestpb.CountedCall_FileDiff{FileDiff: &guestpb.FileDiffRequest{Key: key, Path: path}}}
+	reply, err := g.countedPatch(ctx, "file diff", key, call, held)
+	if err != nil {
+		return Patch{}, err
+	}
+	return checkedPatch("file diff", key, reply, 0)
+}
+
+func (g *Git) countedPatch(ctx context.Context, op, key string, call *guestpb.CountedCall, held Held) (*guestpb.PatchReply, error) {
+	var reply *guestpb.PatchReply
+	err := g.counted(ctx, op, key, call, held, func(out *guestpb.CountedOut) (bool, error) {
+		if reply = out.GetPatch(); reply == nil {
+			return false, fmt.Errorf("guest: %s %s: helper sent %T, not a diff", op, key, out.GetKind())
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if reply == nil {
+		return nil, fmt.Errorf("guest: %s %s: the call ended without a diff", op, key)
+	}
+	return reply, nil
+}
+
+// Held answers a held query: of ids, the blobs the workspace repository's
+// own object store lacks.
+type Held func(ctx context.Context, ids []string) ([]string, error)
+
+// MaxHeldQuery bounds the ids of one held query.
+const MaxHeldQuery = 4096
+
+// ErrGuestOutdated reports a VM whose guest predates the Counted call: the
+// server then uses the calls that guest answers, which count every blob.
+var ErrGuestOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which counts every file of the checkout, " +
+	"not only the content the workspace repository lacks. The work is not lost: close the session and relaunch it, " +
+	"so its VM boots the current guest")
+
+// counted runs call through Counted, answering each held query with held
+// and handing every other message to reply until reply says it was the
+// last or the guest ends the call.
+func (g *Git) counted(ctx context.Context, op, key string, call *guestpb.CountedCall, held Held, reply func(*guestpb.CountedOut) (bool, error)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := g.api.Counted(ctx, grpc.MaxCallRecvMsgSize(MaxPatchBytes+64<<10))
+	if err != nil {
+		return countedErr(op, key, err)
+	}
+	// A failed send means the call ended; its status comes from Recv.
+	_ = stream.Send(&guestpb.CountedIn{Kind: &guestpb.CountedIn_Call{Call: call}})
+	for {
+		out, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return countedErr(op, key, err)
+		}
+		query := out.GetQuery()
+		if query == nil {
+			done, replyErr := reply(out)
+			if replyErr != nil || done {
+				return replyErr
+			}
+			continue
+		}
+		ids := query.GetIds()
+		if len(ids) == 0 || len(ids) > MaxHeldQuery {
+			return fmt.Errorf("guest: %s %s: helper asked about %d blobs at once, not 1 to %d", op, key, len(ids), MaxHeldQuery)
+		}
+		missing, err := held(ctx, ids)
+		if err != nil {
+			return err
+		}
+		if err = stream.Send(&guestpb.CountedIn{Kind: &guestpb.CountedIn_Answer{Answer: &guestpb.HeldAnswer{Missing: missing}}}); err != nil {
+			if _, recvErr := stream.Recv(); recvErr != nil && !errors.Is(recvErr, io.EOF) {
+				return countedErr(op, key, recvErr)
+			}
+			return fmt.Errorf("guest: %s %s: %w", op, key, err)
+		}
+	}
+}
+
+func countedErr(op, key string, err error) error {
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("guest: %s %s: %w", op, key, ErrGuestOutdated)
+	}
+	return gitErr(op, key, err)
 }
 
 // Sync opens a live overlay's endpoint at the checkout. The stream it

@@ -5,8 +5,8 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,11 +177,30 @@ func (c Config) MovedGitURL(prev Config, rawURL string) (string, bool) {
 	if c.GitHost() == prev.GitHost() {
 		return "", false
 	}
-	workspace, ok := strings.CutPrefix(rawURL, strings.TrimSuffix(GitURL(prev.User, prev.GitHost(), ""), ".git"))
+	workspace, ok := prev.GitURLWorkspace(rawURL)
 	if !ok {
 		return "", false
 	}
-	return GitURL(c.User, c.GitHost(), strings.TrimSuffix(workspace, ".git")), true
+	return GitURL(c.User, c.GitHost(), workspace), true
+}
+
+// GitURLWorkspace returns the workspace id rawURL names when it is an ssh
+// URL on c's git host. The user is not compared, because the server ignores
+// it, and an edge link's host may carry either edge domain.
+func (c Config) GitURLWorkspace(rawURL string) (string, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "ssh" {
+		return "", false
+	}
+	if c.ServerID != "" {
+		if id, ok := ServerIDFromEdgeHost(u.Host); !ok || id != c.ServerID {
+			return "", false
+		}
+	} else if c.Addr == "" || u.Host != c.Addr {
+		return "", false
+	}
+	workspace := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git")
+	return workspace, workspace != ""
 }
 
 func (c Config) user() string {
@@ -249,7 +268,14 @@ func Dir() (string, error) {
 }
 
 // ErrNotLinked reports that no local server link has been saved.
-var ErrNotLinked = errors.New("not linked; run aether link <host:port>, or aether login and then aether link --claim <code>")
+var ErrNotLinked error = notLinkedError{}
+
+type notLinkedError struct{}
+
+func (notLinkedError) Error() string {
+	name := SelfCommand()
+	return "not linked; run " + name + " link <host:port>, or " + name + " login and then aether link --claim <code>"
+}
 
 // Load reads the linked-server config. Missing files surface as a
 // "not linked" error.
@@ -281,23 +307,11 @@ func Parse(path string, body []byte) (Config, error) {
 }
 
 // LinkedEdges are the edge URLs the saved links name, the default link's
-// first, none when nothing is linked. Unlike Load it takes a config with
-// named links only.
+// first, none when nothing is linked.
 func LinkedEdges() ([]string, error) {
-	path, err := Path()
+	cfg, err := Saved()
 	if err != nil {
 		return nil, err
-	}
-	body, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cli: read config: %w", err)
-	}
-	var cfg Config
-	if err := json.Unmarshal(body, &cfg); err != nil {
-		return nil, fmt.Errorf("cli: parse config: %w", err)
 	}
 	var edges []string
 	if cfg.EdgeURL != "" {
@@ -309,6 +323,27 @@ func LinkedEdges() ([]string, error) {
 		}
 	}
 	return edges, nil
+}
+
+// Saved is the saved config, the zero Config when there is none. Unlike
+// Load it takes a config with named links only.
+func Saved() (Config, error) {
+	path, err := Path()
+	if err != nil {
+		return Config{}, err
+	}
+	body, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return Config{}, nil
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("cli: read config: %w", err)
+	}
+	var cfg Config
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		return Config{}, fmt.Errorf("cli: parse config: %w", err)
+	}
+	return cfg, nil
 }
 
 // Save writes cfg to the linked-server config path (directory 0700, file 0600).

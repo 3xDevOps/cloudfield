@@ -10,12 +10,13 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Api } from '@/lib/api'
 import { linkTarget, message } from '@/lib/format'
+import { savedServers, switchServer } from '@/lib/saved-servers'
 import { runLabel } from '@/lib/status'
 import type { DaemonStatusResult } from '@/lib/types'
 import { SyncPanel } from '@/routes/run-sync'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
 export function ThisComputerSections({ client }: { client: Api }) {
   const caps = useCapability()
@@ -40,6 +41,7 @@ export function ThisComputerSections({ client }: { client: Api }) {
 /** Read on every mount: `aether link` may have run in a terminal since. */
 function LinkRows({ client }: { client: Api }) {
   const caps = useCapability()
+  const cli = useCommandName()
   const link = useStore((s) => s.linkStatus)
   const setLinkStatus = useStore((s) => s.setLinkStatus)
   const navigate = useStore((s) => s.navigate)
@@ -64,15 +66,14 @@ function LinkRows({ client }: { client: Api }) {
     setSwitchError(null)
     setSwitching(true)
     try {
-      await client.localLinkSwitch(name)
-      window.location.reload()
+      await switchServer(client, name)
     } catch (err) {
       setSwitchError(message(err))
       setSwitching(false)
     }
   }
 
-  const servers = [...(link?.default ? [{ ...link.default, label: 'Default' }] : []), ...(link?.links ?? []).map((l) => ({ ...l, label: l.name }))]
+  const servers = savedServers(link)
   return (
     <>
       <SettingRow
@@ -88,7 +89,7 @@ function LinkRows({ client }: { client: Api }) {
                 )
               : caps.hasLocal('edge.link')
                 ? 'No server yet.'
-                : <>No server yet. Run <Code>aether link</Code> in a terminal.</>
+                : <>No server yet. Run <Code>{cli} link</Code> in a terminal.</>
         }
         control={caps.hasLocal('edge.link') && (
           <Button
@@ -115,11 +116,11 @@ function LinkRows({ client }: { client: Api }) {
           <ul aria-label="Saved servers" className="flex min-w-0 flex-col">
             {servers.map((entry) => (
               <li key={entry.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
-                <span className={entry.name ? 'shrink-0 font-code' : 'shrink-0'}>{entry.label}</span>
+                <span className="shrink-0">{entry.label}</span>
                 <span className="min-w-0 flex-1 truncate text-muted">{entry.addr}</span>
-                {entry.name === (link?.active ?? '')
+                {entry.active
                   ? <Badge tone="done" className="shrink-0">Active</Badge>
-                  : <Button size="sm" variant="secondary" className="shrink-0" disabled={switching} onClick={() => void switchTo(entry.name)}>Switch</Button>}
+                  : <Button size="sm" variant="secondary" className="shrink-0" aria-label={`Switch to ${entry.label}`} disabled={switching} onClick={() => void switchTo(entry.name)}>Switch</Button>}
               </li>
             ))}
           </ul>
@@ -279,6 +280,7 @@ function MirrorRow({ client }: { client: Api }) {
 
 function ResetSection({ client }: { client: Api }) {
   const caps = useCapability()
+  const cli = useCommandName()
   const [open, setOpen] = useState(false)
   if (!caps.hasLocal('link.reset')) return null
   return (
@@ -296,7 +298,7 @@ function ResetSection({ client }: { client: Api }) {
               Deletes <Code>config.json</Code>, the edge device key and tokens, and this app's saved settings.
               This computer disconnects from its server and onboarding starts over. Your SSH key, your clone and the
               server's data stay. The edge keeps this device approved until you revoke it on its Devices page, or run{' '}
-              <Code>aether logout</Code> first.
+              <Code>{cli} logout</Code> first.
             </>
           )}
           action="Clear local state"

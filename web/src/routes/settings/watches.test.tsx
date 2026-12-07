@@ -10,7 +10,7 @@ import { useStore, type RootState } from '@/store'
 import { toRecord } from '@/store/runs'
 import { applyWatchChanged } from '@/store/watch-notice'
 import { deleteWatch, loadWatches, readWatch, updateWatch } from '@/store/watches'
-import { fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
+import { assistantOn, fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
@@ -570,6 +570,21 @@ describe('watch.changed', () => {
     const client = fakeApi({ watchGet: vi.fn(async () => ({ watch: watch({ source: 'assistant' }), notifications: [notice] })) })
     await applyWatchChanged(useStore, client, event(new Date().toISOString(), { watch_id: 'wat-1', member_id: serverInfo.member.id, notification_id: 'not-1' }))
     expect(useStore.getState().watches['wat-1']).toBeDefined()
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('toasts for an assistant watch the member asked for too while the assistant is off, which sends no assistant.notice', async () => {
+    const live = () => event(new Date().toISOString(), { watch_id: 'wat-1', member_id: serverInfo.member.id, notification_id: 'not-1' })
+    const client = (over: Partial<Watch>) => fakeApi({ watchGet: vi.fn(async () => ({ watch: watch({ source: 'assistant', ...over }), notifications: [notice] })) })
+    useStore.getState().setAssistantStatus({ ...assistantOn, use_assistant: false })
+    await applyWatchChanged(useStore, client({}), live())
+    expect(toast).not.toHaveBeenCalled()
+    await applyWatchChanged(useStore, client({ adopted: true }), live())
+    expect(toast).toHaveBeenCalledWith('fix the login redirect needs you', expect.objectContaining({ description: 'Pick a database' }))
+
+    vi.mocked(toast).mockClear()
+    useStore.getState().setAssistantStatus(assistantOn)
+    await applyWatchChanged(useStore, client({ adopted: true }), live())
     expect(toast).not.toHaveBeenCalled()
   })
 })

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -27,6 +28,10 @@ const (
 	LoginBackups     = "backups"
 	loginLegacyMask  = "legacy-mask"
 	loginIdentity    = "identity.json"
+	// loginKeptSuffix names the directory beside a login, never inside it,
+	// where Replace keeps the profile directories it moved out of the login
+	// while a container may still mount them; '.' is never in a login id.
+	loginKeptSuffix = ".replaced"
 )
 
 // The kinds of a Claude Code login.
@@ -51,17 +56,23 @@ type LoginIdentity struct {
 // a sign-in container wrote and reaches the owner's terminal and dashboard.
 const maxIdentityField = 256
 
-// clean drops a field that is too long or holds a control character.
+// clean drops a field that is too long or holds a control, format or line
+// or paragraph separator character. Format characters include the zero-width
+// joiners some scripts write names with: such a name is dropped too.
 func (a LoginIdentity) clean() LoginIdentity {
 	for _, field := range []*string{&a.Kind, &a.Plan, &a.Email, &a.OrganizationID, &a.OrganizationName} {
 		if len(*field) > maxIdentityField || !utf8.ValidString(*field) || strings.ContainsFunc(*field, func(r rune) bool {
-			return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+			return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 		}) {
 			*field = ""
 		}
 	}
 	return a
 }
+
+// Recordable reports whether every field of a keeps to the bounds clean
+// enforces, so a recorded a reads back as written.
+func (a LoginIdentity) Recordable() bool { return a.clean() == a }
 
 // PerUse reports whether the login is billed per use: a Console sign-in or
 // API key, which no subscription window bounds.
@@ -124,10 +135,10 @@ func (l *Logins) rel(member domain.MemberID, agent string, id domain.LoginID) (s
 	return path.Join(string(member), agent, string(id)), nil
 }
 
-// Path is the directory of member's added login id of agent; it does not
-// check that the directory exists.
+// Path is the directory member's added login id of agent reads from now;
+// it does not check that the directory exists.
 func (l *Logins) Path(member domain.MemberID, agent string, id domain.LoginID) (string, error) {
-	rel, err := l.rel(member, agent, id)
+	rel, err := l.currentRel(member, agent, id)
 	if err != nil {
 		return "", err
 	}
@@ -169,7 +180,7 @@ func (l *Logins) Add(member domain.MemberID, agent string, id domain.LoginID) (s
 
 // openLogin opens an existing login's directory.
 func (l *Logins) openLogin(member domain.MemberID, agent string, id domain.LoginID) (*os.Root, error) {
-	rel, err := l.rel(member, agent, id)
+	base, err := l.rel(member, agent, id)
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +189,10 @@ func (l *Logins) openLogin(member domain.MemberID, agent string, id domain.Login
 		return nil, fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	rel, err := current(root, base)
+	if err != nil {
+		return nil, err
+	}
 	dir, err := rootfs.OpenRoot(root, rel)
 	if err != nil {
 		return nil, fmt.Errorf("memberhome: open login %s: %w", id, err)
@@ -185,13 +200,72 @@ func (l *Logins) openLogin(member domain.MemberID, agent string, id domain.Login
 	return dir, nil
 }
 
-// Remove deletes a login's directory; an absent one is a no-op.
+// Stamp changes when an added login's sign-in files do, as LoginStamp's
+// does for a home's.
+func (l *Logins) Stamp(member domain.MemberID, agent string, id domain.LoginID) (string, error) {
+	dir, err := l.openLogin(member, agent, id)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = dir.Close() }()
+	stamp, err := stampIn(dir, []string{LoginCredentials, LoginAnthropic})
+	if err != nil {
+		return "", fmt.Errorf("memberhome: login %s: %w", id, err)
+	}
+	return stamp, nil
+}
+
+// Remove deletes a login's directories and what Replace kept of it; an
+// absent one is a no-op.
 func (l *Logins) Remove(member domain.MemberID, agent string, id domain.LoginID) error {
 	rel, err := l.rel(member, agent, id)
 	if err != nil {
 		return err
 	}
-	return l.removeRel(rel)
+	if err = l.removeRel(rel + loginKeptSuffix); err != nil {
+		return err
+	}
+	root, err := openManagedRoot(l.root, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("memberhome: open logins root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	dirs, pointers, err := renewed(root, rel)
+	if err != nil {
+		return err
+	}
+	for _, r := range append(append(dirs, rel), pointers...) {
+		if err := l.removeRel(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Kept reports whether Replace keeps anything of the login's.
+func (l *Logins) Kept(member domain.MemberID, agent string, id domain.LoginID) (bool, error) {
+	rel, err := l.rel(member, agent, id)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Lstat(filepath.Join(l.root, filepath.FromSlash(rel)) + loginKeptSuffix)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RemoveKept deletes what Replace kept of the login's, once no container
+// may mount it.
+func (l *Logins) RemoveKept(member domain.MemberID, agent string, id domain.LoginID) error {
+	rel, err := l.rel(member, agent, id)
+	if err != nil {
+		return err
+	}
+	return l.removeRel(rel + loginKeptSuffix)
 }
 
 // RemoveMember deletes every added login of member.
@@ -218,7 +292,9 @@ func (l *Logins) removeRel(rel string) error {
 }
 
 // Move gives login id of agent from one member to another; it is a no-op
-// when from has no such directory.
+// when from has no such directory. It refuses a login signed in again by
+// Renew, which stays with from, whole, until a move that keeps it whole at
+// every step is built (#1945).
 func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID) error {
 	src, err := l.rel(from, agent, id)
 	if err != nil {
@@ -236,6 +312,13 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 		return fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	dirs, pointers, err := renewed(root, src)
+	if err != nil {
+		return err
+	}
+	if len(dirs)+len(pointers) > 0 {
+		return fmt.Errorf("memberhome: move login %s: %w", id, errMoveRenewed)
+	}
 	if _, err := root.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -244,6 +327,52 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	}
 	if err := root.Rename(src, dst); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
+	}
+	if err := root.Rename(src+loginKeptSuffix, dst+loginKeptSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("memberhome: move login %s: %w", id, err)
+	}
+	return nil
+}
+
+// Replace renames the settled sign-in in login from over login to: its
+// credentials file, Anthropic profile directory and recorded identity, each
+// into to's directory, never written into a file there. A container that
+// mounted one of to's entries keeps the one it mounted. To's own profile
+// directory, which a rename cannot replace while it holds anything, is
+// first moved beside to's directory, where it is kept, for a container
+// that mounted it, until RemoveKept or Remove.
+func (l *Logins) Replace(member domain.MemberID, agent string, from, to domain.LoginID) error {
+	src, err := l.rel(member, agent, from)
+	if err != nil {
+		return err
+	}
+	base, err := l.rel(member, agent, to)
+	if err != nil {
+		return err
+	}
+	root, err := openManagedRoot(l.root, false)
+	if err != nil {
+		return fmt.Errorf("memberhome: open logins root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	dst, err := current(root, base)
+	if err != nil {
+		return err
+	}
+	if err := ensureDir(root, base+loginKeptSuffix); err != nil {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+	}
+	old, aside := path.Join(dst, LoginAnthropic), path.Join(base+loginKeptSuffix, string(from))
+	if err := root.Rename(old, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+	}
+	if err := root.Rename(path.Join(src, LoginAnthropic), old); err != nil {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, errors.Join(err, root.Rename(aside, old)))
+	}
+	for _, name := range []string{LoginCredentials, loginIdentity} {
+		if err := root.Rename(path.Join(src, name), path.Join(dst, name)); err != nil {
+			return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+		}
 	}
 	return nil
 }
@@ -282,7 +411,21 @@ func (l *Logins) List(member domain.MemberID) ([]StoredLogin, error) {
 			if err != nil {
 				return nil, err
 			}
+			entries, err := fs.ReadDir(root.FS(), path.Join(m, agent))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("memberhome: list %s: %w", path.Join(m, agent), err)
+			}
+			for _, e := range entries {
+				id, ok := strings.CutSuffix(e.Name(), loginCurrentSuffix)
+				if !ok || slices.Contains(ids, id) {
+					continue
+				}
+				ids = append(ids, id)
+			}
 			for _, id := range ids {
+				if strings.Contains(id, ".") {
+					continue
+				}
 				out = append(out, StoredLogin{Member: domain.MemberID(m), Agent: agent, ID: domain.LoginID(id)})
 			}
 		}
@@ -323,6 +466,23 @@ func (l *Logins) ReadCredential(member domain.MemberID, agent string, id domain.
 		return nil, fmt.Errorf("memberhome: read login %s: %w", id, err)
 	}
 	return data, nil
+}
+
+// WriteCredential replaces the empty sign-in file Add made with data, for
+// a login no container mounts yet.
+func (l *Logins) WriteCredential(member domain.MemberID, agent string, id domain.LoginID, data []byte) error {
+	dir, err := l.openLogin(member, agent, id)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if err = dir.Remove(LoginCredentials); err == nil {
+		err = writeNew(dir, LoginCredentials, data, 0o600)
+	}
+	if err != nil {
+		return fmt.Errorf("memberhome: write login %s: %w", id, err)
+	}
+	return nil
 }
 
 // Inspect reads what a sign-in left in the login's directory: a
@@ -393,6 +553,8 @@ func (l *Logins) Identity(member domain.MemberID, agent string, id domain.LoginI
 
 // DefaultIdentity is what Claude Code recorded about member's default login,
 // from their home; an empty Kind when it holds none Cloudfield recognises.
+// With an error, Kind is still LoginSubscription when the subscription
+// sign-in file reads as one.
 func (m *Manager) DefaultIdentity(member domain.MemberID, agent string) (LoginIdentity, error) {
 	if agent != "claude" {
 		return LoginIdentity{}, nil
@@ -407,7 +569,7 @@ func (m *Manager) DefaultIdentity(member domain.MemberID, agent string) (LoginId
 	defer func() { _ = home.Close() }()
 	identity, err := claudeIdentity(home, claudeCredentialPath, []string{claudeLegacyConfigPath, claudeConfigPath}, AnthropicProfileDir)
 	if err != nil {
-		return LoginIdentity{}, fmt.Errorf("memberhome: read the default login of %q: %w", member, err)
+		return identity, fmt.Errorf("memberhome: read the default login of %q: %w", member, err)
 	}
 	return identity, nil
 }
@@ -424,38 +586,40 @@ const maxIdentityConfigBytes = 8 << 20
 // sign-in file oauth, the first of configs that holds anything (Claude
 // Code's configuration, with the API key and the account it cached), and
 // the Anthropic profile directory profile. A subscription sign-in wins over
-// a Console API key, which wins over a keyless Console sign-in, as Claude
-// Code itself picks them.
+// a Console API key, which wins over a keyless Console sign-in, by the files
+// alone. Anthropic's published order
+// (https://code.claude.com/docs/en/authentication#authentication-precedence)
+// agrees only conditionally: a saved API key is used instead of a profile
+// when CI is not set, and the active user_oauth profile ranks below a
+// subscription login that still works, while one named in ANTHROPIC_PROFILE
+// ranks above it. The page states no order between a subscription and a
+// saved API key; subscription first is Cloudfield's choice
+// (docs/harnesses.md). A configuration file it cannot read is an error,
+// returned with the subscription sign-in when the file oauth holds one.
 func claudeIdentity(root *os.Root, oauth string, configs []string, profile string) (identity LoginIdentity, err error) {
-	var config struct {
-		PrimaryAPIKey string `json:"primaryApiKey"`
-		OAuthAccount  *struct {
-			EmailAddress     string `json:"emailAddress"`
-			OrganizationUUID string `json:"organizationUuid"`
-			OrganizationName string `json:"organizationName"`
-		} `json:"oauthAccount"`
-	}
+	var config map[string]json.RawMessage
+	var configErr error
 	for _, rel := range configs {
-		var data []byte
-		data, err = readStateUpTo(root, rel, maxIdentityConfigBytes)
-		if errors.As(err, new(stateTooLarge)) {
+		data, readErr := readStateUpTo(root, rel, maxIdentityConfigBytes)
+		if errors.As(readErr, new(stateTooLarge)) {
 			// Too large to read for an identity: the account it caches
 			// stays unknown, as for a login signed in before this feature.
 			break
 		}
-		if err != nil {
-			return LoginIdentity{}, fmt.Errorf("%s: %w", rel, err)
+		if readErr != nil {
+			configErr = fmt.Errorf("%s: %w", rel, readErr)
+			break
 		}
 		if len(data) == 0 {
 			continue
 		}
-		if json.Unmarshal(data, &config) != nil {
-			return LoginIdentity{}, notJSON(rel)
+		if config = jsonObject(data); config == nil {
+			configErr = notJSON(rel)
 		}
 		break
 	}
-	if a := config.OAuthAccount; a != nil {
-		identity.Email, identity.OrganizationID, identity.OrganizationName = a.EmailAddress, a.OrganizationUUID, a.OrganizationName
+	if a := jsonObject(config["oauthAccount"]); a != nil && configErr == nil {
+		identity.Email, identity.OrganizationID, identity.OrganizationName = jsonString(a, "emailAddress"), jsonString(a, "organizationUuid"), jsonString(a, "organizationName")
 	}
 	defer func() { identity = identity.clean() }()
 	data, err := readLoginFile(root, oauth)
@@ -463,22 +627,19 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		return LoginIdentity{}, err
 	}
 	if len(data) > 0 {
-		var file struct {
-			ClaudeAIOAuth *struct {
-				AccessToken      string `json:"accessToken"`
-				RefreshToken     string `json:"refreshToken"`
-				SubscriptionType string `json:"subscriptionType"`
-			} `json:"claudeAiOauth"`
-		}
-		if json.Unmarshal(data, &file) != nil {
+		file := jsonObject(data)
+		if file == nil {
 			return LoginIdentity{}, notJSON(oauth)
 		}
-		if o := file.ClaudeAIOAuth; o != nil && (strings.TrimSpace(o.AccessToken) != "" || strings.TrimSpace(o.RefreshToken) != "") {
-			identity.Kind, identity.Plan = LoginSubscription, o.SubscriptionType
-			return identity, nil
+		if o := jsonObject(file["claudeAiOauth"]); o != nil && (strings.TrimSpace(jsonString(o, "accessToken")) != "" || strings.TrimSpace(jsonString(o, "refreshToken")) != "") {
+			identity.Kind, identity.Plan = LoginSubscription, jsonString(o, "subscriptionType")
+			return identity, configErr
 		}
 	}
-	if strings.TrimSpace(config.PrimaryAPIKey) != "" {
+	if configErr != nil {
+		return LoginIdentity{}, configErr
+	}
+	if strings.TrimSpace(jsonString(config, "primaryApiKey")) != "" {
 		identity.Kind = LoginAPIKey
 		return identity, nil
 	}
@@ -490,6 +651,25 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		identity.Kind = LoginConsole
 	}
 	return identity, nil
+}
+
+// jsonObject decodes data as a JSON object by its exact keys, where a
+// struct would also take a key that differs only in case, and the last
+// such key would win; nil when data is not an object.
+func jsonObject(data []byte) map[string]json.RawMessage {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(data, &obj) != nil {
+		return nil
+	}
+	return obj
+}
+
+// jsonString is the string under the exact key in obj; empty when it is
+// absent or not a string.
+func jsonString(obj map[string]json.RawMessage, key string) string {
+	var s string
+	_ = json.Unmarshal(obj[key], &s)
+	return s
 }
 
 // notJSON is the error for a login file that does not parse. The decoder's

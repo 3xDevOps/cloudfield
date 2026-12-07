@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -62,7 +63,7 @@ func init() {
 
 func runMemory(args []string) error {
 	if len(args) == 1 && args[0] == "help" {
-		fmt.Println(memoryUsage)
+		fmt.Println(named(memoryUsage))
 		return nil
 	}
 	call, err := parseMemory(args)
@@ -76,12 +77,12 @@ func runMemory(args []string) error {
 // the server.
 func parseMemory(args []string) (memoryCall, error) {
 	if len(args) == 0 {
-		return nil, errors.New(memoryUsage)
+		return nil, errors.New(named(memoryUsage))
 	}
 	name := args[0]
 	fs := newFlagSet("memory " + name)
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
-	usage := func(err error) error { return fmt.Errorf("memory %s: %w\n%s", name, err, memoryUsage) }
+	usage := func(err error) error { return fmt.Errorf("memory %s: %w\n%s", name, err, named(memoryUsage)) }
 	switch name {
 	case "ls", "search":
 		kind := fs.String("kind", "", "only notes of this kind")
@@ -97,10 +98,10 @@ func parseMemory(args []string) (memoryCall, error) {
 			return nil, usage(err)
 		}
 		if name == "ls" && len(words) > 0 {
-			return nil, usage(errors.New("ls takes no words; use cloudfield memory search"))
+			return nil, usage(errors.New(named("ls takes no words; use cloudfield memory search")))
 		}
 		if name == "search" && len(words) == 0 {
-			return nil, usage(errors.New("search needs words; cloudfield memory ls lists the newest notes"))
+			return nil, usage(errors.New(named("search needs words; cloudfield memory ls lists the newest notes")))
 		}
 		return func(c *protocol.Client, w io.Writer) error {
 			ws, err := resolveWorkspace(c, *workspace)
@@ -190,8 +191,10 @@ func parseMemory(args []string) (memoryCall, error) {
 			if res.Item.Scope == protocol.MemoryScopeMember {
 				done = "your new sessions' briefs list it"
 			}
-			_, err = fmt.Fprintf(w, "pinned %s: %s\n", id, done)
-			return err
+			if _, err = fmt.Fprintf(w, "pinned %s: %s\n", id, done); err != nil {
+				return err
+			}
+			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "unpin":
 		id, err := memoryID(fs, args[1:])
@@ -203,11 +206,14 @@ func parseMemory(args []string) (memoryCall, error) {
 			if err != nil {
 				return err
 			}
-			if err = c.Call(protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id}, nil); err != nil {
+			var res protocol.MemoryUnpinResult
+			if err = c.Call(protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id}, &res); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(w, "unpinned %s: it stays searchable\n", id)
-			return err
+			if _, err = fmt.Fprintf(w, "unpinned %s: it stays searchable\n", id); err != nil {
+				return err
+			}
+			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "rm":
 		run := fs.String("run", "", "delete every note this session wrote")
@@ -241,7 +247,7 @@ func parseMemory(args []string) (memoryCall, error) {
 					return err
 				}
 			}
-			return nil
+			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "brief":
 		member := fs.String("member", "", "whose brief: member ID or display name (default: yours; another member's needs the admin role)")
@@ -280,7 +286,7 @@ func parseMemory(args []string) (memoryCall, error) {
 			return err
 		}, nil
 	}
-	return nil, fmt.Errorf("unknown memory command %q\n%s", name, memoryUsage)
+	return nil, fmt.Errorf("unknown memory command %q\n%s", name, named(memoryUsage))
 }
 
 // memoryArgs parses flags placed anywhere among args and returns the other
@@ -368,6 +374,15 @@ func printMemoryNote(w io.Writer, res protocol.MemoryShowResult, now time.Time) 
 	return printMemoryList(w, res.Chain, now)
 }
 
+func printMemoryWarnings(w io.Writer, warnings []string) error {
+	for _, warning := range warnings {
+		if _, err := fmt.Fprintf(w, "warning: %s\n", warning); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func printMemoryAdded(w io.Writer, p protocol.MemoryAddParams, res protocol.MemoryAddResult, now time.Time) error {
 	item := res.Item
 	line := "added " + item.ID
@@ -381,9 +396,12 @@ func printMemoryAdded(w io.Writer, p protocol.MemoryAddParams, res protocol.Memo
 	case item.PinnedAt != nil:
 		line += "; pinned, " + memoryPinned(item)
 	default:
-		line += "; searchable now, in briefs once pinned: aether memory pin " + item.ID
+		line += "; searchable now, in briefs once pinned: " + cli.SelfCommand() + " memory pin " + item.ID
 	}
 	if _, err := fmt.Fprintln(w, line); err != nil {
+		return err
+	}
+	if err := printMemoryWarnings(w, res.Warnings); err != nil {
 		return err
 	}
 	if len(res.Similar) == 0 {

@@ -1,5 +1,6 @@
 import { signedOutTitle } from '@/components/agents/agent-copy'
-import { useState } from 'react'
+import { agentLabel } from '@/components/launch/modes'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -26,6 +27,7 @@ import { useStore } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import type { AcpSession } from '@/store/sessions'
 import { sessionLease } from '@/store/session-stream'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 const adapterFailed = ['Enhanced agent failed', 'Enhanced agent exited']
 const authError = /authentication required|authrequired|not logged in|not signed in/i
@@ -72,14 +74,15 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
       }
       // The run's owner keeps the account they chose, its fallback and its
       // child-run setting; a teammate's launch runs on their own, as any
-      // launch of theirs does.
+      // launch of theirs does. The run does not say whether its login was
+      // named or chosen, so the replacement names none.
       const own = run.member_id === useStore.getState().info?.member.id
       const account = run.requested_account_member_id ?? run.account_member_id
       const extras = run.repos?.filter((repo) => !repo.primary).map((repo) => repo.workspace_id) ?? []
       const fallback = run.no_fallback ? { no_fallback: true } : run.fallback_account_member_ids?.length ? { fallback_account_member_ids: run.fallback_account_member_ids } : {}
       const next = await api.runLaunch({
         workspace_id: run.workspace_id,
-        task: run.task,
+        task: run.task_bytes === undefined ? run.task : (await api.runGet(run.id)).task,
         harness: run.harness,
         mode: 'tui',
         ...(run.model ? { model: run.model } : {}),
@@ -133,7 +136,7 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
   )
 }
 
-function LoginActions({ run, command, methods, shells, nav }: { run: RunRecord; command: string | undefined; methods: AuthMethod[]; shells: RunShells; nav: RunNavigation }) {
+function LoginActions({ run, command, methods, shells, nav, secondary }: { run: RunRecord; command: string | undefined; methods: AuthMethod[]; shells: RunShells; nav: RunNavigation; secondary: boolean }) {
   const terminal = methods.filter((method) => method.type === 'terminal')
   const openShell = async (typed?: string) => {
     nav.go('terminal', { remember: false })
@@ -146,15 +149,27 @@ function LoginActions({ run, command, methods, shells, nav }: { run: RunRecord; 
   return (
     <>
       {terminal.map((method) => (
-        <Button key={method.id} size="sm" onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
+        <Button key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
           {method.name}
         </Button>
       ))}
-      <Button size="sm" variant={terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
+      <Button size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
         Open a terminal
       </Button>
     </>
   )
+}
+
+/** agent.login.list's added_refused for agent, read once while `enabled`; null until read. A failed read leaves Sign in offered: the sign-in dialog reads the list itself and shows the refusal. */
+function useAddedRefused(agent: string, enabled: boolean): string | null {
+  const [refused, setRefused] = useState<string | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    api.agentLoginState(agent).then((state) => live && setRefused(state.added_refused || null), () => {})
+    return () => { live = false }
+  }, [agent, enabled])
+  return enabled ? refused : null
 }
 
 export function SessionFailureCallout({ run, session, switchable, shells, nav }: {
@@ -167,8 +182,15 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const [retrying, setRetrying] = useState(false)
   const own = useStore((s) => (run.account_member_id || run.member_id) === s.info?.member.id)
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
-  const signedOut = own && agent?.login_problem ? agent : undefined
+  const canSignIn = useCanSignIn()
+  // The added login the session runs on; the default login otherwise.
+  const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
+  const addedName = added && (run.account_login_name || added)
   const failure = sessionFailure(session)
+  const addedRefused = useAddedRefused(run.harness, failure?.kind === 'auth' && !isTerminal(run.status) && own && !!added && canSignIn)
+  const signIn = own && canSignIn && !(added && addedRefused)
+  // agent.list diagnoses only the default login.
+  const signedOut = own && !added && agent?.login_problem ? agent : undefined
   if (!failure || isTerminal(run.status)) return null
   const target = { kind: 'failure' as const, workspace_id: run.workspace_id, run_id: run.id, failure: failure.kind, seq: failure.seq, label: failure.kind === 'auth' ? 'Agent not signed in' : failure.title }
   const retry = async () => {
@@ -196,11 +218,11 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     return (
       <Callout
         tone="needs-you"
-        title={signedOut ? signedOutTitle(signedOut) : 'The agent is not signed in'}
+        title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
         actions={
           <>
-            {own && <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('agents')}>Sign in on Agents</Button>}
-            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} />
+            {signIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
+            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
             {stopped && retryButton('secondary')}
             <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
           </>
@@ -208,13 +230,20 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       >
         {signedOut ? (
           <>
-            <p>Sign in again on the Agents page, or from a terminal in this session, {then}.</p>
+            <p>Sign in again, or log in from a terminal in this session, {then}.</p>
             {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
           </>
+        ) : own && added && signIn ? (
+          <p>{label ? `${label}. ` : ''}This session keeps its old sign-in until it ends. Sign in to {addedName} again, then start a new session on {addedName}, or log in from a terminal in this session and {stopped ? 'choose Retry Enhanced' : 'send your message again'}.</p>
         ) : own ? (
-          <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
+          <>
+            <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
+            {added && addedRefused && <p className="mt-1 font-code text-ui-sm break-words">{addedRefused}</p>}
+          </>
+        ) : addedName ? (
+          <p>{label ? `${label}. ` : ''}This session signs in with another member's login {addedName}. Its owner signs it in again with Sign in again on its row on their Agents page; this session keeps its old sign-in until it ends, so start a new session after that.</p>
         ) : (
-          <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">aether agent login {run.harness}</code>; {then}.</p>
+          <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">cloudfield agent login {run.harness}</code>; {then}.</p>
         )}
         {methods.length > 0 && (
           <ul className="mt-1 list-disc pl-5 text-ui-sm">

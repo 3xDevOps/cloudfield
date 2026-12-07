@@ -104,6 +104,18 @@ func (m *memStore) PutAssistantSettings(ctx context.Context, id domain.MemberID,
 	return nil
 }
 
+func (m *memStore) AssistantOffMembers(context.Context) ([]domain.MemberID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.MemberID
+	for id, st := range m.settings {
+		if st.Off {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) GetAssistantSession(_ context.Context, id domain.MemberID) (*store.AssistantSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -122,7 +134,7 @@ func (m *memStore) PutAssistantSession(_ context.Context, s *store.AssistantSess
 		row = &store.AssistantSession{MemberID: s.MemberID}
 		m.rows[s.MemberID] = row
 	}
-	row.Agent, row.HarnessSessionID, row.ExecIdentity = s.Agent, s.HarnessSessionID, s.ExecIdentity
+	row.Agent, row.HarnessSessionID, row.ExecIdentity, row.DefaultModel = s.Agent, s.HarnessSessionID, s.ExecIdentity, s.DefaultModel
 	return nil
 }
 
@@ -143,7 +155,7 @@ func (m *memStore) ResetAssistantSession(_ context.Context, id domain.MemberID) 
 		row = &store.AssistantSession{MemberID: id}
 		m.rows[id] = row
 	}
-	row.Agent, row.HarnessSessionID, row.Temporary = "", "", false
+	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary = "", "", "", false
 	row.Generation++
 	m.keys = map[string]bool{}
 	return row.Generation, nil

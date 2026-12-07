@@ -8,9 +8,10 @@ import { ManualInstall, manualInstallLine, verbatim } from '@/components/update-
 import { api, type Api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
+import { savedServers, switchServer } from '@/lib/saved-servers'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 import { applyClientUpdate, clientTarget, installTarget, manualCommand } from '@/store/updates'
 
 const buildStep: Record<string, string> = {
@@ -29,6 +30,7 @@ const buildStep: Record<string, string> = {
  */
 export function UpdateGate({ client = api }: { client?: Api }) {
   const caps = useCapability()
+  const cli = useCommandName()
   const required = useStore((s) => s.updateRequired)
   const update = useStore((s) => s.update)
   const build = useStore((s) => s.clientBuild)
@@ -56,17 +58,12 @@ export function UpdateGate({ client = api }: { client?: Api }) {
     'Then quit and reopen the desktop app.'
   ) : (
     <>
-      Then restart <code className="font-code">aether gui</code> and reload this page.
+      Then restart <code className="font-code">{cli} gui</code> and reload this page.
     </>
   )
   const busy = target.state === 'applying' || target.state === 'restarting'
   const error = target.state === 'failed' ? target.error : ''
-  const others = [
-    ...(link?.default && (link.active ?? '') !== '' ? [{ name: '', label: 'Default', addr: link.default.addr }] : []),
-    ...(link?.links ?? [])
-      .filter((l) => l.name !== (link?.active ?? ''))
-      .map((l) => ({ name: l.name, label: l.name, addr: l.addr })),
-  ]
+  const others = savedServers(link).filter((server) => !server.active)
   const details = [
     `Cloudfield update required`,
     `Server: ${reason}`,
@@ -81,8 +78,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   const switchTo = async (name: string) => {
     setSwitchError(null)
     try {
-      await client.localLinkSwitch(name)
-      window.location.reload()
+      await switchServer(client, name)
     } catch (err) {
       setSwitchError(message(err))
     }
@@ -120,7 +116,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
               ) : (
                 <>
                   <p className="text-ui-sm text-muted">
-                    This dashboard is still served by the old <code className="font-code">aether gui</code>. Stop it,
+                    This dashboard is still served by the old <code className="font-code">{cli} gui</code>. Stop it,
                     start it again, then reload.
                   </p>
                   <Button size="sm" onClick={() => window.location.reload()}>Reload</Button>
@@ -181,7 +177,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
             </Button>
             {others.map((other) => (
               <Button key={other.name} size="sm" variant="secondary" onClick={() => void switchTo(other.name)}>
-                Switch to {other.label} ({other.addr})
+                Switch to {other.label}{other.addr && ` (${other.addr})`}
               </Button>
             ))}
           </div>

@@ -135,6 +135,9 @@ describe('enhanced sessions in the store', () => {
       expect(wait(store, { status: 'needs-attention', reason: 'stalled: no output or file changes for 10m0s' })).toEqual([held])
       expect(wait(store, { status: 'needs-attention', reason: 'needs input: Which port?' })).toEqual([held])
       expect(wait(store, { status: 'needs-attention', reason: 'turn cancelled' })).toBeNull()
+      // A summary reads like a stall or a question only in its text.
+      expect(wait(store, { status: 'needs-attention', state: 'answered', reason: 'stalled: no output or file changes for 10m0s' })).toBeNull()
+      expect(wait(store, { status: 'needs-attention', state: 'waiting-agents', reason: 'needs input: Which port?' })).toBeNull()
       const running = toRecord(run())
       expect(backgroundWait(running, { ...session, stream: 'connecting' })).toBeNull()
       expect(backgroundWait(running, undefined)).toBeNull()

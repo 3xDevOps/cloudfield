@@ -154,10 +154,29 @@ func TestRunActionsPrintTheStatusAndNameMissingRuns(t *testing.T) {
 	if err := actOnRun(c, &out, protocol.MethodRunPause, "r1"); err != nil || out.String() != "session r1 paused\n" {
 		t.Fatalf("pause printed %q (%v), want session r1 paused", out.String(), err)
 	}
-	if err := actOnRun(c, &out, protocol.MethodRunKill, "r9"); err == nil || err.Error() != "session r9 not found; aether sessions lists sessions" {
+	if err := actOnRun(c, &out, protocol.MethodRunKill, "r9"); err == nil || err.Error() != named("session r9 not found; cloudfield sessions lists sessions") {
 		t.Fatalf("kill of an unknown run = %v", err)
 	}
 	if strings.Contains(out.String(), "r9") {
 		t.Fatalf("kill of an unknown run printed %q", out.String())
+	}
+}
+
+func TestInterruptSaysItWasSentOrWhyNot(t *testing.T) {
+	reply := &fakeReply{result: struct{}{}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunInterrupt: reply})
+	var out bytes.Buffer
+	if err := interruptSession(c, &out, "r1"); err != nil || out.String() != "sent an interrupt to session r1\n" {
+		t.Fatalf("interrupt printed %q (%v), want no claim that a turn was running", out.String(), err)
+	}
+	if got := string(reply.params()); got != `{"run_id":"r1"}` {
+		t.Fatalf("run.interrupt params = %s", got)
+	}
+
+	reason := "scheduler: the session's agent takes an interrupt only in its own terminal: run cloudfield attach r2 and press the agent's own interrupt key"
+	c = fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunInterrupt: {err: &protocol.Error{Code: protocol.CodeInvalidState, Message: reason}}})
+	out.Reset()
+	if err := interruptSession(c, &out, "r2"); err == nil || !strings.Contains(err.Error(), reason) || out.Len() != 0 {
+		t.Fatalf("interrupt of a Standard session = %v, printed %q; want the server's reason and nothing printed", err, out.String())
 	}
 }

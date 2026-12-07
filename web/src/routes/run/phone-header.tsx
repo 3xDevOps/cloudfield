@@ -4,15 +4,18 @@ import { useAssistantAvailable } from '@/components/assistant/button'
 import { ChevronLeft, Lock, Network, PanelRight, Search, Sparkles } from '@/components/icons'
 import { RunActions, type ExtraItem } from '@/components/run-actions'
 import { ConnectionLine } from '@/components/shell/connection'
+import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
 import { StatusDot } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { useKeyboardUp } from '@/lib/keyboard-inset'
+import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
 import { cn } from '@/lib/utils'
 import { runLabel, stateName, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
+import { useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import type { RunNavigation } from '@/routes/run/header'
 import { runViewIcon } from '@/routes/run/view-icons'
@@ -58,11 +61,13 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const shown = useRunPresentation(run)
   const assistant = useAssistantAvailable()
   // Chat shows an open request's own card, whose answer is the screen's one filled button.
+  const autoAllow = useAutoAllowSupported()
   const asking = useStore((s) => (s.acpSessions[run.id]?.pending.length ?? 0) > 0)
   const totals = useStore(useShallow((s) => {
     const snapshot = s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted
     return snapshot?.truncated ? undefined : diffTotals(snapshot?.files)
   }))
+  const notCurrent = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.notCurrent)
   const order: readonly RunView[] = defaultView(run) === 'terminal' ? standardTabs : tabViews
   const tabs = [...order.filter((item) => views.includes(item)), ...(order.includes(view) ? [] : [view])]
   const elsewhere: ExtraItem[] = views
@@ -75,6 +80,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     ...(assistant ? [{ id: 'assistant', label: 'Assistant', Icon: Sparkles, onSelect: () => useStore.getState().setAssistantOpen(true) }] : []),
   ]
   const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : stateName(shown)
+  const account = useRunAccountLine(run)
+  const payer = useRunPayer(run)
 
   return (
     <>
@@ -91,7 +98,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             <StatusDot tone={toneOf(shown)} pulse={shown.state === 'working'} />
             <span className={keyboard ? 'whitespace-nowrap max-[399px]:sr-only' : 'min-w-0 truncate'}>
               <span role="status">{state}</span>
-              {!keyboard && <span> · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
+              {!keyboard && <span>{autoAllow && run.auto_allow && ' · Always allow on'} · {agentName} · {modeLabel[run.mode] ?? run.mode}</span>}
             </span>
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>
@@ -99,12 +106,16 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
         {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} onClick={primary.act}>{primary.label}</Button>}
         <RunActions run={run} compact views={[...elsewhere, ...panels]} extra={extra} />
       </header>
+      {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}
       {/* Folded, the tabs stay mounted out of sight: each view's panel is labelled by its tab. */}
       <div className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
         <TabsList aria-label="Session views" className="h-11 min-w-0 flex-1 gap-0 coarse:h-11">
           {tabs.map((item) => (
             <TabsTrigger key={item} value={item} className="min-w-0 flex-1 justify-center px-2">
               {runViewLabel[item]}
+              {item === 'changes' && notCurrent && (
+                <span className="text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
+              )}
               {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
                 <span aria-hidden className={cn('text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
               )}

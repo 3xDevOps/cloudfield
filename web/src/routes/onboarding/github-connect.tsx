@@ -12,7 +12,7 @@ import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { pane } from '@/routes/onboarding/layout'
 import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
-import { useIsAdmin } from '@/store/hooks'
+import { useCommandName, useIsAdmin } from '@/store/hooks'
 
 /** Other sub-screens are named by harness, and no registry name starts with `@`. */
 export const githubSubStep = '@github'
@@ -61,6 +61,7 @@ export function GitHubConnect({
   const [probeError, setProbeError] = useState<string | null>(null)
   const [probeAttempt, setProbeAttempt] = useState(0)
   const hasTerminal = caps.hasWS('terminal')
+  const cli = useCommandName()
   const running = useStore((st) => st.envTerminal.status?.running ?? false)
   const terminalError = useStore((st) => st.envTerminal.statusError)
 
@@ -143,7 +144,7 @@ export function GitHubConnect({
           </p>
         </div>
         <code className="block min-w-0 overflow-x-auto border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-          aether terminal
+          {cli} terminal
         </code>
         <pre className="min-w-0 overflow-x-auto whitespace-pre-wrap border border-seam/70 bg-chrome p-3 font-code text-ui-sm">
           {githubLoginCommand}
@@ -153,7 +154,7 @@ export function GitHubConnect({
           connection from a terminal:
         </p>
         <code className="block min-w-0 overflow-x-auto border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-          aether github connect
+          {cli} github connect
         </code>
       </section>
     )

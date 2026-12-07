@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -99,10 +101,19 @@ func report(args []string) {
 	if !mapped {
 		return
 	}
+	// Only a subsession's parent is owed the agent's last message. The cut
+	// keeps the request under the socket's line limit.
+	if envname.Getenv(coordtransport.SubsessionEnv) != "1" {
+		rep.LastMessage = ""
+	} else if len(rep.LastMessage) > protocol.CoordMaxBodyBytes {
+		rep.LastMessage = strings.ToValidUTF8(rep.LastMessage[:protocol.CoordMaxBodyBytes], "")
+	}
 	var result protocol.RunReportResult
 	err := coordtransport.Call(ctx, *socket, protocol.MethodRunReport, protocol.RunReportParams{
 		State:        string(rep.State),
 		Reason:       rep.Reason,
+		TurnEnd:      string(rep.TurnEnd),
+		Tasks:        rep.Tasks,
 		InputUpdates: rep.InputUpdates,
 		SessionID:    rep.SessionID,
 		UsageLimit:   rep.UsageLimit,
@@ -110,6 +121,8 @@ func report(args []string) {
 		Subagent:     rep.Subagent,
 		TurnStart:    rep.TurnStart,
 		Stop:         rep.Stop && harness == "claude",
+		LastMessage:  rep.LastMessage,
+		SessionEnd:   rep.SessionEnd,
 	}, &result)
 	if err != nil {
 		warn("report %s: %v", harness, err)

@@ -28,7 +28,7 @@ const edgeUsage = "usage: cloudfield edge connect"
 
 func runEdge(args []string) error {
 	if len(args) != 1 || args[0] != "connect" {
-		return errors.New(edgeUsage)
+		return errors.New(named(edgeUsage))
 	}
 	var code, edgeURL, edgeHost, account string
 	err := withControl(func(c *protocol.Client) error {
@@ -80,12 +80,12 @@ func runEdge(args []string) error {
 	}
 	fmt.Printf("connected server %s to %s as %s; this device is approved\n", cfg.ServerID, edgeHost, account)
 	fmt.Printf("linked to %s as %s (%s)\n", linkTarget(cfg), who, result.Info.Member.Role)
-	url, err := localops.MoveRemote(prev, cfg, os.Stdout, os.Stderr)
+	moved, err := localops.MoveRemote(prev, cfg, os.Stdout, os.Stderr)
 	if err != nil {
-		return fmt.Errorf("the link is saved, but the clone's aether remote was not updated: %w", err)
+		return fmt.Errorf("the link is saved, but the clone's git remote was not updated: %w", err)
 	}
-	if url != "" {
-		fmt.Printf("git remote aether -> %s\n", url)
+	if moved.Name != "" {
+		fmt.Printf("git remote %s -> %s\n", moved.Name, moved.URL)
 	}
 	return nil
 }

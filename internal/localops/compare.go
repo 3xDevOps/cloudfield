@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/cli"
 )
 
 // BranchState names how the linked clone's branch stands against the
@@ -38,6 +40,7 @@ const (
 // and are zero unless the state makes them meaningful.
 type BranchComparison struct {
 	State     BranchState
+	Remote    string
 	Local     string
 	Workspace string
 	Ahead     int
@@ -46,17 +49,19 @@ type BranchComparison struct {
 }
 
 // CompareBranch fetches the workspace's copy of branch into
-// refs/remotes/aether/<branch> and reports how the local branch stands
-// against it. It refuses the same local states Push refuses, so a caller
-// that compares before pushing reaches those refusals without dialing.
-func CompareBranch(repo, branch string) (BranchComparison, error) {
+// refs/remotes/<remote>/<branch>, the remote CheckoutRemote picks for cfg,
+// and reports how the local branch stands against it. It refuses the same
+// local states Push refuses, so a caller that compares before pushing
+// reaches those refusals without dialing.
+func CompareBranch(cfg cli.Config, repo, branch string) (BranchComparison, error) {
 	if repo == "" {
 		return BranchComparison{}, pushRefusal{"no repository is linked; link a repository before pushing"}
 	}
 	if !usableBranch(branch) {
 		return BranchComparison{}, fmt.Errorf("localops: %q is not a usable branch name", branch)
 	}
-	if err := pushPreflight(repo, branch); err != nil {
+	remote, err := pushPreflight(cfg, repo, branch)
+	if err != nil {
 		return BranchComparison{}, err
 	}
 
@@ -64,11 +69,11 @@ func CompareBranch(repo, branch string) (BranchComparison, error) {
 	if err != nil {
 		return BranchComparison{}, err
 	}
-	cmp := BranchComparison{State: BranchMissing, Local: local}
+	cmp := BranchComparison{State: BranchMissing, Remote: remote.Name, Local: local}
 
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
-	workspace, err := workspaceTip(ctx, repo, branch)
+	workspace, err := workspaceTip(ctx, repo, remote, branch)
 	if err != nil {
 		return cmp, err
 	}
@@ -77,12 +82,13 @@ func CompareBranch(repo, branch string) (BranchComparison, error) {
 	}
 	// ls-remote answered a tip, so the objects behind it are what the
 	// ancestry questions below need locally.
-	cmp.Output, err = runRemoteGit(ctx, repo, "fetch", "--no-tags", "aether",
-		"+refs/heads/"+branch+":refs/remotes/aether/"+branch)
+	tracking := "refs/remotes/" + remote.Name + "/" + branch
+	cmp.Output, err = runRemoteGit(ctx, repo, remote, "fetch", "--no-tags", remote.Name,
+		"+refs/heads/"+branch+":"+tracking)
 	if err != nil {
 		return cmp, err
 	}
-	cmp.Workspace, err = gitLine(repo, "rev-parse", "refs/remotes/aether/"+branch)
+	cmp.Workspace, err = gitLine(repo, "rev-parse", tracking)
 	if err != nil {
 		return cmp, err
 	}
@@ -90,7 +96,7 @@ func CompareBranch(repo, branch string) (BranchComparison, error) {
 		cmp.State = BranchSame
 		return cmp, nil
 	}
-	cmp.Ahead, cmp.Behind, err = aheadBehind(repo, branch)
+	cmp.Ahead, cmp.Behind, err = aheadBehind(repo, branch, tracking)
 	if err != nil {
 		return cmp, err
 	}
@@ -121,20 +127,20 @@ type FastForwardResult struct {
 // It is fast-forward only: every state but BranchBehind is refused, so a
 // divergence is resolved by the member, in their own repository, with
 // their own choice of rebase or merge.
-func FastForward(repo, branch string) (FastForwardResult, error) {
-	cmp, err := CompareBranch(repo, branch)
+func FastForward(cfg cli.Config, repo, branch string) (FastForwardResult, error) {
+	cmp, err := CompareBranch(cfg, repo, branch)
 	result := FastForwardResult{Branch: branch, Commit: cmp.Local, Output: cmp.Output}
 	if err != nil {
 		return result, err
 	}
 	if cmp.State != BranchBehind {
-		return result, pushRefusal{notBehindMessage(cmp.State, branch)}
+		return result, pushRefusal{notBehindMessage(cmp.State, cmp.Remote, branch)}
 	}
 
 	// The member's base branch keeps whatever upstream it already had:
 	// theirs points at their own remote, and moving it would redirect
 	// their next git pull to the workspace.
-	current, output, err := advanceBranch(repo, branch, false)
+	current, output, err := advanceBranch(repo, cmp.Remote, branch, false)
 	result.Current, result.Output = current, result.Output+output
 	if err != nil {
 		// git guards the working tree here, and an uncommitted change
@@ -153,7 +159,7 @@ func FastForward(repo, branch string) (FastForwardResult, error) {
 
 // notBehindMessage says why there is nothing to fast-forward, and what
 // the member does instead.
-func notBehindMessage(state BranchState, branch string) string {
+func notBehindMessage(state BranchState, remote, branch string) string {
 	switch state {
 	case BranchMissing:
 		return "the workspace has no branch named " + branch + " yet; push it instead"
@@ -163,7 +169,7 @@ func notBehindMessage(state BranchState, branch string) string {
 		return branch + " is ahead of the workspace; push it instead"
 	default:
 		return branch + " and the workspace have both moved on, so no fast-forward is possible; " +
-			"rebase onto aether/" + branch + " or merge it, then push"
+			"rebase onto " + remote + "/" + branch + " or merge it, then push"
 	}
 }
 
@@ -172,8 +178,8 @@ func notBehindMessage(state BranchState, branch string) string {
 // branch yet, which is not a failure - that is what a fresh workspace
 // looks like. ls-remote matches its pattern against the tail of a ref
 // name, so the exact ref is picked out of the answer.
-func workspaceTip(ctx context.Context, repo, branch string) (string, error) {
-	out, err := runRemoteGit(ctx, repo, "ls-remote", "--heads", "aether", "refs/heads/"+branch)
+func workspaceTip(ctx context.Context, repo string, remote Remote, branch string) (string, error) {
+	out, err := runRemoteGit(ctx, repo, remote, "ls-remote", "--heads", remote.Name, "refs/heads/"+branch)
 	if err != nil {
 		return "", err
 	}
@@ -186,17 +192,17 @@ func workspaceTip(ctx context.Context, repo, branch string) (string, error) {
 	return "", nil
 }
 
-func WorkspaceTip(repo, branch string) (string, error) {
+func WorkspaceTip(repo string, remote Remote, branch string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
-	return workspaceTip(ctx, repo, branch)
+	return workspaceTip(ctx, repo, remote, branch)
 }
 
 // aheadBehind counts the commits each side carries that the other does
 // not, in one query: git prints them as "<ahead>\t<behind>".
-func aheadBehind(repo, branch string) (int, int, error) {
+func aheadBehind(repo, branch, tracking string) (int, int, error) {
 	counts, err := gitLine(repo, "rev-list", "--left-right", "--count",
-		"refs/heads/"+branch+"...refs/remotes/aether/"+branch)
+		"refs/heads/"+branch+"..."+tracking)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -215,11 +221,10 @@ func aheadBehind(repo, branch string) (int, int, error) {
 	return ahead, behind, nil
 }
 
-// runRemoteGit runs one git command that dials the `aether` remote, under
-// the same discipline as the seeding push: the ten-minute bound and
-// remoteEnv.
-func runRemoteGit(ctx context.Context, repo string, args ...string) (string, error) {
-	env, err := remoteEnv(repo)
+// runRemoteGit runs one git command that dials remote, under the same
+// discipline as the seeding push: the ten-minute bound and remoteEnv.
+func runRemoteGit(ctx context.Context, repo string, remote Remote, args ...string) (string, error) {
+	env, err := remoteEnv(remote)
 	if err != nil {
 		return "", err
 	}

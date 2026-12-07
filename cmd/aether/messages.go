@@ -46,7 +46,7 @@ func parseMessages(args []string) (func(c *protocol.Client, w, errOut io.Writer)
 	}
 	switch {
 	case fs.NArg() > 1, fs.NArg() == 1 && run != "":
-		return nil, errors.New("usage: cloudfield messages [<session-id>] [flags]")
+		return nil, errors.New(named("usage: cloudfield messages [<session-id>] [flags]"))
 	case fs.NArg() == 1:
 		run = fs.Arg(0)
 	}

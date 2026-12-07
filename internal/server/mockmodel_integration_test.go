@@ -37,11 +37,22 @@ type mockModel struct {
 
 // A step is one scripted model reply: a shell command, or a subagent
 // started with a prompt. Usage is the input tokens the reply claims, to
-// push the agent into compacting.
+// push the agent into compacting. Background makes Claude Code run either
+// in the background, so the tool call returns at once. The model answers a
+// request with a step only once its hold is closed, so the turn runs until
+// then.
 type step struct {
-	command  string
-	subagent string
-	usage    int
+	command    string
+	subagent   string
+	usage      int
+	background bool
+	hold       <-chan struct{}
+	// limit answers a Responses request with Codex's usage limit: a 429
+	// whose error type is usage_limit_reached.
+	limit bool
+	// escalated asks Codex to run the command outside its sandbox, which a
+	// mode whose approval policy is on-request asks the member about.
+	escalated bool
 }
 
 type modelRequest struct {
@@ -68,23 +79,37 @@ func subagentTagged(script string) string { return subagentTag + script + ";" }
 // plays.
 func compacted(script string) string { return script + "/compacted" }
 
-// Claude Code asks for a compaction summary in a prompt; Codex appends a
-// trigger and takes the summary as a compaction item.
-const (
-	claudeCompactPrompt = "Your task is to create a detailed summary of the conversation so far"
-	codexCompactTrigger = `{"type":"compaction_trigger"}`
-)
+// Claude Code and OpenCode ask for a compaction summary in a prompt; Codex
+// appends a trigger and takes the summary as a compaction item. OpenCode's
+// prompts are buildPrompt's in packages/core/src/session/compaction.ts, at
+// v1.19.6 and v2.4.5.
+const codexCompactTrigger = `{"type":"compaction_trigger"}`
 
+var messagesCompactPrompts = []string{
+	"Your task is to create a detailed summary of the conversation so far",
+	"Create a new anchored summary from the conversation history",
+	"You MUST summarize the conversation above into a structured summary",
+}
+
+// shellTools are Claude Code's, Codex's, OpenCode 1's and OpenCode 2's.
 var shellTools = map[string]func(command string) any{
 	"Bash":         func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
 	"exec_command": func(c string) any { return map[string]string{"cmd": c} },
+	"bash":         func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
+	"shell":        func(c string) any { return map[string]string{"command": c} },
 }
 
-// subagentTools start a subagent with a prompt: Claude Code's tools, and
-// Codex's tool in its multi-agent namespace.
+// subagentTools start a subagent with a prompt: Claude Code's tools,
+// OpenCode 1's and 2's, and Codex's tool in its multi-agent namespace.
 var subagentTools = map[string]func(prompt, mark string) reply{
 	"Task":  claudeSubagent("Task"),
 	"Agent": claudeSubagent("Agent"),
+	"task": func(prompt, mark string) reply {
+		return reply{tool: "task", args: map[string]string{"description": "Run the subagent" + mark, "prompt": prompt, "subagent_type": "general"}}
+	},
+	"subagent": func(prompt, mark string) reply {
+		return reply{tool: "subagent", args: map[string]string{"description": "Run the subagent" + mark, "prompt": prompt, "agent": "general"}}
+	},
 	"multi_agent_v1": func(prompt, _ string) reply {
 		return reply{tool: "spawn_agent", namespace: "multi_agent_v1", args: map[string]string{"message": prompt}}
 	},
@@ -189,6 +214,7 @@ type reply struct {
 	text       string
 	compaction bool
 	usage      int
+	limit      bool
 }
 
 func (m *mockModel) messages(w http.ResponseWriter, body []byte) {
@@ -227,7 +253,7 @@ func (m *mockModel) messages(w http.ResponseWriter, body []byte) {
 	for i, tool := range req.Tools {
 		tools[i] = tool.Name
 	}
-	rep := m.reply(tools, m.record(body, last, tools), string(last), claudeCompactPrompt, segments)
+	rep := m.reply(tools, m.record(body, last, tools), string(last), messagesCompactPrompts, segments)
 	start := map[string]any{"type": "text", "text": ""}
 	delta := map[string]any{"type": "text_delta", "text": rep.text}
 	stop := "end_turn"
@@ -283,7 +309,13 @@ func (m *mockModel) responses(w http.ResponseWriter, body []byte) {
 	for i, tool := range req.Tools {
 		tools[i] = tool.Name
 	}
-	rep := m.reply(tools, m.record(body, last, tools), string(last), codexCompactTrigger, segments)
+	rep := m.reply(tools, m.record(body, last, tools), string(last), []string{codexCompactTrigger}, segments)
+	if rep.limit {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_at":4102444800}}`)
+		return
+	}
 	var item map[string]any
 	var events []map[string]any
 	switch {
@@ -350,7 +382,7 @@ type segment struct {
 // moving tool outputs ahead of text, and repeats a held stop's reminder in
 // a trailing system message, so the mock reads marks and user text, not
 // positions of outputs.
-func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segments []segment) reply {
+func (m *mockModel) reply(tools []string, body, last string, compactPrompts []string, segments []segment) reply {
 	answer := reply{text: m.answer, usage: 10}
 	at, name := -1, ""
 	for _, tag := range []string{scriptTag, subagentTag} {
@@ -365,8 +397,9 @@ func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segm
 	if at < 0 {
 		return answer
 	}
-	if strings.Contains(last, compactPrompt) {
-		return reply{text: "Summary: " + tagged(compacted(name)) + " the command ran.", compaction: true, usage: 10}
+	if slices.ContainsFunc(compactPrompts, func(p string) bool { return strings.Contains(last, p) }) {
+		// OpenCode 2 refuses a summary without one of its template's headings.
+		return reply{text: "## Objective\nSummary: " + tagged(compacted(name)) + " the command ran.", compaction: true, usage: 10}
 	}
 	reminders := 0
 	for _, seg := range segments[at:] {
@@ -392,6 +425,12 @@ func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segm
 		return answer
 	}
 	s := steps[done]
+	if s.hold != nil {
+		<-s.hold
+	}
+	if s.limit {
+		return reply{limit: true}
+	}
 	rep := shellCall(tools, s.command+stepMark(name, done))
 	if s.subagent != "" {
 		rep = reply{text: "the request offers no subagent tool"}
@@ -400,6 +439,18 @@ func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segm
 				rep = start(s.subagent+stepMark(name, done), stepMark(name, done))
 			}
 		}
+	}
+	// Codex's exec_command fields (codex-rs/protocol/src/models.rs
+	// SandboxPermissions, at rust-v0.172.0).
+	if args, ok := rep.args.(map[string]string); ok && s.escalated && rep.tool == "exec_command" {
+		args["sandbox_permissions"], args["justification"] = "require_escalated", "The test asks for approval."
+	}
+	if args, ok := rep.args.(map[string]string); ok && s.background {
+		background := map[string]any{"run_in_background": true}
+		for k, v := range args {
+			background[k] = v
+		}
+		rep.args = background
 	}
 	rep.usage = max(s.usage, 10)
 	return rep

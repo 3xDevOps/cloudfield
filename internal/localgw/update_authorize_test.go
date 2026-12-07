@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +69,7 @@ func TestUpdateCheckOmitsTheInstallMethodWhenTheProbeFails(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"cli_path", "install_method"} {
+	for _, key := range []string{"cli_path", "install_method", "update_command"} {
 		if _, ok := got[key]; ok {
 			t.Errorf("%s present after a failed probe: %s", key, got[key])
 		}
@@ -272,3 +274,46 @@ type wrapped struct {
 
 func (w *wrapped) Error() string { return w.sentinel.Error() + ": " + w.detail }
 func (w *wrapped) Unwrap() error { return w.sentinel }
+
+func TestUpdateCheckNamesCloudfieldOnlyWhereItRunsThisBinary(t *testing.T) {
+	pinVersion(t)
+	dir := t.TempDir()
+	self := filepath.Join(dir, "aether")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	g := updateGateway(t, &verbStubBackend{}, true)
+	stubProbe(t, func() (selfupdate.Access, error) {
+		return selfupdate.Access{Path: self, Method: selfupdate.MethodManual}, nil
+	})
+	command := func() string {
+		rec := do(g, http.MethodPost, "/local/v1/update.check", "{}", true)
+		var got struct {
+			UpdateCommand string `json:"update_command"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.UpdateCommand
+	}
+	if got := command(); got != "aether update" {
+		t.Fatalf("no cloudfield link: update_command = %q", got)
+	}
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := command(); got != "cfd update" {
+		t.Fatalf("with the links: update_command = %q", got)
+	}
+}
+
+func TestUpdateApplyNamesTheOptOutVariableThatIsSet(t *testing.T) {
+	pinVersion(t)
+	t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", "1")
+	g := updateGateway(t, &verbStubBackend{}, true)
+	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
+	if perr := decodeError(t, rec.Body.Bytes()); !strings.Contains(perr.Message, "CLOUDFIELD_NO_UPDATE_CHECK is set") {
+		t.Fatalf("message = %q, want the variable that is set", perr.Message)
+	}
+}

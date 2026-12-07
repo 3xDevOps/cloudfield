@@ -104,6 +104,24 @@ test.each(['fine', 'coarse'] as const)('every verb is labeled and keyboard reach
   await waitFor(() => expect(api.runPause).toHaveBeenCalledWith(record.id))
 })
 
+test('the kill confirmation says the sandbox is removed, that the session cannot be reopened, and points to Close', async () => {
+  render(<RunActions run={seed({ paused: false })} />)
+  await selectMore('Kill session')
+  const dialog = await screen.findByRole('alertdialog')
+  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'cannot be reopened', 'committed to the session branch stays', 'Close session ends it too and can keep the sandbox for a later relaunch.']) {
+    expect(dialog.textContent).toContain(said)
+  }
+  expect(api.runKill).not.toHaveBeenCalled()
+})
+
+test.each([{ mode: 'headless', acp: true }, { status: 'queued' as const }, { status: 'provisioning' as const }])('the kill confirmation does not point to Close where a close keeps no sandbox or is not offered: %j', async (over) => {
+  render(<RunActions run={seed({ paused: false, run: over })} />)
+  await selectMore('Kill session')
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('Its sandbox is removed')
+  expect(dialog.textContent).not.toContain('Close session')
+})
+
 test.each(['Kill session', 'Delete session'])('%s waits for explicit confirmation before its RPC', async (name) => {
   const record = seed({ paused: false })
   render(<RunActions run={record} />)

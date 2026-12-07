@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -18,18 +19,39 @@ import (
 // run controller's admission path.
 func costEnv(t *testing.T) *testEnv {
 	t.Helper()
-	return newTestEnv(t, func(c *Config) {
-		svc, err := cost.New(cost.Config{Store: c.Store, Bus: c.Bus})
-		if err != nil {
-			t.Fatalf("cost.New: %v", err)
-		}
-		if err := svc.Start(context.Background()); err != nil {
-			t.Fatalf("cost.Start: %v", err)
-		}
-		t.Cleanup(func() { _ = svc.Close() })
-		c.Services.Costs = svc
-		c.Runs = GuardRuns(c.Runs, svc, c.Store)
-	})
+	return newTestEnv(t, func(c *Config) { guardWithCosts(t, c) })
+}
+
+func guardWithCosts(t *testing.T, c *Config) {
+	t.Helper()
+	svc, err := cost.New(cost.Config{Store: c.Store, Bus: c.Bus})
+	if err != nil {
+		t.Fatalf("cost.New: %v", err)
+	}
+	if err := svc.Start(context.Background()); err != nil {
+		t.Fatalf("cost.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	c.Services.Costs = svc
+	c.Runs = GuardRuns(c.Runs, svc, c.Store)
+}
+
+// The handoff's co-author phase reaches the scheduler's idempotent
+// recorder through the budget wrapper the server always installs.
+func TestHandoffThroughTheBudgetGateRecordsTheOperation(t *testing.T) {
+	t.Parallel()
+	e := costEnv(t)
+	_, grace := addMember(t, e, "Grace", domain.RoleCollaborator, false)
+
+	if err := controlClient(t, e).Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
+		RunID: string(e.run.ID), ToMemberID: string(grace.ID),
+	}, nil); err != nil {
+		t.Fatalf("run.handoff: %v", err)
+	}
+	want := fmt.Sprintf("handoff-operation:%s:%s", e.run.ID, e.member.ID)
+	if calls := e.runs.Calls(); len(calls) != 1 || calls[0] != want {
+		t.Fatalf("handoff asked the scheduler for %v, want only %q", calls, want)
+	}
 }
 
 // A workspace hits its cap: the new run is refused with a clear error, the
@@ -259,5 +281,27 @@ func waitForPayload(t *testing.T, sub events.Subscription, what string, match fu
 		case <-deadline:
 			t.Fatalf("timed out waiting for %s", what)
 		}
+	}
+}
+
+// The server always wraps its run controller in the budget gate; a
+// session's refused publish must still reach its page through run.get.
+func TestRunGetShowsPublishRefusalsThroughTheBudgetGate(t *testing.T) {
+	t.Parallel()
+	e := costEnv(t)
+	want := protocol.PublishRefusal{Branch: "cloudfield/feature", Outcome: "too_large", Head: "0123456789abcdef0123456789abcdef01234567", Note: "over the bound"}
+	e.runs.mu.Lock()
+	e.runs.refusals = map[domain.RunID][]protocol.PublishRefusal{e.run.ID: {want}}
+	e.runs.mu.Unlock()
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(e.run.ID)})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var got protocol.RunResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Run.PublishRefusals) != 1 || got.Run.PublishRefusals[0] != want {
+		t.Fatalf("run.get publish_refusals = %+v, want [%+v]", got.Run.PublishRefusals, want)
 	}
 }

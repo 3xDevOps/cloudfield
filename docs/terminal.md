@@ -15,10 +15,10 @@ You can also reach a session over SSH from your own editor.
 ## Open your environment
 
 ```sh
-cloudfield terminal                # open the main tab
-cloudfield terminal --tab t2       # open or create another tab
-cloudfield terminal status
-cloudfield terminal stop
+cfd terminal                # open the main tab
+cfd terminal --tab t2       # open or create another tab
+cfd terminal status
+cfd terminal stop
 ```
 
 In the dashboard, select **Environment** in the header (under **More
@@ -27,7 +27,11 @@ navigation** on a narrow screen), or press `g` then `e`. The first open reads
 server's error if the start fails. **Add terminal tab** (`+`) opens another tab,
 up to six. Closing a tab only detaches it. A shell that exits closes its tab.
 When the `main` shell exits, the environment stops, and opening it starts the
-same sandbox again.
+same sandbox again. Each open replays the tab's scrollback and the terminal
+modes its program turned on, such as mouse reporting, so a full-screen program
+keeps working. A new shell keeps the scrollback but starts with those modes off
+and on the normal screen. If a program killed under a running shell leaves
+mouse movement printing text at the prompt, run `reset`.
 
 **Stop environment…** stops the container and every tab process. Your home,
 saved image and unsaved changes remain. Saving, resetting and installing tools
@@ -35,30 +39,30 @@ are in [environments.md](environments.md).
 
 ### Run one command
 
-`cloudfield terminal exec` runs one command in your environment without opening a
+`cfd terminal exec` runs one command in your environment without opening a
 tab. Use it from a script or a coding agent on your machine:
 
 ```sh
-cloudfield terminal exec claude --version
-cloudfield terminal exec 'echo "$HOME"; uname -sm'
+cfd terminal exec claude --version
+cfd terminal exec 'echo "$HOME"; uname -sm'
 ```
 
 The arguments are joined with spaces and run by a login shell in your home, so
 `$HOME` and `PATH` match a tab. Quote the command so your local shell does not
 expand it. A stopped environment is started. The command has no terminal and no
-input. When it ends, its output is written to yours and `cloudfield` exits with its
-exit code. If `cloudfield` itself fails it exits 1 and prints `aether: <error>`.
+input. When it ends, its output is written to yours and `cfd` exits with its
+exit code. If `cfd` itself fails it exits 1 and prints `cloudfield: <error>`.
 
 Two limits apply. Passing either fails the call and returns none of the
 output:
 
 | Limit | Error |
 | --- | --- |
-| 10 minutes. The command and its subsessions are killed. | `aether: rpc error -32603: terminal exec: the command passed the 10m0s time limit` |
-| 1 MiB of stdout and stderr together. The command may keep running. Redirect long output to a file. | `aether: rpc error -32603: terminal exec: exec output: output passed the 1048576 byte limit` |
+| 10 minutes. The command and its subsessions are killed. | `cloudfield: rpc error -32603: terminal exec: the command passed the 10m0s time limit` |
+| 1 MiB of stdout and stderr together. The command may keep running. Redirect long output to a file. | `cloudfield: rpc error -32603: terminal exec: exec output: output passed the 1048576 byte limit` |
 
 Output is returned as text. Bytes that are not valid UTF-8 arrive as U+FFFD.
-Interrupting `cloudfield` does not stop the command.
+Interrupting `cfd` does not stop the command.
 
 ## Session control
 
@@ -68,7 +72,9 @@ the view switch (`[` and `]` cycle the views). A Standard session opens on it. T
 it shows what the agent is doing with **Open terminal**.
 
 An [Enhanced session](enhanced-sessions.md) has no agent terminal. Its Terminal view
-says **No agent terminal** and offers run shells.
+says **No agent terminal** and offers run shells. In your own terminal,
+`cfd logs <session-id> --follow` prints its conversation as it is
+written ([Scrollback and history](#scrollback-and-history)).
 
 ```mermaid
 flowchart LR
@@ -84,11 +90,13 @@ it, does not give you input.
 
 - On a desktop, the owner's terminal takes control automatically when the
   Terminal view first opens. Opening on Session or Changes keeps it a mirror.
+  If another client holds control then, the terminal watches and asks
+  again once nobody controls the session.
 - Phones and other members start as read-only mirrors. Tap or click **Take control**
   to type, and **Release** to go back to watching.
 - A second tab of your own is a different session, not a second writer. The
   toolbar reads **You control in another session since <time>**.
-- `cloudfield attach <session>` asks for control. `cloudfield attach --read-only <session>`
+- `cfd attach <session>` asks for control. `cfd attach --read-only <session>`
   only watches.
 
 To take an occupied session, hold **Take control** for three seconds (pointer,
@@ -111,6 +119,20 @@ While you control a [subsession](teams.md#subsessions), mail from its parent wai
 and shows as `held`; it is delivered when you **Release** or leave the session
 page, or when the lease lapses 15 seconds after the tab is killed. See
 [coordination.md](coordination.md#subsessions).
+
+Mail wakes an idle Standard Copilot, Gemini or Cursor session with one line
+the server types into its terminal. While you are connected in control, the
+line is held for 45 seconds and shown to you first, once the agent has
+stopped printing: **Unread agent mail** under **Details → Needs you**, an
+**Agent mail** row in Chat and **Agent mail** in the header. **Type it
+now** types it at once. It is refused, with the reason, while the agent
+keeps printing or you have typed in the terminal and not pressed Enter
+since, so your unsent text is not sent with it. **Dismiss** ends the
+notice; the agent still finds the mail the next time it reads its inbox.
+Otherwise the line is typed when the 45 seconds end, you have not typed in the
+terminal for 10 seconds, and you pressed Enter after the last thing you
+typed there. A subsession's mail gets no notice and waits as above
+([harnesses.md](harnesses.md#typed-wake)).
 
 ### The Terminal toolbar
 
@@ -142,28 +164,50 @@ attach them.
   (**Sends to the agent's terminal.**), also while the controller's dashboard
   reconnects, as it does when the message wakes a sleeping session. The owner
   of an uncontrolled session takes the lease first, then sends. A message you
-  send without the lease, from the assistant, `cloudfield message` or a connector,
+  send without the lease, from the assistant, `cfd message` or a connector,
   also arrives at once while you are the controller, reconnecting or not.
 - A message from anyone else waits 45 seconds (**Delivers in 45 s unless the
   controller decides sooner.**). It shows in the chat with a border in the
   sender's color that empties clockwise as the 45 seconds run out. Under it the
   controller gets **Deny** and **Approve**. While nobody controls the session,
-  anyone else who may steer gets **Take control to decide**. **Details → Needs
-  you** lists it too.
+  anyone else who may steer gets **Take control to decide**, as you do on a
+  device other than the one you control it from. **Details → Needs you**
+  lists it too.
 - The row ends as **Sent**, **Not sent**, **Delivery uncertain**, **Denied** or
   **Cancelled**. **Sent** means the terminal accepted the write, not that the
   agent read it.
+- An **Agent mail** row is not a person's message and is drawn as an event,
+  not a bubble: it is the notice of a [typed wake](harnesses.md#typed-wake)
+  held for the member in control, who gets **Dismiss** and **Type it now**
+  under it. It says what the server will type only while it waits. A
+  dismissed one ends as **Dismissed**.
 - If the agent has turned on bracketed paste, the message arrives as one paste
   and Enter follows 200 ms later, so a multi-line message is sent whole and
   once. Otherwise it is typed as written, then Enter.
+- While the agent reports an open question or permission request in its
+  terminal (**Question: answer in the terminal** or **Permission: answer in
+  the terminal** under **Needs you**), a message is **Not sent**: typed
+  there, it would become the answer. The row, the composer,
+  `cfd message` and the Slack bot give the reason, `agent prompt was
+  not sent: the agent is waiting for an answer in its terminal; answer it
+  there, then send the message again`. A message refused as you send it stays
+  in the composer as your draft. One that waited for the controller is refused
+  when it is approved or comes due, and its text stays only in its row. If
+  Claude Code's report of an answer is lost, its terminal shows no question
+  and messages stay refused until its main agent finishes a turn: type the
+  message into the terminal to start one. A turn you interrupt, or one that
+  ends as `working in background`, does not end the request.
+  A prompt the agent does not report still gets the message typed into it:
+  Claude Code's permission prompts, and every prompt of an agent without
+  [status reporting](harnesses.md#status-reporting).
 - Standard Codex takes the message through its app-server instead, as a new
   turn when idle or a steer added to the running turn
   ([Codex](harnesses.md#codex)). **Sent** then means Codex accepted it.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
-- `cloudfield message <session-id> "<text>"` (or `-` for stdin) prints the receipt:
+- `cfd message <session-id> "<text>"` (or `-` for stdin) prints the receipt:
   `delivered`, `queued for the member in control` with when it is delivered,
-  or the denial reason. `--attach <path>` uploads a file from your computer and
+  or the reason it was denied or not sent. `--attach <path>` uploads a file from your computer and
   sends it with the message. Repeat it for up to eight files, images up to
   8 MiB and other files up to 64 MiB; the text is then optional. A Standard
   agent gets each file as a path in the container, listed under the text.
@@ -171,7 +215,7 @@ attach them.
   composer](enhanced-sessions.md#the-composer)) and changes nothing in a
   Standard session. Both flags go before the session id, because every word
   after it is the message:
-  `cloudfield message --attach shot.png <session-id> "match this layout"`.
+  `cfd message --attach shot.png <session-id> "match this layout"`.
   A `--steer` or `--attach` word after the session id is refused, not sent
   as text. To send one as written, quote the whole message; a message that
   is one word or starts with `--attach=` or `-attach=` goes on stdin with `-`.
@@ -239,7 +283,7 @@ under the toolbar.
 A live session is also an SSH host. Run this once on your computer:
 
 ```sh
-cloudfield ssh-config
+cfd ssh-config
 ```
 
 ```
@@ -249,16 +293,23 @@ ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and 
 ```
 
 `~/.ssh/aether_config` holds one block that the command rewrites each time. It
-names the `aether` binary by path, so run it again after moving the binary. The
+names the binary by path: the `cloudfield` on your `PATH` when that file is
+this binary or a link to it, else the `aether` on your `PATH` when it is, else
+the path the binary started from. On Windows, where `cloudfield` is a
+`cloudfield.cmd` wrapper, that is `aether.exe`. Run it again after moving the
+binary. The
 only change to `~/.ssh/config` is an `Include` line at the top. The host name
-is the session id plus `.aether`, for example `run-gejd5cbk74.aether`. It reaches
-the server your CLI is linked to. Without the config, `cloudfield ssh [ssh options]
-<session-id> [command]` takes the same options.
+is the session id plus `.aether`, for example `run-gejd5cbk74.aether`, on the
+server your CLI is linked to; `run-gejd5cbk74.cloudfield` reaches the same
+session. Every CLI start adds `*.cloudfield` to a block an older `ssh-config`
+wrote with `*.aether` alone; a file whose first comment line you removed is left
+alone. Without the config, `cfd ssh [ssh options] <session-id> [command]`
+takes the same options.
 
 > [!WARNING]
 > Use OpenSSH 9.6 or later, or a build patched for CVE-2023-51385 (`ssh -V`
-> prints the version). Older builds run a crafted `*.aether` host name from a
-> link or submodule URL as a command on your computer. See
+> prints the version). Older builds run a crafted `*.aether` or `*.cloudfield`
+> host name from a link or submodule URL as a command on your computer. See
 > [security.md](security.md#ssh-into-a-session).
 
 | You run | In the session's sandbox |
@@ -308,21 +359,21 @@ attention and is not paused. The server rechecks every three seconds and closes
 the connection when that stops being true. **Activity** shows **Connected over
 SSH** beside your avatar.
 
-A refusal comes from `cloudfield ssh --stdio` before ssh's own `Connection closed
+A refusal comes from `cfd ssh --stdio` before ssh's own `Connection closed
 by UNKNOWN port 65535`:
 
 | Message | What to do |
 | --- | --- |
-| `aether: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
+| `cloudfield: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
 | `... permission denied: session is protected: only its owner or an admin may steer` | Ask the owner or an admin. |
 | `... permission denied: member <member-id> has not shared their account with you` | The session uses that member's agent account. |
 | `... scheduler: the session has no live environment: the session is paused` | Resume the session. A finished session says its sandbox is gone. |
 | `... you already have 8 SSH connections open to session <session-id>, the most one member takes` | Close one of yours. |
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |
-| `aether: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
+| `cloudfield: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
 | `start the port forwarding relay: the helper exited 125: dev-exec: expected ...` | The session was created before this server version. Launch a new session. |
-| `aether: not linked; run aether link <host:port>, or aether login and then aether link --claim <code>` | Link this computer first. |
-| `ssh: Could not resolve hostname <session-id>.aether` | Run `cloudfield ssh-config`. |
+| `cfd: not linked; run cfd link <host:port>, or cfd login and then aether link --claim <code>` | Link this computer first. |
+| `ssh: Could not resolve hostname <session-id>.aether` | Run `cfd ssh-config`. |
 
 ## Sign in to agents and set up GitHub
 
@@ -333,11 +384,11 @@ Login state lives in your home, so you do not save the environment. See
 [GitHub](environment-home.md#connect-github).
 
 For a login that opens a browser, click the OAuth URL printed in the terminal.
-In the CLI, first run `cloudfield forward terminal <callback-port>` in a second
-terminal on your computer: the environment has no `cloudfield` command. Device-code
+In the CLI, first run `cfd forward terminal <callback-port>` in a second
+terminal on your computer: the environment has no `cfd` command. Device-code
 logins, `gh auth login --web` among them, need no forward.
 
-Install tools in the environment, then **Save environment** (or `cloudfield env
+Install tools in the environment, then **Save environment** (or `cfd env
 save`) so new sessions get them. See
 [environments.md](environments.md#save-the-environment).
 
@@ -432,9 +483,36 @@ layout, so some lines can appear on both sides of the boundary.
 The server keeps a session's terminal recording until you delete the session or
 terminal. Closing the container, reclaiming the checkout and archiving do not
 remove it. If earlier output has expired, history is marked truncated and
-cannot be recovered. `cloudfield logs <session-id> [--limit N]` prints the recorded
-terminal lines as plain text, and an Enhanced session's messages and tool calls,
-one line each. **Export session** in a session's **More** menu downloads
+cannot be recovered.
+
+`cfd logs <session-id> [--limit N]` prints the recorded terminal lines as
+plain text, and an Enhanced session's messages, thoughts, plans, tool calls,
+requests and notices, one line each. A tool call, plan or request is one line
+with its newest state:
+
+```text
+user: fix the flaky login test
+thought: The test waits on a fixed sleep.
+assistant: I will wait for the server instead of sleeping.
+plan: read the test (completed); replace the sleep (in_progress)
+request answered: Allow go test?
+tool completed: go test ./login/... (exit 0)
+notice error: Turn interrupted: The agent connection ended before the turn finished.
+```
+
+`cfd logs <session-id> --follow` prints the same lines, then keeps
+printing an Enhanced session's conversation as it is written: a message fills
+its line as it arrives, and a tool call, plan or request prints again each
+time its state changes. It only reads. It prints `[conversation reset]` when
+the agent's conversation starts over, and `[conversation skipped]` where it
+fell too far behind to print every line;
+`cfd logs <session-id> --limit N` with a large enough `N` prints the
+lines it left out. It exits when the session ends.
+`cfd sessions <session-id>` shows how to answer a pending request. A
+Standard session has no conversation to follow, so `--follow` is refused
+there; `cfd attach <session-id> --read-only` watches its terminal.
+
+**Export session** in a session's **More** menu downloads
 `<session-id>.md` for a live, finished or failed session: a header (title,
 session id, workspace, branch, agent, status and reason, pull requests, export
 time), then a Standard session's recorded terminal lines or an Enhanced
@@ -447,7 +525,7 @@ base64 data left in a tool's raw output as `[base64 data, N characters]`.
 Not exported: thoughts, plans, permission requests and questions,
 attachments, and tool inputs such as a subagent's prompt. A session switched between Enhanced and Standard exports only
 its current mode. The Android app does not offer it.
-`cloudfield attach` is a raw stream that replays retained
+`cfd attach` is a raw stream that replays retained
 output and discards keystrokes typed before the replay finishes.
 
 ## Reconnects and server updates
@@ -463,11 +541,16 @@ features added by a later server need a new session.
 
 Session shells, and terminals the agent starts with `cloudfield-internal terminal
 start`, survive a server restart or update too. Each runs under a keeper: an
-`aether-internal acp-keeper term` process in the session sandbox, started as
-root from the staged server binary, that owns the shell's PTY, starts the
+`acp-keeper term` process in the session sandbox, started as root from the
+staged server binary under the name the sandbox provably has
+([coordination.md](coordination.md)), that owns the shell's PTY, starts the
 shell as the session's user and keeps the newest 1 MiB of its output. The server
-attaches to it through a short-lived `aether-internal acp-keeper attach` exec
-and a token only the server holds. When the next server process recovers the
+attaches to it with a token only the server holds, as it attaches to an
+agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)):
+through the VM's helper, or in a container through a short-lived
+`acp-keeper attach` exec, under the name it picks at that attach; a keeper
+that survived a server update keeps the name it started with. When the next
+server process recovers the
 session, or, for a session paused during the restart, when it resumes, it
 reattaches and replays the kept output: the same process keeps
 running, typing, resize and Ctrl-C work, `terminal output` continues from a
@@ -520,6 +603,6 @@ against the shell limit until its container stops.
 ## Limits
 
 - Six environment tabs, and four people's plus four agent shells per session.
-- `cloudfield terminal exec`: 10 minutes and 1 MiB of output.
+- `cfd terminal exec`: 10 minutes and 1 MiB of output.
 - SSH: 16 connections per session, 8 per member.
 - Images up to 8 MiB, other message files up to 64 MiB, eight per message.

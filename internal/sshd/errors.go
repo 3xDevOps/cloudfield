@@ -61,6 +61,9 @@ func rpcError(err error) *protocol.Error {
 	if errors.As(err, &typed) && typed != nil {
 		return typed
 	}
+	if limit := (*store.LiveSessionLimitError)(nil); errors.As(err, &limit) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: limit.Error()}
+	}
 	if errors.Is(err, permissions.ErrNoAccess) {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: store.ErrNotFound.Error()}
 	}
@@ -84,7 +87,9 @@ func rpcError(err error) *protocol.Error {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			code = protocol.CodeNotFound
-		case errors.Is(err, scheduler.ErrSignedOut):
+		case errors.Is(err, scheduler.ErrSignedOut), errors.Is(err, scheduler.ErrNoStartLogin), errors.Is(err, scheduler.ErrEnvironmentPays),
+			errors.Is(err, scheduler.ErrNoAddedLogins),
+			errors.Is(err, scheduler.ErrNoConsoleSignIn):
 			code = protocol.CodeInvalidState
 		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInUse),
 			errors.Is(err, scheduler.ErrRunShellTabLimit), errors.Is(err, scheduler.ErrAgentInstallRunning),
@@ -97,14 +102,14 @@ func rpcError(err error) *protocol.Error {
 			errors.Is(err, scheduler.ErrTerminalNotRunning), errors.Is(err, scheduler.ErrGitHubNotLoggedIn),
 			errors.Is(err, scheduler.ErrGitHubScopeMissing), errors.Is(err, scheduler.ErrGitHubCLIMissing),
 			errors.Is(err, scheduler.ErrGitHubCLIBroken), errors.Is(err, scheduler.ErrGitHubCLIOutdated),
-			errors.Is(err, scheduler.ErrNoLiveEnvironment):
+			errors.Is(err, scheduler.ErrNoLiveEnvironment), errors.Is(err, scheduler.ErrNoInterrupt):
 			code = protocol.CodeInvalidState
 		case errors.Is(err, errWriteDenied), errors.Is(err, errMemberRemoved),
 			errors.Is(err, errMemberPending), errors.Is(err, permissions.ErrDenied):
 			code = protocol.CodeDenied
 		case errors.Is(err, errNoSession), errors.Is(err, errSessionEnded), errors.Is(err, errDiskFull),
 			errors.Is(err, scheduler.ErrMemoryPressure), errors.Is(err, scheduler.ErrCapacityUnknown),
-			errors.Is(err, scheduler.ErrBrowserCPUCapacity):
+			errors.Is(err, scheduler.ErrBrowserCPUCapacity), errors.Is(err, scheduler.ErrLaunchesWaiting):
 			// Capacity refusals are retryable availability failures, not bad requests.
 			code = protocol.CodeUnavailable
 		}

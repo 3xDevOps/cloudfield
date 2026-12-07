@@ -30,9 +30,12 @@ func init() {
 				}
 				return d.Runs.Inject(ctx, run, actor, prompt, steer, delivered)
 			},
-			Attachments: attachmentValidator,
-			Ready:       d.Runs.RecoveryReady(),
-			Reattached:  d.Runs.Reattached,
+			SteerQueued:  d.Runs.SteerQueued,
+			BehindTurns:  d.Runs.QueuedBehindTurns,
+			NoticeQueued: d.Runs.NoticeQueued,
+			Attachments:  attachmentValidator,
+			Ready:        d.Runs.RecoveryReady(),
+			Reattached:   d.Runs.Reattached,
 		})
 		if err != nil {
 			return nil, err

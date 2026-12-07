@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -894,7 +895,10 @@ func TestCloseAcksWhatWasHandledBehindAnAckInFlight(t *testing.T) {
 	<-conn.held
 	handled.Handled(2)
 	time.AfterFunc(100*time.Millisecond, func() { close(conn.release) })
-	_ = c.Close()
+	// Close counts closeAckWait on the bubble's clock, which stands still
+	// while its ack waits on the keeper outside the bubble: a stalled test
+	// process cannot run the bound out.
+	synctest.Test(t, func(*testing.T) { _ = c.Close() })
 	waitAcked(t, a.k, 2)
 }
 
@@ -932,5 +936,65 @@ func TestSubagentAnnouncementsOutliveAcks(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{spawned, drafted}) {
 		t.Fatalf("subagents = %q", got)
+	}
+}
+
+// The adapter's timing lines reach the attacher, whole however the adapter
+// wrote them; its other stderr does not, and an attachment gets at most
+// timingLines of them.
+func TestTimingLinesReachTheAttacher(t *testing.T) {
+	t.Parallel()
+	a := newAgent(t, 0)
+	got := make(chan string, timingLines+8)
+	p, err := a.attachWith(Hello{Gen: 1, Token: token, Timing: func(line string) { got <- line }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = "[session/create] sessionId=s1 phase=settings durationMs=12 totalMs=40"
+	stderr := a.k.Stderr()
+	for _, part := range []string{"Claude ACP started\n" + line[:20], line[20:] + "\nnot [session/ at the start\n"} {
+		if _, err := io.WriteString(stderr, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if first := next(t, got); first != line {
+		t.Fatalf("timing line %q, want %q", first, line)
+	}
+	for range timingLines + 4 {
+		_, _ = io.WriteString(stderr, line+"\n")
+	}
+	// The keeper sends what it read of stderr ahead of what it reads of
+	// stdout after it.
+	a.send(note(1))
+	p.wantNext(note(1))
+	if n := len(got) + 1; n != timingLines {
+		t.Fatalf("the attacher got %d timing lines, want %d", n, timingLines)
+	}
+}
+
+// The attacher cuts a long timing line itself: the keeper runs in the
+// guest, which can replace it.
+func TestAttacherCutsALongTimingLine(t *testing.T) {
+	t.Parallel()
+	c, s := net.Pipe()
+	t.Cleanup(func() { _ = s.Close() })
+	go func() {
+		var hello frame
+		if json.NewDecoder(s).Decode(&hello) != nil {
+			return
+		}
+		_ = encodeFrame(s, frame{T: frameWelcome, V: Version, State: &State{}})
+		_ = encodeFrame(s, frame{T: frameTiming, Data: []byte(timingPrefix + strings.Repeat("x", stderrTail))})
+	}()
+	got := make(chan string, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	client, err := Attach(ctx, c, Hello{Gen: 1, Token: token, Timing: func(line string) { got <- line }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if line := next(t, got); len(line) != stderrTail {
+		t.Fatalf("the attacher got a timing line of %d bytes, want it cut to %d", len(line), stderrTail)
 	}
 }

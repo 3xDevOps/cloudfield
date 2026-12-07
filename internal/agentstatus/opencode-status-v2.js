@@ -20,11 +20,11 @@ export default {
     let child
     let warned = false
     let executionKnown = false
-    let idleReason = 'agent idle'
+    let turnEnd = 'done'
     const warn = error => {
       if (warned || lifetime.signal.aborted) return
       warned = true
-      console.error('[aether status reporter]', error.message ?? error)
+      console.error('[cloudfield status reporter]', error.message ?? error)
     }
     const dispose = () => {
       lifetime.abort()
@@ -35,11 +35,12 @@ export default {
     globalThis[owner] = dispose
     process.once('exit', dispose)
 
-    function report() {
-      const working = busy.size > 0
+    // Resolves once the report has reached the server, or failed.
+    function report(prompted = false) {
+      const working = prompted || busy.size > 0
       const body = JSON.stringify({
-        ...(executionKnown ? { state: working ? 'working' : 'waiting' } : {}),
-        ...(executionKnown && !working ? { reason: idleReason ?? 'agent idle' } : {}),
+        ...(executionKnown || prompted ? { state: working ? 'working' : 'waiting' } : {}),
+        ...(executionKnown && !working ? { turn_end: turnEnd ?? 'done' } : {}),
         input_updates: [{ operation: 'replace', requests: [...pending.values()] }],
       })
       // Concurrent execution starts still refresh liveness when this body is unchanged.
@@ -61,6 +62,7 @@ export default {
           })
         })
       }).catch(warn)
+      return queue
     }
 
     function open(session, kind, id) {
@@ -140,6 +142,13 @@ export default {
       })().catch(error => { if (!signal.aborted) warn(error) })
     }
 
+    // OpenCode awaits the prompt hook before it calls the model, so working
+    // reaches the server before a report the turn makes (#2106). Execution
+    // events alone can arrive after that report.
+    ctx.session.hook('prompt', async () => {
+      if (!lifetime.signal.aborted) await report(true)
+    }).catch(warn)
+
     void (async () => {
       for await (const event of ctx.event.subscribe({ signal: lifetime.signal })) {
         if (lifetime.signal.aborted) return
@@ -151,7 +160,7 @@ export default {
           case 'session.execution.started':
             if (!data.sessionID) break
             executionKnown = true
-            if (busy.size === 0) idleReason = undefined
+            if (busy.size === 0) turnEnd = undefined
             busy.add(data.sessionID)
             report()
             break
@@ -161,11 +170,10 @@ export default {
             if (!data.sessionID) break
             executionKnown = true
             busy.delete(data.sessionID)
-            // The scheduler reads a turn's end from its reason (agentstatus.go).
             // Events do not say which session is the turn's own, so any session
             // that succeeded makes the turn's end a clean one.
-            if (idleReason !== 'agent idle') {
-              idleReason = { 'session.execution.failed': 'agent failed', 'session.execution.interrupted': 'turn cancelled' }[event.type] ?? 'agent idle'
+            if (turnEnd !== 'done') {
+              turnEnd = { 'session.execution.failed': 'failed', 'session.execution.interrupted': 'cancelled' }[event.type] ?? 'done'
             }
             reconcilePermissions(data.sessionID)
             report()
