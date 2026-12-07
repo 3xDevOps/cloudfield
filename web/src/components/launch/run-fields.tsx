@@ -12,6 +12,7 @@ import { FormField } from '@/components/ui/form-field'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
+import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import type { AgentInfo, LaunchDefaultsResult, LaunchMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -272,7 +273,7 @@ function TaskBox({ onTask, ...props }: React.ComponentProps<'textarea'> & { valu
   }, [props.value, textSize])
   return (
     <div className="relative flex flex-col gap-1">
-      <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} {...props} ref={textarea} />
+      <Textarea className="max-h-48 [field-sizing:content]" rows={3} placeholder="What should the agent do?" onChange={(event) => onTask(event.target.value)} onPaste={(event) => noteTextOnlyPaste(event, "The task takes text only. Paste images into the session's message box once it starts.")} {...props} ref={textarea} />
       <DictationNotice textarea={textarea} />
       <div className="flex justify-end empty:hidden">
         <DictationButton textarea={textarea} onInsert={onTask} />

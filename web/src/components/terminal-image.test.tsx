@@ -34,6 +34,7 @@ function Probe({
   return (
     <>
       <Chooser image={image} />
+      <button type="button" onClick={() => void image.pasteClipboard()}>Paste</button>
       {image.dialog}
     </>
   )
@@ -81,6 +82,19 @@ describe('terminal image upload', () => {
     render(<Probe terminal={terminal} imageUploadEnabled={false} />)
     const button = screen.getByRole('button', { name: 'Upload image to terminal' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)
+  })
+
+  it('still pastes text from the Paste item while images are unavailable', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { read: async () => [], readText: async () => 'npm test' } })
+    const terminal = {
+      textarea: document.createElement('textarea'),
+      paste: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as Terminal
+    render(<Probe terminal={terminal} imageUploadEnabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }))
+    await waitFor(() => expect(terminal.paste).toHaveBeenCalledWith('npm test'))
+    vi.unstubAllGlobals()
   })
 
   it('rejects unsupported and oversized files before upload', () => {
