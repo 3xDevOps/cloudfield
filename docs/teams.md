@@ -429,8 +429,10 @@ too, and an ended session's cleanup keeps its checkout and tries again on a
 later pass. Neither limit has a setting. When the
 workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
 on, a publish checks the session's objects as a fetch would, with the
-repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
-session's repositories does not stop the others.
+repository's `fetch.fsck.<msg-id>` severities. These severities also
+apply over the server's own when it checks a container checkout's objects
+([failure-handling.md](failure-handling.md)). A refused publish of one
+repository does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is

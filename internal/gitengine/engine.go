@@ -150,6 +150,10 @@ type Engine struct {
 	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
 	runStoreLocks map[domain.RunID]*storeLocks
+	// objectChecks holds, under mu, each run's record of its checkout's
+	// checked packs; checkTurns runs their checks in turn.
+	objectChecks map[domain.RunID]*objectCheck
+	checkTurns   checkTurns
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.
