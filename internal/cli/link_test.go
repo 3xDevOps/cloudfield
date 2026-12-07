@@ -112,6 +112,10 @@ func TestLinkConfigKeepsReplacedAddressDefault(t *testing.T) {
 	if got, _ := linkConfig(Config{Addr: "c:2222", User: "aether"}, stale, "").Named("a:2222"); got.Key != "/k2" {
 		t.Fatalf("the kept link has key %q, want the one a:2222 was last linked with", got.Key)
 	}
+	back := linkConfig(Config{Addr: "a:2222", User: "aether"}, linkConfig(Config{Addr: "b:2222", User: "aether"}, a, ""), "")
+	if got, _ := linkConfig(Config{Addr: "b:2222", User: "aether"}, back, "").Named("a:2222"); got.Repo != "/src/a" {
+		t.Fatalf("linking back and forth left the kept link with clone %q, want /src/a", got.Repo)
+	}
 	named := Config{Addr: "a:2222", Links: []NamedLink{{Name: "home", Addr: "a:2222"}}}
 	if got := linkConfig(Config{Addr: "b:2222"}, named, ""); len(got.Links) != 1 {
 		t.Fatalf("a default already saved under a name was kept twice: %+v", got.Links)
@@ -180,6 +184,26 @@ func TestLinkKeyPersistsAndRelinks(t *testing.T) {
 	}
 	if _, err := linkKey(filepath.Join(home, "missing"), Config{}, ""); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("linkKey(missing) = %v, want not found", err)
+	}
+}
+
+// OpenSSH and the dial take a known_hosts line with a comment; a server
+// linked at a new address must be recognized from such a file too.
+func TestAcceptsAKeyKnownHostsHoldsForTheAddress(t *testing.T) {
+	host := mustSigner(t)
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	prev := Config{Addr: "srv:2222", KnownHosts: knownHosts}
+	if prev.accepts(host.PublicKey()) {
+		t.Fatal("accepts with no known_hosts file")
+	}
+	if err := os.WriteFile(knownHosts, []byte(knownhosts.Line([]string{"srv:2222"}, host.PublicKey())+" added by hand\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !prev.accepts(host.PublicKey()) {
+		t.Fatal("the pinned key is not accepted for its address")
+	}
+	if prev.accepts(mustSigner(t).PublicKey()) || (Config{Addr: "other:2222", KnownHosts: knownHosts}).accepts(host.PublicKey()) {
+		t.Fatal("accepts another server's key or another address")
 	}
 }
 

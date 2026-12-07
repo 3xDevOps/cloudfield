@@ -199,7 +199,11 @@ func linkConfig(cfg, prev Config, name string) Config {
 			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.Name != kept && l.ServerID == "" && l.Addr == prev.Addr })
 	}
 	if replaced {
-		cfg = UpsertLink(cfg, namedLink(kept, prev))
+		link := namedLink(kept, prev)
+		if i := slices.IndexFunc(prev.Links, func(l NamedLink) bool { return l.Name == kept }); i >= 0 && link.Repo == "" {
+			link.Repo = prev.Links[i].Repo
+		}
+		cfg = UpsertLink(cfg, link)
 	}
 	if name == "" {
 		return cfg
@@ -288,15 +292,8 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	}
 	// The same server at a new address moves its link; it is not a second
 	// server to keep.
-	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr != prev.Addr {
-		moved, err := prev.pins(edgeproto.ServerID(conn.hostKey))
-		if err != nil {
-			_ = conn.Close()
-			return LinkResult{}, err
-		}
-		if moved {
-			prev.Addr = cfg.Addr
-		}
+	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr != prev.Addr && prev.accepts(conn.hostKey) {
+		prev.Addr = cfg.Addr
 	}
 	return LinkResult{Config: linkConfig(cfg, prev, opts.Name), Conn: conn, Info: info, KeyGenerated: keyGenerated}, nil
 }
@@ -333,6 +330,17 @@ func serverInfo(ctx context.Context, conn *Conn) (protocol.ServerInfoResult, err
 		return info, fmt.Errorf("cli: %s: %w", protocol.MethodServerInfo, ctx.Err())
 	}
 	return info, err
+}
+
+// accepts reports whether known_hosts already holds key for the address
+// of c. It reads the file as the dial does, so a file the dial took never
+// fails a link that has already connected.
+func (c Config) accepts(key ssh.PublicKey) bool {
+	if c.Addr == "" {
+		return false
+	}
+	check, err := knownhosts.New(c.knownHostsPath())
+	return err == nil && check(c.Addr, &net.TCPAddr{}, key) == nil
 }
 
 // pins reports whether the direct dial to the address of c would accept
