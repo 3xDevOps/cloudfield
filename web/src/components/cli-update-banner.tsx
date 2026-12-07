@@ -135,7 +135,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
       <CollapsibleContent>
         <div className="mt-1.5 space-y-1.5 leading-5">
           <p>
-            Updating replaces the aether binary on this machine and restarts the
+            Updating replaces the Cloudfield CLI on this machine and restarts the
             dashboard. Attached terminals and any running file sync stop with it;
             the sessions themselves keep going on the server.
           </p>

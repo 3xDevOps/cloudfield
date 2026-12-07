@@ -283,7 +283,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
       {handed?.kind === 'claim' && claim && !caps.hasLocal('edge.claim') && (
         <LinkByCommand
           link={handed.link}
-          command={`aether link --claim ${shellQuote(claim.code)}${claim.edge ? ` --edge ${shellQuote(claim.edge)}` : ''}`}
+          command={`cloudfield link --claim ${shellQuote(claim.code)}${claim.edge ? ` --edge ${shellQuote(claim.edge)}` : ''}`}
         />
       )}
       {(relay || choosing) && !joining && (

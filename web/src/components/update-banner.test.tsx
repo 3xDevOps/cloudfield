@@ -438,19 +438,29 @@ describe('the server update banner', () => {
     phase({ phase: 'restarting', version: 'v1.3.0' })
     expect(screen.getByText('Restarting the server on v1.3.0…')).toBeTruthy()
 
-    // A failure names the real error and falls back to the two commands,
-    // because the server could not do it for itself.
+    // A failure names the real error and the server's own update command,
+    // which a host installed with --server has where it has no aether.
     phase({ phase: 'failed', version: 'v1.3.0', detail: 'checksum mismatch' })
     expect(screen.getByText('The server update to v1.3.0 failed.')).toBeTruthy()
     expect(screen.getByText('checksum mismatch')).toBeTruthy()
     expect(screen.getByText(/Run these on the server host instead/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy sudo aether update' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy sudo cloudfield-server update' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy sudo aether update' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()
 
     phase({ phase: 'rolled_back', version: 'v1.3.0', detail: 'health check failed after restart' })
     expect(screen.getByText('The server update was rolled back; it runs v1.2.3 again.')).toBeTruthy()
     expect(screen.getByText('health check failed after restart')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()
+  })
+
+  test('a failed update on a server before v0.8.7-beta.15 names aether-server, its only name', async () => {
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ server_version: 'v0.8.7-beta.14', update_available: true }) })} />)
+    await screen.findByRole('button', { name: 'Update now' })
+
+    act(() => useStore.getState().applyServerUpdate({ phase: 'failed', version: 'v1.3.0', detail: 'checksum mismatch' }))
+    expect(screen.getByRole('button', { name: 'Copy sudo aether-server update' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy sudo cloudfield-server update' })).toBeNull()
   })
 
   // The end of the flow, on the path production actually takes: the server

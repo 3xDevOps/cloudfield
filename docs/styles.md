@@ -39,15 +39,15 @@ Fonts ship in the bundle; nothing is fetched from Google.
 | --- | --- | --- |
 | DM Sans (variable, Latin subset) | All UI text | `@fontsource-variable/dm-sans`, one WOFF2 |
 | Open Sans (variable, Latin subset) | `text-title` only | `@fontsource-variable/open-sans`, one WOFF2 |
-| JetBrainsMono NFM | xterm primary font; UI private-use symbols through `Aether Nerd Symbols` | `web/src/fonts/jetbrains-mono-nfm-*.woff2` |
-| Noto Sans Symbols 2 | Braille and geometric symbols through `Aether Symbols` | `web/src/fonts/noto-sans-symbols-2-spinners.woff2` |
+| JetBrainsMono NFM | xterm primary font; UI private-use symbols through `Cloudfield Nerd Symbols` | `web/src/fonts/jetbrains-mono-nfm-*.woff2` |
+| Noto Sans Symbols 2 | Braille and geometric symbols through `Cloudfield Symbols` | `web/src/fonts/noto-sans-symbols-2-spinners.woff2` |
 | `ui-monospace, 'SF Mono', Menlo, Consolas, monospace` | Code, paths and SHAs (`font-code`), after symbol fallbacks | system |
 
 DM Sans loads with `font-display: swap` behind `DM Sans Fallback`, Arial
 scaled to DM Sans's metrics to reduce layout shift. Sans, title and code
-stacks include two symbol-only fallbacks: `Aether Symbols` covers Geometric
+stacks include two symbol-only fallbacks: `Cloudfield Symbols` covers Geometric
 Shapes (`U+25A0–25FF`) and Braille Patterns (`U+2800–28FF`), including OMP's
-spinner frames; `Aether Nerd Symbols` covers the Unicode private-use areas
+spinner frames; `Cloudfield Nerd Symbols` covers the Unicode private-use areas
 used by agent title icons. The latter reuses the terminal's regular and bold
 font files. `unicode-range` keeps both aliases from replacing ordinary text.
 Other scripts and symbols outside those ranges still use platform fallbacks.

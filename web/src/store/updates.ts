@@ -269,6 +269,13 @@ export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' |
   return (command && Object.hasOwn(proven, command) && proven[command]) || 'cloudfield'
 }
 
+/** The server command an admin types on the host of a server running
+ * version: cloudfield-server from v0.8.7-beta.15, the first release that
+ * links it, as the CLI's Slack hint decides. */
+export function serverCommand(version: string | undefined): 'cloudfield-server' | 'aether-server' {
+  return (compareVersions(version ?? '', 'v0.8.7-beta.15') ?? 0) < 0 ? 'aether-server' : 'cloudfield-server'
+}
+
 /** What the gate offers in place of a button that could not work. */
 export function manualCommand(update: UpdateStatus | null): string {
   const command = update?.update_command ?? 'aether update'
@@ -295,7 +302,7 @@ export function clientTarget(s: RootState): UpdateTarget {
     const serverVersion = update.server_version
     return {
       state: 'required',
-      message: `this aether is ${update.cli.version} and the server runs ${serverVersion}; update this client first, then retry`,
+      message: `this client is ${update.cli.version} and the server runs ${serverVersion}; update this client first, then retry`,
       client_version: update.cli.version,
       server_version: serverVersion,
       min_client_version: update.min_client_version ?? '',

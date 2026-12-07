@@ -383,7 +383,11 @@ export function JoinLink({
 }) {
   const join = parseJoin(link)
   if (!join) return <ErrorLine>{`${link} is not a join link`}</ErrorLine>
-  if (!caps.hasLocal('edge.join')) return <LinkByCommand link={link} command={`aether link ${shellQuote(link)}`} />
+  if (!caps.hasLocal('edge.join')) {
+    // The https form: cmd.exe splits an aether://join link at & through cloudfield.cmd.
+    const https = `${join.edge}/join/${join.server}/${join.invitation}${new URL(link.trim()).hash}`
+    return <LinkByCommand link={link} command={`cloudfield link ${shellQuote(https)}`} />
+  }
   return <JoinPanel client={client} link={link} join={join} onLinked={onLinked} />
 }
 

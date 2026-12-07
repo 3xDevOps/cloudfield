@@ -809,7 +809,7 @@ describe('a join link handed to the dashboard', () => {
     expect(client.localEdgeJoin).toHaveBeenCalledWith(joinLink)
   })
 
-  it('shows the command where the dashboard has no edge.join', async () => {
+  it('shows the command, with the link in its https form, where the dashboard has no edge.join', async () => {
     handOver()
     seed()
     useStore.setState({ capabilities: { ...localCaps, local: [] } })
@@ -817,7 +817,8 @@ describe('a join link handed to the dashboard', () => {
     render(<OnboardingRoute params={{}} client={client} />)
 
     const command = await screen.findByRole('region', { name: 'Link from a terminal' })
-    expect(within(command).getByText(`aether link '${joinLink}'`)).toBeDefined()
+    expect(within(command).getByText(joinLink)).toBeDefined()
+    expect(within(command).getByText(`cloudfield link '${edge}/join/${serverID}/inv-7k2m9q4xbd#abcdefghijk23456'`)).toBeDefined()
     expect(client.localLinkStatus).not.toHaveBeenCalled()
     expect(client.localEdgeJoin).not.toHaveBeenCalled()
   })
@@ -833,7 +834,7 @@ describe('a claim link handed to the dashboard', () => {
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
 
     const command = await screen.findByRole('region', { name: 'Link from a terminal' })
-    expect(within(command).getByText(`aether link --claim ${serverID}-abcdefghijk23456 --edge ${custom}`)).toBeDefined()
+    expect(within(command).getByText(`cloudfield link --claim ${serverID}-abcdefghijk23456 --edge ${custom}`)).toBeDefined()
   })
 
   it('keeps the later edge when status reads resolve out of order', async () => {

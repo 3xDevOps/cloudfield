@@ -19,7 +19,7 @@ import { message, providerName } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { Device, DeviceLookup } from '@/lib/types'
 import { useStore } from '@/store'
-import { useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
+import { useIsAdmin, useIsSuperAdmin, useServerCommand } from '@/store/hooks'
 
 export const deviceStatus: Record<Device['status'], { tone: Tone; label: string }> = {
   registered: { tone: 'needs-you', label: 'Registered' },
@@ -35,6 +35,7 @@ export function DevicesPanel({ client }: { client: Api }) {
   const mergedInto = useStore((s) => s.mergedInto)
   const isAdmin = useIsAdmin()
   const isSuperAdmin = useIsSuperAdmin()
+  const server = useServerCommand()
   const selfID = useStore((s) => s.info?.member.id)
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -116,7 +117,7 @@ export function DevicesPanel({ client }: { client: Api }) {
             <p className="text-ui-sm text-muted">
               When signing in is enough for this server, a new device is registered on its first connection. When the server admits approved
               devices only, a new device waits, and a registered one is refused, until the member from a device they already use, an admin, or{' '}
-              <Code>sudo aether-server device approve</Code> on the server approves it.
+              <Code>sudo {server} device approve</Code> on the server approves it.
             </p>
             <p className="text-ui-sm text-muted">
               A device nobody is holding is someone else signed in with the member&apos;s account: revoke it. Before approving, check the member
