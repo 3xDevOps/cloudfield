@@ -957,15 +957,19 @@ func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run dom
 		return "", err
 	}
 	// A persistent store keeps its own index, with the stat cache every
-	// snapshot refreshes, until the checkout's index changes. The sum is
-	// read before the seed, so a change in between seeds again next time.
-	seeded, sum := filepath.Join(dir, "index-seed"), indexSum(read)
-	if was, readErr := os.ReadFile(seeded); readErr == nil && string(was) == sum {
+	// snapshot refreshes, until the checkout's index changes. It records
+	// the sum of the index its seed copied, which the read above may not be.
+	seeded := filepath.Join(dir, "index-seed")
+	if was, readErr := os.ReadFile(seeded); readErr == nil && string(was) == indexSum(read) {
 		if _, statErr := os.Stat(index); statErr == nil {
 			return index, nil
 		}
 	}
-	if err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	if e.beforeIndexSeed != nil {
+		e.beforeIndexSeed()
+	}
+	sum, err := e.seedCheckoutIndex(ctx, run, checkout, index)
+	if err != nil {
 		return "", err
 	}
 	if err = os.WriteFile(seeded, []byte(sum), 0o600); err != nil {

@@ -79,7 +79,8 @@ var readerWaits = []readerWait{
 		return err
 	}},
 	{name: "seedCheckoutIndex", holds: []string{"alternates"}, call: func(ctx context.Context, t *testing.T, e *Engine, checkout, _ string) error {
-		return e.seedCheckoutIndex(ctx, readerRun, checkout, filepath.Join(t.TempDir(), "index"))
+		_, err := e.seedCheckoutIndex(ctx, readerRun, checkout, filepath.Join(t.TempDir(), "index"))
+		return err
 	}},
 	{name: "live read", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, checkout, _ string) error {
 		_, err := e.gitCheckout(ctx, readerRun, checkout, "rev-parse", "HEAD")

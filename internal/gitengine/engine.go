@@ -133,6 +133,9 @@ type Engine struct {
 	watches     map[domain.RunID]watcher
 	registry    map[domain.RunID]runInfo
 	closed      bool
+	// beforeIndexSeed, set by tests only, runs as a staging index is
+	// about to be seeded from the checkout's index.
+	beforeIndexSeed func()
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.

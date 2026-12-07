@@ -655,3 +655,45 @@ func TestACommitFailsWhenTheCopyOfASparseIndexCannotBeChecked(t *testing.T) {
 		})
 	}
 }
+
+// The store's index records the checkout index its seed copied, so one
+// that changes between the store's look at it and the seed is seeded
+// again: here it changes to one that keeps file.txt's old blob and back.
+func TestTheStoreIndexRecordsTheIndexItWasSeededFrom(t *testing.T) {
+	e, checkout := gitFilesCheckout(t, "ws-seed", "run-seed")
+	if err := e.writeSnapshotTreeOnce(t, "run-seed", checkout); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(checkout, ".git", "index")
+	writeGitFile(t, filepath.Join(checkout, "file.txt"), "one\nthree\n")
+	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
+	gitOutput(t, checkout, "add", "added.txt")
+	gitOutput(t, checkout, "update-index", "--assume-unchanged", "file.txt")
+	kept, err := os.ReadFile(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, checkout, "update-index", "--no-assume-unchanged", "file.txt")
+	real, err := os.ReadFile(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.beforeIndexSeed = func() {
+		e.beforeIndexSeed = nil
+		writeGitFile(t, own, string(kept))
+	}
+	if err = e.writeSnapshotTreeOnce(t, "run-seed", checkout); err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, own, string(real))
+	if err = e.writeSnapshotTreeOnce(t, "run-seed", checkout); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath("run-seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, store, "show", e.lastSnapshotTree("run-seed")+":file.txt"); got != "one\nthree" {
+		t.Fatalf("snapshot holds %q, want file.txt as the checkout's index now has it", got)
+	}
+}

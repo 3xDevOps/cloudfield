@@ -411,7 +411,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 		}
 	}
 	index := filepath.Join(work, "index")
-	if err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+	if _, err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
 		return "", err
 	}
 	ref, head, err := e.checkoutHEADRef(checkout)
