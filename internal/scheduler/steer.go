@@ -102,10 +102,20 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		s.mu.Unlock()
 	}()
 	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
+	// A move between containers fails on the stop without a launch step
+	// that shows it, so the stop shows now and stands.
+	moveShows := cid == "" && entry.moving && !entry.killShown
+	if moveShows {
+		entry.killAllowed = nil
+		entry.killShown = true
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
 	}
 	s.mu.Unlock()
+	if moveShows {
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	}
 	// No container yet (still provisioning): the provisioning checkpoints
 	// see killRequested and abort, and the one that ends the launch shows
 	// the stop. Not-found means the desired state is gone.
