@@ -4466,7 +4466,7 @@ on hover, focus, or touch and need the note's author, the session's owner, or
 an admin; there is no undo. A screen reader hears "Note completed." or "Note
 deleted." once the server accepts. When the Chat pane is below 1248px wide
 (Details or a narrow tile can do that), the rail becomes a strip above
-the composer, "N notes ▾", that expands to the same cards within its own
+the composer, "N notes ▴", that opens the same cards above it within its own
 bounded, scrolling list so expanding it cannot push the composer out of view,
 and Details keeps listing open notes as it always did. At 1248px and over,
 while Chat is the active view, Details drops that list - the rail already shows

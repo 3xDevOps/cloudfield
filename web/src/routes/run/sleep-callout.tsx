@@ -12,7 +12,7 @@ import { useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /** An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back. */
-export function SleepCallout({ run }: { run: RunRecord }) {
+export function SleepCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
   const now = useClock()
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -72,7 +72,7 @@ export function SleepCallout({ run }: { run: RunRecord }) {
         </p>
       ) : (
         <>
-          <p id={aboutID} hidden={!open} className="pt-1 pl-5.5 text-ui-sm text-muted">{about}</p>
+          {opensUp && <p id={aboutID} hidden={!open} className="pt-1 pl-5.5 text-ui-sm text-muted">{about}</p>}
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <WorkGroup
@@ -80,12 +80,13 @@ export function SleepCallout({ run }: { run: RunRecord }) {
                 expanded={open}
                 controls={aboutID}
                 wrap
-                opensUp
+                opensUp={opensUp}
                 onToggle={() => setOpen(!open)}
               />
             </div>
             {wakeButton('link')}
           </div>
+          {!opensUp && <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{about}</p>}
         </>
       )}
     </Callout>
