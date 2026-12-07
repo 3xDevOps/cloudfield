@@ -91,6 +91,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		}
 		return s.dismissFinished(ctx, run, actor)
 	}
+	if !entry.killRequested || entry.killAllowed != nil {
+		entry.killAllowed = allowed
+	}
 	entry.killRequested = true
 	entry.stopping = true
 	defer func() {
@@ -100,7 +103,6 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}()
 	entry.killActor = actor
 	entry.killBy = by
-	entry.killAllowed = allowed
 	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
@@ -126,6 +128,10 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
+		// The stop has acted on the container; a later handoff cannot take it back.
+		s.mu.Lock()
+		entry.killAllowed = nil
+		s.mu.Unlock()
 		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	}
 	s.finalizeAsleep(entry, 137)
@@ -140,10 +146,12 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 			return err
 		}
 	}
+	if !pending.killRequested || pending.killAllowed != nil {
+		pending.killAllowed = allowed
+	}
 	pending.killRequested = true
 	pending.killActor = actor
 	pending.killBy = by
-	pending.killAllowed = allowed
 	return nil
 }
 
