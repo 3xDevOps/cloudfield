@@ -289,3 +289,32 @@ func archiveHolding(kind string) bool {
 	}
 	return false
 }
+
+func (s *Server) CloseMergedReview(ctx context.Context, run *domain.Run, closeRun func(context.Context, *domain.Run) error) error {
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if s.cfg.Control != nil {
+		if _, held := s.cfg.Control.Status(string(run.ID)); held {
+			return nil
+		}
+	}
+	actor, err := resolveActor(ctx, s.cfg.Store, run.MemberID)
+	if err != nil {
+		return err
+	}
+	target, err := resolveRunTarget(ctx, s.cfg.Store, run.ID)
+	if err != nil {
+		return err
+	}
+	if err := permissions.Check(permissions.Kill, actor, target); err != nil {
+		return err
+	}
+	warnings, merged, perr := s.closeWarnings(ctx, actor, run.ID, domain.RunMerged)
+	if perr != nil {
+		return perr
+	}
+	if !merged || len(warnings) != 0 {
+		return nil
+	}
+	return closeRun(ctx, run)
+}

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -328,4 +329,43 @@ func TestFailedRelaunchKeepsTheReview(t *testing.T) {
 		!row.ReviewChangedAt.Equal(*ready.ReviewChangedAt) || row.NeedKey() != ready.NeedKey() {
 		t.Fatalf("row after the failed relaunch = %s review %q at %v, want completed and ready at %v", row.Status, row.Review, row.ReviewChangedAt, ready.ReviewChangedAt)
 	}
+}
+
+func TestCloseMergedReviewRechecksTheCheckoutAndReview(t *testing.T) {
+	e := newReportingEnv(t, func(cfg *Config) { cfg.StallThreshold = time.Hour })
+	ctx := t.Context()
+	run, _ := e.launchReporting(t)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if err := e.sched.FinishReported(ctx, run.ID, "report-merged", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(ctx, run.ID, waitingForInput); err != nil {
+		t.Fatal(err)
+	}
+	var ready *domain.Run
+	waitFor(t, "success ready for review", func() bool {
+		var err error
+		ready, err = e.db.GetRun(ctx, run.ID)
+		return err == nil && ready.Review == domain.ReviewReady && ready.AwaitsReview(false)
+	})
+	dirty := func(context.Context, domain.RunID, string) (bool, error) { return false, nil }
+	if err := e.sched.CloseMergedReview(ctx, ready, dirty); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.db.GetRun(ctx, run.ID); err != nil || !got.AwaitsReview(false) {
+		t.Fatalf("dirty session = %+v, %v; want still ready for review", got, err)
+	}
+	stale := *ready
+	stale.LastCommit = "old commit"
+	if err := e.sched.CloseMergedReview(ctx, &stale, func(context.Context, domain.RunID, string) (bool, error) {
+		t.Fatal("checked a stale review's checkout")
+		return false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clean := func(context.Context, domain.RunID, string) (bool, error) { return true, nil }
+	if err := e.sched.CloseMergedReview(ctx, ready, clean); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunMerged)
 }
