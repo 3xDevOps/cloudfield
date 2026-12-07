@@ -13,7 +13,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 
     await page.setViewportSize(viewport)
     const alice = await memberWithStandIn(aether, 'alice')
     const id = await memberID(alice)
-    const workspace = await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+    await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+    const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
     const file = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, JSON.stringify({ claudeAiOauth: {
@@ -38,7 +39,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 
     aether.installClaudeACPMock(id)
 
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
-      workspace_id: workspace, harness: 'claude', mode: 'acp', task: 'demo', login: 'default', no_fallback: true,
+      workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo', login: 'default', no_fallback: true,
     })
     await page.goto(`${alice.url}&run=${run.id}`)
     const chat = page.getByRole('log', { name: 'Chat' })
