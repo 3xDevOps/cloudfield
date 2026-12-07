@@ -355,7 +355,7 @@ alone. Axis and legend text stays at `text-ui-xs` or `text-ui-sm` in
 with `preserveAspectRatio="none"` draws strokes with
 `vector-effect: non-scaling-stroke`.
 
-The Trace waterfall is the exception. Its bars are 14px high (10px stacked)
+The Trace waterfall is the exception. Its bars are 14px high
 with a 3px radius, segments inside them 2px. A finished tool call is
 `bg-accent-soft` with an accent border; running, failed, stopped and waiting
 bars take the `-soft` fill and border of `state-working`, `state-failed`,
@@ -534,9 +534,10 @@ Use compact workbench geometry rather than landing-page ornament:
 - Scrollbars are 8px with an `--icon-faint` thumb.
 - The Trace view has a 66px stats strip with 1px seams between cells (a
   3×2 grid when stacked), a 29px axis header, a 256px span pane and 30px
-  rows (44px coarse). Below 561px of its own width the rows stack to 46px
-  (52px coarse): the name line, then the bar. Each level indents 14px, up to
-  the sixth. Span glyphs sit in 20px seam-bordered `bg-chrome` tiles in
+  rows (44px coarse). Below 561px of its own width the time column takes
+  28% of it (104px to 168px) and the span pane the rest, with each row's
+  duration right-aligned at the pane's end. Each level indents 14px (10px narrow),
+  up to the sixth. Span glyphs sit in 20px seam-bordered `bg-chrome` tiles in
   `text-muted`; the details use a 30px tile.
 - The template library: a 256px list pane (224px in the composer and palette
   pickers, stacked above the detail below a 544px container) of 32px rows

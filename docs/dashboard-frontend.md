@@ -5020,8 +5020,10 @@ its length ("2h idle"); history before the first held item is a hatched
 updated once a minute. While the session is live the axis keeps headroom and
 steps through a ladder of round lengths, as does a zoom to a running span; a
 line and dot mark now, moving each second on the server's clock
-(`serverOffset`), and the list follows new rows at its end until you
-scroll; **Jump to now** returns. Bars are placed through CSS variables on
+(`serverOffset`). While the list is scrolled to its end it stays there
+as rows arrive, also those that land inside a running subagent or above
+the subsessions, and as the stats or notices above it grow; scrolling up, or opening a row that pushes the end out
+of view, stops that, and **Jump to now** returns. Bars are placed through CSS variables on
 the list (`--trace-origin`, `--trace-scale`, `--trace-now`), so a zoom or a
 scale step glides; the first layout after opening does not. A tool call's bar is accent; running, failed, stopped and waiting bars
 take those state tones; a turn's or subagent's bar packs its model time and
@@ -5052,9 +5054,13 @@ the step; for a wait still open, focuses the docked request), **Open subsession*
 While earlier history is not held, the view reads up to 5 older pages
 (`run.acp.history`, 1,000 items each), then leaves **Load earlier**. Expired
 history reads "History before 14:02 expired on the server." and a failed
-page shows its error with **Retry**. Below 561px the rows stack: the name
-and duration, then the bar on its own line. The view is not offered for a
-Standard session, which has no turns or timed tool calls.
+page shows its error with **Retry**. Below 561px each row stays one line:
+the time column narrows to 28% of the view (104 to 168px) and each row's
+duration sits beside its name. That axis labels only ticks inside it, at
+least two across the whole session (a zoom may fit one), and leaves breaks
+as bands; a failed status history read shows its whole error above the
+list. The view is not offered for a Standard session,
+which has no turns or timed tool calls.
 
 ### Terminal view
 
