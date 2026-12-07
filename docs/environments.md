@@ -797,8 +797,8 @@ ends](failure-handling.md#what-stays-after-a-session-ends)). **Close** keeps the
 (`--run-container-ttl`; 7 for a Standard or mode-switched session on a Docker host) so you can **Relaunch** it, unless the server's disk fills to 85% first. The days pause
 while the session is relaunched and start over at its next close. Close
 removes the session's browser companion, the Chromium container behind its
-Browser tab; a relaunched session creates a new companion when its Browser
-tab is next used.
+Browser view; a relaunched session creates a new companion when its Browser
+view is next used.
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 covers Close, Kill, **Free sandbox…** and Delete.
 

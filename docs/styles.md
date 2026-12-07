@@ -498,8 +498,7 @@ Use compact workbench geometry rather than landing-page ornament:
 - A session tile is two 32px rows (44px coarse) over its view: the strip of
   session tabs, then the session's header row. A tile is at least 420 by
   400px. Under 560px of tile width the strip uses icons for words; the
-  header row measures itself and uses an icon view switch under 800px and
-  drops the reason under 560px.
+  header row measures itself and drops the reason under 560px.
 - 28px fields and buttons, 24px small and toolbar icon buttons (44px on a
   coarse pointer), 12px form gaps, 4px label gaps, 16px content gutters and
   12px compact gutters. `Label` captions are block-level, so stacked
@@ -664,24 +663,30 @@ on screen has a 2px accent bar down its left edge and square left corners.
 A drag shows a 1px accent border over an `--accent-soft` fill where the drop
 lands, and a raised chip by the pointer that names the action in accent.
 
-The session header row leads with the view switch (Chat, Trace on an
-Enhanced session, Terminal, Changes, Files, Browser), a segmented tab list,
-then the state and its reason, then one primary action for the session's
-state, presence, a **Details**
+The session header row leads with presence on an Enhanced session, then the
+view menu, a ghost button with a chevron that picks the main view (Chat and
+Trace, or a Standard session's Terminal and Chat), then the state and its
+reason, then one primary action for the session's state, the panel switches
+(Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
+buttons filled with `--hover-chrome` while their panel is open, a **Details**
 toggle and **More**; destructive verbs stay last in **More**, behind their
 existing gates and confirmations. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
 button. A session with a pull request shows
 its number as a muted link and its check state as a ghost
-button led by a `StatusDot`: failed, working, done or neutral. Details is a
-side panel, 320px to 560px wide, in a tile that is alone on screen and wide
+button led by a `StatusDot`: failed, working, done or neutral. Panels stack
+in a column right of the main view, 480px wide at first and never under
+320px, each under a 32px title row and parted by `--seam` lines; where the
+main view would keep under 560px the column lies over it with
+`shadow-overlay`. Details is a
+side panel under the header row, 320px to 560px wide, in a tile that is alone on screen and wide
 enough, a side sheet otherwise and a bottom sheet on phones; it
 never overlays the terminal on wide screens. Standard sessions keep control in
 the terminal toolbar, or on a line under a terminal this tab does not
 control. On a desktop an Enhanced session shows watchers as avatars in the
 header row and rings the controller's in accent; on a phone it keeps a
 compact **Multiplayer** strip
-below the view switch. Names and member avatars identify the
+below the view tabs. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
 the controls fit beside a 6rem roster and otherwise wraps them to a second
 line. The roster scrolls horizontally, and below 34rem watchers show as avatars and
@@ -772,16 +777,21 @@ literal time or curve.
   restore changes the layout. A tile's body takes its final width at once and
   the gliding tile clips it, so nothing rewraps on the way, and a strip that
   grows does the same, so it picks its controls once; the body's height follows
-  the tile, unless a terminal or Browser is on show, which takes the final
-  height too and is sized once, not on every frame. A glide starts its clock two
+  the tile, unless the tile grows in or a terminal or Browser is on show: then
+  it takes the final height too, so a view is sized once, not on every frame. A glide starts its clock two
   frames after the change, past the frame that paints what the change
   mounted. A new tile grows from the
   edge it opens on, sharing one moving seam with the tile it split from, as
   an empty pane: a bare strip row over `--canvas`, so the edge it grows from
-  cuts no tab or button. Its tabs, controls and body fade in over 200ms on
+  cuts no tab or button. One opened by **Open `<view>` in its own tile**
+  for the last panel in a column grows instead from the rectangle its panel
+  had, raised by one strip row, so its session header lands on the panel's
+  title row and the view holds still before it travels. Its tabs, controls and
+  body fade in over 200ms on
   `--ease-enter` when it has landed, which is when a session that was not on
-  screen mounts; a session dragged out of another tile stays on show under
-  the bare strip. A
+  screen mounts; a session dragged out of another tile, or a panel detached
+  into it, stays on show under the bare strip, and an empty state in that
+  new tile does not fade in again. A
   parked or closed tile stays painted under the tile that takes its room
   until the glide ends, and a gliding tile is ringed by a 1px `--control-border` line,
   so its moving edge reads as a pane edge over that tile. A seam drag and a window
@@ -789,6 +799,34 @@ literal time or curve.
   on-screen bar move at once. A whole-tile drop preview and the tab line ease their position and size
   on the hover duration, and a split's preview moves at once with its scrims; the drag chip and the dashed slot a
   lifted view or tab leaves appear at once. The preview is `--color-accent-soft` over the tile, and a split's lays 80% `--canvas` under it so what lands reads over what leaves. The parked-tiles pill fades in.
+- A session's panel column slides in on the sheet role from the right edge
+  of the area it shares with the main view (the tile below the header, left
+  of a docked Details, Session tree or subagent inspector), and that area
+  clips it. It slides only when its first panel is one the viewer asked that tile
+  for: with its switch, a button in the session such as **Review** or the
+  Session tree's **Review changes**, or a localhost link, which opens
+  Browser. A panel asked for the same way while
+  others are open fades in on a tile body's landing fade. Both start two
+  frames after the change. Every other panel appears at once: one restored
+  on load or by a session switch, or opened by a file path link, the
+  palette, the sidebar, a board button, Back or Forward. Panels leave, share
+  out their height and resize at once; a panel sent to **Open `<view>` in
+  its own tile** leaves the column at once. When its tile glides, the column
+  rides the glide: it takes its final width and height at once and moves
+  from where it sat in the tile, so a column that docked beside the main
+  view and now lies over it, or the reverse, travels there instead of
+  leaping. The ride moves the column's `right`, not a translate, so it runs
+  on the main thread with the tile glides and never drifts from them under
+  load. A tile that grows in from the right edge of a tile whose column
+  rides starts at the column's right edge, so the two share one moving edge
+  and no canvas opens between them: a panel sent to its own tile, or dragged
+  out, while another stays, and a split beside an open column. An
+  [assistant](dashboard-frontend.md#assistant-panel) opened by hand over a
+  column that lies over the main view slides in over it. A wider column's
+  left edge slides on the same sheet curve and clock to where the
+  assistant lands, so no strip of it is left beside the landed assistant;
+  the column keeps its width until then and takes the assistant's out of
+  sight, so it never rewraps.
 - The Map repacks with motion: units and cards glide from their old layout
   coordinates on `--duration-glide` / `--ease-glide` (never DOM-measured,
   since the world is scaled), new cards rise 6px and fade in over 220ms after

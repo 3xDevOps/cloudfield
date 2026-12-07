@@ -67,12 +67,13 @@ Interrupting `cfd` does not stop the command.
 ## Session control
 
 Open a session from the sidebar, the board or the palette and pick **Terminal** in
-the view switch (`[` and `]` cycle the views). A Standard session opens on it. The
-**Chat** view lists messages, notes and tool calls, and while the agent works
-it shows what the agent is doing with **Open terminal**.
+the header's view menu (`[` and `]` cycle Terminal and Chat). A Standard session
+opens on it. The **Chat** view lists messages, notes and tool calls, and while
+the agent works it shows what the agent is doing with **Open terminal**.
 
-An [Enhanced session](enhanced-sessions.md) has no agent terminal. Its Terminal view
-says **No agent terminal** and offers run shells. In your own terminal,
+An [Enhanced session](enhanced-sessions.md) has no agent terminal. Its Terminal
+switch, at the right of the header, opens a panel beside Chat that says
+**No agent terminal** and offers run shells. In your own terminal,
 `cfd logs <session-id> --follow` prints its conversation as it is
 written ([Scrollback and history](#scrollback-and-history)).
 
@@ -435,9 +436,9 @@ On a phone:
   smallest size, **Fit**, **Tools → Fit to width** or pinching back in fit
   again. Swipe to reach the parts of a grid wider than the screen at the
   size you chose.
-- **An Enhanced session's Terminal tab** shows a shell that is already
+- **An Enhanced session's Terminal view** shows a shell that is already
   running in the session's sandbox. If none is, it says "No agent
-  terminal" and offers **Open shell**; viewing the tab starts nothing.
+  terminal" and offers **Open shell**; viewing it starts nothing.
   With four shells running, it says so under the button.
 - To copy, choose **Tools → Copy screen**.
 - A phone opens every session as a read-only mirror, so tap **Take control**

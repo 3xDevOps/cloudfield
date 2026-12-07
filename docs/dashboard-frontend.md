@@ -893,7 +893,9 @@ cell where the Assistant tab was, so **New** stays on the centre line.
   is capped to what the window leaves after the sidebar and
   `minReadableWidth` (560px, `lib/breakpoints.ts`) of `main`.
 - **Desktop, floating:** below 320px of that room, the same `aside` floats
-  over the right edge of `main`, raised by a shadow. Its width is the saved
+  over the right edge of `main`, raised by a shadow. Over a session it starts
+  under the tile's strip and header rows, so the header's panel switches,
+  **Details** and **More** stay in reach. Its width is the saved
   width, capped so at least 240px of `main` (`uncoveredWidth`) stays
   uncovered on its left, but never below 320px. It has no backdrop, no focus
   trap and no resize handle, so the session keeps its full width, and the part
@@ -1462,8 +1464,8 @@ What gives way first:
   split with no room for that adds a tab instead, and a stored layout that no
   longer fits shows the focused tile alone
   ([Session tiles](#session-tiles)).
-- **The session header** is one row sized from its own width: under 800px the
-  view switch is icons, under 560px the reason and what follows it leave.
+- **The session header** is one row sized from its own width: under 560px
+  the reason and what follows it leave.
   Above that the mode, the permission badge, the **Always allow on** badge
   (while `auto_allow` is set; its title says who turned it on and when; a
   phone's subtitle puts "· Always allow on" after the state instead),
@@ -3624,16 +3626,24 @@ shows. `CenterView` remounts the tile area only for another identity or
 event epoch, and the area keys each session by its id, so a phone's frame
 remounts for another session. A phone's frame is the same tile's, drawn
 without its strip, so crossing 768px keeps the session, its attach and what
-is open in it. Session, Terminal, Changes and Files mount on first visit and
-stay mounted, laid out but `invisible` and `inert`: xterm hidden with
-`display: none` measures zero and would resize the shared PTY, a Publish
-draft (commit message, an uncertain pull request) must survive a view switch,
-and an open file keeps its scroll position, caret and undo history. Browser
-and Trace mount only while shown, so a hidden Browser streams no screencast
-and a hidden Trace derives nothing and ticks no clock. A hidden view is
-dropped the moment another tab holds that view of the session, and the hidden
-Terminal lives only in the tile that mounts the session's one terminal: the
-tile showing Terminal, else the session's first.
+is open in it. A tile's main view mounts on its first visit, and Session,
+Changes and Files then stay mounted, laid out but `invisible` and `inert`, so
+a Publish draft (commit message, an uncertain pull request) survives a view
+switch and an open file keeps its scroll position, caret and undo history.
+Browser and Trace mount only while shown, so a hidden Browser streams no
+screencast and a hidden Trace derives nothing and ticks no clock. On a
+desktop, Changes and Files opened in the [panel column](#panels) stay
+mounted the same way once their panel closes, in the column, which stays
+mounted out of sight when no panel is open, so reopening one shows it at
+once with what it held. A Browser panel mounts only while it is open. A
+hidden view is dropped the moment another tab holds that view of the
+session, as a panel sent to **Open `<view>` in its own tile** is. The
+session's one Terminal is always mounted, in one tile: the tile showing
+Terminal, else the tile with the Terminal panel open, else the session's
+first. There it is shown, in its panel, or hidden with `invisible` and
+`inert`, never `display: none`, which measures zero and would resize the
+shared PTY. Moving it between a hidden view and a panel, or to another
+tile, remounts it on a fresh screen snapshot.
 
 `RunSession` (`session-host.tsx`) is mounted once per session on screen,
 keyed by identity, event epoch, session id and `created_at`, and its frames
@@ -3744,8 +3754,9 @@ with none left its own tile takes the focus. An empty tile shows the picker
 as its body under a strip that reads "New tile" with **Close tile**, and its
 foot adds "or drag a session or a view here".
 
-A session shows each view once. A view that is the active tab of another
-tile carries an arrow in the view switch and the picker, with the tooltip
+A session shows each view once. A view that another tile shows, as its
+active tab's main view or as a [panel](#panels) beside it, carries an arrow
+in the view menu, the panel switches and the picker, with the tooltip
 "On screen in the tile at right" (or left, above, below) or "In a parked
 tile". Hovering or focusing it draws a dashed sky outline on that tile, and
 choosing it focuses that tile. A view held by a background tab has no arrow;
@@ -3765,9 +3776,9 @@ reports its view to the assistant and marks its session seen. `focus` is
 served once and then dropped from the route, so a tile that takes the focus
 again leaves the keyboard where the press put it.
 
-**Tear-off** is dragging a view out of a tile's view switch into a tile of
-its own. With a mouse or a pen, a sidebar row, a tab and every view but the
-one its tile shows can be dragged (`drag.tsx`); a press becomes a drag after
+**Tear-off** is dragging a panel out of a tile into a tile of its own. With
+a mouse or a pen, a sidebar row, a tab, a panel switch and a panel's title
+can be dragged (`drag.tsx`); a press becomes a drag after
 4px. The outer fifth of a tile splits it on that side, its middle or strip
 adds a tab, and a tab over a strip moves to where the 2px line shows. A
 sky preview marks what the drop takes. A split's preview is the rectangle
@@ -3816,10 +3827,13 @@ maximizing docks nothing inside it.
 **Controls once per session.** When a session is in several tiles, its
 actions, presence and watch button sit in one of them: its
 focused tile, else its first in reading order. The others show the view
-switch and the state. Every tile draws the lines under the header (lineage,
+menu, the panel switches and the state. Every tile draws the lines under the header (lineage,
 retention, connection and presence failures), so moving the focus changes no
 pane's height; a screen reader is read the connection and presence lines from
-the tile that carries the controls alone.
+the tile that carries the controls alone. Every tile also keeps the room of
+**Show details** and **More**, hidden where it lacks the controls, so the
+press that moves the controls to a tile does not move its panel switches out
+from under the pointer.
 
 **Layout and route.** The layout is `tiles` in the store
 (`store/tiles.ts`): a tree of splits, the focused tile and whether it is
@@ -3858,9 +3872,11 @@ agent's last terminal or Enhanced session title,
 line, else the task's first line cut at 120 characters, with a lock for a
 protected session. The row holds, from the left:
 
-- The view switch. Below 800px of row width its views are icons; beside a
-  login or a per-use badge it then keeps its width, so no view leaves the
-  row. Otherwise it scrolls when the row is too narrow for it.
+- On an Enhanced session, on the tile that carries the session's controls,
+  the [multiplayer controls](#multiplayer-controls).
+- The view menu: the main view's icon and name, which open a menu of the
+  session's main views, Chat and Trace for Enhanced, Terminal and Chat for
+  Standard.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
   [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
@@ -3894,7 +3910,7 @@ protected session. The row holds, from the left:
   billed per use (`account_login_per_use`) has a **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
   tooltip and accessible name say "Billed per use to Ada's account, login
-  console". Below 800px of row width, where the views are icons, the
+  console". Below 800px of row width the
   badge takes the account line's place and names the payer itself in
   short: "Per use · Ada's", or "Per use · yours".
 - From 560px, the **Root access** (needs-you tone) or **Isolated** badge and,
@@ -3902,7 +3918,9 @@ protected session. The row holds, from the left:
   yields to a long reason.
 - The actions, on the tile that carries the session's controls.
 
-The row measures itself, so a docked Details or Session tree counts against it.
+The header spans the whole tile, above the panels and any docked Details,
+Session tree or subagent inspector, so opening or closing one moves none of
+its buttons.
 A subsession adds a `nav "Session lineage"` row under the header: its
 root and parent as links, then "This subsession", and **Detached** once it
 no longer counts toward its parent. The branch, which its row copies on a
@@ -3974,14 +3992,9 @@ line, and `not_switchable` hides the item. Every error toast goes through
 package names (`run.mode.switch: scheduler: `) and keeps the server's
 sentence.
 
-The view switch is a segmented `tablist` named "Session views" with manual
-activation, at the left of the row. Under 800px of row width each view is
-its icon, named by its tooltip. When the
-row is too narrow for every tab
-the tabs scroll sideways (`ViewSwitch`): the shown view's tab is kept in
-sight as the view or the room changes, and the right edge fades while more
-tabs lie past it. A view opens on the click, not the press, so a press can
-become a [tear-off](#session-tiles). A phone has its own header and tabs; see
+The view menu (`MainViewMenu`) is a button named "View: Chat" (or the shown
+view) that drops a radio menu of the main views; `[` and `]` cycle them on a
+desktop tile. A phone has its own header and tabs; see
 [Phone session](#phone-session).
 
 A session with a pull request shows it before the primary action
@@ -4010,11 +4023,50 @@ See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
 
+### Panels
+
+Browser, Changes, Files and, on an Enhanced session, Terminal open as
+panels on the right of the main view instead of in its place
+(`routes/run/panels.tsx`). Each is a switch in the header's "Panels"
+group, an icon button that is pressed while its panel is open in this tile
+and carries an arrow while another tile shows it. In a tile whose main view
+is one of these, such as one opened by **Open `<view>` in its own tile**,
+that view's switch stays in place, pressed and `aria-disabled`, with a
+hint that it is the tile's main view. A link, a palette command
+or a board button that names one of these views opens it as a panel too:
+beside the main view of the session's tab where it has one, else in a new
+tab on Chat.
+
+The panels stack in one column, Changes, Files, Browser, Terminal from the
+top. Each has a header with its name, which can be dragged into a tile,
+**Open `<view>` in its own tile**, which moves the keyboard to the new
+tile's heading, and **Close `<view>`**, which moves it to the view's switch.
+A splitter between two panels shares their height, at least 120px each; a
+Terminal starts at half the height of the others. "Resize panels", on the
+column's left edge, sets its width, 480px at first and never under 320px;
+the width and the heights are kept for every session. Where the tile has no
+room for 560px of main view beside a 320px column, the column lies over the
+main view with a shadow, leaving at least 240px of it uncovered on its left
+(`uncoveredWidth`, as the floating assistant does) but never under 320px
+wide, and Details, the Session tree and a subagent's inspector dock only
+where that room is left beside them. While the
+[assistant](#assistant-panel) floats, a column lying over the main view
+takes the assistant's width, so it lies wholly under the assistant with
+its switch still pressed, and no strip of it shows between the two. While
+an assistant opened over a wider column slides in, the column's left edge
+slides with it to where the assistant lands; the column takes its width
+once the assistant has landed.
+
+A view shows once per session, so a panel dragged or opened into a tile
+leaves the column. A phone has no column: each of these views is a tab of
+its own ([Phone session](#phone-session)). How the column moves is in
+[styles.md](styles.md#session-state-and-motion).
+
 ### Multiplayer controls
 
 Enhanced sessions show who controls the agent's session and who watches it
 (`routes/run/multiplayer-controls.tsx`), on every view. A desktop draws
-`PresenceControls` in the header row's actions, on the tile that carries the
+`PresenceControls` first in the header row, on the tile that carries the
 session's controls:
 
 - Each watcher is an `Avatar` named by its tooltip.
@@ -5522,7 +5574,10 @@ both what it renders and the overlap set the conflict chips read.
   list is one scroller: `Land`, the git card, the strip with the review bar,
   then the patches. Scrolling down moves the card out of view while the
   strip sticks to the top and each file's header sticks under it, so a long
-  list of checks never squeezes the diff. The strip's measured height is the
+  list of checks never squeezes the diff. In a short view, such as a panel
+  stacked with others, the card scrolls inside its own region, which stops
+  12rem above the view's bottom edge, so the strip and the first file show
+  without scrolling. The strip's measured height is the
   `--diff-top` CSS variable the file headers stick to, and the virtual file
   list's `startMargin` is its measured offset in the scroller.
 - **The git card sits above the strip.** `components/workflow/git-flow.tsx`
@@ -5581,8 +5636,8 @@ both what it renders and the overlap set the conflict chips read.
   answer is **Not checked yet** or "Incomplete answer from GitHub", though
   a failure or change request it saw still counts. The heading reads
   **Ready to merge** only when every item is grounded.
-- **One primary action, by state.** **Review changes** (outside the Changes
-  tab, with nothing to publish yet) opens the Changes tab; **Open pull
+- **One primary action, by state.** **Review changes** (outside Changes,
+  with nothing to publish yet) opens Changes, as a panel on a desktop; **Open pull
   request** opens the Publish dialog, which also appears when the branch is
   ahead of its base with an empty patch; **Ask agent to resolve conflicts**
   sends the session, through `useAgentSend`, one message naming the base, its
@@ -5698,8 +5753,8 @@ both what it renders and the overlap set the conflict chips read.
 - **A link can name a file.** A navigation to the session route with
   `view: 'changes'` and `file: <path>` selects **All changes**, expands that
   file and scrolls to it once the diff has it; `diff: 'current'` selects
-  **All changes** alone. The Chat view's changes bar navigates these
-  ways. `file` is not written to the
+  **All changes** alone. The Chat view's changes bar opens these through
+  its tile, as the Changes switch does. `file` is not written to the
   address.
 - **Lines take comments.** A review comment is a note on one line or a range
   of lines of the diff, held in this browser until it is sent to the agent.
@@ -6270,7 +6325,8 @@ device run.
 
 In a tile that is alone on screen, while the session's row holds 320px for it
 plus `minReadableWidth` (560px),
-Details is a `complementary "Session details"` beside the view, toggled by
+Details is a `complementary "Session details"` beside the view, under the
+header, toggled by
 the header button or `Mod+.` and remembered (`detailsOpen`, persisted). When
 the row narrows, for example when the assistant docks, the inline panel goes
 and comes back once there is room again. Narrower rows, and every tile
@@ -6520,7 +6576,7 @@ left a line under the tree and above the trace reads "Older subsessions not
 loaded" with **Show older (n)**
 (`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
-name. Its chip sits after the view switch, on the tile that carries
+name. Its chip sits after the view menu, on the tile that carries
 the session's controls and in place of the state's dot and label, ends in a tree icon, and
 mirrors the session's state: `● Working · 2 agents running` (subagents and
 workflows running at any depth, a background one included) or
@@ -10039,9 +10095,10 @@ xterm, not the table, and accepts Ctrl and Meta alike. Terminal copy, paste and
 find are Ctrl on every platform, because that is what xterm binds; see
 [terminal.md](terminal.md).
 
-**Tab strips behave as tab lists.** The session view switch is a Radix `Tabs`
-(`TabsList look="segmented"`) whose panels are the session's views, so Radix wires
-`aria-controls` and the `tabpanel`s. The terminal strip in the session toolbar
+**Tab strips behave as tab lists.** A phone's session view tabs ("Session
+views" in `routes/run/phone-header.tsx`) are a Radix `Tabs` whose panels
+are the session's views, so Radix wires `aria-controls` and the
+`tabpanel`s. The terminal strip in the session toolbar
 (`TerminalTabs` in `routes/run/shells.tsx`, named "Terminals") and the
 Environment dock (`components/dock.tsx`) carry `role="tablist"`,
 `aria-selected`, a single tab stop that follows focus, and Left/Right/Home/End
