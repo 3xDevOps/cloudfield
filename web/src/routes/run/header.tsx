@@ -286,12 +286,17 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
  * The tab under the header's left end that picks the view filling the tile. While `uncover` is set the panels cover all of
  * that view, so no part reads as current and a pick closes them. A view on screen in another tile carries an arrow there.
  */
-export function MainViewTab({ views, uncover, arrows, onArrow }: {
+export function MainViewTab({ views, covering, elsewhere, uncover, arrows, onArrow }: {
   views: RunView[]
-  uncover?: (view: RunView) => void
+  /** The panels covering all of the main view, if any. */
+  covering: RunView[]
+  elsewhere: RunView[]
+  uncover: () => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
 }) {
+  const covered = covering.length > 0
+  const closes = covering.length === 1 ? `Closes ${runViewLabel[covering[0]]} to show it` : 'Closes the panels to show it'
   return (
     <div className="flex h-8 shrink-0 coarse:h-11">
       <TabsList
@@ -304,14 +309,16 @@ export function MainViewTab({ views, uncover, arrows, onArrow }: {
           const Icon = runViewIcon[item]
           const arrow = arrows[item]
           const label = runViewLabel[item]
-          const more = arrow?.where ?? (uncover && 'Closes the panels to show it')
+          // A view another tile holds is shown there, so picking it leaves this tile's panels open.
+          const frees = covered && !elsewhere.includes(item)
+          const more = arrow?.where ?? (frees ? closes : undefined)
           return (
             <Tooltip key={item} side="bottom" content={more ? `${label}\n${more}` : label}>
               <TabsTrigger
                 value={item}
                 aria-label={arrow ? `${label}, ${arrow.where}` : label}
                 // Radix ignores a press on the selected tab, so the click, which Enter and Space also fire, uncovers.
-                {...(uncover && { 'aria-selected': false, 'data-indicator-key': undefined, onClick: () => uncover(item) })}
+                {...(covered && { 'aria-selected': false, 'data-indicator-key': undefined, onClick: () => frees && uncover() })}
                 // Styled from aria-selected: the tooltip's trigger overwrites data-state.
                 className="w-7.5 justify-center px-0 aria-selected:text-text coarse:w-11 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75 [&_svg]:size-4 [&_svg+svg]:size-2.5"
                 {...arrowHandlers(arrow, onArrow)}

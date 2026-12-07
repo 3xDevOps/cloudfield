@@ -1553,7 +1553,7 @@ What gives way first:
 - **The session header** is one row sized from its own width: under 560px
   the reason and what follows it leave. A row that still overflows folds the
   state's label, then its pull request into **More**, then its panel switches
-  into a **Panels** menu ([Header](#header).
+  into a **Panels** menu ([Header](#header)).
   Above that the mode, the permission badge, the **Always allow on** badge
   (while `auto_allow` is set; its title says who turned it on and when; a
   phone's subtitle puts "· Always allow on" after the state instead),
@@ -4287,10 +4287,11 @@ wide. Where the tile has no room for those 240px beside 320px, the column
 covers the whole main view, however narrow, and has no "Resize panels",
 rather than leave a strip of it. That column starts under the Main view
 tab's row, its top edge on the tab's lower line; the covered view is inert,
-the tab marks no part and its tooltips add "Closes the panels to show it",
-and **Reply**, **Answer**, `c` and a part of that tab picked to show its
-view in this tile close the column's panels to reach it. Details, the Session tree and a subagent's
-inspector dock only where room for 560px of main view beside a 320px column
+the tab marks no part and its tooltips add "Closes Changes to show it"
+(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c` and
+a part of that tab picked to show its view in this tile close the column's
+panels to reach it. Details, the Session tree and a subagent's inspector
+dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at
 the assistant's left edge, so both show. The room left of the assistant

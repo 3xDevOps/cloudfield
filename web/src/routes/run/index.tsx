@@ -430,7 +430,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
         <div className="flex min-w-0 flex-1 flex-col">
-        {!mobile && <MainViewTab views={main} uncover={covered ? (picked) => !elsewhere.includes(picked) && uncover() : undefined} arrows={arrows} onArrow={onArrow} />}
+        {!mobile && <MainViewTab views={main} covering={covered ? open : []} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
         {/* A column that covers all of the main view leaves none of it to reach. */}
         <div className="flex min-h-0 flex-1 flex-col" inert={covered}>
         <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
