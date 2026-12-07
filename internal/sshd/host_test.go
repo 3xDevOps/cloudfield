@@ -377,8 +377,14 @@ func TestRemovedHostIsClosed(t *testing.T) {
 	if err = e.db.RemoveHost(context.Background(), h.ID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	// The link's watcher reads the host once when the link starts; if that
+	// read sees the removal, it closes the connection before the call is
+	// answered.
 	_, err = pc.Heartbeat(context.Background(), &hostpb.HeartbeatRequest{Seq: 1})
-	if status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != BannerNotAHost {
+	msg := status.Convert(err).Message()
+	refused := status.Code(err) == codes.PermissionDenied && msg == BannerNotAHost
+	closed := status.Code(err) == codes.Unavailable && !strings.HasPrefix(msg, "read this host")
+	if !refused && !closed {
 		t.Fatalf("heartbeat of a removed host = %v", err)
 	}
 	waitClosed(t, client)
