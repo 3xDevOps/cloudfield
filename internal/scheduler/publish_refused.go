@@ -205,7 +205,8 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 }
 
 // PublishRefusals are the branches of an ended session Cloudfield has not
-// published, as its page shows them; none while it runs.
+// published, as its page shows them; none while it runs. Only the outcomes
+// the dashboard can tell apart go out; the timeline gives the others.
 func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
 	if !run.Status.Terminal() {
 		return nil
@@ -217,6 +218,11 @@ func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []prot
 	}
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
+		switch r.Outcome {
+		case domain.PublishRefused, domain.PublishBranchMoved, domain.PublishBranchDeleted:
+		default:
+			continue
+		}
 		shown := protocol.PublishRefusal{
 			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound, Error: r.Failure,
 			Note: s.cfg.Git.PublishRefusalNote(r),

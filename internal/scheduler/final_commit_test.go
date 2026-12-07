@@ -109,8 +109,8 @@ func TestEveryFinalCommitPathRecordsAFailure(t *testing.T) {
 				if got != want {
 					t.Fatalf("row %+v, want %+v", got, want)
 				}
-				if shown := e.sched.PublishRefusals(t.Context(), r); len(shown) != 1 || shown[0].Error != gitFailure || shown[0].Outcome != string(failing) {
-					t.Fatalf("the session shows %+v, want git's error", shown)
+				if shown := e.sched.PublishRefusals(t.Context(), r); len(shown) != 0 {
+					t.Fatalf("the session's publish_refusals send %+v, want none until the dashboard shows this outcome", shown)
 				}
 			})
 		}
@@ -177,6 +177,7 @@ func TestAFailedFinalPublishIsRetriedAtTheRecordedHead(t *testing.T) {
 	t.Parallel()
 	e, seed := realGitEnv(t)
 	bare := seed(e.ws.ID)
+	sub := e.subscribe(t)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "locked branch", "fake", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -191,16 +192,14 @@ func TestAFailedFinalPublishIsRetriedAtTheRecordedHead(t *testing.T) {
 	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
-	ended := e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
 	rows := e.refusals(t, run.ID)
 	head := runGit(t, run.Worktree, "rev-parse", "HEAD")
 	if len(rows) != 1 || rows[0].Outcome != domain.PublishFailed || rows[0].Head != head || !strings.Contains(rows[0].Failure, ".lock") {
 		t.Fatalf("rows %+v, want the failed publish of %s with git's error", rows, head)
 	}
 	t.Logf("git's error: %s", rows[0].Failure)
-	if note := e.note(t, ended); !strings.Contains(note, rows[0].Failure) {
-		t.Fatalf("the page's note %q lacks git's error", note)
-	}
+	waitTimelineNote(t, sub, run.ID, rows[0].Failure)
 	if err = os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
