@@ -834,6 +834,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       }),
     ),
     runRelaunch: vi.fn(async () => run({ id: 'run_2' })),
+    runRepublish: vi.fn(async () => []),
     runSeen: vi.fn(async (runID: string) => run({ id: runID, status: 'completed' })),
     pushStatus: vi.fn(async () => ({ public_key: 'BA', subscribed: false })),
     pushSubscribe: vi.fn(async () => ({})),

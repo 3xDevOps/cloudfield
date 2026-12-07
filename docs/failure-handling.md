@@ -2703,13 +2703,15 @@ kept with that error until the VM reports another HEAD. The first time after a s
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. The server also keeps that error, cut to 2 KiB,
 with the session, one per repository whose checkout it keeps, until a
-removal succeeds or the session is deleted; the dashboard does not show it
-yet. Deleting the session frees such a disk.
+removal succeeds, noted `Cloudfield removed the checkout it kept for
+branch <branch>.`, or the session is deleted. The session's page shows it in
+a **Branch not published** box, and `cloudfield sessions <session-id>` on an
+`unpublished` line, without **Publish again**: only cleanup tries it
+again. Deleting the session frees such a disk.
 
 A kept disk whose VM is gone, so that no boot can publish it, holds the
 only copy of the work that never reached the server. Cleanup tries it again
-and keeps it until the session is deleted; showing it in the dashboard and
-retrying it from there follows in #2377. The disk is
+and keeps it until the session is deleted. The disk is
 `<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
 prepared disk, with the checkout in `checkout/`
 ([vm-guest.md](vm-guest.md#checkouts)). An admin copies its commits out

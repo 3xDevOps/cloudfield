@@ -860,12 +860,34 @@ another `run.status` completion.
 
 An ended session's snapshot also carries `publish_refusals` while Cloudfield
 has not published one of its branches, apart from `reason`: one entry per
-repository with `branch`, `outcome` (`refused`, `branch-moved` or
-`branch-deleted`), `head`, `size` (a lower bound unless `whole`), `bound`,
-`command`, which raises the bound enough, for a refusal, and `note`, the
-words of [Teams](teams.md). A `workspace.timeline` note starting
-`Cloudfield did not publish branch `, `Cloudfield published branch ` or
-`Cloudfield no longer tries to publish branch ` marks a change to it.
+repository with `branch`, `outcome` (`refused`, `branch-moved`,
+`branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
+`head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
+raises the bound enough, for a refusal, `error`, git's error of a failed
+commit or publish or the server's for a kept checkout, `note`, the words
+of [Teams](teams.md), and `retry`, true when `run.republish` tries it;
+when false, `retry_reason` says why, as for a VM's failed commit and a
+kept checkout. A `workspace.timeline` note
+starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
+`Cloudfield no longer tries to publish branch `,
+`Cloudfield could not commit the session's changes `,
+`Cloudfield could not publish commit `,
+`Cloudfield keeps this session's checkout ` or
+`Cloudfield removed the checkout it kept ` marks a change to it.
+
+`run.republish` accepts `{"run_id":"..."}` and tries every such branch of
+the session with `retry` again now, as the server's hourly try does, then answers
+`{"publish_refusals":[...]}` with what is still unpublished, `[]` once
+none is left: each was published, or the session's checkout or workspace
+repository it would be published from is gone; the session's timeline
+notes which. It uses the `Kill` capability, as `run.close`
+does, and only a person calls it: a connector and the assistant are
+refused with `-32001`, and a session's agent cannot reach it. A session
+that has not ended, or one on another machine, is refused with `-32002`,
+as is one reopened while the try ran. The try waits for another try of the
+same session, never of another one, and runs for at most 5 minutes,
+whether or not the caller waits; past that the call fails and the hourly
+try goes on.
 
 #### Independent execution and input state
 

@@ -107,9 +107,6 @@ func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error)
 	s.mu.Unlock()
 	slog.Warn("scheduler: checkout gc: capture before cleanup", "run", r.ID,
 		"attempt", retry.attempts, "retry_at", retry.next, "error", err)
-	if note {
-		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "Cloudfield keeps this session's checkout and tries again later: "+err.Error())
-	}
 	var kept []domain.PublishRefusal
 	for _, f := range gitengine.FinalFailures(err) {
 		if f.Outcome == domain.PublishCheckoutKept {
@@ -120,6 +117,10 @@ func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error)
 	}
 	if len(kept) > 0 {
 		s.recordKeptCheckouts(ctx, r, kept)
+	}
+	// After the rows, so a page that re-reads the session on the note finds them.
+	if note {
+		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "Cloudfield keeps this session's checkout and tries again later: "+err.Error())
 	}
 }
 

@@ -3941,6 +3941,20 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
+An ended session with a branch Cloudfield has not published
+(`publish_refusals`) gets a **Branch not published** box per branch under
+the header (`components/unpublished-branches.tsx`). It names what happened:
+a failed commit, a failed publish of a named commit, the bound's refusal with
+the command that raises it, a member who moved or deleted the branch, or a
+checkout the server keeps. Git's error of a failed one, and the server's
+for a kept checkout, is plain text in a wrapped monospace block. A box whose
+entry has `retry` has **Publish again** for whoever may close the session
+(`allowed('kill', …)`); one without says the entry's `retry_reason`
+instead. **Publish again** calls `run.republish`: while it runs every box's button is disabled
+and the pressed one reads **Publishing…**; its answer replaces the boxes, and
+a refusal shows under the pressed button as `Publish again failed: <error>`.
+A timeline note that a branch's outcome changed re-reads the session.
+
 The actions, in order:
 
 1. The state's one primary action, filled in the focused tile and secondary

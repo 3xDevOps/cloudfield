@@ -104,6 +104,9 @@ type runView struct {
 	AccountLogin       string `json:"account_login,omitempty"`
 	AccountLoginName   string `json:"account_login_name,omitempty"`
 	AccountLoginPerUse bool   `json:"account_login_per_use,omitempty"`
+	// PublishRefusals are the branches of the ended session Cloudfield has
+	// not published, as run.get gives them.
+	PublishRefusals []protocol.PublishRefusal `json:"publish_refusals,omitempty"`
 }
 
 // pendingInput.Options are those aether answer accepts; a standard run's
@@ -130,6 +133,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
 		AccountLogin: r.AccountLogin, AccountLoginName: r.AccountLoginName, AccountLoginPerUse: r.AccountLoginPerUse,
+		PublishRefusals: r.PublishRefusals,
 	}
 	offered := map[string][]protocol.AttentionOption{}
 	for _, it := range items {
@@ -322,10 +326,75 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 	for _, in := range v.PendingInputs {
 		_, _ = fmt.Fprintf(tw, "pending\t%s %s\n", in.Kind, in.RequestID)
 	}
+	for _, r := range v.PublishRefusals {
+		line := printable(r.Branch) + ": " + publishOutcomeWords(r.Outcome)
+		if r.Head != "" {
+			line += ", commit " + r.Head
+		}
+		_, _ = fmt.Fprintf(tw, "unpublished\t%s\n", line)
+	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := printPublishErrors(w, v.ID, v.PublishRefusals, false); err != nil {
+		return err
+	}
 	return printNeeds(w, v.ID, items, v.NeedsYouSince != nil)
+}
+
+// publishOutcomeWords names an unpublished branch's outcome as the
+// dashboard's Branch not published box does.
+func publishOutcomeWords(outcome string) string {
+	switch domain.PublishOutcome(outcome) {
+	case domain.PublishCommitFailed:
+		return "the final commit failed"
+	case domain.PublishFailed:
+		return "the final publish failed"
+	case domain.PublishRefused:
+		return "refused: over the workspace's size bound"
+	case domain.PublishBranchMoved:
+		return "a member moved the branch"
+	case domain.PublishBranchDeleted:
+		return "a member deleted the branch"
+	case domain.PublishCheckoutKept:
+		return "the server keeps its checkout"
+	}
+	return outcome
+}
+
+// printPublishErrors prints the error of each failed commit or publish and
+// kept checkout of refusals, but not of one a republish just left untried,
+// then why each untried one is not tried, and the command that publishes
+// the others again.
+func printPublishErrors(w io.Writer, runID string, refusals []protocol.PublishRefusal, republished bool) error {
+	retry := false
+	for _, r := range refusals {
+		retry = retry || r.Retry
+		if r.Error == "" || republished && !r.Retry {
+			continue
+		}
+		whose := "git's error"
+		if r.Outcome == string(domain.PublishCheckoutKept) {
+			whose = "the server's error"
+		}
+		indented := "  " + strings.ReplaceAll(printableLines(r.Error), "\n", "\n  ")
+		if _, err := fmt.Fprintf(w, "%s for %s:\n%s\n", whose, printable(r.Branch), indented); err != nil {
+			return err
+		}
+	}
+	for _, r := range refusals {
+		if r.Retry || r.RetryReason == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s is not tried again: %s\n", printable(r.Branch), printable(r.RetryReason)); err != nil {
+			return err
+		}
+	}
+	if !retry {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "publish again now: %s republish %s\n", cli.SelfCommand(), runID)
+	return err
 }
 
 func runShow(c *protocol.Client, w io.Writer, runID string, asJSON bool) error {
