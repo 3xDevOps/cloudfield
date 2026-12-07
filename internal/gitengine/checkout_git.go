@@ -280,7 +280,10 @@ func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checko
 			return "", false, nil, fmt.Errorf("gitengine: copy the index of %s: %w", run, tempErr)
 		}
 		release = func() { _ = os.RemoveAll(dir) }
-		if err = e.writeCheckedIndexCopy(ctx, checkout, dir, read, filepath.Join(dir, "index")); err != nil {
+		if _, err = e.borrowCheckoutReader(ctx, dir, checkout, run); err == nil {
+			err = e.writeCheckedIndexCopy(ctx, checkout, dir, read, filepath.Join(dir, "index"))
+		}
+		if err != nil {
 			release()
 			return "", false, nil, err
 		}
@@ -288,7 +291,10 @@ func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checko
 	}
 	dir := filepath.Join(store, checkoutIndexPrefix+"checked-"+indexSum(read))
 	if _, err = os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err = e.seedIndexCopy(ctx, checkout, store, read, dir); err != nil {
+		if _, err = e.borrowCheckoutReader(ctx, store, checkout, run); err == nil {
+			err = e.seedIndexCopy(ctx, checkout, store, read, dir)
+		}
+		if err != nil {
 			return "", false, nil, err
 		}
 	} else if err != nil {
@@ -545,7 +551,7 @@ func (e *Engine) writeCheckedIndexCopy(ctx context.Context, checkout, gitDir str
 		return err
 	}
 	if read.sharedName != "" {
-		if _, _, err := e.gitWorktree(ctx, checkout, gitDir, index, 0, "update-index", "--no-split-index"); err != nil {
+		if err := e.gitCheckingIndex(ctx, checkout, gitDir, index, "update-index", "--no-split-index"); err != nil {
 			return err
 		}
 	}
@@ -576,8 +582,28 @@ func (e *Engine) writeCheckedIndexCopy(ctx context.Context, checkout, gitDir str
 	if err = os.WriteFile(index, data, 0o600); err != nil {
 		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
 	}
-	_, _, err = e.gitWorktree(ctx, checkout, gitDir, index, 0, "update-index", "-q", "--unmerged", "--refresh")
-	return err
+	return e.gitCheckingIndex(ctx, checkout, gitDir, index, "update-index", "-q", "--unmerged", "--refresh")
+}
+
+// gitCheckingIndex runs git over the index copy at index and fails when git
+// reports an error, as it does with status 0 for a tree it cannot read
+// and then leaves out.
+func (e *Engine) gitCheckingIndex(ctx context.Context, checkout, gitDir, index string, args ...string) error {
+	call, err := e.worktreeGit(ctx, checkout, gitDir, index, filepath.Join(gitDir, "objects"))
+	if err != nil {
+		return err
+	}
+	cmd := e.gitCommand(ctx, call.view, slices.Concat(call.argv, args)...)
+	cmd.Env = call.env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err = cmd.Run(); err == nil && bytes.Contains(stderr.Bytes(), []byte("error: ")) {
+		err = errors.New("git reported an error")
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 // checkedStore returns run's snapshot store, for a reader that resolves

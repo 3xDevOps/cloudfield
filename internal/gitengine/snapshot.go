@@ -897,6 +897,12 @@ func (e *Engine) scratchObjects(ctx context.Context, dir, checkout string, run d
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
+	return e.borrowCheckoutReader(ctx, dir, checkout, run)
+}
+
+// borrowCheckoutReader points dir's objects at run's checkout reader, which
+// is up to date once it returns. The caller holds run's alternates lock.
+func (e *Engine) borrowCheckoutReader(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
 	objects, err := e.checkoutReader(ctx, run, checkout)
 	if err != nil {
 		return "", err

@@ -565,3 +565,38 @@ func TestEverySurfaceShowsTheFileTheCommitLands(t *testing.T) {
 		})
 	}
 }
+
+// A sparse index holds a directory outside the sparse checkout as one tree
+// entry, which a copy keeps, before the store exists and after.
+func TestACommitKeepsADirectoryASparseIndexFolds(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprint("store ", stored), func(t *testing.T) {
+			e, checkout := gitFilesCheckout(t, "ws-sparse", "run-sparse")
+			writeGitFile(t, filepath.Join(checkout, "a", "x.txt"), "x\n")
+			writeGitFile(t, filepath.Join(checkout, "b", "y.txt"), "y\n")
+			gitOutput(t, checkout, "add", "-A")
+			gitOutput(t, checkout, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "two folders")
+			gitOutput(t, checkout, "sparse-checkout", "set", "--cone", "--sparse-index", "a")
+			if !strings.Contains(gitOutput(t, checkout, "ls-files", "--sparse", "-s"), "040000") {
+				t.Fatal("the checkout's index folds no directory")
+			}
+			store, err := e.snapshotStorePath("run-sparse")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored {
+				if err = e.writeSnapshotTreeOnce(t, "run-sparse", checkout); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, statErr := os.Stat(filepath.Join(store, "HEAD")); !os.IsNotExist(statErr) {
+				t.Fatalf("the store exists before any snapshot: %v", statErr)
+			}
+			if _, err = e.CommitAll(t.Context(), "run-sparse", "a commit", domain.GitIdentity{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, checkout, "ls-tree", "-r", "--name-only", "HEAD", "--", "b"); got != "b/y.txt" {
+				t.Fatalf("the commit holds %q under b, want b/y.txt", got)
+			}
+		})
+	}
+}
