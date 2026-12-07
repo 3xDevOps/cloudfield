@@ -87,6 +87,14 @@ type closeSpec struct {
 	// acknowledged is the boot error a person was shown before closing
 	// (CloseRunAnyway).
 	acknowledged string
+	// wrote, when set, is set once this close writes its outcome.
+	wrote *bool
+}
+
+func (c closeSpec) written() {
+	if c.wrote != nil {
+		*c.wrote = true
+	}
 }
 
 func (c closeSpec) cause() finishCause {

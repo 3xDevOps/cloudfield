@@ -1035,6 +1035,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			if err != nil {
 				return err
 			}
+			spec.written()
 			identity := r.LastCommit
 			if sc.EvidenceIdentity != "" {
 				identity = sc.EvidenceIdentity
@@ -1132,6 +1133,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		if err != nil {
 			return err
 		}
+		spec.written()
 		if identity == "" {
 			identity = "none"
 		}
@@ -1179,6 +1181,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
 		s.mu.Unlock()
+		if err == nil {
+			spec.written()
+		}
 		return err
 	}
 
@@ -1303,6 +1308,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				}
 				return transitionErr
 			}
+			spec.written()
 			if spec.note != "" {
 				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
 			}
@@ -1345,6 +1351,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		}
 		return err
 	}
+	spec.written()
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
 		logEvidenceFailure(run, captureErr)
 		if entry != nil {

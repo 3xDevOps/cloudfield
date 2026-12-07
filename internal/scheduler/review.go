@@ -81,6 +81,8 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 		spec := humanClose(domain.RunCompleted, actor)
 		spec.reportedOnly = reportedOnly
 		spec.allowed = allowed
+		var closed bool
+		spec.wrote = &closed
 		if err := s.closeRun(ctx, run, spec); err != nil {
 			return nil, refusedAs(err, allowed)
 		}
@@ -88,7 +90,7 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 			return nil, err
 		}
 		fresh, err := s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
-		if err != nil && allowed != nil && allowed() != nil {
+		if err != nil && closed && allowed != nil && allowed() != nil {
 			// The close took effect while attached; only the acceptance is refused.
 			return s.cfg.Store.GetRun(ctx, run)
 		}

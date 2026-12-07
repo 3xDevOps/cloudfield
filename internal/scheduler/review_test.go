@@ -328,16 +328,21 @@ func TestCloseForParentRefusedWhereItCommits(t *testing.T) {
 // attachedChild launches a running child attached to a running parent.
 func attachedChild(t *testing.T, e *testEnv) domain.RunID {
 	t.Helper()
+	return attachedChildIn(t, e, domain.LaunchTUI)
+}
+
+func attachedChildIn(t *testing.T, e *testEnv, mode domain.LaunchMode) domain.RunID {
+	t.Helper()
 	parent, _ := e.launchFake(t, "parent")
 	reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
 		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: mode,
 		Purpose: "child", Task: "child", IdempotencyKey: "child", RequestHash: "child",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI,
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", mode,
 		domain.LaunchOptions{ReservedRunID: reserved.RunID})
 	if err != nil {
 		t.Fatal(err)
@@ -458,6 +463,35 @@ func TestAcceptanceForParentHandedOffAfterItsClose(t *testing.T) {
 	}
 	if c, err := e.db.GetChild(t.Context(), child); err != nil || !c.Detached {
 		t.Fatalf("child detached = %v, %v; want handed off after the close", c != nil && c.Detached, err)
+	}
+}
+
+// A live child that completes on its own as its parent accepts it, and is
+// handed off before the acceptance is written, was neither closed nor
+// accepted by the parent, which gets the refusal.
+func TestAcceptanceForParentOfAChildThatCompletedOnItsOwn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	child := attachedChildIn(t, e, domain.LaunchHeadless)
+	handOff := handedOffAt(t, e, child, 2)
+	asked := 0
+	attached := func() error {
+		asked++
+		if asked == 1 {
+			e.container(t, child).exitNow(0)
+			e.waitStoreStatus(t, child, domain.RunCompleted)
+			deadline := time.Now().Add(waitTimeout)
+			for e.entryOf(child) != nil && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		return handOff()
+	}
+	if err := e.sched.CloseForParent(t.Context(), child, e.member.ID, domain.RunCompleted, attached); !errors.Is(err, detachedMeanwhile) {
+		t.Fatalf("acceptance of a child that completed on its own, then handed off = %v, want %v", err, detachedMeanwhile)
+	}
+	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Review == domain.ReviewAccepted {
+		t.Fatalf("child review = %q, %v; want not accepted", row.Review, err)
 	}
 }
 
