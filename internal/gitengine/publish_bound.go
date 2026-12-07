@@ -607,7 +607,7 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // VM's HEAD is the one its last publish staged, unless the VM reported, or
 // the server's commit installed, one that was never staged. A VM the
 // runtime no longer has, which stopped before the session's final commit,
-// keeps its disk unless the session never made a store.
+// keeps its disk once its diff watch had started.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
@@ -654,7 +654,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 				err = fmt.Errorf("the server's commit of its VM's changes failed, so they are on the VM's disk alone: %s", failed)
 			}
 		}
-		if _, statErr := os.Stat(store); err == nil && statErr == nil && gone && meta.FinalTree == "" {
+		if _, statErr := os.Stat(filepath.Join(store, vmWatchedFile)); err == nil && statErr == nil && gone && meta.FinalTree == "" {
 			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
 		}
 	} else if err == nil {

@@ -33,7 +33,7 @@ const (
 	exitedFailedReasonPrefix      = "agent exited "
 	evidenceUnavailableReason     = "evidence unavailable: session checkout missing"
 	evidenceOverLimitReason       = "evidence unavailable: evidence storage limit exceeded"
-	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone; Cloudfield keeps its checkout disk, the only copy of the changes since the branch's last published commit, until the session is deleted"
+	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone"
 	// workLostReason is workUncapturedReason as older servers stored it.
 	workLostReason = "work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"
 )

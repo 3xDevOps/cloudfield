@@ -83,6 +83,10 @@ func (w *vmWatch) allow(tokens *float64, at *time.Time) bool {
 	return true
 }
 
+// vmWatchedFile, in a VM session's store, records that a diff watch of the
+// session started, so its agent may have changed the checkout.
+const vmWatchedFile = "watched"
+
 func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, meta runMeta) error {
 	if e.cfg.VM == nil {
 		return fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", run)
@@ -105,6 +109,9 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 			return treeErr
 		}
 		lastTree = strings.TrimSpace(out)
+	}
+	if err = os.WriteFile(filepath.Join(store, vmWatchedFile), nil, 0o600); err != nil {
+		return fmt.Errorf("gitengine: record the diff watch of session %s: %w", run, err)
 	}
 	if active, regErr := e.registerWatch(workspace, run, meta); regErr != nil || active {
 		return regErr

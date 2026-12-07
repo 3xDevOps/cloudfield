@@ -2487,11 +2487,13 @@ boot that fails otherwise is retried 15
 minutes later, doubling up to 6 hours, and the checkout stays; for a closed
 session's kept VM these tries end after the sixth failure, as above. Only once the VM is gone,
 so that no boot can make the commit, the reason gains `work could not be
-captured: ...; Cloudfield keeps its checkout disk, the only copy of the
-changes since the branch's last published commit, until the session is
-deleted`. Cleanup then keeps the disk of a session that has a diff history
-(`checkouts/<run-id>.diffsnap/`), with `its VM is gone and stopped before the session's final commit, so the
-changes it made after its last publish are on its disk alone`, as below.
+captured: the session VM stopped before its final commit and is gone`.
+Cleanup then keeps the disk of a session whose diff watch started, which
+`checkouts/<run-id>.diffsnap/watched` records, with `its VM is gone and
+stopped before the session's final commit, so the changes it made after its
+last publish are on its disk alone`, as below. The checkout of a session
+whose diff watch never started, such as a launch that failed before it, is
+removed.
 
 In a container session, an evidence capture may add at most 64 MiB of file
 content the workspace repository does not already hold; a diff snapshot, a

@@ -42,6 +42,9 @@ func TestARemovalKeepsTheDiskOfAVMThatIsGoneBeforeItsFinalCommit(t *testing.T) {
 	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != first {
 		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, first)
 	}
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -78,5 +81,20 @@ func TestAWatchThatFailsToStartLeavesNoCommitStandingForTheCheckout(t *testing.T
 	p.down.Store(true)
 	if _, err := p.host.CaptureEvidence(ctx, testRun, "after-close"); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Fatalf("capture of a stopped VM that ran after its last commit = %v, want it to ask for a boot", err)
+	}
+}
+
+func TestARemovalLetsTheCheckoutOfALaunchThatNeverWatchedGo(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	p.gone.Store(true)
+	if _, err := p.host.CaptureEvidence(ctx, testRun, "cleanup"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("capture of a launch whose VM is gone = %v, want it to find no VM", err)
+	}
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+	if _, err := os.Stat(p.hostDisk()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the checkout of a launch that never watched stayed: %v", err)
 	}
 }
