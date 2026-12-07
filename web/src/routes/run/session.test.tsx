@@ -153,6 +153,7 @@ describe('the Enhanced session view', () => {
     ])
     const log = await screen.findByRole('log', { name: 'Chat' })
     expect(await within(log).findByText('Round the totals')).toBeDefined()
+    expect(within(log).getByRole('button', { name: 'Copy the message' })).toBeDefined()
     expect(within(log).getByText('round').tagName).toBe('STRONG')
     const header = within(log).getByRole('button', { name: /Read 2 files and ran 1 command/ })
     expect(header.getAttribute('aria-expanded')).toBe('false')
@@ -163,8 +164,9 @@ describe('the Enhanced session view', () => {
     await userEvent.click(within(log).getByRole('button', { name: 'billing.js' }))
     expect(useStore.getState().route.params).toMatchObject({ view: 'files', file: 'src/billing.js' })
     await userEvent.click(await within(log).findByRole('button', { name: /Ran npm test/ }))
-    expect(await within(log).findByText('$ npm test')).toBeDefined()
+    expect(await within(log).findByText((_, element) => element?.tagName === 'CODE' && element.textContent === '$ npm test')).toBeDefined()
     expect(within(log).getByText('Exit code 0')).toBeDefined()
+    expect(within(log).getByRole('button', { name: 'Copy the output' })).toBeDefined()
   })
 
   it('stands a skeleton in for the conversation until its replay lands', async () => {
@@ -303,11 +305,11 @@ describe('the Enhanced session view', () => {
     acpSocket().open({ oldest_seq: loaded[0]!.seq }, loaded)
     const log = await screen.findByRole('log', { name: 'Chat' })
     await userEvent.click(await within(log).findByRole('button', { name: /Ran npm test/ }))
-    expect(await within(log).findByText('$ npm test')).toBeDefined()
+    expect(await within(log).findByText((_, element) => element?.tagName === 'CODE' && element.textContent === '$ npm test')).toBeDefined()
     await waitFor(() => expect(api.runACPHistory).toHaveBeenCalledTimes(1))
     await act(async () => page.resolve({ frames: earlier.map((it) => ({ seq: it.seq, item: it })), oldest_seq: earlier[0]!.seq }))
     expect(await within(log).findByText('Round the totals')).toBeDefined()
-    expect(within(log).getByText('$ npm test')).toBeDefined()
+    expect(within(log).getByText((_, element) => element?.tagName === 'CODE' && element.textContent === '$ npm test')).toBeDefined()
   })
 
   it('keeps live Enhanced output and approvals usable after a retained-prefix replay reset', async () => {
@@ -739,7 +741,7 @@ describe('the Enhanced session view', () => {
     await userEvent.click(files.getByRole('button', { name: '1 more' }))
     expect(files.getByText('util.go')).toBeDefined()
     await userEvent.click(files.getByRole('button', { name: /totals\.go/ }))
-    expect(within(card).getByText('+b')).toBeDefined()
+    expect(within(card).getByText((_, element) => element?.tagName === 'CODE' && element.textContent === '+b')).toBeDefined()
 
     await userEvent.click(within(card).getByRole('button', { name: 'Next request' }))
     const next = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })

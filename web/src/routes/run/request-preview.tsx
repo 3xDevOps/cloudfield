@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Copy, ExternalLink, FileText, Globe } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -126,14 +126,15 @@ export function PermissionSections({ call, whole }: { call: SessionToolCall | un
 }
 
 export function LinkSection({ url }: { url: string }) {
+  const link = useRef<HTMLAnchorElement>(null)
   return (
     <RequestSection>
       <div className="flex min-w-0 items-center gap-2">
         <Globe aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
-        <a href={url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-code text-ui-sm text-accent hover:underline">
+        <a ref={link} href={url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-code text-ui-sm text-accent hover:underline">
           {url}
         </a>
-        <Button variant="ghost" size="icon-sm" label="Copy link" onClick={(event) => void copyText(url, event.currentTarget)}><Copy /></Button>
+        <Button variant="ghost" size="icon-sm" label="Copy link" onClick={() => void copyText(url, () => link.current)}><Copy /></Button>
         <Button variant="secondary" size="sm" onClick={() => window.open(url, '_blank', 'noreferrer')}><ExternalLink />Open</Button>
       </div>
     </RequestSection>

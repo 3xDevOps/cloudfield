@@ -57,6 +57,22 @@ function rowText(html: string): string {
   return element.textContent ?? ''
 }
 
+/**
+ * Rows are absolutely placed, so the browser's own copy runs them together,
+ * and captured screen rows carry the terminal's padding to full width.
+ */
+function selectedRowsText(scroller: HTMLElement, selection: Selection | null): string | undefined {
+  if (!selection?.rangeCount || selection.isCollapsed || !selection.anchorNode || !scroller.contains(selection.anchorNode)) return undefined
+  const range = selection.getRangeAt(0)
+  return [...scroller.querySelectorAll<HTMLElement>('[data-history-row]')].filter((row) => range.intersectsNode(row)).map((row) => {
+    const part = document.createRange()
+    part.selectNodeContents(row)
+    if (row.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset)
+    if (row.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset)
+    return part.toString().trimEnd()
+  }).join('\n')
+}
+
 export function TerminalHistory({
   controller,
   cache,
@@ -541,10 +557,8 @@ export function TerminalHistory({
 
   tools.current = {
     copySelection: () => {
-      const selection = window.getSelection()
-      if (selection?.anchorNode && scroller.current?.contains(selection.anchorNode)) {
-        void copyTerminalText(selection.toString())
-      }
+      const text = scroller.current ? selectedRowsText(scroller.current, window.getSelection()) : undefined
+      if (text !== undefined) void copyTerminalText(text)
     },
     copyScreen: () => {
       const element = scroller.current
@@ -554,7 +568,7 @@ export function TerminalHistory({
         const box = row.getBoundingClientRect()
         return box.bottom > bounds.top && box.top < bounds.bottom
       })
-      void copyTerminalText(visible.map((row) => row.textContent ?? '').join('\n'))
+      void copyTerminalText(visible.map((row) => (row.textContent ?? '').trimEnd()).join('\n'))
     },
     findNext: (query) => find(query, false),
     findPrevious: (query) => find(query, true),
@@ -599,6 +613,12 @@ export function TerminalHistory({
       tabIndex={0}
       className="absolute inset-0 z-10 overflow-auto bg-canvas text-text outline-none"
       style={{ top: padding, bottom: padding, overflowAnchor: 'none', overscrollBehavior: 'contain', touchAction: 'pan-x pan-y' }}
+      onCopy={(event) => {
+        const text = selectedRowsText(event.currentTarget, window.getSelection())
+        if (text === undefined) return
+        event.preventDefault()
+        event.clipboardData.setData('text/plain', text)
+      }}
       onScroll={(event) => {
         const element = event.currentTarget
         const down = element.scrollTop > lastTop.current
@@ -675,7 +695,7 @@ export function TerminalHistory({
           </div>
         ))}
         {startLine <= 0 && endLine > 0 && (
-          <div role="separator" aria-label="Recorded output and live screen boundary" className="absolute border-t border-seam text-muted" style={{ top: lineTop(0, origin, cellHeight), left: padding, right: padding, height: lineTop(1, origin, cellHeight) - lineTop(0, origin, cellHeight), fontSize: Math.min(fontSize, 11), whiteSpace: 'nowrap' }}>
+          <div role="separator" aria-label="Recorded output and live screen boundary" className="absolute select-none border-t border-seam text-muted" style={{ top: lineTop(0, origin, cellHeight), left: padding, right: padding, height: lineTop(1, origin, cellHeight) - lineTop(0, origin, cellHeight), fontSize: Math.min(fontSize, 11), whiteSpace: 'nowrap' }}>
             {frozen.rows.length ? 'Recorded output above · captured terminal screen below' : 'Recorded output above · live terminal below'}
           </div>
         )}

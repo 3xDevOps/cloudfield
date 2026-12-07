@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm'
 import { toast } from 'sonner'
 import {
   clipboardKeys,
+  copyScreen,
   copySelection,
   pasteClipboard,
   registerClipboardImages,
@@ -373,4 +374,22 @@ describe('terminal clipboard keys', () => {
     expect(execCommand).toHaveBeenCalledWith('copy')
     expect(document.activeElement).toBe(input)
   })
+})
+
+it('Copy screen keeps a line that wraps on screen whole', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const rows = [
+    { text: '$ curl https://example.test/a/', isWrapped: false },
+    { text: 'very/long/path?x=1    ', isWrapped: true },
+    { text: 'ok   ', isWrapped: false },
+    { text: '', isWrapped: false },
+  ]
+  const term = {
+    rows: rows.length,
+    buffer: { active: { viewportY: 0, getLine: (y: number) => rows[y] && { isWrapped: rows[y].isWrapped, translateToString: (trim: boolean) => (trim ? rows[y].text.trimEnd() : rows[y].text) } } },
+  }
+  await copyScreen(term as unknown as Terminal)
+  expect(writeText).toHaveBeenCalledWith('$ curl https://example.test/a/very/long/path?x=1\nok')
+  vi.unstubAllGlobals()
 })

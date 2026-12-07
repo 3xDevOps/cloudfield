@@ -10,7 +10,7 @@ import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
-import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
+import { AssistantRow, EventRow, LiveActivityRow, MessageRow, onMessageHover } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
@@ -255,6 +255,7 @@ function DeliverNowButton({ deliver }: { deliver: () => Promise<void> }) {
 function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }>; ctx: RowContext; name: (id: string) => string }) {
   const self = useStore((s) => s.info?.member.id)
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
+  const text = useRef<HTMLSpanElement>(null)
   const authorID = row.authorID ?? (row.images?.length || row.files?.length ? undefined : ctx.ownerID)
   const color = useStore((s) => (authorID ? resolveMember(s, authorID).member?.color : undefined))
   const own = authorID === self
@@ -295,11 +296,12 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
             </>
           )}
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
+          <span className={onMessageHover}><CopyButton text={body} label="Copy the message" source={text} /></span>
         </>
       }
       status={row.behindTurnSince && `Queued behind a turn running since ${clockTime(row.behindTurnSince)}`}
     >
-      {body}
+      <span ref={text}>{body}</span>
       {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
     </MessageRow>
   )

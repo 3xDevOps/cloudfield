@@ -41,7 +41,7 @@ export function ClampedBody({ children, className }: { children: React.ReactNode
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className={cn(focusRingInset, 'mt-1 rounded-control text-ui-sm text-accent hover:underline coarse:min-h-11')}
+          className={cn(focusRingInset, 'mt-1 rounded-control text-ui-sm text-accent select-none hover:underline coarse:min-h-11')}
         >
           {open ? 'Show less' : 'Show more'}
         </button>
@@ -113,7 +113,7 @@ export function MessageRow({
   actions?: React.ReactNode
 }) {
   return (
-    <div data-slot="message-row" className="ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1">
+    <div data-slot="message-row" className="group/message ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1">
       <div className="relative max-w-full min-w-0 rounded-composer bg-chrome px-3.5 py-2">
         <ClampedBody>{children}</ClampedBody>
         {attachments}
@@ -130,6 +130,9 @@ export function MessageRow({
     </div>
   )
 }
+
+/** For a control in a MessageRow that shows only while the message is hovered or focused, and always on touch. */
+export const onMessageHover = 'opacity-0 transition-opacity duration-100 group-focus-within/message:opacity-100 group-hover/message:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
 
 const onHover = 'opacity-0 transition-opacity duration-100 group-focus-within/assistant:opacity-100 group-hover/assistant:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
 

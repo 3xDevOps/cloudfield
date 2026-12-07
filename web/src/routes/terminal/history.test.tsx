@@ -183,6 +183,24 @@ test('enters by scrolling without a history button and escapes archive HTML', as
   view.dispose()
 })
 
+test('copies a selection across recorded rows as lines without their padding', async () => {
+  const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('a', 'first row   '), historyLine('b', 'second row'), historyLine('c', 'third row')])) })
+  const view = mountHistory(cacheFor(client))
+  const output = await beginReading(view)
+  fireEvent.scroll(output, { target: { scrollTop: 0 } })
+  const first = await screen.findByText('first row', { exact: false })
+  const third = screen.getByText('third row')
+  const range = document.createRange()
+  range.setStart(first.firstChild!, 6)
+  range.setEnd(third.firstChild!, 5)
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  const setData = vi.fn()
+  fireEvent.copy(output, { clipboardData: { setData } })
+  expect(setData).toHaveBeenCalledWith('text/plain', 'row\nsecond row\nthird')
+  view.dispose()
+})
+
 test('shows the retained-prefix boundary without blocking a keyboard return to live output', async () => {
   const client = fakeApi({ terminalHistory: vi.fn(async () => historyResult([historyLine('retained-output')], { truncated_before: true })) })
   const view = mountHistory(cacheFor(client))

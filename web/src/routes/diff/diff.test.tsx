@@ -15,6 +15,10 @@ import { RouteParams } from '@/test/route-params'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
 
+/** A diff line by its text with its +, - or space marker, which sits in its own unselectable span. */
+const diffLine = (text: string | RegExp) => (_: string, element: Element | null) =>
+  element?.tagName === 'CODE' && (typeof text === 'string' ? element.textContent?.trim() === text : text.test(element.textContent ?? ''))
+
 vi.mock('@/lib/api', async () => {
   const { fakeApi } = await import('@/test/fixtures')
   return { api: fakeApi(), API_BASE: '/api/v1', ApiError: Error }
@@ -142,7 +146,7 @@ test('the strip sums the files and the patch shows line numbers', async () => {
   expect(strip.textContent).toContain('+2')
   expect(strip.textContent).toContain('−3')
   const main = screen.getByRole('region', { name: 'cmd/main.go' })
-  expect(within(main).getByText('+new line')).toBeTruthy()
+  expect(within(main).getByText(diffLine('+new line'))).toBeTruthy()
   const context = within(main).getByText((_, el) => el?.tagName === 'CODE' && el.textContent === ' package main').parentElement!
   expect(context.textContent).toBe('1010 package main')
   expect(api.runPatch).toHaveBeenCalledWith(active.id)
@@ -159,13 +163,13 @@ test('deleted, binary and large files start collapsed; the chevron opens them', 
   expect(screen.getByRole('button', { name: 'Collapse small.txt' })).toBeTruthy()
   const big = screen.getByRole('region', { name: 'big.txt' })
   expect(big.textContent).toContain('501 lines')
-  expect(within(screen.getByRole('region', { name: 'db/schema.sql' })).queryByText('-CREATE TABLE t (id INT);')).toBeNull()
+  expect(within(screen.getByRole('region', { name: 'db/schema.sql' })).queryByText(diffLine('-CREATE TABLE t (id INT);'))).toBeNull()
 
   fireEvent.click(screen.getByRole('button', { name: 'Expand db/schema.sql' }))
-  expect(screen.getByText('-CREATE TABLE t (id INT);')).toBeTruthy()
+  expect(screen.getByText(diffLine('-CREATE TABLE t (id INT);'))).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Collapse cmd/main.go' }))
-  expect(screen.queryByText('+new line')).toBeNull()
+  expect(screen.queryByText(diffLine('+new line'))).toBeNull()
 })
 
 test('expand all and collapse all come from the strip', () => {
@@ -174,12 +178,12 @@ test('expand all and collapse all come from the strip', () => {
 
   openMenu('More')
   fireEvent.click(screen.getByRole('menuitem', { name: 'Expand all files' }))
-  expect(screen.getByText('-CREATE TABLE t (id INT);')).toBeTruthy()
+  expect(screen.getByText(diffLine('-CREATE TABLE t (id INT);'))).toBeTruthy()
 
   openMenu('More')
   fireEvent.click(screen.getByRole('menuitem', { name: 'Collapse all files' }))
-  expect(screen.queryByText('+new line')).toBeNull()
-  expect(screen.queryByText('+hello')).toBeNull()
+  expect(screen.queryByText(diffLine('+new line'))).toBeNull()
+  expect(screen.queryByText(diffLine('+hello'))).toBeNull()
 })
 
 // jsdom lays nothing out, so the virtual list mounts only the rows it can
@@ -190,9 +194,9 @@ test('a file over 500 lines renders its hunks virtually once opened', () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Expand big.txt' }))
   const big = screen.getByRole('region', { name: 'big.txt' })
-  expect(within(big).queryAllByText(/^\+row /).length).toBeLessThan(600)
+  expect(within(big).queryAllByText(diffLine(/^\+row /)).length).toBeLessThan(600)
   const small = screen.getByRole('region', { name: 'small.txt' })
-  expect(within(small).getAllByText(/^\+row /)).toHaveLength(400)
+  expect(within(small).getAllByText(diffLine(/^\+row /))).toHaveLength(400)
 })
 
 test('the 500-line rule counts content lines, not hunk headers', () => {
@@ -206,7 +210,7 @@ test('a patch of many medium files mounts only the files near the screen', () =>
   seed({ ...ready, patch: Array.from({ length: 10 }, (_, i) => added(`part${i}.txt`, 400)).join('') })
   renderDiff()
   expect(screen.getByRole('group', { name: 'Changes' }).textContent).toContain('10 files')
-  expect(screen.queryAllByText(/^\+row /).length).toBeLessThan(1500)
+  expect(screen.queryAllByText(diffLine(/^\+row /)).length).toBeLessThan(1500)
 })
 
 test('a file path opens that file in the run’s Files view', () => {
@@ -602,11 +606,11 @@ test('a coarse pointer wraps long lines until the toggle says otherwise, and the
 
   const toggle = screen.getByRole('button', { name: 'Wrap lines' })
   expect(toggle.getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByText('+new line').className).toContain('whitespace-pre-wrap')
+  expect(screen.getByText(diffLine('+new line')).className).toContain('whitespace-pre-wrap')
 
   fireEvent.click(toggle)
   await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('false'))
-  expect(screen.getByText('+new line').className).not.toContain('whitespace-pre-wrap')
+  expect(screen.getByText(diffLine('+new line')).className).not.toContain('whitespace-pre-wrap')
   first.unmount()
 
   renderDiff()
@@ -615,7 +619,7 @@ test('a coarse pointer wraps long lines until the toggle says otherwise, and the
 
 /** The number gutter of the line whose code reads `code`, marker included. */
 function gutter(file: string, code: string) {
-  return within(screen.getByRole('region', { name: file })).getByText(code).previousElementSibling as HTMLElement
+  return within(screen.getByRole('region', { name: file })).getByText(diffLine(code)).previousElementSibling as HTMLElement
 }
 
 function editor() {
@@ -739,7 +743,7 @@ test('on a touch screen a tapped line shows its gutter, and a second tap on an e
   seed(ready)
   renderDiff()
 
-  fireEvent.click(screen.getByText('+new line'))
+  fireEvent.click(screen.getByText(diffLine('+new line')))
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Comment on line 11' }))
   expect(screen.queryByRole('textbox')).toBeNull()
 
@@ -973,9 +977,9 @@ test('a comment follows its line through a refresh, and is kept as outdated when
   refresh(patch.replace('+new line', '+newer line'))
   const outdated = screen.getByRole('article', { name: 'Comment on cmd/main.go:11' })
   expect(outdated.textContent).toContain('Outdated')
-  expect(within(outdated).getByText('+new line')).toBeTruthy()
+  expect(within(outdated).getByText(diffLine('+new line'))).toBeTruthy()
   expect(outdated.textContent).toContain('use the helper')
-  expect(within(screen.getByRole('region', { name: 'cmd/main.go' })).getByText('+newer line')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: 'cmd/main.go' })).getByText(diffLine('+newer line'))).toBeTruthy()
 
   refresh(newFile)
   expect(within(screen.getByRole('region', { name: 'Outdated comments' })).getByRole('article', { name: 'Comment on cmd/main.go:11' })).toBeTruthy()
@@ -1037,7 +1041,7 @@ test('a file big in bytes starts closed, says its size and caps what one line re
 
   const bundle = screen.getByRole('region', { name: 'min.js' })
   expect(bundle.textContent).toContain('586 KiB')
-  expect(within(bundle).queryByText(/^\+x/)).toBeNull()
+  expect(within(bundle).queryByText(diffLine(/^\+x/))).toBeNull()
   expect(screen.getByRole('button', { name: 'Collapse small.txt' })).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Expand min.js' }))

@@ -244,12 +244,16 @@ export async function copySelection(term: Terminal): Promise<boolean> {
  */
 export async function copyScreen(term: Terminal): Promise<boolean> {
   const buffer = term.buffer.active
-  const rows: string[] = []
+  const lines: string[] = []
   for (let row = 0; row < term.rows; row++) {
-    rows.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '')
+    const y = buffer.viewportY + row
+    const wrapsOn = row + 1 < term.rows && buffer.getLine(y + 1)?.isWrapped
+    const text = buffer.getLine(y)?.translateToString(!wrapsOn) ?? ''
+    if (buffer.getLine(y)?.isWrapped && lines.length) lines[lines.length - 1] += text
+    else lines.push(text)
   }
-  while (rows.length > 0 && rows[rows.length - 1] === '') rows.pop()
-  const text = rows.join('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  const text = lines.join('\n')
   if (!text) {
     toast.error('Nothing to copy: this screen is empty')
     return false

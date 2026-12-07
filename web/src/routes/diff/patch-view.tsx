@@ -361,7 +361,7 @@ const Line = memo(function Line({
         </LineGutter>
       ) : numbers}
       <code className={cn('min-w-0 flex-1 px-2', wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre')}>
-        {linePrefix[line.kind]}
+        <span className="select-none">{linePrefix[line.kind]}</span>
         {line.text.length > longLine ? line.text.slice(0, longLine) : line.text || ' '}
         {line.text.length > longLine && (
           <span className="text-muted select-none"> … {(line.text.length - longLine).toLocaleString('en-US')} more characters</span>
