@@ -159,7 +159,7 @@ const pairs: [fg: string, bg: string, min: number][] = [
     ['canvas', 'chrome', 'raised', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
   ),
   ['text', 'selection', 4.5],
-  ...['chrome', 'hover-chrome'].map((bg): [string, string, number] => ['text-recede', bg, 4.5]),
+  ...['chrome', 'hover-chrome'].flatMap((bg): [string, string, number][] => [['text-recede', bg, 4.5], ['text-unread', bg, 4.5]]),
   ['text-muted', 'selection', 4.5],
   ['accent-text', 'canvas', 4.5],
   ['accent-text', 'chrome', 4.5],
@@ -200,7 +200,7 @@ describe.each([
     expect(contrast(colours.text, colours['text-muted'])).toBeGreaterThanOrEqual(1.5)
   })
   it('an unread sidebar title stands apart from a receding one', () => {
-    expect(contrast(colours.text, colours['text-recede'])).toBeGreaterThanOrEqual(2)
+    expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)
   })
   it.each(
     [...states.map((state) => [state, state]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>

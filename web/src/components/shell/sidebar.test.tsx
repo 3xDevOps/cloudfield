@@ -227,6 +227,7 @@ describe('run rows', () => {
         unopened: row.getAttribute('aria-label')!.includes(' · Not opened yet · '),
         muted: within(row).getByText(task).className.includes('text-recede'),
         medium: within(row).getByText(task).className.includes('font-medium'),
+        unread: within(row).getByText(task).className.includes('text-unread'),
       }
     }
 
@@ -237,18 +238,18 @@ describe('run rows', () => {
     }
 
     fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, medium: true })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, medium: true, unread: true })
     expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
-    expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, medium: true })
-    expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, medium: false })
+    expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, medium: true, unread: true })
+    expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, medium: false, unread: false })
 
     act(() => useStore.getState().applyFinishOpened('run_5'))
 
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true, medium: false })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true, medium: false, unread: false })
     expect(context()).toEqual({ prefix: 'text-recede', meta: 'text-recede' })
 
     act(() => useStore.getState().navigate('run', { runId: 'run_5' }))
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, medium: false })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, medium: false, unread: false })
     expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-text' })
   })
 

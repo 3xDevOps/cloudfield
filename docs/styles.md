@@ -121,6 +121,7 @@ the system theme over the native error and update panels.
 | `--text` | `text-text` | `#303246` | `#cdd6f4` | Text |
 | `--text-muted` | `text-muted` | `#5c5f77` | `#a6adc8` | Placeholders, timestamps, meta |
 | `--text-recede` | `text-recede` | `#5c5f77` | `#9095ad` | The title, workspace prefix and time of a sidebar row that recedes |
+| `--text-unread` | `text-unread` | `#11111b` | `#cdd6f4` | The title of an unread sidebar row |
 | `--icon-faint` | `text-icon-faint` | `#7c7f93` | `#7f849c` | Disabled text, decorative icons, scrollbar thumbs, tree connectors |
 | `--accent-fill` | `bg-action` | `#a44007` | `#fab387` | The one primary button |
 | `--accent-mark` | `bg-accent`, `border-accent`, `outline-accent` | `#0375a3` | `#89dceb` | What is selected or active: checked controls, the current tab, progress, control outlines |
@@ -138,9 +139,13 @@ the contrast test passes, which leaves the light primary a rust rather than
 a pastel peach; `--text` is Latte text darkened until it stands 2:1 from
 `--text-muted` (Latte subtext 1); `--hover` is set between Latte steps and
 `--control-border` is darkened until it holds 3:1 on a hovered row.
-`--text-recede` stands 2:1 from `--text` in both themes, so a read row is
-told from an unread one at a glance; dark `--text-muted` is only 1.5:1 and
-cannot drop further and still hold 4.5:1 on `--selection`. In both
+An unread row's title is `--text-unread`, a read row's `--text-recede`:
+3:1 apart in light and 2:1 in dark, so a read row is told from an unread
+one at a glance. Light `--text-recede` cannot get lighter and hold 4.5:1
+on `--hover-chrome`, so light `--text-unread` is Latte crust, darker than
+`--text`; dark `--text-unread` is `--text`. Dark `--text-muted` is only
+1.5:1 from `--text` and cannot drop further and still hold 4.5:1 on
+`--selection`. In both
 themes `--selection` is a sky tint of the canvas, 22% in dark so a selected
 row stands apart from a hovered one.
 
