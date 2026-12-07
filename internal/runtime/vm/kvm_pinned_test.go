@@ -4,7 +4,9 @@ package vm
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -141,6 +143,10 @@ func TestKVMPinnedLoginNow(t *testing.T) {
 				break
 			}
 			data, err := readLikeNode(pinnedPath)
+			// Emptied between fstat and the read.
+			if errors.Is(err, io.EOF) {
+				data, err = nil, nil
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -241,6 +247,9 @@ func readHostWhile(t *testing.T, p string, stop <-chan struct{}) <-chan pinnedRe
 			default:
 			}
 			data, err := readLikeNode(p)
+			if errors.Is(err, io.EOF) {
+				data, err = nil, nil
+			}
 			if err != nil {
 				t.Error(err)
 				done <- r
