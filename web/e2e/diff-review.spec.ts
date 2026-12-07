@@ -8,6 +8,7 @@ import path from 'node:path'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 // Writes the file under review, then echoes each line its terminal receives.
 const agent = `sleep 1
@@ -89,10 +90,11 @@ test('comments on the diff reach the agent as one message', async ({ page, aethe
   })])
 
   await bar.getByRole('button', { name: 'Open the chat', exact: true }).click()
-  await expect(page.getByRole('tab', { name: 'Chat', selected: true })).toBeVisible()
+  const views = new SessionViews(page)
+  await expect(views.menu).toHaveAccessibleName('View: Chat')
   await expect(page.getByRole('log', { name: 'Chat' })).toContainText('tighten these')
 
-  await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+  await views.show('Terminal')
   await expect(page.locator('.xterm-rows:not([data-aether-frozen-view] *)')).toContainText('agent read: say why')
 })
 

@@ -172,11 +172,11 @@ describe('navigation shortcuts', () => {
     render(<AppShell />)
 
     press('g')
-    press('Escape', screen.getByRole('tab', { name: 'Chat' }))
+    press('Escape', screen.getByRole('button', { name: /^View: / }))
     expect(useStore.getState().route.name).toBe('run')
 
     // The same Escape with no chord pending is the one that leaves.
-    press('Escape', screen.getByRole('tab', { name: 'Chat' }))
+    press('Escape', screen.getByRole('button', { name: /^View: / }))
     expect(useStore.getState().route.name).toBe('board')
   })
 
@@ -192,7 +192,7 @@ describe('navigation shortcuts', () => {
 
     // Dispatched at an element so the document listener is on the path,
     // exactly as a real key press reaches Radix before the window.
-    const tab = screen.getByRole('tab', { name: 'Chat' })
+    const tab = screen.getByRole('button', { name: /^View: / })
     press('Escape', tab)
     expect(useStore.getState().route.name).toBe('run')
 

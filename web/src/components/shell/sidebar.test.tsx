@@ -644,11 +644,11 @@ describe('run rows', () => {
 
   it('reopens a disconnected session on the view the member chose', () => {
     useStore.getState().upsertRun(run({ id: 'run_5', task: 'lost its agent', status: 'needs-attention', state: 'disconnected' }))
-    act(() => useStore.getState().navigate('run', { runId: 'run_5', view: 'changes' }))
+    act(() => useStore.getState().navigate('run', { runId: 'run_5', view: 'session' }))
     render(<AppShell />)
     fireEvent.click(runList().getByRole('button', { name: /lost its agent/ }))
-    expect(useStore.getState().shownRunView).toEqual({ runId: 'run_5', view: 'changes' })
-    expect(useStore.getState().runViewMemory.run_5).toBe('changes')
+    expect(useStore.getState().shownRunView).toEqual({ runId: 'run_5', view: 'session' })
+    expect(useStore.getState().runViewMemory.run_5).toBe('session')
     useStore.setState({ runViewMemory: {} })
   })
 

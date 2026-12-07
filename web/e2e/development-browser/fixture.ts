@@ -8,6 +8,7 @@ import { expect } from '../fixtures'
 import { runContainer, removeContainers } from '../harness/docker'
 import { seedWorkspace } from '../harness/setup'
 import { waitFor } from '../harness/process'
+import { SessionViews } from '../pages/session-views'
 import type { DevBrowserPage, DevBrowserPagesResult, DevBrowserSnapshotResult, DevBrowserWaitResult } from '../../src/lib/types'
 
 const exec = promisify(execFile)
@@ -88,10 +89,11 @@ export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixtu
   }
 }
 
-/** Shows the Browser view: a tab on a wide screen, an item of the session's More on a phone, which then adds the tab. */
+/** Shows the Browser view: a panel on a wide screen, an item of the session's More on a phone, which then adds the tab. */
 export async function showBrowser(page: Page): Promise<void> {
+  if ((page.viewportSize()?.width ?? 0) >= 768) return new SessionViews(page).show('Browser')
   const tab = page.getByRole('tab', { name: 'Browser', exact: true })
-  if ((page.viewportSize()?.width ?? 0) >= 768 || await tab.isVisible()) return tab.click()
+  if (await tab.isVisible()) return tab.click()
   await page.getByRole('button', { name: 'More', exact: true }).first().click()
   await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
 }

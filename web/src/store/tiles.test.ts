@@ -9,6 +9,7 @@ import {
   closeRun,
   closeTab,
   controlsTile,
+  dropTab,
   emptyTiles,
   focusTile,
   maximizeTile,
@@ -37,6 +38,7 @@ import {
 import { fakeApi, run, runRecords, serverInfo } from '@/test/fixtures'
 
 const tab = (id: string, runId: string, view?: RunView): TileTab => ({ id, runId, ...(view && { view }) })
+const withPanels = (held: TileTab, ...panels: RunView[]): TileTab => ({ ...held, panels })
 const tile = (id: string, ...tabs: TileTab[]): Tile => ({ id, tabs, active: tabs[0]?.id ?? '' })
 const split = (id: string, dir: TileSplit['dir'], a: TileNode, b: TileNode): TileSplit => ({ id, dir, ratio: 0.5, a, b })
 const layout = (root: TileNode, focused: string, maximized = false): TileLayout => ({ root, focused, maximized })
@@ -183,6 +185,19 @@ describe('opening a session in a tile', () => {
     expect(tileList(standardTwice.root)[1].tabs[1]).toMatchObject({ runId: 'run_2', view: 'session' })
   })
 
+  it('counts a view open as a panel as taken', () => {
+    const start = layout(split('s', 'row', tile('left', withPanels(tab('a', 'run_1', 'session'), 'terminal')), tile('right', tab('b', 'run_1', 'trace'))), 'right')
+    expect(tileList(openTab(start, 'right', 'run_1', context()).root)[1].tabs[1]).toMatchObject({ runId: 'run_1', view: 'changes' })
+  })
+
+  it('closes the panel of a view opened or dragged into a tab of its own', () => {
+    const start = layout(split('s', 'row', tile('left', withPanels(tab('a', 'run_1', 'session'), 'changes', 'files')), tile('right', tab('b', 'run_2'))), 'right')
+    for (const next of [openTab(start, 'right', 'run_1', context(), 'changes'), dropTab(start, { runId: 'run_1', view: 'changes' }, 'right', 'center', context())]) {
+      expect(tileList(next.root)[0].tabs).toEqual([withPanels(tab('a', 'run_1', 'session'), 'files')])
+      expect(tileList(next.root)[1].tabs[1]).toMatchObject({ runId: 'run_1', view: 'changes' })
+    }
+  })
+
   it('focuses the session where it is when every view is taken', () => {
     const ended = { ...context(), runs: runRecords(run({ id: 'run_1', status: 'merged' })) }
     const full = layout(split('s', 'row', tile('left', tab('a', 'run_1', 'terminal'), tab('b', 'run_1', 'session')), tile('right', tab('c', 'run_1', 'changes'), tab('d', 'run_2'))), 'right')
@@ -242,6 +257,12 @@ describe('navigating to a session', () => {
     expect(next.focused).toBe('left')
   })
 
+  it('rule 1 counts a view open as a panel as held', () => {
+    const start = layout(split('s', 'row', tile('left', tab('a', 'run_2')), tile('right', withPanels(tab('c', 'run_1', 'session'), 'changes'))), 'left')
+    const next = go(start, { runId: 'run_1', view: 'changes' })
+    expect(next).toEqual({ ...start, focused: 'right' })
+  })
+
   it('rule 1 reads the view a tab resolves to, not only the stored one', () => {
     const next = go(layout(split('s', 'row', tile('left', tab('a', 'run_2')), tile('right', tab('c', 'run_1'))), 'right'), { runId: 'run_2', view: 'terminal' })
     expect(next.focused).toBe('left')
@@ -249,8 +270,8 @@ describe('navigating to a session', () => {
   })
 
   it('rule 2: changes the focused tile in place, and keeps the route repo on the tab', () => {
-    const next = go(two(), { runId: 'run_1', view: 'files' })
-    expect(tileList(next.root)[0].tabs[0]).toEqual({ id: 'a', runId: 'run_1', view: 'files' })
+    const next = go(two(), { runId: 'run_1', view: 'trace' })
+    expect(tileList(next.root)[0].tabs[0]).toEqual({ id: 'a', runId: 'run_1', view: 'trace' })
     expect(next.focused).toBe('left')
     const changes = go(layout(tile('one', tab('a', 'run_1', 'changes')), 'one'), { runId: 'run_1', view: 'changes', repo: 'wsp_2' })
     expect(tileList(changes.root)[0].tabs[0]).toEqual({ id: 'a', runId: 'run_1', view: 'changes', repo: 'wsp_2' })
@@ -266,21 +287,46 @@ describe('navigating to a session', () => {
     expect(next.focused).toBe('right')
     expect(tileList(next.root)[1].tabs[0].view).toBe('changes')
     const viewed = go(layout(split('s', 'row', tile('left', tab('b', 'run_2')), tile('right', tab('c', 'run_1', 'changes'))), 'left'), { runId: 'run_1', view: 'files' })
-    expect(tileList(viewed.root)[1].tabs[0].view).toBe('files')
+    expect(tileList(viewed.root)[1].tabs[0]).toEqual(withPanels(tab('c', 'run_1', 'changes'), 'files'))
   })
 
   it('rule 4: activates the first background tab of the session', () => {
     const next = go(layout(split('s', 'row', tile('left', tab('a', 'run_3')), tile('right', tab('c', 'run_3'), tab('b', 'run_2', 'changes'))), 'left'), { runId: 'run_2', view: 'files' })
     expect(drawn(next)).toEqual(['left: a*', 'right: c b*'])
     expect(next.focused).toBe('right')
-    expect(tileList(next.root)[1].tabs[1].view).toBe('files')
+    expect(tileList(next.root)[1].tabs[1]).toEqual(withPanels(tab('b', 'run_2', 'changes'), 'files'))
+  })
+
+  it('opens a panel view beside the view a tab shows on a desktop, and in its place on a phone', () => {
+    expect(tileList(go(two(), { runId: 'run_1', view: 'files' }).root)[0].tabs[0]).toEqual(withPanels(tab('a', 'run_1', 'session'), 'files'))
+    expect(tileList(go(two(), { runId: 'run_1', view: 'files' }, context({}, true)).root)[0].tabs[0]).toEqual(tab('a', 'run_1', 'files'))
+  })
+
+  it('opens a new tab for a panel view on Chat, so a Standard session takes no control for a review', () => {
+    const fresh = go(emptyTiles(), { runId: 'run_2', view: 'changes' })
+    expect(tileList(fresh.root)[0].tabs).toEqual([withPanels(tab(tileList(fresh.root)[0].active, 'run_2', 'session'), 'changes')])
+  })
+
+  it('opens a link to a session not loaded yet beside Chat for Changes, Files and the Browser, and on the Terminal itself', () => {
+    const unloaded: ViewContext = { ...context(), runs: {} }
+    for (const view of ['changes', 'files', 'browser'] as const) {
+      const fresh = go(emptyTiles(), { runId: 'run_9', view }, unloaded)
+      expect(tileList(fresh.root)[0].tabs).toEqual([withPanels(tab(tileList(fresh.root)[0].active, 'run_9', 'session'), view)])
+    }
+    const terminal = go(emptyTiles(), { runId: 'run_9', view: 'terminal' }, unloaded)
+    expect(tileList(terminal.root)[0].tabs).toEqual([tab(tileList(terminal.root)[0].active, 'run_9', 'terminal')])
+  })
+
+  it('keeps the open panels when a main view replaces the view beside them', () => {
+    const start = layout(tile('one', withPanels(tab('a', 'run_1', 'session'), 'changes', 'files')), 'one')
+    expect(tileList(go(start, { runId: 'run_1', view: 'trace' }).root)[0].tabs[0]).toEqual(withPanels(tab('a', 'run_1', 'trace'), 'changes', 'files'))
   })
 
   it('rule 5: replaces the active tab of the focused tile, or fills an empty one', () => {
-    const next = go(two(), { runId: 'run_3', view: 'changes', repo: 'all' })
+    const next = go(two(), { runId: 'run_3', view: 'terminal', repo: 'all' })
     const [left, right] = tileList(next.root)
     expect(left.tabs.map((x) => x.runId)).toEqual(['run_3', 'run_2'])
-    expect(left.tabs[0]).toMatchObject({ view: 'changes', repo: 'all' })
+    expect(left.tabs[0]).toMatchObject({ view: 'terminal', repo: 'all' })
     expect(left.active).toBe(left.tabs[0].id)
     expect(right.tabs).toEqual([tab('c', 'run_1', 'changes')])
 
@@ -316,6 +362,19 @@ describe('settling a layout', () => {
     const next = settleTiles(layout(split('s', 'row', tile('left', tab('a', 'run_2', 'terminal')), tile('right', tab('b', 'run_2', 'trace'))), 'right'), context())
     expect(drawn(next)).toEqual(['left: a*'])
     expect(next.focused).toBe('left')
+  })
+
+  it('drops a panel that a tab shows, that is not offered or is a main view, or that an earlier tab has open', () => {
+    const start = layout(
+      split('s', 'row',
+        tile('left', withPanels(tab('a', 'run_1', 'session'), 'changes', 'trace', 'browser'), tab('c', 'run_1', 'changes')),
+        tile('right', withPanels(tab('e', 'run_1', 'terminal'), 'browser', 'files'), withPanels(tab('d', 'run_2', 'terminal'), 'trace', 'changes'), withPanels(tab('f', 'run_2', 'session'), 'terminal'))),
+      'left',
+    )
+    expect(tileList(settleTiles(start, context()).root).map((t) => t.tabs)).toEqual([
+      [withPanels(tab('a', 'run_1', 'session'), 'browser'), tab('c', 'run_1', 'changes')],
+      [withPanels(tab('e', 'run_1', 'terminal'), 'files'), withPanels(tab('d', 'run_2', 'terminal'), 'changes'), tab('f', 'run_2', 'session')],
+    ])
   })
 
   it('returns the same tiles when nothing changes', () => {
@@ -369,16 +428,18 @@ describe('a stored layout', () => {
 describe('the tiles in the store', () => {
   const alice = 'origin\u0000\u0000mem_alice'
   const bob = 'origin\u0000\u0000mem_bob'
-  const tabs = (s: { tiles: TileLayout }) => tileList(s.tiles.root).map((t) => t.tabs.map((x) => `${x.runId}${x.view ? `:${x.view}` : ''}`).join(' '))
+  /** Each tile's tabs as `run:view+panel`. */
+  const tabs = (s: { tiles: TileLayout }) =>
+    tileList(s.tiles.root).map((t) => t.tabs.map((x) => `${x.runId}${x.view ? `:${x.view}` : ''}${x.panels ? `+${x.panels.join('+')}` : ''}`).join(' '))
 
   it('follows navigate in the same change as the route', () => {
     const store = createRootStore()
     const seen: string[] = []
     store.subscribe((s) => seen.push(`${s.route.params.runId} ${tabs(s).join('|')}`))
     store.getState().navigate('run', { runId: 'run_1', view: 'changes' })
-    expect(seen).toEqual(['run_1 run_1:changes'])
+    expect(seen).toEqual(['run_1 run_1:session+changes'])
     store.getState().navigate('board')
-    expect(tabs(store.getState())).toEqual(['run_1:changes'])
+    expect(tabs(store.getState())).toEqual(['run_1:session+changes'])
   })
 
   it('writes no saved layout before sign-in', () => {
@@ -396,7 +457,7 @@ describe('the tiles in the store', () => {
     store.getState().navigate('run', { runId: 'run_2' })
     store.getState().navigate('board')
     const saved = store.getState().tiles
-    expect(tabs(store.getState())).toEqual(['run_1:changes', 'run_2'])
+    expect(tabs(store.getState())).toEqual(['run_1:session+changes', 'run_2'])
 
     const reloaded = createRootStore()
     expect(tabs(reloaded.getState())).toEqual([''])
@@ -419,7 +480,7 @@ describe('the tiles in the store', () => {
     const linked = createRootStore()
     linked.getState().navigate('run', { runId: 'run_1', view: 'changes' })
     linked.getState().setIdentityKey(alice)
-    expect(tabs(linked.getState())).toEqual(['run_1:changes', 'run_2'])
+    expect(tabs(linked.getState())).toEqual(['run_1:session+changes', 'run_2'])
     expect(tileList(linked.getState().tiles.root)[0].id).toBe(linked.getState().tiles.focused)
     expect(linked.getState().savedTiles[alice]).toBe(linked.getState().tiles)
 
@@ -464,7 +525,7 @@ describe('the tiles in the store', () => {
     store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
     store.getState().navigate('run', { runId: 'run_gone' })
     store.getState().navigate('run', { runId: 'run_1' })
-    expect(tabs(store.getState())).toEqual(['run_gone:changes', 'run_1:trace'])
+    expect(tabs(store.getState())).toEqual(['run_gone:session+changes', 'run_1:trace'])
 
     await hydrate(store, fakeApi())
     expect(tabs(store.getState())).toEqual(['run_1:terminal'])
@@ -493,25 +554,35 @@ describe('the tiles in the store', () => {
     expect(client.launchWaitingList).toHaveBeenCalledWith('run_gone', undefined)
   })
 
-  it('settles the live layout before a change, so a view that ended cannot repeat another', async () => {
+  /** Chat in one tile and the Browser in a tile of its own beside it. */
+  async function chatAndBrowser() {
     const store = createRootStore()
     await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true })] }) }))
-    store.getState().navigate('run', { runId: 'run_1', view: 'browser' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'session' })
     const empty = splitTile(store.getState().tiles, store.getState().tiles.focused, 'right')
-    store.setState({ tiles: openTab(empty, empty.focused, 'run_1', viewContext(store.getState())) })
-    expect(tabs(store.getState())).toEqual(['run_1:browser', 'run_1:session'])
+    store.setState({ tiles: openTab(empty, empty.focused, 'run_1', viewContext(store.getState()), 'browser') })
+    expect(tabs(store.getState())).toEqual(['run_1:session', 'run_1:browser'])
+    return store
+  }
 
+  it('settles the live layout before a change, so a view that ended cannot repeat another', async () => {
+    const store = await chatAndBrowser()
     store.getState().patchRun('run_1', { status: 'merged' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
+    expect(tabs(store.getState())).toEqual(['run_1:trace'])
+  })
+
+  it('remembers a main view a navigation chooses, never a panel it opens beside it', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true })] }) }))
+    store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
     store.getState().navigate('run', { runId: 'run_1', view: 'changes' })
-    expect(tabs(store.getState())).toEqual(['run_1:changes'])
+    expect(store.getState().runViewMemory.run_1).toBe('trace')
+    expect(tabs(store.getState())).toEqual(['run_1:trace+changes'])
   })
 
   it('leaves the layout alone when a change names a tab the settle closed', async () => {
-    const store = createRootStore()
-    await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true })] }) }))
-    store.getState().navigate('run', { runId: 'run_1', view: 'browser' })
-    const empty = splitTile(store.getState().tiles, store.getState().tiles.focused, 'right')
-    store.setState({ tiles: openTab(empty, empty.focused, 'run_1', viewContext(store.getState())) })
+    const store = await chatAndBrowser()
     const [first, second] = tileList(store.getState().tiles.root)
     store.getState().patchRun('run_1', { status: 'merged' })
 

@@ -101,13 +101,13 @@ describe('bindRouteToUrl', () => {
     const stop = bindRouteToUrl(store)
     onTestFinished(stop)
 
-    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'changes' }))
+    act(() => store.getState().navigate('run', { runId: 'run_1', view: 'session' }))
     act(() => {
       window.history.back()
     })
     return vi.waitFor(() => {
       expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'terminal' } })
-      expect(store.getState().runViewMemory).toEqual({ run_1: 'changes' })
+      expect(store.getState().runViewMemory).toEqual({ run_1: 'session' })
     })
   })
 

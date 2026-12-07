@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect } from '../fixtures'
 import type { DevBrowserActionResult, DevBrowserSnapshotResult, DevControlAcquireResult } from '../../src/lib/types'
+import { SessionViews } from '../pages/session-views'
 import { addressBar, appAddress, browserAction, chooseViewport, clickRemote, expectLive, remotePage, remotePoint, showBrowser, typeRemote, type BrowserFixture } from './fixture'
 
 const driving = (page: Page) => page.getByRole('img', { name: 'You are driving', exact: true })
@@ -51,7 +52,8 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   expect((await fixture.currentPage()).page_revision).toBe(signedIn.page_revision)
 
   // Leaving the view gives the lease up; coming back needs no button to take it again.
-  await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+  if (phone) await page.getByRole('tab', { name: 'Terminal', exact: true }).click()
+  else await new SessionViews(page).hide('Browser')
   await showBrowser(page)
   await expectLive(page)
   await fixture.waitText('Signed in as test@example.invalid')

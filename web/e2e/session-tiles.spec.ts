@@ -7,6 +7,7 @@ import type { Locator, Page } from '@playwright/test'
 import { type Aether, expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 const lead = 'Lead the checkout rewrite'
 const reviewer = 'Review the checkout rewrite'
@@ -137,7 +138,8 @@ test('a layout opened from the sidebar survives a reload, a deep link and Back',
   const address = new URL(page.url())
   address.search = '?run=run-tiles-tester&view=changes'
   await page.goto(address.href)
-  await expect(tile(page, 1, 2)).toHaveAccessibleName(new RegExp(`^${tester}, Changes`))
+  await expect(tile(page, 1, 2)).toHaveAccessibleName(new RegExp(`^${tester}, Chat`))
+  await new SessionViews(tile(page, 1, 2)).expectShown('Chat', 'Changes')
   await expect(tile(page, 2, 2)).toHaveAccessibleName(new RegExp(`^${reviewer}, Terminal`))
   expect(await outlined(tile(page, 1, 2))).toBe(true)
 })
@@ -202,7 +204,7 @@ test('a view torn off opens beside its session, and the seam between them drags'
   await row(page, lead).click()
   const only = tile(page, 1, 1)
   const area = (await only.boundingBox())!
-  await drag(page, only.getByRole('tablist', { name: 'Session views' }).getByRole('tab', { name: 'Changes' }), { x: area.x + area.width * 0.95, y: area.y + area.height / 2 })
+  await drag(page, new SessionViews(only).toggle('Changes'), { x: area.x + area.width * 0.95, y: area.y + area.height / 2 })
 
   const left = tile(page, 1, 2)
   const right = tile(page, 2, 2)

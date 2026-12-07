@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 const task = 'keep the session readable beside the assistant'
 
@@ -42,7 +43,7 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   const assistant = page.getByRole('complementary', { name: 'Assistant' })
   const inlineDetails = page.getByRole('complementary', { name: 'Session details' })
   const overlayDetails = page.getByRole('dialog', { name: 'Session details' })
-  const views = page.getByRole('tablist', { name: 'Session views' })
+  const views = new SessionViews(page)
 
   await expect(inlineDetails).toBeVisible()
 
@@ -74,9 +75,8 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   expect(await mainWidth(page)).toBe(alone)
   expect(alone).toBeGreaterThanOrEqual(readable)
 
-  const changes = views.getByRole('tab', { name: 'Changes' })
-  await changes.click()
-  await expect(changes).toHaveAttribute('aria-selected', 'true')
+  await views.show('Changes')
+  await expect(views.panel('Changes')).toBeVisible()
   await expect(assistant).toBeVisible()
 
   await assistant.getByRole('button', { name: 'Close assistant' }).focus()

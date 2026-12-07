@@ -13,6 +13,7 @@ import { useRunRoom } from '@/routes/run/room'
 import '@/routes/run'
 import { useStore } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
+import { diffSnapshot, initialDiff } from '@/store/diff'
 import { emptyTiles } from '@/store/tiles'
 import { applyEvent } from '@/store/sync'
 import { agentInfo, alice, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
@@ -42,6 +43,15 @@ function open(over: Partial<Run> = {}, view?: string) {
   return render(<View params={params} />)
 }
 
+/** `open`, with the frame following the route as the app does. */
+function follow(over: Partial<Run> = {}, view?: string) {
+  const View = lookupRoute('run')!
+  const Routed = () => <View params={useStore((s) => s.route.params)} />
+  useStore.getState().upsertRun(run(over))
+  useStore.setState({ route: { name: 'run', params: view ? { runId: 'run_1', view } : { runId: 'run_1' } } })
+  return render(<Routed />)
+}
+
 /** Acknowledges the agent terminal's attach, with or without the lease. */
 function attached(write = false) {
   act(() => {
@@ -55,6 +65,23 @@ function rerouted(view: string) {
   const View = lookupRoute('run')!
   act(() => useStore.getState().navigate('run', { runId: 'run_1', view }))
   return <View params={useStore.getState().route.params} />
+}
+
+/** Lays every element out at this size, which jsdom never does, so the column of panels has room. */
+function wide() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 1400, height: 800 }))
+}
+
+const viewMenu = () => screen.getByRole('button', { name: /^View: / })
+const panelSwitch = (name: string) => within(screen.getByRole('group', { name: 'Panels' })).getByRole('button', { name })
+
+/** The views on offer: the View menu's, then the panel switches'. */
+function offered() {
+  fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
+  const main = screen.getAllByRole('menuitemradio').map((item) => item.textContent)
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+  const group = screen.queryByRole('group', { name: 'Panels' })
+  return [...main, ...(group ? within(group).getAllByRole('button').map((button) => button.getAttribute('aria-label')) : [])]
 }
 
 beforeAll(() => preloadChunks())
@@ -77,6 +104,7 @@ beforeEach(() => {
     runViewMemory: {},
     tiles: emptyTiles(),
     browserRequests: {},
+    diffs: {},
     sessionLogs: {},
     agentList: null,
     capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] },
@@ -91,8 +119,7 @@ afterEach(() => {
 describe('run frame', () => {
   it('opens a Standard run on its terminal and names the agent and mode', async () => {
     open()
-    const views = screen.getByRole('tablist', { name: 'Session views' })
-    expect(within(views).getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe('true')
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Terminal')
     expect(screen.getByRole('heading', { level: 1, name: 'rewrite the checkout flow' })).toBeDefined()
     await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Claude Code · Standard'))
     expect(StubSocket.opened).toHaveLength(1)
@@ -153,10 +180,11 @@ describe('run frame', () => {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
     })
     const viewNames = () => {
-      const strip = within(screen.getByRole('banner')).getByRole('tablist', { name: 'Session views' })
-      // As icons the switch keeps its width: the payer's badge never pushes a view out of sight.
-      expect(strip.className).toContain('shrink-0')
-      return within(strip).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))
+      const panels = within(screen.getByRole('banner')).getByRole('group', { name: 'Panels' })
+      // The switches keep their width: the payer's badge never pushes a view out of sight.
+      expect(viewMenu().className).toContain('shrink-0')
+      expect(panels.className).toContain('shrink-0')
+      return [viewMenu().getAttribute('aria-label'), ...within(panels).getAllByRole('button').map((button) => button.getAttribute('aria-label'))]
     }
     const view = open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     let badge = await within(screen.getByRole('banner')).findByTitle("Billed per use to Bob's account, login console")
@@ -171,7 +199,7 @@ describe('run frame', () => {
     badge = await within(screen.getByRole('banner')).findByTitle('Billed per use to your account, login console')
     expect(within(badge).getByText('Per use · yours')).toBeDefined()
     expect(viewNames()).toEqual(teammate)
-    expect(teammate).toEqual(['Chat', 'Terminal', 'Changes', 'Files', 'Browser'])
+    expect(teammate).toEqual(['View: Terminal', 'Changes', 'Files', 'Browser'])
   })
 
   it('folds the state to its dot when a narrow row is still full, and keeps it for a screen reader', async () => {
@@ -190,7 +218,8 @@ describe('run frame', () => {
     expect(label.getAttribute('role')).toBe('status')
     expect(label.previousElementSibling).not.toBeNull()
     expect(within(banner).getByText("Bob's login work")).toBeDefined()
-    expect(within(within(banner).getByRole('tablist', { name: 'Session views' })).getAllByRole('tab')).toHaveLength(5)
+    expect(viewMenu()).toBeDefined()
+    expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(3)
   })
 
   it('squeezes a run with no login and no per-use badge as before logins, in a narrow tile and with little room for the reason', async () => {
@@ -211,7 +240,6 @@ describe('run frame', () => {
     await act(async () => {})
     expect(label.className).toBe('font-medium')
     expect(label.parentElement!.className).toContain('shrink-0')
-    expect(within(banner).getByRole('tablist', { name: 'Session views' }).className).not.toContain('shrink-0')
     view.unmount()
 
     width = 700
@@ -368,11 +396,11 @@ describe('run frame', () => {
   })
 
   it('opens an Enhanced run on Session and never attaches an agent terminal', async () => {
+    wide()
     open({ mode: 'acp' })
-    const views = screen.getByRole('tablist', { name: 'Session views' })
-    expect(within(views).getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')).toBe('true')
-    fireEvent.click(within(views).getByRole('tab', { name: 'Terminal' }))
-    expect(await screen.findByText('No agent terminal')).toBeDefined()
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
+    fireEvent.click(panelSwitch('Terminal'))
+    expect(await within(screen.getByRole('region', { name: 'Terminal' })).findByText('No agent terminal')).toBeDefined()
     expect(StubSocket.opened).toHaveLength(0)
   })
 
@@ -428,28 +456,94 @@ describe('run frame', () => {
   })
 
   it('keeps Changes mounted after a view switch so a Publish draft survives', () => {
+    wide()
     const { rerender } = open({}, 'changes')
-    rerender(rerouted('session'))
     const changes = document.querySelector('[role=group][aria-label=Changes]')
-    expect(changes?.closest('[inert]')).not.toBeNull()
+    expect(changes).not.toBeNull()
+    rerender(rerouted('session'))
+    expect(changes!.isConnected).toBe(true)
+    expect(changes!.closest('[inert]')).toBeNull()
   })
 
-  it('cycles the views on ] and [', () => {
+  it('cycles the main views on ] and [, never a panel', () => {
     open()
     fireEvent.keyDown(window, { key: ']' })
-    expect(useStore.getState().route.params.view).toBe('changes')
-    fireEvent.keyDown(window, { key: '[' })
+    expect(useStore.getState().route.params.view).toBe('session')
+    fireEvent.keyDown(window, { key: ']' })
+    expect(useStore.getState().route.params.view).toBe('terminal')
     fireEvent.keyDown(window, { key: '[' })
     expect(useStore.getState().route.params.view).toBe('session')
+  })
+
+  it('cycles every view on [ on a phone', () => {
+    atViewport(390, { pointer: 'coarse' })
+    follow({}, 'session')
+    fireEvent.keyDown(window, { key: '[' })
+    expect(useStore.getState().route.params.view).toBe('browser')
+  })
+
+  it('opens a panel from its switch beside the view, and closes it from the switch or its own Close', () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('region', { name: 'Changes' })).toBeNull()
+
+    fireEvent.click(panelSwitch('Changes'))
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes' })
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
+    expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('group', { name: 'Changes' })).toBeDefined()
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
+    expect(screen.getByRole('tabpanel', { name: 'Chat' })).toBeDefined()
+
+    fireEvent.click(panelSwitch('Files'))
+    expect(screen.getAllByRole('region', { name: /^(Changes|Files)$/ }).map((panel) => panel.getAttribute('aria-label'))).toEqual(['Changes', 'Files'])
+
+    // A closed Changes or Files stays mounted, inert, so what it holds is there when it opens again.
+    const changes = screen.getByRole('region', { name: 'Changes' })
+    fireEvent.click(panelSwitch('Changes'))
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('false')
+    expect(changes.hasAttribute('inert')).toBe(true)
+    expect(useStore.getState().route.params.view).not.toBe('changes')
+    fireEvent.click(screen.getByRole('button', { name: 'Close Files' }))
+    expect(screen.getByRole('region', { name: 'Files' }).closest('[data-slot=panel-column]')!.hasAttribute('inert')).toBe(true)
+    expect(panelSwitch('Files').getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(panelSwitch('Changes'))
+    expect(screen.getByRole('region', { name: 'Changes' })).toBe(changes)
+    expect(changes.closest('[inert]')).toBeNull()
+  })
+
+  it("slides Changes in from Chat's changes bar as from its switch, at the review the bar asked for", () => {
+    wide()
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    follow({ mode: 'acp', acp: true })
+    const animate = vi.spyOn(Element.prototype, 'animate')
+    fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current' })
+    const column = screen.getByRole('button', { name: 'Close Changes' }).closest('[data-slot=panel-column]')
+    expect(animate.mock.contexts).toContain(column)
+  })
+
+  it('switches the main view from the View menu and keeps the panels open', () => {
+    wide()
+    follow({ mode: 'acp', acp: true }, 'changes')
+    expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+    fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
+    expect(screen.getByRole('menuitemradio', { name: 'Chat' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Trace' }))
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'trace' })
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Trace')
+    expect(screen.getByRole('tree', { name: 'Trace' })).toBeDefined()
+    expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
+    expect(useStore.getState().runViewMemory.run_1).toBe('trace')
   })
 })
 
 describe('the Trace view', () => {
-  const views = () => within(screen.getByRole('tablist', { name: 'Session views' }))
-
   it('follows Session for an Enhanced run and mounts only while shown', () => {
     const view = open({ mode: 'acp', acp: true })
-    expect(views().getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Chat', 'Trace', 'Terminal', 'Changes', 'Files', 'Browser'])
+    expect(offered()).toEqual(['Chat', 'Trace', 'Changes', 'Files', 'Browser', 'Terminal'])
     expect(screen.queryByRole('tree', { name: 'Trace' })).toBeNull()
     view.rerender(rerouted('trace'))
     expect(screen.getByRole('tree', { name: 'Trace' })).toBeDefined()
@@ -460,82 +554,82 @@ describe('the Trace view', () => {
 
   it('is not offered for a Standard run, even by URL', () => {
     open({}, 'trace')
-    expect(views().queryByRole('tab', { name: 'Trace' })).toBeNull()
-    expect(views().getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe('true')
+    expect(offered()).not.toContain('Trace')
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Terminal')
   })
 })
 
 describe('the Files view', () => {
-  const views = () => within(screen.getByRole('tablist', { name: 'Session views' }))
-
   it('sits between Changes and Browser, and stays for a finished run that still has its checkout', () => {
     const live = open()
-    expect(views().getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Chat', 'Terminal', 'Changes', 'Files', 'Browser'])
+    expect(offered()).toEqual(['Chat', 'Terminal', 'Changes', 'Files', 'Browser'])
     live.unmount()
     open({ status: 'completed' })
-    expect(views().getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Chat', 'Terminal', 'Changes', 'Files'])
+    expect(offered()).toEqual(['Chat', 'Terminal', 'Changes', 'Files'])
   })
 
   it('is not offered once the checkout is gone or by a gateway that cannot list files', () => {
     const merged = open({ status: 'merged' }, 'files')
-    expect(views().queryByRole('tab', { name: 'Files' })).toBeNull()
-    expect(views().getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe('true')
+    expect(offered()).not.toContain('Files')
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Terminal')
     merged.unmount()
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.list'], ws: ['events', 'attach'] } })
     open()
-    expect(views().queryByRole('tab', { name: 'Files' })).toBeNull()
+    expect(offered()).not.toContain('Files')
   })
 
-  it('opens a file a link names without leaving the run, and keeps its editor behind the other views', async () => {
+  it('opens a file a link names without leaving the run, and keeps its editor open beside a view switch', async () => {
+    wide()
     vi.mocked(api.filesRead).mockResolvedValue({ content: 'one\ntwo\n', truncated: false, binary: false, size: 8, revision: 'r1', writable: true })
     const view = open({}, 'session')
     const View = lookupRoute('run')!
     act(() => openInFiles('run_1', { path: 'notes.md', line: 2 }))
     view.rerender(<View params={useStore.getState().route.params} />)
-    expect(views().getByRole('tab', { name: 'Files' }).getAttribute('aria-selected')).toBe('true')
-    const editor = await screen.findByRole('textbox', { name: 'Edit notes.md' })
+    expect(panelSwitch('Files').getAttribute('aria-pressed')).toBe('true')
+    expect(viewMenu().getAttribute('aria-label')).toBe('View: Chat')
+    const editor = await within(screen.getByRole('region', { name: 'Files' })).findByRole('textbox', { name: 'Edit notes.md' })
     await waitFor(() => expect(document.querySelector('.cm-marked-line')?.textContent).toBe('two'))
 
-    view.rerender(rerouted('session'))
+    view.rerender(rerouted('terminal'))
     expect(editor.isConnected).toBe(true)
-    expect(editor.closest('[inert]')).not.toBeNull()
+    expect(editor.closest('[inert]')).toBeNull()
   })
 
-  it('keeps the session’s presence in the header row, which takes no room of its own', () => {
+  it('keeps the session’s presence first in the header row, which takes no room of its own', () => {
     const view = open({ mode: 'acp' }, 'session')
-    const row = screen.getByRole('toolbar', { name: 'Session actions' })
-    expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
+    const row = screen.getByRole('banner')
+    const presence = within(row).getByRole('group', { name: 'Multiplayer controls' })
+    expect(presence.compareDocumentPosition(viewMenu()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     view.rerender(rerouted('files'))
     expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
-    expect(row.closest('header')!.className).toContain('h-8')
+    expect(row.className).toContain('h-8')
   })
 })
 
 describe('the Browser view', () => {
-  const views = () => within(screen.getByRole('tablist', { name: 'Session views' }))
-
   it('is offered for every live run the gateway can serve it for, before any browser has started', () => {
     open()
-    expect(views().getByRole('tab', { name: 'Browser' })).toBeDefined()
+    expect(panelSwitch('Browser')).toBeDefined()
     expect(api.devBrowserOpen).not.toHaveBeenCalled()
   })
 
   it('is not offered for a finished run or by a gateway without the browser', () => {
     const finished = open({ status: 'completed' })
-    expect(views().queryByRole('tab', { name: 'Browser' })).toBeNull()
+    expect(offered()).not.toContain('Browser')
     finished.unmount()
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.list'], ws: ['events', 'attach'] } })
     open()
-    expect(views().queryByRole('tab', { name: 'Browser' })).toBeNull()
+    expect(offered()).not.toContain('Browser')
   })
 
   it('keeps the session’s presence in the header row beside the Browser’s own toolbar', async () => {
+    wide()
     const view = open({ mode: 'acp' }, 'session')
-    const row = within(screen.getByRole('toolbar', { name: 'Session actions' }))
+    const row = within(screen.getByRole('banner'))
     expect(await row.findByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
     view.rerender(rerouted('browser'))
     expect(row.getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
-    expect(screen.getByRole('toolbar', { name: 'Browser' })).toBeDefined()
+    expect(within(screen.getByRole('region', { name: 'Browser' })).getByRole('toolbar', { name: 'Browser' })).toBeDefined()
   })
 
   it('takes a run-local terminal link, and leaves every other link alone', () => {

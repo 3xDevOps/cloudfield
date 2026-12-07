@@ -10,6 +10,7 @@ import { hydrate } from '@/store/sync'
 import { fakeApi, run } from '@/test/fixtures'
 import { toRecord } from '@/store/runs'
 import { emptyTiles } from '@/store/tiles'
+import { atViewport } from '@/test/viewport'
 
 // jsdom has neither of the two browser APIs xterm and the dialogs reach for.
 Element.prototype.scrollIntoView = vi.fn()
@@ -65,11 +66,17 @@ describe('run view switch', () => {
   function openRun() {
     useStore.setState({ route: { name: 'run', params: { runId: active.id } } })
     render(<AppShell />)
+  }
+  /** A phone keeps one view at a time, picked from a tab list. */
+  function phoneViews() {
+    atViewport(390, { pointer: 'coarse' })
+    openRun()
     return screen.getByRole('tablist', { name: 'Session views' })
   }
+  const panelSwitch = (name: string) => within(screen.getByRole('group', { name: 'Panels' })).getByRole('button', { name })
 
-  it('moves focus with the arrow keys, wrapping at both ends, without switching', async () => {
-    const strip = openRun()
+  it('moves focus along a phone\'s view tabs with the arrow keys, wrapping at both ends, without switching', async () => {
+    const strip = phoneViews()
     const tabs = within(strip).getAllByRole('tab')
     const last = tabs.at(-1)!
     const terminal = within(strip).getByRole('tab', { name: 'Terminal' })
@@ -84,32 +91,51 @@ describe('run view switch', () => {
 
     // Arrowing past a view must not open it: Changes and Browser fetch on mount.
     expect(useStore.getState().route.params.view).toBeUndefined()
-    fireEvent.click(within(strip).getByRole('tab', { name: 'Changes' }))
+    fireEvent.mouseDown(within(strip).getByRole('tab', { name: 'Changes' }))
     expect(useStore.getState().route.params).toEqual({ runId: active.id, view: 'changes' })
   })
 
-  it.each(['{Enter}', ' '])('opens the focused view on %j and keeps focus on its tab', async (key) => {
-    const strip = openRun()
-    const session = within(strip).getByRole('tab', { name: 'Chat' })
-    session.focus()
-    await userEvent.keyboard(key)
+  it('walks the View menu with the arrow keys without switching, and switches on Enter with focus back on its button', async () => {
+    openRun()
+    screen.getByRole('button', { name: 'View: Terminal' }).focus()
+    await userEvent.keyboard('{Enter}')
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitemradio')
+    expect(items.map((item) => item.textContent)).toEqual(['Chat', 'Terminal'])
+    await waitFor(() => expect(document.activeElement).toBe(items[0]))
+    await userEvent.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(items[1])
+    await userEvent.keyboard('{ArrowUp}')
+    expect(document.activeElement).toBe(items[0])
+    expect(useStore.getState().route.params.view).toBeUndefined()
 
+    await userEvent.keyboard('{Enter}')
     expect(useStore.getState().route.params.view).toBe('session')
-    expect(document.activeElement).toBe(within(screen.getByRole('tablist', { name: 'Session views' })).getByRole('tab', { name: 'Chat' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'View: Chat' })))
   })
 
-  it('is one tab stop that lands on the open view', async () => {
-    const strip = openRun()
+  it.each(['{Enter}', ' '])('opens a panel on %j and keeps focus on its switch', async (key) => {
+    openRun()
+    panelSwitch('Changes').focus()
+    await userEvent.keyboard(key)
+
+    expect(useStore.getState().route.params.view).toBe('changes')
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(panelSwitch('Changes'))
+  })
+
+  it('is one tab stop on a phone that lands on the open view', async () => {
+    const strip = phoneViews()
     expect(within(strip).getAllByRole('tab').filter((tab) => tab.tabIndex === 0)).toEqual([])
     strip.focus()
     await waitFor(() => expect(document.activeElement).toBe(within(strip).getByRole('tab', { name: 'Terminal' })))
   })
 
-  it('cycles views with [ and ] and toggles details with Ctrl+.', () => {
+  it('cycles the main views with [ and ] and toggles details with Ctrl+.', () => {
     openRun()
     fireEvent.keyDown(window, { key: ']' })
-    expect(useStore.getState().route.params.view).toBe('changes')
+    expect(useStore.getState().route.params.view).toBe('session')
     fireEvent.keyDown(window, { key: '[' })
+    expect(useStore.getState().route.params.view).toBe('terminal')
     fireEvent.keyDown(window, { key: '[' })
     expect(useStore.getState().route.params.view).toBe('session')
 

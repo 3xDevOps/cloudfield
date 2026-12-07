@@ -77,7 +77,7 @@ describe('session host', () => {
         {frame('changes', { ...otherTile, elsewhere: ['terminal'] })}
       </RunSession>,
     )
-    expect(screen.getAllByRole('tablist', { name: 'Session views' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /^View: / }).map((button) => button.getAttribute('aria-label'))).toEqual(['View: Terminal', 'View: Changes'])
     expect(StubSocket.opened).toHaveLength(1)
     expect(document.querySelectorAll('[id="run-agent-panel-run_1"]')).toHaveLength(1)
     await waitFor(() => expect(api.runRoomStatus).toHaveBeenCalledTimes(1))
@@ -108,11 +108,11 @@ describe('session host', () => {
     record()
     render(<View params={{ runId: 'run_1' }} />)
     attached()
-    const before = screen.getByRole('tablist', { name: 'Session views' })
+    const before = screen.getByRole('button', { name: /^View: / })
     act(() => useStore.setState({ terminalCacheEpoch: 1 }))
     expect(StubSocket.opened).toHaveLength(2)
     expect(StubSocket.opened[0]!.closed).toBe(true)
-    expect(screen.getByRole('tablist', { name: 'Session views' })).not.toBe(before)
+    expect(screen.getByRole('button', { name: /^View: / })).not.toBe(before)
   })
 })
 
@@ -223,7 +223,7 @@ describe('unfocused frame', () => {
   }
 
   it('answers no session or Browser key and is not the shown view', () => {
-    const session = record({ mode: 'acp' })
+    const session = record({ mode: 'acp', acp: true })
     const host = (tile: FrameTile) => (
       <RunSession run={session} views={['session']}>{frame('session', tile)}</RunSession>
     )
@@ -238,7 +238,7 @@ describe('unfocused frame', () => {
     view.rerender(host(focusedTile))
     expect(useStore.getState().shownRunView).toEqual({ runId: 'run_1', view: 'session' })
     fireEvent.keyDown(window, { key: ']' })
-    expect(useStore.getState().route.params.view).toBe('terminal')
+    expect(useStore.getState().route.params.view).toBe('trace')
     expect(addressKey()).toBe(true)
     expect(useStore.getState().browserRequests).toEqual({ run_1: '' })
     fireEvent.keyDown(window, { key: 'Escape' })

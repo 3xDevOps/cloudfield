@@ -7,6 +7,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -54,7 +55,7 @@ test('a turn with no progress reads Possibly stalled with its last progress, and
 
   await callout.getByRole('button', { name: 'Open trace' }).click()
   await expect(page.getByRole('tree', { name: 'Trace' }).getByRole('treeitem', { name: /^chatter, Turn/ })).toBeVisible()
-  await page.getByRole('tab', { name: 'Chat' }).click()
+  await new SessionViews(page).show('Chat')
 
   await callout.getByRole('button', { name: 'Resend last prompt…' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Resend your last prompt?' })
