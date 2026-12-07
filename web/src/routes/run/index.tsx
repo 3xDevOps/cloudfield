@@ -243,6 +243,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const panelsOver = area < minRunPanelWidth + minReadableWidth
   // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
   const panelsFill = area < minRunPanelWidth + uncoveredWidth
+  const covered = measured && panelsFill && open.length > 0
+  // A request to type or answer in a main view the column covers closes the column's panels.
+  const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()
     if (inline) setDetailsPreference(open)
@@ -310,6 +313,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     },
     focusRequest: () => {
       if (!inline) setOverlayDetails(false)
+      if (covered) uncover()
       go('session', { remember: false })
       requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     },
@@ -322,6 +326,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
   }, [focused, params])
+  useEffect(() => {
+    if (composeRequested && covered) uncover()
+  }, [composeRequested, covered])
 
   // A desktop tile steps through its main views; the others are panels, with switches of their own.
   const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))
@@ -335,7 +342,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setDetails(!detailsOpen)
     },
-    'focus-composer': () => (dockedTextarea.current ? dockedTextarea.current.focus() : nav.focusComposer()),
+    'focus-composer': () => (dockedTextarea.current && !covered ? dockedTextarea.current.focus() : nav.focusComposer()),
   } : {})
   useKeybindings('browser', {
     'browser-address': browser && focused ? (event) => {
@@ -405,7 +412,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
         {/* A column that covers all of the main view leaves none of it to reach. */}
-        <div className="flex min-w-0 flex-1 flex-col" inert={panelsFill && open.length > 0}>
+        <div className="flex min-w-0 flex-1 flex-col" inert={covered}>
         <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
           {visited.has('session') && (
             <TabsContent value="session" aria-label={runViewLabel.session}
@@ -438,7 +445,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
                 nav={nav}
                 active={view === 'session'}
                 textarea={textarea}
-                focusComposer={composeRequested}
+                focusComposer={composeRequested && !covered}
                 onComposing={(focused) => {
                   if (focused) setComposeRequested(false)
                 }}

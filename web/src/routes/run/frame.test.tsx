@@ -631,6 +631,18 @@ describe('run frame', () => {
     expect(document.querySelector('[aria-label="Chat"]')!.closest('[inert]')).not.toBeNull()
     expect(column.closest('[inert]')).toBeNull()
   })
+
+  it('closes the panels covering Chat when Reply asks for the composer', () => {
+    atViewport(900)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
+    expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true)
+    const composer = screen.getByRole('combobox', { name: 'Message the agent' })
+    expect(composer.closest('[inert]')).toBeNull()
+    expect(document.activeElement).toBe(composer)
+  })
 })
 
 describe('the Trace view', () => {

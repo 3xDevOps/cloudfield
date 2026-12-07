@@ -334,10 +334,10 @@ function withPanels({ panels: _, ...tab }: TileTab, panels: RunView[]): TileTab 
  * not offer lands on the tab that already shows its fallback. A panel view
  * goes beside the main view `params.main` names, as a history entry's address
  * gives, unless another tab of the session shows it, else beside the tab's
- * own. A new tab on a panel or with no view named opens the panels
- * `lastPanels` holds that the session still offers.
+ * own. A new tab on a panel, with no view named, or `restoring` a history
+ * entry opens the panels `lastPanels` holds that the session still offers.
  */
-export function routeTiles(layout: TileLayout, params: Record<string, string>, ctx: ViewContext, lastPanels: RunView[] = []): TileLayout {
+export function routeTiles(layout: TileLayout, params: Record<string, string>, ctx: ViewContext, lastPanels: RunView[] = [], restoring = false): TileLayout {
   const view = isRunView(params.view) ? params.view : undefined
   const shown = view && shownView({ runId: params.runId, view }, ctx)
   const panel = Boolean(shown && opensBeside(ctx, params.runId, shown))
@@ -371,7 +371,7 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
     const main = shownView(fresh, ctx)
     const offers = (item: RunView) => item !== main && item !== shown && (run ? isPanelView(run, item) && offeredViews(run, ctx.cap).includes(item) : alwaysPanels.includes(item))
     if (panel) return addTab(layout, layout.focused, withPanels({ ...fresh, ...(params.repo && { repo: params.repo }) }, [...lastPanels.filter(offers), shown!]), true)
-    const reopened = run ? lastPanels.filter(offers) : []
+    const reopened = run && (!view || restoring) ? lastPanels.filter(offers) : []
     return addTab(layout, layout.focused, withPanels(placed(fresh), reopened), true)
   }
   const root = inTile(layout, target.tile.id, (tile) => ({

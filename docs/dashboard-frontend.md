@@ -4129,10 +4129,13 @@ Each session's open panels are remembered per signed-in member in
 `runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
 `savedRunPanels` by identity key. Opening, closing or detaching a panel
 updates the entry; closing the session's tab does not. A new tab of the
-session, as from a sidebar row, a card title, the next or previous session
-or Back to a session switched away from, reopens the remembered panels the
-session still offers, never its main view; before the session list loads,
-only a tab opened on a panel does, limited to Changes, Files and Browser. On a desktop, the first load of
+session opened with no view named, as from a sidebar row, a card title or
+the next or previous session, or by Back or Forward to a session switched
+away from, reopens the remembered panels the session still offers, never
+its main view. One opened by a control that names a main view, such as
+**Reply** or a Needs you button, shows that view alone. Before the session
+list loads, only a tab opened on a panel reopens them, limited to Changes,
+Files and Browser. On a desktop, the first load of
 saved state from before panels (`aether.ui` version 13) turns a chosen
 Changes, Files or Browser view into a remembered panel, and a saved tab on
 one of them, when no other tab of that session is saved, into a tab on the
@@ -4154,7 +4157,8 @@ main view, raised, with a shadow, leaving at least 240px of it uncovered on its 
 (`uncoveredWidth`, as the floating assistant does) but never under 320px
 wide. Where the tile has no room for those 240px beside 320px, the column
 covers the whole main view, however narrow, and has no "Resize panels",
-rather than leave a strip of it. Details, the Session tree and a subagent's
+rather than leave a strip of it; the covered view is inert, and **Reply**,
+**Answer** and `c` close the column's panels to reach it. Details, the Session tree and a subagent's
 inspector dock only where room for 560px of main view beside a 320px column
 is left beside them. While the
 [assistant](#assistant-panel) floats over the tile, the column ends at

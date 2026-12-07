@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
 import { capability } from '@/lib/capability'
+import { bindRouteToUrl } from '@/lib/url-state'
 import { offeredViews, type RunView } from '@/routes/run/views'
 import { createRootStore } from '@/store'
 import { hydrate } from '@/store/sync'
@@ -376,11 +377,12 @@ describe('navigating to a session', () => {
     expect(tileList(go(start, { runId: 'run_1', view: 'changes', repo: 'all' }).root)[0].tabs[0].repo).toBe('all')
   })
 
-  it('opens a new tab with the panels the session last had, those it still offers, whatever main view it names', () => {
+  it('opens a new tab with the panels the session last had, those it still offers, when it names no view or Back restores one', () => {
     expect(tileList(go(emptyTiles(), { runId: 'run_1' }, context(), ['files', 'changes']).root)[0].tabs[0]).toMatchObject({ runId: 'run_1', panels: ['files', 'changes'] })
     const ended: ViewContext = { ...context(), runs: runRecords(run({ id: 'run_1', mode: 'acp', acp: true, status: 'merged' })) }
     expect(tileList(go(emptyTiles(), { runId: 'run_1' }, ended, ['browser', 'changes', 'trace']).root)[0].tabs[0]).toMatchObject({ panels: ['changes'] })
-    expect(tileList(go(emptyTiles(), { runId: 'run_1', view: 'trace' }, context(), ['changes']).root)[0].tabs[0]).toMatchObject({ view: 'trace', panels: ['changes'] })
+    expect(tileList(go(emptyTiles(), { runId: 'run_1', view: 'trace' }, context(), ['changes']).root)[0].tabs[0]).not.toHaveProperty('panels')
+    expect(tileList(routeTiles(emptyTiles(), { runId: 'run_1', view: 'trace' }, context(), ['changes'], true).root)[0].tabs[0]).toMatchObject({ view: 'trace', panels: ['changes'] })
     expect(tileList(go(emptyTiles(), { runId: 'run_9' }, context(), ['changes']).root)[0].tabs[0]).not.toHaveProperty('panels')
   })
 
@@ -694,14 +696,22 @@ describe('the tiles in the store', () => {
     expect(store.getState().savedRunPanels[who]).toEqual({ run_1: ['changes', 'files'] })
   })
 
-  it('reopens the panels a session had open when Back returns to an entry naming its main view', async () => {
+  it('reopens the panels a session had open when Back returns to an entry naming its main view, not for Reply', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi({ runList: async () => ({ runs: [run({ mode: 'acp', acp: true }), run({ id: 'run_2' })] }) }))
+    const stop = bindRouteToUrl(store)
+    onTestFinished(() => {
+      stop()
+      window.history.replaceState(null, '', '/')
+    })
     store.getState().navigate('run', { runId: 'run_1', view: 'changes' })
     store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
     store.getState().navigate('run', { runId: 'run_2' })
-    store.getState().navigate('run', { runId: 'run_1', view: 'trace' })
-    expect(tabs(store.getState())).toEqual(['run_1:trace+changes'])
+    window.history.back()
+    await vi.waitFor(() => expect(tabs(store.getState())).toEqual(['run_1:trace+changes']))
+    store.getState().navigate('run', { runId: 'run_2' })
+    store.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false })
+    expect(tabs(store.getState())).toEqual(['run_1:session'])
   })
 
   it('leaves the layout alone when a change names a tab the settle closed', async () => {

@@ -142,6 +142,8 @@ function rememberedView(s: RootState, runId: string, view: RunView): Pick<UiSlic
 /** `remember: false` shows a run view a member did not pick, such as a Needs you target, without making the run reopen on it. */
 export interface NavigateOptions {
   remember?: boolean
+  /** Back or Forward moved to this route's history entry. */
+  restore?: boolean
 }
 
 export interface UiSlice {
@@ -394,7 +396,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   navigate: (name, params = {}, options) => {
     const s = get()
     const ctx = viewContext(s)
-    const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId])) : undefined
+    const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId], options?.restore)) : undefined
     const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }
     // Opening a panel of the session on screen, or naming its main view again, is no step for Back; a subagent opened there still is.
     // Written first, the address is current for the store's listener, which pushes nothing.

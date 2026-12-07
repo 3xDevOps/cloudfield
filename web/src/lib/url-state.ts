@@ -245,7 +245,7 @@ export function bindRouteToUrl(store: RouteStore, onAddress?: (query: URLSearchP
       window.history.replaceState(window.history.state, '', clean.toString())
     }
     const route = addressedRoute(query)
-    store.getState().navigate(route.name, route.params, { remember: false })
+    store.getState().navigate(route.name, route.params, { remember: false, restore: true })
   }
   window.addEventListener('popstate', pop)
   const stopHanded = onHandedLink(() => store.getState().navigate('onboarding'))
