@@ -243,7 +243,7 @@ by its member, among the largest storage owners.
   on a history that diverged. The server sends the VM the commit's objects
   from the workspace's repository, with no fetch from a remote. The
   checkout then is the one a session started from that commit has: its
-  files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
+  files, index, `HEAD`, `origin/<base branch>` and `cloudfield.base`. The
   session's base branch, its fork point, its diff history and its diff
   watch are your launch's, so its changes and every diff in **Files** count
   from there, also after its VM is stopped and started. Two things make

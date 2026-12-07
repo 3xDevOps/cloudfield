@@ -94,7 +94,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 	fs := newFlagSet("link")
 	invite := fs.String("invite", "", "one-time invite code")
 	name := fs.String("name", "", "profile label for this link (also the display name when joining via invite)")
-	repo := fs.String("repo", "", "local git repository to add the aether remote to")
+	repo := fs.String("repo", "", "local git repository to add the git remote for this server to")
 	workspace := fs.String("workspace", "", "workspace name or id for the git remote")
 	keyFlag := fs.String("key", "", "SSH private key to authenticate with (default ~/.ssh/id_ed25519); saved in the config for later commands")
 	claim := fs.String("claim", "", "claim code or claim link printed by cloudfield-server setup; claims the server through the edge and links it")

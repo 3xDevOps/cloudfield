@@ -2306,7 +2306,7 @@ the merge base of `HEAD` and the checkout's `refs/remotes/origin/<base
 branch>`, which `git fetch` or `git pull` inside the session updates. A session that
 merges or rebases onto newer upstream work is therefore charged only for its
 own changes, as in a GitHub pull request. The base never moves behind the
-fork point (the `aether.base` commit its identity record pins): when the
+fork point (the `cloudfield.base` commit its identity record pins): when the
 tracking ref is missing, unreadable, or not a descendant of the fork point,
 or the checkout predates the recorded base branch, the fork point is the base.
 The server reads the tracking ref as plain data and never runs Git against the

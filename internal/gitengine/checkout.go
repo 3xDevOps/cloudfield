@@ -22,10 +22,11 @@ import (
 // identity back from them. The checkout is bind-mounted into the run
 // container, so everything under it - .git/config included - is
 // agent-writable. Authoritative identity lives in the sidecar (runMeta).
+// Checkouts made before the rename carry them as aether.*.
 const (
-	cfgBase      = "aether.base"      // fork-point sha (diff baseline)
-	cfgBranch    = "aether.branch"    // the run's branch name
-	cfgWorkspace = "aether.workspace" // owning workspace id
+	cfgBase      = "cloudfield.base"      // fork-point sha (diff baseline)
+	cfgBranch    = "cloudfield.branch"    // the run's branch name
+	cfgWorkspace = "cloudfield.workspace" // owning workspace id
 )
 
 // Commits made before the rename carry aether@localhost.
@@ -692,7 +693,7 @@ func writeIndex(lock *checkoutLock, index string) error {
 // so ssh-keygen has a path to read it from. The returned cleanup removes
 // it; callers defer it so the key never outlives the commit.
 func writeTempSigningKey(key []byte) (path string, cleanup func(), err error) {
-	f, err := os.CreateTemp("", "aether-signing-*")
+	f, err := os.CreateTemp("", "cloudfield-signing-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("gitengine: stage signing key: %w", err)
 	}

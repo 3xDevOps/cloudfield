@@ -1173,7 +1173,7 @@ func (f *fakeRuns) ConnectGitHub(_ context.Context, member domain.MemberID) (dom
 	}
 	return domain.GitHubConnection{
 		Login:       "octocat",
-		SigningKey:  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample aether " + string(member),
+		SigningKey:  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample cloudfield " + string(member),
 		Fingerprint: "SHA256:Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm8",
 	}, nil
 }
