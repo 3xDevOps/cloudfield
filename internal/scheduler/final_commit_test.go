@@ -545,6 +545,52 @@ func holdLock(t *testing.T, path string) func() {
 	}
 }
 
+// notesHolding counts the timeline notes on run that hold text until a
+// second passes without one.
+func notesHolding(sub events.Subscription, run domain.RunID, text string) int {
+	n := 0
+	for {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run && p.Kind == events.TimelineNote && strings.Contains(p.Message, text) {
+				n++
+			}
+		case <-time.After(time.Second):
+			return n
+		}
+	}
+}
+
+// A retry whose recommit of the main repository also publishes an extra
+// repository's failed publish says once that the extra's branch was
+// published.
+func TestARetriedCommitThatPublishesAnExtraNotesItOnce(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	run, apiBare := launchTwoRepos(t, e, seed, "commit and extra fail")
+	extra := run.Extras[0]
+	releaseCommit := holdLock(t, filepath.Join(runGit(t, run.Worktree, "rev-parse", "--absolute-git-dir"), "refs", "heads", run.Branch+".lock"))
+	releasePublish := holdLock(t, filepath.Join(apiBare, "refs", "heads", extra.Branch+".lock"))
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	rows := e.refusals(t, run.ID)
+	if len(rows) != 2 || rows[0].Outcome != domain.PublishCommitFailed || rows[1].Outcome != domain.PublishFailed {
+		t.Fatalf("rows %+v, want the main repository's failed commit and the extra's failed publish", rows)
+	}
+	releaseCommit()
+	releasePublish()
+	sub := e.subscribe(t)
+	e.retryNow(t, run.ID)
+	if rows = e.refusals(t, run.ID); len(rows) != 0 {
+		t.Fatalf("rows after the retry %+v, want none", rows)
+	}
+	if n := notesHolding(sub, run.ID, "Cloudfield published branch "+extra.Branch+","); n != 1 {
+		t.Fatalf("the retry noted %d times that %s was published, want once", n, extra.Branch)
+	}
+}
+
 // A failed final commit whose checkout checkout cleanup removed is no
 // longer tried: the row goes with a note that says so.
 func TestAFailedFinalCommitOfAGoneCheckoutIsDropped(t *testing.T) {
