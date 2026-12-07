@@ -128,8 +128,8 @@ func (s *Scheduler) setReview(ctx context.Context, run domain.RunID, actor domai
 		return nil, err
 	}
 	if !changed && allowed != nil {
-		if err := allowed(); err != nil {
-			return nil, err
+		if refusal := allowed(); refusal != nil {
+			return nil, refusal
 		}
 	}
 	fresh, err := s.cfg.Store.GetRun(ctx, run)
