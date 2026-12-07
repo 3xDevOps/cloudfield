@@ -27,7 +27,7 @@ export function NeedsYouButton({ variant = 'ghost' }: { variant?: 'ghost' | 'sec
         <Bell />
       </Button>
       {count > 0 && (
-        <span aria-hidden className="pointer-events-none absolute bottom-1/2 left-1/2 inline-flex h-4 min-w-4 translate-x-0.5 -translate-y-0.5 items-center justify-center rounded-chip bg-state-needs-you px-1 text-ui-xs leading-none font-semibold text-canvas tabular-nums">
+        <span aria-hidden className="pointer-events-none absolute -top-1 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-chip bg-state-needs-you px-1 text-ui-xs leading-none font-semibold text-canvas tabular-nums">
           {count > 99 ? '99+' : count}
         </span>
       )}
