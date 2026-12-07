@@ -3064,8 +3064,10 @@ minutes without streaming a thought parks at the short limit and returns to
 `running` with its next update. A resume or a server restart starts the quiet
 time over.
 
-Cloudfield restarts nothing on its own. The session's Chat view shows the
-agent's last progress, the phase and the connection, and offers:
+Cloudfield restarts nothing on its own. The session's Chat view shows
+**Possibly stalled** and the reason on one row above the message box, with
+the agent's last progress, the phase and the connection behind the row's
+arrow. The row offers:
 
 - **Stop turn** cancels the turn. It costs nothing.
 - **Open trace** opens the turn's model calls and tool calls.
