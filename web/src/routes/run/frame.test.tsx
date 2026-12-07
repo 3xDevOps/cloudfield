@@ -682,6 +682,18 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
   })
 
+  it('checks no main view while panels cover it, and brings the one picked back into sight', () => {
+    atViewport(900)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    fireEvent.pointerDown(viewMenu(), { button: 0, ctrlKey: false })
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Chat' }))
+    expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true)
+    expect(document.querySelector('[aria-label="Chat"]')!.closest('[inert]')).toBeNull()
+  })
+
   it('closes covering panels for a Reply once, so a panel opened after it stays open', () => {
     atViewport(900)
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))

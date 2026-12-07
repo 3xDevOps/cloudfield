@@ -286,10 +286,11 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
  * others. A view on screen in another tile carries an arrow there, and
  * picking it goes to that tile.
  */
-function MainViewMenu({ view, views, go, arrows, onArrow }: {
+function MainViewMenu({ view, views, go, uncover, arrows, onArrow }: {
   view: RunView
   views: RunView[]
   go: (view: RunView) => void
+  uncover?: () => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
 }) {
@@ -304,7 +305,15 @@ function MainViewMenu({ view, views, go, arrows, onArrow }: {
         </Button>
       </MenuTrigger>
       <MenuContent align="start">
-        <MenuRadioGroup value={view} onValueChange={(next) => isRunView(next) && go(next)}>
+        {/* While panels cover all of the main view none is checked, and the one picked comes into sight. */}
+        <MenuRadioGroup
+          value={uncover ? '' : view}
+          onValueChange={(next) => {
+            if (!isRunView(next)) return
+            uncover?.()
+            if (next !== view) go(next)
+          }}
+        >
           {views.map((item) => {
             const ItemIcon = runViewIcon[item]
             const arrow = arrows[item]
@@ -374,6 +383,7 @@ export function RunHeader({
   onPanel,
   arrows,
   onArrow,
+  uncover,
   agent,
   nav,
   keyboard,
@@ -405,6 +415,8 @@ export function RunHeader({
   onPanel: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
+  /** Closes the panels whose column covers all of the main view, while it does. */
+  uncover?: () => void
   agent: AgentTerminal
   nav: RunNavigation
   /** The phone's soft keyboard is up, so the header folds to one row. */
@@ -529,7 +541,7 @@ export function RunHeader({
       >
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
         {controls && run.mode === 'acp' && <PresenceControls run={run} agent={agent} wide={!narrow} />}
-        <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} arrows={arrows} onArrow={onArrow} />
+        <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} uncover={uncover} arrows={arrows} onArrow={onArrow} />
         <StateLine run={run} agentName={agentName} narrow={narrow} compact={compact} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
         {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1">
