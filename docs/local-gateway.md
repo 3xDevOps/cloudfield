@@ -1160,9 +1160,19 @@ when `status_seq` is above the one you hold.
 `run.close_check` takes `{"run_ids":["...", ...],"outcome":"merged"}`, 1 to 50
 sessions, and returns `{"runs":[{"run_id":"...","warnings":[...],"merged_pull_request":true,"idle_since":"..."}]}`, each
 distinct id once, in order: what closing each session would affect.
-`merged_pull_request` is true when a merged pull request recorded for the
-session's own repository holds its last commit, so a caller can close it as
-merged. `idle_since` is when the session's status, reason or activity last
+`merged_pull_request` is true when the session's work is merged, so a caller
+can close it as merged. The server reads that from its own repository: the
+session's base branch holds the last commit, or merging that commit into one
+of the branch's commits since the fork changes nothing, which is how a squash,
+a rebase or a merge queue lands it. It needs no pull request record, so it
+holds for a pull request the agent opened with `gh`. A base branch that does
+not hold the commit is fetched from the workspace's mirror first, at most
+every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
+mirror knows only what members pushed. One session's read of the repository
+takes at most 2 seconds and one call's reads 8 seconds; a read cut short, or
+one that fails, answers not merged, and the next call goes on from where it
+stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
+repository after its last commit counts too. `idle_since` is when the session's status, reason or activity last
 changed. `outcome`
 is optional: `merged`, `abandoned` or `completed` (Mark complete); `merged`
 skips `unmerged_work`. It reads like `run.get`, so any approved
@@ -1176,7 +1186,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
 | `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not ask GitHub. |
-| `unmerged_work` | Its branch has commits past its base and no open pull request, or merged one, recorded for its own repository after Cloudfield last recorded a commit. Recorded pull requests carry no commit, so the warning says the commits may not be merged. |
+| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
@@ -1515,8 +1525,8 @@ the last 7 days, that a server restart interrupted or that failed with no
 report from its agent, and that no member has opened, closed or archived
 since. Its reason is `Ended by a server restart with unmerged work on
 <branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch and no pull request of the session's own
-repository merged after that commit, and `Ended by a
+commit on the session's own branch that is not merged, by the rule of
+`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
 server restart before it finished · open it to see where it stopped`
 otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
 reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has

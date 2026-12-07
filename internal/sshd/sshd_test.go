@@ -38,6 +38,27 @@ const testAdvertisedSHA = "1111222233334444555566667777888899990000"
 type fakeGit struct {
 	mu    sync.Mutex
 	calls []string
+	// landed holds the commits a base branch holds, as "branch commit".
+	landed map[string]bool
+}
+
+func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if tip == "unreadable" {
+		return false, errors.New("gitengine: git merge-base: exit status 128")
+	}
+	return g.landed[base+" "+tip], nil
+}
+
+// land has main hold tip.
+func (g *fakeGit) land(tip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.landed == nil {
+		g.landed = map[string]bool{}
+	}
+	g.landed["main "+tip] = true
 }
 
 func pktLine(payload string) string {
