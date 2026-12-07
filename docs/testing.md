@@ -1801,7 +1801,7 @@ wake chains, and one sizes the git service test:
 | `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
 | `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
 | `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
-| `AETHER_VM_TEST_GIT_FILES=<n>` | `TestKVMGitServiceBesideAFullSession` edits that many files in place of 40,000 and logs how long the server took to record the snapshot, from its object copy's start, beside the VM's git steps. |
+| `AETHER_VM_TEST_GIT_FILES=<n>` | `TestKVMGitServiceBesideAFullSession` edits that many files in place of 40,000 and logs, beside the VM's git steps, how long after the server's last object copy began the snapshot was recorded, and the span from the first copy since the previous snapshot, an upper bound that includes any failed copy and its retry. |
 
 On a KVM host without Go, build on your machine, copy the directory over,
 and run each test binary there with the variables `make test-kvm` sets.

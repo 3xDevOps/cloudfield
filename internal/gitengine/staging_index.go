@@ -1,12 +1,16 @@
 package gitengine
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,74 +131,201 @@ func (e *Engine) keptIndex(ctx context.Context, store, checkout string, run doma
 // stagedEntry is the mode and object id an index stages at a path.
 type stagedEntry struct{ mode, id string }
 
-// indexEntries is each path index stages, with its mode and object id.
-func (e *Engine) indexEntries(ctx context.Context, store, index string) (map[string]stagedEntry, error) {
-	out, _, err := e.gitBareBoundedEnv(ctx, store, append(e.gitEnv(), "GIT_INDEX_FILE="+index), -1, "ls-files", "-z", "-s")
-	if err != nil {
-		return nil, err
-	}
-	entries := make(map[string]stagedEntry)
-	for record := range strings.SplitSeq(out, "\x00") {
-		meta, path, ok := strings.Cut(record, "\t")
-		if fields := strings.Fields(meta); ok && len(fields) == 3 {
-			entries[path] = stagedEntry{mode: fields[0], id: fields[1]}
-		}
-	}
-	return entries, nil
+// stagedRecord is one path an index stages, with the entry of its last
+// stage.
+type stagedRecord struct {
+	path  string
+	entry stagedEntry
 }
 
-// changedSince is the entries of base and of index, the two of a store
-// that keptIndex returns; none when index is still base.
-func (e *Engine) changedSince(ctx context.Context, store, base, index string) (was, now map[string]stagedEntry, err error) {
+// stagedListing reads `git ls-files -z -s` one path at a time.
+type stagedListing struct {
+	r      *bufio.Reader
+	ahead  *stagedRecord
+	stderr bytes.Buffer
+}
+
+func (l *stagedListing) read() (*stagedRecord, error) {
+	line, err := l.r.ReadString(0)
+	if errors.Is(err, io.EOF) && line == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: read staging index entry: %w", err)
+	}
+	meta, path, ok := strings.Cut(strings.TrimSuffix(line, "\x00"), "\t")
+	fields := strings.Fields(meta)
+	if !ok || len(fields) != 3 {
+		return nil, fmt.Errorf("gitengine: malformed staging index entry %q", line)
+	}
+	return &stagedRecord{path: path, entry: stagedEntry{mode: fields[0], id: fields[1]}}, nil
+}
+
+// next is the next path, or nil after the last.
+func (l *stagedListing) next() (*stagedRecord, error) {
+	current := l.ahead
+	if current == nil {
+		var err error
+		if current, err = l.read(); current == nil || err != nil {
+			return nil, err
+		}
+	}
+	for {
+		var err error
+		if l.ahead, err = l.read(); err != nil {
+			return nil, err
+		}
+		if l.ahead == nil || l.ahead.path != current.path {
+			return current, nil
+		}
+		current = l.ahead
+	}
+}
+
+// indexChanges calls visit for each path whose entry differs between base
+// and index, the two of a store that keptIndex returns, with nil for the
+// one that stages none. It merges the two sorted listings as git writes
+// them, so it holds two entries at a time, not either index.
+func (e *Engine) indexChanges(ctx context.Context, store, base, index string, visit func(path string, was, now *stagedEntry) error) (err error) {
 	baseInfo, err := os.Stat(base)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	indexInfo, err := os.Stat(index)
 	if err != nil || os.SameFile(baseInfo, indexInfo) {
-		return nil, nil, err
+		return err
 	}
-	if was, err = e.indexEntries(ctx, store, base); err != nil {
-		return nil, nil, err
+	listCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var listings [2]*stagedListing
+	for i, file := range []string{base, index} {
+		cmd, cmdErr := e.repoCommand(listCtx, store, "-C", store, "-c", "safe.directory=*", "-c", "core.quotePath=false", "ls-files", "-z", "-s")
+		if cmdErr != nil {
+			return cmdErr
+		}
+		cmd.Env = append(e.gitEnv(), "GIT_INDEX_FILE="+file)
+		listing := &stagedListing{}
+		cmd.Stderr = &listing.stderr
+		stdout, pipeErr := cmd.StdoutPipe()
+		if pipeErr != nil {
+			return pipeErr
+		}
+		if err = cmd.Start(); err != nil {
+			return fmt.Errorf("gitengine: list staging index %s: %w", file, err)
+		}
+		listing.r = bufio.NewReader(stdout)
+		listings[i] = listing
+		defer func() {
+			if err != nil {
+				cancel()
+			}
+			if waitErr := cmd.Wait(); err == nil && waitErr != nil {
+				err = fmt.Errorf("gitengine: list staging index %s: %w: %s", file, waitErr, strings.TrimSpace(listing.stderr.String()))
+			}
+		}()
 	}
-	now, err = e.indexEntries(ctx, store, index)
-	return was, now, err
+	was, err := listings[0].next()
+	if err != nil {
+		return err
+	}
+	now, err := listings[1].next()
+	if err != nil {
+		return err
+	}
+	for was != nil || now != nil {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		switch {
+		case now == nil || was != nil && was.path < now.path:
+			if err = visit(was.path, &was.entry, nil); err == nil {
+				was, err = listings[0].next()
+			}
+		case was == nil || now.path < was.path:
+			if err = visit(now.path, nil, &now.entry); err == nil {
+				now, err = listings[1].next()
+			}
+		default:
+			if was.entry != now.entry {
+				err = visit(now.path, &was.entry, &now.entry)
+			}
+			if err == nil {
+				was, err = listings[0].next()
+			}
+			if err == nil {
+				now, err = listings[1].next()
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// stagedSince is the regular files index stages and base does not, with
-// their blob ids and sizes: content a failed attempt staged, which the
-// preflight no longer lists.
-func (e *Engine) stagedSince(ctx context.Context, store, base, index string) ([]treeEntry, error) {
-	was, now, err := e.changedSince(ctx, store, base, index)
+// underAny reports whether path is one of dirs or inside one.
+func underAny(path string, dirs []string) bool {
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		return path == dir || strings.HasPrefix(path, dir+"/")
+	})
+}
+
+// resumeIndex returns the regular files index stages and base does not,
+// with their blob ids: content a failed attempt staged, which the
+// preflight no longer lists. It first puts back what base stages where a
+// failed attempt's git add -A removed it, and every path inside a linked
+// worktree as base has it, since git add -A from base would leave both
+// alone: a tracked file an ignore rule names, restored after its removal
+// was staged, stays tracked, and a linked worktree's files stay out.
+func (e *Engine) resumeIndex(ctx context.Context, checkout, store, base, index string) ([]treeEntry, error) {
+	worktrees, err := e.linkedWorktreeDirs(checkout)
 	if err != nil {
 		return nil, err
 	}
 	var staged []treeEntry
-	var ids strings.Builder
-	for path, entry := range now {
-		if entry.mode != "100644" && entry.mode != "100755" || was[path] == entry {
-			continue
+	var restore []byte
+	err = e.indexChanges(ctx, store, base, index, func(path string, was, now *stagedEntry) error {
+		switch {
+		case underAny(path, worktrees) && was == nil:
+			restore = fmt.Appendf(restore, "0 %s\t%s\x00", now.id, path)
+		case underAny(path, worktrees) || now == nil:
+			restore = fmt.Appendf(restore, "%s %s\t%s\x00", was.mode, was.id, path)
+		case now.mode == "100644" || now.mode == "100755":
+			staged = append(staged, treeEntry{path: path, id: now.id})
 		}
-		staged = append(staged, treeEntry{path: path, id: entry.id})
-		ids.WriteString(entry.id + "\n")
+		return nil
+	})
+	if err != nil || len(restore) == 0 {
+		return staged, err
 	}
-	if len(staged) == 0 {
-		return nil, nil
+	// --index-info replaces a path's file or directory entries with the one
+	// it writes, and removes a path given mode 0.
+	if _, err = e.gitInput(ctx, store, append(e.gitEnv(), "GIT_INDEX_FILE="+index), restore, "update-index", "-z", "--index-info"); err != nil {
+		return nil, err
+	}
+	return staged, nil
+}
+
+// blobSizes sets the size of each entry's blob in store.
+func (e *Engine) blobSizes(ctx context.Context, store string, entries []treeEntry) error {
+	var ids strings.Builder
+	for _, entry := range entries {
+		ids.WriteString(entry.id + "\n")
 	}
 	sizes, err := e.gitInput(ctx, store, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectsize)")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	lines := strings.Split(sizes, "\n")
-	if len(lines) != len(staged) {
-		return nil, fmt.Errorf("gitengine: sizes of the staged blobs of %s: %d of %d", store, len(lines), len(staged))
+	if len(lines) != len(entries) {
+		return fmt.Errorf("gitengine: sizes of the staged blobs of %s: %d of %d", store, len(lines), len(entries))
 	}
-	for i := range staged {
-		if staged[i].size, err = strconv.ParseUint(lines[i], 10, 64); err != nil {
-			return nil, fmt.Errorf("gitengine: size of staged blob %s: %q", staged[i].id, lines[i])
+	for i := range entries {
+		if entries[i].size, err = strconv.ParseUint(lines[i], 10, 64); err != nil {
+			return fmt.Errorf("gitengine: size of staged blob %s: %q", entries[i].id, lines[i])
 		}
 	}
-	return staged, nil
+	return nil
 }
 
 // dropIgnored takes out of index each path that base did not stage and an
@@ -203,28 +334,22 @@ func (e *Engine) stagedSince(ctx context.Context, store, base, index string) ([]
 // not have added it to base. A path under what is no longer a directory,
 // which check-ignore refuses, is left to git add -A, which removes it.
 func (e *Engine) dropIgnored(ctx context.Context, checkout, store, base, index string) error {
-	was, now, err := e.changedSince(ctx, store, base, index)
-	if err != nil {
-		return err
-	}
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	var added []byte
-	for path := range now {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
+	err = e.indexChanges(ctx, store, base, index, func(path string, was, _ *stagedEntry) error {
 		// check-ignore reads each path as a pathspec; ./ keeps a name such
 		// as :(literal)x from parsing as magic.
-		if _, ok := was[path]; !ok && !underNonDirectory(root, path) {
+		if was == nil && !underNonDirectory(root, path) {
 			added = append(append(added, "./"+path...), 0)
 		}
-	}
-	if len(added) == 0 {
 		return nil
+	})
+	if err != nil || len(added) == 0 {
+		return err
 	}
 	call, err := e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects"))
 	if err != nil {

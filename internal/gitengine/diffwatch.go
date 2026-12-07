@@ -848,9 +848,9 @@ func (w *diffWatch) arm(timer *time.Timer, now time.Time) {
 // stats against the recorded base, and publishes run.diff when either moved
 // since the last snapshot.
 func (w *diffWatch) snapshot() {
-	// Polling sees no HEAD event, so HEAD is reported here, before a
-	// snapshot that may fail or wait on the server.
-	if w.polling {
+	// Polling sees no HEAD event, so in a VM HEAD is reported here, before
+	// a snapshot that may fail or wait on the server.
+	if w.polling && w.e.cfg.Relay != nil {
 		ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 		w.checkHead(ctx)
 		cancel()

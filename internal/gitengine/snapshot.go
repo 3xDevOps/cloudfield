@@ -90,7 +90,8 @@ func (e *Engine) snapshotLock(run domain.RunID) *sync.Mutex {
 // read for the next capture of run; only a caller holding run's snapshot
 // lock sets it, so a checkout removal, which deletes them under that lock,
 // cannot race a write. staged, the content index holds that a failed
-// attempt staged (stagedSince), counts beside the files. It returns the
+// attempt staged (resumeIndex), counts beside the files where no listed
+// file replaces it and its path is still a regular file. It returns the
 // regular files it found.
 func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error, keepIDs bool, staged []treeEntry) ([]treeEntry, error) {
 	if err := ctx.Err(); err != nil {
@@ -169,14 +170,29 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	if total > free {
 		return nil, fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
 	}
-	kept := total
+	var retained []treeEntry
 	for _, entry := range staged {
+		if _, listed := seen[entry.path]; listed {
+			continue
+		}
+		if info, statErr := root.Lstat(filepath.FromSlash(entry.path)); statErr != nil || !info.Mode().IsRegular() || underNonDirectory(root, entry.path) {
+			continue
+		}
+		retained = append(retained, entry)
+	}
+	if len(retained) > 0 {
+		if err = e.blobSizes(ctx, filepath.Dir(index), retained); err != nil {
+			return nil, err
+		}
+	}
+	kept := total
+	for _, entry := range retained {
 		kept += entry.size
 	}
 	if kept <= limit {
 		return files, nil
 	}
-	need, found, err := e.lackedEntries(ctx, held, staged)
+	need, found, err := e.lackedEntries(ctx, held, retained)
 	if err != nil {
 		return nil, unanswered(err, limitErr, limit)
 	}
@@ -515,12 +531,12 @@ func (e *Engine) stageSnapshotTreeLocked(step stepContext, run domain.RunID, che
 			}
 		}
 	}()
+	staged, err := e.resumeIndex(next(), checkout, store, base, index)
+	if err != nil {
+		return "", false, err
+	}
 	var files []treeEntry
 	if !held.none() {
-		staged, stagedErr := e.stagedSince(next(), store, base, index)
-		if stagedErr != nil {
-			return "", false, stagedErr
-		}
 		if files, err = e.checkCaptureBounds(next(), run, checkout, index, held, limit, limitErr, true, staged); err != nil {
 			return "", false, err
 		}

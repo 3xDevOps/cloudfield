@@ -78,12 +78,16 @@ func (e *Engine) ClearStaleLocks(key domain.RunID) error {
 // snapshot, whose finished batches stay staged.
 func (e *Engine) FinishWatch(ctx context.Context, key domain.RunID) {
 	e.mu.Lock()
-	w, _ := e.watches[key].(*diffWatch)
+	w := e.watches[key]
+	delete(e.watches, key)
 	e.mu.Unlock()
-	if w != nil {
-		defer context.AfterFunc(ctx, w.cancel)()
+	if w == nil {
+		return
 	}
-	e.stopDiffWatch(key, true)
+	if d, ok := w.(*diffWatch); ok {
+		defer context.AfterFunc(ctx, d.cancel)()
+	}
+	w.stop(true)
 }
 
 // ForgetCheckoutHistory stops the diff watch of key's checkout without a

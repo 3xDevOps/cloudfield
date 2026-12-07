@@ -422,10 +422,13 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	// are slower.
 	arrived, previous := h.waitWholeChange(t, key, files, max(3*time.Minute, time.Duration(files)*3*time.Minute/40000))
 	snapshot := arrived.Sub(start)
-	if copied := copies(previous, arrived); copied.IsZero() {
+	// A failed copy and its retry also begin in the window, so only the
+	// last copy is the record's; a span from the first is an upper bound.
+	if first, last, n := copies(previous, arrived); n == 0 {
 		t.Logf("the server recorded the snapshot of %d files with no object copy seen", files)
 	} else {
-		t.Logf("the server recorded the snapshot of %d files %s after its object copy began", files, arrived.Sub(copied))
+		t.Logf("the server recorded the snapshot of %d files %s after its last object copy began; %d copies began since the previous tree, the first %s before (an upper bound that includes any failed copy and retry delay)",
+			files, arrived.Sub(last), n, arrived.Sub(first))
 	}
 	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
 	start = time.Now()
@@ -599,8 +602,9 @@ func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, with
 // watchServerCopies notes, every 50 ms until the test ends, when each copy
 // of a VM's objects into key's snapshot store on the server begins: its
 // quarantine, objects/tmp_objdir-incoming-*, appears. copies returns the
-// first such begin after from and no later than to, or the zero time.
-func (h *checkoutHost) watchServerCopies(t *testing.T, key string) (copies func(from, to time.Time) time.Time) {
+// first and last such begin after from and no later than to, and how many
+// there were.
+func (h *checkoutHost) watchServerCopies(t *testing.T, key string) (copies func(from, to time.Time) (first, last time.Time, n int)) {
 	t.Helper()
 	objects := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap", "objects")
 	var mu sync.Mutex
@@ -630,16 +634,22 @@ func (h *checkoutHost) watchServerCopies(t *testing.T, key string) (copies func(
 		close(done)
 		<-stopped
 	})
-	return func(from, to time.Time) time.Time {
+	return func(from, to time.Time) (first, last time.Time, n int) {
 		mu.Lock()
 		defer mu.Unlock()
-		var first time.Time
 		for _, at := range seen {
-			if at.After(from) && !at.After(to) && (first.IsZero() || at.Before(first)) {
+			if !at.After(from) || at.After(to) {
+				continue
+			}
+			n++
+			if first.IsZero() || at.Before(first) {
 				first = at
 			}
+			if at.After(last) {
+				last = at
+			}
 		}
-		return first
+		return first, last, n
 	}
 }
 

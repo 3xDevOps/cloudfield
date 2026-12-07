@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +27,11 @@ import (
 // <dir>/swap present, the first batch runs it with sh before git starts;
 // with <dir>/slow.<n> present, batch n sleeps instead of running git, and
 // with <dir>/pace present, every batch first sleeps the seconds it holds.
-// With <dir>/hold present, git add sleeps instead.
+// With <dir>/hold present, git add creates <dir>/adding and sleeps
+// instead, and with <dir>/holdtree present, git write-tree sleeps instead.
+// With <dir>/stream present, git ls-files -z -s holds its output open
+// after writing it, until <dir>/go exists or 10 s pass, which it marks
+// with <dir>/late.
 func batchWrapper(t *testing.T, e *Engine) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,7 +46,18 @@ func batchWrapper(t *testing.T, e *Engine) string {
 	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(`d=%q
 echo "$*" >> "$d/calls"
 case " $* " in
-*" add -A"*) [ -e "$d/hold" ] && exec /bin/sleep 60 ;;
+*" add -A"*) [ -e "$d/hold" ] && : > "$d/adding" && exec /bin/sleep 60 ;;
+*" write-tree"*) [ -e "$d/holdtree" ] && exec /bin/sleep 60 ;;
+*" ls-files -z -s"*)
+	if [ "$1" != %[2]s ] && [ -e "$d/stream" ]; then
+		%[4]q "$@"
+		rc=$?
+		PATH=/usr/bin:/bin
+		i=0
+		while [ ! -e "$d/go" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+		[ -e "$d/go" ] || : > "$d/late"
+		exit $rc
+	fi ;;
 *" update-index --add --remove --ignore-skip-worktree-entries -z --stdin"*)
 	p=$PATH
 	PATH=/usr/bin:/bin
@@ -52,7 +68,7 @@ case " $* " in
 	[ -e "$d/slow.$n" ] && exec sleep 60
 	[ -e "$d/pace" ] && sleep "$(cat "$d/pace")"
 	PATH=$p
-	if [ "$1" = %s ]; then %q "$@" < "$d/in.$n"; else %q "$@" < "$d/in.$n"; fi
+	if [ "$1" = %[2]s ]; then %[3]q "$@" < "$d/in.$n"; else %[4]q "$@" < "$d/in.$n"; fi
 	rc=$?
 	PATH=/usr/bin:/bin
 	echo "$n $(tr -cd '\000' < "$d/in.$n" | wc -c) $rc" >> "$d/batches"
@@ -468,15 +484,26 @@ func TestFinishWatchEndsWithItsContext(t *testing.T) {
 	}
 	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
 	writeGitFile(t, filepath.Join(dir, "hold"), "")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	start := time.Now()
-	e.FinishWatch(ctx, run)
-	if took := time.Since(start); took > 20*time.Second {
-		t.Fatalf("FinishWatch with a 1 s context took %s while git add was held for 60 s", took)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		e.FinishWatch(ctx, run)
+	}()
+	for wait := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "adding")); err == nil {
+			break
+		}
+		if time.Now().After(wait) {
+			t.Fatal("the last snapshot did not reach git add within 30 s")
+		}
 	}
-	if !strings.Contains(calls(t, dir), "add -A") {
-		t.Fatal("the last snapshot never reached git add")
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("FinishWatch did not return within 20 s of its context ending, while git add was held for 60 s")
 	}
 	lock := e.snapshotLock(run)
 	if !lock.TryLock() {
@@ -833,9 +860,6 @@ func TestAStaleIndexLockDoesNotStopAFirstCapture(t *testing.T) {
 	}
 }
 
-// The locks a git killed at its step's end leaves on the snapshot's refs,
-// and packed-refs.lock, stop neither the next snapshot nor the server's
-
 // Taking out what an ignore rule leaves out ends with its step.
 func TestDropIgnoredEndsWithItsStep(t *testing.T) {
 	run := domain.RunID("run-drop-ignored-step")
@@ -861,8 +885,6 @@ func TestDropIgnoredEndsWithItsStep(t *testing.T) {
 		t.Fatalf("dropIgnored past its step's end returned %v, want the deadline", err)
 	}
 }
-
-// An init killed with its step, which leaves config.lock and HEAD.lock,
 
 // headRelay reports each HEAD the watch sends, and holds a snapshot with a
 // tree until its context ends while hold is set.
@@ -983,5 +1005,213 @@ func TestAVMSnapshotThatNeedsSeveralAttemptsCompletes(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("no tree recorded after %d failed attempts and %d staging batches", failed, batchesStarted(t, dir))
 		}
+	}
+}
+
+// Comparing the staging index with its base reads both listings as git
+// writes them, so its memory does not grow with the index.
+func TestIndexChangesReadsTheListingsAsGitWritesThem(t *testing.T) {
+	run := domain.RunID("run-index-stream")
+	e, checkout := gitFilesCheckout(t, "ws-index-stream", run)
+	// The change sorts first: a listing's last entry is known to be one
+	// path's last only at its end.
+	writeOld(t, filepath.Join(checkout, "zz.txt"), []byte("zz\n"))
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, base, err := e.keptIndex(t.Context(), store, checkout, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "0new.txt"), []byte("new\n"))
+	if err = e.stageBatches(sameContext(t.Context()), checkout, index, []treeEntry{{path: "0new.txt", size: 4}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "stream"), "")
+	var changed []string
+	err = e.indexChanges(t.Context(), store, base, index, func(path string, _, _ *stagedEntry) error {
+		changed = append(changed, path)
+		writeGitFile(t, filepath.Join(dir, "go"), "")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(changed, []string{"0new.txt"}) {
+		t.Fatalf("changed paths = %q, want 0new.txt", changed)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "late")); err == nil {
+		t.Fatal("the change was seen only after git ended its listing")
+	}
+}
+
+// A tracked file an ignore rule names, whose removal a cut-short attempt
+// staged and which is back before the next attempt, stays in the tree, as
+// git add -A alone keeps it.
+func TestARestoredIgnoredFileStaysTracked(t *testing.T) {
+	run := domain.RunID("run-restored-ignored")
+	e, checkout := gitFilesCheckout(t, "ws-restored-ignored", run)
+	writeOld(t, filepath.Join(checkout, "keep.log"), []byte("kept\n"))
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, ".gitignore"), []byte("*.log\n"))
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	plain := copyIndex(t, e, run)
+	if err := os.Remove(filepath.Join(checkout, "keep.log")); err != nil {
+		t.Fatal(err)
+	}
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "holdtree"), "")
+	e.snapshotStep = 3 * time.Second
+	if _, err := snapshotOnce(t, e, run, checkout); err == nil {
+		t.Fatal("an attempt whose git write-tree was cut short succeeded")
+	}
+	if !strings.Contains(calls(t, dir), "add -A") {
+		t.Fatal("the cut-short attempt never ran git add -A")
+	}
+	if err := os.Remove(filepath.Join(dir, "holdtree")); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "keep.log"), []byte("kept\n"))
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want || !treeHolds(t, e, run, tree, "keep.log") {
+		t.Fatalf("tree after keep.log came back = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+}
+
+// A file a cut-short attempt staged counts as it is now: once when it was
+// replaced, and not at all when it was removed.
+func TestAFileACutShortAttemptStagedCountsAsItIsNow(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+	}{{"replaced", "a.bin"}, {"removed", "b.bin"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := domain.RunID("run-staged-" + tc.name)
+			e, checkout := gitFilesCheckout(t, domain.WorkspaceID("ws-staged-"+tc.name), run)
+			if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+				t.Fatal(err)
+			}
+			const limit = 1 << 20
+			random := func() []byte {
+				data := make([]byte, 700<<10)
+				if _, err := rand.Read(data); err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			writeOld(t, filepath.Join(checkout, "a.bin"), random())
+			dir := batchWrapper(t, e)
+			writeGitFile(t, filepath.Join(dir, "hold"), "")
+			e.snapshotStep = 3 * time.Second
+			stage := func() error {
+				lock := e.snapshotLock(run)
+				lock.Lock()
+				defer lock.Unlock()
+				_, _, err := e.stageSnapshotTreeLocked(e.steps(t.Context()), run, checkout, limit, ErrEvidenceStorageLimit)
+				return err
+			}
+			if err := stage(); err == nil || errors.Is(err, ErrEvidenceStorageLimit) {
+				t.Fatalf("the attempt with git add -A held = %v, want it cut short", err)
+			}
+			if err := os.Remove(filepath.Join(dir, "hold")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(checkout, "a.bin")); err != nil {
+				t.Fatal(err)
+			}
+			writeOld(t, filepath.Join(checkout, tc.path), random())
+			if err := stage(); err != nil {
+				t.Fatalf("staging 700 KiB in place of what a cut-short attempt staged, over a %d-byte limit: %v", limit, err)
+			}
+		})
+	}
+}
+
+// A path a cut-short attempt staged where a linked worktree now stands is
+// not in the tree, as git add -A alone leaves a linked worktree out.
+func TestAPathUnderANewLinkedWorktreeIsNotKept(t *testing.T) {
+	run := domain.RunID("run-worktree-late")
+	e, checkout := gitFilesCheckout(t, "ws-worktree-late", run)
+	if _, err := snapshotOnce(t, e, run, checkout); err != nil {
+		t.Fatal(err)
+	}
+	writeOld(t, filepath.Join(checkout, "dir", "x.txt"), []byte("x\n"))
+	plain := copyIndex(t, e, run)
+	dir := batchWrapper(t, e)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	e.snapshotStep = 3 * time.Second
+	if _, err := snapshotOnce(t, e, run, checkout); err == nil {
+		t.Fatal("an attempt whose git add -A was cut short succeeded")
+	}
+	if !slices.ContainsFunc(batchesRun(t, dir), func(b batch) bool { return slices.Contains(batchPaths(t, dir, b.n), "dir/x.txt") }) {
+		t.Fatal("no batch of the failed attempt staged dir/x.txt")
+	}
+	if err := os.Remove(filepath.Join(dir, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(checkout, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, checkout, "worktree", "add", "-q", "--detach", filepath.Join(checkout, "dir"))
+	tree, err := snapshotOnce(t, e, run, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := plainTree(t, e, checkout, plain); tree != want || treeHolds(t, e, run, tree, "dir/x.txt") {
+		t.Fatalf("tree after dir became a linked worktree = %s, want %s, the tree of git add -A alone", tree, want)
+	}
+}
+
+// orderBus records the type of each payload published.
+type orderBus struct {
+	events.Bus
+	mu    sync.Mutex
+	kinds []string
+}
+
+func (b *orderBus) Publish(_ context.Context, ev events.Event) (events.Event, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.kinds = append(b.kinds, fmt.Sprintf("%T", ev.Payload))
+	return ev, nil
+}
+
+// On the server's disk a polling watch publishes its run.diff before a
+// moved HEAD, so a slow branch publish does not hold the diff back.
+func TestAPollingWatchOnTheServersDiskPublishesTheDiffFirst(t *testing.T) {
+	run := domain.RunID("run-disk-order")
+	e, checkout := gitFilesCheckout(t, "ws-disk-order", run)
+	bus := &orderBus{}
+	e.cfg.Bus = bus
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, filepath.Join(checkout, "new.txt"), "new\n")
+	gitFileTest(t, checkout, "add", "new.txt")
+	gitFileTest(t, checkout, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-q", "-m", "new")
+	writeGitFile(t, filepath.Join(checkout, "more.txt"), "more\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := &diffWatch{e: e, run: run, checkout: checkout, base: meta.Base, baseBranch: "main", ctx: ctx, cancel: cancel, polling: true}
+	w.snapshot()
+	bus.mu.Lock()
+	kinds := slices.Clone(bus.kinds)
+	bus.mu.Unlock()
+	diff := slices.Index(kinds, "events.RunDiffPayload")
+	branch := slices.Index(kinds, "events.GitBranchPayload")
+	if diff < 0 || branch < 0 || branch < diff {
+		t.Fatalf("published %q, want the run.diff before the moved branch", kinds)
 	}
 }

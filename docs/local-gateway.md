@@ -2318,18 +2318,25 @@ counted the same way); in a VM session both bound every file. These limits do
 not evict history.
 A watch snapshot has 30 seconds on the server's disk and 60 seconds in a VM,
 where it also waits for the server to record it; each staging step within it
-has 30 seconds. Staging runs `git update-index` over the changed files the
+has 30 seconds. A VM's watch that polls, seeing no HEAD events, first checks
+HEAD under its own 30 seconds, so its snapshot can take 90 seconds in all.
+Staging runs `git update-index` over the changed files the
 size check listed, at most 1,000 files or 16 MiB a batch, then one
 `git add -A` stages removals, nested repositories and anything that changed
 since the listing. The staging index keeps every batch that finished, so the
 next attempt continues where a cut-short one stopped; a refusal for size
-discards it. The size check counts what cut-short attempts staged too, and a
+discards it. Before it continues, a removal a cut-short attempt staged, and
+any path inside a linked worktree, go back to what the last recorded
+snapshot staged. The size check counts what cut-short attempts staged and
+the checkout still holds unchanged, and a
 file they staged that an ignore rule now names is unstaged before
 `git add -A`. Only an attempt that runs to its end records a tree. In a VM
 session the server computes the file stats from the tree, so the VM computes
 none. The server records a VM's snapshot within one 30-second limit: 18.9
-seconds for 40,000 changed files and a 100 MiB file on an Azure D4s_v4, so a
-much larger change set can still pass that limit.
+seconds for 40,000 changed files and a 100 MiB file on an Azure D4s_v4. A
+change set the server cannot record within 30 seconds fails that record on
+every retry, so no snapshot of it is recorded until the server's record
+gets limits per step.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
