@@ -20,9 +20,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
+
+func TestMain(m *testing.M) {
+	serverunit.AliasResolves = func() bool { return false }
+	os.Exit(m.Run())
+}
 
 // env is one service under test with everything the real one talks to
 // stubbed: a release server on localhost, two throwaway binaries in a temp
