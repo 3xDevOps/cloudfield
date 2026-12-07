@@ -448,10 +448,17 @@ describe('an agent permission request on Needs you', () => {
     const { respond } = spies()
     respond.mockRejectedValue(new Error('run.input.respond: no answer'))
     const cards = await show(permission())
-    let release = () => {}
-    vi.mocked(api.attentionList).mockImplementation(() => new Promise((resolve) => {
-      release = () => resolve({ items: [permission()] })
-    }))
+    const held: (() => void)[] = []
+    let released = false
+    // Every read settles: one left pending holds refreshAttention's single in-flight read for 15 s and keeps
+    // the next cases' lists empty. The shell's 250 ms list throttle may start a read before or after release.
+    vi.mocked(api.attentionList).mockImplementation(() => released
+      ? Promise.resolve({ items: [permission()] })
+      : new Promise((resolve) => { held.push(() => resolve({ items: [permission()] })) }))
+    const release = () => {
+      released = true
+      held.forEach((resolve) => resolve())
+    }
     fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
     expect((await cards.findByRole('alert')).textContent).toBe('run.input.respond: no answer')
     await waitFor(() => expect(cards.getByRole('button', { name: 'Yes' })).toHaveProperty('disabled', true))
@@ -529,8 +536,7 @@ describe('an agent permission request on Needs you', () => {
     respond.mockRejectedValue(new Error('run.input.respond: no answer'))
     const cards = await show(permission())
     const reads: (() => void)[] = []
-    // A third read, which the shell's 250 ms list throttle starts on a slow runner, must settle: one left
-    // pending holds refreshAttention's single in-flight read for 15 s and keeps the next cases' lists empty.
+    // A third read, which the shell's 250 ms list throttle may start, must settle, as above.
     vi.mocked(api.attentionList).mockImplementation(() => reads.length < 2
       ? new Promise((resolve) => { reads.push(() => resolve({ items: [permission()] })) })
       : Promise.resolve({ items: [permission()] }))
