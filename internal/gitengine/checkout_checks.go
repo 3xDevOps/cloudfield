@@ -260,7 +260,7 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), repo, store)
 		cancel()
 		e.checkTurns.release(c)
-		if checkErr != nil && packCtx.Err() != nil && ctx.Err() == nil {
+		if checkErr != nil && errors.Is(packCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			checkErr = fmt.Errorf("gitengine: the check of the %d-byte pack passed its %s limit: %w", p.info.Size(), limit, checkErr)
 		}
 		if checkErr != nil && (ctx.Err() != nil || errors.Is(checkErr, ErrSnapshotStorageLimit)) {

@@ -958,7 +958,7 @@ func TestAPackWithABadTreeEntryIsRefused(t *testing.T) {
 	entry := func(name string) string { return "100644 " + name + "\x00" + string(blob) }
 	bad := rawObject(t, checkout, "tree", entry("b.txt")+entry("a.txt"))
 	packLoose(t, checkout, bad)
-	if _, err = checkedGit(t, e, checkout, "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "treeNotSorted") {
+	if _, err = checkedGit(t, e, checkout, "cat-file", "-t", bad); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "treeNotSorted") || strings.Contains(err.Error(), "passed its") {
 		t.Fatalf("cat-file -t %s = %v, want the check's treeNotSorted", bad, err)
 	}
 }
