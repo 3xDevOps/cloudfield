@@ -529,7 +529,11 @@ describe('an agent permission request on Needs you', () => {
     respond.mockRejectedValue(new Error('run.input.respond: no answer'))
     const cards = await show(permission())
     const reads: (() => void)[] = []
-    vi.mocked(api.attentionList).mockImplementation(() => new Promise((resolve) => { reads.push(() => resolve({ items: [permission()] })) }))
+    // A third read, which the shell's 250 ms list throttle starts on a slow runner, must settle: one left
+    // pending holds refreshAttention's single in-flight read for 15 s and keeps the next cases' lists empty.
+    vi.mocked(api.attentionList).mockImplementation(() => reads.length < 2
+      ? new Promise((resolve) => { reads.push(() => resolve({ items: [permission()] })) })
+      : Promise.resolve({ items: [permission()] }))
     void refreshAttention()
     fireEvent.click(cards.getByRole('button', { name: 'Always allow in this session' }))
     expect(await cards.findByRole('alert')).toBeDefined()
