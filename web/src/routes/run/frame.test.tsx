@@ -622,6 +622,34 @@ describe('switching the mode from More', () => {
   })
 })
 
+it('switches subscriptions from a Standard terminal using its control lease', async () => {
+  useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
+  const choice = { account_member_id: alice.id, login: 'lgn-work', label: 'Alice (work)' }
+  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([choice])
+  vi.mocked(api.runSubscriptionSwitch).mockResolvedValueOnce(run({ account_login: choice.login, account_login_name: 'work' }))
+  open({ mode: 'tui' }, 'terminal')
+  await waitFor(() => expect(StubSocket.last()).toBeDefined())
+  attached(true)
+
+  const more = screen.getByRole('button', { name: 'More' })
+  more.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Switch subscription…' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Switch subscription' }))
+  const select = await dialog.findByRole('combobox', { name: 'New subscription' })
+  await waitFor(() => expect(select.hasAttribute('disabled')).toBe(false))
+  select.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(await screen.findByRole('option', { name: choice.label }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Switch subscription' }))
+
+  await waitFor(() => expect(api.runSubscriptionSwitch).toHaveBeenCalledWith('run_1', choice, {
+    control_session_id: expect.any(String),
+    control_generation: 3,
+  }))
+  await waitFor(() => expect(document.activeElement).toBe(more))
+})
+
 describe('the header primary action', () => {
   it('sends a Standard permission to the terminal', () => {
     open({ status: 'needs-attention', pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'permission' }] }, 'session')

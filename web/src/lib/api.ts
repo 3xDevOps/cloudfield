@@ -586,6 +586,12 @@ export interface DictationStreamResult {
   tentative: string
 }
 
+export interface RunSubscription {
+  account_member_id: string
+  login: string
+  label: string
+}
+
 export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
@@ -822,6 +828,10 @@ export const api = {
     }),
   runACPItem: (runID: string, seq: number) =>
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
+  runSubscriptionList: (runID: string) =>
+    call<{ subscriptions: RunSubscription[] }>('run.subscription.list', { run_id: runID }).then((r) => r.subscriptions),
+  runSubscriptionSwitch: (runID: string, { account_member_id, login }: RunSubscription, lease?: SessionLease) =>
+    call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
   /** acknowledged: the boot_error of the run.close_check warning the person was shown. */

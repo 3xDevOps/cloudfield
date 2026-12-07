@@ -114,6 +114,11 @@ func LoginProblem(agent string, data []byte, now time.Time) string {
 	return cred.err
 }
 
+// CodexSubscriptionProblem reports why a saved Codex login cannot use a subscription.
+func CodexSubscriptionProblem(data []byte) string {
+	return parseCodexCredential(data, nil, time.Time{}).err
+}
+
 func parseCodexCredential(data []byte, readErr error, _ time.Time) credential {
 	if readErr != nil {
 		return credential{status: "unavailable", err: "credential file unavailable", fingerprint: fingerprint("codex-read-error")}

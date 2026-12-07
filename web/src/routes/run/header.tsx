@@ -35,6 +35,7 @@ import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
 import { useModeSwitch } from '@/routes/run/mode-switch'
+import { useSubscriptionSwitch } from '@/routes/run/subscription-switch'
 import { PresenceControls, PresenceErrors } from '@/routes/run/multiplayer-controls'
 import { useOpenInEditor } from '@/routes/run/open-in-editor'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
@@ -415,6 +416,7 @@ export function RunHeader({
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const primary = usePrimaryAction(run, view, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
+  const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const pullRequest = useRunPullRequest(run, agent, agentName)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
@@ -424,6 +426,7 @@ export function RunHeader({
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
     ...(modeSwitch.item ? [modeSwitch.item] : []),
+    ...(subscriptionSwitch.item ? [subscriptionSwitch.item] : []),
     ...(editor.item ? [editor.item] : []),
     ...childRunsItems,
     { id: 'captures', label: 'Captures…', Icon: Camera, onSelect: onCaptures },
@@ -432,6 +435,7 @@ export function RunHeader({
   const dialogs = (
     <>
       {modeSwitch.dialog}
+      {subscriptionSwitch.dialog}
       {pullRequest.panel}
       {editor.dialog}
     </>

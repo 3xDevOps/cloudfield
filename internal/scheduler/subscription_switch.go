@@ -1,0 +1,232 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/quota"
+)
+
+type Subscription struct {
+	Account domain.Account
+	Label   string
+}
+
+func (s *Scheduler) subscriptionRun(ctx context.Context, id domain.RunID, owner domain.MemberID) (*domain.Run, error) {
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case run.MemberID != owner:
+		return nil, fmt.Errorf("%w: only the session owner can switch subscriptions", permissions.ErrDenied)
+	case run.HomeMemberID == "" || (run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI) ||
+		(run.Harness != "claude" && run.Harness != "codex"):
+		return nil, fmt.Errorf("%w: this session cannot switch subscriptions", ErrInvalidTransition)
+	case run.Status != domain.RunRunning && run.Status != domain.RunNeedsAttention:
+		return nil, fmt.Errorf("%w: the session is not running", ErrInvalidTransition)
+	}
+	return run, nil
+}
+
+func (s *Scheduler) SubscriptionChoices(ctx context.Context, id domain.RunID, owner domain.MemberID) ([]Subscription, error) {
+	run, err := s.subscriptionRun(ctx, id, owner)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := s.cfg.Store.ListAccountOwners(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	members := []domain.MemberID{owner}
+	for _, member := range owners {
+		if !member.Pending {
+			members = append(members, member.ID)
+		}
+	}
+	choices := []Subscription{}
+	for _, member := range members {
+		if _, err := fallback.ResolveLaunchAccountIn(ctx, s.cfg.Store, owner, string(member), runWorkspaces(run)); err != nil {
+			if errors.Is(err, permissions.ErrDenied) {
+				continue
+			}
+			return nil, err
+		}
+		logins, err := s.cfg.Store.ListAgentLogins(ctx, member, run.Harness)
+		if err != nil {
+			return nil, err
+		}
+		if len(logins) == 0 {
+			logins = []domain.AgentLogin{{ID: domain.DefaultLogin, Shared: true, Automatic: true}}
+		}
+		for _, login := range logins {
+			if owner != member && (!login.Shared || !login.Automatic) {
+				continue
+			}
+			account := domain.Account{Member: member, Login: loginOf(login.ID)}
+			if account == run.Account() {
+				continue
+			}
+			if err := s.checkSubscription(ctx, run, account); err != nil {
+				continue
+			}
+			choices = append(choices, Subscription{Account: account, Label: s.accountLabel(ctx, account, run.Harness)})
+		}
+	}
+	return choices, nil
+}
+
+func (s *Scheduler) checkSubscription(ctx context.Context, run *domain.Run, account domain.Account) error {
+	if err := s.checkRunReach(ctx, run); err != nil {
+		return err
+	}
+	workspaces := runWorkspaces(run)
+	members := slices.Compact([]domain.MemberID{run.MemberID, run.HomeMember(), runLauncher(run)})
+	for _, member := range members {
+		if err := fallback.ResolveLoginShared(ctx, s.cfg.Store, member, account, run.Harness, workspaces); err != nil {
+			return err
+		}
+	}
+	if slices.ContainsFunc(members, func(member domain.MemberID) bool { return member != account.Member }) {
+		logins, err := s.cfg.Store.ListAgentLogins(ctx, account.Member, run.Harness)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(logins, func(login domain.AgentLogin) bool {
+			return loginOf(login.ID) == account.Login && !login.Automatic
+		}) {
+			return fmt.Errorf("%w: the login is off for automatic use", permissions.ErrDenied)
+		}
+	}
+	if run.ParentRunID != "" && !run.Detached {
+		settings, err := s.cfg.Store.ChildSettings(ctx, run.MemberID)
+		if err != nil {
+			return err
+		}
+		if settings.Off.Covers(run.Harness, account.Member) {
+			return fmt.Errorf("%w: that account is off for subsessions", permissions.ErrDenied)
+		}
+	}
+	if payer, err := s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, run.Mode); err != nil {
+		return err
+	} else if payer != "" {
+		return fmt.Errorf("the selected login would not pay: %s", payer)
+	}
+	refusal, err := s.loginRefusal(ctx, run.HomeMember(), account, run.Harness, run.Permission == domain.PermissionIsolated)
+	if err != nil {
+		return err
+	}
+	if refusal != "" {
+		return errors.New(refusal)
+	}
+	if err := s.checkSubscriptionCredential(ctx, run, account); err != nil {
+		return err
+	}
+	allowed, err := s.FallbackLaunchable(ctx, run.HomeMember(), run.AccountMember(), account, run.Harness, run.Mode, run.Permission)
+	if err == nil && !allowed {
+		return errors.New("the login cannot run this agent in the session")
+	}
+	return err
+}
+
+func (s *Scheduler) checkSubscriptionCredential(ctx context.Context, run *domain.Run, account domain.Account) error {
+	switch {
+	case account.Login.Added():
+		perUse, err := s.LoginPerUse(ctx, run.HomeMember(), account, run.Harness)
+		if err != nil {
+			return err
+		}
+		if perUse {
+			return errors.New("the login is billed per use")
+		}
+	case s.cfg.Homes != nil && run.Harness == "claude":
+		identity, err := s.cfg.Homes.DefaultIdentity(account.Member, run.Harness)
+		if err != nil {
+			return err
+		}
+		if identity.Kind != memberhome.LoginSubscription {
+			return errors.New("the login does not hold a subscription")
+		}
+	case s.cfg.Homes != nil && run.Harness == "codex":
+		file := quota.LoginFile(run.Harness)
+		found, err := s.cfg.Homes.LoginFound(account.Member, []string{file})
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("the login is signed out")
+		}
+		data, err := s.cfg.Homes.ReadCredential(account.Member, file, maxSignInBytes)
+		if err != nil {
+			return err
+		}
+		if problem := quota.CodexSubscriptionProblem(data); problem != "" {
+			return fmt.Errorf("~/%s: %s", file, problem)
+		}
+	}
+	return nil
+}
+
+func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, owner domain.MemberID, target domain.Account, admit func(func() error) error) error {
+	if _, err := s.subscriptionRun(ctx, id, owner); err != nil {
+		return err
+	}
+	awake, err := s.holdAwake(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer awake()
+
+	s.mu.Lock()
+	entry := s.runs[id]
+	s.mu.Unlock()
+	if entry == nil {
+		return fmt.Errorf("%w: the session has no live sandbox", ErrInvalidTransition)
+	}
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return err
+	}
+	err = admit(func() error {
+		run, err := s.subscriptionRun(ctx, id, owner)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.usageMovableLocked(entry, run.Mode == domain.LaunchTUI) || entry.finalizing || entry.moving || entry.exitObserved || entry.accountSwap != nil {
+			return fmt.Errorf("%w: the session cannot switch subscriptions in its current state", ErrInvalidTransition)
+		}
+		if err := s.superCtx.Err(); err != nil {
+			return err
+		}
+		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+		s.wg.Add(1)
+		return nil
+	})
+	entry.lifecycleMu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer s.wg.Done()
+	moveCtx, cancel := context.WithTimeout(s.superCtx, protocol.RunSubscriptionSwitchTimeout)
+	defer cancel()
+	outcome, reason := s.moveAccount(moveCtx, entry, accountMove{target: target, actor: owner})
+	switch outcome {
+	case usageContinued:
+		return nil
+	case usageShutdown:
+		return s.superCtx.Err()
+	case usageFailed:
+		s.finalizeWithReason(entry, reason)
+	default:
+		s.releaseAccountMove(moveCtx, entry)
+	}
+	return fmt.Errorf("%w: %s", ErrInvalidTransition, reason)
+}

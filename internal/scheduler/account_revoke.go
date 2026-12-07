@@ -44,6 +44,8 @@ type accountMove struct {
 	revoked    bool
 	offLogin   string
 	restricted bool
+	target     domain.Account
+	actor      domain.MemberID
 }
 
 var (
@@ -53,6 +55,8 @@ var (
 
 func (m accountMove) segment() string {
 	switch {
+	case m.actor != "":
+		return store.RunAccountManualReason
 	case m.revoked:
 		return revokedSegment
 	case m.restricted:
@@ -64,6 +68,8 @@ func (m accountMove) segment() string {
 // because says why the run left from's account.
 func (m accountMove) because(from string) string {
 	switch {
+	case m.actor != "":
+		return "the session owner switched subscriptions"
 	case m.offLogin != "":
 		return m.offLogin
 	case m.revoked:
@@ -78,6 +84,8 @@ func (m accountMove) because(from string) string {
 // whose move off it failed.
 func (m accountMove) stopped(from string) string {
 	switch {
+	case m.actor != "":
+		return "Switch subscription: "
 	case m.offLogin != "":
 		return loginRevokedReason + m.offLogin + "; "
 	case m.revoked:
@@ -88,6 +96,10 @@ func (m accountMove) stopped(from string) string {
 
 func (m accountMove) cannotContinue(from, cause string) string {
 	return m.stopped(from) + "cannot continue on another account: " + cause
+}
+
+func (m accountMove) shouldContinue(run *domain.Run) bool {
+	return m.actor == "" || run.Activity == domain.ActivityWorking || run.Activity == domain.ActivityNeedsYou
 }
 
 func (m accountMove) continuation(from, to string) string {
@@ -277,44 +289,7 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 		if err != nil {
 			slog.Warn("scheduler: recheck the session's account share", "run", entry.runID, "error", err)
 		}
-		// The claim may have held back the agent's usage limit, handled now
-		// as if it were reported now, or kept a move that just ended from
-		// sending its continuation. The limit's move sends an owed
-		// continuation itself when no account takes the session.
-		finalized, limit := s.releaseMoveClaim(entry)
-		s.mu.Lock()
-		acp := entry.acp
-		// A report the run accepted since the release is newer.
-		replay := limit != nil && entry.usageReplay == limit
-		if replay && acp && !finalized {
-			entry.usageReplay = nil
-			s.setUsageLimitLocked(entry, limit.Reason)
-		}
-		s.mu.Unlock()
-		switch {
-		case finalized:
-		case limit != nil && acp && replay:
-			s.resumeUsageMove(entry)
-		case limit != nil && acp:
-			s.clearUsageLimit(entry)
-		case limit != nil:
-			current := func(e *supervised) bool { return e.usageReplay == limit }
-			taken, rerr := s.continueTerminalRun(ctx, entry.runID, *limit, current)
-			if !taken && rerr == nil {
-				var newSession *supervised
-				newSession, rerr = s.applyAgentReportIf(ctx, entry.runID, *limit, current)
-				if newSession != nil {
-					s.recordAgentSession(ctx, newSession)
-				}
-			}
-			if rerr != nil {
-				slog.Warn("scheduler: report the usage limit a revoke recheck held", "run", entry.runID, "error", rerr)
-			}
-		default:
-			if swap := s.acp.owedContinuation(entry); swap != nil {
-				s.goMove(func() { s.acp.sendContinuation(entry, swap) })
-			}
-		}
+		s.releaseAccountMove(ctx, entry)
 		return
 	}
 	if reachErr := s.checkRunReach(ctx, run); errors.Is(reachErr, permissions.ErrDenied) || errors.Is(reachErr, store.ErrNotFound) {
@@ -355,6 +330,47 @@ func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 		return
 	}
 	s.stopRevoked(ctx, entry, reason)
+}
+
+func (s *Scheduler) releaseAccountMove(ctx context.Context, entry *supervised) {
+	// The claim may have held back the agent's usage limit, handled now
+	// as if it were reported now, or kept a move that just ended from
+	// sending its continuation. The limit's move sends an owed
+	// continuation itself when no account takes the session.
+	finalized, limit := s.releaseMoveClaim(entry)
+	s.mu.Lock()
+	acp := entry.acp
+	// A report the run accepted since the release is newer.
+	replay := limit != nil && entry.usageReplay == limit
+	if replay && acp && !finalized {
+		entry.usageReplay = nil
+		s.setUsageLimitLocked(entry, limit.Reason)
+	}
+	s.mu.Unlock()
+	switch {
+	case finalized:
+	case limit != nil && acp && replay:
+		s.resumeUsageMove(entry)
+	case limit != nil && acp:
+		s.clearUsageLimit(entry)
+	case limit != nil:
+		current := func(e *supervised) bool { return e.usageReplay == limit }
+		taken, rerr := s.continueTerminalRun(ctx, entry.runID, *limit, current)
+		if !taken && rerr == nil {
+			var newSession *supervised
+			newSession, rerr = s.applyAgentReportIf(ctx, entry.runID, *limit, current)
+			if newSession != nil {
+				s.recordAgentSession(ctx, newSession)
+			}
+		}
+		if rerr != nil {
+			slog.Warn("scheduler: report the usage limit an account move held", "run", entry.runID, "error", rerr)
+		}
+	default:
+		if swap := s.acp.owedContinuation(entry); swap != nil {
+			s.goMove(func() { s.acp.sendContinuation(entry, swap) })
+		}
+	}
 }
 
 // stopRevoked stops the claimed run's container, which still mounts the
