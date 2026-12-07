@@ -344,7 +344,15 @@ func TestAFailedStopAfterItsCommitLeavesTheStoppedVMToBoot(t *testing.T) {
 	}
 	recovered := e.newScheduler(t, vr, newFakePTY())
 	detached := errors.New("handed off meanwhile")
-	if err := recovered.StopForParent(t.Context(), run.ID, "run-parent", func() error { return detached }); !errors.Is(err, detached) {
+	// The first check, before the commit, passes; the re-check after it fails.
+	var checks atomic.Int32
+	allowed := func() error {
+		if checks.Add(1) == 1 {
+			return nil
+		}
+		return detached
+	}
+	if err := recovered.StopForParent(t.Context(), run.ID, "run-parent", allowed); !errors.Is(err, detached) {
 		t.Fatalf("stop of a child handed off meanwhile = %v, want %v", err, detached)
 	}
 	if got := e.git.commitsFor(run.ID); len(got) != 1 {
