@@ -493,8 +493,10 @@ The hourly try, and the one at start, publish exactly that commit, never
 a later HEAD of the checkout, under the same bound and the same rules for
 a branch a member moved or deleted. A failed commit is tried again, commit
 then publish, only while the session's checkout is a directory on the
-server; a VM's is committed by the boot that captures its work. A failed
-commit's error stays until a commit succeeds; then the publish after it
+server; a VM's is committed by the boot that captures its work. Once
+checkout cleanup has removed a server checkout, its failed commit is no
+longer tried, and the timeline says so. A failed
+commit's error stays until a commit succeeds or the checkout is gone; then the publish after it
 decides what the session keeps: nothing once the branch is published, or
 the publish's own refusal or error. A failed publish's error goes with
 the next publish that succeeds.

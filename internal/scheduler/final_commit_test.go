@@ -545,6 +545,40 @@ func holdLock(t *testing.T, path string) func() {
 	}
 }
 
+// A failed final commit whose checkout checkout cleanup removed is no
+// longer tried: the row goes with a note that says so.
+func TestAFailedFinalCommitOfAGoneCheckoutIsDropped(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	seed(e.ws.ID)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "checkout goes", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(run.Worktree, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	holdLock(t, filepath.Join(runGit(t, run.Worktree, "rev-parse", "--absolute-git-dir"), "refs", "heads", run.Branch+".lock"))
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCommitFailed {
+		t.Fatalf("rows %+v, want the failed commit", rows)
+	}
+	if err = e.sched.cfg.Git.RemoveRunCheckout(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	e.retryNow(t, run.ID)
+	if rows := e.refusals(t, run.ID); len(rows) != 0 {
+		t.Fatalf("rows after the checkout went = %+v, want none", rows)
+	}
+	if note := timelineNote(t, sub, run.ID, run.Branch); !strings.HasPrefix(note, "Cloudfield no longer tries to publish branch ") {
+		t.Fatalf("the timeline says %q, want that the branch is no longer tried", note)
+	}
+}
+
 // An extra repository's failed publish is kept with that repository's
 // workspace, so a retry after checkout cleanup published the commit and
 // removed the checkout finds it on the extra's branch.

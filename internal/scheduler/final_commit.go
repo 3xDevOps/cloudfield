@@ -157,12 +157,8 @@ func boundedError(err error) string {
 }
 
 // retryFailedCommit commits and publishes again the work of ended run,
-// whose final commit failed, while its checkout is on the server; the row
-// stays otherwise.
+// whose final commit failed and whose checkout is on the server.
 func (s *Scheduler) retryFailedCommit(ctx context.Context, r *domain.Run) {
-	if !s.cfg.Git.HostCheckout(r.ID) {
-		return
-	}
 	msg := "wip: "
 	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
 		msg = completedCommitPrefix

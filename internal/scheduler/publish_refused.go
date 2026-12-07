@@ -167,9 +167,10 @@ func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 // retryRefusedPublish publishes again each of rows, the unpublished
 // branches of run, while it stays ended: a failed publish's at the commit
 // it recorded, and a failed final commit's after committing again
-// (retryFailedCommit). A branch a member moved or deleted gets its own
-// outcome, logged when it is first found; a failed one that fails again
-// keeps the new error.
+// (retryFailedCommit) while the checkout is on the server; once it is
+// gone, the failed commit's row goes. A branch a member moved or deleted
+// gets its own outcome, logged when it is first found; a failed one that
+// fails again keeps the new error.
 func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, rows []domain.PublishRefusal) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -181,14 +182,18 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	if !r.Status.Terminal() || elsewhere(r) {
 		return
 	}
+	host := s.cfg.Git.HostCheckout(r.ID)
 	recommitted := false
 	for _, row := range rows {
-		if row.Outcome == domain.PublishCommitFailed {
+		if row.Outcome == domain.PublishCommitFailed && host {
 			// One commit and publish covers every repository of the run.
 			if !recommitted {
 				s.retryFailedCommit(ctx, r)
 				recommitted = true
 			}
+			continue
+		}
+		if row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID) {
 			continue
 		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
@@ -202,6 +207,8 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row, publishedNote)
 		case errors.Is(err, gitengine.ErrNothingToPublish):
 			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row, goneNote)
+		case row.Outcome == domain.PublishCommitFailed:
+			slog.Warn("scheduler: retry a failed commit", "run", run, "repo", row.Key, "error", err)
 		case len(found) == 1 && found[0].Key == row.Key:
 			if found[0].Outcome != row.Outcome && found[0].Outcome != domain.PublishRefused {
 				slog.Info("scheduler: a member moved or deleted the branch of a refused publish; it stays unpublished",
