@@ -176,8 +176,10 @@ func (h *mockHost) StopAssistantContainers(ctx context.Context, _ domain.MemberI
 	h.running, h.ready, h.removed = false, false, !h.keepRecord
 	if h.removeErr != nil {
 		for _, e := range h.execs {
-			e.goneErr = h.removeErr
-			e.gone.Store(true)
+			if !e.gone.Load() {
+				e.goneErr = h.removeErr
+				e.gone.Store(true)
+			}
 			if !h.keepRecord {
 				_ = e.agentOut.Close()
 				_ = e.agentIn.Close()
@@ -247,7 +249,8 @@ type mockExec struct {
 	agentIn  *io.PipeReader
 	agentOut *io.PipeWriter
 	done     chan struct{}
-	// goneErr is what Stop and Status return once gone is set.
+	// goneErr is what Stop and Status return once gone is set. It is
+	// written once, before gone, so they read it without h.mu.
 	goneErr error
 	gone    atomic.Bool
 	// stopErr, when set, is what Stop returns, leaving the adapter running.

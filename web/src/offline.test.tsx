@@ -27,7 +27,7 @@ describe('App offline state', () => {
     render(<App />)
 
     expect(screen.getByRole('heading', { name: 'Cannot reach your Cloudfield server' })).toBeDefined()
-    expect(screen.queryAllByText('Board')).toHaveLength(0)
+    expect(screen.queryAllByText('Home')).toHaveLength(0)
   })
 
   it('does not also toast what the page already says', () => {

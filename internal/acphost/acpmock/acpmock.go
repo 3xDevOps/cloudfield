@@ -204,6 +204,9 @@ type Fixture struct {
 	// HoldSetOption, when set, keeps every session/set_config_option
 	// unanswered until it is closed.
 	HoldSetOption chan struct{} `json:"-"`
+	// OnInitialize, when set, runs as the agent answers initialize, as
+	// late as a booting adapter would.
+	OnInitialize func() `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -368,6 +371,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	frames := len(p.Meta.ClaudeCode.EmitRawSDKMessages) > 0 && string(p.Meta.ClaudeCode.EmitRawSDKMessages) != "false"
 	switch method {
 	case acp.AgentMethodInitialize:
+		if a.fix.OnInitialize != nil {
+			a.fix.OnInitialize()
+		}
 		return a.fix.Initialize, nil
 	case acp.AgentMethodSessionNew:
 		if a.fix.RefuseSessions || a.fix.RefuseSessionsNext != nil && a.fix.RefuseSessionsNext.Add(-1) >= 0 {

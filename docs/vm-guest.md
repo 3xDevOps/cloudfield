@@ -1648,7 +1648,19 @@ snapshot, evidence, a commit or a published HEAD, the server makes the
 fork-point commit a further parent of a commit on that pin;
 a tree entry naming a commit would keep nothing through `git gc`. The fork
 point is the same for the whole session, so it is added once, and the pin
-gains no parent on later receives. A blob held only under
+gains no parent on later receives. A checkout whose HEAD reaches a shallow
+fetch (`git fetch --depth`) or a filtered one (`git fetch --filter`) lacks
+history or files behind it, so the guest packs with the entries of the
+checkout's `.git/shallow` whose parents it lacks and with
+`--missing=allow-any`, and the pack names what it leaves out. `index-pack --strict` takes it only when the workspace
+repository holds the rest, as when the fetch came from it or from the
+upstream it mirrors, and the server then adds each commit the pack carries
+or names as a parent that the repository holds and the store does not to
+the pin, so `git gc` keeps what lies behind it. Otherwise the snapshot,
+commit and publish fail with git's error, such as `fatal: did not receive
+expected object <id>`, and the work stays on the VM's disk; a session in a
+container fails the same way to publish history the workspace repository
+lacks. A blob held only under
 a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
