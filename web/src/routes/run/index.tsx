@@ -140,6 +140,11 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Measured with the inspectors inside it, so opening one never changes the answer, and before paint, so a
   // tile or window resize never draws the panels laid out for the old width.
   const [rowRef, row] = useElementSize<HTMLDivElement>(true)
+  const rowNode = useRef<HTMLDivElement | null>(null)
+  const setRow = useCallback((node: HTMLDivElement | null) => {
+    rowNode.current = node
+    rowRef(node)
+  }, [rowRef])
   const measured = row.width > 0
   const preferredDetailsWidth = useStore((s) => s.runDetailsWidth)
   const setRunDetailsWidth = useStore((s) => s.setRunDetailsWidth)
@@ -318,15 +323,16 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }
 
   const [composeRequested, setComposeRequested] = useState(false)
-  // With panels open, waits for the measure that tells whether their column covers all of Chat, and then closes them.
+  // With panels open, waits until the measure that tells whether their column covers all of Chat is current, which it
+  // is not yet in a parked tile just maximized, and then closes them.
   useEffect(() => {
-    if (!focused || !params.focus || (open.length > 0 && !measured)) return
+    if (!focused || !params.focus || (open.length > 0 && Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width)) return
     if (covered) changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
     if (params.focus === 'composer') setComposeRequested(true)
     else requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
-  }, [focused, measured, open.length, params])
+  }, [focused, row.width, open.length, params])
 
   // A desktop tile steps through its main views; the others are panels, with switches of their own.
   const free = (tile ? mainViews(run).filter((item) => views.includes(item)) : views).filter((item) => !elsewhere.includes(item))
@@ -362,7 +368,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     <RunParamsContext value={params}>
     <FrameFocusContext value={focused}>
     <Tabs value={view} onValueChange={(next) => isRunView(next) && go(next)} asChild>
-    <div ref={rowRef} className="flex h-full min-w-0 flex-col">
+    <div ref={setRow} className="flex h-full min-w-0 flex-col">
       <RunHeader
         run={run}
         view={view}
