@@ -22,8 +22,9 @@ func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.Mem
 // StopForParent stops a child run on its parent's say-so. The child ends
 // completed with a reason naming the parent, not as an abandoned failure.
 // The stop may wait for the child's other operations or its git work, so
-// attached is asked just before the child is stopped, and its error refuses
-// the stop.
+// attached is asked before the child's final commit and again just before
+// the child is stopped, and its error refuses the stop. A stop that answers
+// while that commit still runs is not asked again when it finishes.
 func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	return s.kill(ctx, run, "", parent, attached)
 }
@@ -254,10 +255,15 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 
 	identity := "none"
 	if r.Worktree != "" && !r.Spare {
+		if allowed != nil {
+			if err = allowed(); err != nil {
+				return err
+			}
+		}
 		res, finalErr := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
 		if errors.Is(finalErr, errFinalRunning) {
 			s.endAfterFinal(id, r.WorkspaceID, func(ctx context.Context) error {
-				return s.killUnsupervised(ctx, id, actor, by, allowed)
+				return s.killUnsupervised(ctx, id, actor, by, nil)
 			})
 			return nil
 		}
@@ -1177,8 +1183,10 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				// The close goes on from the paused container once the
 				// commit and publish end.
 				s.setPaused(entry, true)
+				again := spec
+				again.reportedOnly = false
 				s.endAfterFinal(run, workspace, func(ctx context.Context) error {
-					return s.closeRun(ctx, run, spec)
+					return s.closeRun(ctx, run, again)
 				})
 				return nil
 			}

@@ -179,6 +179,56 @@ func TestAKillAnswersBeforeASlowFinalCommitEnds(t *testing.T) {
 	}
 }
 
+// A parent's stop of a child not yet taken back that its check refuses
+// answers with the refusal, as a fast stop does, and starts nothing: no
+// final commit, no note, the child still running.
+func TestARefusedParentStopStartsNoFinalCommit(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "refused stop")
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	s2.cfg.captureAnswer = 200 * time.Millisecond
+	held, entered := make(chan struct{}), make(chan struct{}, 1)
+	e.git.mu.Lock()
+	e.git.commitHook = func(domain.RunID, string) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-held
+	}
+	e.git.mu.Unlock()
+	t.Cleanup(func() { close(held) })
+	refused := errors.New("the subsession is no longer attached")
+	err := s2.StopForParent(t.Context(), run.ID, "parent", func() error { return refused })
+	if !errors.Is(err, refused) {
+		t.Fatalf("StopForParent = %v, want the refusal", err)
+	}
+	if r, getErr := e.db.GetRun(t.Context(), run.ID); getErr != nil || r.Status.Terminal() {
+		t.Fatalf("after the refusal the session is %+v, %v; want it running", r, getErr)
+	}
+	select {
+	case <-entered:
+		t.Fatal("a refused stop started the final commit")
+	case <-time.After(300 * time.Millisecond):
+	}
+	for {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && p.Kind == events.TimelineNote {
+				t.Fatalf("a refused stop noted %q", p.Message)
+			}
+			continue
+		default:
+		}
+		break
+	}
+}
+
 // A close of a terminal session answers while its final commit still runs,
 // with the session's container left paused, never resumed; the close ends
 // it once the commit does.
