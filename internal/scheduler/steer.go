@@ -1165,10 +1165,16 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 }
 
 func (s *Scheduler) resumeAfterMergeCheck(ctx context.Context, entry *supervised, checkErr error) error {
+	s.mu.Lock()
+	paused := entry.paused
+	s.mu.Unlock()
+	if !paused {
+		return checkErr
+	}
 	if err := s.cfg.Runtime.Resume(context.WithoutCancel(ctx), entry.containerID); err != nil {
-		s.setPaused(entry, true)
 		return errors.Join(checkErr, fmt.Errorf("scheduler: resume session after merge check: %w", err))
 	}
+	s.setPaused(entry, false)
 	return checkErr
 }
 
@@ -1195,6 +1201,9 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
 				return fmt.Errorf("scheduler: pause session for merge check: %w", err)
 			}
+			// Marked paused so the terminal stop below resumes the container
+			// first: a process in a frozen container cannot be signalled.
+			s.setPaused(entry, true)
 			pausedForMerge = true
 			clean, err := spec.cleanCheckout(ctx, run, spec.mergedReview.LastCommit)
 			if !clean || err != nil {

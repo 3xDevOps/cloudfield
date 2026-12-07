@@ -369,3 +369,41 @@ func TestCloseMergedReviewRechecksTheCheckoutAndReview(t *testing.T) {
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunMerged)
 }
+
+func TestCloseMergedReviewStopsTerminalsInARunningContainer(t *testing.T) {
+	e := newTerminalTestEnv(t, func(cfg *Config) {
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.StallThreshold = time.Hour
+	})
+	withCoordination(t, e)
+	ctx := t.Context()
+	run, primary := e.launchReporting(t)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	terminal := startTestTerminal(t, e, run.ID, "server")
+	execution := terminalTestProcess(t, e, run.ID, terminal)
+	rt := e.sched.cfg.Runtime.(*terminalTestRuntime)
+	execution.stopGate = func(context.Context) error { return rt.refusePaused(primary.id) }
+	if err := e.sched.FinishReported(ctx, run.ID, "report-merged", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(ctx, run.ID, waitingForInput); err != nil {
+		t.Fatal(err)
+	}
+	var ready *domain.Run
+	waitFor(t, "success ready for review", func() bool {
+		var err error
+		ready, err = e.db.GetRun(ctx, run.ID)
+		return err == nil && ready.Review == domain.ReviewReady && ready.AwaitsReview(false)
+	})
+	clean := func(context.Context, domain.RunID, string) (bool, error) { return true, nil }
+	if err := e.sched.CloseMergedReview(ctx, ready, e.member.ID, clean); err != nil {
+		t.Fatalf("close a merged review with a running terminal: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunMerged)
+	if state := execution.process.currentState(); state != "stopped" {
+		t.Fatalf("terminal process after close = %s, want stopped", state)
+	}
+	if state := primary.currentState(); state != "paused" {
+		t.Fatalf("session container after close = %s, want paused", state)
+	}
+}
