@@ -53,3 +53,30 @@ func TestARemovalKeepsTheDiskOfAVMThatIsGoneBeforeItsFinalCommit(t *testing.T) {
 		t.Fatalf("the checkout disk is gone: %v", err)
 	}
 }
+
+func TestAWatchThatFailsToStartLeavesNoCommitStandingForTheCheckout(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	p.commitWork(t, ctx)
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	// The session runs again, but its watch cannot start.
+	moved := p.repo + ".moved"
+	if err := os.Rename(p.repo, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err == nil {
+		t.Fatal("StartDiffWatch without the workspace repository = nil, want its error")
+	}
+	if err := os.Rename(moved, p.repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.checkout, "later.txt"), []byte("later\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.down.Store(true)
+	if _, err := p.host.CaptureEvidence(ctx, testRun, "after-close"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("capture of a stopped VM that ran after its last commit = %v, want it to ask for a boot", err)
+	}
+}

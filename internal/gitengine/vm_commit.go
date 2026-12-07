@@ -162,6 +162,16 @@ func (e *Engine) recordFinalTree(run domain.RunID, tree string) error {
 	return e.writeRunMeta(run, meta)
 }
 
+// forgetFinalTree clears the tree recorded for run's VM checkout, on a
+// server that runs VMs.
+func (e *Engine) forgetFinalTree(run domain.RunID) error {
+	meta, err := e.readRunMeta(run)
+	if err != nil || meta.FinalTree == "" || e.cfg.VM == nil {
+		return nil
+	}
+	return e.recordFinalTree(run, "")
+}
+
 // commitTree builds the commit commitAll would: the message cleaned up as
 // git commit -m does, authored by author (at authorDate when it is given),
 // committed by Aether, and signed with signingKey when one is given.
