@@ -37,6 +37,7 @@ const zoomPad = 0.05
 const labelRoom = 40
 const freshAtMost = 8
 const bottomSlack = 4
+const atEnd = (node: HTMLElement) => node.scrollTop + node.clientHeight >= node.scrollHeight - bottomSlack
 const modeName = { tui: 'Standard', acp: 'Enhanced' }
 
 export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) {
@@ -132,12 +133,18 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
     const node = scroller.current
     if (node) node.scrollTop = node.scrollHeight
   }
-  // Follow new rows at the end, but never scroll for a fold the person made.
+  // Rows also land mid-list (inside a running subagent, above the subsessions), so any change keeps the end in view
+  // while the list is at it; after a fold the person made it only checks whether the list still is.
   const folded = useRef(false)
-  const lastKey = rows.at(-1)?.key
   useLayoutEffect(() => {
-    if (pinned.current && !folded.current) toBottom()
-  }, [lastKey, frame.height])
+    const node = scroller.current
+    if (!folded.current) {
+      if (pinned.current) toBottom()
+    } else if (node) {
+      pinned.current = atEnd(node)
+      setFollowing(pinned.current)
+    }
+  }, [rows, frame.height])
   useLayoutEffect(() => {
     folded.current = false
   }, [rows])
@@ -339,7 +346,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
               className="absolute inset-0 overflow-y-auto overscroll-contain"
               onScroll={(event) => {
                 const node = event.currentTarget
-                pinned.current = node.scrollTop + node.clientHeight >= node.scrollHeight - bottomSlack
+                pinned.current = atEnd(node)
                 setFollowing(pinned.current)
               }}
             >

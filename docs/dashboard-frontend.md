@@ -5020,8 +5020,10 @@ its length ("2h idle"); history before the first held item is a hatched
 updated once a minute. While the session is live the axis keeps headroom and
 steps through a ladder of round lengths, as does a zoom to a running span; a
 line and dot mark now, moving each second on the server's clock
-(`serverOffset`), and the list follows new rows at its end until you
-scroll; **Jump to now** returns. Bars are placed through CSS variables on
+(`serverOffset`). While the list is scrolled to its end it stays there
+as rows arrive, also those that land inside a running subagent or above
+the subsessions; scrolling up, or opening a row that pushes the end out
+of view, stops that, and **Jump to now** returns. Bars are placed through CSS variables on
 the list (`--trace-origin`, `--trace-scale`, `--trace-now`), so a zoom or a
 scale step glides; the first layout after opening does not. A tool call's bar is accent; running, failed, stopped and waiting bars
 take those state tones; a turn's or subagent's bar packs its model time and

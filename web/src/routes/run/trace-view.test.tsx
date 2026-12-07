@@ -176,6 +176,34 @@ describe('TraceView', () => {
     expect(screen.getByText('The agent has not started a turn yet.')).toBeDefined()
   })
 
+  it('keeps the end in view when a call lands inside a running subagent', () => {
+    let top = 0
+    // jsdom has no layout: rows are 30px in a 90px list that keeps its scroll offset.
+    Object.defineProperties(HTMLElement.prototype, {
+      scrollHeight: { configurable: true, get(this: HTMLElement) { return this.querySelectorAll('[role=treeitem]').length * 30 } },
+      clientHeight: { configurable: true, get: () => 90 },
+      scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = value } },
+    })
+    try {
+      const agent = { tool_name: 'Agent', subagent: { description: 'Watch the build', type: 'Explore' } }
+      show([
+        item('turn_start', 1), say(1, 'user', 'Ship it'), tool(1, 'a1', 'other', 'Agent a1', 'in_progress', agent),
+        tool(1, 'r1', 'read', 'Read a.ts', 'completed', { parent_id: 'a1' }), run2(1, 'c1', 'completed'),
+      ])
+      const scroller = screen.getByRole('tree').parentElement!
+      act(() => {
+        top = scroller.scrollHeight - 90
+        fireEvent.scroll(scroller)
+      })
+      const inside = tool(1, 'r2', 'read', 'Read b.ts', 'completed', { parent_id: 'a1' })
+      act(() => useStore.getState().acpFrames('run_1', [{ seq: inside.seq, item: inside }]))
+      expect(rowNames().at(-1)).toBe('Ran npm test c1')
+      expect(top).toBe(scroller.scrollHeight)
+    } finally {
+      for (const key of ['scrollHeight', 'clientHeight', 'scrollTop']) Reflect.deleteProperty(HTMLElement.prototype, key)
+    }
+  })
+
   it('renders only the rows in view past 200', async () => {
     sizedViewport(600, 30)
     const items: SessionItem[] = [item('turn_start', 1)]
