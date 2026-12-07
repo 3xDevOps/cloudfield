@@ -1828,7 +1828,7 @@ const file_home_proto_rawDesc = "" +
 	"\x03end\x18\x04 \x01(\x04R\x03end\x12\x10\n" +
 	"\x03pid\x18\x05 \x01(\rR\x03pid\x12\x19\n" +
 	"\block_gen\x18\x06 \x01(\x04R\alockGen\"\x16\n" +
-	"\x14HomeLockRenewRequest2\xa6\f\n" +
+	"\x14HomeLockRenewRequest2\xf6\f\n" +
 	"\x04Home\x12K\n" +
 	"\x06Lookup\x12 .aether.guest.v1.HomeNodeRequest\x1a\x1f.aether.guest.v1.HomeEntryReply\x12L\n" +
 	"\aGetattr\x12 .aether.guest.v1.HomeNodeRequest\x1a\x1f.aether.guest.v1.HomeEntryReply\x12O\n" +
@@ -1842,7 +1842,8 @@ const file_home_proto_rawDesc = "" +
 	"\x06Rename\x12\".aether.guest.v1.HomeRenameRequest\x1a\x1f.aether.guest.v1.HomeErrnoReply\x12I\n" +
 	"\x04Open\x12 .aether.guest.v1.HomeOpenRequest\x1a\x1f.aether.guest.v1.HomeEntryReply\x12H\n" +
 	"\x04Read\x12 .aether.guest.v1.HomeReadRequest\x1a\x1e.aether.guest.v1.HomeReadReply\x12K\n" +
-	"\x05Write\x12!.aether.guest.v1.HomeWriteRequest\x1a\x1f.aether.guest.v1.HomeWriteReply\x12L\n" +
+	"\x05Write\x12!.aether.guest.v1.HomeWriteRequest\x1a\x1f.aether.guest.v1.HomeWriteReply\x12N\n" +
+	"\bWriteCut\x12!.aether.guest.v1.HomeWriteRequest\x1a\x1f.aether.guest.v1.HomeWriteReply\x12L\n" +
 	"\x05Fsync\x12\".aether.guest.v1.HomeHandleRequest\x1a\x1f.aether.guest.v1.HomeErrnoReply\x12N\n" +
 	"\aRelease\x12\".aether.guest.v1.HomeHandleRequest\x1a\x1f.aether.guest.v1.HomeErrnoReply\x12L\n" +
 	"\x06Statfs\x12 .aether.guest.v1.HomeNodeRequest\x1a .aether.guest.v1.HomeStatfsReply\x12I\n" +
@@ -1913,35 +1914,37 @@ var file_home_proto_depIdxs = []int32{
 	14, // 19: aether.guest.v1.Home.Open:input_type -> aether.guest.v1.HomeOpenRequest
 	15, // 20: aether.guest.v1.Home.Read:input_type -> aether.guest.v1.HomeReadRequest
 	17, // 21: aether.guest.v1.Home.Write:input_type -> aether.guest.v1.HomeWriteRequest
-	19, // 22: aether.guest.v1.Home.Fsync:input_type -> aether.guest.v1.HomeHandleRequest
-	19, // 23: aether.guest.v1.Home.Release:input_type -> aether.guest.v1.HomeHandleRequest
-	2,  // 24: aether.guest.v1.Home.Statfs:input_type -> aether.guest.v1.HomeNodeRequest
-	21, // 25: aether.guest.v1.Home.Lock:input_type -> aether.guest.v1.HomeLockRequest
-	21, // 26: aether.guest.v1.Home.Getlk:input_type -> aether.guest.v1.HomeLockRequest
-	21, // 27: aether.guest.v1.Home.LockRelease:input_type -> aether.guest.v1.HomeLockRequest
-	23, // 28: aether.guest.v1.Home.LockRenew:input_type -> aether.guest.v1.HomeLockRenewRequest
-	3,  // 29: aether.guest.v1.Home.Lookup:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 30: aether.guest.v1.Home.Getattr:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 31: aether.guest.v1.Home.Setattr:output_type -> aether.guest.v1.HomeEntryReply
-	6,  // 32: aether.guest.v1.Home.Readlink:output_type -> aether.guest.v1.HomeReadlinkReply
-	8,  // 33: aether.guest.v1.Home.Readdir:output_type -> aether.guest.v1.HomeReaddirReply
-	3,  // 34: aether.guest.v1.Home.Mknod:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 35: aether.guest.v1.Home.Symlink:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 36: aether.guest.v1.Home.Link:output_type -> aether.guest.v1.HomeEntryReply
-	4,  // 37: aether.guest.v1.Home.Remove:output_type -> aether.guest.v1.HomeErrnoReply
-	4,  // 38: aether.guest.v1.Home.Rename:output_type -> aether.guest.v1.HomeErrnoReply
-	3,  // 39: aether.guest.v1.Home.Open:output_type -> aether.guest.v1.HomeEntryReply
-	16, // 40: aether.guest.v1.Home.Read:output_type -> aether.guest.v1.HomeReadReply
-	18, // 41: aether.guest.v1.Home.Write:output_type -> aether.guest.v1.HomeWriteReply
-	4,  // 42: aether.guest.v1.Home.Fsync:output_type -> aether.guest.v1.HomeErrnoReply
-	4,  // 43: aether.guest.v1.Home.Release:output_type -> aether.guest.v1.HomeErrnoReply
-	20, // 44: aether.guest.v1.Home.Statfs:output_type -> aether.guest.v1.HomeStatfsReply
-	4,  // 45: aether.guest.v1.Home.Lock:output_type -> aether.guest.v1.HomeErrnoReply
-	22, // 46: aether.guest.v1.Home.Getlk:output_type -> aether.guest.v1.HomeLockReply
-	4,  // 47: aether.guest.v1.Home.LockRelease:output_type -> aether.guest.v1.HomeErrnoReply
-	4,  // 48: aether.guest.v1.Home.LockRenew:output_type -> aether.guest.v1.HomeErrnoReply
-	29, // [29:49] is the sub-list for method output_type
-	9,  // [9:29] is the sub-list for method input_type
+	17, // 22: aether.guest.v1.Home.WriteCut:input_type -> aether.guest.v1.HomeWriteRequest
+	19, // 23: aether.guest.v1.Home.Fsync:input_type -> aether.guest.v1.HomeHandleRequest
+	19, // 24: aether.guest.v1.Home.Release:input_type -> aether.guest.v1.HomeHandleRequest
+	2,  // 25: aether.guest.v1.Home.Statfs:input_type -> aether.guest.v1.HomeNodeRequest
+	21, // 26: aether.guest.v1.Home.Lock:input_type -> aether.guest.v1.HomeLockRequest
+	21, // 27: aether.guest.v1.Home.Getlk:input_type -> aether.guest.v1.HomeLockRequest
+	21, // 28: aether.guest.v1.Home.LockRelease:input_type -> aether.guest.v1.HomeLockRequest
+	23, // 29: aether.guest.v1.Home.LockRenew:input_type -> aether.guest.v1.HomeLockRenewRequest
+	3,  // 30: aether.guest.v1.Home.Lookup:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 31: aether.guest.v1.Home.Getattr:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 32: aether.guest.v1.Home.Setattr:output_type -> aether.guest.v1.HomeEntryReply
+	6,  // 33: aether.guest.v1.Home.Readlink:output_type -> aether.guest.v1.HomeReadlinkReply
+	8,  // 34: aether.guest.v1.Home.Readdir:output_type -> aether.guest.v1.HomeReaddirReply
+	3,  // 35: aether.guest.v1.Home.Mknod:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 36: aether.guest.v1.Home.Symlink:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 37: aether.guest.v1.Home.Link:output_type -> aether.guest.v1.HomeEntryReply
+	4,  // 38: aether.guest.v1.Home.Remove:output_type -> aether.guest.v1.HomeErrnoReply
+	4,  // 39: aether.guest.v1.Home.Rename:output_type -> aether.guest.v1.HomeErrnoReply
+	3,  // 40: aether.guest.v1.Home.Open:output_type -> aether.guest.v1.HomeEntryReply
+	16, // 41: aether.guest.v1.Home.Read:output_type -> aether.guest.v1.HomeReadReply
+	18, // 42: aether.guest.v1.Home.Write:output_type -> aether.guest.v1.HomeWriteReply
+	18, // 43: aether.guest.v1.Home.WriteCut:output_type -> aether.guest.v1.HomeWriteReply
+	4,  // 44: aether.guest.v1.Home.Fsync:output_type -> aether.guest.v1.HomeErrnoReply
+	4,  // 45: aether.guest.v1.Home.Release:output_type -> aether.guest.v1.HomeErrnoReply
+	20, // 46: aether.guest.v1.Home.Statfs:output_type -> aether.guest.v1.HomeStatfsReply
+	4,  // 47: aether.guest.v1.Home.Lock:output_type -> aether.guest.v1.HomeErrnoReply
+	22, // 48: aether.guest.v1.Home.Getlk:output_type -> aether.guest.v1.HomeLockReply
+	4,  // 49: aether.guest.v1.Home.LockRelease:output_type -> aether.guest.v1.HomeErrnoReply
+	4,  // 50: aether.guest.v1.Home.LockRenew:output_type -> aether.guest.v1.HomeErrnoReply
+	30, // [30:51] is the sub-list for method output_type
+	9,  // [9:30] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
 	9,  // [9:9] is the sub-list for extension extendee
 	0,  // [0:9] is the sub-list for field type_name
