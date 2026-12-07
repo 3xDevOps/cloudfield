@@ -56,8 +56,9 @@ func waitForExit(ctx context.Context, wait func(context.Context) (runtime.ExitSt
 	}
 }
 
-// finalizeTimeout bounds post-exit work, which runs on a fresh context so
-// shutdown cannot orphan half-finalized runs.
+// finalizeTimeout bounds each step of post-exit work other than the final
+// commit and publish, which have their own budgets; each runs on a fresh
+// context so shutdown cannot orphan half-finalized runs.
 const finalizeTimeout = time.Minute
 
 const completedCommitPrefix = "cloudfield: "
@@ -164,10 +165,8 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		return
 	}
 	// Stopping the watch waits for a publish it is making, which ends only
-	// once its pack stops arriving: the post-exit work's budget starts after.
+	// once its pack stops arriving: the post-exit work's budgets start after.
 	s.cfg.Git.StopDiffWatch(entry.runID)
-	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
-	defer cancel()
 
 	s.mu.Lock()
 	killed, killActor, killBy := entry.killRequested, entry.killActor, entry.killBy
@@ -183,7 +182,9 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 
 	var detail string
 	if !killed && reported == "" && code != 0 && failReason == "" {
-		detail = s.exitDetail(ctx, entry)
+		detailCtx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+		detail = s.exitDetail(detailCtx, entry)
+		cancel()
 	}
 
 	msg := "wip: "
@@ -194,14 +195,11 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	// or published.
 	var committed, published string
 	if !spare {
-		var err error
-		if committed, err = s.commitAll(ctx, entry.runID, msg+taskLine(entry.task)); err != nil {
-			slog.Warn("scheduler: commit results", "run", entry.runID, "error", err)
-		}
-		if published, err = s.cfg.Git.PublishRunBranch(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: publish run branch", "run", entry.runID, "error", err)
-		}
+		res := s.finalCommitPublish(context.Background(), entry.runID, msg+taskLine(entry.task))
+		committed, published = res.committed, res.published
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
+	defer cancel()
 
 	// Serialize the terminal ownership handoff with Kill. Retention keeps
 	// this admission through settlement; destructive finalization releases it
@@ -941,6 +939,7 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			s.mu.Lock()
 			delete(s.cleanupRetries, r.ID)
 			s.mu.Unlock()
+			s.recordKeptCheckouts(ctx, fresh, nil)
 			var clearErr error
 			if clearer, ok := s.cfg.Store.(store.RunWorktreeStore); ok {
 				clearErr = clearer.ClearRunWorktree(ctx, fresh.ID, fresh.Worktree, fresh.Status)

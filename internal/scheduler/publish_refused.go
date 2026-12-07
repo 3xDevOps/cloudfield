@@ -74,7 +74,17 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 		slog.Warn("scheduler: read a session's refused publishes", "run", run, "error", err)
 		return
 	}
-	if len(refusals) == 0 {
+	published := len(refusals) == 0
+	// A failed final commit's row stays until a commit succeeds
+	// (recordFinal): what was published is not that work.
+	held = slices.DeleteFunc(held, func(h domain.PublishRefusal) bool {
+		if h.Outcome != domain.PublishCommitFailed {
+			return false
+		}
+		refusals = slices.DeleteFunc(refusals, func(r domain.PublishRefusal) bool { return r.Key == h.Key })
+		return true
+	})
+	if published {
 		for _, row := range held {
 			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
 		}
@@ -112,6 +122,40 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 		return
 	}
 	s.publishTimeline(ctx, workspace, row.Run, "", events.TimelineNote, fmt.Sprintf(note, row.Branch))
+}
+
+// recordKeptCheckouts makes kept, the repositories of ended r whose
+// checkouts its last cleanup kept for their unpublished commits, r's
+// checkout-kept rows; with none, as once cleanup removed the checkouts,
+// every such row goes. A repository with a row of another outcome keeps
+// it, and its retry. The timeline note is cleanupFailed's.
+func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept []domain.PublishRefusal) {
+	s.publishRefusedMu.Lock()
+	defer s.publishRefusedMu.Unlock()
+	held, err := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+	if err != nil {
+		slog.Warn("scheduler: read a session's refused publishes", "run", r.ID, "error", err)
+		return
+	}
+	for _, h := range held {
+		if h.Outcome != domain.PublishCheckoutKept || slices.ContainsFunc(kept, func(k domain.PublishRefusal) bool { return k.Key == h.Key }) {
+			continue
+		}
+		if err := s.cfg.Store.DeletePublishRefusal(ctx, r.ID, h.Key); err != nil {
+			slog.Warn("scheduler: drop a kept checkout", "run", r.ID, "repo", h.Key, "error", err)
+		}
+	}
+	for _, k := range kept {
+		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == k.Key }); i >= 0 &&
+			(held[i].Outcome != domain.PublishCheckoutKept || held[i].Failure == k.Failure) {
+			continue
+		}
+		ofRun(r, &k)
+		k.UpdatedAt = time.Now().UTC()
+		if err := s.cfg.Store.SetPublishRefusal(ctx, k); err != nil {
+			slog.Warn("scheduler: record a kept checkout", "run", r.ID, "repo", k.Key, "error", err)
+		}
+	}
 }
 
 // publishedNote is the timeline's note once a refused branch is published,
@@ -154,9 +198,13 @@ func (s *Scheduler) goRetryRefusedPublishes(ctx context.Context) {
 	})
 }
 
-// retryRefusedPublish publishes again each of rows, the refused branches
-// of run, while it stays ended. A branch a member moved or deleted gets its
-// own outcome, logged when it is first found.
+// retryRefusedPublish publishes again each of rows, the unpublished
+// branches of run, while it stays ended: a failed publish's at the commit
+// it recorded, and a failed final commit's after committing again
+// (retryFailedCommit) while the checkout is on the server; once it is
+// gone, the failed commit's row goes. A branch a member moved or deleted
+// gets its own outcome, logged when it is first found; a failed one that
+// fails again keeps the new error.
 func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, rows []domain.PublishRefusal) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -168,7 +216,29 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	if !r.Status.Terminal() || elsewhere(r) {
 		return
 	}
+	if s.cfg.Git.HostCheckout(r.ID) && slices.ContainsFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCommitFailed }) {
+		// One commit and publish covers every repository of the run and
+		// records its outcome; only the rows it left untouched remain.
+		s.retryFailedCommit(ctx, r)
+		if ctx.Err() != nil {
+			return
+		}
+		held, err := s.cfg.Store.ListPublishRefusals(ctx, run)
+		if err != nil {
+			slog.Warn("scheduler: read a session's refused publishes", "run", run, "error", err)
+			return
+		}
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row domain.PublishRefusal) bool {
+			return row.Outcome == domain.PublishCommitFailed || !slices.ContainsFunc(held, func(h domain.PublishRefusal) bool {
+				return h.Key == row.Key && h.UpdatedAt.Equal(row.UpdatedAt)
+			})
+		})
+	}
 	for _, row := range rows {
+		// Checkout cleanup publishes a kept checkout, and records it.
+		if row.Outcome == domain.PublishCheckoutKept || row.Outcome == domain.PublishCommitFailed && s.cfg.Git.IsVMCheckout(r.ID) {
+			continue
+		}
 		err := s.cfg.Git.RetryRefusedPublish(ctx, row, r.WorkspaceID)
 		if ctx.Err() != nil {
 			return
@@ -180,12 +250,18 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row, publishedNote)
 		case errors.Is(err, gitengine.ErrNothingToPublish):
 			s.dropPublishRefusalLocked(ctx, r.WorkspaceID, row, goneNote)
+		case row.Outcome == domain.PublishCommitFailed:
+			slog.Warn("scheduler: retry a failed commit", "run", run, "repo", row.Key, "error", err)
 		case len(found) == 1 && found[0].Key == row.Key:
 			if found[0].Outcome != row.Outcome && found[0].Outcome != domain.PublishRefused {
 				slog.Info("scheduler: a member moved or deleted the branch of a refused publish; it stays unpublished",
 					"run", run, "repo", row.Key, "branch", row.Branch, "outcome", found[0].Outcome)
 			}
 			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, found[0])
+		case row.Outcome.Failed() && len(found) == 0:
+			row.Failure = boundedError(err)
+			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, row)
+			slog.Warn("scheduler: retry a failed publish", "run", run, "repo", row.Key, "error", err)
 		default:
 			slog.Warn("scheduler: retry a refused publish", "run", run, "repo", row.Key, "error", err)
 		}
@@ -194,7 +270,8 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 }
 
 // PublishRefusals are the branches of an ended session Cloudfield has not
-// published, as its page shows them; none while it runs.
+// published, as its page shows them; none while it runs. Only the outcomes
+// the dashboard can tell apart go out; the timeline gives the others.
 func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
 	if !run.Status.Terminal() {
 		return nil
@@ -206,8 +283,13 @@ func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []prot
 	}
 	var out []protocol.PublishRefusal
 	for _, r := range rows {
+		switch r.Outcome {
+		case domain.PublishRefused, domain.PublishBranchMoved, domain.PublishBranchDeleted:
+		default:
+			continue
+		}
 		shown := protocol.PublishRefusal{
-			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound,
+			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound, Error: r.Failure,
 			Note: s.cfg.Git.PublishRefusalNote(r),
 		}
 		if r.Outcome == domain.PublishRefused {

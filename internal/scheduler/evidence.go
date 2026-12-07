@@ -94,7 +94,7 @@ func (s *Scheduler) cleanupDue(run domain.RunID, finished time.Time) bool {
 
 // cleanupFailed backs off r's next cleanup. The first failure that keeps
 // the checkout for its unpublished commits is noted on the session's
-// timeline.
+// timeline, and each kept checkout is r's checkout-kept row.
 func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error) {
 	s.mu.Lock()
 	if s.cleanupRetries == nil {
@@ -109,6 +109,17 @@ func (s *Scheduler) cleanupFailed(ctx context.Context, r *domain.Run, err error)
 		"attempt", retry.attempts, "retry_at", retry.next, "error", err)
 	if note {
 		s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "Cloudfield keeps this session's checkout and tries again later: "+err.Error())
+	}
+	var kept []domain.PublishRefusal
+	for _, f := range gitengine.FinalFailures(err) {
+		if f.Outcome == domain.PublishCheckoutKept {
+			row := f.PublishRefusal
+			row.Failure = boundedError(f.Err)
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) > 0 {
+		s.recordKeptCheckouts(ctx, r, kept)
 	}
 }
 

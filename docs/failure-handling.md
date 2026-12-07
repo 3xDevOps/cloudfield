@@ -2701,7 +2701,10 @@ alone: <error>`. A HEAD over the 4 GiB one copy from a VM may bring
 copy's error to `checkouts/<run-id>.diffsnap/copy-refused`, and the disk is
 kept with that error until the VM reports another HEAD. The first time after a server start that a removal keeps the
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
-later:` with the error. Deleting the session frees such a disk.
+later:` with the error. The server also keeps that error, cut to 2 KiB,
+with the session, one per repository whose checkout it keeps, until a
+removal succeeds or the session is deleted; the dashboard does not show it
+yet. Deleting the session frees such a disk.
 
 A kept disk whose VM is gone, so that no boot can publish it, holds the
 only copy of the work that never reached the server. Cleanup tries it again
