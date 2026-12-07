@@ -37,8 +37,10 @@ func pinnedContent(n int) []byte {
 // pinnedReads counts reads of the pinned login by what they held.
 type pinnedReads struct {
 	reads, whole, empty, short, mixed, other int
-	// shapes are the first mixed and other reads, as runs of one byte.
+	// shapes are the first mixed and other reads, as runs of one byte;
+	// shorts counts the short reads by their shape.
 	shapes []string
+	shorts map[string]int
 }
 
 func (r *pinnedReads) add(data []byte) {
@@ -52,6 +54,10 @@ func (r *pinnedReads) add(data []byte) {
 		return
 	case bytes.Count(data, data[:1]) == len(data) && len(data) < len(pinnedContent(0)):
 		r.short++
+		if r.shorts == nil {
+			r.shorts = map[string]int{}
+		}
+		r.shorts[fmt.Sprintf("%q*%d", data[0], len(data))]++
 		return
 	case bytes.HasPrefix(data, pinnedContent(1)) && bytes.Count(data[len(pinnedContent(1)):], []byte{'a'}) == len(data)-len(pinnedContent(1)):
 		// The shorter version's bytes, then the longer one's tail: between
@@ -72,7 +78,7 @@ func (r *pinnedReads) add(data []byte) {
 }
 
 func (r pinnedReads) String() string {
-	return fmt.Sprintf("reads=%d whole=%d empty=%d short=%d mixed=%d other=%d shapes=%v", r.reads, r.whole, r.empty, r.short, r.mixed, r.other, r.shapes)
+	return fmt.Sprintf("reads=%d whole=%d empty=%d short=%d mixed=%d other=%d shapes=%v shorts=%v", r.reads, r.whole, r.empty, r.short, r.mixed, r.other, r.shapes, r.shorts)
 }
 
 // rewriteLikeClaudeCode rewrites p in place with the calls Claude Code makes
