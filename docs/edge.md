@@ -63,7 +63,7 @@ sign-in off, and prints what the edge can see. With tailnet sign-in on, it asks
 sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 sudo cloudfield-server config set edge-access approved-devices
 sudo cloudfield-server config set edge-url ""     # off
-sudo systemctl restart aether-server          # apply the change
+sudo systemctl restart cloudfield-server      # apply the change
 ```
 
 `edge-access` defaults to `approved-devices`. The server honours `HTTPS_PROXY`
@@ -78,7 +78,7 @@ To move to another edge:
 sudo cloudfield-server edge leave                 # unenroll at the old edge, forget its owner
 sudo cloudfield-server config set edge-url https://<edge-host>
 sudo cloudfield-server edge trust                 # compare the key with the one the edge's operator publishes, type yes
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 sudo cloudfield-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
 ```
 
@@ -488,7 +488,7 @@ which case you are in:
   member, it refuses without `--admin <member id>` and lists the admins.
 - `cfd link <server id>` is then refused with `server is connected to
   the edge but not claimed`: the edge and the server disagree about the owner.
-  Run `sudo systemctl restart aether-server`, which reconnects the server and
+  Run `sudo systemctl restart cloudfield-server`, which reconnects the server and
   leaves it without an owner on both sides, then claim with a code from `sudo
   cloudfield-server edge claim-code --admin <member id>`.
 
@@ -873,7 +873,7 @@ Only on the server's host. No dashboard action or client command changes it.
 ```sh
 sudo cloudfield-server config set edge-access approved-devices
 sudo cloudfield-server device review     # before restarting: see what a switch affects
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 Switching changes no device's status. A device registered under `account` is

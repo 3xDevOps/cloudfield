@@ -781,9 +781,9 @@ sudo sqlite3 -readonly /var/lib/aether/aether.db \
 To return them to the filesystem, rebuild the file with the server stopped:
 
 ```sh
-sudo systemctl stop aether-server
+sudo systemctl stop cloudfield-server
 sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
-sudo systemctl start aether-server
+sudo systemctl start cloudfield-server
 ```
 
 The server never runs `VACUUM` itself, because of what it costs:
@@ -1115,7 +1115,7 @@ and gives each Docker command five seconds:
 
 ```sh
 umask 077
-capture=$(mktemp /tmp/aether-capture.XXXXXX)
+capture=$(mktemp /tmp/cloudfield-capture.XXXXXX)
 {
   date -Is
   systemctl show aether-server docker -p Id -p MainPID -p TasksCurrent -p TasksMax \
@@ -2027,7 +2027,7 @@ open files` means the instance limit, or the server's own file descriptors.
 
    ```sh
    printf 'fs.inotify.max_user_instances = 1024\nfs.inotify.max_user_watches = 1048576\n' |
-     sudo tee /etc/sysctl.d/90-aether-inotify.conf
+     sudo tee /etc/sysctl.d/90-cloudfield-inotify.conf
    sudo sysctl --system
    ```
 
@@ -2159,7 +2159,7 @@ session](#relaunching-a-closed-session)). `--run-container-ttl` and
 
 To keep every session awake, run
 `sudo cloudfield-server config set run-sleep-after 0`, then
-`sudo systemctl restart aether-server`. Any other duration, such as `2h`,
+`sudo systemctl restart cloudfield-server`. Any other duration, such as `2h`,
 changes the idle time the same way, for containers and VMs alike. There is
 no dashboard setting.
 
@@ -3000,7 +3000,7 @@ its flag name, then restart. For durations and ceilings, `0` means the default.
 
 ```sh
 sudo cloudfield-server config set stall-threshold 20m
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 | Flag | Default | What it changes | When to change it |

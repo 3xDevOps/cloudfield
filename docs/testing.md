@@ -1722,7 +1722,7 @@ as `--data-dir`:
 
 ```sh
 truncate -s 1G data.xfs && mkfs.xfs -q -m reflink=1 data.xfs
-sudo mkdir /mnt/aether-data && sudo mount -o loop data.xfs /mnt/aether-data
+sudo mkdir /mnt/cloudfield-data && sudo mount -o loop data.xfs /mnt/cloudfield-data
 ```
 
 Session VMs need their data directory on XFS with reflink
@@ -1810,10 +1810,10 @@ make one first:
 
 ```sh
 truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
-sudo mkdir /mnt/aether-kvm && sudo mount -o loop kvm.xfs /mnt/aether-kvm
+sudo mkdir /mnt/cloudfield-kvm && sudo mount -o loop kvm.xfs /mnt/cloudfield-kvm
 ```
 
-Then, with `AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine`:
+Then, with `AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
@@ -1824,7 +1824,7 @@ scp -r kvm <host>:
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
   AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine \
+  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine \
   AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
 ```
 

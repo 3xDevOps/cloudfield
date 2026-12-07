@@ -218,7 +218,6 @@ stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the
 stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process
 stays 'docs/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
 stays 'scripts/install\.sh' '(`aether-server setup`, which needs a terminal| {24}`aether gui build`$|say "running aether-server setup")' # the installer names the file it runs; --help is printed before the links exist
-stays '(AGENTS|CLAUDE)\.md' 'add aether gui build to package' # contributors: an example of a past commit summary
 stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve --data-dir <run>/data| gui --json --port <port>)' # agents reading what the e2e harness runs: dist/aether-server and dist/aether by path
 stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether ' # git: the remote is named aether in every linked checkout
 # A program's name before its version:

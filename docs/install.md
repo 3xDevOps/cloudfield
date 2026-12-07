@@ -33,7 +33,7 @@ that both sides dial out to after a GitHub sign-in ([edge.md](edge.md)).
 
 ```mermaid
 flowchart LR
-  laptop["Your machine<br/>CLI, desktop app"] -- "SSH, direct or over Tailscale" --> server["Linux server<br/>aether-server"]
+  laptop["Your machine<br/>CLI, desktop app"] -- "SSH, direct or over Tailscale" --> server["Linux server<br/>cloudfield-server"]
   phone["Phone<br/>Android app"] -- "HTTPS over Tailscale" --> server
   laptop & phone -- "GitHub sign-in" --> edge["Edge relay"]
   edge -- "relays SSH" --> server
@@ -323,7 +323,7 @@ its branch published, and cannot be reopened
 2. Stop the server and what still runs:
 
    ```sh
-   sudo systemctl stop aether-server
+   sudo systemctl stop cloudfield-server
    sudo systemctl stop 'aether-vm-*'
    ```
 
@@ -331,8 +331,8 @@ its branch published, and cannot be reopened
 
    ```sh
    sudo mkfs.xfs -m reflink=1 /dev/<device>
-   sudo mkdir /mnt/aether-xfs
-   sudo mount /dev/<device> /mnt/aether-xfs
+   sudo mkdir /mnt/cloudfield-xfs
+   sudo mount /dev/<device> /mnt/cloudfield-xfs
    ```
 
 4. Copy the whole data directory in one pass. `-H` keeps the hard links
@@ -344,7 +344,7 @@ its branch published, and cannot be reopened
    record holds.
 
    ```sh
-   sudo rsync -aHAXS /var/lib/aether/ /mnt/aether-xfs/
+   sudo rsync -aHAXS /var/lib/aether/ /mnt/cloudfield-xfs/
    ```
 
 5. Mount the new filesystem at the same absolute path, with the old copy
@@ -357,7 +357,7 @@ its branch published, and cannot be reopened
    A directory of a larger filesystem:
 
    ```sh
-   sudo umount /mnt/aether-xfs
+   sudo umount /mnt/cloudfield-xfs
    sudo mv /var/lib/aether /var/lib/aether.old
    sudo mkdir /var/lib/aether
    sudo mount /dev/<device> /var/lib/aether
@@ -367,7 +367,7 @@ its branch published, and cannot be reopened
    unmount the old filesystem and leave it on its device as the old copy.
 
    ```sh
-   sudo umount /mnt/aether-xfs
+   sudo umount /mnt/cloudfield-xfs
    sudo umount /var/lib/aether
    sudo mount /dev/<device> /var/lib/aether
    ```
@@ -381,7 +381,7 @@ its branch published, and cannot be reopened
    findmnt -no FSTYPE,TARGET -T /var/lib/aether        # xfs /var/lib/aether
    xfs_info /var/lib/aether | grep -o 'reflink=[01]'   # reflink=1
    sudo cloudfield-server vm install
-   sudo systemctl start aether-server
+   sudo systemctl start cloudfield-server
    ```
 
 7. Wake a session that slept through the move. Once it answers, remove
@@ -572,7 +572,7 @@ uses the keys in `%USERPROFILE%\.ssh\`. Differences from Linux and macOS:
   it on the Linux server.
 - `scripts/install.sh` does not run on Windows. Use `install.ps1`.
 - `cfd update` works, but Windows cannot overwrite a running `aether.exe`:
-  the update renames it to `aether.exe.old`, and the next `aether` command
+  the update renames it to `aether.exe.old`, and the next `cfd` command
   deletes that copy. If Smart App Control, AppLocker or an antivirus blocks
   the new build, the update restores the old one and fails with
   `replace <path>: the new build does not start, so the previous build was
@@ -674,6 +674,18 @@ and `--json` prints one JSON line per build phase.
 | macOS | `/Applications/Cloudfield.app`, or `~/Applications/Cloudfield.app` without administrator rights | Applications folder and Spotlight |
 | Windows | `%LOCALAPPDATA%\Programs\Cloudfield Desktop\` | Start Menu → **Cloudfield** |
 
+The app does not contain the CLI: `gui build` records the path of the CLI
+that ran it, and the app starts that one (`CLOUDFIELD_BIN` overrides it). If that
+CLI is moved or deleted, the app's error names the path; restore it, set
+`CLOUDFIELD_BIN`, or rerun `gui build`. The dashboard ships inside the CLI, and
+`cfd update` rebuilds the app ([Upgrading](#upgrading)). On Windows, close
+Cloudfield before rebuilding by hand.
+
+On Windows the app runs its dashboard server without opening a console window.
+To diagnose startup failures, run `cfd gui` in a terminal.
+
+### Desktop app installed before the rename
+
 Before the rename the app was named Aether: `~/.local/share/aether/desktop/`,
 `Aether.app`, `%LOCALAPPDATA%\Programs\Aether Desktop\` and the Start Menu
 entry `Aether.lnk`. An update installs Cloudfield beside it. The first start of
@@ -691,16 +703,6 @@ Going back to a release from before the rename, such as v0.8.7, installs
 Aether beside Cloudfield, because that release knows only the old name; it
 leaves Cloudfield and the shared settings in place. Updating forward again
 replaces Cloudfield, and its next start removes Aether.
-
-The app does not contain the CLI: `gui build` records the path of the CLI
-that ran it, and the app starts that one (`CLOUDFIELD_BIN` overrides it). If that
-CLI is moved or deleted, the app's error names the path; restore it, set
-`CLOUDFIELD_BIN`, or rerun `gui build`. The dashboard ships inside the CLI, and
-`cfd update` rebuilds the app ([Upgrading](#upgrading)). On Windows, close
-Cloudfield before rebuilding by hand.
-
-On Windows the app runs its dashboard server without opening a console window.
-To diagnose startup failures, run `cfd gui` in a terminal.
 
 ## Android app
 
@@ -876,7 +878,7 @@ that names a different value fails as shown above.
 `cloudfield-server config show` prints each option's value and source, and
 `cloudfield-server serve -h` describes them. Change one with
 `sudo cloudfield-server config set <key> <value>` (or `config edit`), then
-`sudo systemctl restart aether-server`. `--config <file>` may go before or
+`sudo systemctl restart cloudfield-server`. `--config <file>` may go before or
 after the key and value of `config set`.
 
 | Option | Default | What it does |
@@ -913,7 +915,7 @@ cgroup driver, the default on current Ubuntu and Debian, and `/aether` with the
 `cgroupfs` driver. `docker info --format '{{.CgroupDriver}}'` prints the
 driver. This parent overrides `cgroup-parent` in `/etc/docker/daemon.json`.
 The server reads the driver once, so after changing Docker's cgroup driver,
-restart it: `sudo systemctl restart aether-server`. All sessions together
+restart it: `sudo systemctl restart cloudfield-server`. All sessions together
 then compete as one group with `system.slice`, which holds `cloudfield-server`,
 `docker`, `containerd`, `ssh` and `tailscaled`, and with `user.slice`, which
 holds login shells.
@@ -997,7 +999,7 @@ file has one line per controller, each ending in the same path.
 
 If new sessions fail to start with `cgroup-parent for systemd cgroup should be
 a valid slice named as "xxx.slice"`, Docker's cgroup driver changed after the
-server started: `sudo systemctl restart aether-server`. To give the session
+server started: `sudo systemctl restart cloudfield-server`. To give the session
 group the default weight again, remove any `systemctl edit` drop-in and run
 `sudo systemctl set-property aether.slice CPUWeight=100 IOWeight=100`.
 
@@ -1791,31 +1793,31 @@ the same release's `aether-release.json` and `aether-release.json.sig`, for a
 beta or stable release:
 
 ```sh
-cat > aether-release.pub <<'EOF'
+cat > cloudfield-release.pub <<'EOF'
 -----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAJ+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8=
 -----END PUBLIC KEY-----
 EOF
-base64 -d aether-release.json.sig > aether-release.sig.bin
-openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
-  -in aether-release.json -sigfile aether-release.sig.bin
+base64 -d aether-release.json.sig > cloudfield-release.sig.bin
+openssl pkeyutl -verify -pubin -inkey cloudfield-release.pub -rawin \
+  -in aether-release.json -sigfile cloudfield-release.sig.bin
 jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
 sha256sum aether-linux-amd64
 ```
 
 For a nightly, write the nightly key, `Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=`,
-into `aether-release.pub` instead, and check that the signed manifest is the
+into `cloudfield-release.pub` instead, and check that the signed manifest is the
 nightly you chose (`jq -e` exits non-zero if it is not):
 
 ```sh
-cat > aether-release.pub <<'EOF'
+cat > cloudfield-release.pub <<'EOF'
 -----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAYh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=
 -----END PUBLIC KEY-----
 EOF
-base64 -d aether-release.json.sig > aether-release.sig.bin
-openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
-  -in aether-release.json -sigfile aether-release.sig.bin
+base64 -d aether-release.json.sig > cloudfield-release.sig.bin
+openssl pkeyutl -verify -pubin -inkey cloudfield-release.pub -rawin \
+  -in aether-release.json -sigfile cloudfield-release.sig.bin
 jq -e --arg tag v0.11.0-nightly.5 \
   '.channel == "nightly" and .version == $tag' aether-release.json
 jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
@@ -1864,7 +1866,7 @@ other name), `preference-tombstones`, `ssh/`,
 `edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
 `homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
 `workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
-first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
+first (`sudo systemctl stop cloudfield-server`): the database runs in WAL mode, so
 a copy of the database taken while it runs can miss committed transactions.
 Each `<run-id>.diffsnap/` of an ended session reads its fork point from
 `repos/`, so back up and restore the two together. While a session's

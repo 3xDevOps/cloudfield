@@ -230,7 +230,7 @@ names.
 - A session of a workspace with [egress control](environments.md#egress-control)
   on starts on `aether-egress` instead: the same, but `--internal`, so its one
   way out is the server's egress proxy on the network's gateway.
-- The packaged systemd unit runs `aether-server` as root. Docker socket access
+- The packaged systemd unit runs the server as root. Docker socket access
   is root-equivalent anyway, and root lets the server hand homes and
   checkouts to the agent's user. An unprivileged server runs every container
   as its own uid and gid, the only owner it can hand files to.
@@ -1828,7 +1828,7 @@ on the host run: sudo cloudfield-server sysbox install`.
 
 ### Client self-update on macOS
 
-When the `aether` CLI lives in a directory only root can write, such as
+When the CLI lives in a directory only root can write, such as
 `/usr/local/bin`, the dashboard's **Update now** asks for your password in a
 macOS dialog titled `osascript`. It authorizes one fixed command that copies
 the download, staged in `~/Library/Caches/aether/update` (mode `0700`), into
