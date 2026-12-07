@@ -1199,6 +1199,7 @@ describe('new run', () => {
     const user = userEvent.setup()
     await open()
     await user.click(modeSegment('Background'))
+    expect(launchButton().querySelector('kbd')?.textContent).toBe('Ctrl+Enter')
     const task = screen.getByLabelText<HTMLTextAreaElement>('Task')
     task.focus()
 

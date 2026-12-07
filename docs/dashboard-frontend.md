@@ -3208,7 +3208,8 @@ also leaves the arrow, unless a picker handles Escape first. The arrow sits
 at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
 and **New session** restore the draft. **X** and **Cancel** discard the draft
 and keep saved launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
-elsewhere submit the open form when **Launch** is enabled.
+elsewhere submit the open form when **Launch** is enabled. With a mouse or
+trackpad, **Launch** shows that shortcut as a keycap.
 
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in

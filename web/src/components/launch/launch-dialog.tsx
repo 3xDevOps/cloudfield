@@ -23,6 +23,7 @@ import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/componen
 import { LoaderCircle, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Kbd } from '@/components/ui/kbd'
 import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
@@ -682,7 +683,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             <WorkspaceLine workspace={workspace} />
           </div>
           <Button variant="secondary" onClick={discard}>Cancel</Button>
-          <Button type="submit" form="launch-form" disabled={launchDisabled} hint={shortcutLabel('launch-submit')}>{launchLabel}</Button>
+          <Button type="submit" form="launch-form" disabled={launchDisabled}>
+            {launchLabel}
+            <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
+          </Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>
           <Button variant="ghost" size="icon-sm" label="Close" className="absolute top-2 right-2 z-20">
