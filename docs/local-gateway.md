@@ -2326,7 +2326,9 @@ finished, so the next attempt continues where a cut-short one stopped; a
 refusal for size discards it. The size check counts what cut-short attempts
 staged too, and a file they staged that an ignore rule now names is unstaged
 before `git add -A`. Only an attempt that runs to its end records a
-tree. In a VM session the server computes the file stats from the tree, so the
+tree. A git killed at its step's end, or by a stop, can leave lock files and
+partly written objects in the snapshot store; the next attempt removes them
+before its first git writes. In a VM session the server computes the file stats from the tree, so the
 VM computes none. The server's copy of the snapshot's objects ends only after
 2 minutes without progress; each of its other steps gets 30 seconds: the wait
 for repository maintenance before the copy, indexing the copied objects,
@@ -2368,7 +2370,9 @@ When the server cannot read a session's stats at all, its watch publishes a
 real error>"}` and no `files`, `tree` or `parent_tree`: the previous snapshot
 no longer shows the checkout. It publishes once when snapshots start failing
 and again only when the error text changes, keeping `since`, and retries on
-the watch's timer. The next snapshot that succeeds publishes the stats without
+the watch's timer. A watch stopped on purpose, as when the session ends or
+is removed, publishes neither `not_current` nor `snapshot_error` for the
+snapshot the stop cut short. The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
 session's snapshot store carries that across a server restart. Only the server's watch of
 a checkout on its own disk sets the field: a session in a VM publishes none,
