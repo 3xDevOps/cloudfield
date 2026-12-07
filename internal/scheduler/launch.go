@@ -812,9 +812,15 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		entry.accountSwap.Container = string(cid)
 	}
 	killed, killActor := entry.killStandsLocked(), entry.killActor
-	s.mu.Unlock()
+	unshown := killed && !entry.killShown
 	if killed {
+		entry.killShown = true
+	}
+	s.mu.Unlock()
+	if unshown {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
+	}
+	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
 	if serr := s.cfg.Runtime.Start(ctx, cid); serr != nil {
@@ -918,8 +924,8 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	unshown := false
 	if killed {
 		killActor, killBy = entry.killActor, entry.killBy
-		// With no container, neither kill nor the create checkpoint showed the stop.
-		unshown = entry.containerID == ""
+		unshown = !entry.killShown
+		entry.killShown = true
 	}
 	s.mu.Unlock()
 	if unshown {

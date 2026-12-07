@@ -129,8 +129,12 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		// The stop has acted on the container; a later handoff cannot take it back.
 		s.mu.Lock()
 		entry.killAllowed = nil
+		shown := entry.killShown
+		entry.killShown = true
 		s.mu.Unlock()
-		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+		if !shown {
+			s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+		}
 	}
 	s.finalizeAsleep(entry, 137)
 	return nil
