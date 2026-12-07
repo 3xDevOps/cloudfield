@@ -88,6 +88,7 @@ type objectCheck struct {
 	started time.Time
 	err     error
 	turn    chan struct{}
+	place   chan struct{}
 }
 
 func (e *Engine) objectCheckOf(run domain.RunID) *objectCheck {
@@ -301,10 +302,8 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 	defer func() { _ = os.RemoveAll(quarantine) }()
 	cmd := e.quarantineGit(ctx, quarantine, "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err = cmd.Run(); err != nil {
-		return nil, fmt.Errorf("gitengine: index-pack of the checkout's pack: %w: %s", err, strings.TrimSpace(stderr.String()))
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		return nil, fmt.Errorf("gitengine: index-pack of the checkout's pack: %w: %s", runErr, strings.TrimSpace(string(out)))
 	}
 	if err = e.fsckAlone(ctx, run, quarantine, "the checkout's pack"); err != nil {
 		return nil, err
@@ -423,13 +422,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 	}
 	// A wrong declared size packs under another id, maybe another's: one each.
 	packs := filepath.Join(quarantine, "objects", "pack")
-	entries, err := os.ReadDir(packs)
-	var idx []string
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".idx") {
-			idx = append(idx, entry.Name())
-		}
-	}
+	idx, err := fs.Glob(os.DirFS(packs), "*.idx")
 	var data []byte
 	if err == nil && len(idx) == 1 {
 		data, err = os.ReadFile(filepath.Join(packs, idx[0]))
@@ -565,46 +558,43 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 type checkTurns struct {
 	mu      sync.Mutex
 	running int
-	waiting []chan struct{}
+	waiting []*objectCheck
 }
 
 // take gives c's session a turn once it holds none, in the order asked, so
-// a session asking again is behind each session waiting already.
+// a session asking again is behind each session waiting already. When ctx
+// ends, the session keeps its place for its next ask.
 func (t *checkTurns) take(ctx context.Context, c *objectCheck) error {
 	select {
 	case c.turn <- struct{}{}:
 	case <-ctx.Done():
 		return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
 	}
-	if err := t.queue(ctx); err != nil {
-		<-c.turn
-		return err
-	}
-	return nil
-}
-
-func (t *checkTurns) queue(ctx context.Context) error {
-	t.mu.Lock()
-	if t.running < maxObjectChecks && len(t.waiting) == 0 {
-		t.running++
-		t.mu.Unlock()
-		return nil
-	}
-	turn := make(chan struct{})
-	t.waiting = append(t.waiting, turn)
-	t.mu.Unlock()
-	select {
-	case <-turn:
-		return nil
-	case <-ctx.Done():
+	for {
 		t.mu.Lock()
-		defer t.mu.Unlock()
-		if i := slices.Index(t.waiting, turn); i >= 0 {
-			t.waiting = slices.Delete(t.waiting, i, i+1)
-		} else {
-			t.passOn()
+		if c.place == nil && t.running < maxObjectChecks && len(t.waiting) == 0 {
+			t.running++
+			t.mu.Unlock()
+			return nil
+		} else if c.place == nil {
+			c.place = make(chan struct{})
+			t.waiting = append(t.waiting, c)
 		}
-		return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
+		place := c.place
+		t.mu.Unlock()
+		select {
+		case <-place:
+		case <-ctx.Done():
+			<-c.turn
+			return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
+		}
+		t.mu.Lock()
+		if c.place == place {
+			c.place = nil
+			t.mu.Unlock()
+			return nil
+		}
+		t.mu.Unlock()
 	}
 }
 
@@ -615,12 +605,22 @@ func (t *checkTurns) release(c *objectCheck) {
 	<-c.turn
 }
 
-// passOn gives a turn that ended to the first waiting. The caller holds mu.
+// passOn gives a turn that ended to the first waiting, which has checkWait
+// to take it before it passes on. The caller holds mu.
 func (t *checkTurns) passOn() {
-	if len(t.waiting) > 0 {
-		close(t.waiting[0])
-		t.waiting = t.waiting[1:]
+	if len(t.waiting) == 0 {
+		t.running--
 		return
 	}
-	t.running--
+	c, place := t.waiting[0], t.waiting[0].place
+	t.waiting = t.waiting[1:]
+	close(place)
+	time.AfterFunc(checkWait, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if c.place == place {
+			c.place = nil
+			t.passOn()
+		}
+	})
 }

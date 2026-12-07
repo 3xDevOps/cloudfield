@@ -1114,6 +1114,37 @@ func TestTheLooseBatchTakesATurn(t *testing.T) {
 	}
 }
 
+// TestALooseBatchKeepsItsPlaceInTheQueue has a loose batch wait for the one
+// turn until its refresh gives up; the holder then frees the turn and asks
+// for it again at once, and the batch's next refresh has it first.
+func TestALooseBatchKeepsItsPlaceInTheQueue(t *testing.T) {
+	saved := maxObjectChecks
+	maxObjectChecks = 1
+	t.Cleanup(func() { maxObjectChecks = saved })
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	putFile(t, filepath.Join(checkout, "loose.txt"), "loose\n")
+	runCheckoutGit(t, checkout, "hash-object", "-w", "loose.txt")
+	holder := e.objectCheckOf("run-holder")
+	if err := e.checkTurns.take(t.Context(), holder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrObjectsChecking) {
+		t.Fatalf("refresh while the turn is held = %v, want %v", err, ErrObjectsChecking)
+	}
+	e.checkTurns.release(holder)
+	again := make(chan error, 1)
+	go func() { again <- e.checkTurns.take(t.Context(), holder) }()
+	time.Sleep(100 * time.Millisecond)
+	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
+		t.Fatalf("refresh once the holder asked again = %v, want the batch to have the turn first", err)
+	}
+	if err := <-again; err != nil {
+		t.Fatal(err)
+	}
+	e.checkTurns.release(holder)
+}
+
 // newCheck is a session's record of its checks, apart from any engine.
 func newCheck() *objectCheck {
 	return &objectCheck{checked: map[string]packResult{}, turn: make(chan struct{}, 1)}
