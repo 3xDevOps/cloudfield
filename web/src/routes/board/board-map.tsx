@@ -53,7 +53,7 @@ export function BoardMap({ agentNames }: { agentNames: Record<string, string> })
       agentNames={agentNames}
       empty={error !== null && total === 0 ? (
         <div className="p-4"><Callout role="alert" tone="failed" title="Cannot reach the server">{dead ? error : 'Retrying.'}</Callout></div>
-      ) : loading ? <p role="status" className="p-4 text-ui-sm text-muted">Loading sessions…</p> : hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : undefined}
+      ) : loading ? <p role="status" className="p-4 text-ui-sm text-muted">Loading sessions…</p> : older.left + archivedCount === 0 && hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : undefined}
       actions={
         <>
           <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>

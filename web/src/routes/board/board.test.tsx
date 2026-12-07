@@ -789,6 +789,21 @@ describe('empty board', () => {
     expect(screen.getByText("The owner filter is set to Bob, so other people's sessions are hidden.")).toBeDefined()
   })
 
+  it('says in Working and Finished when the owner filter hid them while Needs you still holds a card', () => {
+    const elsewhere = run({ ...stopped, id: 'run_elsewhere', task: 'waiting elsewhere', workspace_id: otherWorkspace.id })
+    seed([elsewhere, run({ ...working, member_id: bob.id })])
+    useStore.setState({ ownerFilter: alice.id })
+    renderBoard()
+
+    expect(column('Needs you').getByText('waiting elsewhere')).toBeDefined()
+    expect(column('Needs you').queryByText(/^No sessions of yours here\./)).toBeNull()
+    expect(column('Working').getByText(/^No sessions of yours here\./)).toBeDefined()
+    expect(column('Finished').getByText(/^No sessions of yours here\./)).toBeDefined()
+    fireEvent.click(column('Working').getByRole('button', { name: 'Show everyone' }))
+    expect(useStore.getState().ownerFilter).toBe('')
+    expect(column('Working').getByText('still going')).toBeDefined()
+  })
+
   it('asks for an agent when none is installed', async () => {
     seed([])
     vi.mocked(api.agentList).mockResolvedValueOnce([{ name: 'claude', source: 'shipped', installed: false }])
@@ -874,6 +889,20 @@ describe('map view', () => {
     const waiting = screen.getByRole('region', { name: 'Devices waiting for approval' })
     expect(within(waiting).getByText('laptop (github mallory) wants to join as collaborator')).toBeDefined()
     expect(within(waiting).getByRole('button', { name: 'Approve' })).toBeDefined()
+  })
+
+  it("says the owner filter hid every session only once the chosen person has none left to read", async () => {
+    seed([working])
+    useStore.setState({ ownerFilter: bob.id, runsLeft: { [workspace.id]: runsLeft({ finished: 3, owners: { [bob.id]: { finished: 3, archived: 0, failed: 0, archivedFailed: 0 } } }) } })
+    renderBoard()
+    await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
+
+    expect(screen.getByRole('button', { name: 'Show older (3)' })).toBeDefined()
+    expect(screen.queryByRole('heading', { name: 'No sessions of Bob' })).toBeNull()
+    expect(screen.getByText('No sessions in this view.')).toBeDefined()
+
+    act(() => useStore.setState({ runsLeft: {} }))
+    expect(screen.getByRole('heading', { name: 'No sessions of Bob' })).toBeDefined()
   })
 })
 
@@ -1283,5 +1312,15 @@ describe('lanes view', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Lanes' }))
     await userEvent.click(screen.getByRole('button', { name: "Show everyone's sessions" }))
     expect(screen.getByRole('tree', { name: 'Session lanes' })).toBeDefined()
+  })
+
+  it("does not say the owner filter hid every run while the chosen person's older sessions are left to read", async () => {
+    seed([working])
+    useStore.setState({ ownerFilter: bob.id, runsLeft: { [workspace.id]: runsLeft({ finished: 3, owners: { [bob.id]: { finished: 3, archived: 0, failed: 0, archivedFailed: 0 } } }) } })
+    renderBoard()
+    await userEvent.click(screen.getByRole('tab', { name: 'Lanes' }))
+
+    expect(screen.getByText('No sessions in this view.')).toBeDefined()
+    expect(screen.queryByRole('heading', { name: 'No sessions of Bob' })).toBeNull()
   })
 })

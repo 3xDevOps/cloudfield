@@ -8,6 +8,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ChevronRight, Columns2, Network } from '@/components/icons'
 import { CountBadge } from '@/components/ui/count-badge'
+import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -28,7 +29,7 @@ import { useStore, type RootState } from '@/store'
 import { useDeviceNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { childRunCount, childRunsText, hiddenByOwner, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
 import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
 import type { RunWait } from '@/lib/types'
@@ -92,8 +93,6 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   useEndedRuns()
   const listed = useSidebarGroups()
   const owner = useOwnerFilter()
-  const ownerName = useStore((s) => (owner === s.info?.member.id ? 'yours' : memberName(s, owner)))
-  const setOwnerFilter = useStore((s) => s.setOwnerFilter)
   const workspace = useStore((s) => s.activeWorkspace)
   const regrouped = regroup ? regroup(listed) : listed
   // Finished rows the server has not been asked for keep the group, and with it the way to them.
@@ -105,7 +104,8 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   const dead = useStore((s) => s.streamDead)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   // Needs you ignores the owner filter, so it can be the only group left while the filter hides every other session.
-  const filteredOut = hydrated && groups.every((group) => group.key === 'needs-you') && hiddenByOwner({ workspace, owner, ctx })
+  const filteredOut = hydrated && hiddenByOwner({ workspace, owner, ctx }) && groups.every((group) =>
+    group.key === 'needs-you' && group.runs.every((tree) => [tree, ...tree.children].every((row) => !ownedBy(ctx, row.run, owner))))
   const loading = useDelayed(!hydrated && error === null && groups.length === 0)
   const region = useRef<HTMLElement>(null)
   const roving = useRovingRows(region)
@@ -158,14 +158,7 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
             />
           )
         })}
-        {filteredOut && (
-          <p className="px-2 pt-2 pb-1 text-ui-sm text-muted">
-            No sessions of {ownerName} here.{' '}
-            <Button variant="link" size="sm" className="text-ui-sm" onClick={() => setOwnerFilter('')}>
-              Show everyone
-            </Button>
-          </p>
-        )}
+        {filteredOut && <OwnerHiddenLine className="px-2 pt-2 pb-1" />}
       </RunDetailsGroup>
     </section>
   )

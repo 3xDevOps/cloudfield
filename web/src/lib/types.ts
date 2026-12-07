@@ -1517,6 +1517,11 @@ export interface RunHistory {
   archived: number
   failed: number
   archived_failed: number
+  /** The caller's share of each count: all that a server from before `owners` tells of any member. */
+  finished_mine: number
+  archived_mine: number
+  failed_mine: number
+  archived_failed_mine: number
   /** The same counts per member that owns any; absent from an older server. */
   owners?: RunOwnerCounts[]
 }

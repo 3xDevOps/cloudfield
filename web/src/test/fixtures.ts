@@ -89,7 +89,7 @@ export const otherWorkspace: Workspace = {
 }
 /** The history of `workspace` with no finished session, but for `over`. */
 export function runHistory(over: Partial<RunHistory> = {}): RunHistory {
-  return { workspace_id: workspace.id, finished: 0, archived: 0, failed: 0, archived_failed: 0, ...over }
+  return { workspace_id: workspace.id, finished: 0, finished_mine: 0, archived: 0, archived_mine: 0, failed: 0, failed_mine: 0, archived_failed: 0, archived_failed_mine: 0, ...over }
 }
 
 /** One member's share of a `runHistory`: none, but for `over`. */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { FolderGit2, Users } from '@/components/icons'
+import { FolderGit2 } from '@/components/icons'
+import { Avatar } from '@/components/ui/avatar'
 import { StatusDot } from '@/components/ui/status-dot'
 import {
   CommandEmpty,
@@ -243,7 +244,7 @@ export function PaletteBody({
                   go('board')
                 }}
               >
-                <Users />
+                <span aria-hidden className="flex shrink-0"><Avatar name={member.display_name} color={member.color} /></span>
                 <span className="min-w-0 flex-1 truncate">{you ? 'Show only your sessions' : `Show only ${member.display_name}'s sessions`}</span>
               </CommandItem>
               {runs.filter(({ run }) => ownedBy(ctx, run, member.id)).slice(0, personRunLimit).map((row) => runItem(row, `${member.display_name} ${runLabel(row.run)} ${row.run.id}`))}

@@ -133,8 +133,13 @@ export interface OwnerCounts {
  * is left.
  */
 export interface RunsLeft extends OwnerCounts {
-  /** The same counts by the member id each session names; absent from an older server. */
+  /**
+   * The same counts by the member id each session names. A server from
+   * before them counts only the viewer's: `owners` then holds theirs alone
+   * and `viewerOnly` is set, or is absent while the viewer is unknown.
+   */
   owners?: Record<string, OwnerCounts>
+  viewerOnly?: true
   before?: string
   archivedBefore?: string
   /** The workspace's own newest finished sessions are read: a load answers one page across every workspace. */
@@ -256,8 +261,14 @@ function fewer(left: Counts, run: RunRecord, runs: Record<string, RunRecord>): C
 const ownerCounts = (c: Omit<RunOwnerCounts, 'member_id'>): OwnerCounts => ({ finished: c.finished, archived: c.archived, failed: c.failed, archivedFailed: c.archived_failed })
 
 /** What `h` counts less the finished sessions of its workspace that `runs` holds. */
-function runsLeft(h: RunHistory, runs: Record<string, RunRecord>): Counts {
-  let left: Counts = { ...ownerCounts(h), ...(h.owners && { owners: Object.fromEntries(h.owners.map((o) => [o.member_id, ownerCounts(o)])) }) }
+function runsLeft(h: RunHistory, runs: Record<string, RunRecord>, viewerID: string | undefined): Counts {
+  let left: Counts = ownerCounts(h)
+  if (h.owners) {
+    left.owners = Object.fromEntries(h.owners.map((o) => [o.member_id, ownerCounts(o)]))
+  } else if (viewerID) {
+    left.owners = { [viewerID]: { finished: h.finished_mine, archived: h.archived_mine, failed: h.failed_mine, archivedFailed: h.archived_failed_mine } }
+    left.viewerOnly = true
+  }
   for (const run of Object.values(runs)) {
     if (run.workspace_id === h.workspace_id && isTerminal(run.status)) left = fewer(left, run, runs)
   }
@@ -266,11 +277,11 @@ function runsLeft(h: RunHistory, runs: Record<string, RunRecord>): Counts {
 
 /**
  * What `left` counts of the sessions of `owner`, a member id, with every
- * id merged into that member; everyone's when `owner` is empty or an older
- * server counted no owners.
+ * id merged into that member; everyone's when `owner` is empty, or when an
+ * older server, which counts only the viewer's, did not count theirs.
  */
 export function leftFor(left: RunsLeft, owner: string, names: Pick<RootState, 'members' | 'mergedInto'>): OwnerCounts {
-  if (!owner || !left.owners) return left
+  if (!owner || !left.owners || (left.viewerOnly && !left.owners[owner])) return left
   const sum: OwnerCounts = { finished: 0, archived: 0, failed: 0, archivedFailed: 0 }
   for (const [id, counts] of Object.entries(left.owners)) {
     if (resolveMember(names, id).member?.id !== owner) continue
@@ -357,10 +368,10 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       countSubsessions(records, runs, [], true)
       const listed = (runID: string) => runID in records || runID in s.deletingRuns
       const left: Record<string, RunsLeft> = {}
-      for (const h of history ?? []) left[h.workspace_id] = { ...runsLeft(h, records), before: h.next_before, read: h.next_before === undefined, archivedRead: false }
+      for (const h of history ?? []) left[h.workspace_id] = { ...runsLeft(h, records, s.info?.member.id), before: h.next_before, read: h.next_before === undefined, archivedRead: false }
       for (const h of archived) {
         const finished = left[h.workspace_id]
-        left[h.workspace_id] = { before: finished?.before, read: finished?.read === true, ...runsLeft(h, records), archivedBefore: h.next_before, archivedRead: true }
+        left[h.workspace_id] = { before: finished?.before, read: finished?.read === true, ...runsLeft(h, records, s.info?.member.id), archivedBefore: h.next_before, archivedRead: true }
       }
       return {
         runs: records,
@@ -381,7 +392,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       for (const h of history) {
         const previous = s.runsLeft[h.workspace_id]
         left[h.workspace_id] = {
-          ...runsLeft(h, records),
+          ...runsLeft(h, records, s.info?.member.id),
           before: archived ? previous?.before : h.next_before,
           archivedBefore: archived ? h.next_before : previous?.archivedBefore,
           read: !archived || previous?.read === true,

@@ -82,6 +82,7 @@ export function Board() {
     ? { ...column('finished'), cards: archivedCards }
     : listed ? { ...column('finished'), cards: column('finished').cards.filter((card) => card.group !== 'review') } : column('finished')
   const needsYou = column('needs-you').cards.length + devices.length + merges.length
+  const ownerHidden = hiddenByOwner && column('working').cards.length + column('finished').cards.length + olderFinished.left + archivedCount === 0
 
   const captureLayout = useCardGlide(area, layout)
   useMoveGlide(captureLayout, !cardsLaidOut || !hydrated ? [] : [column('needs-you'), ...(listed ? [review] : []), column('working'), finished], [activeWorkspace, owner, showArchived, layout].join(' '))
@@ -128,12 +129,13 @@ export function Board() {
       <>
         <Column column={column('needs-you')} devices={devices} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
         {listed && review.cards.length > 0 && <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} />}
-        <Column column={column('working')} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
+        <Column column={column('working')} placeholder={placeholder} ownerHidden={ownerHidden} agentNames={agentNames} listScroll={list} />
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
           label={showArchived ? 'Archived' : undefined}
           unread={(showArchived ? olderArchived : olderFinished).left}
           placeholder={placeholder}
+          ownerHidden={ownerHidden}
           agentNames={agentNames}
           listScroll={list}
           collapsible={layout === 'list'}
@@ -169,7 +171,7 @@ export function Board() {
             <TabsTrigger value="map"><Network />Map</TabsTrigger>
             <TabsTrigger value="lanes"><ChartGantt />Lanes</TabsTrigger>
           </TabsList>
-        } actions={<OwnerFilter className="max-w-48 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
+        } actions={<OwnerFilter className="md:w-40 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
         <TabsContent
           key={tab}
           value={tab}

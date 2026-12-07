@@ -6,7 +6,7 @@ import { createRootStore, useStore } from '@/store'
 import { readFinishedSince, readOlderRuns, readRunsByID, readSubsessions, useHeldRuns } from '@/store/run-history'
 import { hydrate } from '@/store/sync'
 import { leftFor } from '@/store/runs'
-import { alice, bob, fakeApi, ownerCounts, run, runHistory, runsLeft, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, ownerCounts, run, runHistory, runsLeft, serverInfo, workspace } from '@/test/fixtures'
 
 const done = (id: string, over = {}) => run({ id, status: 'merged', state: undefined, finished_at: '2026-08-14T11:00:00Z', ...over })
 
@@ -207,8 +207,18 @@ describe('leftFor', () => {
     expect(leftFor(left, '', names)).toMatchObject({ finished: 9, failed: 2 })
   })
 
-  it('counts everyone\'s for an older server, which counts no owners', () => {
-    expect(leftFor(runsLeft({ finished: 9, failed: 2 }), bob.id, names)).toMatchObject({ finished: 9, failed: 2 })
+  it('counts the viewer\'s own from an older server, which counts no other owner, and everyone\'s for a teammate', () => {
+    const store = createRootStore()
+    store.setState({ info: { ...serverInfo, member: alice }, members: names.members })
+    store.getState().setRuns([], [runHistory({ finished: 10, finished_mine: 4, failed: 3, failed_mine: 1 })])
+    const left = () => store.getState().runsLeft[workspace.id]
+    expect(leftFor(left(), alice.id, names)).toEqual({ finished: 4, archived: 0, failed: 1, archivedFailed: 0 })
+    expect(leftFor(left(), bob.id, names)).toMatchObject({ finished: 10, failed: 3 })
+    expect(leftFor(left(), '', names)).toMatchObject({ finished: 10, failed: 3 })
+
+    store.getState().upsertRun(done('run_a', { status: 'failed' }))
+    expect(leftFor(left(), alice.id, names)).toEqual({ finished: 3, archived: 0, failed: 0, archivedFailed: 0 })
+    expect(leftFor(left(), bob.id, names)).toMatchObject({ finished: 9, failed: 2 })
   })
 })
 

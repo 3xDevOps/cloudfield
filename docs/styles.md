@@ -608,7 +608,8 @@ keep Home outside the overflow menu. The header and sidebar use
 and the open page in `bg-selection`. **New session** at the sidebar's top is the
 only filled button in the shell. Under it one row holds **Search**, a button
 drawn with `field` so it reads as a search field, and the owner filter's
-`SelectTrigger`, the same height and border beside it.
+`SelectTrigger`, the same height and border beside it; while a person is
+chosen it draws `border-accent` over `bg-accent-soft`.
 Session rows carry a shaped `StatusDot`, a 6×7px owner mark (a right-pointing
 triangle in the owner's colour, 4px from the dot and from the title), the
 agent's title, a compact age ("15m") in `text-ui-sm` muted tabular figures

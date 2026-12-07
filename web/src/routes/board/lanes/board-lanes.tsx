@@ -243,7 +243,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
       </div>
     )
   } else if (visible.length === 0) {
-    body = hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : <p className="p-4 text-ui-sm text-muted">No sessions in this view.</p>
+    body = unread.rows + archivedCount === 0 && hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : <p className="p-4 text-ui-sm text-muted">No sessions in this view.</p>
   } else {
     body = (
       <>

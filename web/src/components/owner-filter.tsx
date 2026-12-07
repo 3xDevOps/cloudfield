@@ -1,8 +1,10 @@
 import type * as React from 'react'
 import { Users } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip } from '@/components/ui/tooltip'
+import { memberName } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useOwnerFilter } from '@/store/hooks'
@@ -26,19 +28,19 @@ export function OwnerFilter({ className }: { className?: string }) {
   const self = useStore((s) => s.info?.member.id)
   const viewer = self ? members[self] : undefined
   const others = Object.values(members)
-    .filter((member) => member.id !== self && (!member.pending || member.id === owner))
+    .filter((member) => member.id !== self && !member.pending)
     .sort((a, b) => a.display_name.localeCompare(b.display_name))
   const chosen = members[owner]
 
   return (
     <Select value={owner || everyone} onValueChange={(value) => setOwnerFilter(value === everyone ? '' : value)}>
       <Tooltip content="Show one person's sessions. Needs you always lists what needs you.">
-        <SelectTrigger aria-label="Session owner" className={cn('w-auto min-w-0', className)}>
+        <SelectTrigger aria-label="Session owner" className={cn('w-auto min-w-0', owner && 'border-accent bg-accent-soft', className)}>
           <SelectValue>
-            {owner ? (
-              <Choice icon={<Avatar name={chosen?.display_name ?? owner} color={chosen?.color} />} label={chosen?.display_name ?? owner} />
+            {chosen ? (
+              <Choice icon={<Avatar name={chosen.display_name} color={chosen.color} />} label={chosen.display_name} />
             ) : (
-              <Choice icon={<Users className="size-4 text-muted" />} label="Everyone" />
+              <Choice icon={<Users className="size-4 text-muted" />} label={owner ? '' : 'Everyone'} />
             )}
           </SelectValue>
         </SelectTrigger>
@@ -57,5 +59,20 @@ export function OwnerFilter({ className }: { className?: string }) {
         })}
       </SelectContent>
     </Select>
+  )
+}
+
+/** In place of a list the owner filter emptied while Needs you still shows. */
+export function OwnerHiddenLine({ className }: { className?: string }) {
+  const owner = useOwnerFilter()
+  const name = useStore((s) => (owner === s.info?.member.id ? 'yours' : memberName(s, owner)))
+  const setOwnerFilter = useStore((s) => s.setOwnerFilter)
+  return (
+    <p className={cn('text-ui-sm text-muted', className)}>
+      No sessions of {name} here.{' '}
+      <Button variant="link" size="sm" onClick={() => setOwnerFilter('')}>
+        Show everyone
+      </Button>
+    </p>
   )
 }

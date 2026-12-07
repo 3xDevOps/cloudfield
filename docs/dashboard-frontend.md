@@ -448,8 +448,9 @@ top to bottom:
    its shortcut when the row has room. The **owner filter**
    (`owner-filter.tsx`, a select named **Session owner**) lists
    **Everyone**, you as "<name> (you)", then the other members by name, each
-   with their avatar; a member awaiting admin approval is listed only while
-   chosen. Choosing a person shows only their sessions under Working and
+   with their avatar; members awaiting admin approval are not listed. Until
+   the chosen member's record has loaded, the button shows the people icon
+   and no name. Choosing a person shows only their sessions under Working and
    Finished, here, on [Home](#home-page) and on the phone's Sessions tab,
    which carry the same control in their headers. Needs you still lists
    everything that needs you. The choice is a member ID (`ownerFilter`,
@@ -470,9 +471,10 @@ top to bottom:
    "Loading sessions". Needs you lists every workspace; a row outside the
    selected workspace leads with that workspace's name. Working and Finished
    list the selected workspace, narrowed by the owner filter. When the filter
-   leaves the list empty while the workspace holds someone else's session,
-   it reads "No sessions of Bob here." ("No sessions of yours here." for
-   you) and **Show everyone** clears the filter. The region
+   leaves nothing listed but Needs you, and none of its rows is the chosen
+   person's, while the workspace holds someone else's session, it reads
+   "No sessions of Bob here." ("No sessions of yours here." for you) and
+   **Show everyone** clears the filter. The region
    scrolls on its own, and while more rows sit below the fold its bottom edge
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
@@ -1584,8 +1586,9 @@ or Archived header, a parent's **N subsessions** and its working, failed and
 done counts, **n finished**, the Map's captions and its **N failed** chip.
 Under the owner filter a workspace's count is the chosen person's, summed
 over the members merged into them (`leftFor` in `src/store/runs.ts`). A
-server that predates `owners` sends no split, so the count is then
-everyone's.
+server that predates `owners` counts only the viewer's own
+(`finished_mine` and the like), so there your count is exact and anyone
+else's is everyone's.
 `src/store/run-history.ts` reads further only for these:
 
 - A load, a list re-read or a workspace switch reads the active
@@ -2042,7 +2045,8 @@ full width in one scroll, with Finished collapsed until opened. `board()` in
 `src/routes/board/selectors.ts` reads `runGroups`, so the board has the
 sidebar's scoping, ordering and [owner filter](#sidebar): Needs you spans
 every workspace and sorts oldest wait first. The filter sits in the view
-header's actions for all four views; under 768px it shows only the chosen
+header's actions for all four views, 160px wide so the view tabs beside it
+do not move as the name changes; under 768px it shows only the chosen
 person's avatar, or the Everyone icon. The board measures its own width, so the
 sidebar and the assistant panel count: under 648px, where three 200px
 columns do not fit, **Board** renders the list layout and the **List** tab
@@ -2196,13 +2200,18 @@ requirement, with one sentence and one button:
 3. `agent.list` reports nothing installed: **Set up an agent** (Agents);
 4. the owner filter hides every session in scope: "No sessions of Bob"
    ("No sessions of yours") and **Show everyone's sessions**, which clears
-   it. Map and Lanes say the same when the filter empties them;
+   it. Map and Lanes say the same when the filter empties them and the
+   chosen person has no older or archived session left to read; otherwise
+   they say "No sessions in this view.";
 5. otherwise: "A session is one agent working on its own branch in its own
    sandbox, a container or virtual machine on the server." and **New session**, for members who may launch.
 
 Loading shows two delayed card-sized skeletons per group; a hydrated empty
-group says "Nothing here.". An unreachable server shows its error in place
-of the columns.
+group says "Nothing here.". When the owner filter hid every Working and
+Finished session of the workspace while Needs you holds a card, Working and
+Finished say "No sessions of Bob here." with **Show everyone**, as the
+sidebar does. An unreachable server shows its error in place of the
+columns.
 
 **Motion.** Switching between Board and List glides every card that is in
 both from its old place to its new one (`useCardGlide` in
@@ -3209,7 +3218,7 @@ A query of two characters or more that a member's display name contains,
 in any case, adds a group per such member above **Sessions**: three at
 most, you first, members awaiting approval left out. The group is headed by
 the name ("<name> (you)" for you) and starts with **Show only <name>'s
-sessions** (**Show only your sessions**), which sets the
+sessions** (**Show only your sessions**), marked with their avatar, which sets the
 [owner filter](#sidebar) and opens Home, followed by up to 8 of that
 member's sessions from the rows **Sessions** lists.
 

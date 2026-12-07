@@ -690,6 +690,17 @@ describe('run rows', () => {
     await userEvent.keyboard('{Escape}')
   })
 
+  it('names no one in the owner filter until the chosen member is loaded', () => {
+    useStore.setState({ members: {}, hydrated: false, ownerFilter: bob.id })
+    render(<AppShell />)
+    const owner = nav().getByRole('combobox', { name: 'Session owner' })
+    expect(owner.textContent).not.toContain(bob.id)
+    expect(owner.textContent).not.toContain('Everyone')
+
+    act(() => useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } }))
+    expect(within(owner).getByText('Bob')).toBeDefined()
+  })
+
   it("narrows Working and Finished to the chosen person's sessions, never Needs you", async () => {
     useStore.getState().upsertRun(run({ id: 'run_bob', task: "bob's migration", member_id: bob.id }))
     useStore.getState().upsertRun(run({ id: 'run_bob_done', task: "bob's cleanup", member_id: bob.id, status: 'merged' }))
@@ -732,6 +743,19 @@ describe('run rows', () => {
     render(<AppShell />)
     expect(runList().getByText('answer the schema question')).toBeDefined()
     expect(runList().getByText(/^No sessions of Bob here\./)).toBeDefined()
+  })
+
+  it("says nothing of the sort while Needs you lists one of the chosen person's sessions", () => {
+    useStore.setState({
+      ownerFilter: alice.id,
+      runs: {
+        run_mine: toRecord(run({ id: 'run_mine', task: 'my stuck migration', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?' })),
+        run_theirs: toRecord(run({ id: 'run_theirs', task: 'teammate session', member_id: bob.id })),
+      },
+    })
+    render(<AppShell />)
+    expect(runList().getByText('my stuck migration')).toBeDefined()
+    expect(runList().queryByText(/^No sessions of yours here\./)).toBeNull()
   })
 
   it('opens the palette from the search bar', () => {
