@@ -617,3 +617,41 @@ func TestACommitKeepsADirectoryASparseIndexFolds(t *testing.T) {
 		})
 	}
 }
+
+// A folded directory whose tree the checkout lacks makes the copy's
+// refresh report an error: the commit fails with it and commits nothing.
+func TestACommitFailsWhenTheCopyOfASparseIndexCannotBeChecked(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprint("store ", stored), func(t *testing.T) {
+			e, checkout := gitFilesCheckout(t, "ws-unread", "run-unread")
+			writeGitFile(t, filepath.Join(checkout, "a", "x.txt"), "x\n")
+			writeGitFile(t, filepath.Join(checkout, "b", "y.txt"), "y\n")
+			gitOutput(t, checkout, "add", "-A")
+			gitOutput(t, checkout, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "two folders")
+			gitOutput(t, checkout, "sparse-checkout", "set", "--cone", "--sparse-index", "a")
+			if stored {
+				if err := e.writeSnapshotTreeOnce(t, "run-unread", checkout); err != nil {
+					t.Fatal(err)
+				}
+			}
+			head := gitOutput(t, checkout, "rev-parse", "HEAD")
+			folded := gitOutput(t, checkout, "rev-parse", "HEAD:b")
+			if err := os.Remove(filepath.Join(checkout, ".git", "objects", folded[:2], folded[2:])); err != nil {
+				t.Fatal(err)
+			}
+			writeGitFile(t, filepath.Join(checkout, "a", "x.txt"), "changed\n")
+			commit, err := e.CommitAll(t.Context(), "run-unread", "a commit", domain.GitIdentity{}, nil)
+			if err == nil || !strings.Contains(err.Error(), folded) {
+				t.Fatalf("CommitAll = %q, %v; want git's error naming the unreadable tree %s", commit, err, folded)
+			}
+			// Without a store the copy is made for this commit, and its
+			// refresh is the first git to meet the tree.
+			if !stored && !strings.Contains(err.Error(), "update-index") {
+				t.Fatalf("CommitAll = %v; want the refresh of the index copy to fail it", err)
+			}
+			if got := gitOutput(t, checkout, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("HEAD moved to %s, want it left at %s", got, head)
+			}
+		})
+	}
+}
