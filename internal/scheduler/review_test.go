@@ -606,3 +606,62 @@ func TestCloseMergedReviewStopsTerminalsInARunningContainer(t *testing.T) {
 		t.Fatalf("session container after close = %s, want paused", state)
 	}
 }
+
+// A merged review's close is asked the subsession check as any close is:
+// where its locks are taken, before the merge check pauses the session,
+// and again after the pause, which a refusal there undoes.
+func TestCloseMergedReviewRefusedByItsParentCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		at      int
+		checked bool
+	}{{"under the close's locks", 2, false}, {"after the merge check", 3, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newReportingEnv(t, func(cfg *Config) { cfg.StallThreshold = time.Hour })
+			ctx := t.Context()
+			run, _ := e.launchReporting(t)
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			if err := e.sched.FinishReported(ctx, run.ID, "report-merged", domain.RunCompleted, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.ReportAgentState(ctx, run.ID, waitingForInput); err != nil {
+				t.Fatal(err)
+			}
+			var ready *domain.Run
+			waitFor(t, "success ready for review", func() bool {
+				var err error
+				ready, err = e.db.GetRun(ctx, run.ID)
+				return err == nil && ready.Review == domain.ReviewReady && ready.AwaitsReview(false)
+			})
+			checked := false
+			spec := humanClose(domain.RunMerged, e.member.ID)
+			spec.mergedReview = ready
+			spec.cleanCheckout = func(context.Context, domain.RunID, string) (bool, error) {
+				checked = true
+				return true, nil
+			}
+			asked := 0
+			spec.allowed = func() error {
+				if asked++; asked >= tc.at {
+					return detachedMeanwhile
+				}
+				return nil
+			}
+			if err := e.sched.closeByMember(ctx, run.ID, spec); !errors.Is(err, detachedMeanwhile) {
+				t.Fatalf("merge close refused at ask %d = %v, want %v", tc.at, err, detachedMeanwhile)
+			}
+			if checked != tc.checked {
+				t.Fatalf("checkout checked = %v, want %v", checked, tc.checked)
+			}
+			if row, err := e.db.GetRun(ctx, run.ID); err != nil || !row.AwaitsReview(false) {
+				t.Fatalf("refused merge close left %+v, %v; want still ready for review", row, err)
+			}
+			e.sched.mu.Lock()
+			paused := e.sched.runs[run.ID].paused
+			e.sched.mu.Unlock()
+			if paused {
+				t.Fatal("refused merge close left the session paused")
+			}
+		})
+	}
+}
