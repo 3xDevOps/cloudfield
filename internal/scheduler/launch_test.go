@@ -214,6 +214,62 @@ func TestFailedStopForParentHandedOffBeforeTheChildRuns(t *testing.T) {
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 }
 
+// A parent's stop that already stopped its child's container is not taken
+// back by a handoff after it: the child ends stopped by its parent.
+func TestStopForParentThatStoppedTheContainerStands(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var id domain.RunID
+	e.git.watchHook = func(run domain.RunID) {
+		id = run
+		asked := false
+		if err := e.sched.StopForParent(t.Context(), run, "run-parent", func() error {
+			if asked {
+				return detachedMeanwhile
+			}
+			return nil
+		}); err != nil {
+			t.Errorf("stop for parent: %v", err)
+		}
+		asked = true
+	}
+	_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	e.waitStoreStatus(t, id, domain.RunAbandoned)
+}
+
+// A member's stop of a launching child stands when its parent's stop
+// follows and a handoff then detaches the child.
+func TestMembersStopStandsWhenAParentsStopFollows(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"admission", "container create"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			var id domain.RunID
+			parent := handoffAfterStop(t, e)
+			stops := func() {
+				if active, err := e.db.ListActiveRuns(t.Context()); err == nil && len(active) == 1 {
+					id = active[0].ID
+					if err := e.sched.Kill(t.Context(), id, e.member.ID); err != nil {
+						t.Errorf("member's stop: %v", err)
+					}
+				}
+				parent()
+			}
+			var opts domain.LaunchOptions
+			if at == "admission" {
+				opts.Admitted = stops
+			} else {
+				e.rt.createHook = stops
+			}
+			if _, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, opts); err == nil {
+				t.Fatal("a launch its member stopped succeeded")
+			}
+			e.waitStoreStatus(t, id, domain.RunAbandoned)
+		})
+	}
+}
+
 // A parent's stop recorded while its child is admitted, or while its child
 // provisions, ends the launch only if the child is still the parent's when
 // the stop would end it; a handoff in between lets the launch go on.
