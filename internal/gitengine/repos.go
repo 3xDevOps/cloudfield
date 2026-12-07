@@ -65,6 +65,11 @@ func (e *Engine) eachExtra(run domain.RunID, history bool, fn func(domain.RunID)
 }
 
 func (e *Engine) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
+	// The session runs again, so no commit of it stands for its checkouts,
+	// even when a watch below fails to start.
+	if err := errors.Join(e.forgetFinalTree(run), e.eachExtra(run, false, e.forgetFinalTree)); err != nil {
+		return err
+	}
 	if err := e.startDiffWatch(ctx, workspace, run, false); err != nil {
 		return err
 	}
@@ -108,12 +113,14 @@ func (e *Engine) StopDiffWatch(run domain.RunID) {
 
 // CommitAll commits the extra repositories even when the main one's commit
 // fails, such as a VM's at its workspace's bound, and when the main checkout
-// is missing reports ErrCheckoutNotFound unless an extra failed.
+// is missing reports ErrCheckoutNotFound unless an extra failed. Each
+// repository's failure is a FinalFailure.
 func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	commit, err := e.commitAll(ctx, run, message, author, signingKey)
+	err = e.finalFailure(ctx, run, domain.PublishCommitFailed, err)
 	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.commitAll(ctx, key, message, author, signingKey)
-		return keyErr
+		return e.finalFailure(ctx, key, domain.PublishCommitFailed, keyErr)
 	})
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
 		return "", errors.Join(err, extraErr)
@@ -127,15 +134,16 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 // PublishRunBranch publishes the extra repositories even when the main
 // one's publish is refused at its workspace's bound; any other failure of
 // the main one stops it, as before the bound. It handles a missing main
-// checkout as CommitAll does.
+// checkout as CommitAll does. Each repository's failure other than a
+// refusal is a FinalFailure.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	commit, err := e.publishRunBranch(ctx, run, "")
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
-		return "", err
+		return "", e.finalFailure(ctx, run, domain.PublishFailed, err)
 	}
 	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.publishRunBranch(ctx, key, "")
-		return keyErr
+		return e.finalFailure(ctx, key, domain.PublishFailed, keyErr)
 	})
 	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
 		return "", errors.Join(err, extraErr)

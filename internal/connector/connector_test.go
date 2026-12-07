@@ -1095,3 +1095,24 @@ func (f *fakeRuns) Retention(*domain.Run) (scheduler.RetentionInfo, error) {
 func (*fakeRuns) PublishRefusals(context.Context, *domain.Run) []protocol.PublishRefusal {
 	return nil
 }
+
+// A client whose client_name is the Assistant's mark, or holds a hidden or
+// direction character, is refused before anyone is asked to approve it.
+func TestClientNamedTheAssistantIsRefused(t *testing.T) {
+	var name atomic.Value
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "https://" + r.Host + "/client.json", "client_name": name.Load(), "redirect_uris": []string{"https://" + r.Host + "/cb"}})
+	}))
+	defer ts.Close()
+	h := &handler{fetch: ts.Client()}
+	for _, c := range []struct {
+		name    string
+		refused bool
+	}{{"Test client", false}, {"the \u0410ssistant", false}, {"the Assistant", true}, {"THE ASSISTANT ", true}, {"Chat\u202eGPT", true}} {
+		name.Store(c.name)
+		_, err := h.fetchClient(t.Context(), ts.URL+"/client.json")
+		if refused := err != nil && strings.Contains(err.Error(), "client name"); refused != c.refused || (!c.refused && err != nil) {
+			t.Errorf("client_name %q: %v, want refused %v", c.name, err, c.refused)
+		}
+	}
+}

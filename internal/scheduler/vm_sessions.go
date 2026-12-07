@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -25,6 +26,27 @@ type programBuilder interface{ BuildPrograms([]runtime.Program) }
 func (s *Scheduler) sessionVMs() bool {
 	_, ok := s.cfg.Runtime.(vmSessionRuntime)
 	return ok
+}
+
+// PinnedLogin reports whether a VM's unmarked mount m is one a plan made now
+// marks with pinned: a regular file mounted from a member's home under homes,
+// which the plans mount only for logins, or an added login's credentials
+// under logins, not the account config copy beside them.
+func PinnedLogin(homes, logins string) func(runtime.Mount) bool {
+	return func(m runtime.Mount) bool {
+		member := filepath.Dir(m.HostPath) == homes
+		added := strings.HasPrefix(m.HostPath, logins+string(filepath.Separator)) && m.Subpath == memberhome.LoginCredentials
+		if m.Kind != "" || m.Subpath == "" || !member && !added {
+			return false
+		}
+		root, err := os.OpenRoot(m.HostPath)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = root.Close() }()
+		info, err := root.Lstat(m.Subpath)
+		return err == nil && info.Mode().IsRegular()
+	}
 }
 
 // elsewhere reports whether r's VM is on another machine. This server's

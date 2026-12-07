@@ -318,10 +318,8 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	s.mu.Unlock()
 	// A switch-off or purge sweep that ran before coordDir was published
 	// skipped the session, so it is cleared here once.
-	if pack != nil || move.givenPack() != nil {
-		if err = s.clearWithdrawnPack(ctx, entry); err != nil {
-			return nil, nil, nil, err
-		}
+	if err = s.clearWithdrawnPack(ctx, entry); err != nil {
+		return nil, nil, nil, err
 	}
 	// A handoff that committed before coordDir was published skipped its
 	// refresh, so the first list is written only after publishing it.

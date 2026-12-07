@@ -2072,7 +2072,8 @@ func TestRemoveRunTranscripts(t *testing.T) {
 	if _, err := os.Stat(checkpointPath(current)); err != nil {
 		t.Fatalf("repaired checkpoint missing before removal: %v", err)
 	}
-	for _, path := range []string{current + ".next", castRetentionPath(current), castRetentionPath(current) + ".next"} {
+	itemLog := h.ItemLogPath("run-1")
+	for _, path := range []string{current + ".next", castRetentionPath(current), castRetentionPath(current) + ".next", itemLog, itemLog + ".compact"} {
 		if err := os.WriteFile(path, []byte("obsolete sidecar"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -2089,6 +2090,8 @@ func TestRemoveRunTranscripts(t *testing.T) {
 		current + ".next",
 		castRetentionPath(current),
 		castRetentionPath(current) + ".next",
+		itemLog,
+		itemLog + ".compact",
 		filepath.Join(dir, "run-shell-run-1-main.cast"),
 		filepath.Join(dir, "run-shell-run-1-main.screen"),
 		filepath.Join(dir, "run-shell-run-1-main.~123.cast"),

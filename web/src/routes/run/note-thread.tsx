@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { ClampedBody } from '@/components/ui/timeline'
+import { SenderLine } from '@/components/via-mark'
 import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import type { RoomMessage } from '@/lib/types'
@@ -14,7 +15,7 @@ import type { RunNavigation } from '@/routes/run/header'
 import { requestCardID } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
-import { compareInstants, isOpenNote, isProvisional, repliesByQuestion, unansweredQuestions, type FailedNote } from '@/store/collaboration'
+import { compareInstants, isOpenNote, isProvisional, repliesByQuestion, sentVia, unansweredQuestions, type FailedNote } from '@/store/collaboration'
 import type { RunRecord } from '@/store/runs'
 
 const arrival: Entrance = { motion: { duration: '--duration-360', easing: '--ease-glide' }, rise: 4 }
@@ -48,10 +49,7 @@ export function NoteMessage({ authorID, authorName, via, question, done, at, bod
     <article data-slot="note" className="flex flex-col">
       <div ref={head} className="flex min-h-5 min-w-0 items-center gap-2 text-ui">
         <Avatar name={name} color={member?.color} size={reply ? 'row' : 'header'} />
-        <span className="min-w-0 truncate font-medium text-text">
-          {name}
-          {via && <span className="font-normal text-muted"> via {via}</span>}
-        </span>
+        <SenderLine name={name} via={via} className="font-medium text-text" />
         {question && <Badge>question</Badge>}
         {done && <Badge tone="done">done</Badge>}
         <span className="ml-auto shrink-0 pl-2 text-ui-sm text-muted tabular-nums">
@@ -91,7 +89,7 @@ function useArrivals(arrivals: RoomMessage[], messages: RoomMessage[], ready: bo
     const s = useStore.getState()
     setAnnouncement(
       others.length === 1
-        ? `${memberNameOr(s, others[0].actor_id, others[0].actor_display_name)} added a note: ${others[0].body}`
+        ? `${sentVia(memberNameOr(s, others[0].actor_id, others[0].actor_display_name), others[0].via)} added a note: ${others[0].body}`
         : `${others.length} new notes`,
     )
   })

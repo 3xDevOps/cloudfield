@@ -1394,12 +1394,18 @@ func TestDeleteRunRemovesTerminalRun(t *testing.T) {
 	if err := e.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
+	if err := os.WriteFile(e.pty.ItemLogPath(run.ID), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("DeleteRun: %v", err)
 	}
 	if _, err := e.db.GetRun(t.Context(), run.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetRun after delete: %v, want store.ErrNotFound", err)
+	}
+	if _, err := os.Stat(e.pty.ItemLogPath(run.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the session's item log after delete: %v, want it removed", err)
 	}
 }
 

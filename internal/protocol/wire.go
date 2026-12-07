@@ -298,11 +298,12 @@ func rfc3339ValuePtr(t time.Time) *string {
 }
 
 // PublishRefusal is a branch of an ended session Cloudfield has not
-// published. Outcome is refused, branch-moved or branch-deleted. Size, at
-// least that many bytes unless Whole, and Bound describe a refusal; Command
-// raises the bound enough for it, with "<bytes>" when Size is a lower
-// bound. Note is the whole of it in words, as the session's timeline gives
-// it.
+// published. Outcome is refused, branch-moved, branch-deleted,
+// commit-failed or publish-failed; Error is git's error for the last two.
+// Size, at least that many bytes unless Whole, and Bound describe a
+// refusal; Command raises the bound enough for it, with "<bytes>" when Size
+// is a lower bound. Note is the whole of it in words, as the session's
+// timeline gives it.
 type PublishRefusal struct {
 	Branch  string `json:"branch"`
 	Outcome string `json:"outcome"`
@@ -311,6 +312,7 @@ type PublishRefusal struct {
 	Whole   bool   `json:"whole"`
 	Bound   int64  `json:"bound"`
 	Command string `json:"command,omitempty"`
+	Error   string `json:"error,omitempty"`
 	Note    string `json:"note"`
 }
 

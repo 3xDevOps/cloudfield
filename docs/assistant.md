@@ -278,6 +278,27 @@ no control lease: a message, room post or mode switch from it that sets
 `control_session_id` or `control_generation` to a non-empty value is refused
 before any card.
 
+A message the assistant sends into a session (`run.inject`), or posts to its
+room (`run.room.post`), is yours: it counts as sent by you for permissions and
+delivery. The server stores it with `via` set to exactly `the Assistant`, from
+the assistant's connection, never from the message. Wherever the message's
+sender is shown, a teammate sees your name with an **Assistant** badge beside
+it: the session view, the room, the sticky notes, the Needs you cards and
+Activity; a screen reader reads it as `<you>'s Assistant`. Where the sender
+is text - Needs you reasons, screen-reader announcements, the
+"Message queued behind the turn" notice, `cloudfield timeline` and the
+connector's needs-attention reasons - it reads `<you>'s Assistant`. On your
+own messages, in the session view and in Activity, you see **Your** with the
+same badge, as in `Your [Assistant] messaged the agent`. The connector's `aether_get_session`
+lookup of your message by key returns `"from_assistant": true`. An answer the
+assistant gives to a session's question (`question.answer`) carries no mark.
+
+Only that exact value earns the badge. A message a connector sent shows the
+connector's client name and the word connector, such as
+`Ada (ChatGPT connector)`, never the badge, whatever the client is called.
+[Connectors](connectors.md#attribution) lists the client names that are
+refused.
+
 Installing a toolchain or editing a file is not a Cloudfield action. The
 assistant does it in its own shell in your environment, then offers to save the
 environment.

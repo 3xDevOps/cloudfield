@@ -477,6 +477,8 @@ type TimelinePayload struct {
 	Kind TimelineKind `json:"kind"`
 	// Message is the entry body, e.g. the injected instruction text.
 	Message string `json:"message,omitempty"`
+	// Via is a steer's room message's, such as domain.ViaAssistant.
+	Via string `json:"via,omitempty"`
 	// Report fields are populated only for TimelineReport. They are bounded
 	// projections; the durable report/evidence APIs remain authoritative.
 	ReportID     string   `json:"report_id,omitempty"`

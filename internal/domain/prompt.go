@@ -22,6 +22,8 @@ type AgentPrompt struct {
 	Text        string
 	Attachments []string
 	MessageID   string
+	// Via is the room message's, which the steer's timeline entry carries.
+	Via string
 }
 
 // TextWithAttachments renders references for terminal delivery. ACP delivery

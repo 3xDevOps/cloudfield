@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -61,15 +60,15 @@ func (e *Engine) snapshotStorePath(run domain.RunID) (string, error) {
 	return path + snapshotStoreSuffix, nil
 }
 
-func (e *Engine) snapshotLock(run domain.RunID) *sync.Mutex {
+func (e *Engine) snapshotLock(run domain.RunID) ctxMutex {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.snapshotLocks == nil {
-		e.snapshotLocks = make(map[domain.RunID]*sync.Mutex)
+		e.snapshotLocks = make(map[domain.RunID]ctxMutex)
 	}
 	lock := e.snapshotLocks[run]
 	if lock == nil {
-		lock = &sync.Mutex{}
+		lock = make(ctxMutex, 1)
 		e.snapshotLocks[run] = lock
 	}
 	return lock
@@ -634,7 +633,9 @@ func (e *Engine) writeWatchSnapshot(ctx context.Context, run domain.RunID, check
 // whether it gave the tree its history ref.
 func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base string, stage func() (string, bool, error), publish func(string) error) (string, error) {
 	lock := e.snapshotLock(run)
-	lock.Lock()
+	if err := lock.LockContext(ctx); err != nil {
+		return "", fmt.Errorf("gitengine: wait for the snapshot lock of session %s: %w", run, err)
+	}
 	defer lock.Unlock()
 	store, err := e.snapshotStorePath(run)
 	if err != nil {

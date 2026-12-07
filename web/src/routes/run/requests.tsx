@@ -7,6 +7,7 @@ import { IconTile } from '@/components/ui/icon-tile'
 import { Clamped, RequestCard, RequestTimeBar } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
+import { SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useSecondsUntil } from '@/lib/hooks'
@@ -20,7 +21,7 @@ import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
 import { SessionRequestCard } from '@/routes/run/session-requests'
 import { useStore } from '@/store'
-import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
+import { agentMailVia, heldFor, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
@@ -76,7 +77,7 @@ function ReplyForm({ question, room }: { question: RoomMessage; room: RunRoom })
   return (
     <RequestFooter>
       <Textarea
-        aria-label={`Reply to ${question.actor_display_name ?? 'the question'}`}
+        aria-label={`Reply to ${question.actor_display_name ? sentVia(question.actor_display_name, question.via) : 'the question'}`}
         rows={2}
         value={body}
         placeholder="Write a reply…"
@@ -112,7 +113,7 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
     <RequestCard
       id={requestCardID.steer(steer.id)}
       avatar={mail ? <IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile> : <MemberAvatar id={steer.actor_id} name={name} />}
-      title={mail ? 'Unread agent mail' : `${name} sent the agent a message${steer.via ? ` via ${steer.via}` : ''}`}
+      title={mail ? 'Unread agent mail' : <><SenderName via={steer.via}>{name}</SenderName> sent the agent a message</>}
       meta={deliveryText(remaining, mail)}
       description={<Clamped className="max-h-[6lh]">{steer.body}</Clamped>}
       timeBar={remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
@@ -225,7 +226,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
             key={question.id}
             id={requestCardID.question(question.id)}
             avatar={<MemberAvatar id={question.actor_id} name={asker} />}
-            title={`${asker} asked`}
+            title={<><SenderName via={question.via}>{asker}</SenderName> asked</>}
             description={question.body}
             footer={<ReplyForm question={question} room={room} />}
           />

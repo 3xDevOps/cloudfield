@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -153,12 +154,8 @@ func printTimeline(c *protocol.Client, params protocol.WorkspaceTimelineParams, 
 	_, _ = fmt.Fprintln(tw, "SEQ\tTIME\tACTOR\tRUN\tTYPE\tDETAIL")
 	err := eachTimelinePage(c, params, want, func(page []protocol.Event) error {
 		for _, ev := range page {
-			actor := ""
-			if ev.ActorID != "" {
-				actor = name(ev.ActorID)
-			}
 			_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n",
-				ev.Seq, shortTime(ev.Time), actor, ev.RunID, ev.Type, printable(timelineDetail(ev, name)))
+				ev.Seq, shortTime(ev.Time), timelineActor(ev, name), ev.RunID, ev.Type, printable(timelineDetail(ev, name)))
 		}
 		return nil
 	})
@@ -186,6 +183,35 @@ func shortTime(stamp string) string {
 		return stamp
 	}
 	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+// timelineActor names who sent a room message, or the steer that delivered
+// one, with domain.Sender's words. The via is chosen before printable
+// rewrites it. A resolution is the resolver's act and a mail wake notice no
+// person's, so neither has a via.
+func timelineActor(ev protocol.Event, name func(string) string) string {
+	if ev.ActorID == "" {
+		return ""
+	}
+	actor := name(ev.ActorID)
+	var via string
+	if p, err := events.DecodePayload(events.Type(ev.Type), ev.Payload); err == nil {
+		switch v := p.(type) {
+		case events.RoomMessagePayload:
+			if v.Resolution == "" && string(v.ActorID) == ev.ActorID {
+				via = v.Via
+			}
+		case events.TimelinePayload:
+			if v.Kind == events.TimelineSteer {
+				via = v.Via
+			}
+		}
+	}
+	switch via {
+	case "", domain.ViaAgentMail, domain.ViaAssistant:
+		return domain.Sender(actor, via)
+	}
+	return domain.ConnectorSender(actor, printable(via))
 }
 
 // timelineDetail renders one entry's payload as a single line. Payload

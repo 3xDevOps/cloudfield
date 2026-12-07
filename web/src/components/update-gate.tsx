@@ -8,6 +8,7 @@ import { ManualInstall, manualInstallLine, verbatim } from '@/components/update-
 import { api, type Api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
+import { savedServers, switchServer } from '@/lib/saved-servers'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
@@ -62,12 +63,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   )
   const busy = target.state === 'applying' || target.state === 'restarting'
   const error = target.state === 'failed' ? target.error : ''
-  const others = [
-    ...(link?.default && (link.active ?? '') !== '' ? [{ name: '', label: 'Default', addr: link.default.addr }] : []),
-    ...(link?.links ?? [])
-      .filter((l) => l.name !== (link?.active ?? ''))
-      .map((l) => ({ name: l.name, label: l.name, addr: l.addr })),
-  ]
+  const others = savedServers(link).filter((server) => !server.active)
   const details = [
     `Cloudfield update required`,
     `Server: ${reason}`,
@@ -82,8 +78,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   const switchTo = async (name: string) => {
     setSwitchError(null)
     try {
-      await client.localLinkSwitch(name)
-      window.location.reload()
+      await switchServer(client, name)
     } catch (err) {
       setSwitchError(message(err))
     }
@@ -182,7 +177,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
             </Button>
             {others.map((other) => (
               <Button key={other.name} size="sm" variant="secondary" onClick={() => void switchTo(other.name)}>
-                Switch to {other.label} ({other.addr})
+                Switch to {other.label}{other.addr && ` (${other.addr})`}
               </Button>
             ))}
           </div>

@@ -325,7 +325,7 @@ done
   const sidebar = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
   const surfaces = page.getByRole('navigation', { name: 'Main navigation' })
   const open = (task: string) => sidebar.getByRole('button', { name: task }).click()
-  const board = () => surfaces.getByRole('button', { name: 'Board', exact: true }).click()
+  const board = () => surfaces.getByRole('button', { name: 'Home', exact: true }).click()
   await open(launched[0].task)
   const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
   await expect(rows).toContainText(launched[0].screen, { timeout: 30_000 })

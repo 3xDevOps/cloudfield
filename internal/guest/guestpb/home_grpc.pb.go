@@ -38,6 +38,7 @@ const (
 	Home_Open_FullMethodName        = "/aether.guest.v1.Home/Open"
 	Home_Read_FullMethodName        = "/aether.guest.v1.Home/Read"
 	Home_Write_FullMethodName       = "/aether.guest.v1.Home/Write"
+	Home_WriteCut_FullMethodName    = "/aether.guest.v1.Home/WriteCut"
 	Home_Fsync_FullMethodName       = "/aether.guest.v1.Home/Fsync"
 	Home_Release_FullMethodName     = "/aether.guest.v1.Home/Release"
 	Home_Statfs_FullMethodName      = "/aether.guest.v1.Home/Statfs"
@@ -64,6 +65,12 @@ type HomeClient interface {
 	Open(ctx context.Context, in *HomeOpenRequest, opts ...grpc.CallOption) (*HomeEntryReply, error)
 	Read(ctx context.Context, in *HomeReadRequest, opts ...grpc.CallOption) (*HomeReadReply, error)
 	Write(ctx context.Context, in *HomeWriteRequest, opts ...grpc.CallOption) (*HomeWriteReply, error)
+	// WriteCut writes data at offset 0 of a handle's file, then cuts the file
+	// to the end of what it wrote: a truncate to zero and a first write the
+	// helper sent as one. It refuses EINVAL for an offset other than 0, no
+	// data, or an O_APPEND file. A service from before it answers
+	// Unimplemented, and the helper sends the truncate and the write.
+	WriteCut(ctx context.Context, in *HomeWriteRequest, opts ...grpc.CallOption) (*HomeWriteReply, error)
 	Fsync(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	// Release closes the handle's open file, ends its flock, and unlinks it
 	// from each owner's byte-range record a lock was taken through it,
@@ -232,6 +239,16 @@ func (c *homeClient) Write(ctx context.Context, in *HomeWriteRequest, opts ...gr
 	return out, nil
 }
 
+func (c *homeClient) WriteCut(ctx context.Context, in *HomeWriteRequest, opts ...grpc.CallOption) (*HomeWriteReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeWriteReply)
+	err := c.cc.Invoke(ctx, Home_WriteCut_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *homeClient) Fsync(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HomeErrnoReply)
@@ -319,6 +336,12 @@ type HomeServer interface {
 	Open(context.Context, *HomeOpenRequest) (*HomeEntryReply, error)
 	Read(context.Context, *HomeReadRequest) (*HomeReadReply, error)
 	Write(context.Context, *HomeWriteRequest) (*HomeWriteReply, error)
+	// WriteCut writes data at offset 0 of a handle's file, then cuts the file
+	// to the end of what it wrote: a truncate to zero and a first write the
+	// helper sent as one. It refuses EINVAL for an offset other than 0, no
+	// data, or an O_APPEND file. A service from before it answers
+	// Unimplemented, and the helper sends the truncate and the write.
+	WriteCut(context.Context, *HomeWriteRequest) (*HomeWriteReply, error)
 	Fsync(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error)
 	// Release closes the handle's open file, ends its flock, and unlinks it
 	// from each owner's byte-range record a lock was taken through it,
@@ -395,6 +418,9 @@ func (UnimplementedHomeServer) Read(context.Context, *HomeReadRequest) (*HomeRea
 }
 func (UnimplementedHomeServer) Write(context.Context, *HomeWriteRequest) (*HomeWriteReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Write not implemented")
+}
+func (UnimplementedHomeServer) WriteCut(context.Context, *HomeWriteRequest) (*HomeWriteReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteCut not implemented")
 }
 func (UnimplementedHomeServer) Fsync(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Fsync not implemented")
@@ -672,6 +698,24 @@ func _Home_Write_Handler(srv interface{}, ctx context.Context, dec func(interfac
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Home_WriteCut_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeWriteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HomeServer).WriteCut(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Home_WriteCut_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HomeServer).WriteCut(ctx, req.(*HomeWriteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Home_Fsync_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HomeHandleRequest)
 	if err := dec(in); err != nil {
@@ -856,6 +900,10 @@ var Home_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Write",
 			Handler:    _Home_Write_Handler,
+		},
+		{
+			MethodName: "WriteCut",
+			Handler:    _Home_WriteCut_Handler,
 		},
 		{
 			MethodName: "Fsync",

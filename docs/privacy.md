@@ -556,11 +556,35 @@ copies in every live session concerned
 The rest goes with the session or its workspace. A member who may view
 the session reads what its newest pack named, each item and session only
 if they may read it, in its
-[Context section](knowledge.md#the-context-section). Workspace admins
-read the pack's text, and so does the member it was resolved for, also
-after the session changed hands; a pack recorded without its member goes
+[Context section](knowledge.md#the-context-section). A member's own
+rules, pins and decisions are listed there only for the member the pack
+was resolved for; they stay searchable by everyone who reaches the
+workspace, as team memory is. `knowledge_packs` records are readable by the member they
+were made for, and by a workspace admin only when the pack holds none of
+another member's own items. The member it was resolved for reads its
+text also after the session changed hands; a pack recorded without its member goes
 to the session's owner only if the session was never handed off. Either
 reads it only when they may read everything it named.
+
+Removing a note takes it out of everything the server holds and out of
+every session's files and unsent messages; it cannot take it out of what
+an agent has already read. A handoff, a switch-off or a removed note
+does not make a running agent forget what it received: what was given
+to a session stays with that session, in its agent's context, its launch
+command and its recordings, until the session is deleted with
+`cfd delete <session-id>`. A pack's record stays after a switch-off or a
+handoff, readable as above. What an agent was given, such as an
+Enhanced Claude Code session's system prompt or a session VM's saved
+memory, is the agent's own state, like its conversation. For an agent
+whose instructions ride the task (Gemini, Cursor, Antigravity or a
+custom command), the pack is part of the command that starts the agent
+and is not stored in the session's task. A Standard
+session's terminal recording, which every member with View on the
+session reads, can show a pack that rode the task or that the agent's
+interface printed. Transcripts and terminal recordings of sessions that
+already received a note keep it until the session is deleted with
+`cfd delete <session-id>`
+([what removing a note reaches](knowledge.md#what-removing-a-note-reaches)).
 
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them

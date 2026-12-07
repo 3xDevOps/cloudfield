@@ -58,7 +58,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Workspace: main-repo' })).toBeDefined()
     // Completed members keep the default board route. By role: the sidebar
     // nav entry carries the same words.
-    expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeDefined()
+    expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeDefined()
     // The footer, from server.info.
     expect(screen.getByRole('button', { name: /^Alice, / })).toBeDefined()
     expect(preloadChunks).toHaveBeenCalledTimes(1)
@@ -152,6 +152,28 @@ describe('App', () => {
     } finally {
       app.unmount()
       forgetHandedLink()
+      useStore.setState(previous, true)
+    }
+  })
+
+  it('keeps Link another server on screen while the saved server cannot answer, and the error page where the gateway cannot answer either', async () => {
+    const previous = useStore.getState()
+    useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } }, hydrated: false, gatewayRestarting: false, paletteDialog: null })
+    const app = render(<App />)
+
+    try {
+      act(() => useStore.setState({ hydrationError: 'dial tcp: connection refused', unreachable: 'server' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Onboarding' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
+
+      act(() => useStore.setState({ unreachable: 'gateway' }))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+
+      act(() => useStore.setState({ unreachable: 'server' }))
+      act(() => useStore.getState().navigate('board'))
+      expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
+    } finally {
+      app.unmount()
       useStore.setState(previous, true)
     }
   })

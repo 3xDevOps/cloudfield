@@ -21,7 +21,7 @@ import (
 // it as the checkout's HEAD with the staged index. As commitAll, it has no
 // bound on the checkout's size; only the new objects are bounded, as a
 // moved HEAD's are.
-func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (_ string, err error) {
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return "", err
@@ -30,6 +30,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, e.markFailedCommit(run, err))
+		}
+	}()
 	tree, head, err := g.Stage(ctx, string(run), false)
 	if err != nil {
 		return "", vmErr(err)
@@ -79,11 +84,6 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		if limit < bound && errors.Is(err, errPackTooLarge) {
 			return "", fmt.Errorf("gitengine: session %s: %w: its changes are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, limit, err)
 		}
-		if errors.Is(err, errPackTooLarge) {
-			if markErr := os.WriteFile(filepath.Join(store, vmCommitRefusedFile), nil, 0o600); markErr != nil {
-				return "", fmt.Errorf("gitengine: record the refused commit of session %s: %w", run, markErr)
-			}
-		}
 		return "", e.refuseCommit(ctx, run, meta, repo, head, bound, err)
 	}
 	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
@@ -94,6 +94,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		return "", err
 	}
 	if strings.TrimSpace(headTree) == tree {
+		if head != meta.Base {
+			if err = recordVMHead(run, store, head); err != nil {
+				return "", err
+			}
+		}
 		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
@@ -105,6 +110,9 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err = e.packObjects(ctx, store, []string{commit}, []string{head, tree}, &pack); err != nil {
 		return "", err
 	}
+	if err = recordVMHead(run, store, commit); err != nil {
+		return "", err
+	}
 	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "HEAD", New: commit, Old: head}}, "commit: "+subject, tree, &pack)
 	if err != nil {
 		return "", vmErr(err)
@@ -113,9 +121,25 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 }
 
 // vmCommitRefusedFile, in a VM session's store, marks a commit of the
-// session's changes refused at the workspace's bound: the changes are on
-// the VM's disk alone, which cleanup keeps until a commit of them succeeds.
+// session's changes that failed, such as one refused at the workspace's
+// bound, and holds its error: the changes are on the VM's disk alone,
+// which cleanup keeps until a commit of them succeeds. A server older than
+// the error left it empty.
 const vmCommitRefusedFile = "commit-refused"
+
+// markFailedCommit records cause, the failure of a commit of run's changes
+// in its running VM. A session with no store yet has nothing to record it
+// in.
+func (e *Engine) markFailedCommit(run domain.RunID, cause error) error {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(store, vmCommitRefusedFile), []byte(cause.Error()), 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: record the failed commit of session %s: %w", run, err)
+	}
+	return nil
+}
 
 func (e *Engine) forgetRefusedCommit(store string) error {
 	if err := os.Remove(filepath.Join(store, vmCommitRefusedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -136,6 +160,16 @@ func (e *Engine) recordFinalTree(run domain.RunID, tree string) error {
 	}
 	meta.FinalTree = tree
 	return e.writeRunMeta(run, meta)
+}
+
+// forgetFinalTree clears the tree recorded for run's VM checkout, on a
+// server that runs VMs.
+func (e *Engine) forgetFinalTree(run domain.RunID) error {
+	meta, err := e.readRunMeta(run)
+	if err != nil || meta.FinalTree == "" || e.cfg.VM == nil {
+		return nil
+	}
+	return e.recordFinalTree(run, "")
 }
 
 // commitTree builds the commit commitAll would: the message cleaned up as
@@ -192,8 +226,9 @@ func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []s
 	return commit, subject, nil
 }
 
-// packObjects writes a pack of what wants reach in repo and haves do not.
-func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []string, w io.Writer) error {
+// packObjects writes a pack of what wants reach in repo and haves do not;
+// args go to git pack-objects.
+func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []string, w io.Writer, args ...string) error {
 	var input strings.Builder
 	for _, id := range wants {
 		input.WriteString(id + "\n")
@@ -201,7 +236,7 @@ func (e *Engine) packObjects(ctx context.Context, repo string, wants, haves []st
 	for _, id := range haves {
 		input.WriteString("^" + id + "\n")
 	}
-	cmd, err := e.repoCommand(ctx, repo, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q")
+	cmd, err := e.repoCommand(ctx, repo, append([]string{"-C", repo, "-c", "safe.directory=*", "pack-objects", "--revs", "--stdout", "-q"}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -252,7 +287,8 @@ func (e *Engine) vmFetchBranch(ctx context.Context, repo, branch string, into do
 // vmEvidenceTree is the tree evidence of a checkout in a VM retains: staged
 // now while the VM runs, or the tree the session's last commit recorded
 // while it does not, which nothing can have changed since. Without such a
-// commit it fails, so cleanup keeps the checkout. The VM counts the tree's
+// commit, or while the VM's HEAD is not staged on the server, it fails, so
+// cleanup keeps the checkout and boots the VM to commit and publish it. The VM counts the tree's
 // new content, asking the server what the workspace repository holds, and
 // refuses before it sends anything; the server counts it again before the
 // objects leave quarantine. A guest older than that question would count
@@ -270,6 +306,13 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	if errors.Is(err, guest.ErrVMNotRunning) {
 		if meta.FinalTree == "" {
 			return "", fmt.Errorf("gitengine: session %s has uncommitted work its VM holds: %w", run, err)
+		}
+		_, staged, reported, stagedErr := e.stagedHead(ctx, run, meta)
+		if stagedErr != nil {
+			return "", stagedErr
+		}
+		if reported != "" && reported != staged {
+			return "", fmt.Errorf("gitengine: session %s has commits its VM holds that never reached the server: %w", run, err)
 		}
 		held, heldErr := e.heldBy(meta)
 		if heldErr != nil {

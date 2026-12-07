@@ -53,7 +53,7 @@ export const keybindings = [
   { id: 'next-needs-you', keys: 'u', scope: 'global', label: 'Open the next session that needs you' },
   { id: 'row-next', keys: 'j', scope: 'global', label: 'Focus the next session in the sidebar' },
   { id: 'row-previous', keys: 'k', scope: 'global', label: 'Focus the previous session in the sidebar' },
-  { id: 'go-board', keys: 'g b', scope: 'global', label: 'Go to the board' },
+  { id: 'go-board', keys: 'g b', scope: 'global', label: 'Go to Home' },
   { id: 'go-overview', keys: 'g l', scope: 'global', label: 'Go to all workspaces' },
   { id: 'go-activity', keys: 'g a', scope: 'global', label: 'Go to activity' },
   { id: 'go-files', keys: 'g f', scope: 'global', label: 'Go to files' },
@@ -71,7 +71,7 @@ export const keybindings = [
     when: (event) => !inModal(event.target),
   },
   { id: 'focus-composer', keys: 'c', scope: 'run', label: 'Message the agent' },
-  { id: 'leave-run', keys: 'Escape', scope: 'run', label: 'Leave a session for the board' },
+  { id: 'leave-run', keys: 'Escape', scope: 'run', label: 'Leave a session for Home' },
   // A terminal keeps Ctrl+\, which quits the program running in it.
   { id: 'tile-split-right', keys: '$mod+Backslash', scope: 'run', label: 'Split the focused tile right', when: (event) => !inOverlay(event.target) },
   { id: 'tile-split-down', keys: '$mod+Shift+Backslash', scope: 'run', label: 'Split the focused tile down', when: (event) => !inOverlay(event.target) },

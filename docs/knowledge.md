@@ -210,8 +210,11 @@ The **context pack** is the text that replaces the team memory brief in
 a session's instructions where the workspace's knowledge switch is on.
 `knowledge.context` shows what it would hold now, to a member who may view the
 session, refused while the session's owner or that member does not reach
-every workspace it mounts. A member's own rules, pins and decisions appear
-only when that member reads their own session. It has two blocks:
+every workspace it mounts. A member's own rules, pins and decisions go
+only into that member's context packs and are listed in Details only for
+that member; they stay searchable by everyone who reaches the workspace,
+as for any team memory note ([Pin a note](memory.md#pin-a-note)). It has
+two blocks:
 
 - `<cloudfield-context>`: the active rules, directives and decisions a
   person approved whose scope covers the session, each in full with its
@@ -249,7 +252,27 @@ launches and at every later open. A launch or open reads the switch as it
 starts and again as it writes the pack: one the switch went off for in
 between writes what the switch off gives, records the pack as not given with
 `withdrawn: the knowledge switch is off`, and leaves no context file;
-a switch turned on in between applies from the next open. A delivery
+a switch turned on in between applies from the next open, except on an
+Enhanced launch's fresh conversation, below. A launch checks
+its pack again as a Standard task that carries the pack is built, as its
+Enhanced open starts, once its Enhanced agent has started and just before
+its conversation opens with the system prompt, and as its task is sent; a
+restore whose agent never opened a conversation checks the same way. A
+purge or a switch-off between the write and one of these checks leaves
+that pack out, recorded as not written with `withdrawn: a purge deleted its text`
+or `withdrawn: the knowledge switch is off`, and the agent gets what the
+switch off gives. Only a purge found as the Enhanced open starts, before
+the agent starts, gives a pack resolved again. An Enhanced launch whose
+switch was off builds its team memory brief again at the last two of
+these checks, for the owner then: a note removed before is not in it, and
+a switch turned on in between gives the pack the switch on gives. An owner
+being handed off at that moment leaves the role card without the brief.
+An Enhanced Claude Code conversation restored with its system prompt,
+not adopted, is checked the same way once its agent has started and just
+before the restore sends it: a pack withdrawn by then is left out and
+recorded as not written, and a brief is built again for the owner then.
+A Background session restored into a conversation whose turn did not end
+is sent its task again with instructions checked the same way. A delivery
 whose command was written stays given: a later purge or switch-off takes
 the pack out of the files but never changes it. The server resolves the pack
 and puts it after the role card and the co-author rule, where the brief
@@ -302,7 +325,10 @@ off:
   file and its `instruction-arg` file get the role card alone, or what
   the switch off writes. A Standard session never given a pack gets
   them each time too: the role card alone with the switch on, and with
-  it off what the switch off writes, the brief as it stands. An
+  it off what the switch off writes, the brief as it stands. A Standard
+  launch or move does the same once its session's files are set up, so a
+  note removed meanwhile is not in them, and a task that carries the
+  brief is built again, as it stands, as its container is created. An
   instructions file that cannot be rewritten is removed, with the
   timeline note
   `instructions file not rewritten: <error>`. A session whose files
@@ -461,7 +487,12 @@ owner's when the session was handed off before it, one resolved again
 when a purge or a newer pack replaced the one held, and what the switch
 off gives once it is off. What the switch off gives, after a launch or a
 resume with the switch off too, is built when the message is sent: the
-brief as it stands, for the owner then. A message sent while the hold is taken is not
+brief as it stands, for the owner then. A message that waits behind a
+running turn, in the session's queue or carried to the next session
+across a save, gets its instructions built again the same way when its
+turn starts or it is steered in; one whose turn starts while the hold is
+taken goes without the instructions, and the next message carries them.
+A message sent while the hold is taken is not
 sent, with
 `agent prompt was not sent: a handoff of this session is in progress; send it again`;
 a mail wake, or a wake that has to open the session again, is tried
@@ -513,6 +544,38 @@ with the switch off. A usage limit
 or a refused sign-in fails nothing: the session moves to another account
 or its agent restarts, as with the switch off.
 
+### What removing a note reaches
+
+Removing a note takes it out of everything the server holds and out of
+every session's files and unsent messages; it cannot take it out of what
+an agent has already read. A handoff, a switch-off or a removed note
+does not make a running agent forget what it received: what was given
+to a session stays with that session, in its agent's context, its launch
+command and its recordings, until the session is deleted with
+`cfd delete <session-id>`. What stays by design:
+
+- The server's record of a pack (`knowledge_packs`) stays after a
+  switch-off or a handoff as the record of what was given. Only the
+  member it was resolved for and workspace admins read its text
+  ([The Context section](#the-context-section)). Removing a note
+  deletes every record holding it.
+- Text the agent has is the agent's own state, like its conversation:
+  the system prompt an Enhanced Claude Code session opened with, and a
+  session VM's saved memory.
+- For an agent whose instructions ride the task (Gemini, Cursor,
+  Antigravity or a custom command), the pack is part of the command
+  that starts the agent, the container's launch command, and is not
+  stored in the session's task.
+- A Standard session's terminal recording holds what its terminal
+  showed, so a pack that rode the task (Gemini, Cursor, Antigravity or
+  a custom command), or anything the agent's own interface printed, can
+  appear there. Every member with View on the session reads the
+  recording.
+- Removing a note does not edit the transcripts and terminal recordings
+  of sessions that already received it. Deleting such a session does:
+  `cfd delete <session-id>` (`run.delete`) removes its transcript, its
+  terminal recording and the recording's archives from the server.
+
 ### The Context section
 
 In a workspace whose switch is on, a session's Details panel in the
@@ -559,10 +622,15 @@ the session's newest pack:
   the server (`text: true`), with a Copy button. For an open that sent
   the agent nothing, the lines and text are the whole pack it recorded.
 
-You see only the lines you may read; a count stands for the rest, items
-removed since or outside the workspaces you reach. Workspace admins read
-the pack's text, and so does the member it was made for, also after a
-handoff; a new owner does not, since the pack may quote what only the
+You see only the lines you may read; a count stands for the rest: items
+outside the workspaces you reach and, for the member the pack was made
+for, items removed since. A member's own rules, pins and decisions are
+listed only for the member the pack was made for: anyone else, admins and a new
+owner after a handoff too, gets no line or count for one, nor for an
+item removed since. `knowledge_packs` records are readable by the member
+they were made for, and by a workspace admin only when the pack holds
+none of another member's own items. The member it was made for reads
+its text also after a handoff; a new owner does not, since the pack may quote what only the
 member it was made for could read. A pack recorded before packs named
 their member is read by the session's owner only if the session was
 never handed off; after a handoff only admins read it, and the section

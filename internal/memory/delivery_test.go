@@ -335,3 +335,265 @@ func TestKnowledgeDeliveryOfALegacyPackAfterAHandoff(t *testing.T) {
 		t.Errorf("old owner's legacy delivery after the handoff = %+v; want the text withheld as handed off", got)
 	}
 }
+
+// ownFixture is a workspace with its knowledge switch on, Dana granted
+// and Ada its admin, and a service that applies each reader's reach.
+func ownFixture(t *testing.T) (*fixture, *Service, *domain.Member) {
+	t.Helper()
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.db.SetWorkspaceKnowledge(ctx, f.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Config{Store: f.db, Bus: f.bus, Log: f.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada := f.member("Ada", domain.RoleAdmin)
+	if _, err = f.db.SetWorkspaceOwner(ctx, f.ws.ID, ada.ID, f.member("Sam", domain.RoleSuperAdmin).ID); err != nil {
+		t.Fatal(err)
+	}
+	f.grant(f.ws.ID, f.dana)
+	return f, svc, ada
+}
+
+func (f *fixture) grant(ws domain.WorkspaceID, members ...*domain.Member) {
+	f.t.Helper()
+	for _, m := range members {
+		if err := f.db.GrantWorkspace(context.Background(), ws, m.ID, ""); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// givePack records the pack svc resolves for r's owner as r's launch
+// pack, its lines as the scheduler records them, and returns the text
+// the route gave.
+func (f *fixture) givePack(svc *Service, r *domain.Run) string {
+	f.t.Helper()
+	ctx := context.Background()
+	whole, given, err := svc.KnowledgePack(ctx, r.MemberID, protocol.KnowledgeContextParams{RunID: string(r.ID)}, false, func(string) int { return 1 })
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var lines []store.KnowledgePackLine
+	for _, form := range []struct {
+		name  string
+		lines []protocol.KnowledgeContextLine
+	}{{store.KnowledgeFormFile, whole.Lines}, {store.KnowledgeFormInline, given.Lines}} {
+		for _, l := range form.lines {
+			line := store.KnowledgePackLine{ItemID: l.ID, Version: l.Version, Form: form.name, Block: l.Block, Shown: l.Shown, Why: l.Why}
+			if l.Session {
+				line.ItemID, line.RunID = "", domain.RunID(l.ID)
+			}
+			lines = append(lines, line)
+		}
+	}
+	gen, err := f.db.MarkKnowledgeResolve(ctx, r.ID, string(store.KnowledgeLaunch))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err = f.db.RecordKnowledgePack(ctx, &store.KnowledgePack{RunID: r.ID, Member: r.MemberID, Resolve: gen, Seq: 1, Hash: "sha256:1", Event: store.KnowledgeLaunch,
+		Channel: "system prompt", Attempt: "launch", Body: whole.Text, InlineBody: given.Text, Lines: lines}); err != nil {
+		f.t.Fatal(err)
+	}
+	return given.Text
+}
+
+// delivered is session r's Context section as reader reads it, with the
+// whole response as JSON, and the ids of its lines.
+func (f *fixture) delivered(svc *Service, reader *domain.Member, r *domain.Run, text bool) (*protocol.KnowledgeDelivery, string, map[string]bool) {
+	f.t.Helper()
+	out, err := svc.KnowledgeDelivery(context.Background(), reader.ID, protocol.KnowledgeDeliveryParams{RunID: string(r.ID), Text: text})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if out.Delivery == nil {
+		f.t.Fatalf("%s, text %v: no delivery", reader.DisplayName, text)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, l := range out.Delivery.Lines {
+		ids[l.ID] = true
+	}
+	return out.Delivery, string(raw), ids
+}
+
+// A member's own pin, decision and rule show in a session's Context
+// section only to that member: a viewer of the session and a workspace
+// admin get no line, count or text that names one, and still get the
+// workspace's pin.
+func TestKnowledgeDeliveryShowsAMembersOwnItemsOnlyToThatMember(t *testing.T) {
+	f, svc, ada := ownFixture(t)
+	ola := f.member("Ola", domain.RoleViewer)
+	f.grant(f.ws.ID, ola)
+	shared := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The build cache needs its lock.", Pin: true}).Item
+	own := map[string]string{}
+	for _, item := range []protocol.MemoryItem{
+		f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Dana answers in short lines.", Pin: true, Scope: protocol.MemoryScopeMember}).Item,
+		f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Dana ships on Tuesdays.", Scope: protocol.MemoryScopeMember}).Item,
+	} {
+		own[item.ID] = item.Title
+	}
+	rule := f.rule(ada, protocol.KnowledgeWriteParams{Scope: "member", ScopeRef: string(f.dana.ID), Text: "Dana's sessions run the linter first."})
+	own[rule.ID] = "Dana's sessions run the linter first."
+	r := f.run(f.dana, "claude", "ship")
+	given := f.givePack(svc, r)
+	for id := range own {
+		if !strings.Contains(given, id) {
+			t.Fatalf("Dana's pack =\n%s\nwant her own item %s in it", given, id)
+		}
+	}
+	for _, reader := range []*domain.Member{ola, ada, f.dana} {
+		for _, text := range []bool{false, true} {
+			d, raw, ids := f.delivered(svc, reader, r, text)
+			if !ids[shared.ID] {
+				t.Errorf("%s, text %v: lines %+v; want the workspace pin %s", reader.DisplayName, text, d.Lines, shared.ID)
+			}
+			if reader == f.dana {
+				for id := range own {
+					if !ids[id] {
+						t.Errorf("Dana, text %v: lines %+v; want her own item %s", text, d.Lines, id)
+					}
+				}
+				if text && d.Text != given {
+					t.Errorf("Dana: text %q, withheld %q; want her pack's text", d.Text, d.TextWithheld)
+				}
+				continue
+			}
+			for id, title := range own {
+				if strings.Contains(raw, id) || strings.Contains(raw, title) {
+					t.Errorf("%s, text %v: delivery %s names Dana's own item %s %q", reader.DisplayName, text, raw, id, title)
+				}
+			}
+			if d.Unreadable != 0 || d.Overflow != 0 || d.CountedOnly != 0 || d.Text != "" || d.TextWithheld != protocol.KnowledgeTextNotOwner {
+				t.Errorf("%s, text %v: delivery %+v; want no count and the text withheld as not_owner", reader.DisplayName, text, d)
+			}
+		}
+	}
+	eve := f.member("Eve", domain.RoleCollaborator)
+	f.grant(f.ws.ID, eve)
+	workspaceOnly := f.run(eve, "claude", "review")
+	given = f.givePack(svc, workspaceOnly)
+	if d, _, ids := f.delivered(svc, ada, workspaceOnly, true); !ids[shared.ID] || d.Text != given {
+		t.Errorf("Ada's delivery of a pack with workspace items only = %+v; want the workspace pin and the pack's text", d)
+	}
+}
+
+// A member's own pin whose note came from a session in a workspace a
+// reader does not reach is still left out without a count.
+func TestKnowledgeDeliveryCountsNoOwnItemOutsideTheReadersReach(t *testing.T) {
+	f, svc, _ := ownFixture(t)
+	ctx := context.Background()
+	lib := &domain.Workspace{Name: "lib", BaseBranch: domain.DefaultBaseBranch}
+	if err := f.db.CreateWorkspace(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	vic := f.member("Vic", domain.RoleCollaborator)
+	f.grant(f.ws.ID, vic)
+	f.grant(lib.ID, f.dana)
+	both := f.run(f.dana, "claude", "two repositories")
+	if err := f.db.SetRunRepos(ctx, both.ID, []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main", BaseCommit: "abc"}}); err != nil {
+		t.Fatal(err)
+	}
+	note, err := f.agentAdd(both, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Dana keeps lib and api in step."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.Pin(ctx, f.dana.ID, protocol.MemoryPinParams{WorkspaceID: string(f.ws.ID), ID: note.Item.ID, Scope: protocol.MemoryScopeMember}); err != nil {
+		t.Fatal(err)
+	}
+	r := f.run(f.dana, "claude", "ship")
+	if given := f.givePack(svc, r); !strings.Contains(given, note.Item.ID) {
+		t.Fatalf("Dana's pack =\n%s\nwant her pin %s in it", given, note.Item.ID)
+	}
+	if d, _, ids := f.delivered(svc, vic, r, false); ids[note.Item.ID] || d.Unreadable != 0 {
+		t.Errorf("Vic's delivery = %+v; want no line and no count for Dana's pin", d)
+	}
+}
+
+// An admin's own pin of another member's note stays the admin's line in
+// the admin's session after the admin unpins it, and never becomes a
+// line for the note's author.
+func TestKnowledgeDeliveryKeepsAnUnpinnedOwnItemWithThePacksMember(t *testing.T) {
+	f, svc, ada := ownFixture(t)
+	ctx := context.Background()
+	eve := f.member("Eve", domain.RoleCollaborator)
+	f.grant(f.ws.ID, eve)
+	note := f.memberAdd(eve, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The staging deploy needs a fresh token."}).Item
+	if _, err := svc.Pin(ctx, ada.ID, protocol.MemoryPinParams{WorkspaceID: string(f.ws.ID), ID: note.ID, Scope: protocol.MemoryScopeMember}); err != nil {
+		t.Fatal(err)
+	}
+	r := f.run(ada, "claude", "deploy")
+	if given := f.givePack(svc, r); !strings.Contains(given, note.ID) {
+		t.Fatalf("Ada's pack =\n%s\nwant her pin %s in it", given, note.ID)
+	}
+	if _, err := svc.Unpin(ctx, ada.ID, protocol.MemoryUnpinParams{WorkspaceID: string(f.ws.ID), ID: note.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, ids := f.delivered(svc, ada, r, false); !ids[note.ID] {
+		t.Errorf("Ada's delivery = %+v; want her unpinned pin %s", d, note.ID)
+	}
+	if d, raw, ids := f.delivered(svc, eve, r, true); ids[note.ID] || d.Unreadable != 0 || strings.Contains(raw, note.ID) {
+		t.Errorf("Eve's delivery = %s; want no line, count or text naming %s", raw, note.ID)
+	}
+}
+
+// A member's own pin removed after the pack leaves no line or count for
+// anyone else; the pack's member still sees it counted.
+func TestKnowledgeDeliveryCountsARemovedOwnItemOnlyForThePacksMember(t *testing.T) {
+	f, svc, ada := ownFixture(t)
+	ctx := context.Background()
+	ola := f.member("Ola", domain.RoleViewer)
+	f.grant(f.ws.ID, ola)
+	pin := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Dana reviews her own migrations.", Pin: true, Scope: protocol.MemoryScopeMember}).Item
+	r := f.run(f.dana, "claude", "ship")
+	if given := f.givePack(svc, r); !strings.Contains(given, pin.ID) {
+		t.Fatalf("Dana's pack =\n%s\nwant her pin %s in it", given, pin.ID)
+	}
+	if _, err := svc.Remove(ctx, f.dana.ID, protocol.MemoryRmParams{WorkspaceID: string(f.ws.ID), ID: pin.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, ids := f.delivered(svc, ola, r, false); ids[pin.ID] || d.Unreadable != 0 {
+		t.Errorf("Ola's delivery = %+v; want no line and no count for Dana's removed pin", d)
+	}
+	if d, raw, ids := f.delivered(svc, ada, r, true); ids[pin.ID] || strings.Contains(raw, pin.Title) || d.Unreadable != 0 || !d.Purged || d.Text != "" {
+		t.Errorf("admin's delivery = %s; want the pack purged, no text, and no line or count for Dana's removed pin", raw)
+	}
+	if d, _, _ := f.delivered(svc, f.dana, r, false); d.Unreadable != 1 {
+		t.Errorf("Dana's delivery = %+v; want her removed pin counted", d)
+	}
+}
+
+// After a handoff the new owner gets no line, count or text of the
+// previous owner's own items in the pack made for them.
+func TestKnowledgeDeliveryShowsANewOwnerNoneOfThePreviousOwnersItems(t *testing.T) {
+	f, svc, _ := ownFixture(t)
+	ctx := context.Background()
+	eli := f.member("Eli", domain.RoleCollaborator)
+	f.grant(f.ws.ID, eli)
+	shared := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The build cache needs its lock.", Pin: true}).Item
+	kept := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Dana answers in short lines.", Pin: true, Scope: protocol.MemoryScopeMember}).Item
+	removed := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Dana reviews her own migrations.", Pin: true, Scope: protocol.MemoryScopeMember}).Item
+	r := f.run(f.dana, "claude", "ship")
+	f.givePack(svc, r)
+	if err := f.db.TransferRunWithHandoff(ctx, &store.HandoffOutbox{ID: "ho-own", WorkspaceID: f.ws.ID, RunID: r.ID, ActorID: f.dana.ID,
+		FromMemberID: f.dana.ID, ToMemberID: eli.ID}); err != nil {
+		t.Fatal(err)
+	}
+	d, raw, ids := f.delivered(svc, eli, r, true)
+	if !ids[shared.ID] || ids[kept.ID] || ids[removed.ID] || strings.Contains(raw, kept.Title) || strings.Contains(raw, removed.Title) ||
+		d.Unreadable != 0 || d.Text != "" || d.TextWithheld != protocol.KnowledgeTextMadeForAnother {
+		t.Errorf("Eli's delivery = %s; want the workspace pin only, no count, and the text withheld as made for another", raw)
+	}
+	// Removing a note deletes the text of every pack holding it.
+	if _, err := svc.Remove(ctx, f.dana.ID, protocol.MemoryRmParams{WorkspaceID: string(f.ws.ID), ID: removed.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if d, raw, ids = f.delivered(svc, eli, r, true); !ids[shared.ID] || ids[kept.ID] || ids[removed.ID] || d.Unreadable != 0 || d.Text != "" {
+		t.Errorf("Eli's delivery after Dana removed a pin = %s; want the workspace pin only, no count and no text", raw)
+	}
+}

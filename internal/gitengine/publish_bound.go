@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
@@ -197,6 +199,83 @@ func PublishRefusals(err error) []domain.PublishRefusal {
 	return out
 }
 
+// FinalFailure is the failed commit or publish of one repository of a
+// session, other than a refusal, or its checkout kept as its commits are
+// not published: its Key and Branch, the Outcome (commit-failed,
+// publish-failed or checkout-kept) and, for a publish, the Head it was to
+// publish, with the error.
+type FinalFailure struct {
+	domain.PublishRefusal
+	Err error
+}
+
+func (f *FinalFailure) Error() string { return f.Err.Error() }
+
+func (f *FinalFailure) Unwrap() error { return f.Err }
+
+// FinalFailures lists every FinalFailure err holds, one per repository
+// from CommitAll, PublishRunBranch, PublishKept or RemoveRunCheckout.
+func FinalFailures(err error) []*FinalFailure {
+	var out []*FinalFailure
+	var walk func(error)
+	walk = func(err error) {
+		switch e := err.(type) {
+		case nil:
+		case *FinalFailure:
+			out = append(out, e)
+		case interface{ Unwrap() []error }:
+			for _, inner := range e.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(e.Unwrap())
+		}
+	}
+	walk(err)
+	return out
+}
+
+// finalFailure is err, the outcome of key's commit or publish, as a
+// FinalFailure, unless it is none, a refusal or a missing checkout.
+func (e *Engine) finalFailure(ctx context.Context, key domain.RunID, outcome domain.PublishOutcome, err error) error {
+	if err == nil || errors.Is(err, ErrCheckoutNotFound) || len(PublishRefusals(err)) > 0 {
+		return err
+	}
+	f := &FinalFailure{Err: err}
+	f.Key, f.Outcome = key, outcome
+	meta, metaErr := e.readRunMeta(key)
+	if metaErr != nil {
+		return f
+	}
+	f.Branch = meta.Branch
+	if outcome == domain.PublishFailed {
+		f.Head = e.publishHead(ctx, key, meta)
+	}
+	return f
+}
+
+// publishHead is the commit a publish of key's checkout publishes: its
+// HEAD or, in a VM, the HEAD the VM last reported, else the one staged. It
+// is "" when that cannot be read.
+func (e *Engine) publishHead(ctx context.Context, key domain.RunID, meta runMeta) string {
+	if meta.VM {
+		// The publish may have failed at its own deadline.
+		headCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, head, reported, err := e.stagedHead(headCtx, key, meta)
+		if err != nil || reported != "" {
+			return reported
+		}
+		return head
+	}
+	checkout, err := e.existingCheckoutPath(key)
+	if err != nil {
+		return ""
+	}
+	head, _ := e.resolveCheckoutHEAD(checkout)
+	return head
+}
+
 // PublishRefusalNote is what an ended session's page says about r. The
 // command names the repository as one shell argument.
 func (e *Engine) PublishRefusalNote(r domain.PublishRefusal) string {
@@ -207,6 +286,12 @@ func (e *Engine) PublishRefusalNote(r domain.PublishRefusal) string {
 	case domain.PublishBranchDeleted:
 		return fmt.Sprintf("Cloudfield did not publish branch %s: a member deleted it, and no ref of the workspace holds the session's HEAD %s. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.",
 			r.Branch, r.Head)
+	case domain.PublishCommitFailed:
+		return fmt.Sprintf("Cloudfield could not commit the session's changes to branch %s:\n%s\nThe changes stay in the session's checkout; while it is on the server, the server commits and publishes them again within the hour, or when it next starts.",
+			r.Branch, r.Failure)
+	case domain.PublishFailed:
+		return fmt.Sprintf("Cloudfield could not publish commit %s to branch %s:\n%s\nThe commit stays with the session's checkout; the server publishes it again within the hour, or when it next starts.",
+			r.Head, r.Branch, r.Failure)
 	}
 	size, setting := fmt.Sprintf("%s (%d bytes)", readableSize(r.Size), r.Size), fmt.Sprintf("to at least %d bytes", r.Size)
 	if !r.Whole {
@@ -601,8 +686,12 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 // cleanup tries again later. Only a checkout with no identity record or no
 // workspace repository, whose HEAD no publish could ever carry, goes, and
 // so does a spare no session claimed, whose commits are its setup's alone.
-// A VM may be stopped, so its HEAD is the one its last publish staged, and
-// a VM that staged none goes as before.
+// A running VM is asked for its HEAD, which is published first. A stopped
+// VM's HEAD is the one its last publish staged, unless the VM reported, or
+// the server's commit installed, one that was never staged. A VM the
+// runtime no longer has, which stopped before the session's final commit,
+// keeps its disk once its diff watch had started, or always when a server
+// that kept no record of its watches made the checkout.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
@@ -617,17 +706,41 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return nil
 	}
 	var repo, tip, head, store string
+	var gone bool
 	if err == nil {
 		repo, tip, err = e.publishedTip(ctx, run, meta)
 	}
 	if err == nil && meta.VM {
+		var g *guest.Git
+		if g, err = e.vmGit(ctx, run); errors.Is(err, guest.ErrVMNotRunning) {
+			gone, err = errors.Is(err, runtime.ErrNotFound), nil
+		} else if err == nil {
+			var vmHead string
+			if vmHead, err = g.Head(ctx, string(run)); err != nil {
+				err = fmt.Errorf("ask its VM for its HEAD: %w", vmErr(err))
+			} else {
+				_, err = e.publishVMHead(ctx, run, meta, vmHead)
+			}
+		}
+	}
+	if err == nil && meta.VM {
 		var reported string
 		store, head, reported, err = e.stagedHead(ctx, run, meta)
+		if failed, readErr := os.ReadFile(filepath.Join(store, vmCommitRefusedFile)); err == nil && readErr == nil {
+			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
+			if len(failed) > 0 {
+				err = fmt.Errorf("the server's commit of its VM's changes failed, so they are on the VM's disk alone: %s", failed)
+			}
+		}
 		if err == nil && reported != "" && reported != head {
 			err = fmt.Errorf("its VM reported HEAD %s, which was never copied to the server", reported)
 		}
-		if _, statErr := os.Stat(filepath.Join(store, vmCommitRefusedFile)); err == nil && statErr == nil {
-			err = errors.New("the server's commit of its VM's changes was refused at the bound, so they are on the VM's disk alone")
+		if refused, readErr := os.ReadFile(filepath.Join(store, vmCopyRefusedFile)); err == nil && readErr == nil {
+			err = errors.New(string(refused))
+		}
+		_, statErr := os.Stat(filepath.Join(store, vmWatchedFile))
+		if watched := statErr == nil || !meta.RecordsWatch; err == nil && watched && gone && meta.FinalTree == "" {
+			err = errors.New("its VM is gone and stopped before the session's final commit, so the changes it made after its last publish are on its disk alone")
 		}
 	} else if err == nil {
 		if head, err = e.checkoutHead(ctx, run, checkout); err == nil {
@@ -658,10 +771,16 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
-		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
+		f := &FinalFailure{Err: fmt.Errorf("gitengine: keep the checkout of session %s, %w: %w", run, ErrCheckoutKept, err)}
+		f.Key, f.Branch, f.Outcome = run, meta.Branch, domain.PublishCheckoutKept
+		return f
 	}
 	return nil
 }
+
+// ErrCheckoutKept is the error of a checkout removal that keeps the
+// checkout because its commits are not published.
+var ErrCheckoutKept = errors.New("whose commits are not published")
 
 // publishedBySession reports whether tip is the session's own: the fork
 // point the server made its branch at, the last tip a publish of the
@@ -781,8 +900,16 @@ func (e *Engine) RetryRefusedPublish(ctx context.Context, r domain.PublishRefusa
 	if err != nil || head == "" {
 		return err
 	}
+	if r.Outcome == domain.PublishFailed && r.Head != "" {
+		head = r.Head
+	}
 	unpublished := &RefusedPublish{r}
-	unpublished.Head = head
+	unpublished.Head, unpublished.Failure = head, ""
+	if unpublished.Bound == 0 {
+		if unpublished.Bound, err = e.workspaceBound(ctx, repo, defaultPublishBound); err != nil {
+			return err
+		}
+	}
 	if r.Outcome == domain.PublishRefused && head == r.Head && tip == r.Tip {
 		bound, boundErr := e.workspaceBound(ctx, repo, defaultPublishBound)
 		if boundErr != nil {
@@ -898,6 +1025,25 @@ func (e *Engine) stagedHead(ctx context.Context, run domain.RunID, meta runMeta)
 // vmReportedFile, in a VM session's store, holds the HEAD the VM last
 // reported, which may not be staged yet.
 const vmReportedFile = "reported-head"
+
+// recordVMHead records head as the HEAD run's VM holds. Until it is staged,
+// it may be on the VM's disk alone: cleanup keeps that disk while what the
+// VM reported is not what is staged. git keeps no ref to an object it
+// lacks, so this is a file.
+func recordVMHead(run domain.RunID, store, head string) error {
+	if err := os.WriteFile(filepath.Join(store, vmReportedFile), []byte(head+"\n"), 0o600); err != nil {
+		return fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
+	}
+	if err := os.Remove(filepath.Join(store, vmCopyRefusedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("gitengine: forget the refused copy of session %s: %w", run, err)
+	}
+	return nil
+}
+
+// vmCopyRefusedFile, in a VM session's store, holds the error of a copy of
+// the VM's HEAD over what one copy may bring. That HEAD is on the VM's disk
+// alone, which cleanup keeps until the VM reports another.
+const vmCopyRefusedFile = "copy-refused"
 
 // publishStaged publishes, from the session's store alone, the HEAD a VM's
 // last publish staged there, when it is ahead of the run branch: the VM may
