@@ -254,7 +254,8 @@ export function PresenceControls({ run, agent, onPeople }: { run: RunRecord; age
   if (!agent.steerable && !pile) return null
   return (
     <>
-      <div ref={group} role="group" aria-label="Multiplayer controls" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+      {/* Only words narrow the group: with none left it keeps its width, so the header row overflows and folds its own parts. */}
+      <div ref={group} role="group" aria-label="Multiplayer controls" className={cn('flex items-center gap-1.5 text-ui-sm text-muted', sentence && 'min-w-0')}>
         {agent.steerable && (
           <>
             {/* Never narrower than the avatar: only the words fold and truncate. */}
@@ -269,10 +270,10 @@ export function PresenceControls({ run, agent, onPeople }: { run: RunRecord; age
               {level < 2 ? <span ref={setSentence} className="truncate">{offline ? summary.text : summary.summary}</span> : (
                 <>
                   <span className="sr-only">{summary.summary}</span>
-                  {/* Only the name after its first word truncates; words that overflow without it fold away. */}
+                  {/* Only the name after its first word truncates, never narrower than a letter and its ellipsis; words that overflow without it fold away. */}
                   {level === 2 ? (
                     <span ref={setSentence} aria-hidden className="flex min-w-0 overflow-hidden whitespace-pre">
-                      {before}{first}<span className="truncate">{rest}</span>{after}{count && ` ${count}`}
+                      {before}{first}{rest && <span className="min-w-[2ch] truncate">{rest}</span>}{after}{count && ` ${count}`}
                     </span>
                   ) : !bare && level === 3 && count && <span ref={setSentence} aria-hidden className="min-w-0 overflow-hidden whitespace-pre">{count}</span>}
                 </>
@@ -290,7 +291,7 @@ export function PresenceControls({ run, agent, onPeople }: { run: RunRecord; age
               />
             ) : (
               <span className={cn('flex shrink-0 items-center gap-1', action)} title={viewOnly}>
-                {run.protected ? <ProtectedMark /> : <span aria-hidden>·</span>}
+                {run.protected ? <ProtectedMark /> : !bare && <span aria-hidden>·</span>}
                 View only
                 {viewOnly && <span className="sr-only">{viewOnly}</span>}
               </span>

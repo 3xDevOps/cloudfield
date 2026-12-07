@@ -1595,6 +1595,8 @@ describe('Enhanced multiplayer controls', () => {
     expect(within(mine).getByRole('img', { name: 'Roberta Example' })).toBeDefined()
     expect(mine.title).toBe('Roberta Example controls')
     expect(within(mine).getByText('Roberta Example controls').className).toContain('sr-only')
+    // With no words left to shorten, the group keeps its width so the header row folds its own parts instead of drawing over them.
+    expect(screen.getByRole('group', { name: 'Multiplayer controls' }).className).not.toContain('min-w-0')
     act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
     await waitFor(() => expect(mine.className).toContain('sr-only'))
     expect(within(mine).queryByRole('img')).toBeNull()
@@ -1651,6 +1653,19 @@ describe('Enhanced multiplayer controls', () => {
     await waitFor(() => expect(mine.className).toContain('sr-only'))
     expect(within(mine).queryByRole('img')).toBeNull()
     expect(within(screen.getByRole('group', { name: 'Multiplayer controls' })).getByText('View only')).toBeDefined()
+  })
+
+  it('leaves no dot to lead the row when a viewer\'s controller folds away beside View only', async () => {
+    rowOf(100)
+    useStore.setState({ info: { ...serverInfo, member: { ...bob, role: 'viewer' } }, members: { [alice.id]: { ...alice, display_name: 'Alice Example' }, [bob.id]: bob } })
+    vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, controller: { ...occupiedRoom.controller, member_id: alice.id } })
+    open({ controller_member_id: alice.id })
+    acpSocket().open({ has_control: false })
+    const mine = await screen.findByRole('group', { name: 'Session controller' })
+    await waitFor(() => expect(mine.className).toContain('sr-only'))
+    const controls = screen.getByRole('group', { name: 'Multiplayer controls' })
+    expect(within(controls).getByText('View only')).toBeDefined()
+    expect(controls.textContent).not.toContain('·')
   })
 
   it('shows nothing for a finished session nobody else watches', async () => {

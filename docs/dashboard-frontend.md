@@ -4338,7 +4338,8 @@ folds in steps, each only while the words overflow:
    **Nobody**, **Asking Bob**, **Bob has 6s**, **Bob asks**, or **Bob
    controls** beside the connection word or **View only**, so the name
    never reads as the one reconnecting or the one who is view only. Only
-   the name after its first word truncates.
+   the name after its first word truncates, and only while a letter and
+   its ellipsis still show.
 3. The words go and the ringed avatar stays, its initials and color saying
    who, with a countdown beside it (**has 6s**); with nobody in control,
    the action says it alone. With the stream down, or beside **View only**,
@@ -4348,7 +4349,9 @@ folds in steps, each only while the words overflow:
 
 Each step notes the row's free width once it is taken and what the words
 still lacked, and is undone once that free width has grown by as much. The
-whole sentence stays in the title and for screen readers.
+whole sentence stays in the title and for screen readers. With no words
+left to fold, the group keeps its width and the row folds its own parts
+([Header](#header)).
 
 A session that cannot be steered and that nobody else watches draws neither
 the group nor its seam.
