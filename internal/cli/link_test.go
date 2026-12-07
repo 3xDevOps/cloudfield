@@ -89,8 +89,6 @@ func TestLinkConfigKeepsLinkedClones(t *testing.T) {
 	}
 }
 
-// A repo's edge remote names only its server id, so a link that replaces
-// an edge default must keep that server reachable by id.
 func TestLinkConfigKeepsReplacedAddressDefault(t *testing.T) {
 	a := Config{Addr: "a:2222", User: "aether", Repo: "/src/a"}
 	for _, next := range []Config{
@@ -109,12 +107,19 @@ func TestLinkConfigKeepsReplacedAddressDefault(t *testing.T) {
 	if got := linkConfig(Config{Addr: "a:2222", User: "aether"}, a, ""); len(got.Links) != 0 {
 		t.Fatalf("re-linking the same address kept %+v", got.Links)
 	}
+	stale := linkConfig(Config{Addr: "b:2222", User: "aether"}, a, "")
+	stale = linkConfig(Config{Addr: "a:2222", User: "aether", Key: "/k2"}, stale, "")
+	if got, _ := linkConfig(Config{Addr: "c:2222", User: "aether"}, stale, "").Named("a:2222"); got.Key != "/k2" {
+		t.Fatalf("the kept link has key %q, want the one a:2222 was last linked with", got.Key)
+	}
 	named := Config{Addr: "a:2222", Links: []NamedLink{{Name: "home", Addr: "a:2222"}}}
 	if got := linkConfig(Config{Addr: "b:2222"}, named, ""); len(got.Links) != 1 {
 		t.Fatalf("a default already saved under a name was kept twice: %+v", got.Links)
 	}
 }
 
+// A repo's edge remote names only its server id, so a link that replaces
+// an edge default must keep that server reachable by id.
 func TestLinkConfigKeepsReplacedEdgeDefault(t *testing.T) {
 	a := Config{Addr: "a:2222", User: "aether", Repo: "/src/a", EdgeURL: "https://edge.example", ServerID: "aaaa"}
 	for _, next := range []struct {

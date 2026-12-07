@@ -186,17 +186,20 @@ func linkConfig(cfg, prev Config, name string) Config {
 	// A replaced default stays saved, named by its server id or address, so
 	// linking another server never forgets one. Git remotes of an edge link
 	// name only its server id, and edge-ssh finds the link by that id.
+	// A link the person named for that server is left alone; the copy this
+	// saved earlier is refreshed, so it carries the key last linked with.
+	kept := cmp.Or(prev.ServerID, prev.Addr)
 	replaced := false
 	switch {
 	case prev.ServerID != "":
 		replaced = prev.ServerID != cfg.ServerID &&
-			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.ServerID == prev.ServerID })
+			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.Name != kept && l.ServerID == prev.ServerID })
 	case prev.Addr != "":
 		replaced = (cfg.ServerID != "" || cfg.Addr != prev.Addr) &&
-			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.ServerID == "" && l.Addr == prev.Addr })
+			!slices.ContainsFunc(prev.Links, func(l NamedLink) bool { return l.Name != kept && l.ServerID == "" && l.Addr == prev.Addr })
 	}
 	if replaced {
-		cfg = UpsertLink(cfg, namedLink(cmp.Or(prev.ServerID, prev.Addr), prev))
+		cfg = UpsertLink(cfg, namedLink(kept, prev))
 	}
 	if name == "" {
 		return cfg
@@ -282,6 +285,18 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	}
 	if samePrev {
 		prev.ServerID = cfg.ServerID
+	}
+	// The same server at a new address moves its link; it is not a second
+	// server to keep.
+	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr != prev.Addr {
+		moved, err := prev.pins(edgeproto.ServerID(conn.hostKey))
+		if err != nil {
+			_ = conn.Close()
+			return LinkResult{}, err
+		}
+		if moved {
+			prev.Addr = cfg.Addr
+		}
 	}
 	return LinkResult{Config: linkConfig(cfg, prev, opts.Name), Conn: conn, Info: info, KeyGenerated: keyGenerated}, nil
 }

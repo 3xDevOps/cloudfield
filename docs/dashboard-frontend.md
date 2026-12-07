@@ -483,9 +483,9 @@ top to bottom:
    refusal is a toast with the gateway's words, and an unsaved file edit
    refuses the switch before the gateway moves, since the leave warning
    would stop the reload. **Link another server** opens onboarding's
-   Connect step where the gateway serves `edge.link`; that step's callout
-   is titled **Link another server** and reads **Linked, but not
-   connected** in place of **Connected** while the linked server is
+   Connect step where the gateway serves `edge.link`; that step is
+   titled **Link another server**, and its callout reads **Linked, but
+   not connected** in place of **Connected** while the linked server is
    unreachable. A button with more than one saved server
    carries the workspace picker's up-down mark. While the server is
    unreachable the group stays in reach wherever the shell does (a saved
@@ -9327,8 +9327,8 @@ claim then pass that edge to the gateway, as `--edge` does on the command
 line. A server picked from the list opens a **Confirm server** panel with its
 id and the host key fingerprint `edge.hostkey` read, and links only on **Link
 and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
-starts on this picker with a server already linked; linking an edge server makes it the default and keeps the
-previous edge default as a saved server named by its server id. **Claim
+starts on this picker with a server already linked; linking a server makes it the default and keeps the
+previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
 or invite link** takes the claim link or code `cloudfield-server setup` printed
 and refuses a claim link naming another edge than the one signed in; a join
 link pasted there opens the Join panel below. It shows below the server

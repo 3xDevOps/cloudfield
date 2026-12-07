@@ -171,9 +171,9 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
       label="Connect"
       title={another ? 'Link another server' : 'Connect to your server'}
       lead={another
-        ? 'The servers this computer already links to stay saved. Switch between them from the profile menu.'
+        ? 'Your saved servers stay saved. Switch between them from the profile menu.'
         : 'Cloudfield runs agents on a server: yours, or one you were invited to. Link this computer to it once.'}
-      actions={down ? (
+      actions={another && down ? (
         <Button variant="secondary" onClick={() => useStore.getState().navigate('board')}>Back</Button>
       ) : (connected || !local) && (
         <Button

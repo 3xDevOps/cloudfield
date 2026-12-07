@@ -439,7 +439,9 @@ are these:
    with another server id first saves that default as a link named after
    its server id, with the edge address it had, unless a saved link already
    has that server id. A replaced direct link, one with no `server_id`, is
-   saved the same way under its address. So the order is:
+   saved the same way under its address, unless the new link is a direct
+   one to the same server: `known_hosts` already accepts the new link's
+   host key for the old address. So the order is:
 
    1. If the default link names the old address, link its server first,
       without `--name`. That changes its edge address in place and keeps
