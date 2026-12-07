@@ -311,13 +311,16 @@ async function filesFromItems(items: readonly ClipboardItemLike[]): Promise<File
 
 /**
  * Paste from the toolbar (or another explicit UI action). Images are read
- * first when the image-capable API exists; text is the fallback. The optional
+ * first when the image-capable API exists; text is the fallback. `preferText`
+ * reverses that for a terminal that cannot take images, since an Office copy
+ * carries a picture of its text too. The optional
  * handler is useful while a UI is transitioning between targets, while a
  * registered handler is used by default.
  */
 export async function pasteClipboard(
   term: Terminal,
   imageHandler?: ClipboardImageHandler,
+  { preferText = false } = {},
 ): Promise<void> {
   const handler = imageHandler ?? registrations.get(term)?.handler
   const registration = registrations.get(term)
@@ -331,7 +334,14 @@ export async function pasteClipboard(
   let imageReadError: unknown = null
   if (clipboard.read) {
     try {
-      const files = await filesFromItems(await clipboard.read())
+      const items = await clipboard.read()
+      const textItem = preferText ? items.find((item) => item.types.includes('text/plain')) : undefined
+      if (textItem) {
+        term.paste(await (await textItem.getType('text/plain')).text())
+        term.focus()
+        return
+      }
+      const files = await filesFromItems(items)
       if (files.length) {
         if (!handler) {
           reportPasteFailure('no image handler is registered for this terminal')

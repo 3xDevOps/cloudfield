@@ -175,16 +175,7 @@ export function useTerminalImage({
   const pasteClipboardImages = useCallback(() => {
     if (!terminal) return Promise.resolve()
     if (!canUpload) {
-      return (async () => {
-        // Office copies carry a picture of their text too; the text is what this terminal can take.
-        const text = await navigator.clipboard?.readText?.().catch(() => '')
-        if (text) {
-          terminal.paste(text)
-          terminal.focus()
-          return
-        }
-        await pasteClipboardTextOrImage(terminal, () => Promise.reject(new Error('this terminal cannot take images right now')))
-      })()
+      return pasteClipboardTextOrImage(terminal, () => Promise.reject(new Error('this terminal cannot take images right now')), { preferText: true })
     }
     const started = identityRef.current
     const token = generation.current
