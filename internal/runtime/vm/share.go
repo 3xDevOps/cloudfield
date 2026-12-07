@@ -106,7 +106,8 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 			}
 		}
 		overlay := m.Overlay != ""
-		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(len(p.home)), Target: m.ContainerPath, ReadOnly: m.ReadOnly, Overlay: overlay})
+		pinned := m.Kind == runtime.MountPinned && m.Subpath != "" && !m.ReadOnly && !overlay
+		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(len(p.home)), Target: m.ContainerPath, ReadOnly: m.ReadOnly, Overlay: overlay, Pinned: pinned})
 		p.home = append(p.home, home.Share{Source: m.HostPath, Subpath: m.Subpath, ReadOnly: m.ReadOnly || overlay})
 	}
 	if len(p.home) > 0 {

@@ -259,8 +259,8 @@ func TestTheCommitAfterACaptureBootGivesUp(t *testing.T) {
 	_, deadline := publicationHeld(vg)
 	err := e.closeAnswered(t, run)
 	at := <-deadline
-	if at.IsZero() || time.Until(at) > finalizeTimeout {
-		t.Fatalf("the publication after the capture boot runs until %v, want within %v", at, finalizeTimeout)
+	if at.IsZero() || time.Until(at) > finalCommitTimeout+finalPublishTimeout {
+		t.Fatalf("the publication after the capture boot runs until %v, want within %v", at, finalCommitTimeout+finalPublishTimeout)
 	}
 	if err == nil || !strings.Contains(err.Error(), "committing its work, and gives up by") {
 		t.Fatalf("close while the capture publishes = %v, want when that gives up", err)

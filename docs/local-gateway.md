@@ -2324,6 +2324,18 @@ Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
 workspace repository does not already hold (evidence keeps its 64 MiB bound,
 counted the same way); in a VM session both bound every file. These limits do
 not evict history.
+A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
+minutes, which include waiting for the server to record it, and the VM
+computes no file stats: the server computes them from the tree. The server
+records a VM's snapshot within one 30-second limit. On an Azure D4s_v4,
+40,000 changed files and a 100 MiB file were recorded; 80,000 were recorded
+in one of two runs; 120,000 were staged in the VM but never recorded. A
+change set the server cannot record in 30 seconds can fail that record on
+every retry, so no snapshot of it is recorded; a retry after an earlier
+attempt already sent its objects can still record it. The 4 minutes are a margin of
+about twice the estimated 115 seconds of one attempt at 120,000 files (85
+seconds of staging and the server's 30), not a measured fit; a polling
+watch can spend up to 30 more seconds reporting HEAD before the attempt.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
@@ -2386,7 +2398,7 @@ overlaps read the newest `run.diff` without `not_current`.
   when a requested tree has expired from retained snapshot history (possibly
   before checkout cleanup), or when rendering ran past the engine's 30s
   ceiling (`run.patch: rendering the diff took longer than 30s: ...`) - the
-  same bound a diff snapshot's git work gets, because staging re-hashes every
+  same bound a diff snapshot's git work gets on the server's disk, because staging re-hashes every
   untracked file and a worktree holding a large un-ignored tree would
   otherwise be unbounded. Any other failure returns `run.patch:` followed by
   the engine's error, including the Git command and its output.
@@ -2602,7 +2614,7 @@ authority.
 | Verb | Request | Response |
 | --- | --- | --- |
 | `link.apply` | `{"addr":"host[:port]","invite":"...","name":"..."}` (`invite` and `name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."},"key_generated":"/home/u/.ssh/id_ed25519"}` (`key_generated` omitted when no key was created) |
-| `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
+| `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `addr` is its server id when it is an edge link with no address; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
 | `edge.servers` | `{"edge":"https://..."}` (optional) | `{"edge":"https://...","servers":[{"id":"...","name":"...","online":bool,"role":"admin","access_policy":"account"\|"approved-devices","kind":"self-hosted"\|"hosted"}]}` |

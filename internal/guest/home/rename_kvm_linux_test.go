@@ -41,7 +41,7 @@ func TestKVMReaderOpensAFileReplacedInTheSameMount(t *testing.T) {
 	go func() { _ = Serve(l, Config{Shares: []Share{{Source: share}}}, Reserve{MinFree: -1}, "") }()
 	err = Mount(mnt, func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

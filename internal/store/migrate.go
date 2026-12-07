@@ -3461,6 +3461,32 @@ ALTER TABLE assistant_sessions ADD COLUMN default_model TEXT NOT NULL DEFAULT ''
 ALTER TABLE assistant_settings ADD COLUMN assistant_off INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE watches ADD COLUMN adopted INTEGER NOT NULL DEFAULT 0;
 `,
+	// v151: run_publish_refusals also keeps a session's final commit or
+	// publish that failed, with git's error, and a checkout the server
+	// kept; those rows have no bound. The table is rebuilt to change its
+	// checks.
+	`
+CREATE TABLE run_publish_refusals_v151 (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key     TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch       TEXT NOT NULL,
+	refused_tip  TEXT NOT NULL,
+	head         TEXT NOT NULL,
+	size         INTEGER NOT NULL CHECK (size >= 0),
+	whole        INTEGER NOT NULL CHECK (whole IN (0, 1)),
+	bound        INTEGER NOT NULL,
+	outcome      TEXT NOT NULL CHECK (outcome IN ('refused', 'branch-moved', 'branch-deleted', 'commit-failed', 'publish-failed', 'checkout-kept')),
+	error        TEXT NOT NULL DEFAULT '' CHECK (length(error) <= 2048),
+	updated_at   INTEGER NOT NULL,
+	PRIMARY KEY (run_id, repo_key),
+	CHECK (bound > 0 OR outcome IN ('commit-failed', 'publish-failed', 'checkout-kept'))
+);
+INSERT INTO run_publish_refusals_v151 (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, updated_at)
+SELECT run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, updated_at FROM run_publish_refusals;
+DROP TABLE run_publish_refusals;
+ALTER TABLE run_publish_refusals_v151 RENAME TO run_publish_refusals;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

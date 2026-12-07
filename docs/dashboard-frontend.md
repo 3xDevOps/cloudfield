@@ -472,8 +472,24 @@ top to bottom:
    Its menu holds **Profile** (a dialog: display name, colour, git identity
    and agent account sharing; see [Members, devices and
    Profile](#members-devices-and-profile)), **Keyboard shortcuts**, **Theme**,
-   **Check for updates…**, and a **Team** line with who is online
-   and the spend against workspace budgets.
+   **Check for updates…**, on the local gateway a **Server** group, and a
+   **Team** line with who is online and the spend against workspace
+   budgets. The button's second line names the server the gateway is on.
+   **Server** lists every saved server once (`savedServers` in
+   `web/src/lib/saved-servers.ts`: a server saved both as the top-level
+   link and under a name is one row under the name, and an unnamed one is
+   labelled by its address), with the one the gateway is on checked.
+   Choosing another calls `link.switch` and reloads the dashboard; a
+   refusal is a toast with the gateway's words, and an unsaved file edit
+   refuses the switch before the gateway moves, since the leave warning
+   would stop the reload. **Link another server** opens onboarding's
+   Connect step where the gateway serves `edge.link`; that step is
+   titled **Link another server**, and its callout reads **Linked, but
+   not connected** in place of **Connected** while the linked server is
+   unreachable. A button with more than one saved server
+   carries the workspace picker's up-down mark. While the server is
+   unreachable the group stays in reach wherever the shell does (a saved
+   page is painted), because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
@@ -1628,7 +1644,18 @@ Removal also repairs the selection and open route before any refresh awaits.
   through an edge and client-to-server on a direct SSH link.
 - **A total failure replaces the shell with one error page.** When nothing has
   hydrated and an error is recorded, `ConnectionError` takes the window
-  instead of an empty sidebar and an empty board behind a toast. Which hop
+  instead of an empty sidebar and an empty board behind a toast. On the
+  local gateway it is never a dead end: the header names the server that
+  failed, and **Use another server** lists the other saved servers with
+  **Switch** (`link.switch`, which dials the server it moves to, so the
+  stopped one is not asked) and, where the gateway serves `edge.link`,
+  **Link another server**. That opens onboarding's Connect step, which
+  `App` shows without a hydrated server; while nothing new is linked the
+  step offers **Back** to the error page in place of **Continue**. A
+  server the new link replaces stays saved (`linkConfig` in
+  `internal/cli/link.go`), so it is in the list once it answers again.
+  Neither is offered for an expired dashboard token or a stopped gateway,
+  which cannot answer them. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
   the selected transport, `gateway` says the local `cfd gui` process
@@ -8736,8 +8763,8 @@ Categories:
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the
-  default link, then named ones) with **Switch**, which calls `link.switch`
-  and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
+  same list as the sidebar footer menu's **Server** group) with **Switch**,
+  which calls `link.switch` and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
   **Mirror session files**, which starts and stops a live session's sync overlay
   (`sync.status`). Each row says in one sentence what it does and prefills
   its target read-only: the daemon the linked server and repository, the
@@ -9300,8 +9327,8 @@ claim then pass that edge to the gateway, as `--edge` does on the command
 line. A server picked from the list opens a **Confirm server** panel with its
 id and the host key fingerprint `edge.hostkey` read, and links only on **Link
 and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
-starts on this picker with a server already linked; linking an edge server makes it the default and keeps the
-previous edge default as a saved server named by its server id. **Claim
+starts on this picker with a server already linked; linking a server makes it the default and keeps the
+previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
 or invite link** takes the claim link or code `cloudfield-server setup` printed
 and refuses a claim link naming another edge than the one signed in; a join
 link pasted there opens the Join panel below. It shows below the server
@@ -9800,8 +9827,8 @@ that runs a newer release than a client refuses that client
   - **Copy details** copies the versions, the message, the manual command
     and the last error;
   - **Reload**;
-  - **Switch to <name>** for every other server saved with `cfd link
-    --name`, through `link.switch`.
+  - **Switch to <name>** for every other saved server, through
+    `link.switch`.
 
   A dashboard served by the server itself is never gated. It reloads
   instead when the server comes back on a different version, since its

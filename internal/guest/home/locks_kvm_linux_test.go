@@ -62,7 +62,7 @@ func lockMountsWith(t *testing.T, hook grpc.UnaryServerInterceptor) (host, a, b 
 		t.Cleanup(func() { _ = l.Close(); <-served })
 		if err = mount(mnt, func(ctx context.Context) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}, true); err != nil {
+		}, true, nil); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = unix.Unmount(mnt, unix.MNT_DETACH) })

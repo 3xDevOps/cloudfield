@@ -834,9 +834,14 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
-	// commitBudget is the time the last CommitAll had left before its
-	// deadline.
-	commitBudget time.Duration
+	// commitBudget and publishBudget are the time the last CommitAll and
+	// PublishRunBranch had left before their deadlines.
+	commitBudget  time.Duration
+	publishBudget time.Duration
+	// commitFail fails CommitAll; publishHook runs at the top of
+	// PublishRunBranch.
+	commitFail  error
+	publishHook func(run domain.RunID)
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -963,8 +968,14 @@ func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message strin
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		g.commitBudget = time.Until(deadline)
+	}
+	if g.commitFail != nil {
+		return "", g.commitFail
 	}
 	g.commits[run] = append(g.commits[run], message)
 	g.authors[run] = append(g.authors[run], author)
@@ -978,9 +989,18 @@ func (g *fakeGit) commitSignings(run domain.RunID) []bool {
 	return slices.Clone(g.signed[run])
 }
 
-func (g *fakeGit) PublishRunBranch(_ context.Context, run domain.RunID) (string, error) {
+func (g *fakeGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	g.mu.Lock()
+	hook := g.publishHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		g.publishBudget = time.Until(deadline)
+	}
 	if g.publishErr != nil {
 		return "", g.publishErr
 	}
@@ -1396,4 +1416,10 @@ func (g *fakeGit) lastCommitBudget() time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.commitBudget
+}
+
+func (g *fakeGit) lastPublishBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.publishBudget
 }

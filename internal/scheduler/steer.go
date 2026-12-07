@@ -22,8 +22,8 @@ func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.Mem
 // StopForParent stops a child run on its parent's say-so. The child ends
 // completed with a reason naming the parent, not as an abandoned failure.
 // The stop may wait for the child's other operations or its git work, so
-// attached is asked just before the child is stopped, and its error refuses
-// the stop.
+// attached is asked before the child's final commit and again just before
+// the child is stopped, and its error refuses the stop.
 func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	return s.kill(ctx, run, "", parent, attached)
 }
@@ -43,11 +43,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	entry := s.runs[run]
 	if entry == nil {
 		if pending := s.pending[run]; pending != nil {
-			pending.killRequested = true
-			pending.killActor = actor
-			pending.killBy = by
+			err := requestPendingKillLocked(pending, actor, by, allowed)
 			s.mu.Unlock()
-			return nil
+			return err
 		}
 		s.mu.Unlock()
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
@@ -123,6 +121,20 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	s.finalizeAsleep(entry, 137)
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	return nil
+}
+
+// requestPendingKillLocked records a stop for a launch still being admitted,
+// unless allowed refuses it. The caller holds s.mu.
+func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
+	pending.killRequested = true
+	pending.killActor = actor
+	pending.killBy = by
 	return nil
 }
 
@@ -211,11 +223,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	s.mu.Unlock()
 
@@ -254,15 +264,13 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 
 	identity := "none"
 	if r.Worktree != "" && !r.Spare {
-		committed, cerr := s.commitAll(ctx, id, "wip: "+taskLine(r.Task))
-		if cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", id, "error", cerr)
+		if allowed != nil {
+			if err = allowed(); err != nil {
+				return err
+			}
 		}
-		published, perr := s.cfg.Git.PublishRunBranch(ctx, id)
-		if perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", id, "error", perr)
-		}
-		identity = evidenceCommitIdentity(published, committed, 137)
+		res := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
+		identity = evidenceCommitIdentity(res.published, res.committed, 137)
 	}
 
 	ctx, release, err := s.holdRun(ctx, id)
@@ -279,11 +287,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	r, err = s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
@@ -1228,15 +1234,8 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				if outcome == domain.RunMerged || outcome == domain.RunCompleted {
 					msg = completedCommitPrefix
 				}
-				committed, cerr := s.commitAll(ctx, run, msg+taskLine(entry.task))
-				if cerr != nil {
-					slog.Warn("scheduler: commit closed TUI run", "run", run, "error", cerr)
-				}
-				published, perr := s.cfg.Git.PublishRunBranch(ctx, run)
-				if perr != nil {
-					slog.Warn("scheduler: publish closed TUI run", "run", run, "error", perr)
-				}
-				identity = finishCaptureIdentity(entry.evidenceIdentity, published, committed, 0)
+				res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
+				identity = finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			}
 			s.mu.Lock()
 			if s.runs[run] == entry {

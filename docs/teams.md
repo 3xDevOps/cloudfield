@@ -471,6 +471,36 @@ nothing and the box says so instead:
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it to a commit that does not hold the session's HEAD <commit>. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.
 ```
 
+A session's final commit, as it ends, is killed or closed, during
+recovery after a restart, or when a kill stops its launch, has 1 minute,
+and the publish after it has 1 minute of its own; neither ends when the
+request that started them does, and their outcome is kept even when
+that request has gone. A kill or close answers once both have ended.
+When the commit, or the
+publish for a reason other than the bound, fails, the server keeps git's
+error, cut to 2 KiB, with the session, for each repository of the session
+that failed, under that repository's branch; the commit to publish is the
+checkout's HEAD, also when the agent committed everything itself. The
+session's timeline gets the same words:
+
+```
+Cloudfield could not publish commit <commit> to branch cloudfield/run-<task>-<id>:
+<git's error>
+The commit stays with the session's checkout; the server publishes it again within the hour, or when it next starts.
+```
+
+The hourly try, and the one at start, publish exactly that commit, never
+a later HEAD of the checkout, under the same bound and the same rules for
+a branch a member moved or deleted. A failed commit is tried again, commit
+then publish, only while the session's checkout is a directory on the
+server; a VM's is committed by the boot that captures its work. Once
+checkout cleanup has removed a server checkout, its failed commit is no
+longer tried, and the timeline says so. A failed
+commit's error stays until a commit succeeds or the checkout is gone; then the publish after it
+decides what the session keeps: nothing once the branch is published, or
+the publish's own refusal or error. A failed publish's error goes with
+the next publish that succeeds.
+
 A parent's `aether-internal subsession fetch` of an ended subsession
 publishes the checkout of the branch it fetches as cleanup does, without
 waiting for the next try, and fails with that publish's error while it
@@ -543,7 +573,7 @@ published once the bound is raised. Every copy of a VM's commits, into that
 store, on into the workspace repository, or for the final commit, brings at
 most 4 GiB whatever the bound, `0` included, and must leave 128 MiB of the
 data disk free. A copy into the store over that fails with its own error in
-the server log, and cleanup does not wait for that HEAD. A publish from the
+the server log, and cleanup keeps the checkout disk for that HEAD. A publish from the
 store over it fails with its own error and the commits stay in the store. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
