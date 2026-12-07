@@ -84,8 +84,9 @@ describe('terminal image upload', () => {
     expect(button.disabled).toBe(true)
   })
 
-  it('still pastes text from the Paste item while images are unavailable', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { read: async () => [], readText: async () => 'npm test' } })
+  it('still pastes text from the Paste item while images are unavailable, even beside a picture of it', async () => {
+    const office = { types: ['text/plain', 'image/png'], getType: async () => new Blob([new Uint8Array(4)], { type: 'image/png' }) }
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { read: async () => [office], readText: async () => 'npm test' } })
     const terminal = {
       textarea: document.createElement('textarea'),
       paste: vi.fn(),
