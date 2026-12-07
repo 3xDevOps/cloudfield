@@ -25,6 +25,10 @@ var newWatcher = fsnotify.NewWatcher
 
 // snapshotTimeout bounds the git work of a single diff snapshot.
 const snapshotTimeout = 30 * time.Second
+
+// vmSnapshotTimeout bounds a diff snapshot in a VM, which also waits for
+// the server to record it.
+const vmSnapshotTimeout = 4 * time.Minute
 const diffWarnInterval = time.Minute
 
 // watcher is a running watch of one checkout: a diffWatch on the server's
@@ -79,6 +83,11 @@ type diffWatch struct {
 	lastChange atomic.Int64 // unix nanos of the last fsnotify event; 0 = none
 
 	stopOnce sync.Once
+	// ctx bounds every snapshot and timer check the watch runs. FinishWatch
+	// ends it when its caller gives up on the last snapshot, and in a VM a
+	// stop without a last snapshot ends it at once.
+	ctx    context.Context
+	cancel context.CancelFunc
 	// final is written before done closes and read by loop after it.
 	final    bool
 	done     chan struct{}
@@ -167,9 +176,12 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if err := os.MkdirAll(refDir, 0o755); err != nil {
 		return fmt.Errorf("gitengine: create ref watch directory %s: %w", refDir, err)
 	}
+	watchCtx, cancel := context.WithCancel(context.Background())
 	w := &diffWatch{
 		e:            e,
 		run:          run,
+		ctx:          watchCtx,
+		cancel:       cancel,
 		checkout:     checkout,
 		base:         meta.Base,
 		baseBranch:   meta.BaseBranch,
@@ -210,6 +222,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	e.mu.Lock()
 	if e.closed || e.watches[run] != nil {
 		e.mu.Unlock()
+		cancel()
 		if w.watcher != nil {
 			_ = w.watcher.Close()
 		}
@@ -314,6 +327,11 @@ func (w *diffWatch) stop(final bool) {
 		w.final = final
 		close(w.done)
 	})
+	// In a VM a snapshot may run for minutes; a watch stopped without a
+	// last snapshot does not wait for it.
+	if !final && w.e.cfg.Relay != nil {
+		w.cancel()
+	}
 	<-w.finished
 }
 
@@ -420,6 +438,9 @@ func (w *diffWatch) requestIgnoreRefresh(now time.Time) {
 // are safer than silently leaving a newly visible subtree unwatched.
 func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 	if err := w.loadIgnoreState(ctx); err != nil {
+		if w.ctx.Err() != nil {
+			return
+		}
 		w.gitIgnoredDirs = nil
 		w.visibleFiles = nil
 		w.visibleDirs = nil
@@ -628,6 +649,7 @@ func (w *diffWatch) addRecursive(root string) error {
 
 func (w *diffWatch) loop() {
 	defer close(w.finished)
+	defer w.cancel()
 
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -735,7 +757,7 @@ func (w *diffWatch) loop() {
 			if w.ignoreRefreshPending && !w.ignoreRefreshAt.After(now) {
 				w.ignoreRefreshPending = false
 				w.ignoreRefreshAt = time.Time{}
-				ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 				w.reconcileIgnoreState(ctx)
 				cancel()
 				// The ignore/index transition can reveal a path whose
@@ -751,7 +773,7 @@ func (w *diffWatch) loop() {
 					w.lastEvent = now
 					w.dirty = true
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
 				if w.checkHead(ctx) {
 					w.headDirty = false
 					w.headRetryAt = time.Time{}
@@ -834,7 +856,18 @@ func (w *diffWatch) arm(timer *time.Timer, now time.Time) {
 // stats against the recorded base, and publishes run.diff when either moved
 // since the last snapshot.
 func (w *diffWatch) snapshot() {
-	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+	limit := snapshotTimeout
+	if w.e.cfg.Relay != nil {
+		// Polling sees no HEAD event, so in a VM HEAD is reported here,
+		// before a snapshot that may fail or wait on the server.
+		if w.polling {
+			ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
+			w.checkHead(ctx)
+			cancel()
+		}
+		limit = w.e.vmSnapshot
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, limit)
 	defer cancel()
 
 	head, headErr := w.e.checkoutHead(ctx, w.run, w.checkout)
@@ -854,12 +887,18 @@ func (w *diffWatch) snapshot() {
 		headSubject = w.subject
 	}
 	base := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
-	files, truncated, err := w.e.diffStats(ctx, w.run, w.checkout, base)
-	if err != nil {
-		w.warnSnapshot(err)
-		w.dirty, w.lastEvent = true, time.Now()
-		w.publishNotCurrent(err)
-		return
+	// In a VM the server computes the file set from the tree and drops the
+	// one sent.
+	var files []events.FileDiffStat
+	var truncated bool
+	if w.e.cfg.Relay == nil {
+		var err error
+		if files, truncated, err = w.e.diffStats(ctx, w.run, w.checkout, base); err != nil {
+			w.warnSnapshot(err)
+			w.dirty, w.lastEvent = true, time.Now()
+			w.publishNotCurrent(err)
+			return
+		}
 	}
 	publish := func(payload events.RunDiffPayload) error {
 		if w.polling {

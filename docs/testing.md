@@ -1792,8 +1792,8 @@ to ten.
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
-One test runs only when asked, and three more variables shape the sleep
-and wake chains:
+One test runs only when asked, three more variables shape the sleep and
+wake chains, and one sizes the git service test:
 
 | Variable | Test |
 | --- | --- |
@@ -1801,6 +1801,7 @@ and wake chains:
 | `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
 | `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
 | `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
+| `AETHER_VM_TEST_GIT_FILES=<n>` | `TestKVMGitServiceBesideAFullSession` edits that many files in place of 40,000. It logs how long each git step in the VM took, and when the server recorded the snapshot, measured from the last and the first object copy into the snapshot store it saw begin since the previous snapshot. |
 
 On a KVM host without Go, build on your machine, copy the directory over,
 and run each test binary there with the variables `make test-kvm` sets.
