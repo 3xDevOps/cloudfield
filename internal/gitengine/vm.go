@@ -63,7 +63,7 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 		release()
 		return "", "", fmt.Errorf("gitengine: create checkout for session %s: %w", run, err)
 	}
-	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Spare: spare}
+	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Spare: spare, RecordsWatch: true}
 	if err := e.writeRunMeta(run, meta); err != nil {
 		release()
 		return "", "", err

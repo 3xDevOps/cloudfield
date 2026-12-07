@@ -2471,7 +2471,9 @@ the reason gains `evidence unavailable: session checkout missing`.
 A session VM's checkout is on the VM's disk, which only the VM reads. When
 the VM stopped before the session's final commit - it died, its saved state
 was gone when a close or kill woke it, its close commit failed, or
-the session ended after the VM's 10-minute linger - Cloudfield boots the VM
+the session ended after the VM's 10-minute linger - or stopped with a HEAD
+that never reached the server, as after a final commit whose publish failed,
+Cloudfield boots the VM
 without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
@@ -2509,8 +2511,15 @@ boot that fails otherwise is retried 15
 minutes later, doubling up to 6 hours, and the checkout stays; for a closed
 session's kept VM these tries end after the sixth failure, as above. Only once the VM is gone,
 so that no boot can make the commit, the reason gains `work could not be
-captured: ...` and cleanup goes ahead: the checkout's changes since the
-branch's last published commit are lost.
+captured: the session VM stopped before its final commit and is gone`.
+Cleanup then keeps the disk, with `its VM is gone and stopped before the
+session's final commit, so the changes it made after its last publish are
+on its disk alone`, as below, of a session whose diff watch started, which
+`checkouts/<run-id>.diffsnap/watched` records. It keeps it too for every
+session whose checkout an older server made, which recorded no watch: its
+`checkouts/<run-id>.json` lacks `records_watch`. The checkout of any other
+session whose diff watch never started, such as a launch that failed
+before it, is removed.
 
 In a container session, an evidence capture may add at most 64 MiB of file
 content the workspace repository does not already hold; a diff snapshot, a
@@ -2674,6 +2683,55 @@ with no history line. When the error is `Permission denied` for an object
 under `checkouts/<run-id>/.git/objects/` or
 `checkouts/<run-id>.diffsnap/objects/`, make that file readable to the
 server's user and the next retry finishes.
+For a session VM, the removal first ends the session's diff watch, which
+sends the checkout's last changes, then decides. A running VM is asked for
+its HEAD, which is copied to the server and published first; an error
+asking or copying keeps the disk. The server does not read a stopped VM's
+disk: it keeps the disk while the HEAD the VM last reported, or the one
+the session's final commit installed, recorded in
+`checkouts/<run-id>.diffsnap/reported-head`, never reached the server, as
+when the final commit's publish failed or ran out of time. The error then
+ends `its VM reported HEAD <commit>, which was never copied to the server`.
+A commit of a running VM's changes that fails, such as the session's final
+commit, writes its error to `checkouts/<run-id>.diffsnap/commit-refused`,
+and the disk is kept until a later commit succeeds, with the error `the
+server's commit of its VM's changes failed, so they are on the VM's disk
+alone: <error>`. A HEAD over the 4 GiB one copy from a VM may bring
+([Push and publish bounds](teams.md#push-and-publish-bounds)) writes that
+copy's error to `checkouts/<run-id>.diffsnap/copy-refused`, and the disk is
+kept with that error until the VM reports another HEAD. The first time after a server start that a removal keeps the
+checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
+later:` with the error. Deleting the session frees such a disk.
+
+A kept disk whose VM is gone, so that no boot can publish it, holds the
+only copy of the work that never reached the server. Cleanup tries it again
+and keeps it until the session is deleted; showing it in the dashboard and
+retrying it from there follows in #2377. The disk is
+`<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
+prepared disk, with the checkout in `checkout/`
+([vm-guest.md](vm-guest.md#checkouts)). An admin copies its commits out
+without mounting it: `qemu-img` (from `qemu-utils`, which the server's VM
+setup installs) makes a raw copy, `debugfs` (from `e2fsprogs`) copies only
+the checkout's objects and refs into a new bare repository, and git runs as
+the admin's own user on that repository, never on the checkout's:
+
+```sh
+sudo qemu-img convert -O raw /var/lib/aether/checkouts/<run-id>/disk.qcow2 /tmp/<run-id>.img
+sudo chown "$USER" /tmp/<run-id>.img
+mkdir /tmp/<run-id>.git
+debugfs -R 'rdump /checkout/.git/objects /checkout/.git/refs /tmp/<run-id>.git' /tmp/<run-id>.img
+debugfs -R 'dump /checkout/.git/packed-refs /tmp/<run-id>.git/packed-refs' /tmp/<run-id>.img
+find /tmp/<run-id>.git -type l -delete
+rm -f /tmp/<run-id>.git/objects/info/alternates
+git init --quiet --bare /tmp/<run-id>.git
+git --git-dir=/tmp/<run-id>.git --no-pager log --oneline --all -5
+git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
+```
+
+The second `debugfs` command reports an error when the checkout has no
+`packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
+clone then brings the commits in.
+`cloudfield delete <session-id>` discards the disk with the session.
 To give up the history instead, delete the session with **Delete run** or
 `cloudfield delete <session-id>`, which removes the checkout with its
 recorded history.

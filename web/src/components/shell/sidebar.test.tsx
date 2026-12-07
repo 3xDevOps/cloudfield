@@ -4,6 +4,7 @@ import { onTestFinished } from 'vitest'
 import { AppShell } from '@/components/shell/app-shell'
 import { SidebarRuns } from '@/components/shell/sidebar-runs'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Toaster } from '@/components/ui/toast'
 import type * as agentGlyph from '@/components/ui/agent-glyph'
 import { api } from '@/lib/api'
 import { useAttention } from '@/routes/needs-you/attention'
@@ -960,6 +961,75 @@ describe('update notice and footer', () => {
 
     expect(useStore.getState().updatesOpen).toBe(true)
     expect(useStore.getState().dismissedUpdates.cli).toBe('')
+  })
+
+  describe('the footer menu on the local gateway', () => {
+    const reload = vi.fn()
+    beforeEach(() => {
+      reload.mockClear()
+      vi.stubGlobal('location', { ...window.location, reload })
+      useStore.setState({
+        capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: ['link.status', 'link.switch', 'edge.link'] },
+        linkStatus: {
+          server_configured: true,
+          linked: false,
+          addr: 'lab:2222',
+          user: 'alice',
+          repo: '',
+          default: { name: '', addr: 'lab:2222' },
+          links: [{ name: 'home', addr: 'home:2222' }, { name: 'lab', addr: 'lab:2222' }],
+        },
+      })
+    })
+    afterEach(() => vi.unstubAllGlobals())
+    const open = async () => {
+      fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }), { key: 'Enter' })
+      return within(await screen.findByRole('menu'))
+    }
+
+    it('lists each saved server once, checks the one in use, and switches to another', async () => {
+      const spy = vi.spyOn(api, 'localLinkSwitch').mockResolvedValue({ active: 'home' })
+      onTestFinished(() => spy.mockRestore())
+      render(<AppShell />)
+      const menu = await open()
+
+      const servers = menu.getAllByRole('menuitemradio')
+      expect(servers.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([['homehome:2222', 'false'], ['lablab:2222', 'true']])
+      fireEvent.click(servers[0])
+
+      await waitFor(() => expect(reload).toHaveBeenCalled())
+      expect(spy).toHaveBeenCalledWith('home')
+    })
+
+    it('stays put and says why when the other server cannot be reached', async () => {
+      const spy = vi.spyOn(api, 'localLinkSwitch').mockRejectedValue(new Error('server unreachable: dial home:2222: connection refused'))
+      onTestFinished(() => spy.mockRestore())
+      render(<><AppShell /><Toaster /></>)
+
+      fireEvent.click((await open()).getByRole('menuitemradio', { name: /^home/ }))
+
+      expect(await screen.findByText('server unreachable: dial home:2222: connection refused')).toBeDefined()
+      expect(reload).not.toHaveBeenCalled()
+    })
+
+    it('opens the Connect step from Link another server', async () => {
+      render(<AppShell />)
+
+      fireEvent.click((await open()).getByRole('menuitem', { name: 'Link another server' }))
+
+      expect(useStore.getState().route).toEqual({ name: 'onboarding', params: { link: 'another' } })
+    })
+  })
+
+  it('has no Server group on a dashboard the server serves itself', async () => {
+    useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: ['events'] } })
+    render(<AppShell />)
+
+    fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, Connecting' }), { key: 'Enter' })
+    await screen.findByRole('menuitem', { name: 'Keyboard shortcuts' })
+
+    expect(screen.queryByText('Server')).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: /:2222/ })).toBeNull()
   })
 
   it('opens the shortcuts and switches the theme from the footer menu', async () => {

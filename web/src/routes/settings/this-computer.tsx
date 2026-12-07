@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Api } from '@/lib/api'
 import { linkTarget, message } from '@/lib/format'
+import { savedServers, switchServer } from '@/lib/saved-servers'
 import { runLabel } from '@/lib/status'
 import type { DaemonStatusResult } from '@/lib/types'
 import { SyncPanel } from '@/routes/run-sync'
@@ -65,15 +66,14 @@ function LinkRows({ client }: { client: Api }) {
     setSwitchError(null)
     setSwitching(true)
     try {
-      await client.localLinkSwitch(name)
-      window.location.reload()
+      await switchServer(client, name)
     } catch (err) {
       setSwitchError(message(err))
       setSwitching(false)
     }
   }
 
-  const servers = [...(link?.default ? [{ ...link.default, label: 'Default' }] : []), ...(link?.links ?? []).map((l) => ({ ...l, label: l.name }))]
+  const servers = savedServers(link)
   return (
     <>
       <SettingRow
@@ -116,11 +116,11 @@ function LinkRows({ client }: { client: Api }) {
           <ul aria-label="Saved servers" className="flex min-w-0 flex-col">
             {servers.map((entry) => (
               <li key={entry.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
-                <span className={entry.name ? 'shrink-0 font-code' : 'shrink-0'}>{entry.label}</span>
+                <span className="shrink-0">{entry.label}</span>
                 <span className="min-w-0 flex-1 truncate text-muted">{entry.addr}</span>
-                {entry.name === (link?.active ?? '')
+                {entry.active
                   ? <Badge tone="done" className="shrink-0">Active</Badge>
-                  : <Button size="sm" variant="secondary" className="shrink-0" disabled={switching} onClick={() => void switchTo(entry.name)}>Switch</Button>}
+                  : <Button size="sm" variant="secondary" className="shrink-0" aria-label={`Switch to ${entry.label}`} disabled={switching} onClick={() => void switchTo(entry.name)}>Switch</Button>}
               </li>
             ))}
           </ul>

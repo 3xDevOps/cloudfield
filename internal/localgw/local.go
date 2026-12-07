@@ -238,14 +238,15 @@ type linkRef struct {
 }
 
 // namedLinks projects cfg.Links for link.status; nil when none are saved
-// so the JSON omits the key.
+// so the JSON omits the key. An edge link may have no address; its server
+// id stands in.
 func namedLinks(cfg cli.Config) []linkRef {
 	if len(cfg.Links) == 0 {
 		return nil
 	}
 	links := make([]linkRef, len(cfg.Links))
 	for i, l := range cfg.Links {
-		links[i] = linkRef{Name: l.Name, Addr: l.Addr, Repo: l.Repo}
+		links[i] = linkRef{Name: l.Name, Addr: cmp.Or(l.Addr, l.ServerID), Repo: l.Repo}
 	}
 	return links
 }
