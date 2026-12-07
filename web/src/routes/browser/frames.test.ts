@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { MAX_TERMINAL_IMAGE_BYTES } from '@/lib/api'
 import type { DevBrowserFrameMetadata } from '@/lib/types'
-import { decodeBrowserFrame, framePoint, sameFrameTarget } from './frames'
+import { cropFrame, decodeBrowserFrame, framePoint, sameFrameTarget } from './frames'
 
 const frame: DevBrowserFrameMetadata = {
   run_id: 'run', session_id: 'session', page_id: 'page', page_revision: 4,
@@ -28,6 +29,22 @@ describe('displayed browser frame coordinates', () => {
     for (const changed of [{ page_revision: 5 }, { viewport_id: 'desktop' }, { page_id: 'popup' }, { session_id: 'reset' }, { run_id: 'another-run' }]) {
       expect(sameFrameTarget(frame, { ...frame, ...changed })).toBe(false)
     }
+  })
+})
+
+describe('annotation crops', () => {
+  it('cuts the same region at the page CSS size when the sharp PNG is over the upload limit', async () => {
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
+    const small = new Blob(['pixels'], { type: 'image/png' })
+    const blobs = [new Blob([new Uint8Array(MAX_TERMINAL_IMAGE_BYTES + 1)], { type: 'image/png' }), small]
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(blobs.shift()!))
+    const painted = Object.assign(document.createElement('canvas'), { width: 2560, height: 1600 })
+    expect(await cropFrame(painted, { ...frame, width: 1280, height: 800 }, { x: 100, y: 100, width: 960, height: 400 })).toBe(small)
+    expect(drawImage.mock.calls).toEqual([
+      [painted, 176, 176, 1968, 848, 0, 0, 1968, 848],
+      [painted, 176, 176, 1968, 848, 0, 0, 984, 424],
+    ])
   })
 })
 

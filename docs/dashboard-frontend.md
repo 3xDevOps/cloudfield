@@ -6234,14 +6234,18 @@ earlier correction is still being applied: a resize invalidates input aimed
 at the old viewport. The first page opens at
 the target. A preset is remembered for the
 session while the dashboard stays open (`browserPresets`). Presets change the
-real remote viewport, not the displayed image, and emulate no user agent,
-pixel ratio or hardware. A page someone else drives keeps their size here and
+real remote viewport, not the displayed image, and emulate no user agent or
+hardware. A page someone else drives keeps their size here and
 is shrunk to fit; a frame is never enlarged, so a preset smaller than the
 pane shows at its true size.
 
 **Stream.** The page arrives as frames on `/ws/dev/browser/{run_id}`
 (`surface.tsx`), one bounded binary frame per WebSocket message (16 KiB
-metadata and 2 MiB image maximum). The view keeps one pending compressed image
+metadata and 2 MiB image maximum). The page renders at pixel ratio 2, so an
+image has up to twice the page's width and height, at most 2560x1600 pixels;
+the canvas keeps every image pixel and shows the frame at the page size the
+metadata gives. An older companion's page-size images show the same way.
+The view keeps one pending compressed image
 and one decode, closes decoded bitmaps after painting, and never builds an
 image history. A stream that closes or is refused reconnects by itself after
 0.5, 1, 2, 4 and 8 seconds, with the last frame still on screen and the lease
@@ -6345,7 +6349,8 @@ way. A refused send leaves everything in place under the server's reason.
 Sending first uploads each annotated element's picture through
 `terminal.image`, which returns a path inside the session. The picture is cut in
 the dashboard from the frame that was on the canvas when the element was
-picked, with 12 pixels around it. A gateway without `terminal.image` sends the
+picked, with 12 page pixels around it, at the frame's own density, or at page size when that picture would pass the 8 MiB upload limit. A gateway
+without `terminal.image` sends the
 notes without pictures. The message (`feedbackMessage` in `feedback.ts`)
 gives the page URL and viewport, then for each note what the person wrote
 followed by what the page says:
