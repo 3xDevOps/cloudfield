@@ -31,7 +31,7 @@ func TestTheSessionEndCommitReadsTheCheckedReader(t *testing.T) {
 		name           string
 		record, refuse bool
 	}{
-		{name: "a refused pack with its record, refused after git read it before", record: true, refuse: true},
+		{name: "a refused pack with its record", record: true, refuse: true},
 		{name: "a refused pack without its record", refuse: true},
 		{name: "a good pack with its record", record: true},
 		{name: "a good pack without its record"},
