@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // gitFailure stands in for git's own error text.
@@ -111,8 +114,9 @@ func TestEveryFinalCommitPathRecordsAFailure(t *testing.T) {
 				if got != want {
 					t.Fatalf("row %+v, want %+v", got, want)
 				}
-				if shown := e.sched.PublishRefusals(t.Context(), r); len(shown) != 0 {
-					t.Fatalf("the session's publish_refusals send %+v, want none until the dashboard shows this outcome", shown)
+				shown := e.sched.PublishRefusals(t.Context(), r)
+				if len(shown) != 1 || shown[0].Outcome != string(failing) || shown[0].Branch != r.Branch || shown[0].Head != want.Head || shown[0].Error != gitFailure {
+					t.Fatalf("the session's publish_refusals send %+v, want the %s of %s with git's error", shown, failing, r.Branch)
 				}
 			})
 		}
@@ -260,6 +264,218 @@ func TestAFailedFinalPublishIsRetriedAtTheRecordedHead(t *testing.T) {
 	}
 	if rows = e.refusals(t, run.ID); len(rows) != 0 {
 		t.Fatalf("rows after the retry %+v, want none", rows)
+	}
+}
+
+// A person's retry publishes now what the hourly one would, and answers
+// what is still unpublished: the failed publish with git's new error while
+// the ref stays locked, then nothing once the branch holds the commit.
+func TestAPersonsRetryPublishesAFailedFinalPublishNow(t *testing.T) {
+	t.Parallel()
+	e, seed := realGitEnv(t)
+	bare := seed(e.ws.ID)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "locked branch", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(run.Worktree, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(bare, "refs", "heads", run.Branch+".lock")
+	if err = os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	ended, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := runGit(t, run.Worktree, "rev-parse", "HEAD")
+	// An older error in the row, so the answer shows the try's own.
+	rows := e.refusals(t, run.ID)
+	if len(rows) != 1 {
+		t.Fatalf("rows %+v, want the failed publish", rows)
+	}
+	rows[0].Failure = "an older error"
+	if err = e.db.SetPublishRefusal(t.Context(), rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	shown, err := e.sched.RetryPublish(t.Context(), ended)
+	if err != nil || len(shown) != 1 || shown[0].Outcome != string(domain.PublishFailed) || shown[0].Head != head || !strings.Contains(shown[0].Error, ".lock") {
+		t.Fatalf("RetryPublish with the ref locked = %+v, %v; want the failed publish of %s with git's error", shown, err, head)
+	}
+	if err = os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if shown, err = e.sched.RetryPublish(t.Context(), ended); err != nil || len(shown) != 0 {
+		t.Fatalf("RetryPublish once the lock is gone = %+v, %v; want nothing unpublished", shown, err)
+	}
+	if got := runGit(t, bare, "rev-parse", run.Branch); got != head {
+		t.Fatalf("the retry moved %s to %s, want %s", run.Branch, got, head)
+	}
+}
+
+// endedWithFailedPublish is a closed session of e with a failed publish
+// row.
+func endedWithFailedPublish(t *testing.T, e *testEnv, task string) *domain.Run {
+	t.Helper()
+	run, _ := e.launchFake(t, task)
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := domain.PublishRefusal{Run: run.ID, Key: run.ID, Workspace: e.ws.ID, Branch: run.Branch, Head: "h1", Outcome: domain.PublishFailed,
+		Failure: gitFailure, UpdatedAt: time.Now().UTC()}
+	if err = e.db.SetPublishRefusal(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	return ended
+}
+
+// A person's retry of one session does not wait for another session's
+// retry, however long that one takes.
+func TestAPersonsRetryDoesNotWaitForAnotherSessionsRetry(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	slow, mine := endedWithFailedPublish(t, e, "slow"), endedWithFailedPublish(t, e, "mine")
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.git.mu.Lock()
+	e.git.publishHook = func(run domain.RunID) {
+		if run == slow.ID {
+			close(entered)
+			<-release
+		}
+	}
+	e.git.mu.Unlock()
+	hourly := make(chan error, 1)
+	go func() { hourly <- e.sched.retryHeldPublishes(t.Context(), slow.ID, nil) }()
+	<-entered
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.sched.RetryPublish(t.Context(), mine)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RetryPublish of %s: %v", mine.ID, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("RetryPublish of %s waited 10s for the retry of %s", mine.ID, slow.ID)
+	}
+	close(release)
+	if err := <-hourly; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session reopened while a person's retry ran answers that it runs, not
+// the rows it had while ended.
+func TestAPersonsRetryOfASessionReopenedMeanwhileIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ended := endedWithFailedPublish(t, e, "reopened")
+	e.git.mu.Lock()
+	e.git.publishErr = errors.New(gitFailure)
+	e.git.publishHook = func(domain.RunID) {
+		r, err := e.db.GetRun(context.Background(), ended.ID)
+		if err == nil {
+			r.Status = domain.RunRunning
+			err = e.db.UpdateRun(context.Background(), r)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	e.git.mu.Unlock()
+	shown, err := e.sched.RetryPublish(t.Context(), ended)
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState {
+		t.Fatalf("RetryPublish of a session reopened meanwhile = %+v, %v; want an invalid-state refusal", shown, err)
+	}
+}
+
+// listFailingStore fails ListPublishRefusals while fail is set.
+type listFailingStore struct {
+	store.Store
+	fail atomic.Bool
+}
+
+func (s *listFailingStore) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error) {
+	if s.fail.Load() {
+		return nil, errors.New("database is locked")
+	}
+	return s.Store.ListPublishRefusals(ctx, run)
+}
+
+// A person's retry that cannot read what is still unpublished says so,
+// rather than answering that nothing is.
+func TestAPersonsRetryThatCannotReadTheRowsAfterItFails(t *testing.T) {
+	t.Parallel()
+	var failing *listFailingStore
+	e := newTestEnv(t, func(cfg *Config) {
+		failing = &listFailingStore{Store: cfg.Store}
+		cfg.Store = failing
+	})
+	ended := endedWithFailedPublish(t, e, "unreadable")
+	e.git.mu.Lock()
+	e.git.publishErr = errors.New(gitFailure)
+	e.git.publishHook = func(domain.RunID) { failing.fail.Store(true) }
+	e.git.mu.Unlock()
+	if shown, err := e.sched.RetryPublish(t.Context(), ended); err == nil || !strings.Contains(err.Error(), "database is locked") {
+		t.Fatalf("RetryPublish that cannot read the rows after the try = %+v, %v; want the store's error", shown, err)
+	}
+}
+
+// Each unpublished branch says whether Publish again tries it: a session
+// VM's failed commit and a kept checkout are not tried, so they say why,
+// and a person's retry leaves them as they were; a failed commit on the
+// server is tried.
+func TestEachUnpublishedBranchSaysWhetherPublishAgainTriesIt(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "vm session")
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := domain.RepoKey(run.ID, 1)
+	for _, row := range []domain.PublishRefusal{
+		{Run: run.ID, Key: run.ID, Workspace: e.ws.ID, Branch: run.Branch, Outcome: domain.PublishCommitFailed, Failure: "error: pre-commit hook failed", UpdatedAt: time.Now().UTC()},
+		{Run: run.ID, Key: extra, Workspace: e.ws.ID, Branch: run.Branch + "-api", Outcome: domain.PublishCheckoutKept, Failure: keptError(extra).Error(), UpdatedAt: time.Now().UTC()},
+	} {
+		if err = e.db.SetPublishRefusal(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.git.mu.Lock()
+	e.git.vm = true
+	e.git.mu.Unlock()
+	commits, published := len(e.git.commitsFor(run.ID)), e.git.publishedCount(extra)
+	shown, err := e.sched.RetryPublish(t.Context(), ended)
+	if err != nil || len(shown) != 2 ||
+		shown[0].Outcome != string(domain.PublishCommitFailed) || shown[0].Retry || !strings.Contains(shown[0].RetryReason, "VM's disk") || !strings.Contains(shown[0].RetryReason, "cfd reopen") ||
+		shown[1].Outcome != string(domain.PublishCheckoutKept) || shown[1].Retry || !strings.Contains(shown[1].RetryReason, "keeps the session's checkout") ||
+		shown[1].Error != keptError(extra).Error() {
+		t.Fatalf("RetryPublish of a VM's failed commit and a kept checkout = %+v, %v; want both, neither tried, each saying why", shown, err)
+	}
+	if len(e.git.commitsFor(run.ID)) != commits || e.git.publishedCount(extra) != published {
+		t.Fatal("RetryPublish committed or published a branch it says it does not try")
+	}
+	e.git.mu.Lock()
+	e.git.vm = false
+	e.git.mu.Unlock()
+	if shown = e.sched.PublishRefusals(t.Context(), ended); len(shown) != 2 || !shown[0].Retry || shown[0].RetryReason != "" || shown[1].Retry {
+		t.Fatalf("on the server's own checkout the session shows %+v; want its failed commit tried and its kept checkout not", shown)
 	}
 }
 

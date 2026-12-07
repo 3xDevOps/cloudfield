@@ -69,6 +69,9 @@ type Config struct {
 	// retiring. aether-edge serve sets it with --retiring-pairs; the edge
 	// records whenever Retired is set, whatever RecordOrigins says.
 	RecordOrigins bool
+	// Command is the name the edge was started as, which its hints tell
+	// the operator to run.
+	Command string
 }
 
 // OAuthApp is a GitHub OAuth app. AuthURL, TokenURL and APIURL, the base
@@ -217,6 +220,7 @@ type Service struct {
 	openAIChallenge string
 	clientHosts     []string
 	recordOrigins   bool
+	command         string
 	// recording is set once StartRecording began a recording run.
 	recording atomic.Bool
 	// seen holds, by server id, the stale enrollment times that the next
@@ -325,6 +329,7 @@ func New(cfg Config) (*Service, error) {
 		openAIChallenge:   cfg.OpenAIChallenge,
 		clientHosts:       cfg.ConnectorClientHosts,
 		reviewer:          cfg.Reviewer,
+		command:           cfg.Command,
 		recordOrigins:     cfg.RecordOrigins || len(cfg.Retired) > 0,
 		seen:              map[string]edgestore.Seen{},
 		reviewerChecks:    make(chan struct{}, reviewerMaxChecks),
@@ -347,7 +352,7 @@ func New(cfg Config) (*Service, error) {
 	if s.store, err = edgestore.Open(filepath.Join(cfg.DataDir, "edge.db")); err != nil {
 		return nil, err
 	}
-	if s.key, err = loadKey(cfg.DataDir, s.store); err != nil {
+	if s.key, err = loadKey(cfg.DataDir, cfg.Command, s.store); err != nil {
 		s.store.Close() //nolint:errcheck // the key error takes precedence
 		return nil, err
 	}

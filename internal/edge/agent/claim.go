@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // claimAttempt checks a claim code the client of the claim connection
@@ -36,7 +37,7 @@ func (a *Agent) claimAttempt(grant edgeproto.Grant) func(code string, claim func
 				var err error
 				s, reports, err = a.liveSession()
 				if err != nil && admin != "" {
-					return fmt.Errorf("%w; this code is used, so get a new one with `sudo cloudfield-server edge claim-code --admin %s`", err, admin)
+					return fmt.Errorf("%w; this code is used, so get a new one with `sudo %s edge claim-code --admin %s`", err, selfupdate.ServerCommand(), admin)
 				}
 				return err
 			}); err != nil {
@@ -66,7 +67,7 @@ func (a *Agent) liveSession() (*session, uint64, error) {
 	s, reports := a.live, a.edgeReports
 	a.mu.Unlock()
 	if s == nil {
-		return nil, 0, fmt.Errorf("the server is not connected to %s; retry once `cloudfield-server edge status` shows it connected", a.origin)
+		return nil, 0, fmt.Errorf("the server is not connected to %s; retry once `%s edge status` shows it connected", a.origin, selfupdate.ServerCommand())
 	}
 	return s, reports, nil
 }
@@ -180,7 +181,7 @@ func (a *Agent) disown(s *session, owner edgeproto.Account) error {
 	if err != nil || !cleared {
 		return err
 	}
-	slog.Warn("edge: the owner's identity is no longer a member here; the server is ownerless until a code from `cloudfield-server edge claim-code` claims it",
+	slog.Warn("edge: the owner's identity is no longer a member here; the server is ownerless until a code from `"+selfupdate.ServerCommand()+" edge claim-code` claims it",
 		"edge", a.origin, "owner_provider", owner.Provider, "owner_subject", owner.Subject)
 	return s.send(edgeproto.Ownerless{})
 }

@@ -134,7 +134,12 @@ func (s *gitService) switchCheckout(ctx context.Context, id guest.Checkout, from
 			return err
 		}
 	}
-	if _, err = git("config", "aether.base", id.Base); err != nil {
+	// A spare an earlier release's helper first booted names its keys aether.*.
+	baseKey := "cloudfield.base"
+	if _, oldErr := git("config", "--get", "aether.base"); oldErr == nil {
+		baseKey = "aether.base"
+	}
+	if _, err = git("config", baseKey, id.Base); err != nil {
 		return err
 	}
 	if err = s.engine.AdoptCheckout(id); err != nil {

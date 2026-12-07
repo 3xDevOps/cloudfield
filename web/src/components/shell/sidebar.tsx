@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { AssistantButton } from '@/components/assistant/button'
 import { PanelLeft, Search } from '@/components/icons'
+import { OwnerFilter } from '@/components/owner-filter'
 import { focusView } from '@/components/shell/center-view'
 import { SplitNewRun } from '@/components/shell/new-run-button'
+import { NeedsYouButton } from '@/components/shell/needs-you-button'
 import { SidebarFooter, UpdateNotice } from '@/components/shell/sidebar-footer'
 import { runRowSelector, SidebarRuns } from '@/components/shell/sidebar-runs'
 import { WaitingLaunches } from '@/components/waiting-launch'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Kbd } from '@/components/ui/kbd'
 import { ListRow } from '@/components/ui/list-row'
 import { useIsMobile } from '@/lib/breakpoints'
 import { canLaunch, launchBlocked } from '@/lib/commands'
@@ -16,11 +19,11 @@ import { useDrag } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
 import { surfaces } from '@/lib/surfaces'
-import { cn, focusRing } from '@/lib/utils'
+import { cn, field, focusRing } from '@/lib/utils'
 import { askingByWorkspace, useAttention } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { useCapability, useSelfRole } from '@/store/hooks'
+import { ownerFilterOf, useCapability, useSelfRole } from '@/store/hooks'
 import { sidebarGroups, stateContextOf } from '@/store/selectors'
 import { maxSidebarWidth, minSidebarWidth } from '@/store/ui'
 
@@ -36,7 +39,7 @@ function moveRowFocus(step: 1 | -1) {
 function openNextNeedsYou() {
   const s = useStore.getState()
   const ctx = stateContextOf(s, Date.now())
-  const waiting = sidebarGroups({ workspace: s.activeWorkspace, mineOnly: s.mineOnly, ctx })
+  const waiting = sidebarGroups({ workspace: s.activeWorkspace, owner: ownerFilterOf(s), ctx })
     .find((group) => group.key === 'needs-you')
     ?.runs.flatMap((tree) => [tree, ...tree.children])
     .filter((row) => row.needsYou) ?? []
@@ -211,15 +214,6 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
       <div className="flex h-11 shrink-0 items-center gap-1 px-2">
         <WorkspaceSwitcher />
         <Button
-          variant="ghost"
-          size="icon"
-          label="Search"
-          hint={`Search · ${shortcutLabel('palette')}`}
-          onClick={() => togglePalette(true)}
-        >
-          <Search />
-        </Button>
-        <Button
           id="sidebar-hide"
           variant="ghost"
           size="icon"
@@ -230,16 +224,33 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
           <PanelLeft />
         </Button>
       </div>
-      {canLaunch({ cap, role }) && (
-        <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1 empty:hidden">
+        {canLaunch({ cap, role }) && (
           <SplitNewRun
             blocked={blocked ?? null}
             shortcut={shortcutLabel('launch')}
             onOpen={() => openDialog('launch')}
           />
-          <AssistantButton variant="secondary" />
-        </div>
-      )}
+        )}
+        <NeedsYouButton variant="secondary" />
+        <AssistantButton variant="secondary" />
+      </div>
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
+        <Button
+          variant="ghost"
+          hint={`Search · ${shortcutLabel('palette')}`}
+          onClick={() => togglePalette(true)}
+          className={cn(field, 'min-w-20 flex-1 justify-start font-normal')}
+        >
+          <Search />
+          {/* The shortcut wraps onto the clipped second line when it and the label do not both fit. */}
+          <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1.5 overflow-hidden">
+            <span className="truncate">Search</span>
+            <Kbd aria-hidden className="coarse:hidden">{shortcutLabel('palette')}</Kbd>
+          </span>
+        </Button>
+        <OwnerFilter className="max-w-[60%]" />
+      </div>
       <WaitingLaunches narrow />
       <SidebarRuns />
       {lower.length > 0 && (

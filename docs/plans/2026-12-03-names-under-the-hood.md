@@ -212,8 +212,12 @@ build it; the steps are in [New command `cfd`](#new-command-cfd-beside-cloudfiel
 
 1. `cfd` is the command the docs, CLI output, error messages and dashboard
    copy show. `cloudfield` and `aether` keep working beside it, as `aether`
-   works beside `cloudfield` today. The server command stays
-   `cloudfield-server`. Names only programs read stay: release file names,
+   works beside `cloudfield` today. On 2026-12-07 the owner added
+   `cfd-server`, overruling "The server command stays `cloudfield-server`":
+   it is linked to `aether-server` like `cfd` on Linux, and the server's
+   help, usage, `version`, error prefix and output about its own host name
+   it by the proof rule below, else `cloudfield-server`, never
+   `aether-server`. Names only programs read stay: release file names,
    paths, `AETHER_*` variables, `cloudfield-internal`.
 2. **Proof rule.** The program shows `cfd` only where it can prove that `cfd`
    runs this binary on that machine: the `cfd` beside the binary is ours and

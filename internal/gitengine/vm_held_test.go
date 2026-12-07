@@ -105,6 +105,37 @@ func TestPinnedHeldPinsEachBlobOnce(t *testing.T) {
 	}
 }
 
+// A pin an earlier release committed as aether@localhost still keeps its
+// blob, and what this release pins on top of it is committed as Cloudfield.
+func TestAHeldPinFromAnEarlierReleaseKeepsItsBlob(t *testing.T) {
+	e, repo, blob, run := heldRepoWithBlob(t)
+	ctx := context.Background()
+	tree, err := e.gitInput(ctx, repo, e.gitEnv(), []byte("100644 blob "+blob+"\t"+blob+"\n"), "mktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := e.gitIn(ctx, repo, append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=aether@localhost",
+		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost"), "commit-tree", tree, "-m", "held content of session "+string(run))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, repo, "update-ref", heldPinRoot+string(run), old)
+	other, err := e.gitInput(ctx, repo, e.gitEnv(), []byte("held as well\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing, err := e.pinnedHeld(run, runMeta{Workspace: "ws"}, repo)(ctx, []string{blob, other}); err != nil || len(missing) != 0 {
+		t.Fatalf("held answer = %v, %v", missing, err)
+	}
+	if got := gitOutput(t, repo, "ls-tree", "--name-only", heldPinRoot+string(run)); got != other {
+		t.Errorf("the new pin commit names %q, want only the blob the old pin lacked %s", got, other)
+	}
+	want := "Cloudfield <cloudfield@localhost> Cloudfield <cloudfield@localhost> " + old
+	if got := gitOutput(t, repo, "log", "-1", "--format=%an <%ae> %cn <%ce> %P", heldPinRoot+string(run)); got != want {
+		t.Errorf("the new pin commit = %q, want %q", got, want)
+	}
+}
+
 func TestPinnedHeldRefusesAfterTheHistoryWent(t *testing.T) {
 	e, repo, blob, run := heldRepoWithBlob(t)
 	store, err := e.snapshotStorePath(run)
@@ -157,7 +188,7 @@ func TestOnlyBytesKeepAReceiveAlive(t *testing.T) {
 	}
 	var steps []string
 	w = &idleResetWriter{w: io.Discard, reset: func() { steps = append(steps, "reset") }, stop: func() { steps = append(steps, "stop") }}
-	_, _ = w.answering(func(context.Context, []string) ([]string, error) {
+	_, _ = w.answering(0, func(context.Context, []string) ([]string, error) {
 		steps = append(steps, "answer")
 		return nil, nil
 	})(context.Background(), []string{"a"})
@@ -313,7 +344,7 @@ func TestARefusalKeepsTheHistoryOfAnAcceptedTree(t *testing.T) {
 	a, b, c, d, f := tree("A\n"), tree("B\n"), tree("C\n"), tree("D\n"), tree("F\n")
 	gitOutput(t, store, "update-ref", "refs/aether/base", a)
 	record := func(staged string, publishErr error) error {
-		_, recordErr := e.recordWatchSnapshot(ctx, "ses1", "", func() (string, bool, error) {
+		_, recordErr := e.recordWatchSnapshot(ctx, 0, "ses1", "", func() (string, bool, error) {
 			fresh, retainErr := e.retainSnapshot(ctx, store, staged)
 			return staged, fresh, retainErr
 		}, func(string) error { return publishErr })

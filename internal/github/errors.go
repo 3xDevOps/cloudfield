@@ -33,6 +33,9 @@ var (
 	// X-GitHub-SSO: the organization enforces SAML single sign-on and the
 	// token is not authorized for it.
 	ErrSSO = errors.New("github: token not authorized for SAML SSO")
+	// ErrNoLogin matches credentials missing from the member's home: they
+	// never connected GitHub.
+	ErrNoLogin = errors.New("github: no native gh login found")
 )
 
 type unreachableError string

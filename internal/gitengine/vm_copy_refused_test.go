@@ -53,3 +53,29 @@ func TestAStoppedVMKeepsItsDiskWhileItsHeadIsOverWhatOneCopyMayBring(t *testing.
 		t.Fatalf("the refused copy is still recorded after a new HEAD: %v", statErr)
 	}
 }
+
+// A session that runs on after its last commit, as after a stop that
+// failed past it, may change its checkout again, so evidence of its VM once
+// it is down asks for a boot rather than taking that commit's tree.
+func TestEvidenceOfAStoppedVMThatRanOnAfterItsCommitAsksForABoot(t *testing.T) {
+	r := started(t)
+	ctx := context.Background()
+	if _, err := r.e.vmCommit(ctx, baseRun, "wip: first", domain.GitIdentity{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	first := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	gitOutput(t, r.store(t), "update-ref", "refs/heads/"+r.meta.Branch, gitOutput(t, r.checkout, "rev-parse", "HEAD"))
+	if err := r.e.ForgetFinalTrees(baseRun); err != nil {
+		t.Fatal(err)
+	}
+	r.write(t, "later.txt", "written after the commit\n")
+	r.e.cfg.VM.Guest = func(context.Context, domain.RunID) (*guest.Git, error) { return nil, guest.ErrVMNotRunning }
+	meta, err := r.e.readRunMeta(baseRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := r.e.vmEvidenceTree(ctx, baseRun, meta, r.store(t))
+	if tree == first || !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("evidence = %s, %v; want a boot asked for, not the earlier commit's tree %s", tree, err, first)
+	}
+}

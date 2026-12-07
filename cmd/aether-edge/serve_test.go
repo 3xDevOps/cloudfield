@@ -108,7 +108,7 @@ func startEdgeCommand(t *testing.T, cmd *exec.Cmd) *edgeProc {
 		<-p.done
 	})
 	listen := regexp.MustCompile(`development mode.* listen=(\S+)`)
-	metrics := regexp.MustCompile(`aether-edge: serving .* metrics=(\S+)`)
+	metrics := regexp.MustCompile(`-edge: serving .* metrics=(\S+)`)
 	deadline := time.After(30 * time.Second)
 	for {
 		out := p.stderr.String()

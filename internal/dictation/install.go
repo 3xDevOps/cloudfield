@@ -19,7 +19,7 @@ import (
 )
 
 // InstallCommand installs dictation; error messages name it.
-const InstallCommand = "sudo cloudfield-server dictation install"
+func InstallCommand() string { return "sudo " + selfupdate.ServerCommand() + " dictation install" }
 
 const (
 	manifestName = "install.json"
@@ -118,14 +118,14 @@ func ReadManifest(dir string) (Manifest, error) {
 	path := filepath.Join(dir, manifestName)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Manifest{}, fmt.Errorf("dictation is not installed: %s is missing; run: %s", path, InstallCommand)
+		return Manifest{}, fmt.Errorf("dictation is not installed: %s is missing; run: %s", path, InstallCommand())
 	}
 	if err != nil {
 		return Manifest{}, err
 	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
-		return Manifest{}, fmt.Errorf("read %s: %w; reinstall with: %s", path, err, InstallCommand)
+		return Manifest{}, fmt.Errorf("read %s: %w; reinstall with: %s", path, err, InstallCommand())
 	}
 	return m, nil
 }

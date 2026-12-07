@@ -299,21 +299,35 @@ func rfc3339ValuePtr(t time.Time) *string {
 
 // PublishRefusal is a branch of an ended session Cloudfield has not
 // published. Outcome is refused, branch-moved, branch-deleted,
-// commit-failed or publish-failed; Error is git's error for the last two.
+// commit-failed, publish-failed or checkout-kept; Error is git's error for
+// a failed commit or publish, and the removal's for a kept checkout.
 // Size, at least that many bytes unless Whole, and Bound describe a
 // refusal; Command raises the bound enough for it, with "<bytes>" when Size
 // is a lower bound. Note is the whole of it in words, as the session's
-// timeline gives it.
+// timeline gives it. Retry says run.republish tries it again; otherwise
+// RetryReason says why not.
 type PublishRefusal struct {
-	Branch  string `json:"branch"`
-	Outcome string `json:"outcome"`
-	Head    string `json:"head"`
-	Size    int64  `json:"size"`
-	Whole   bool   `json:"whole"`
-	Bound   int64  `json:"bound"`
-	Command string `json:"command,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Note    string `json:"note"`
+	Branch      string `json:"branch"`
+	Outcome     string `json:"outcome"`
+	Head        string `json:"head"`
+	Size        int64  `json:"size"`
+	Whole       bool   `json:"whole"`
+	Bound       int64  `json:"bound"`
+	Command     string `json:"command,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Note        string `json:"note"`
+	Retry       bool   `json:"retry"`
+	RetryReason string `json:"retry_reason,omitempty"`
+}
+
+// RunRepublishTimeout bounds the try of one run.republish: a failed
+// commit's commit and publish, then each other branch's publish.
+const RunRepublishTimeout = 5 * time.Minute
+
+// RunRepublishResult is what run.republish left unpublished: none once
+// every branch is published.
+type RunRepublishResult struct {
+	PublishRefusals []PublishRefusal `json:"publish_refusals"`
 }
 
 func RunFromDomain(r *domain.Run) Run {
@@ -797,19 +811,32 @@ type RunListResult struct {
 // archived and Archived the archived ones. Failed and ArchivedFailed count,
 // among the finished sessions not archived and the archived ones, those
 // that ended failed or interrupted, subsessions included even when
-// TopLevel leaves them out of the rows. The Mine counts are the caller's
-// own among each.
+// TopLevel leaves them out of the rows. Owners splits the counts by the
+// member who owns each session: one entry per member who owns any it
+// counts, sorted by member ID; a server from before it sends none. The Mine
+// counts are the caller's own among each, its entry in Owners, kept for
+// clients from before Owners.
 type RunHistory struct {
-	WorkspaceID        string `json:"workspace_id"`
-	NextBefore         string `json:"next_before,omitempty"`
-	Finished           int    `json:"finished"`
-	FinishedMine       int    `json:"finished_mine"`
-	Archived           int    `json:"archived"`
-	ArchivedMine       int    `json:"archived_mine"`
-	Failed             int    `json:"failed"`
-	FailedMine         int    `json:"failed_mine"`
-	ArchivedFailed     int    `json:"archived_failed"`
-	ArchivedFailedMine int    `json:"archived_failed_mine"`
+	WorkspaceID        string           `json:"workspace_id"`
+	NextBefore         string           `json:"next_before,omitempty"`
+	Finished           int              `json:"finished"`
+	FinishedMine       int              `json:"finished_mine"`
+	Archived           int              `json:"archived"`
+	ArchivedMine       int              `json:"archived_mine"`
+	Failed             int              `json:"failed"`
+	FailedMine         int              `json:"failed_mine"`
+	ArchivedFailed     int              `json:"archived_failed"`
+	ArchivedFailedMine int              `json:"archived_failed_mine"`
+	Owners             []RunOwnerCounts `json:"owners"`
+}
+
+// RunOwnerCounts is one member's share of a RunHistory's counts.
+type RunOwnerCounts struct {
+	MemberID       string `json:"member_id"`
+	Finished       int    `json:"finished"`
+	Archived       int    `json:"archived"`
+	Failed         int    `json:"failed"`
+	ArchivedFailed int    `json:"archived_failed"`
 }
 
 // RunSubsessions counts the finished subsessions below a session, at any

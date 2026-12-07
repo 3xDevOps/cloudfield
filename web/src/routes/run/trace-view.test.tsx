@@ -124,6 +124,14 @@ describe('TraceView', () => {
     expect(screen.queryByText('Tokens')).toBeNull()
   })
 
+  it('shows the whole status history error above a narrow trace', async () => {
+    sizedViewport(600, 30, 400)
+    vi.mocked(api.workspaceTimeline).mockRejectedValueOnce(new Error('workspace.timeline: permission denied'))
+    show(twoTurns())
+    expect(await screen.findByText('workspace.timeline: permission denied')).toBeDefined()
+    expect(screen.getByText('Status history not read')).toBeDefined()
+  })
+
   it('marks tokens and cost as floors when the history read stops at its cap', async () => {
     let newest = 10_000
     vi.mocked(api.workspaceTimeline).mockImplementation(async () => {
@@ -177,6 +185,72 @@ describe('TraceView', () => {
     const mounted = screen.getByRole('tree').querySelectorAll('[role=treeitem]').length
     expect(mounted).toBeGreaterThan(0)
     expect(mounted).toBeLessThan(200)
+  })
+})
+
+describe('TraceView following the end', () => {
+  const layout = { top: 0, view: 90, reports: [] as (() => void)[] }
+  const agent = { tool_name: 'Agent', subagent: { description: 'Watch the build', type: 'Explore' } }
+  const live = () => [
+    item('turn_start', 1), say(1, 'user', 'Ship it'), tool(1, 'a1', 'other', 'Agent a1', 'in_progress', agent),
+    tool(1, 'r1', 'read', 'Read a.ts', 'completed', { parent_id: 'a1' }), run2(1, 'c1', 'completed'),
+  ]
+  const append = (next: SessionItem) => act(() => useStore.getState().acpFrames('run_1', [{ seq: next.seq, item: next }]))
+
+  // jsdom has no layout: rows are 30px in a list `view` px tall that keeps its scroll offset.
+  beforeEach(() => {
+    Object.assign(layout, { top: 0, view: 90, reports: [] })
+    Object.defineProperties(HTMLElement.prototype, {
+      scrollHeight: { configurable: true, get(this: HTMLElement) { return this.querySelectorAll('[role=treeitem]').length * 30 } },
+      clientHeight: { configurable: true, get: () => layout.view },
+      scrollTop: { configurable: true, get: () => layout.top, set: (value: number) => { layout.top = value } },
+    })
+    globalThis.ResizeObserver = class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const height = () => (target.firstElementChild?.getAttribute('role') === 'tree' ? layout.view : 600)
+        const report = () => this.callback([{ target, contentRect: { width: 800, height: height() } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+        layout.reports.push(report)
+        report()
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+  })
+  afterEach(() => {
+    for (const key of ['scrollHeight', 'clientHeight', 'scrollTop']) Reflect.deleteProperty(HTMLElement.prototype, key)
+  })
+
+  function atEnd(offset = 0) {
+    const scroller = screen.getByRole('tree').parentElement!
+    act(() => {
+      layout.top = scroller.scrollHeight - layout.view - offset
+      fireEvent.scroll(scroller)
+    })
+    return scroller
+  }
+
+  it('keeps the end in view when a call lands inside a running subagent', () => {
+    show(live())
+    const scroller = atEnd()
+    append(tool(1, 'r2', 'read', 'Read b.ts', 'completed', { parent_id: 'a1' }))
+    expect(rowNames().at(-1)).toBe('Ran npm test c1')
+    expect(layout.top).toBe(scroller.scrollHeight)
+  })
+
+  it('keeps the end in view when the list gets shorter', () => {
+    show(live())
+    const scroller = atEnd()
+    layout.view = 60
+    act(() => layout.reports.forEach((report) => report()))
+    expect(layout.top).toBe(scroller.scrollHeight)
+  })
+
+  it('leaves a person who scrolled up a little where they are when a call updates in place', () => {
+    show(live())
+    const scroller = atEnd(2)
+    append(tool(1, 'r1', 'read', 'Read a.ts', 'failed', { parent_id: 'a1' }))
+    expect(layout.top).toBe(scroller.scrollHeight - layout.view - 2)
   })
 })
 

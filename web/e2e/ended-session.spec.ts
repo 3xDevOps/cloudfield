@@ -15,9 +15,11 @@ test('a session the server ended asks to be opened, shows its unmerged work, and
 
   await card.getByRole('button', { name: 'Open' }).click()
   const box = page.getByRole('region', { name: 'Finish' })
-  await expect(box).toContainText('Interrupted')
+  const row = box.getByRole('button', { name: /^Interrupted / })
+  await expect(row).toContainText('PR #412 open')
+  await row.click()
   await expect(box.getByRole('link', { name: 'acme/shop#412' })).toBeVisible()
-  await expect(box).toContainText('Commits on cloudfield/run-ended-1 may not be merged')
+  await expect(box).toContainText('Commits on cloudfield/run-ended-1 are not merged into main')
   await expect(box.getByRole('button', { name: 'Archive' })).toBeEnabled()
   await expect(box.getByRole('button', { name: 'Pull branch' })).toBeEnabled()
   await expect(box).not.toContainText('refuses')
