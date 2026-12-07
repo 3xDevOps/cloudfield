@@ -20,6 +20,7 @@ import { PublishHosts } from '@/routes/diff/publish-dialog'
 import { ReviewBar } from '@/routes/diff/review-bar'
 import { allRepos, AllRepos, RepoChanges, RepoTabs, useSelectedRepo } from '@/routes/diff/repo-changes'
 import { useRepoRuns } from '@/routes/diff/repos'
+import { SessionReported } from '@/routes/diff/session-reported'
 import { SummaryStrip } from '@/routes/diff/strip'
 import { Unplaced } from '@/routes/diff/unplaced'
 import { openInFiles } from '@/routes/files/open'
@@ -190,6 +191,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
               publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0)}
+              asOf={notCurrent ? state.checkpoints[0]?.time : undefined}
             />
             <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
           </div>
@@ -208,7 +210,10 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
             </Callout>
           )}
           {notCurrent && (
-            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>{notCurrent.error}</Callout>
+            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>
+              <p>{notCurrent.error}</p>
+              <SessionReported text={notCurrent.reported} />
+            </Callout>
           )}
           {failed && (
             <Callout tone="failed" role="alert" className="m-2">

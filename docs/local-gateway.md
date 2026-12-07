@@ -2340,15 +2340,20 @@ counted the same way); in a VM session both bound every file. These limits do
 not evict history.
 A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
 minutes, which include waiting for the server to record it, and the VM
-computes no file stats: the server computes them from the tree. The server
-records a VM's snapshot within one 30-second limit. On an Azure D4s_v4,
-40,000 changed files and a 100 MiB file were recorded; 80,000 were recorded
-in one of two runs; 120,000 were staged in the VM but never recorded. A
-change set the server cannot record in 30 seconds can fail that record on
-every retry, so no snapshot of it is recorded; a retry after an earlier
-attempt already sent its objects can still record it. The 4 minutes are a margin of
+computes no file stats: the server computes them from the tree. The
+server's record of a VM's snapshot has no limit of its own: the copy of its
+objects ends after 2 minutes without a byte, and every other step has 30
+seconds: the setup with the wait for the workspace repository's
+maintenance, index-pack once the pack has arrived, each check of the
+received objects, the ancestry check, the file list, the publish, each ref
+update and each answer to the VM's question of which content the server
+already holds. Before these limits, one 30-second limit bounded the whole
+record, and on an Azure D4s_v4 40,000 changed files and a 100 MiB file were
+recorded, 80,000 were recorded in one of two runs, and 120,000 were staged
+in the VM but never recorded. A record that fails marks the diff not
+current (below). The 4 minutes are a margin of
 about twice the estimated 115 seconds of one attempt at 120,000 files (85
-seconds of staging and the server's 30), not a measured fit; a polling
+seconds of staging and the 30 the server's record then had), not a measured fit; a polling
 watch can spend up to 30 more seconds reporting HEAD before the attempt.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
@@ -2387,10 +2392,31 @@ no longer shows the checkout. It publishes once when snapshots start failing
 and again only when the error text changes, keeping `since`, and retries on
 the watch's timer. The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
-session's snapshot store carries that across a server restart. Only the server's watch of
-a checkout on its own disk sets the field: a session in a VM publishes none,
-and the server drops one a VM sends. Memory notes, session context and file
-overlaps read the newest `run.diff` without `not_current`.
+session's snapshot store carries that across a server restart. Only the
+server sets the field. For a session in a VM it does so when the VM reports
+a snapshot without a tree, when the server cannot record one, and when the
+changed files of a recorded tree are too many to list within 16 MiB of
+`git diff --raw --numstat` output. The server still records and
+acknowledges such a tree; only its list is not current, until a tree whose
+files are listed is acknowledged, and the same tree sent again publishes
+nothing. `since` is the server's time of the first such failure, kept until
+a tree whose files are listed is acknowledged, and `error`
+is one of the server's own sentences, such as `120000 files changed: too
+many to list.` with the count from the server's own git; the failure itself
+goes only to the server log, quoted with `%q`. The `not-current` file is
+written before the state is published and removed before a current list
+is, and a server that starts over one publishes it again. A VM's snapshot
+without a tree may carry `not_current.error`, its own error; the server
+takes only that text from it and publishes it as `not_current.reported`:
+valid UTF-8 with control and format characters (invisible, direction and
+joiner characters among them) removed, each run of white space one space,
+at most 1 KiB. The
+dashboard shows it as plain text after "Reported by the session:", the CLI
+quotes it, and the server log quotes it with `%q`; nothing on the server
+acts on it. An older VM that sends no error has its `snapshot_error` shown
+there instead. Memory notes, session context and file overlaps read the
+newest `run.diff` without `not_current`, so a VM session keeps its last
+verified file list while its diff is not current.
 
 ```json
 {"run_id":"run_01H...","base":"9f2c1e...","patch":"diff --git a/main.go b/main.go\n...","truncated":false,"fork_tree":"4b825d..."}

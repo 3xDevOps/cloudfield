@@ -948,6 +948,9 @@ func (w *diffWatch) snapshot() {
 			if errors.Is(treeErr, ErrSnapshotStorageLimit) {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
+			if w.e.cfg.Relay != nil {
+				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error()}
+			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
 			}
@@ -967,7 +970,7 @@ func (w *diffWatch) snapshot() {
 
 // publishNotCurrent publishes that the diff stopped being current when a
 // snapshot first fails, and again when the error changes. In a VM the guest
-// publishes none: the server does not take that state from a guest.
+// publishes none: the server records the state itself (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
 	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
 		return

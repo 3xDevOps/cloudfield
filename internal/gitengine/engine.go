@@ -219,6 +219,9 @@ type Engine struct {
 	publishIndexing time.Duration
 	// vmSnapshot bounds a diff snapshot in a VM.
 	vmSnapshot time.Duration
+	// vmRecordStep bounds each step of the server's record of a VM's
+	// snapshot; the copy of its objects ends only once they stop arriving.
+	vmRecordStep time.Duration
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -294,6 +297,7 @@ func New(cfg Config) (*Engine, error) {
 		publishIdle:        publishIdleTimeout,
 		publishIndexing:    publishIndexingTimeout,
 		vmSnapshot:         vmSnapshotTimeout,
+		vmRecordStep:       snapshotTimeout,
 	}
 	if err = e.retireCheckoutAlternates(); err != nil {
 		return nil, errors.Join(err, e.Close())

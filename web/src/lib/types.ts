@@ -1425,6 +1425,8 @@ export interface RunDiffPayload {
 export interface NotCurrent {
   since: string
   error: string
+  /** The error a session's VM reported for its failed snapshot, as plain text. */
+  reported?: string
 }
 
 /**
