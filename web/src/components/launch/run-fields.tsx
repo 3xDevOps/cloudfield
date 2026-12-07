@@ -296,7 +296,7 @@ function TaskBox({ onTask, images, ...props }: React.ComponentProps<'textarea'> 
         onPaste={images && !props.readOnly ? (event) => {
           const files = clipboardFiles(event.clipboardData)
           if (!files.length) return
-          if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+          if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
           images.add(files)
         } : undefined}
         {...props}

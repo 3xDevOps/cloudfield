@@ -2213,6 +2213,15 @@ describe('images', () => {
     expect(takeLaunchImages(run().id).map((file) => file.name)).toEqual(['two.png'])
   })
 
+  it('pastes the text that comes with an image, but not whitespace alone', async () => {
+    offerImages()
+    await open()
+    const paste = (plain: string) => fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('shot.png')], items: [], getData: (type: string) => (type === 'text/plain' ? plain : '') } })
+    expect(paste('see this')).toBe(true)
+    expect(paste(' \n')).toBe(false)
+    expect(within(screen.getByRole('list', { name: 'Attached images' })).getAllByRole('img')).toHaveLength(2)
+  })
+
   it('keeps a blank-task draft with images on an outside click', async () => {
     offerImages()
     render(<><button>Main chat</button><PaletteDialogs /></>)
