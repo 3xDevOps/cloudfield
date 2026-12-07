@@ -1,5 +1,5 @@
 import { type ReactNode, type Ref, type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
-import { ArrowUpRight, Columns2, PanelsRightBottom, Plus, X } from '@/components/icons'
+import { ArrowUpRight, PanelsRightBottom, X } from '@/components/icons'
 import { useTileDrag } from '@/components/tiles/drag'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from '@/components/ui/menu'
@@ -186,7 +186,8 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
       className={cn(
         'relative flex shrink-0 flex-col border-l',
         // Over the main view the column is a raised surface with a control edge, which a dark canvas shows where its shadow cannot.
-        overlay ? 'absolute inset-y-0 right-0 z-20 border-control bg-raised shadow-overlay' : 'border-seam bg-canvas',
+        // Over the main view the panels' own canvas is raised too, so the column reads as a sheet above it.
+        overlay ? 'absolute inset-y-0 right-0 z-20 border-control bg-raised shadow-overlay [--canvas:var(--raised)]' : 'border-seam bg-canvas',
         !panels.length && 'invisible absolute inset-y-0 right-0',
       )}
     >
@@ -231,7 +232,7 @@ export function PanelColumn({ runId, panels, kept, areaWidth, minWidth, maxWidth
                 hint={beside ? 'Open in its own tile' : 'Open in a new tab'}
                 onClick={(event) => onDetach(view, event.currentTarget.closest('section')!)}
               >
-                {beside ? <Columns2 aria-hidden /> : <Plus aria-hidden />}
+                <ArrowUpRight aria-hidden />
               </Button>
               <Button
                 variant="ghost"

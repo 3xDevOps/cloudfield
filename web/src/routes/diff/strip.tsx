@@ -180,7 +180,8 @@ function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; comparison
       <MenuTrigger asChild>
         <Button variant="ghost" size="sm">
           <History />
-          <span className="@max-[640px]:sr-only">
+          {/* Only the full set folds to the icon: a narrower one must say so. */}
+          <span className={comparison.kind === 'all' ? '@max-[640px]:sr-only' : undefined}>
             {comparison.kind === 'all' && 'All changes'}
             {comparison.kind === 'start' && 'Since the session started'}
             {comparison.kind === 'since' && `Since ${clockTime(comparison.checkpoint.time)}`}

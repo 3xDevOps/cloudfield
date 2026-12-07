@@ -5823,7 +5823,8 @@ both what it renders and the overlap set the conflict chips read.
   whose text is unchanged is the same object, so its memoised rows and placed
   review comments are not redone.
 - **Compare is a menu.** The Compare menu chooses what the patch is measured
-  against, and its trigger names the choice. **All changes** (the default)
+  against, and its trigger names the choice; in a strip under 640px wide, as
+  in a Changes panel, only **All changes** folds to the icon. **All changes** (the default)
   is the cumulative diff against the session's effective base, described as
   "Against main @ 1a2b3c4" with the base branch and the short sha the patch
   response names. **Since the session started** appears only when that base
