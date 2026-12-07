@@ -46,6 +46,7 @@ type accountMove struct {
 	restricted bool
 	target     domain.Account
 	actor      domain.MemberID
+	midTurn    bool
 }
 
 var (
@@ -99,7 +100,7 @@ func (m accountMove) cannotContinue(from, cause string) string {
 }
 
 func (m accountMove) shouldContinue(run *domain.Run) bool {
-	return m.actor == "" || run.Activity == domain.ActivityWorking || run.Activity == domain.ActivityNeedsYou
+	return m.actor == "" || m.midTurn
 }
 
 func (m accountMove) continuation(from, to string) string {

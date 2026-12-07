@@ -79,7 +79,7 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
   }, [run.id, attempt])
 
   const key = (choice: RunSubscription) => JSON.stringify([choice.account_member_id, choice.login])
-  const selected = choices?.find((choice) => key(choice) === value)
+  const selected = choices?.find((choice) => key(choice) === value && !choice.refusal)
   const submit = async () => {
     if (!selected || submitting.current) return
     submitting.current = true
@@ -125,10 +125,12 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
               <Select value={value} onValueChange={setValue} disabled={busy || !choices?.length}>
                 <SelectTrigger id="subscription-choice"><SelectValue placeholder={choices === null ? 'Loading subscriptions…' : 'Choose a subscription'} /></SelectTrigger>
                 <SelectContent>
-                  {choices?.map((choice) => <SelectItem key={key(choice)} value={key(choice)}>{choice.label}</SelectItem>)}
+                  {choices?.map((choice) => (
+                    <SelectItem key={key(choice)} value={key(choice)} disabled={Boolean(choice.refusal)} description={choice.refusal}>{choice.label}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
-              {choices?.length === 0 && <p className="text-ui-sm text-muted">No other subscription is available for this session.</p>}
+              {choices?.every((choice) => choice.refusal) && <p className="text-ui-sm text-muted">No other subscription is available for this session.</p>}
             </>
           )}
           {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}

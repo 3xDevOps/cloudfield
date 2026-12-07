@@ -650,6 +650,28 @@ it('switches subscriptions from a Standard terminal using its control lease', as
   await waitFor(() => expect(document.activeElement).toBe(more))
 })
 
+it('lists a login the session cannot switch to, disabled, with the reason', async () => {
+  useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
+  const refused = { account_member_id: alice.id, login: 'lgn-console', label: 'Alice (console)', refusal: 'the login is billed per use' }
+  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([refused])
+  open({ mode: 'tui' }, 'terminal')
+  await waitFor(() => expect(StubSocket.last()).toBeDefined())
+  attached(true)
+
+  const more = screen.getByRole('button', { name: 'More' })
+  more.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Switch subscription…' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Switch subscription' }))
+  await dialog.findByText('No other subscription is available for this session.')
+  const select = dialog.getByRole('combobox', { name: 'New subscription' })
+  select.focus()
+  await userEvent.keyboard('{Enter}')
+  const option = await screen.findByRole('option', { name: /Alice \(console\)/ })
+  expect(option.getAttribute('aria-disabled')).toBe('true')
+  expect(within(option).getByText(refused.refusal)).toBeTruthy()
+})
+
 describe('the header primary action', () => {
   it('sends a Standard permission to the terminal', () => {
     open({ status: 'needs-attention', pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'permission' }] }, 'session')

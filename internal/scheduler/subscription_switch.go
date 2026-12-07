@@ -17,6 +17,7 @@ import (
 type Subscription struct {
 	Account domain.Account
 	Label   string
+	Refusal string
 }
 
 func (s *Scheduler) subscriptionRun(ctx context.Context, id domain.RunID, owner domain.MemberID) (*domain.Run, error) {
@@ -39,6 +40,9 @@ func (s *Scheduler) subscriptionRun(ctx context.Context, id domain.RunID, owner 
 func (s *Scheduler) SubscriptionChoices(ctx context.Context, id domain.RunID, owner domain.MemberID) ([]Subscription, error) {
 	run, err := s.subscriptionRun(ctx, id, owner)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkSubscriptionRun(ctx, run); err != nil {
 		return nil, err
 	}
 	owners, err := s.cfg.Store.ListAccountOwners(ctx, owner)
@@ -74,19 +78,36 @@ func (s *Scheduler) SubscriptionChoices(ctx context.Context, id domain.RunID, ow
 			if account == run.Account() {
 				continue
 			}
-			if err := s.checkSubscription(ctx, run, account); err != nil {
-				continue
+			choice := Subscription{Account: account, Label: s.accountLabel(ctx, account, run.Harness)}
+			if err := s.checkSubscriptionLogin(ctx, run, account); err != nil {
+				choice.Refusal = err.Error()
 			}
-			choices = append(choices, Subscription{Account: account, Label: s.accountLabel(ctx, account, run.Harness)})
+			choices = append(choices, choice)
 		}
 	}
 	return choices, nil
 }
 
 func (s *Scheduler) checkSubscription(ctx context.Context, run *domain.Run, account domain.Account) error {
+	if err := s.checkSubscriptionRun(ctx, run); err != nil {
+		return err
+	}
+	return s.checkSubscriptionLogin(ctx, run, account)
+}
+
+func (s *Scheduler) checkSubscriptionRun(ctx context.Context, run *domain.Run) error {
 	if err := s.checkRunReach(ctx, run); err != nil {
 		return err
 	}
+	if payer, err := s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, run.Mode); err != nil {
+		return err
+	} else if payer != "" {
+		return fmt.Errorf("no subscription would pay: %s", payer)
+	}
+	return nil
+}
+
+func (s *Scheduler) checkSubscriptionLogin(ctx context.Context, run *domain.Run, account domain.Account) error {
 	workspaces := runWorkspaces(run)
 	members := slices.Compact([]domain.MemberID{run.MemberID, run.HomeMember(), runLauncher(run)})
 	for _, member := range members {
@@ -113,11 +134,6 @@ func (s *Scheduler) checkSubscription(ctx context.Context, run *domain.Run, acco
 		if settings.Off.Covers(run.Harness, account.Member) {
 			return fmt.Errorf("%w: that account is off for subsessions", permissions.ErrDenied)
 		}
-	}
-	if payer, err := s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, run.Mode); err != nil {
-		return err
-	} else if payer != "" {
-		return fmt.Errorf("the selected login would not pay: %s", payer)
 	}
 	refusal, err := s.loginRefusal(ctx, run.HomeMember(), account, run.Harness, run.Permission == domain.PermissionIsolated)
 	if err != nil {
@@ -193,6 +209,7 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
+	var midTurn bool
 	err = admit(func() error {
 		run, err := s.subscriptionRun(ctx, id, owner)
 		if err != nil {
@@ -207,6 +224,8 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 			return err
 		}
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+		entry.usageHeld = nil
+		midTurn = run.Activity == domain.ActivityWorking || entry.asksMember()
 		s.wg.Add(1)
 		return nil
 	})
@@ -217,7 +236,7 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	defer s.wg.Done()
 	moveCtx, cancel := context.WithTimeout(s.superCtx, protocol.RunSubscriptionSwitchTimeout)
 	defer cancel()
-	outcome, reason := s.moveAccount(moveCtx, entry, accountMove{target: target, actor: owner})
+	outcome, reason := s.moveAccount(moveCtx, entry, accountMove{target: target, actor: owner, midTurn: midTurn})
 	switch outcome {
 	case usageContinued:
 		return nil

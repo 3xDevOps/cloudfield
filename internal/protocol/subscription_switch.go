@@ -13,6 +13,7 @@ type RunSubscription struct {
 	AccountMemberID string `json:"account_member_id"`
 	Login           string `json:"login"`
 	Label           string `json:"label"`
+	Refusal         string `json:"refusal,omitempty"`
 }
 
 type RunSubscriptionListResult struct {

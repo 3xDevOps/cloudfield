@@ -29,6 +29,7 @@ func (s *Server) runSubscriptionList(ctx context.Context, member domain.MemberID
 			AccountMemberID: string(choice.Account.Member),
 			Login:           string(choice.Account.Login),
 			Label:           choice.Label,
+			Refusal:         choice.Refusal,
 		})
 	}
 	return protocol.RunSubscriptionListResult{Subscriptions: out}, nil

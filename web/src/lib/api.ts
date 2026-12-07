@@ -590,6 +590,7 @@ export interface RunSubscription {
   account_member_id: string
   login: string
   label: string
+  refusal?: string
 }
 
 export const api = {
