@@ -19,6 +19,7 @@ import {
 import { useCheckForUpdates, useUpdateNotice } from '@/components/update-banner'
 import { api, type Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
+import { cn } from '@/lib/utils'
 import { message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
 import { TeamSummary } from '@/routes/team/budget'
@@ -66,6 +67,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
   const navigate = useStore((s) => s.navigate)
   const servers = savedServers(useStore((s) => s.linkStatus))
   const active = servers.find((server) => server.active)
+  const shown = caps.hasLocal('link.switch') ? active : undefined
 
   const switchTo = (name: string) => {
     const target = servers.find((server) => server.name === name)
@@ -85,7 +87,12 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
     <div className="shrink-0 border-t border-seam p-2">
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" hint={word} aria-label={`${name}, ${word}`} className="w-full justify-start">
+          <Button
+            variant="ghost"
+            hint={word}
+            aria-label={shown ? `${name}, ${word}, server ${shown.label}` : `${name}, ${word}`}
+            className={cn('w-full justify-start', shown && 'h-auto py-1')}
+          >
             {self ? (
               <Avatar name={name} color={color} size="header" />
             ) : (
@@ -93,11 +100,14 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
                 <User className="size-3" />
               </span>
             )}
-            <span className="min-w-0 flex-1 truncate text-left text-text">{name}</span>
+            <span className="flex min-w-0 flex-1 flex-col text-left">
+              <span className="truncate text-text">{name}</span>
+              {shown && <span className="truncate text-ui-sm text-muted">{shown.label}</span>}
+            </span>
             <ConnectionDot />
           </Button>
         </MenuTrigger>
-        <MenuContent side="top" align="start" className="w-60">
+        <MenuContent side="top" align="start" className={mobile ? undefined : 'w-60'}>
           {self && (
             <MenuItem onSelect={() => openProfile(true)}>
               <User />

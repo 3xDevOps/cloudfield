@@ -19,8 +19,9 @@ test('a stopped server does not lock a person out of their other saved server', 
     await page.goto(alice.url)
     await profileOf(page).click()
     await expect(page.getByRole('menuitemradio', { name: /^lab/ })).toBeChecked()
-    await page.getByRole('menuitemradio', { name: /^home/ }).click()
-    await expect.poll(active).toBe('home')
+    // The page reloads onto the server it switched to.
+    await Promise.all([page.waitForEvent('load'), page.getByRole('menuitemradio', { name: /^home/ }).click()])
+    expect(await active()).toBe('home')
     await profileOf(page).click()
     await expect(page.getByRole('menuitemradio', { name: /^home/ })).toBeChecked()
     await page.keyboard.press('Escape')
@@ -33,13 +34,18 @@ test('a stopped server does not lock a person out of their other saved server', 
     await expect(page.getByRole('menuitemradio', { name: /^lab/ })).toBeVisible()
 
     // A browser with nothing saved has only the full-window page.
-    const fresh = await (await browser.newContext()).newPage()
+    const context = await browser.newContext()
+    const fresh = await context.newPage()
     await fresh.goto(alice.url)
     await expect(fresh.getByRole('heading', { name: 'Cannot reach your Cloudfield server' })).toBeVisible()
-    await fresh.getByRole('list', { name: 'Other saved servers' }).getByRole('button', { name: 'Switch to lab' }).click()
-    await expect.poll(active).toBe('lab')
+    await Promise.all([
+      fresh.waitForEvent('load'),
+      fresh.getByRole('list', { name: 'Other saved servers' }).getByRole('button', { name: 'Switch to lab' }).click(),
+    ])
+    expect(await active()).toBe('lab')
     await profileOf(fresh).click()
     await expect(fresh.getByRole('menuitemradio', { name: /^lab/ })).toBeChecked()
+    await context.close()
   } finally {
     await lab.stop()
   }

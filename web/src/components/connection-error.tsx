@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { CircleAlert, CloudOff, Hourglass, KeyRound, LogIn, Plus, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
+import { CircleAlert, CloudOff, Hourglass, KeyRound, LoaderCircle, LogIn, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -309,23 +309,23 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
 export function ConnectionError({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry, client = api }: ConnectionErrorProps) {
   const cli = useCommandName()
   const caps = useCapability()
-  const navigate = useStore((s) => s.navigate)
   const link = useStore((s) => s.linkStatus)
-  const [switching, setSwitching] = useState(false)
+  const [switching, setSwitching] = useState<string | null>(null)
   const [switchError, setSwitchError] = useState<string | null>(null)
-  // Switching and linking go through the local gateway, which a dead token or a stopped gateway cannot reach.
+  // Switching goes through the local gateway, which a dead token or a stopped gateway cannot reach.
   const local = !dead && kind !== 'gateway'
-  const others = local && caps.hasLocal('link.switch') ? savedServers(link).filter((server) => !server.active) : []
-  const canLink = local && caps.hasLocal('edge.link')
+  const servers = local && caps.hasLocal('link.switch') ? savedServers(link) : []
+  const current = servers.find((server) => server.active)
+  const others = servers.filter((server) => !server.active)
 
   const switchTo = async (name: string) => {
     setSwitchError(null)
-    setSwitching(true)
+    setSwitching(name)
     try {
       await switchServer(client, name)
     } catch (err) {
       setSwitchError(message(err))
-      setSwitching(false)
+      setSwitching(null)
     }
   }
   const content = copyFor({ kind, dead, error, edge, serverID, approvalCode, retired, onRetry }, cli)
@@ -348,6 +348,9 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
             <h1 id="connection-error-title" className="text-title leading-5">
               {content.title}
             </h1>
+            {current && others.length > 0 && (
+              <p className="mt-0.5 truncate text-ui-sm text-muted">{current.addr ? `${current.label} · ${current.addr}` : current.label}</p>
+            )}
           </div>
         </header>
 
@@ -358,14 +361,14 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
 
           {content.action && (
             <div>
-              <Button type="button" size="sm" variant={content.quietAction ? 'secondary' : 'primary'} onClick={onRetry}>
+              <Button type="button" size="sm" variant={content.quietAction ? 'secondary' : 'primary'} disabled={switching !== null} onClick={onRetry}>
                 <RefreshCw aria-hidden />
                 {content.action}
               </Button>
             </div>
           )}
 
-          {(others.length > 0 || canLink) && (
+          {others.length > 0 && (
             <div className="min-w-0 border-t border-seam pt-3">
               <h2 className="text-ui font-medium">Use another server</h2>
               {others.length > 0 && (
@@ -380,22 +383,17 @@ export function ConnectionError({ kind, dead, error, edge, serverID, approvalCod
                         variant="secondary"
                         className="shrink-0"
                         aria-label={`Switch to ${server.label}`}
-                        disabled={switching}
+                        disabled={switching !== null}
                         onClick={() => void switchTo(server.name)}
                       >
-                        Switch
+                        {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
+                        {switching === server.name ? 'Switching…' : 'Switch'}
                       </Button>
                     </li>
                   ))}
                 </ul>
               )}
               {switchError && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed select-text">{switchError}</p>}
-              {canLink && (
-                <Button type="button" size="sm" variant="secondary" className="mt-1" onClick={() => navigate('onboarding', { link: 'another' })}>
-                  <Plus aria-hidden />
-                  Link another server
-                </Button>
-              )}
             </div>
           )}
 

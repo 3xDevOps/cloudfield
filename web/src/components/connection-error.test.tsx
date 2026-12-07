@@ -227,7 +227,7 @@ describe('ConnectionError', () => {
       reload.mockClear()
       vi.stubGlobal('location', { ...window.location, reload })
       useStore.setState({
-        capabilities: local(['link.status', 'link.switch', 'edge.link']),
+        capabilities: local(['link.status', 'link.switch']),
         linkStatus: {
           server_configured: true,
           linked: false,
@@ -241,16 +241,19 @@ describe('ConnectionError', () => {
     })
     afterEach(() => {
       vi.unstubAllGlobals()
-      useStore.setState({ capabilities: null, linkStatus: null, route: { name: 'board', params: {} } })
+      useStore.setState({ capabilities: null, linkStatus: null })
     })
 
     it('switches to another saved server and reloads onto it', async () => {
       const client = fakeApi({ localLinkSwitch: vi.fn(async () => ({ active: 'lab' })) })
       render(<ConnectionError kind="server" dead={false} error={null} onRetry={vi.fn()} client={client} />)
 
+      expect(screen.getByText('home:2222')).toBeDefined()
       const others = within(screen.getByRole('list', { name: 'Other saved servers' }))
       expect(others.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['lablab:2222Switch'])
       fireEvent.click(others.getByRole('button', { name: 'Switch to lab' }))
+      expect(others.getByRole<HTMLButtonElement>('button', { name: 'Switch to lab' }).textContent).toBe('Switching…')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry connection' }).disabled).toBe(true)
 
       await vi.waitFor(() => expect(reload).toHaveBeenCalled())
       expect(client.localLinkSwitch).toHaveBeenCalledWith('lab')
@@ -271,18 +274,10 @@ describe('ConnectionError', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Switch to lab' }).disabled).toBe(false)
     })
 
-    it('opens the Connect step from Link another server', () => {
-      render(<ConnectionError kind="server" dead={false} error={null} onRetry={vi.fn()} />)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Link another server' }))
-
-      expect(useStore.getState().route).toEqual({ name: 'onboarding', params: { link: 'another' } })
-    })
-
-    it('offers neither where the gateway cannot answer: a dead token, a stopped gateway, a server-hosted dashboard', () => {
+    it('offers no switch where the gateway cannot answer: a dead token, a stopped gateway, a server-hosted dashboard', () => {
       const none = () => {
         expect(screen.queryByRole('list', { name: 'Other saved servers' })).toBeNull()
-        expect(screen.queryByRole('button', { name: 'Link another server' })).toBeNull()
+        expect(screen.queryByText('home:2222')).toBeNull()
       }
       const dead = render(<ConnectionError kind={null} dead error="a valid gateway token is required" onRetry={vi.fn()} />)
       none()

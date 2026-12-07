@@ -983,7 +983,7 @@ describe('update notice and footer', () => {
     })
     afterEach(() => vi.unstubAllGlobals())
     const open = async () => {
-      fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, Connecting' }), { key: 'Enter' })
+      fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, Connecting, server lab' }), { key: 'Enter' })
       return within(await screen.findByRole('menu'))
     }
 
@@ -994,8 +994,8 @@ describe('update notice and footer', () => {
       const menu = await open()
 
       const servers = menu.getAllByRole('menuitemradio')
-      expect(servers.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([['lablab:2222', 'true'], ['homehome:2222', 'false']])
-      fireEvent.click(servers[1])
+      expect(servers.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([['homehome:2222', 'false'], ['lablab:2222', 'true']])
+      fireEvent.click(servers[0])
 
       await waitFor(() => expect(reload).toHaveBeenCalled())
       expect(spy).toHaveBeenCalledWith('home')
