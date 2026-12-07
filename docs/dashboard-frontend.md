@@ -4064,8 +4064,9 @@ protected session. The row holds, from the left:
   `account_login` id once that login is removed, as the activity line
   names it), or "login default" when its default login is billed per use
   (an API key, a Console profile, or a key that `~/.claude/settings.json`
-  signs in with). It truncates only past half the row, with the full line as
-  its tooltip. Under 560px it stays only where it says who pays: on
+  signs in with). It truncates past half the row, and below that only once
+  every other part has folded (step 6 below), with the full line as its
+  tooltip. Under 560px it stays only where it says who pays: on
   another member's account, or on a login billed per use; below 800px a
   teammate's reads "`<name>`'s login `<login>`". A session on a login
   billed per use (`account_login_per_use`) has a **Billed per use** badge,
@@ -4080,16 +4081,28 @@ protected session. The row holds, from the left:
 - The actions, listed below. The [panel switches](#panels) show on every
   tile; the rest only on the tile that carries the session's controls.
 
-When the row still overflows, it folds one part at a time: first its words,
-so the state's label, alone or in the Session tree chip, shows only its dot,
-still read out; then the pull request
-moves into **More**, as it does under 560px; and only then do the panel
-switches become one **Panels** menu button. The multiplayer controls keep
-their width. What is folded is always the first parts in that order, and a
-folded part comes back, the last folded first, once the reason's room holds
-what it took. A switch that folds with the keyboard on it hands the keyboard
-to **Panels**, and **Panels** or one of its items that unfolds hands it to the
-same view's switch, else the first.
+When the row still overflows, `useRowFold` folds one part at a time, in one
+order:
+
+1. The multiplayer controls' watcher pile.
+2. The row's words: the state's label, alone or in the Session tree chip,
+   shows only its dot, still read out.
+3. The multiplayer controls' words, in three steps: short words, then none,
+   then no countdown ([Multiplayer controls](#multiplayer-controls)).
+4. The pull request, which moves into **More**, as it does under 560px.
+5. The panel switches, which become one **Panels** menu button.
+6. The account line, which then truncates to what the row has left.
+
+What is folded is always the first parts in that order. A part's room is how
+much the row's content, all but the reason, narrowed when it folded; a folded
+part comes back, the last folded first, once the reason's room holds that and
+2px more. A part measured before the row crossed 560px or 800px, or folded
+as the row was laid out for a new width, or a multiplayer controls' part
+whose words have changed since, is measured again.
+The row watches every part it holds, including one that appears later. A
+switch that folds with the keyboard on it hands the keyboard to **Panels**,
+and **Panels** or one of its items that unfolds hands it to the same view's
+switch, else the first.
 
 The header spans the whole tile, above the panels and any docked Details,
 Session tree or subagent inspector, so opening or closing one moves none of
@@ -4338,18 +4351,17 @@ session's controls. It reads as a sentence with one action:
   Details' **Watching** row also lists you. It opens Details at the people
   card, which names everyone.
 
-The group takes its natural width ahead of the state line's reason and
-mode, which give way first. When the row still cannot hold the words, it
-folds in steps, each only while the words overflow:
+The group never narrows: its words neither wrap nor truncate, and a name
+shows whole or not at all. The state line's reason and mode give way first;
+then the header row folds the group in four steps, among its own parts
+([Header](#header)):
 
 1. The pile goes, and while the stream is down so does the action the
    connection word already rules out.
 2. The words shorten to a form that keeps the name: **You**, **Bob**,
    **Nobody**, **Asking Bob**, **Bob has 6s**, **Bob asks**, or **Bob
    controls** beside the connection word or **View only**, so the name
-   never reads as the one reconnecting or the one who is view only. Only
-   the name after its first word truncates, and only while a letter and
-   its ellipsis still show.
+   never reads as the one reconnecting or the one who is view only.
 3. The words go and the ringed avatar stays, its initials and color saying
    who, with a countdown beside it (**has 6s**); with nobody in control,
    the action says it alone. With the stream down, or beside **View only**,
@@ -4357,11 +4369,9 @@ folds in steps, each only while the words overflow:
    one who is view only.
 4. The countdown goes.
 
-Each step notes the row's free width once it is taken and what the words
-still lacked, and is undone once that free width has grown by as much. The
-whole sentence stays in the title and for screen readers. With no words
-left to fold, the group keeps its width and the row folds its own parts
-([Header](#header)).
+The countdown's digits each keep the widest digit's width, as the font has
+no tabular figures, so a tick never changes what the row folds. The whole
+sentence stays in the title and for screen readers.
 
 A session that cannot be steered and that nobody else watches draws neither
 the group nor its seam.

@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
 import { ArrowUpRight, PanelsRightBottom, X } from '@/components/icons'
 import { useTileDrag } from '@/components/tiles/drag'
 import { Button } from '@/components/ui/button'
@@ -34,8 +34,7 @@ export const arrowHandlers = (arrow: FrameTile['arrows'][RunView], onArrow: Fram
  * in another tile carries an arrow to it. Dragging one out opens its view in a
  * tile of its own. `folded`, they are one Panels menu of the same views.
  */
-export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, onToggle, folded }: {
-  ref?: Ref<HTMLDivElement>
+export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onToggle, folded }: {
   runId: string
   /** The panel views this session offers, in `panelOrder`. */
   views: RunView[]
@@ -78,7 +77,7 @@ export function PanelToggles({ ref, runId, views, main, shown, arrows, onArrow, 
     )
   }
   return (
-    <div ref={ref} role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
+    <div role="group" aria-label="Panels" className="flex shrink-0 items-center gap-0.5">
       {views.map((item) => {
         const Icon = runViewIcon[item]
         const arrow = arrows[item]

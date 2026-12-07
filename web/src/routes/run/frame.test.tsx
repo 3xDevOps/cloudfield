@@ -1695,27 +1695,24 @@ describe('the desktop header row', () => {
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width() : 0 })
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width(), needs()) : 0 })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      if (this.matches('[data-slot=state-reason]')) return Math.max(0, width() - needs())
-      if (this.matches('[data-fold=text]')) return 40
-      return this.matches('[role=group][aria-label=Panels]') ? 118 : 28
+      return this.matches('[data-slot=state-reason]') ? Math.max(0, width() - needs()) : 0
     })
-    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.previousElementSibling?.querySelector('[role=group][aria-label="Pull request"]') ? 164 : 0
-    })
-    const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = []
+    const observers = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
     vi.stubGlobal('ResizeObserver', class {
       readonly targets: Element[] = []
-      constructor(callback: ResizeObserverCallback) {
-        observers.push({ callback, targets: this.targets })
+      constructor(readonly callback: ResizeObserverCallback) {
+        observers.add(this)
       }
       observe(target: Element) {
         this.targets.push(target)
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        observers.delete(this)
+      }
     })
     // The row's observers hear its new size, as a tile resize tells them.
-    return () => act(() => observers.filter(({ targets }) => targets.some(row)).forEach(({ callback, targets }) => {
+    return () => act(() => [...observers].filter(({ targets }) => targets.some(row)).forEach(({ callback, targets }) => {
       callback(targets.map((target) => ({ target, contentRect: row(target) ? { width: width(), height: 32 } : target.getBoundingClientRect() }) as unknown as ResizeObserverEntry), {} as ResizeObserver)
     }))
   }

@@ -504,9 +504,10 @@ Use compact workbench geometry rather than landing-page ornament:
   the main view with two icons (Chat and Trace, or a Standard session's
   Terminal and Chat). A tile is at least 420 by
   400px. Under 560px of tile width the strip uses icons for words; the
-  header row measures itself, drops the reason under 560px, and folds its
-  words, then its pull request, then its panel switches, only while it
-  still overflows.
+  header row measures itself, drops the reason under 560px, and folds the
+  multiplayer controls' watchers, its words, the controls' words, then its
+  pull request, then its panel switches, then lets the account line
+  truncate, only while it still overflows.
 - 28px fields and buttons, 24px small and toolbar icon buttons (44px on a
   coarse pointer), 12px form gaps, 4px label gaps, 16px content gutters and
   12px compact gutters. `Label` captions are block-level, so stacked
@@ -689,9 +690,10 @@ reason, then one primary action for the session's state, the panel switches
 buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
 a **Details** toggle and **More**; destructive verbs stay last in **More**,
 behind their existing gates and confirmations. A row too narrow for all of
-it first folds the state's label to its dot,
-then the pull request into **More**, and only then the switches into one
-ghost **Panels** icon button. Every `primary` button is filled only in the
+it first folds the multiplayer controls' watchers, then the state's label
+to its dot, then the controls' words, then the pull request into **More**,
+then the switches into one ghost **Panels** icon button, and only then
+lets the account line truncate. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
 button. Under the header's left end the main view tab holds a 16px icon per
 main view on `--canvas`, muted, the current one in text colour on a
