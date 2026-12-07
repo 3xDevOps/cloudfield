@@ -153,9 +153,9 @@ func TestAmendedPublishAfterTheStartPassSeesTheSessionsTip(t *testing.T) {
 }
 
 // TestCheckoutReaderKeepsOnePartialCopyPerFile gives one large file four
-// pack names and cuts every update short.
+// pack names and cuts every update short after 5 ms of copying.
 func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
-	const size, deadline = 128 << 20, 20 * time.Millisecond
+	const size, deadline, bound = 128 << 20, 5 * time.Millisecond, 2 * time.Minute
 	e, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
 	_, idx, dir := readerPack(t, checkout)
@@ -168,7 +168,7 @@ func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
 		}
 		readerCopy(t, idx, filepath.Join(dir, fmt.Sprintf("pack-a%d.idx", i)))
 	}
-	refuseCheckoutLinks(t, syscall.EPERM)
+	contexts := copyContexts(t, size, deadline)
 	store, err := e.snapshotStorePath(readerRun)
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +181,9 @@ func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 100 {
-		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	var copied int64
+	for start := time.Now(); time.Since(start) < bound; {
+		ctx, cancel := contexts()
 		_, err = refreshReader(ctx, e, checkout)
 		cancel()
 		parts, _ := filepath.Glob(filepath.Join(store, checkoutReaderDir, "copies", "*."+key+".part"))
@@ -192,8 +193,18 @@ func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
 		if err == nil {
 			return
 		}
+		if len(parts) == 1 {
+			part, statErr := os.Stat(parts[0])
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if part.Size() < copied {
+				t.Fatalf("an update took the partial copy back from %d to %d bytes", copied, part.Size())
+			}
+			copied = part.Size()
+		}
 	}
-	t.Fatalf("100 updates never finished: %v", err)
+	t.Fatalf("updates with %s of copying each never finished in %s: %v", deadline, bound, err)
 }
 
 func TestReadQueuedBehindTheReaderStopsAtItsDeadline(t *testing.T) {

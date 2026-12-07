@@ -44,6 +44,28 @@ func refreshReader(ctx context.Context, e *Engine, checkout string) (string, err
 	return e.checkoutReader(ctx, readerRun, checkout)
 }
 
+// copyContexts refuses checkout links (refuseCheckoutLinks) and returns
+// contexts that end deadline after their refresh starts copying a file of
+// size bytes, so the time a loaded runner spends before the copy does not
+// count against it.
+func copyContexts(t *testing.T, size int64, deadline time.Duration) func() (context.Context, context.CancelFunc) {
+	refuseCheckoutLinks(t, syscall.EPERM)
+	refused := linkObject
+	var copying func()
+	linkObject = func(f *os.File, dst string) error {
+		if info, err := f.Stat(); err == nil && info.Size() == size && copying != nil {
+			copying()
+			copying = nil
+		}
+		return refused(f, dst)
+	}
+	return func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(t.Context())
+		copying = func() { time.AfterFunc(deadline, cancel) }
+		return ctx, cancel
+	}
+}
+
 // readerBytes is the size of the distinct files under the run's checkout
 // reader.
 func readerBytes(t *testing.T, e *Engine) int64 {
@@ -354,17 +376,17 @@ func TestCheckoutReaderFreesWhatItNoLongerNeedsFirst(t *testing.T) {
 }
 
 // TestCheckoutReaderFinishesACopyLongerThanItsDeadline gives each refresh
-// a deadline shorter than one copy of a large pack.
+// 20 ms of copying, shorter than one copy of a large pack.
 func TestCheckoutReaderFinishesACopyLongerThanItsDeadline(t *testing.T) {
-	const size, deadline, attempts = 256 << 20, 20 * time.Millisecond, 200
+	const size, deadline, bound = 256 << 20, 20 * time.Millisecond, 2 * time.Minute
 	e, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
 	_, idx, dir := readerPack(t, checkout)
 	randomFile(t, filepath.Join(dir, "pack-big.pack"), size)
 	readerCopy(t, idx, filepath.Join(dir, "pack-big.idx"))
-	refuseCheckoutLinks(t, syscall.EPERM)
-	for i := range attempts {
-		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	contexts := copyContexts(t, size, deadline)
+	for i, start := 0, time.Now(); time.Since(start) < bound; i++ {
+		ctx, cancel := contexts()
 		dst, err := refreshReader(ctx, e, checkout)
 		cancel()
 		if err == nil {
@@ -379,11 +401,11 @@ func TestCheckoutReaderFinishesACopyLongerThanItsDeadline(t *testing.T) {
 			}
 			return
 		}
-		if !errors.Is(err, context.DeadlineExceeded) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("refresh: %v", err)
 		}
 	}
-	t.Fatalf("%d refreshes with a %s deadline never finished copying %d bytes", attempts, deadline, size)
+	t.Fatalf("refreshes with %s of copying each never finished copying %d bytes in %s", deadline, size, bound)
 }
 
 func sameBytes(t *testing.T, a, b string) bool {
