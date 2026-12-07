@@ -475,13 +475,14 @@ A session's final commit, as it ends, is killed or closed, during
 recovery after a restart, or when a kill stops its launch, has 1 minute,
 and the publish after it has 1 minute of its own; neither ends when the
 request that started them does. A close, or a kill of a session the
-server has not yet taken back after a restart, that has waited 20 seconds
-for them answers that they are still running, and leaves the session as it
-was; the same request made again once they end finishes it. When the commit,
-or the publish for a reason other than the bound, fails, the session keeps
-git's error, cut to 2 KiB, in `publish_refusals` of `run.get`
-(`outcome` `commit-failed` or `publish-failed`, with `error`), and its
-timeline gets the same words:
+server has not yet taken back after a restart, waits for them at most 20
+seconds; then it answers, the session's timeline says `Cloudfield is
+ending this session: its final commit and publish are still running, and
+the session ends once they do.`, and the session ends once they end. A
+closed terminal session stays paused meanwhile. When the commit, or the
+publish for a reason other than the bound, fails, the server keeps git's
+error, cut to 2 KiB, with the session, and its timeline gets the same
+words:
 
 ```
 Cloudfield could not publish commit <commit> to branch cloudfield/run-<task>-<id>:

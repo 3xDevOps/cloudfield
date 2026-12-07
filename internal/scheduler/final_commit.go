@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
@@ -19,6 +20,14 @@ const (
 	finalCommitTimeout  = time.Minute
 	finalPublishTimeout = time.Minute
 )
+
+// errFinalRunning is commitAndPublish's answer to a person's call that
+// stopped waiting while the final commit and publish still run.
+var errFinalRunning = errors.New("the final commit and publish are still running")
+
+// endingNote is the timeline's note of a kill or close that answered
+// before the final commit and publish ended, and finishes after them.
+const endingNote = "Cloudfield is ending this session: its final commit and publish are still running, and the session ends once they do."
 
 // finalJob is a run's final commit and publish under way; res is set
 // before done closes.
@@ -70,8 +79,29 @@ func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, mess
 	case <-ctx.Done():
 		return finalResult{}, fmt.Errorf("scheduler: wait for the final commit and publish of session %s: %w", run, ctx.Err())
 	case <-answer:
-		return finalResult{}, fmt.Errorf("scheduler: the final commit and publish of session %s are still running; the session was left as it was, and the same request made again once they end finishes it", run)
+		return finalResult{}, fmt.Errorf("scheduler: session %s: %w", run, errFinalRunning)
 	}
+}
+
+// endAfterFinal notes on run's timeline that it is ending, and runs again,
+// in the background, once run's final commit and publish under way end.
+// again is the kill or close that answered errFinalRunning; it gets the
+// time a final commit, publish and the steps after them have.
+func (s *Scheduler) endAfterFinal(run domain.RunID, workspace domain.WorkspaceID, again func(context.Context) error) {
+	s.publishTimeline(context.Background(), workspace, run, "", events.TimelineNote, endingNote)
+	s.mu.Lock()
+	job := s.finalJobs[run]
+	s.mu.Unlock()
+	s.wg.Go(func() {
+		if job != nil {
+			<-job.done
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), finalCommitTimeout+finalPublishTimeout+finalizeTimeout)
+		defer cancel()
+		if err := again(ctx); err != nil {
+			slog.Warn("scheduler: end a session after its final commit and publish", "run", run, "error", err)
+		}
+	})
 }
 
 // finalCommitPublish makes run's final commit and publishes its branch,

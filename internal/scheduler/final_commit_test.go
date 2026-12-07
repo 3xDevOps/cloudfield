@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,41 +133,79 @@ func TestASlowFinalCommitLeavesThePublishItsBudget(t *testing.T) {
 	}
 }
 
-// A kill answers while the final commit and publish it started still run;
-// they go on, and their failure is the session's row once a kill ends it.
-func TestAKillAnswersBeforeASlowFinalPublishEnds(t *testing.T) {
+// slowCommit holds every CommitAll of e until release, or the test's end.
+func slowCommit(t *testing.T, e *testEnv) (release func()) {
+	held := make(chan struct{})
+	e.git.mu.Lock()
+	e.git.commitHook = func(domain.RunID, string) { <-held }
+	e.git.mu.Unlock()
+	release = sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	return release
+}
+
+// A kill answers while the final commit and publish it started still run,
+// with a note on the timeline. The session ends once they do, with the
+// commit made and the publish's failure as its row, and no second kill.
+func TestAKillAnswersBeforeASlowFinalCommitEnds(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	run, _ := e.launchFake(t, "slow publish")
+	run, _ := e.launchFake(t, "slow commit")
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	sub := e.subscribe(t)
 	s2 := e.newScheduler(t, e.rt, newFakePTY())
 	s2.cfg.captureAnswer = 200 * time.Millisecond
-	started, release := make(chan struct{}), make(chan struct{})
 	e.git.mu.Lock()
 	e.git.publishErr = errors.New(gitFailure)
-	e.git.publishHook = func(domain.RunID) {
-		close(started)
-		<-release
-	}
 	e.git.mu.Unlock()
+	release := slowCommit(t, e)
 	answered := time.Now()
-	err := s2.Kill(t.Context(), run.ID, e.member.ID)
-	if err == nil || !strings.Contains(err.Error(), "are still running") || time.Since(answered) > 5*time.Second {
-		t.Fatalf("Kill during a slow publish = %v after %s, want that it still runs", err, time.Since(answered))
+	if err := s2.Kill(t.Context(), run.ID, e.member.ID); err != nil || time.Since(answered) > 5*time.Second {
+		t.Fatalf("Kill during a slow commit = %v after %s, want it answered at once", err, time.Since(answered))
 	}
-	<-started
-	e.git.mu.Lock()
-	e.git.publishHook = nil
-	e.git.mu.Unlock()
-	close(release)
-	if err = s2.Kill(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Kill once the publish ended: %v", err)
+	waitTimelineNote(t, sub, run.ID, endingNote)
+	if r, err := e.db.GetRun(t.Context(), run.ID); err != nil || r.Status.Terminal() || len(e.git.commitsFor(run.ID)) != 0 {
+		t.Fatalf("before the commit ends the session is %+v, %v with commits %v; want it still running, uncommitted", r, err, e.git.commitsFor(run.ID))
 	}
+	release()
 	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if got := e.git.commitsFor(run.ID); len(got) == 0 || got[0] != "wip: slow commit" {
+		t.Fatalf("commits %v, want the kill's", got)
+	}
 	if rows := e.refusals(t, run.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishFailed || rows[0].Failure != gitFailure {
 		t.Fatalf("rows %+v, want the failed publish", rows)
+	}
+}
+
+// A close of a terminal session answers while its final commit still runs,
+// with the session's container left paused, never resumed; the close ends
+// it once the commit does.
+func TestATUICloseAnswersBeforeASlowFinalCommitEnds(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.sched.cfg.captureAnswer = 200 * time.Millisecond
+	run, c := e.launchFake(t, "slow close")
+	release := slowCommit(t, e)
+	answered := time.Now()
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil || time.Since(answered) > 5*time.Second {
+		t.Fatalf("CloseRun during a slow commit = %v after %s, want it answered at once", err, time.Since(answered))
+	}
+	if got := c.currentState(); got != "paused" {
+		t.Fatalf("after the close answered the container is %q, want it paused", got)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := c.currentState(); got == "running" {
+		t.Fatal("the closed session's container was resumed while its commit ran")
+	}
+	release()
+	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	if got := e.git.commitsFor(run.ID); len(got) == 0 || got[0] != "wip: slow close" {
+		t.Fatalf("commits %v, want the close's", got)
+	}
+	if got := c.currentState(); got == "running" {
+		t.Fatalf("the closed session's container is %q", got)
 	}
 }
 

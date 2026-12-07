@@ -255,6 +255,12 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	identity := "none"
 	if r.Worktree != "" && !r.Spare {
 		res, finalErr := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
+		if errors.Is(finalErr, errFinalRunning) {
+			s.endAfterFinal(id, r.WorkspaceID, func(ctx context.Context) error {
+				return s.killUnsupervised(ctx, id, actor, by, allowed)
+			})
+			return nil
+		}
 		if finalErr != nil {
 			return finalErr
 		}
@@ -1168,12 +1174,13 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			}
 			res, err := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
 			if err != nil {
-				restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
-				defer cancel()
-				if restoreErr := s.restoreAfterCloseFailure(restoreCtx, entry, alreadyPaused); restoreErr != nil {
-					return errors.Join(err, restoreErr)
-				}
-				return err
+				// The close goes on from the paused container once the
+				// commit and publish end.
+				s.setPaused(entry, true)
+				s.endAfterFinal(run, workspace, func(ctx context.Context) error {
+					return s.closeRun(ctx, run, spec)
+				})
+				return nil
 			}
 			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			s.mu.Lock()
