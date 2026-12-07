@@ -16,14 +16,14 @@ import (
 // password and prints the password, the only copy of it. Writing the file
 // again replaces the password; a running edge reads it only at start.
 func reviewerCmd(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("aether-edge reviewer", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" reviewer", flag.ContinueOnError)
 	login := fs.String("login", "", "the reviewer's login: 1 to 39 lowercase letters, digits and dashes")
-	serverID := fs.String("server-id", "", "the one server the reviewer is offered, as aether-edge servers list prints it")
+	serverID := fs.String("server-id", "", "the one server the reviewer is offered, as "+commandName+" servers list prints it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || *login == "" || *serverID == "" {
-		return fmt.Errorf("usage: aether-edge reviewer --login <login> --server-id <id> <file>")
+		return fmt.Errorf("usage: %s reviewer --login <login> --server-id <id> <file>", commandName)
 	}
 	password := rand.Text()
 	hash, err := edge.HashReviewerPassword(password)
