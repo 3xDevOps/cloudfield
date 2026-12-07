@@ -569,7 +569,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
           <>
             <p className="text-muted">
               {capable
-                ? 'Run these on the server host instead:'
+                ? 'Run this on the server host instead:'
                 : noButtonsLine(status, statusError)}
             </p>
             <div className="space-y-1">

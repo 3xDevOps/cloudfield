@@ -443,7 +443,7 @@ describe('the server update banner', () => {
     phase({ phase: 'failed', version: 'v1.3.0', detail: 'checksum mismatch' })
     expect(screen.getByText('The server update to v1.3.0 failed.')).toBeTruthy()
     expect(screen.getByText('checksum mismatch')).toBeTruthy()
-    expect(screen.getByText(/Run these on the server host instead/)).toBeTruthy()
+    expect(screen.getByText('Run this on the server host instead:')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Copy sudo cloudfield-server update' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Copy sudo aether update' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()

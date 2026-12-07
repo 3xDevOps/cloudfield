@@ -213,7 +213,7 @@ export function InviteDialog({ client, draft, error, pending = false, created, o
           <DialogDescription>
             {tab === 'account'
               ? 'Invite the GitHub account they sign in with. You get a link to send them; opening it joins this server.'
-              : 'A one-time code joins a computer with cloudfield link. It is shown only here.'}
+              : <>A one-time code joins a computer with <Code>cloudfield link</Code>. It is shown only here.</>}
           </DialogDescription>
         </DialogHeader>
         <Tabs value={tab} onValueChange={setTab}>

@@ -62,7 +62,7 @@ export function NoteList({
             )
             : (
               <EmptyState title="No notes yet." className="py-10">
-                Sessions add decisions, conventions and gotchas with <Code>memory add</Code>, and each session that reports success or failure records its outcome here.
+                Sessions add decisions, conventions and gotchas with their in-session <Code>memory add</Code> command, and each session that reports success or failure records its outcome here.
               </EmptyState>
             )
         )}
