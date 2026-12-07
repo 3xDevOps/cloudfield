@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	livesync "github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -48,8 +50,8 @@ type gitPair struct {
 	socket   string
 	diffs    <-chan events.Event
 	stop     func()
-	// down makes the VM read as not running.
-	down atomic.Bool
+	// down makes the VM read as not running, and gone as not found.
+	down, gone atomic.Bool
 	// told is what the server told the session, by idempotency key.
 	told sync.Map
 }
@@ -120,6 +122,9 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
+			if p.gone.Load() {
+				return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, runtime.ErrNotFound)
+			}
 			if p.down.Load() {
 				return nil, guest.ErrVMNotRunning
 			}
@@ -315,6 +320,34 @@ type lyingGit struct {
 	// reported on its watch, and headAcked whether the server answered it.
 	headSeq   atomic.Uint64
 	headAcked atomic.Bool
+	// heldHeads, when set, holds the HEADs the guest reports on its watch
+	// until the server asks for a flush, and headBeforeFlush records a HEAD
+	// request that came before it; headErr fails every HEAD request.
+	heldHeads       chan struct{}
+	flushOnce       sync.Once
+	headBeforeFlush atomic.Bool
+	headErr         error
+}
+
+func (l *lyingGit) Head(ctx context.Context, req *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	if l.heldHeads != nil {
+		select {
+		case <-l.heldHeads:
+		default:
+			l.headBeforeFlush.Store(true)
+		}
+	}
+	if l.headErr != nil {
+		return nil, l.headErr
+	}
+	return l.gitService.Head(ctx, req)
+}
+
+func (l *lyingGit) Flush(ctx context.Context, req *guestpb.FlushRequest) (*guestpb.FlushReply, error) {
+	if l.heldHeads != nil {
+		l.flushOnce.Do(func() { close(l.heldHeads) })
+	}
+	return l.gitService.Flush(ctx, req)
 }
 
 func (l *lyingGit) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
@@ -378,6 +411,13 @@ func (w lyingWatch) Recv() (*guestpb.WatchAck, error) {
 
 func (w lyingWatch) Send(ev *guestpb.WatchEvent) error {
 	if _, head := ev.GetKind().(*guestpb.WatchEvent_Head); head {
+		if w.l.heldHeads != nil {
+			select {
+			case <-w.l.heldHeads:
+			case <-w.Context().Done():
+				return w.Context().Err()
+			}
+		}
 		w.l.headSeq.Store(ev.GetSeq() + 1)
 	}
 	if ev.GetHeld() != nil {
@@ -1086,6 +1126,9 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 	p.down.Store(false)
 	commit, err := p.host.CommitAll(ctx, testRun, "wip: a task", domain.GitIdentity{}, nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err != nil {
 		t.Fatal(err)
 	}
 	p.down.Store(true)

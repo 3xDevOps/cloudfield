@@ -83,6 +83,10 @@ func (w *vmWatch) allow(tokens *float64, at *time.Time) bool {
 	return true
 }
 
+// vmWatchedFile, in a VM session's store, records that a diff watch of the
+// session started, so its agent may have changed the checkout.
+const vmWatchedFile = "watched"
+
 func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, meta runMeta) error {
 	if e.cfg.VM == nil {
 		return fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", run)
@@ -105,6 +109,9 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 			return treeErr
 		}
 		lastTree = strings.TrimSpace(out)
+	}
+	if err = os.WriteFile(filepath.Join(store, vmWatchedFile), nil, 0o600); err != nil {
+		return fmt.Errorf("gitengine: record the diff watch of session %s: %w", run, err)
 	}
 	if active, regErr := e.registerWatch(workspace, run, meta); regErr != nil || active {
 		return regErr
@@ -439,11 +446,8 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return "", err
 	}
-	// Until head is staged, it may be on the VM's disk alone: cleanup keeps
-	// that disk while what the VM reported is not what is staged. git keeps
-	// no ref to an object it lacks, so this is a file.
-	if err = os.WriteFile(filepath.Join(store, vmReportedFile), []byte(head+"\n"), 0o600); err != nil {
-		return "", fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
+	if err = recordVMHead(run, store, head); err != nil {
+		return "", err
 	}
 	have, err := e.refTip(ctx, repo, ref)
 	if err != nil {
@@ -524,11 +528,16 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// staged in the store, which a stopped VM's later publish reads.
 	if err = e.fetchVMObjects(ctx, run, meta, store, []string{head}, haves, maxVMHistoryBytes); err != nil {
 		if errors.Is(err, errPackTooLarge) {
-			// No copy can bring this HEAD, so cleanup does not wait for it.
+			// No copy can bring this HEAD: a publish of what is staged does
+			// not wait for it, and cleanup keeps the disk for it.
+			err = fmt.Errorf("gitengine: session %s: %w: its new commits are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, maxVMHistoryBytes, err)
+			if markErr := os.WriteFile(filepath.Join(store, vmCopyRefusedFile), []byte(err.Error()), 0o600); markErr != nil {
+				return "", errors.Join(err, fmt.Errorf("gitengine: record the refused copy of session %s: %w", run, markErr))
+			}
 			if rmErr := os.Remove(filepath.Join(store, vmReportedFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return "", fmt.Errorf("gitengine: forget the HEAD session %s reported: %w", run, rmErr)
 			}
-			return "", fmt.Errorf("gitengine: session %s: %w: its new commits are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, maxVMHistoryBytes, err)
+			return "", err
 		}
 		return "", err
 	}

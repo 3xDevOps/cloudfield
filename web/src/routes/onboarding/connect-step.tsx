@@ -145,6 +145,8 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
   const route = picked ?? (handed || (another && status?.edge_url) ? 'relay' : 'tailscale')
   const relay = choosing ? route === 'relay' : handedClaim || joining
 
+  // The saved link says nothing about whether its server answers.
+  const down = useStore((st) => st.unreachable !== null) && success === null && edgeLinked === null
   const member = success?.member ?? edgeLinked?.member
   const pending = member?.pending === true
   const summary = success ? (
@@ -187,7 +189,7 @@ export function ConnectStep({ client, caps, another, onNext }: { client: Api; ca
         </Callout>
       )}
       {connected && (
-        <Callout tone={pending ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : 'Connected'}>
+        <Callout tone={pending || down ? 'needs-you' : 'done'} title={pending ? 'Waiting for an admin to approve you' : down ? 'Linked, but not answering' : 'Connected'}>
           {summary}
           {pending && member && (
             <> An admin approves you from <strong>Needs you</strong>, or runs <Code>cloudfield member approve {member.id}</Code>; then click Continue.</>

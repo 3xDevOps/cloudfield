@@ -163,7 +163,7 @@ func mountCheckouts(mounts []guest.CheckoutMount) error {
 	if len(mounts) == 0 {
 		return nil
 	}
-	if err := mountVolume(guest.VolumeData, dataRoot); err != nil {
+	if err := mountVolume(guest.VolumeData, dataRoot, nil); err != nil {
 		return fmt.Errorf("mount the data volume: %w", err)
 	}
 	if err := os.MkdirAll(gitDir, 0o700); err != nil {

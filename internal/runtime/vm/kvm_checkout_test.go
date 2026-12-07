@@ -726,6 +726,10 @@ func TestKVMPreparedCheckoutDiskOutlivesItsLastCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The session's final commit, as finalize makes it, lets its checkout go.
+	if _, err = h.git.CommitAll(t.Context(), domain.RunID(prefix+"-a"), "aether: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err = h.e.destroy(t.Context(), prefix+"-a"); err != nil {
 		t.Fatal(err)
 	}
