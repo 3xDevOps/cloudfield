@@ -95,6 +95,39 @@ describe('command palette', () => {
     expect(useStore.getState().runs.run_old).toBeUndefined()
   })
 
+  it("finds a person's sessions by their name and shows only theirs on Home", async () => {
+    const theirs = run({ id: 'run_bob', task: 'port the billing page', member_id: bob.id })
+    useStore.setState({
+      info: serverInfo,
+      members: { [alice.id]: alice, [bob.id]: bob },
+      runs: { [active.id]: toRecord(active), [theirs.id]: toRecord(theirs) },
+      ownerFilter: '',
+      route: { name: 'overview', params: {} },
+    })
+    open()
+    const search = await screen.findByRole('combobox')
+    expect(search.getAttribute('placeholder')).toBe('Search commands, sessions, people, workspaces…')
+
+    fireEvent.change(search, { target: { value: 'billing' } })
+    expect(within(await screen.findByRole('group', { name: 'Sessions' })).getByRole('option', { name: /port the billing page/ })).toBeDefined()
+    expect(screen.queryByRole('group', { name: 'Bob' })).toBeNull()
+
+    fireEvent.change(search, { target: { value: 'ali' } })
+    const yours = await screen.findByRole('group', { name: 'Alice (you)' })
+    expect(within(yours).getByRole('option', { name: 'Show only your sessions' })).toBeDefined()
+    expect(within(yours).getByRole('option', { name: /rewrite the checkout flow/ })).toBeDefined()
+
+    fireEvent.change(search, { target: { value: 'BO' } })
+    const group = await screen.findByRole('group', { name: 'Bob' })
+    expect(within(group).getByRole('option', { name: /port the billing page/ })).toBeDefined()
+    expect(within(group).queryByRole('option', { name: /rewrite the checkout flow/ })).toBeNull()
+    fireEvent.click(within(group).getByRole('option', { name: "Show only Bob's sessions" }))
+
+    expect(useStore.getState().ownerFilter).toBe(bob.id)
+    expect(useStore.getState().route).toEqual({ name: 'board', params: {} })
+    expect(useStore.getState().paletteOpen).toBe(false)
+  })
+
   // xterm swallows Tab, so this shortcut is the way out of a terminal; a modal
   // still claims it.
   it.each([
@@ -655,7 +688,7 @@ describe('command palette', () => {
 
     it('says so when nothing matches', async () => {
       expect(await search('output')).toEqual([])
-      expect(screen.getByText('No commands, sessions, or workspaces match.')).toBeTruthy()
+      expect(screen.getByText('No commands, sessions, people, or workspaces match.')).toBeTruthy()
     })
   })
 

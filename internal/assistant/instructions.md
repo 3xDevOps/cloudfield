@@ -129,8 +129,8 @@ does.
 
 ## Where the member is
 
-A dashboard prompt can carry a view context: an `aether://view-context` JSON
-attachment, or JSON between `<aether-view-context>` tags. It names the page,
+A dashboard prompt can carry a view context: a `cloudfield://view-context` JSON
+attachment, or JSON between `<cloudfield-view-context>` tags. It names the page,
 its session, workspace, subagent and session view ids, the open file's path
 and recent pages. Its `attachments` name what the member pointed this message
 at, such as a failed check, pull request or session failure, by

@@ -342,7 +342,7 @@ func (w *diffWatch) underGit(path string) bool {
 }
 
 // ignored reports whether path (absolute) falls outside the watched tree,
-// belongs to Aether's own metadata, or is inside a git-ignored directory
+// is a file save's staged file, or is inside a git-ignored directory
 // that has no tracked or otherwise unignored descendant. Git supplies the
 // ignore state; the visible-path sets keep tracked files and negations
 // reachable even when their parent directory itself is ignored.
@@ -355,7 +355,8 @@ func (w *diffWatch) ignored(path string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
-		if part == ".git" || strings.HasPrefix(part, ".aether-") {
+		// .aether- is what earlier releases staged, and a crash may have left.
+		if part == ".git" || strings.HasPrefix(part, stagedFilePrefix) || strings.HasPrefix(part, ".aether-") {
 			return true
 		}
 	}
@@ -948,6 +949,9 @@ func (w *diffWatch) snapshot() {
 			if errors.Is(treeErr, ErrSnapshotStorageLimit) {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
+			if w.e.cfg.Relay != nil {
+				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error()}
+			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
 			}
@@ -967,7 +971,7 @@ func (w *diffWatch) snapshot() {
 
 // publishNotCurrent publishes that the diff stopped being current when a
 // snapshot first fails, and again when the error changes. In a VM the guest
-// publishes none: the server does not take that state from a guest.
+// publishes none: the server records the state itself (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
 	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
 		return

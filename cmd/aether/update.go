@@ -140,7 +140,7 @@ func runUpdate(args []string) error {
 		_, _ = fmt.Fprintln(os.Stderr, "warning:", err)
 	}
 	if len(replaced) > 1 {
-		fmt.Printf("aether-server on disk is now %s; the running server keeps its old version until you restart it: sudo systemctl restart %s\n", *tag, serverunit.RestartName())
+		fmt.Printf("cloudfield-server on disk is now %s; the running server keeps its old version until you restart it: sudo systemctl restart %s\n", *tag, serverunit.RestartName())
 		if offerSysbox(ctx, "/etc/os-release", dockerRuntimes) {
 			fmt.Println("Let agents use Docker inside sessions: sudo cloudfield-server sysbox install (or Settings → Server in the dashboard)")
 		}
@@ -252,7 +252,7 @@ func checkServerSchema(ctx context.Context, base, tag, self string) error {
 		return err
 	}
 	if m.StoreSchema < store.SchemaVersion() {
-		return fmt.Errorf("refusing to install aether-server %s: it knows store schema %d and this build's server migrates the database to schema %d",
+		return fmt.Errorf("refusing to install cloudfield-server %s: it knows store schema %d and this build's server migrates the database to schema %d",
 			tag, m.StoreSchema, store.SchemaVersion())
 	}
 	return nil

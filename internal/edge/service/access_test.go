@@ -412,7 +412,7 @@ func TestEdgeKeyPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close() //nolint:errcheck // test cleanup
-	first, err := loadKey(dir, store)
+	first, err := loadKey(dir, "cloudfield-edge", store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,14 +423,14 @@ func TestEdgeKeyPersists(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("key file mode = %04o, want 0600", info.Mode().Perm())
 	}
-	second, err := loadKey(dir, store)
+	second, err := loadKey(dir, "cloudfield-edge", store)
 	if err != nil || !first.Equal(second) {
 		t.Fatalf("reloaded key differs: %v", err)
 	}
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadKey(dir, store); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+	if _, err := loadKey(dir, "cloudfield-edge", store); err == nil || !strings.Contains(err.Error(), "chmod 600") {
 		t.Errorf("world-readable key loaded: %v", err)
 	}
 
@@ -441,7 +441,7 @@ func TestEdgeKeyPersists(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadKey(dir, store); err == nil || !strings.Contains(err.Error(), "aether-edge restore --key") {
+	if _, err := loadKey(dir, "cloudfield-edge", store); err == nil || !strings.Contains(err.Error(), "cloudfield-edge restore --key") {
 		t.Errorf("a missing key beside accounts: %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -512,7 +512,7 @@ func TestLimiterFullTableAdmitsNewAddresses(t *testing.T) {
 // device token: both are refused with the reason and the command that removes
 // the account, and the browser can then sign in with GitHub.
 func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(c *Config, _ *fakeProvider) { c.Command = "cloudfield-edge" })
 	b := signedInBrowser(t, h)
 	tok := approvedDevice(t, h, b)
 	db, err := sql.Open("sqlite", "file:"+url.PathEscape(filepath.Join(h.dataDir, "edge.db"))+"?_pragma=busy_timeout(5000)")
@@ -524,7 +524,7 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	const reason = `sign-in provider "google" is not supported: Cloudfield signs in with GitHub only; ` +
-		`this edge's operator removes the account with: aether-edge accounts delete google:1`
+		`this edge's operator removes the account with: cloudfield-edge accounts delete google:1`
 
 	if status, msg := h.apiCall(t, http.MethodGet, edgeproto.PathServers, tok.Token, nil, nil); status != http.StatusForbidden || !strings.Contains(msg, reason) {
 		t.Errorf("device token of a Google account: %d %q", status, msg)

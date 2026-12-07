@@ -114,7 +114,7 @@ func (s *Scheduler) developmentState() *developmentState {
 	defer s.developmentMu.Unlock()
 	if s.development == nil {
 		d := &developmentState{locks: make(map[domain.RunID]*sync.Mutex), reserved: make(map[domain.RunID]bool), sweepFailures: make(map[string]string)}
-		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), s.browserRuntime(), browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 1 << 30})
+		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), s.browserRuntime(), browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 3 << 29})
 		s.development = d
 	}
 	return s.development

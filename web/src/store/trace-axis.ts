@@ -129,15 +129,18 @@ export interface AxisMark {
 const tickSpacing = 72
 const labelRoom = 52
 
+/** At most the room a tick's label takes: its inset and 8px a character. */
+function labelWidth(mark: AxisMark): number {
+  return 6 + mark.label.length * 8
+}
+
 /** The label of a break, after it: an open one reads its length as of the last axis change. */
 export function gapLabel(gap: Gap): string {
   return gap.unknown ? 'Not loaded' : `${roughDuration(gap.to - gap.from)} idle`
 }
 
-/** Tick labels in elapsed run time inside each active stretch in view, and a label after each break, kept apart. */
-export function axisMarks(axis: Axis, from: number, to: number, pxPerMs: number): AxisMark[] {
-  const step = ladder.find((candidate) => candidate * pxPerMs >= tickSpacing) ?? ladder.at(-1)!
-  const low = from - labelRoom / pxPerMs
+/** Ticks at each step inside each active stretch from `low` to `to`, and a label after each break, in axis order. */
+function candidateMarks(axis: Axis, low: number, to: number, step: number): AxisMark[] {
   const marks: AxisMark[] = []
   const pieces: Interval[] = []
   let at = axis.start
@@ -160,15 +163,38 @@ export function axisMarks(axis: Axis, from: number, to: number, pxPerMs: number)
   })
   const lastGap = axis.gaps.at(-1)
   if (lastGap?.open) marks.push({ a: axisAt(axis, lastGap.from) + axis.breakMs, label: gapLabel(lastGap), kind: 'break' })
-  const kept: AxisMark[] = []
-  for (const mark of marks) {
-    if (mark.a < low || mark.a > to) continue
-    const previous = kept.at(-1)
-    if (previous && (mark.a - previous.a) * pxPerMs < labelRoom) {
-      if (mark.kind === 'tick') continue
-      kept.pop()
+  return marks.filter((mark) => mark.a >= low && mark.a <= to)
+}
+
+/**
+ * Tick labels in elapsed run time inside each active stretch in view, and a label after each break, kept apart.
+ * A track too narrow for two ticks at the usual spacing labels only ticks inside it, kept apart by their labels'
+ * width, at the widest step that fits twice and still keeps two; its breaks show as bands alone.
+ */
+export function axisMarks(axis: Axis, from: number, to: number, pxPerMs: number): AxisMark[] {
+  if ((to - from) * pxPerMs >= 2 * tickSpacing) {
+    const step = ladder.find((candidate) => candidate * pxPerMs >= tickSpacing) ?? ladder.at(-1)!
+    const kept: AxisMark[] = []
+    for (const mark of candidateMarks(axis, from - labelRoom / pxPerMs, to, step)) {
+      const previous = kept.at(-1)
+      if (previous && (mark.a - previous.a) * pxPerMs < labelRoom) {
+        if (mark.kind === 'tick') continue
+        kept.pop()
+      }
+      kept.push(mark)
     }
-    kept.push(mark)
+    return kept
   }
-  return kept
+  const steps = ladder.filter((candidate) => candidate <= (to - from) / 2).reverse()
+  let most: AxisMark[] = []
+  for (const step of steps.length > 0 ? steps : [ladder[0]!]) {
+    const kept: AxisMark[] = []
+    for (const mark of candidateMarks(axis, from, to, step)) {
+      const previous = kept.at(-1)
+      if (mark.kind === 'tick' && (!previous || (mark.a - previous.a) * pxPerMs >= labelWidth(previous))) kept.push(mark)
+    }
+    if (kept.length >= 2) return kept
+    if (kept.length > most.length) most = kept
+  }
+  return most
 }

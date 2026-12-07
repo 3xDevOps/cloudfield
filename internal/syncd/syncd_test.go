@@ -312,7 +312,7 @@ func TestNewValidatesAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := d.cfg
-	if c.User != "aether" || c.Remote != "aether" || c.BaseBranch != "main" || c.GitPath != "git" {
+	if c.User != "cloudfield" || c.Remote != "aether" || c.BaseBranch != "main" || c.GitPath != "git" {
 		t.Errorf("defaults = %+v", c)
 	}
 	if c.PushInterval <= 0 || c.CatchupInterval <= 0 {

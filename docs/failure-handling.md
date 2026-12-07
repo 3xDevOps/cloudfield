@@ -10,6 +10,12 @@ While it is live its status is `running` or `needs-attention`; when it ends it
 is `completed`, `failed`, `interrupted`, `merged` or `abandoned`. The reason
 shown beside the status says why it is there.
 
+On the server this guide types `cfd-server`; where it is not found, type
+`cloudfield-server`, the same command. Where the output quoted here says
+`cfd-server`, a host without that link says `cloudfield-server`, and an
+older release, such as v0.10.0, `aether-server`
+([Old names](install.md#old-names)).
+
 ## What happens when
 
 | When | What you see | What Cloudfield does | What you do |
@@ -29,7 +35,7 @@ shown beside the status says why it is there.
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
 | The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
-| An agent update fails, or the vendor is unreachable | Timeline note `could not update <agent> from <version>: the updater exited <code>: <output>`. | Launches whatever is installed without waiting for the update. Tries again from that home after 15 minutes. | Usually nothing. `sudo cloudfield-server config set agent-update false` turns updates off. |
+| An agent update fails, or the vendor is unreachable | Timeline note `could not update <agent> from <version>: the updater exited <code>: <output>`. | Launches whatever is installed without waiting for the update. Tries again from that home after 15 minutes. | Usually nothing. `sudo cfd-server config set agent-update false` turns updates off. |
 | An agent update an older Cloudfield interrupted left the agent's npm package missing | The launch that starts the repair may not find the agent. | Restores the copy in `~/.local/lib/.<agent>-update.*/previous` in the background, before contacting npm. | Launch again. The next launch finds the agent. |
 | An SSH connection drops during an attach | The dashboard's terminal reconnects. `cfd attach` and `cfd terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
 | A `cfd forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cfd forward <run-id|terminal> <port>` again. |
@@ -44,8 +50,8 @@ shown beside the status says why it is there.
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
-| `sudo cloudfield-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cfd-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
+| `sudo cfd-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
 A lost connection does not prove that a command failed. Before you retry
@@ -315,32 +321,34 @@ woken, which is inexact for unread mail from another session.
 
 ### Review
 
-A reported success puts the session up for review. A box above the message
-box on the session page says what is true of its work, such as **Finished ·
-pull request merged** or **Finished · commits not in a merged pull request**,
-lists what closing affects, and offers the close that fits:
+A reported success puts the session up for review. A row above the message
+box on the session page says what is true of its work and names what closing
+affects, such as **Finished · merged into main** or **Finished · commits not
+merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
-  the branch and keeps the container like **Close**. The box offers it when
-  the close affects nothing it would have to list.
-- **Close as merged** is offered instead when a merged pull request holds the
-  session's last commit and none of its pull requests is still open; it
-  records the session as `merged`.
+  the branch and keeps the container like **Close**. The row offers it when
+  the close affects nothing it would have to name.
+- **Close as merged** is offered instead when the session's work is merged
+  and none of its pull requests is still open; it records the session as
+  `merged`. The server reads that from its own copy of the repository, so a
+  pull request the agent opened and merged itself with `gh` counts.
 - **Close anyway** is whichever of those two closes applies, offered when the
-  box lists something the close affects. The list is in the box, so no second
-  question follows.
+  row names something the close affects. It closes on the click when the row
+  names only an open pull request or unmerged commits; anything else asks in
+  a dialog that lists it.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
   accepts it, the session's Chat view opens with the composer focused so you
   can say what is left.
 - **Review later** keeps the session open and in review without a new
-  notification; the box keeps one row, "Kept for later" with the same fact,
-  and **Review now** to open it again.
+  notification; the row reads "Kept for later" with the same fact, and
+  **Review now** to open it again.
 
-Anyone who may close the session sees the box: an admin, the owner, or a
+Anyone who may close the session sees the row: an admin, the owner, or a
 collaborator where the workspace lets members steer each other's unprotected
 sessions. On a teammate's session it names the owner and says the close is
-recorded in your name. After the close the box becomes a strip with
+recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
@@ -352,12 +360,13 @@ Closing a session that others still depend on asks first. **Close session…**,
 **Mark complete**, **Open in Standard** and `cfd close` read
 `run.close_check` ([local-gateway.md](local-gateway.md#independent-execution-and-input-state))
 and list what the close affects: protection, an open pull request, commits that
-may not be merged, mail from other sessions, sessions waiting for this one to
+are not merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
-actions menu) and Cancel holds the focus. The box on the session page lists
-the same warnings itself. A check that fails shows its error and
+actions menu) and Cancel holds the focus. The row on the session page names
+the same warnings itself and asks only over those other than an open pull
+request or unmerged commits. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
@@ -780,9 +789,9 @@ sudo sqlite3 -readonly /var/lib/aether/aether.db \
 To return them to the filesystem, rebuild the file with the server stopped:
 
 ```sh
-sudo systemctl stop aether-server
+sudo systemctl stop cloudfield-server
 sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
-sudo systemctl start aether-server
+sudo systemctl start cloudfield-server
 ```
 
 The server never runs `VACUUM` itself, because of what it costs:
@@ -1114,7 +1123,7 @@ and gives each Docker command five seconds:
 
 ```sh
 umask 077
-capture=$(mktemp /tmp/aether-capture.XXXXXX)
+capture=$(mktemp /tmp/cloudfield-capture.XXXXXX)
 {
   date -Is
   systemctl show aether-server docker -p Id -p MainPID -p TasksCurrent -p TasksMax \
@@ -1282,8 +1291,11 @@ When an accepted commit exists, the CLI prints a one-off retry from it:
 
 ```text
 retry from cached <commit> with:
-  aether session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
+  cfd session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
 ```
+
+On Windows the line starts with `aether`: `cfd.cmd` would pass your task
+through `cmd.exe`, which expands `%` and splits at `&`.
 
 `--cached-base` applies to that launch only, and is refused when the base has
 moved since. To repair the mirror itself (admins):
@@ -1325,12 +1337,12 @@ mirror is failing.
 
 ## What the server did for want of memory or disk
 
-`cloudfield-server status`, run on the server, prints the machine as the
+`cfd-server status`, run on the server, prints the machine as the
 server measures it before it starts or wakes a session, and what it did when
 it was short:
 
 ```sh
-sudo cloudfield-server status
+sudo cfd-server status
 ```
 
 ```
@@ -1419,7 +1431,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 | `vm-time` | Written about once a minute while session VMs are awake | `awake`: `waited_seconds` is the time session VMs were awake or frozen, summed over the VMs, counted every 5 seconds as the fewer of that count and the one before | |
 
 `vm-time awake` is not logged, and `server.capacity` and
-`cloudfield-server status` do not list it with the counters:
+`cfd-server status` do not list it with the counters:
 `server.capacity` gives it as `awake_vm_seconds_day` and
 `awake_vm_seconds_fortnight`. Divide another counter by that / 3600, when it is there, for a
 rate per hour of awake VM: the seconds frozen (`freeze thawed`) or the saves
@@ -1787,7 +1799,7 @@ and the `base_guest_*` fields are the parts of `base_guest`:
 | `base_guest_forget` | VM | Stopping the VM's diff watch and deleting its snapshot store. |
 | `base_guest_checkout` | VM | `git checkout -B` at the launch's commit, which writes the files that differ. |
 | `base_guest_attributes` | VM | Checking every file out again. Only when a `.gitattributes` differs between the two commits. |
-| `base_guest_identity` | VM | Setting `origin/<base branch>` and `aether.base` and recording the checkout's new identity. |
+| `base_guest_identity` | VM | Setting `origin/<base branch>` and `cloudfield.base` and recording the checkout's new identity. |
 | `base_guest_watch` | VM | Starting the VM's diff watch. |
 | `base_history` | Server | Deleting the pins and the snapshot store of the old base. |
 | `base_ref` | Server | Moving the spare's hidden ref and rewriting its metadata. |
@@ -2026,7 +2038,7 @@ open files` means the instance limit, or the server's own file descriptors.
 
    ```sh
    printf 'fs.inotify.max_user_instances = 1024\nfs.inotify.max_user_watches = 1048576\n' |
-     sudo tee /etc/sysctl.d/90-aether-inotify.conf
+     sudo tee /etc/sysctl.d/90-cloudfield-inotify.conf
    sudo sysctl --system
    ```
 
@@ -2157,8 +2169,8 @@ session](#relaunching-a-closed-session)). `--run-container-ttl` and
 `--checkout-ttl` work as before for sleeping sessions.
 
 To keep every session awake, run
-`sudo cloudfield-server config set run-sleep-after 0`, then
-`sudo systemctl restart aether-server`. Any other duration, such as `2h`,
+`sudo cfd-server config set run-sleep-after 0`, then
+`sudo systemctl restart cloudfield-server`. Any other duration, such as `2h`,
 changes the idle time the same way, for containers and VMs alike. There is
 no dashboard setting.
 
@@ -2374,7 +2386,7 @@ session's VM; it stays running run=<id>`: a wake resumes it, and the memory
 guard saves it once the host is short of memory and the disk has room.
 Until then the dashboard and `cfd sessions <session-id>` word it as
 kept in memory with every process, and
-`cloudfield-server status` counts it under `asleep in memory`. A
+`cfd-server status` counts it under `asleep in memory`. A
 stop cuts short a wake still running and leaves its session asleep: with
 its saved state, or, once the restore has resumed the guest, with its VM
 running, which the next server saves again, or wakes if the memory guard
@@ -2610,39 +2622,69 @@ symlink, is removed together with its recorded history: that history is read
 through the checkout.
 
 While the checkout is there, git reads its objects from
-`checkouts/<run-id>.diffsnap/checkout-reader/objects/`, which the server
-brings up to date before each read with hard links to the checkout's object
-files. A file it cannot hard-link, as when the checkout is on another
-filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
-the server's user does not own, it copies into `checkout-reader/copies/`,
-once per file however many names the file has; each copy needs what it
-still has to write plus 128 MiB free on that disk beyond other writes in
-progress. Otherwise snapshots, diffs and publishes of the session fail with
-`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
-free`; free space on that disk and the next one succeeds. Unused copies
-leave the reader before anything is copied. Files the checkout no longer
-holds leave after what it holds now is in place. A pack the update saw is
-kept even if the checkout dropped it since, and a loose object the
-checkout no longer holds is dropped only while the checkout's packs are
-still the ones the update linked, so a git reading the reader meanwhile
-finds every object the checkout's history needs; what is kept leaves on a
-later update. When the disk refuses a copy they leave at once and the
-operation fails, and a git reading the reader then may not find every
-object. One update, with
-its wait for another update of the same session, stops after 30 seconds,
-failing that operation, and the next goes on from there, inside a copy too.
+`checkouts/<run-id>.diffsnap/checked-objects/objects/`, which the server
+brings up to date before each read. No object reaches git before the server
+checks it. A loose object is copied once it hashes to its name, and the new
+ones are packed together and indexed. A pack with the same bytes as a pack
+of the workspace repository is linked from the repository with that pack's
+own index; any other is indexed again with `git index-pack`, never reading
+the checkout's `.idx`, `.rev` or `.bitmap`. The check is `git fsck
+--strict` of the new objects alone. With git 2.43 it refuses `nulInHeader`,
+`unterminatedHeader`, `badObjectSha1`, `badParentSha1`, `badTree`,
+`badTreeSha1`, `badType`, `duplicateEntries`, `missingAuthor`,
+`missingCommitter`, `missingObject`, `missingTag`, `missingTagEntry`,
+`missingTree`, `missingType`, `missingTypeEntry`, `multipleAuthors`,
+`treeNotSorted`, `unknownType`, `emptyName`, `fullPathname`, `hasDot`,
+`hasDotdot`, `hasDotgit`, `nullSha1` and `largePathname`, and an object git
+cannot read. It ignores the rest: the lookups of objects another names
+(`gitmodulesMissing`, `gitattributesMissing`), so packs from a shallow
+fetch, a partial clone or `git fetch --filter` are taken, and the checks of
+dates, time zones, names, emails, file modes, `.gitmodules` and
+`.gitattributes`, unless the workspace sets them ([teams.md](teams.md)); a
+git that lacks some, as 2.34 lacks the `.gitattributes` ones, skips them. A
+read that needs an object no store holds fails with git's error. A refused
+object fails that session's reads with `the server refused an object of the
+checkout: <git's error>` until its file changes or goes. Checks run apart
+from reads, one at a time per session and at most one per four CPUs on the
+server (at least one), each with one thread, in the order asked; a session
+asking again waits behind every session already waiting. A pack's check
+stops after 45 seconds plus a second per 25 KiB of the pack, at most 15
+minutes, which refuses the pack with `the check of the <n>-byte pack passed
+its <limit> limit` until it changes. A pack's check is not bound by a
+read's deadline and runs once; for 5 seconds from its start reads wait for
+it, then they fail with `the session's objects are being checked; try again
+when the check ends` until it ends. Evidence capture and checkout removal,
+which hold every session's operations, check nothing themselves and fail at
+once with that error on an object not yet checked. Cleanup that meets a
+refused object, or one not yet checked, keeps the checkout as for
+unpublished commits, with `keep the checkout of session <run-id>: <the
+error>` as its reason. Each copy, and each pack indexed, needs its size
+plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
+publishes fail with `snapshot input exceeds storage limit: the disk of
+<folder> has <n> bytes free`; free space on that disk and the next one
+succeeds. Files the checkout no longer holds leave after what it holds now
+is in place. A pack the update saw is kept even if the checkout dropped it
+since, and a loose object the checkout no longer holds is dropped only
+while the checkout's packs are still the ones the update took, so a git
+reading the reader meanwhile finds every object the checkout's history
+needs; what is kept leaves on a later update. When the disk refuses a copy
+they leave at once and the operation fails, and a git reading the reader
+then may not find every object. One update, with its wait for another
+update of the same session, stops after 30 seconds, failing that
+operation, and the next goes on from there. The reader of an earlier
+version, `checkout-reader/`, is removed on the session's next read.
 Removing a session's checkout or history waits for its reads and its
 reader update in progress only until the removal's own deadline, then fails
 with `wait for the reads of the index copies of session <run-id>: context
 deadline exceeded` or `wait for the checkout reader of session <run-id>:
-context deadline exceeded` and leaves what it had not yet removed; the next removal finishes it. A file
-with as many names as its filesystem allows (`too many links`) and an
-`objects/pack` of more than 65,536 files fail the operation with that
-error. An object file the server cannot open without waiting fails it with
-`gitengine: the session holds a file lease on <path in .git/objects>; it was
-left out of the server's copy for this pass`. At start the server points each
+context deadline exceeded` and leaves what it had not yet removed; the next
+removal finishes it. An `objects/pack` of more than 65,536 files fails the
+operation with that error. A loose object file the server cannot open
+without waiting fails it with `gitengine: the session holds a file lease on
+<path in .git/objects>; it was left out of the server's copy for this
+pass`. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's
-`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. An
+`.git/objects`, as an earlier version wrote it, at `checked-objects/`. An
 alternates file it cannot read is logged as `gitengine: cannot read the
 alternates of a diff history` and left as it is. When it cannot rewrite one
 that names the checkout it logs `gitengine: cannot point a diff history at
@@ -2683,6 +2725,16 @@ with no history line. When the error is `Permission denied` for an object
 under `checkouts/<run-id>/.git/objects/` or
 `checkouts/<run-id>.diffsnap/objects/`, make that file readable to the
 server's user and the next retry finishes.
+A container session whose final commit failed, in its own repository or an
+extra one, holds those changes in the checkout alone, so cleanup keeps all
+the session's checkouts while that failure is recorded, before it captures
+evidence, failing with `scheduler: checkout gc: the final commit of <key>
+failed, so its changes are not committed:` and git's error, or with
+`scheduler: checkout gc: read whether a final commit failed:` and the error
+when the server cannot read that record. The session's page keeps showing
+the failed commit. Once the hourly retry, or **Publish again**, commits and
+publishes the changes, the next cleanup goes ahead. A failed commit of a
+repository whose workspace was deleted keeps nothing.
 For a session VM, the removal first ends the session's diff watch, which
 sends the checkout's last changes, then decides. A running VM is asked for
 its HEAD, which is copied to the server and published first; an error
@@ -2703,13 +2755,15 @@ kept with that error until the VM reports another HEAD. The first time after a s
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. The server also keeps that error, cut to 2 KiB,
 with the session, one per repository whose checkout it keeps, until a
-removal succeeds or the session is deleted; the dashboard does not show it
-yet. Deleting the session frees such a disk.
+removal succeeds, noted `Cloudfield removed the checkout it kept for
+branch <branch>.`, or the session is deleted. The session's page shows it in
+a **Branch not published** box, and `cloudfield sessions <session-id>` on an
+`unpublished` line, without **Publish again**: only cleanup tries it
+again. Deleting the session frees such a disk.
 
 A kept disk whose VM is gone, so that no boot can publish it, holds the
 only copy of the work that never reached the server. Cleanup tries it again
-and keeps it until the session is deleted; showing it in the dashboard and
-retrying it from there follows in #2377. The disk is
+and keeps it until the session is deleted. The disk is
 `<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
 prepared disk, with the checkout in `checkout/`
 ([vm-guest.md](vm-guest.md#checkouts)). An admin copies its commits out
@@ -2962,12 +3016,12 @@ applies to it as well. **Free sandbox…** frees one sooner.
 
 ## Tuning
 
-`cloudfield-server serve` reads these from `/etc/aether/server.conf`. Set one by
+`cfd-server serve` reads these from `/etc/aether/server.conf`. Set one by
 its flag name, then restart. For durations and ceilings, `0` means the default.
 
 ```sh
-sudo cloudfield-server config set stall-threshold 20m
-sudo systemctl restart aether-server
+sudo cfd-server config set stall-threshold 20m
+sudo systemctl restart cloudfield-server
 ```
 
 | Flag | Default | What it changes | When to change it |
@@ -3028,8 +3082,10 @@ minutes without streaming a thought parks at the short limit and returns to
 `running` with its next update. A resume or a server restart starts the quiet
 time over.
 
-Cloudfield restarts nothing on its own. The session's Chat view shows the
-agent's last progress, the phase and the connection, and offers:
+Cloudfield restarts nothing on its own. The session's Chat view shows
+**Possibly stalled** and the reason on one row above the message box, with
+the agent's last progress, the phase and the connection behind the row's
+arrow. The row offers:
 
 - **Stop turn** cancels the turn. It costs nothing.
 - **Open trace** opens the turn's model calls and tool calls.

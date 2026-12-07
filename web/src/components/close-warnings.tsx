@@ -18,6 +18,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { cn, focusRingShown } from '@/lib/utils'
 import { closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { useCommandRunner } from '@/lib/commands'
+import { useReturnFocus } from '@/lib/hooks'
 import { runLabel } from '@/lib/status'
 import type { CloseOutcome, CloseWarning, CloseWarningKind, Run, RunCloseCheck } from '@/lib/types'
 import { useStore } from '@/store'
@@ -55,7 +56,7 @@ const icons: Record<CloseWarningKind, typeof Lock> = {
 /** The height a confirmation without its own scrolling body gives the warnings, so its buttons stay in view. */
 export const warningScroll = 'max-h-[min(50dvh,24rem)] overflow-y-auto'
 
-const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
+export const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
 
 /** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. acknowledges: the close sends the boot error it shows (closeAcknowledges). */
 export function CloseWarnings({ check, run, onLeave, className, acknowledges = false }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string; acknowledges?: boolean }) {
@@ -240,6 +241,7 @@ export function CloseConfirmation() {
   const run = useStore((s) => (pending ? s.runs[pending.check.run_id] : undefined))
   const dismiss = useStore((s) => s.dismissCloseConfirmation)
   const perform = useCommandRunner()
+  const returnFocus = useReturnFocus()
   const gone = Boolean(pending && !run)
   useEffect(() => {
     if (gone) dismiss()
@@ -247,16 +249,16 @@ export function CloseConfirmation() {
   if (!pending || !run) return null
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) dismiss() }}>
-      <AlertDialogContent className="max-w-[min(480px,calc(100%-2rem))]">
+      <AlertDialogContent {...returnFocus} className="max-w-[min(480px,calc(100%-2rem))]">
         <AlertDialogHeader className="min-w-0">
           <AlertDialogTitle>Close this session anyway?</AlertDialogTitle>
           <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>
           <AlertDialogDescription>
-            {pending.command.label}: records it as {pending.outcome} and closes the session.
+            {pending.description ?? <>{pending.command.label}: records it as {pending.outcome} and closes the session.</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">
-          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
+          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} acknowledges={pending.outcome === 'merged'} />
         </div>
         <AlertDialogFooter className="flex-col sm:flex-row">
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}

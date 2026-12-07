@@ -1229,7 +1229,7 @@ near each, and check:
 
 | Check | How |
 | --- | --- |
-| Each server chose the relay near it | `sudo cloudfield-server edge status` on each server: the `regional` line |
+| Each server chose the relay near it | `sudo cfd-server edge status` (`cloudfield-server` where `cfd-server` is not found) on each server: the `regional` line |
 | A connection goes through the relay | `sudo -u aether-edge aether-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
 | The relay sees client addresses, over IPv4 and IPv6 | The `curl -4` and `curl -6` check of [Regional relays](edge.md#regional-relays) |
 | A stopped relay costs one fallback | `sudo docker compose stop` on the relay's host, then connect: the client prints the two fallback lines once; 20 seconds later `relays list` shows the relay `down` and a new client connects without them |
@@ -1712,7 +1712,7 @@ runs every package that has them:
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
 `qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
 `virtiofsd` at `/usr/libexec/virtiofsd`, systemd, iptables and network
-access to pull images. `sudo cloudfield-server vm install --vm-kernel
+access to pull images. `sudo cfd-server vm install --vm-kernel
 dist/aether-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
 installs all but `xfsprogs` the way a server does, as CI's `kvm` job does.
 `vm install` refuses a data directory that is not on XFS with reflink,
@@ -1722,7 +1722,7 @@ as `--data-dir`:
 
 ```sh
 truncate -s 1G data.xfs && mkfs.xfs -q -m reflink=1 data.xfs
-sudo mkdir /mnt/aether-data && sudo mount -o loop data.xfs /mnt/aether-data
+sudo mkdir /mnt/cloudfield-data && sudo mount -o loop data.xfs /mnt/cloudfield-data
 ```
 
 Session VMs need their data directory on XFS with reflink
@@ -1810,10 +1810,10 @@ make one first:
 
 ```sh
 truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
-sudo mkdir /mnt/aether-kvm && sudo mount -o loop kvm.xfs /mnt/aether-kvm
+sudo mkdir /mnt/cloudfield-kvm && sudo mount -o loop kvm.xfs /mnt/cloudfield-kvm
 ```
 
-Then, with `AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine`:
+Then, with `AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
@@ -1824,7 +1824,7 @@ scp -r kvm <host>:
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
   AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine \
+  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine \
   AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
 ```
 

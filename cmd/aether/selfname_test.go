@@ -73,8 +73,8 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 	for _, tc := range []struct {
 		layout, path, name, also string
 	}{
-		{"cfd and cloudfield ours, first on PATH", dir, "cfd", "aether and cloudfield still work in place of cfd\n"},
-		{"another cloudfield first on PATH", other("cloudfield") + sep + dir, "cfd", "aether still works in place of cfd\n"},
+		{"cfd and cloudfield ours, first on PATH", dir, "cfd", "cloudfield still works in place of cfd\n"},
+		{"another cloudfield first on PATH", other("cloudfield") + sep + dir, "cfd", ""},
 		{"another cfd first on PATH", other("cfd") + sep + dir, "cloudfield", ""},
 		{"no name of ours on PATH", t.TempDir(), "aether", ""},
 	} {
@@ -121,14 +121,24 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 			if _, errOut := run(tc.path, "sessions", "--needs-you", "--archived"); !strings.Contains(errOut, tc.name+": "+tc.name+" sessions: --needs-you and --archived cannot be used together\n") {
 				t.Errorf("sessions --needs-you --archived printed %q, want the refusal naming %s", errOut, tc.name)
 			}
-			if _, errOut := run(tc.path, "sessions"); !strings.Contains(errOut, tc.name+": not linked; run "+tc.name+" link <host:port>, or "+tc.name+" login and then aether link --claim <code>\n") {
-				t.Errorf("sessions not linked printed %q, want the refusal naming %s, and aether for the claim link", errOut, tc.name)
+			if _, errOut := run(tc.path, "sessions"); !strings.Contains(errOut, tc.name+": not linked; run "+tc.name+" link <host:port>, or "+tc.name+" login and then "+tc.name+" link --claim <code>\n") {
+				t.Errorf("sessions not linked printed %q, want the refusal naming %s", errOut, tc.name)
 			}
-			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then aether link --claim <code>; or "+tc.name+" link <host:port>\n") {
-				t.Errorf("status =\n%s\nwant the next step naming %s, and aether for the claim link", out, tc.name)
+			if out, _ := run(tc.path, "status"); !strings.Contains(out, "next        "+tc.name+" login, then "+tc.name+" link --claim <code>; or "+tc.name+" link <host:port>\n") {
+				t.Errorf("status =\n%s\nwant the next step naming %s", out, tc.name)
 			}
-			if out, _ := run(tc.path, "daemon", "install", "--help"); !strings.Contains(out, `else the clone's "cloudfield" remote on`) {
-				t.Errorf("daemon install --help =\n%s\nwant the remote named cloudfield", out)
+			if _, errOut := run(tc.path, "link"); !strings.Contains(errOut, "\n       "+tc.name+" link <join link> ") ||
+				!strings.Contains(errOut, "\n       "+tc.name+" link --claim <code | claim link> ") {
+				t.Errorf("link printed %q, want the join and claim link usage naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "link", "aether://claim?edge=https%3A%2F%2Fedge.example&server="+testServerID+"#abcdefghijklmnop"); !strings.Contains(errOut, "goes after --claim: "+tc.name+" link --claim '<claim link>'\n") {
+				t.Errorf("link <claim link> printed %q, want the hint naming %s", errOut, tc.name)
+			}
+			if _, errOut := run(tc.path, "link", testServerID+"-abcdefghijklmnop"); !strings.Contains(errOut, "goes after --claim: "+tc.name+" link --claim <code>\n") {
+				t.Errorf("link <code> printed %q, want the hint naming %s", errOut, tc.name)
+			}
+			if out, _ := run(tc.path, "daemon", "install", "--help"); !strings.Contains(out, "(default: the clone's remote for this server)") {
+				t.Errorf("daemon install --help =\n%s\nwant the remote the clone has for this server", out)
 			}
 			guide, _ := run(tc.path, "help", "agents")
 			for _, want := range []string{

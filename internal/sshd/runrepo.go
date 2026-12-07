@@ -349,10 +349,15 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 // failure is only logged: the GitHub side already happened and must not be
 // reported as failed.
 func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.PullRequest, opened bool) {
+	s.recordRunPR(ctx, call.run, &store.RunPullRequest{
+		RunID: call.run.ID, RepoWorkspace: call.repoOwner(), Repository: strings.ToLower(pr.Target.Repository), Number: pr.Number,
+		URL: pr.URL, State: pr.State, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
+	}, opened)
+}
+
+func (s *Server) recordRunPR(ctx context.Context, run domain.Run, pr *store.RunPullRequest, opened bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	run := call.run
-	repository := strings.ToLower(pr.Target.Repository)
 	recorded, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		slog.Warn("sshd: read run pull requests", "run", run.ID, "error", err)
@@ -360,7 +365,7 @@ func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.Pul
 	}
 	var prior *store.RunPullRequest
 	for _, candidate := range recorded {
-		if candidate.Repository == repository && candidate.Number == pr.Number {
+		if candidate.Repository == pr.Repository && candidate.Number == pr.Number {
 			prior = candidate
 		}
 	}
@@ -368,16 +373,12 @@ func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.Pul
 	if opened {
 		record = s.cfg.Store.RecordRunPullRequest
 	}
-	err = record(ctx, &store.RunPullRequest{
-		RunID: run.ID, RepoWorkspace: call.repoOwner(), Repository: repository, Number: pr.Number,
-		URL: pr.URL, State: pr.State, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
-	})
-	if err != nil {
+	if err = record(ctx, pr); err != nil {
 		slog.Warn("sshd: record run pull request", "run", run.ID, "error", err)
 		return
 	}
 	if opened && prior == nil || prior != nil && prChanged(prior, pr.State, pr.MergedAt) {
-		s.publishRunPR(ctx, run, call.repoOwner(), pr.Number, pr.URL, pr.State, pr.MergedAt)
+		s.publishRunPR(ctx, run, pr.RepoWorkspace, pr.Number, pr.URL, pr.State, pr.MergedAt)
 	}
 }
 

@@ -37,7 +37,7 @@ func TestCheckDocker(t *testing.T) {
 			"Upgrade Docker: https://docs.docker.com/engine/install/\n\n"},
 		"client pinned below subpath mounts": {pinned, true, pinned.Error() + "\n" +
 			"Once someone shares their agent account, that person's containers and every session on the account fail on this Docker.\n" +
-			"Unset DOCKER_API_VERSION, or raise it, wherever aether-server runs; upgrading Docker does not change it.\n\n"},
+			"Unset DOCKER_API_VERSION, or raise it, wherever the server runs; upgrading Docker does not change it.\n\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fakeDocker(t, tc.err)

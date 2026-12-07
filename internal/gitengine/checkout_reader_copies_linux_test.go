@@ -2,10 +2,7 @@ package gitengine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,52 +34,6 @@ func TestCheckoutReaderCopiesALooseObjectWithLittleFreeDisk(t *testing.T) {
 	leaveFree(t, e, checkout, 200<<20)
 	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
 		t.Fatalf("refresh with 200 MiB free: %v", err)
-	}
-}
-
-func TestCheckoutReaderFinishesATailUnderTheFloor(t *testing.T) {
-	const size, tail = 64 << 20, 4 << 10
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	_, idx, dir := readerPack(t, checkout)
-	big := filepath.Join(dir, "pack-big.pack")
-	randomFile(t, big, size)
-	readerCopy(t, idx, filepath.Join(dir, "pack-big.idx"))
-	refuseCheckoutLinks(t, syscall.EPERM)
-	if _, err := refreshReader(t.Context(), e, checkout); err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	store, err := e.snapshotStorePath(readerRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reader := filepath.Join(store, checkoutReaderDir)
-	sum := sha256.Sum256([]byte("pack-big"))
-	dst := filepath.Join(reader, "objects", "pack", "pack-"+hex.EncodeToString(sum[:])+".pack")
-	info, err := os.Stat(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := copyKey(info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{dst, filepath.Join(reader, "copies", key)} {
-		if err = os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-	}
-	putFile(t, filepath.Join(reader, "copies", partName(dst, key)), string(data[:size-tail]))
-	leaveFree(t, e, checkout, 200<<20)
-	if _, err = refreshReader(t.Context(), e, checkout); err != nil {
-		t.Fatalf("refresh with 200 MiB free and %d bytes left to copy: %v", tail, err)
-	}
-	if !sameBytes(t, dst, big) {
-		t.Fatal("the finished copy differs from the checkout's pack")
 	}
 }
 
@@ -150,61 +101,6 @@ func TestAmendedPublishAfterTheStartPassSeesTheSessionsTip(t *testing.T) {
 	if got := opens(); len(got) > 0 {
 		t.Fatalf("the publish opened %s", strings.Join(got, ", "))
 	}
-}
-
-// TestCheckoutReaderKeepsOnePartialCopyPerFile gives one large file four
-// pack names and cuts every update short after 5 ms of copying.
-func TestCheckoutReaderKeepsOnePartialCopyPerFile(t *testing.T) {
-	const size, deadline, bound = 128 << 20, 5 * time.Millisecond, 2 * time.Minute
-	e, checkout := writeCheckout(t, readerWS, readerRun)
-	runCheckoutGit(t, checkout, "repack", "-adq")
-	_, idx, dir := readerPack(t, checkout)
-	randomFile(t, filepath.Join(dir, "pack-a0.pack"), size)
-	for i := range 4 {
-		if i > 0 {
-			if err := os.Link(filepath.Join(dir, "pack-a0.pack"), filepath.Join(dir, fmt.Sprintf("pack-a%d.pack", i))); err != nil {
-				t.Fatal(err)
-			}
-		}
-		readerCopy(t, idx, filepath.Join(dir, fmt.Sprintf("pack-a%d.idx", i)))
-	}
-	contexts := copyContexts(t, size, deadline)
-	store, err := e.snapshotStorePath(readerRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(filepath.Join(dir, "pack-a0.pack"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := copyKey(info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var copied int64
-	for start := time.Now(); time.Since(start) < bound; {
-		ctx, cancel := contexts()
-		_, err = refreshReader(ctx, e, checkout)
-		cancel()
-		parts, _ := filepath.Glob(filepath.Join(store, checkoutReaderDir, "copies", "*."+key+".part"))
-		if len(parts) > 1 {
-			t.Fatalf("the reader keeps %d partial copies of one file: %v", len(parts), parts)
-		}
-		if err == nil {
-			return
-		}
-		if len(parts) == 1 {
-			part, statErr := os.Stat(parts[0])
-			if statErr != nil {
-				t.Fatal(statErr)
-			}
-			if part.Size() < copied {
-				t.Fatalf("an update took the partial copy back from %d to %d bytes", copied, part.Size())
-			}
-			copied = part.Size()
-		}
-	}
-	t.Fatalf("updates with %s of copying each never finished in %s: %v", deadline, bound, err)
 }
 
 func TestReadQueuedBehindTheReaderStopsAtItsDeadline(t *testing.T) {

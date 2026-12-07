@@ -4,6 +4,7 @@ import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
 import { deviceNeeds, needsYou, type DeviceNeed, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
+import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
 import type { Member, Run, RunWait, ServerInfo } from '@/lib/types'
@@ -11,7 +12,7 @@ import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
-import { useStore } from '@/store'
+import { useStore, type RootState } from '@/store'
 import { runLabel } from '@/lib/status'
 import { runFacts, type ChildRunFacts } from '@/store/workflow'
 import {
@@ -50,12 +51,22 @@ export function useDeviceNeeds(): DeviceNeed[] {
   return useMemo(() => deviceNeeds(devices, { viewerID: id, viewerRole: role }, policy), [devices, id, role, policy])
 }
 
+/** The owner filter's member, after merges; empty once hydrated members name no such member, so a removed one cannot leave the lists empty. */
+export function ownerFilterOf(s: RootState): string {
+  const { member } = resolveMember(s, s.ownerFilter)
+  return member ? member.id : s.hydrated ? '' : s.ownerFilter
+}
+
+export function useOwnerFilter(): string {
+  return useStore(ownerFilterOf)
+}
+
 export function useSidebarGroups(): SidebarGroup[] {
   const ctx = useStateContext()
   const workspace = useStore((s) => s.activeWorkspace)
-  const mineOnly = useStore((s) => s.mineOnly)
+  const owner = useOwnerFilter()
   const devices = useDeviceNeeds().length + useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length)
-  return useMemo(() => sidebarGroups({ workspace, mineOnly, ctx }, devices), [workspace, mineOnly, ctx, devices])
+  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, devices), [workspace, owner, ctx, devices])
 }
 
 export function useNeedsYouByWorkspace(): Record<string, number> {

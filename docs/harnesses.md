@@ -727,7 +727,8 @@ example, `codex in ~/.local/bin was not installed with npm, so Cloudfield cannot
 update it`.
 
 Cloudfield does not roll an update back. To turn updates off for the whole
-server, run `sudo cloudfield-server config set agent-update false`, then restart it.
+server, run `sudo cfd-server config set agent-update false` (`cloudfield-server`
+where `cfd-server` is not found), then restart it.
 
 ## Usage limits
 
@@ -899,7 +900,7 @@ oh-my-pi keeps its logins in `~/.omp/agent/agent.db`, among about a dozen
 SQLite databases spread through `~/.omp`. In session VMs the server holds the
 logins instead: it runs omp's own auth broker, `omp auth-broker serve`, for
 each account a session uses, from the oh-my-pi release pinned at
-`/usr/local/libexec/aether/omp`. `cloudfield-server vm install` puts it there, and
+`/usr/local/libexec/aether/omp`. `cfd-server vm install` puts it there, and
 the server downloads it in the background when it starts without it; until
 then omp in VMs cannot sign in. The broker opens the account's
 `~/.omp/agent/agent.db`, the one copy of its logins, and refreshes them, so no
@@ -1135,7 +1136,7 @@ For inbox support, status reporting and the contract the CLI has to follow, see
 checkout is mounted at `/workspace`:
 
 ```sh
-sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh {task}" cloudfield-server serve --data-dir /var/lib/aether
+sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh {task}" cfd-server serve --data-dir /var/lib/aether
 ```
 
 The [quickstart](quickstart.md#prove-the-plumbing-without-an-agent-subscription)

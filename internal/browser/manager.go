@@ -82,7 +82,7 @@ func NewManager(root string, runtime containerruntime.Runtime, config Config) (*
 		config.CPULimit = 1
 	}
 	if config.MemoryLimitBytes == 0 {
-		config.MemoryLimitBytes = 1 << 30
+		config.MemoryLimitBytes = 3 << 29
 	}
 	if math.IsNaN(config.CPULimit) || math.IsInf(config.CPULimit, 0) || config.CPULimit < 0.001 || config.MemoryLimitBytes < 0 {
 		return nil, errors.New("browser resource limits must be positive and finite")

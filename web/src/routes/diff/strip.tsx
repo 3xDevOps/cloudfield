@@ -51,6 +51,7 @@ export function SummaryStrip({
   onJump,
   onCollapseAll,
   publishable,
+  asOf,
 }: {
   run: RunRecord
   files: PatchFile[]
@@ -65,6 +66,8 @@ export function SummaryStrip({
   onJump: (path: string) => void
   onCollapseAll: (collapsed: boolean) => void
   publishable: boolean
+  /** While the diff is not current: when the server recorded the list these files come from. */
+  asOf?: string
 }) {
   const caps = useCapability()
   const local = useCanReviewLocally(run)
@@ -82,6 +85,7 @@ export function SummaryStrip({
       <span className="@max-[640px]:sr-only">
         <Counts additions={additions} deletions={deletions} />
       </span>
+      {asOf && <span className="text-state-failed">as of {clockTime(asOf)}</span>}
     </>
   )
 
