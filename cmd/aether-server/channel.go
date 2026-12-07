@@ -60,7 +60,7 @@ func setChannel(ctx context.Context, w io.Writer, baseURL, stateDir, database, c
 		return err
 	}
 	if current == channel {
-		_, _ = fmt.Fprintf(w, "aether-server already follows %s\n", channel)
+		_, _ = fmt.Fprintf(w, "%s already follows %s\n", selfupdate.ServerCommand(), channel)
 		return nil
 	}
 	_, m, ferr := followChannel(ctx, baseURL, stateDir, database, channel)
@@ -83,8 +83,8 @@ func setChannel(ctx context.Context, w io.Writer, baseURL, stateDir, database, c
 	if was == "" {
 		was = "not chosen, beta meanwhile"
 	}
-	_, _ = fmt.Fprintf(w, "aether-server follows %s (was %s); it checks %s at its next release check, and `sudo cloudfield-server update` installs what it finds\n",
-		channel, was, channel)
+	_, _ = fmt.Fprintf(w, "%[1]s follows %[2]s (was %[3]s); it checks %[2]s at its next release check, and `sudo %[1]s update` installs what it finds\n",
+		selfupdate.ServerCommand(), channel, was)
 	return nil
 }
 

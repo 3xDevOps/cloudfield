@@ -56,6 +56,7 @@ import {
   Camera as LucideCamera,
   ScrollText as LucideScrollText,
   PanelRight as LucidePanelRight,
+  PanelsRightBottom as LucidePanelsRightBottom,
   CircleCheck as LucideCircleCheck,
   CircleX as LucideCircleX,
   ClipboardCheck as LucideClipboardCheck,
@@ -237,6 +238,7 @@ export const Camera = icon(LucideCamera)
 export const WrapText = icon(LucideWrapText)
 export const ScrollText = icon(LucideScrollText)
 export const PanelRight = icon(LucidePanelRight)
+export const PanelsRightBottom = icon(LucidePanelsRightBottom)
 export const CircleCheck = icon(LucideCircleCheck)
 export const CircleX = icon(LucideCircleX)
 export const ClipboardCheck = icon(LucideClipboardCheck)

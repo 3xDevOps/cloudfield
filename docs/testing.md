@@ -1229,7 +1229,7 @@ near each, and check:
 
 | Check | How |
 | --- | --- |
-| Each server chose the relay near it | `sudo cloudfield-server edge status` on each server: the `regional` line |
+| Each server chose the relay near it | `sudo cfd-server edge status` (`cloudfield-server` where `cfd-server` is not found) on each server: the `regional` line |
 | A connection goes through the relay | `sudo -u aether-edge aether-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
 | The relay sees client addresses, over IPv4 and IPv6 | The `curl -4` and `curl -6` check of [Regional relays](edge.md#regional-relays) |
 | A stopped relay costs one fallback | `sudo docker compose stop` on the relay's host, then connect: the client prints the two fallback lines once; 20 seconds later `relays list` shows the relay `down` and a new client connects without them |
@@ -1580,7 +1580,7 @@ git worktree add --detach /tmp/assets
 cd /tmp/assets
 git checkout --orphan assets/<topic>
 git rm -rfq .
-cp /tmp/pictures/flow.gif flow.gif
+cp /tmp/pictures/flow.gif flow.gif   # only if you made the optional GIF
 cp /tmp/pictures/*desktop/test-finished-1.png desktop.png
 cp /tmp/pictures/*phone/test-finished-1.png phone.png
 git add .
@@ -1609,7 +1609,7 @@ cloudfield 634dc0838 (634dc0838)
 
 ## The browser companion
 
-A session's Browser tab is a Chromium in its own container, the companion,
+A session's Browser view drives a Chromium in its own container, the companion,
 built from `images/browser/`. It needs no display, host browser or host
 browser libraries, but it does need a working kernel user-namespace and
 AppArmor policy on Ubuntu. A sandbox failure must fail the check: do not
@@ -1712,7 +1712,7 @@ runs every package that has them:
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
 `qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
 `virtiofsd` at `/usr/libexec/virtiofsd`, systemd, iptables and network
-access to pull images. `sudo cloudfield-server vm install --vm-kernel
+access to pull images. `sudo cfd-server vm install --vm-kernel
 dist/aether-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
 installs all but `xfsprogs` the way a server does, as CI's `kvm` job does.
 `vm install` refuses a data directory that is not on XFS with reflink,
@@ -1722,7 +1722,7 @@ as `--data-dir`:
 
 ```sh
 truncate -s 1G data.xfs && mkfs.xfs -q -m reflink=1 data.xfs
-sudo mkdir /mnt/aether-data && sudo mount -o loop data.xfs /mnt/aether-data
+sudo mkdir /mnt/cloudfield-data && sudo mount -o loop data.xfs /mnt/cloudfield-data
 ```
 
 Session VMs need their data directory on XFS with reflink
@@ -1792,8 +1792,8 @@ to ten.
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
-One test runs only when asked, and three more variables shape the sleep
-and wake chains:
+One test runs only when asked, three more variables shape the sleep and
+wake chains, and one sizes the git service test:
 
 | Variable | Test |
 | --- | --- |
@@ -1801,6 +1801,7 @@ and wake chains:
 | `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
 | `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
 | `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
+| `AETHER_VM_TEST_GIT_FILES=<n>` | `TestKVMGitServiceBesideAFullSession` edits that many files in place of 40,000. It logs how long each git step in the VM took, and when the server recorded the snapshot, measured from the last and the first object copy into the snapshot store it saw begin since the previous snapshot. |
 
 On a KVM host without Go, build on your machine, copy the directory over,
 and run each test binary there with the variables `make test-kvm` sets.
@@ -1809,10 +1810,10 @@ make one first:
 
 ```sh
 truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
-sudo mkdir /mnt/aether-kvm && sudo mount -o loop kvm.xfs /mnt/aether-kvm
+sudo mkdir /mnt/cloudfield-kvm && sudo mount -o loop kvm.xfs /mnt/cloudfield-kvm
 ```
 
-Then, with `AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine`:
+Then, with `AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
@@ -1823,7 +1824,7 @@ scp -r kvm <host>:
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
   AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/aether-kvm/engine \
+  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine \
   AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
 ```
 

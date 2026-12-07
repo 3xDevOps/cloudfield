@@ -310,9 +310,9 @@ const contextGroups = [
 ] as const
 
 const withheldText: Record<string, string> = {
-  made_for_another: 'Only the member this pack was made for and workspace admins can read its text, because the session changed hands.',
-  handed_off: 'Only workspace admins can read this pack\'s text, because the session changed hands.',
-  not_owner: 'Only the session\'s owner and workspace admins can read this pack\'s text.',
+  made_for_another: 'The session changed hands, so only the member this pack was made for can read its text. Workspace admins can too when it holds no member\'s own rules, pins or decisions.',
+  handed_off: 'The session changed hands, so only workspace admins can read this pack\'s text, when it holds no member\'s own rules, pins or decisions.',
+  not_owner: 'Only the session\'s owner can read this pack\'s text. Workspace admins can too when it holds no member\'s own rules, pins or decisions.',
   unreadable: 'The text is withheld because it names something you cannot read.',
 }
 
@@ -453,7 +453,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
           </span>
         </p>
       )}
-      {groups.length === 0 && unreadable === 0 && <p className="text-ui-sm text-muted">The pack named no rules, notes or sessions.</p>}
+      {groups.length === 0 && unreadable === 0 && <p className="text-ui-sm text-muted">The pack names nothing you can read.</p>}
       {groups.map((g) => (
         <div key={g.key} className="mt-1 flex flex-col gap-2">
           <div>

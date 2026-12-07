@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -42,10 +43,11 @@ func (s *Service) noticeBehindTurn(ctx context.Context) error {
 				continue
 			}
 			told++
-			sender := msg.ActorDisplayName
-			if sender == "" {
-				sender = string(msg.ActorID)
+			name := msg.ActorDisplayName
+			if name == "" {
+				name = string(msg.ActorID)
 			}
+			sender := domain.Sender(name, msg.Via)
 			next := "It is delivered when the turn ends."
 			if b.Steerable {
 				next = "Deliver now sends it into the turn."

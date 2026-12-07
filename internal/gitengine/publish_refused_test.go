@@ -70,6 +70,10 @@ func TestARefusedPublishNoteNamesARunnableCommand(t *testing.T) {
 		!strings.Contains(e.PublishRefusalNote(refusal), "at least 584 MiB (612368384 bytes)") || !strings.Contains(e.PublishRefusalNote(refusal), "setting it above 612368384 bytes") {
 		t.Fatalf("a size cut short reads %q with the command %q", e.PublishRefusalNote(refusal), cut)
 	}
+	kept := domain.PublishRefusal{Branch: "cloudfield/run-x", Outcome: domain.PublishCheckoutKept, Failure: "gitengine: keep the checkout of session run-x, whose commits are not published: disk full"}
+	if note, want := e.PublishRefusalNote(kept), "Cloudfield keeps this session's checkout of branch cloudfield/run-x and tries again later:\n"+kept.Failure; note != want {
+		t.Fatalf("a kept checkout's note:\n%s\nwant:\n%s", note, want)
+	}
 }
 
 // A session that amended a commit it had published, and ended with the

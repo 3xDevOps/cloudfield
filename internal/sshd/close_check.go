@@ -1,10 +1,12 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +41,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
 	out := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{}}
 	seen := map[string]bool{}
 	for _, id := range p.RunIDs {
@@ -49,6 +52,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 		check := protocol.RunCloseCheck{RunID: id, Warnings: []protocol.CloseWarning{}}
 		warnings, merged, perr := s.closeWarnings(ctx, actor, domain.RunID(id), outcome)
 		if perr == nil {
+			s.discoverPullRequests(domain.RunID(id))
 			check.MergedPullRequest = merged
 			if since, err := s.cfg.Store.RunLastChange(ctx, domain.RunID(id)); err != nil {
 				perr = rpcError(err)
@@ -161,33 +165,121 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 }
 
 // workWarnings reads recorded pull request states as last observed; it
-// never asks GitHub, so a 50-run check stays fast. Recorded pull requests
-// carry no commit, so whether one holds the branch tip is judged by time.
+// never asks GitHub, so a 50-run check stays fast.
 func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		return nil, false, err
 	}
 	var out []protocol.CloseWarning
-	open, merged := false, false
+	open := false
 	for _, pr := range prs {
-		primary := pr.RepoWorkspace == ""
-		switch pr.State {
-		case "merged":
-			merged = merged || primary && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
-		case "closed":
-		default:
-			open = open || primary
-			observed := pr.ObservedAt.UTC().Format(time.RFC3339)
-			out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, URL: pr.URL, Number: pr.Number, ObservedAt: observed,
-				Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
+		if pr.State == "merged" || pr.State == "closed" {
+			continue
 		}
+		open = open || pr.RepoWorkspace == ""
+		observed := pr.ObservedAt.UTC().Format(time.RFC3339)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, URL: pr.URL, Number: pr.Number, ObservedAt: observed,
+			Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
 	}
+	merged := s.workMerged(ctx, run, prs, true)
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork,
-			Detail: "Commits on " + run.Branch + " may not be merged: no merged pull request includes its last commit"})
+			Detail: "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")})
 	}
 	return out, merged, nil
+}
+
+// WorkLander is implemented by a GitTransport that can tell from the
+// server's repository whether a branch holds a commit's changes
+// (*gitengine.Engine).
+type WorkLander interface {
+	Landed(ctx context.Context, ws domain.WorkspaceID, base, tip string) (bool, error)
+}
+
+const (
+	// landedBudget bounds one session's read of the repository, and
+	// landedRequestBudget those of one run.close_check; a later check goes
+	// on from where a read stopped.
+	landedBudget        = 2 * time.Second
+	landedRequestBudget = 8 * time.Second
+	// landedRefreshWait is how long a check waits for the base branch to
+	// be fetched, and landedRefreshEvery how often a workspace's is.
+	landedRefreshWait  = 3 * time.Second
+	landedRefreshEvery = 30 * time.Second
+)
+
+type landedByKey struct{}
+
+// workMerged reports that run's base branch holds its last commit's
+// changes, however they got there, or that a merged pull request recorded
+// for its own repository merged after that commit. With refresh, a base
+// branch that does not hold them is fetched and read again. A repository
+// that cannot be read in time, or at all, leaves the work not merged.
+func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
+	if slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
+	}) {
+		return true
+	}
+	git, ok := s.cfg.Git.(WorkLander)
+	if !ok || run.BaseBranch == "" || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+		return false
+	}
+	by, _ := ctx.Value(landedByKey{}).(time.Time)
+	left := func() time.Duration {
+		if by.IsZero() {
+			return landedBudget
+		}
+		return min(landedBudget, time.Until(by))
+	}
+	landed := func() bool {
+		if left() <= 0 {
+			return false
+		}
+		bounded, cancel := context.WithTimeout(ctx, left())
+		defer cancel()
+		merged, err := git.Landed(bounded, run.WorkspaceID, run.BaseBranch, run.LastCommit)
+		if err != nil {
+			slog.Warn("sshd: read whether a session's work is merged", "run", run.ID, "error", err)
+		}
+		return merged
+	}
+	if landed() {
+		return true
+	}
+	if !refresh || s.cfg.Services.Mirrors == nil || !by.IsZero() && time.Until(by) < landedRefreshWait || !s.claimLandedRefresh(run.WorkspaceID) {
+		return false
+	}
+	fetched := make(chan struct{})
+	go func() {
+		defer close(fetched)
+		// A failed fetch is kept on the workspace's mirror, where its
+		// settings show it; the check answers from what the server has.
+		_ = s.cfg.Services.Mirrors.WarmAhead(ctx, run.WorkspaceID)
+	}()
+	select {
+	case <-fetched:
+		return landed()
+	case <-time.After(landedRefreshWait):
+		return false
+	}
+}
+
+// claimLandedRefresh reports whether ws's base branch is due a fetch, and
+// counts the caller's as started.
+func (s *Server) claimLandedRefresh(ws domain.WorkspaceID) bool {
+	s.landedMu.Lock()
+	defer s.landedMu.Unlock()
+	now := time.Now()
+	if now.Sub(s.landedRefreshed[ws]) < landedRefreshEvery {
+		return false
+	}
+	if s.landedRefreshed == nil {
+		s.landedRefreshed = make(map[domain.WorkspaceID]time.Time)
+	}
+	s.landedRefreshed[ws] = now
+	return true
 }
 
 var protectedWarning = protocol.CloseWarning{Kind: protocol.CloseWarningProtected,

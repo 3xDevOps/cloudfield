@@ -81,6 +81,11 @@ type Config struct {
 	// Hosts, when set, is how a session whose run lives on another machine
 	// reaches its VM there.
 	Hosts Hosts
+	// PinnedLogin, when set, reports whether an unmarked mount of a VM is a
+	// login file the scheduler now marks runtime.MountPinned. A cold start
+	// marks it, so a VM made before the mark gets it with no guest handle of
+	// the file alive.
+	PinnedLogin func(runtime.Mount) bool
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts

@@ -36,13 +36,17 @@ export function useAssistantView(session: AcpSession | undefined): AssistantView
   return useMemo(() => (session ? assistantView(withOrigins(assistantRows(session), queue), confirmations, transcriptFacts(session.turns)) : null), [session, confirmations, queue])
 }
 
-/** Names on each prompt the door it came through, from the queue entry that sent it. */
+/** Names on each prompt the door it came through, from the queue entry that sent it: a named connector as its via, any other door as its door. */
 function withOrigins(rows: SessionRow[], queue: AssistantQueueEntry[]): SessionRow[] {
-  const via = new Map(queue.flatMap((e) => (e.message_id && originVia(e.origin) ? [[e.message_id, originVia(e.origin)!] as const] : [])))
-  if (!via.size) return rows
+  const doors = new Map(queue.flatMap((e) => {
+    const door = originVia(e.origin)
+    if (!e.message_id || !door) return []
+    return [[e.message_id, e.origin.door === 'connector' && e.origin.client ? { via: e.origin.client } : { door }] as const]
+  }))
+  if (!doors.size) return rows
   return rows.map((row) => {
-    const door = row.kind === 'user' ? via.get(row.id.slice(row.id.lastIndexOf(':') + 1)) : undefined
-    return door ? { ...row, via: door } : row
+    const door = row.kind === 'user' ? doors.get(row.id.slice(row.id.lastIndexOf(':') + 1)) : undefined
+    return door ? { ...row, ...door } : row
   })
 }
 

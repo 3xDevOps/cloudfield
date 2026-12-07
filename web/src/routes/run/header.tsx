@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { ArrowUpRight, Camera, ChevronDown, Eye, MessageSquarePlus, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
@@ -40,7 +40,7 @@ import { useRunPullRequest } from '@/routes/run/pull-request'
 import { requestCardID } from '@/routes/run/requests'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
 import { runViewIcon } from '@/routes/run/view-icons'
-import { PanelToggles, panelOrder } from '@/routes/run/panels'
+import { PanelToggles, arrowHandlers, panelOrder } from '@/routes/run/panels'
 import { isPanelView, isRunView, runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
@@ -53,7 +53,7 @@ import { stateContextOf } from '@/store/selectors'
 import { runWatch } from '@/store/watches'
 
 export interface RunNavigation {
-  go: (view: RunView, options?: NavigateOptions) => void
+  go: (view: RunView, options?: NavigateOptions, params?: Record<string, string>) => void
   reveal: (cardID: string) => void
   /** Opens Chat with its composer focused. */
   focusComposer: () => void
@@ -132,7 +132,7 @@ function WaitLine({ run }: { run: RunRecord }) {
 
 /**
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
- * `compact` is a row whose views show as icons, where the per-use badge names who pays instead of the account line.
+ * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
  * `squeeze` is a run that names a login or is billed per use, whose row folds the label and keeps the mode to make room for it.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; controls: boolean; chip?: React.ReactNode }) {
@@ -199,12 +199,13 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
       ) : (
         <span className={squeeze ? 'flex min-w-0 items-center gap-1.5 text-ui-sm' : 'flex shrink-0 items-center gap-1.5 text-ui-sm'} title={stateTitle(presentation, since)}>
           <StatusDot tone={toneOf(presentation)} pulse={state === 'working'} />
-          <span ref={squeeze ? setLabel : undefined} role={controls ? 'status' : undefined} className={!squeeze ? 'font-medium' : folded ? 'sr-only' : 'min-w-0 overflow-hidden font-medium whitespace-nowrap'}>{name}</span>
+          <span ref={squeeze ? setLabel : undefined} data-fold={squeeze ? undefined : 'text'} role={controls ? 'status' : undefined} className={!squeeze ? 'font-medium' : folded ? 'sr-only' : 'min-w-0 overflow-hidden font-medium whitespace-nowrap'}>{name}</span>
         </span>
       )}
       {/* One line of a wrapping row: a part that does not fit whole wraps out of sight with its separator, and the reason, first, is the one that truncates. */}
       <div
         ref={reasonRef}
+        data-slot="state-reason"
         className="flex h-full min-w-0 flex-1 basis-0 flex-wrap content-start gap-x-1.5 overflow-hidden whitespace-nowrap text-ui-sm text-muted"
         title={narrow ? undefined : stateTitle(presentation, since)}
       >
@@ -285,29 +286,39 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, controls, 
  * others. A view on screen in another tile carries an arrow there, and
  * picking it goes to that tile.
  */
-function MainViewMenu({ view, views, go, arrows }: {
+function MainViewMenu({ view, views, go, uncover, arrows, onArrow }: {
   view: RunView
   views: RunView[]
   go: (view: RunView) => void
+  uncover?: (view: RunView) => void
   arrows: FrameTile['arrows']
+  onArrow: FrameTile['onArrow']
 }) {
   const Icon = runViewIcon[view]
   return (
-    <Menu>
+    <Menu onOpenChange={(open) => !open && onArrow(null)}>
       <MenuTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={`View: ${runViewLabel[view]}`} className="shrink-0 gap-1 px-1.5">
+        <Button variant="ghost" size="sm" aria-label={`View: ${runViewLabel[view]}`} className="shrink-0 gap-1 px-1.5 aria-expanded:bg-hover-chrome aria-expanded:text-text">
           <Icon aria-hidden />
-          {runViewLabel[view]}
+          <span data-fold="text">{runViewLabel[view]}</span>
           <ChevronDown aria-hidden className="size-3 text-muted" />
         </Button>
       </MenuTrigger>
       <MenuContent align="start">
-        <MenuRadioGroup value={view} onValueChange={(next) => isRunView(next) && go(next)}>
+        {/* While panels cover all of the main view none is checked, and the one picked comes into sight. */}
+        <MenuRadioGroup
+          value={uncover ? '' : view}
+          onValueChange={(next) => {
+            if (!isRunView(next)) return
+            uncover?.(next)
+            if (next !== view) go(next)
+          }}
+        >
           {views.map((item) => {
             const ItemIcon = runViewIcon[item]
             const arrow = arrows[item]
             return (
-              <MenuRadioItem key={item} value={item} title={arrow?.where}>
+              <MenuRadioItem key={item} value={item} title={arrow?.where} {...arrowHandlers(arrow, onArrow)}>
                 <ItemIcon aria-hidden />
                 {runViewLabel[item]}
                 {arrow && <ArrowUpRight aria-label={arrow.where} className="ml-auto size-3 text-muted" />}
@@ -320,6 +331,50 @@ function MainViewMenu({ view, views, go, arrows }: {
   )
 }
 
+type FoldPart = 'text' | 'pullRequest' | 'panels'
+
+/**
+ * The parts a desktop header row has folded to stay inside its width, of `parts` in the order they fold, each with the room it
+ * took. A part folds while the row overflows, and while a part after it is folded, so no part stays on screen over one people
+ * use more; the last folded comes back once the state's reason, which takes the row's spare room, holds that room again.
+ * `taken` measures the room a part on screen takes. A part that folds or unfolds with the keyboard on it, in the row or in a
+ * menu the row opened, hands `refocus` the element that left.
+ */
+function useRowFold(row: HTMLElement | null, parts: FoldPart[], taken: (part: FoldPart) => number, refocus: (lost: Element) => void) {
+  const [fold, setFold] = useState<Partial<Record<FoldPart, number>>>({})
+  const held = useRef<Element | null>(null)
+  const measure = useRef(() => {})
+  measure.current = () => {
+    if (!row) return
+    const refold = (next: Partial<Record<FoldPart, number>>) => {
+      const active = document.activeElement
+      held.current = active && (row.contains(active) || active.closest('[role=menu]')) ? active : null
+      setFold(next)
+    }
+    const overflows = row.scrollWidth > row.clientWidth
+    const next = parts.find((part, i) => fold[part] === undefined && (overflows || parts.slice(i + 1).some((later) => fold[later] !== undefined)))
+    if (next) refold({ ...fold, [next]: taken(next) })
+    if (next || overflows) return
+    const room = row.querySelector<HTMLElement>('[data-slot=state-reason]')!.offsetWidth
+    const last = parts.filter((part) => fold[part] !== undefined).at(-1)
+    // Two pixels spare keep a part measured a pixel short from folding and unfolding in turn.
+    if (last && room > fold[last]! + 2) refold({ ...fold, [last]: undefined })
+  }
+  useLayoutEffect(() => {
+    const lost = held.current
+    held.current = null
+    if (lost && !lost.isConnected && document.activeElement === document.body) refocus(lost)
+    measure.current()
+  })
+  useLayoutEffect(() => {
+    if (!row) return
+    const observer = new ResizeObserver(() => measure.current())
+    for (const node of [row, ...row.children]) observer.observe(node)
+    return () => observer.disconnect()
+  }, [row])
+  return fold
+}
+
 export function RunHeader({
   run,
   view,
@@ -328,6 +383,7 @@ export function RunHeader({
   onPanel,
   arrows,
   onArrow,
+  uncover,
   agent,
   nav,
   keyboard,
@@ -359,6 +415,8 @@ export function RunHeader({
   onPanel: (view: RunView) => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
+  /** While the panels' column covers all of the main view, closes them for a view picked to show in this tile. */
+  uncover?: (view: RunView) => void
   agent: AgentTerminal
   nav: RunNavigation
   /** The phone's soft keyboard is up, so the header folds to one row. */
@@ -375,10 +433,14 @@ export function RunHeader({
   onMenuClose: () => void
 }) {
   const mobile = useIsMobile()
-  // The row is sized from itself, not its tile: docked Details and Session tree take their width out of it.
   const [rowRef, row] = useElementSize<HTMLElement>()
+  const [header, setHeader] = useState<HTMLElement | null>(null)
+  const headerRef = useCallback((node: HTMLElement | null) => {
+    setHeader(node)
+    rowRef(node)
+  }, [rowRef])
   const narrow = row.width > 0 && row.width < narrowBelow
-  const icons = row.width > 0 && row.width < 800
+  const compact = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const primary = usePrimaryAction(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
@@ -390,6 +452,31 @@ export function RunHeader({
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
   useHeaderPrimary(focused && Boolean(primary))
+  const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
+  const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
+  const panelsRef = useRef<HTMLDivElement>(null)
+  const pullRequestRef = useRef<HTMLDivElement>(null)
+  // Words give way before the pull request, and the panel switches, which people use most, fold last.
+  const parts = (['text', 'pullRequest', 'panels'] as const).filter((part) => part === 'text' || (part === 'panels' ? panelViews.length > 0 : pullRequestShown))
+  const fold = useRowFold(
+    header,
+    parts,
+    (part) => {
+      // A word leaves with its gap; the switches leave the room of one, the Panels menu; the pull request leaves none, nor its gap.
+      if (part === 'text') {
+        return [...header!.querySelectorAll<HTMLElement>('[data-fold=text]')]
+          .reduce((sum, word) => sum + (word.offsetWidth && word.offsetWidth + (parseFloat(getComputedStyle(word.parentElement!).columnGap) || 0)), 0)
+      }
+      if (part === 'panels') return panelsRef.current!.offsetWidth - (panelsRef.current!.firstElementChild as HTMLElement).offsetWidth
+      return (pullRequestRef.current!.nextElementSibling as HTMLElement).offsetLeft - pullRequestRef.current!.offsetLeft
+    },
+    (lost) => {
+      // A switch that folds hands the keyboard to the Panels menu; the menu, or one of its items, to the same view's switch, else the first.
+      const panel = lost.closest<HTMLElement>('[data-panel]')?.dataset.panel
+      if (panel !== undefined) (header!.querySelector<HTMLElement>(`[data-panel="${panel}"]`) ?? header!.querySelector<HTMLElement>('[data-panel]'))?.focus()
+    },
+  )
+  const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined
   const extra = [
     { id: 'comment', label: 'Leave a comment…', Icon: MessageSquarePlus, onSelect: onComment },
     ...(modeSwitch.item ? [modeSwitch.item] : []),
@@ -428,7 +515,7 @@ export function RunHeader({
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
-        <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
+        <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
         {dialogs}
       </>
     )
@@ -437,26 +524,36 @@ export function RunHeader({
   const Heading = focused ? 'h1' : 'h2'
   const toggles = (
     <PanelToggles
+      ref={panelsRef}
       runId={run.id}
-      views={panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))}
+      views={panelViews}
+      main={view}
       shown={shown}
       arrows={arrows}
       onArrow={onArrow}
       onToggle={onPanel}
+      folded={fold.panels !== undefined}
     />
   )
   return (
     <>
-      <header ref={rowRef} data-slot="pane-header" className="@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam px-2 coarse:h-11">
+      <header
+        ref={headerRef}
+        data-slot="pane-header"
+        className={cn('@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam px-2 coarse:h-11', fold.text !== undefined && '[&_[data-fold=text]]:sr-only')}
+      >
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
         {controls && run.mode === 'acp' && shared && <PresenceControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
-        <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} arrows={arrows} />
-        <StateLine run={run} agentName={agentName} narrow={narrow} compact={icons} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
-        {controls ? (
-          <div role="toolbar" aria-label="Session actions" className="flex shrink-0 items-center gap-1">
-            {!narrow && pullRequest.status}
-            {primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
-            {toggles}
+        <MainViewMenu view={view} views={views.filter((item) => item === view || !isPanelView(run, item))} go={nav.go} uncover={uncover} arrows={arrows} onArrow={onArrow} />
+        <StateLine run={run} agentName={agentName} narrow={narrow} compact={compact} squeeze={squeeze} controls={controls} chip={controls && !narrow ? workflow : undefined} />
+        {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
+        <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1">
+          {pullRequestShown && !pullRequestFolded && <div ref={pullRequestRef} className="flex">{pullRequest.status}</div>}
+          {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} onClick={primary.act}>{primary.label}</Button>}
+          {toggles}
+          {/* Held in every tile, so the press that moves the controls here does not move the switches out from under it. */}
+          <div aria-hidden={!controls || undefined} inert={!controls} className={cn('flex items-center gap-1', !controls && 'invisible')}>
+            {panelViews.length > 0 && <span aria-hidden className="mx-0.5 h-4 w-px bg-seam" />}
             <Button
               variant="ghost"
               size="icon"
@@ -472,12 +569,16 @@ export function RunHeader({
             <RunActions
               run={run}
               compact
-              extra={narrow ? [{ id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow }, ...pullRequest.more, ...extra] : extra}
+              extra={[
+                ...(narrow ? [{ id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow }] : []),
+                ...(narrow || pullRequestFolded ? pullRequest.more : []),
+                ...extra,
+              ]}
               at={menuAt}
               onAtClose={onMenuClose}
             />
           </div>
-        ) : toggles}
+        </div>
         {controls && agent.takeover.holderProgress !== undefined && !agent.takeover.review && (
           <ProgressBar
             role="progressbar"
@@ -496,7 +597,7 @@ export function RunHeader({
       </div>
       <RunLineage run={run} />
       <RunRetention run={run} className="border-b border-seam px-4 py-2" />
-      <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
+      <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>

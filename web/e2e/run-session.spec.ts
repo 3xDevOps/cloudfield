@@ -6,6 +6,7 @@ import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { runCoordCLI } from './harness/coord'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -81,9 +82,10 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await expect(changed).toHaveAttribute('aria-expanded', 'false')
   await changed.press('Enter')
   await changes.getByRole('button', { name: /billing\.js/ }).click()
-  await expect(page.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible()
-  await expect(page.getByRole('tabpanel', { name: 'Changes' }).getByText('Math.round((a + b) * 100) / 100')).toBeVisible()
-  await page.getByRole('tab', { name: 'Chat' }).click()
+  const views = new SessionViews(page)
+  await views.expectShown('Chat', 'Changes')
+  await expect(views.panel('Changes').getByText('Math.round((a + b) * 100) / 100')).toBeVisible()
+  await views.hide('Changes')
   await expect(changed).toHaveAttribute('aria-expanded', 'true')
 
   await box.fill('wait')
@@ -108,7 +110,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   }, { message: 'the queued message is recorded as delivered' }).toBe('sent/delivered')
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
 
-  await page.getByRole('tab', { name: 'Trace' }).click()
+  await views.show('Trace')
   const trace = page.getByRole('tree', { name: 'Trace' })
   await expect(trace.getByRole('treeitem', { name: /^wait, Turn, Stopped/ })).toBeVisible()
   const edit = trace.getByRole('treeitem', { name: /^demo edit, Turn, Done/ })
@@ -120,7 +122,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await call.focus()
   await page.keyboard.press('Enter')
   await page.getByRole('dialog', { name: 'Edited src/billing.js details' }).getByRole('button', { name: 'Show in Chat' }).click()
-  await expect(page.getByRole('tab', { name: 'Chat', selected: true })).toBeVisible()
+  await views.expectShown('Chat')
   await expect(log.getByRole('button', { name: /Edited src\/billing\.js/ })).toBeVisible()
 
   await page.reload()
@@ -422,16 +424,16 @@ test('Enhanced multiplayer keeps moderated messages, deliberate release and time
     await expect(bobControls).toContainText('Nobody controls')
     await expect(aliceControls).toContainText('Nobody controls')
 
-    const terminalPanel = page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Terminal', exact: true })
-    await terminalPanel.click()
-    await expect(page.getByText('No agent terminal')).toBeVisible()
+    const aliceViews = new SessionViews(page)
+    await aliceViews.show('Terminal')
+    await expect(aliceViews.panel('Terminal').getByText('No agent terminal')).toBeVisible()
     await aliceControls.getByRole('button', { name: 'Take control', exact: true }).click()
     await expect(aliceRelease).toBeVisible()
     // A second press within 500 ms of the first is ignored.
     await page.waitForTimeout(500)
     await aliceRelease.click()
     await expect(aliceControls).toContainText('Nobody controls')
-    await terminalPanel.click()
+    await aliceViews.hide('Terminal')
     await expect(aliceControls.getByRole('button', { name: 'Take control', exact: true })).toBeVisible()
 
     await bobPage.setViewportSize({ width: 390, height: 844 })

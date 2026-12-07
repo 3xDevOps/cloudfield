@@ -45,6 +45,44 @@ it('shows your own queued message without a decision', () => {
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
 })
 
+it('names your own Assistant, not you, with Your and the Assistant badge', () => {
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
+  const sent: SessionRow = { kind: 'user', id: 'own', at: '2026-08-14T10:00:00Z', body: 'rebase first', authorID: alice.id, via: 'the Assistant' }
+  render(<TimelineRow item={{ kind: 'row', key: sent.id, row: sent, open: false }} ctx={ctx} />)
+  expect(screen.getByText('Your')).toBeDefined()
+  expect(screen.queryByText(/Alice/)).toBeNull()
+  expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' }).getAttribute('aria-hidden')).toBeNull()
+  expect(screen.queryByText(/'s Assistant/)).toBeNull()
+})
+
+it('puts the Assistant badge beside a teammate whose assistant sent a message, and a connector label beside one a connector sent', () => {
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, roomActionError: {}, roomMessages: {} })
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
+  const alike = `the ${String.fromCharCode(0x410)}ssistant`
+  const row = (id: string, via: string): SessionRow => ({ kind: 'user', id, at: '2026-08-14T10:00:00Z', body: `from ${id}`, authorID: bob.id, via, delivery: 'Sent' })
+  const { rerender } = render(<TimelineRow item={{ kind: 'row', key: 'a', row: row('a', 'the Assistant'), open: false }} ctx={ctx} />)
+  expect(screen.getByText('Bob')).toBeDefined()
+  expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+  expect(screen.getByText("'s Assistant").className).toContain('sr-only')
+  rerender(<TimelineRow item={{ kind: 'row', key: 'c', row: row('c', alike), open: false }} ctx={ctx} />)
+  const label = screen.getByText(`(${alike} connector)`)
+  expect(label.className).toMatch(/\bmin-w-0\b.*\btruncate\b/)
+  const sender = screen.getByText('Bob')
+  expect(sender.className.split(' ')).toEqual(expect.arrayContaining(['shrink-0', 'max-w-full']))
+  expect(sender.className.split(' ')).not.toContain('min-w-0')
+  expect(screen.queryByText('Assistant', { selector: '[data-slot=badge]' })).toBeNull()
+})
+
+it('marks a reply an assistant posted under a teammate question', () => {
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob } })
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
+  const asked: SessionRow = { kind: 'request', id: 'q1', at: '2026-08-14T10:00:00Z', answer: 'reply', authorID: bob.id, via: 'ChatGPT', title: 'Bob asked', body: 'which port?', reply: { authorID: alice.id, via: 'the Assistant', body: '8080' } }
+  const { container } = render(<TimelineRow item={{ kind: 'row', key: asked.id, row: asked, open: false }} ctx={ctx} />)
+  expect(container.textContent?.replace(/\s+/g, ' ')).toContain("Bob (ChatGPT connector) asked: which port? · Alice's Assistant Assistant replied: 8080")
+  expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
+})
+
 it('shows why a teammate message was not approved or denied on its row', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, roomActionError: {} })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {}, steer: { decide: vi.fn(async () => {}) } }

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -46,18 +45,24 @@ func TestUpgradeRequiredFollowsTheServersGateWithABuild(t *testing.T) {
 	}
 }
 
-// The refusal is made here, not by the server, so it names the command
-// that runs this binary, while its data keeps the one every client has.
+// The refusal is made here, not by the server, so it names only the
+// command proven to run this binary, while its data keeps the one every
+// client has.
 func TestUpgradeRequiredNamesTheLocalCommand(t *testing.T) {
 	oldVersion, oldSelf := version.Version, selfCommand
-	version.Version, selfCommand = "v0.9.0-beta.2", func() string { return "cfd" }
 	t.Cleanup(func() { version.Version, selfCommand = oldVersion, oldSelf })
-	perr := UpgradeRequired(protocol.ServerInfoResult{ServerVersion: "v0.9.0-beta.3", MinClientVersion: "v0.9.0-beta.3"})
-	if perr == nil || !strings.Contains(perr.Message, "update this client first: run `cfd update`") {
-		t.Fatalf("UpgradeRequired = %v, want it to name cfd update", perr)
-	}
-	var data protocol.UpgradeRequiredData
-	if err := json.Unmarshal(perr.Data, &data); err != nil || data.Command != protocol.UpdateCommand {
-		t.Fatalf("data %s (%v), want command %q", perr.Data, err, protocol.UpdateCommand)
+	version.Version = "v0.9.0-beta.2"
+	for _, name := range []string{"cfd", "cloudfield"} {
+		selfCommand = func() string { return name }
+		perr := UpgradeRequired(protocol.ServerInfoResult{ServerVersion: "v0.9.0-beta.3", MinClientVersion: "v0.9.0-beta.3"})
+		want := "this client is v0.9.0-beta.2 and the server runs v0.9.0-beta.3; update this client first: run `" + name +
+			" update` (desktop or Android: Update in the app), then retry"
+		if perr == nil || perr.Message != want {
+			t.Fatalf("UpgradeRequired = %v, want %q", perr, want)
+		}
+		var data protocol.UpgradeRequiredData
+		if err := json.Unmarshal(perr.Data, &data); err != nil || data.Command != protocol.UpdateCommand {
+			t.Fatalf("data %s (%v), want command %q", perr.Data, err, protocol.UpdateCommand)
+		}
 	}
 }

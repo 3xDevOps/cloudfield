@@ -130,7 +130,7 @@ func TestKVMRepeatedCallsRunAtMostOnce(t *testing.T) {
 	})
 	err := Mount(mnt, func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", r.socket)
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

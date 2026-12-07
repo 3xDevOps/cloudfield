@@ -297,7 +297,7 @@ describe('what the session was given', () => {
   it('says the pack is empty only when no line was left unread', async () => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ lines: [], overflow: 0, unreadable: 1 }) })
     await mount()
-    expect(screen.queryByText('The pack named no rules, notes or sessions.')).toBeNull()
+    expect(screen.queryByText('The pack names nothing you can read.')).toBeNull()
     expect(screen.getByText(/^1 line you cannot read/)).toBeDefined()
   })
 
@@ -491,9 +491,9 @@ describe('what the session was given', () => {
   })
 
   it.each([
-    ['made_for_another', 'Only the member this pack was made for and workspace admins can read its text, because the session changed hands.'],
-    ['handed_off', 'Only workspace admins can read this pack\'s text, because the session changed hands.'],
-    ['not_owner', 'Only the session\'s owner and workspace admins can read this pack\'s text.'],
+    ['made_for_another', 'The session changed hands, so only the member this pack was made for can read its text. Workspace admins can too when it holds no member\'s own rules, pins or decisions.'],
+    ['handed_off', 'The session changed hands, so only workspace admins can read this pack\'s text, when it holds no member\'s own rules, pins or decisions.'],
+    ['not_owner', 'Only the session\'s owner can read this pack\'s text. Workspace admins can too when it holds no member\'s own rules, pins or decisions.'],
     ['unreadable', 'The text is withheld because it names something you cannot read.'],
   ])('says why the text is withheld: %s', async (reason, words) => {
     vi.mocked(api.knowledgeDelivery).mockResolvedValue({ switched_on: true, delivery: delivery({ text_withheld: reason }) })

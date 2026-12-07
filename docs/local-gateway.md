@@ -72,17 +72,19 @@ view in the query string, so a reload reopens the session. An authorized session
 takes precedence over optional local onboarding. A session the member cannot see
 is replaced, without a history entry (`replaceState`), by the board, or by
 onboarding for a member who has not finished it. This is how both shells
-deliver an `aether://run/<id>` deep link - the desktop shell
+deliver a `cloudfield://run/<id>` deep link - the desktop shell
 (`desktop/main.js`) and the Android app (`android/`) append it to the
 dashboard URL and load that.
 
 The fragment keys `join` and `claim` carry the other two deep links,
-`aether://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`
-and `aether://claim?edge=<relay origin>&server=<server id>#<secret>`
-([edge.md](edge.md#join-page)). The desktop shell and the Android app in Edge
-mode, whose dashboard is a local gateway, handle them; the Android app in
-Tailscale mode loads a server-hosted dashboard and does not. The shell checks every part of the link and refuses any
-other shape, then appends the whole link URL-encoded as
+`cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`
+and `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`
+([edge.md](edge.md#join-page)); every deep link may also be spelled
+`aether://`. The desktop shell and the Android app in Edge mode, whose
+dashboard is a local gateway, handle them; the Android app in Tailscale mode
+loads a server-hosted dashboard and does not. The shell checks every part of
+the link and refuses any other shape, then appends the whole link, spelled
+`aether://` for dashboards before `cloudfield://`, URL-encoded as
 `#join=<link>` or `#claim=<link>`; a browser never sends a fragment to the
 dashboard's server. The dashboard takes the fragment off the address
 (`replaceState`) on first load, or on `hashchange` when the page is
@@ -186,7 +188,7 @@ A shell says it understands 76 by setting `AETHER_SHELL_QUITS_ON_76=1` in
 the sidecar's environment. An older shell respawns on 76 and never quits, so
 without that variable a supervised Windows gateway starts no helper: it
 records "this desktop app is too old to update itself on Windows: quit it
-and run `aether gui build`, or reinstall the desktop app" as the build
+and run `cfd gui build`, or reinstall the desktop app" as the build
 error, exits **0**, and the older shell respawns on the new CLI.
 
 ## Design
@@ -425,8 +427,11 @@ and attachment headers; they do not return base64 in a control response.
 `page_revision`) and returns a JSON acknowledgement or refusal. Each following
 binary message is one complete frame: two big-endian 32-bit lengths, JSON
 metadata (at most 16 KiB), then image bytes (at most 2 MiB). Metadata carries
-session/page/revision/viewport identity and image dimensions; clients must
-honor these fences. Input goes through `dev.browser.action`, never this stream.
+session/page/revision/viewport identity and the page's CSS width and height;
+the image may have more pixels (from a current companion, up to twice each
+way and at most 2560x1600).
+Clients must honor these fences. Input goes through `dev.browser.action`,
+never this stream.
 Late subscribers receive the latest complete frame of the active stream;
 slow viewers skip obsolete frames rather than building an image backlog.
 
@@ -586,7 +591,10 @@ the same capability and member-authorization checks regardless of transport.
 `run.get` adds `pull_requests`: each pull request the session opened, newest
 first, as the server last recorded it (`repo`, `repository`, `number`, `url`,
 `state`, `merged_at`, `checked_at`), without asking GitHub. `run.pr.status`
-refreshes that record.
+refreshes that record. A pull request the agent opened with `gh` is recorded
+once the server finds it by the session line in its description, after a
+report of the agent or on a `run.close_check`
+([coordination.md](coordination.md#native-git-and-pull-requests)).
 
 `account_member_id` on a session snapshot is the account the session uses.
 `requested_account_member_id` appears only when [usage
@@ -860,12 +868,34 @@ another `run.status` completion.
 
 An ended session's snapshot also carries `publish_refusals` while Cloudfield
 has not published one of its branches, apart from `reason`: one entry per
-repository with `branch`, `outcome` (`refused`, `branch-moved` or
-`branch-deleted`), `head`, `size` (a lower bound unless `whole`), `bound`,
-`command`, which raises the bound enough, for a refusal, and `note`, the
-words of [Teams](teams.md). A `workspace.timeline` note starting
-`Cloudfield did not publish branch `, `Cloudfield published branch ` or
-`Cloudfield no longer tries to publish branch ` marks a change to it.
+repository with `branch`, `outcome` (`refused`, `branch-moved`,
+`branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
+`head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
+raises the bound enough, for a refusal, `error`, git's error of a failed
+commit or publish or the server's for a kept checkout, `note`, the words
+of [Teams](teams.md), and `retry`, true when `run.republish` tries it;
+when false, `retry_reason` says why, as for a VM's failed commit and a
+kept checkout. A `workspace.timeline` note
+starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
+`Cloudfield no longer tries to publish branch `,
+`Cloudfield could not commit the session's changes `,
+`Cloudfield could not publish commit `,
+`Cloudfield keeps this session's checkout ` or
+`Cloudfield removed the checkout it kept ` marks a change to it.
+
+`run.republish` accepts `{"run_id":"..."}` and tries every such branch of
+the session with `retry` again now, as the server's hourly try does, then answers
+`{"publish_refusals":[...]}` with what is still unpublished, `[]` once
+none is left: each was published, or the session's checkout or workspace
+repository it would be published from is gone; the session's timeline
+notes which. It uses the `Kill` capability, as `run.close`
+does, and only a person calls it: a connector and the assistant are
+refused with `-32001`, and a session's agent cannot reach it. A session
+that has not ended, or one on another machine, is refused with `-32002`,
+as is one reopened while the try ran. The try waits for another try of the
+same session, never of another one, and runs for at most 5 minutes,
+whether or not the caller waits; past that the call fails and the hourly
+try goes on.
 
 #### Independent execution and input state
 
@@ -1026,15 +1056,17 @@ finished, unarchived sessions that changed status last, across every
 workspace, newest first. A row's `task` is at most the first 512 bytes of
 the task, and `task_bytes` is then its whole length; `run.get` returns the
 whole task. `history` has one entry per workspace with finished sessions:
-`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12}`.
-The counts are of every finished session the params keep, the `_mine` ones
-the caller's own: `finished` and `archived` count the rows of each list,
-`failed` and `archived_failed` the sessions of each that ended `failed` or
-`interrupted`, subsessions included even when `top_level` leaves them out of
-the rows. `next_before` names the last session on the page, absent when that
-workspace has nothing past it; pass it back unchanged as `before` with
-`workspace_id` for the workspace's next page. An answer that pages always
-has `history`, `[]` when no session has finished.
+`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12,"owners":[{"member_id":"...","finished":80,"archived":310,"failed":9,"archived_failed":12}]}`.
+The counts are of every finished session the params keep: `finished` and
+`archived` count the rows of each list, `failed` and `archived_failed` the
+sessions of each that ended `failed` or `interrupted`, subsessions included
+even when `top_level` leaves them out of the rows. `owners` splits them by
+the member who owns each session, one entry per member who owns any,
+sorted by `member_id`; the `_mine` counts are the caller's entry, kept for
+clients that predate `owners`. `next_before` names the last session on the
+page, absent when that workspace has nothing past it; pass it back
+unchanged as `before` with `workspace_id` for the workspace's next page. An
+answer that pages always has `history`, `[]` when no session has finished.
 
 A session is listed under another when it is that session's subsession, not
 detached, both are archived or both are not, and the caller reaches the
@@ -1138,9 +1170,19 @@ when `status_seq` is above the one you hold.
 `run.close_check` takes `{"run_ids":["...", ...],"outcome":"merged"}`, 1 to 50
 sessions, and returns `{"runs":[{"run_id":"...","warnings":[...],"merged_pull_request":true,"idle_since":"..."}]}`, each
 distinct id once, in order: what closing each session would affect.
-`merged_pull_request` is true when a merged pull request recorded for the
-session's own repository holds its last commit, so a caller can close it as
-merged. `idle_since` is when the session's status, reason or activity last
+`merged_pull_request` is true when the session's work is merged, so a caller
+can close it as merged. The server reads that from its own repository: the
+session's base branch holds the last commit, or merging that commit into one
+of the branch's commits since the fork changes nothing, which is how a squash,
+a rebase or a merge queue lands it. It needs no pull request record, so it
+holds for a pull request the agent opened with `gh`. A base branch that does
+not hold the commit is fetched from the workspace's mirror first, at most
+every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
+mirror knows only what members pushed. One session's read of the repository
+takes at most 2 seconds and one call's reads 8 seconds; a read cut short, or
+one that fails, answers not merged, and the next call goes on from where it
+stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
+repository after its last commit counts too. `idle_since` is when the session's status, reason or activity last
 changed. `outcome`
 is optional: `merged`, `abandoned` or `completed` (Mark complete); `merged`
 skips `unmerged_work`. It reads like `run.get`, so any approved
@@ -1153,8 +1195,8 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `kind` | When |
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
-| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not ask GitHub. |
-| `unmerged_work` | Its branch has commits past its base and no open pull request, or merged one, recorded for its own repository after Cloudfield last recorded a commit. Recorded pull requests carry no commit, so the warning says the commits may not be merged. |
+| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not wait on GitHub: it starts the search for pull requests the agent opened with `gh`, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
+| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
@@ -1475,6 +1517,7 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
+| `question.history` | `{"workspace_id":"...","before":"...","limit":50}`, each optional: `workspace_id` narrows to one workspace, `before` is the previous page's `next`, `limit` is 1 to 100 (50 when omitted). View | `{"items":[QuestionHistoryItem],"next":"..."}`: the closed questions of the caller's own sessions, the last closed first ([Where a person sees a question](coordination.md#where-a-person-sees-a-question)). `next` is set while older ones remain; a page may hold fewer than `limit` with it set |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
@@ -1492,8 +1535,8 @@ the last 7 days, that a server restart interrupted or that failed with no
 report from its agent, and that no member has opened, closed or archived
 since. Its reason is `Ended by a server restart with unmerged work on
 <branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch and no pull request of the session's own
-repository merged after that commit, and `Ended by a
+commit on the session's own branch that is not merged, by the rule of
+`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
 server restart before it finished · open it to see where it stopped`
 otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
 reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
@@ -1542,6 +1585,16 @@ posted as `run.inject` posts a prompt.
 An answer that lost to another answer, the default, supersession or dismissal
 is `-32003`, so the gateway replays neither `question.answer` nor
 `question.dismiss`.
+
+A `QuestionHistoryItem` is `{run_id, workspace_id, title, harness,
+asked_at, closed_at, question}`, `question` as an `ask` item's, with its
+closed `state`, plus how it closed: `answer_option`, the option answered or
+taken as the default, or `answer_text`, an answer in words; `answered_by`,
+the member who answered or dismissed it, absent for a default, a
+supersession or a dismissal by archiving; `answered_through`, the connector
+that answered (`<client> connector <id>`) or the grant an Assistant's answer
+passed under (`Assistant under grant <id> v<n>`), absent for the Cloudfield
+app and CLI and for an Assistant answer a person approved on its card.
 
 `run.launch` and `template.launch` take an optional `idempotency_key`
 (at most 256 bytes). A retry by the same member with the same key and
@@ -1660,7 +1713,7 @@ The dashboard also calls these methods through the same route:
 | `env.draft` | `{"overwrite":false}` | `{"draft":"#!/bin/sh\n...","written":true}` - runs read-only detection in the caller's environment, starting it if needed, and writes the [recipe](environments.md#recipe) to `~/.aether/environment.sh` unless one exists and `overwrite` is false; `written` says whether it did. Needs the Launch capability. Answers within 11 minutes |
 | `assistant.status` | none | `AssistantStatus` - `state` (`setup`, `idle`, `installing`, `starting`, `running`, `failed`), `agent`, each agent's readiness and reason, `error`, the conversation's `queue` (waiting and running entries, then the latest 50 that ended), the open `confirmations` (each with `state` `pending`, `approved` or `running`, the turn's `origin` `{door, client, connector_id}`, and `other_member` and `other_owner`, the owner's name, when the session belongs to another member, `private` when the card saves, forgets or sends a saved preference, so a notification shows only what kind of action it is, and `rule` when the card may become an [approval rule](assistant.md#approval-rules): `{"key":{...},"wording":"Always approve ...","suggested":true}`, `suggested` after three cards of that kind approved by hand in a row), `auto_approve`, `suggest_auto_approve`, `share_view` and `sign_in_recorded`, true once a sign-in for the assistant began for any agent. `installing` means a start is installing the agent in the assistant's container |
 | `assistant.start` | `{"agent":"claude"}` (optional) | `AssistantStatus` - starts the caller's assistant, an Enhanced session of their agent in the caller's assistant container, resuming the stored session. `agent` defaults to the stored agent, which is never replaced unasked: when it is not ready the call fails with `<Agent> is not ready: <reason>; sign in again or start with another agent` (`-32004`). With no stored agent it picks the first ready of `claude`, `codex`. Naming a different agent begins a new conversation |
-| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone"}` (`view_context` and `door` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as an `aether://view-context` resource. With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
+| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone"}` (`view_context` and `door` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource (`aether://view-context` from a server before this release). With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
 | `assistant.view` | `{"view_context":{...}}` | empty result; replaces the caller's held view context, which the assistant reads with `aether_view_context` along with its `source` (`prompt` or `navigation`) and `age_seconds`, unless `share_view` is off. An update whose `captured_at` is before the held view's is dropped while that view is under 10 seconds old, so a late update never replaces the view a prompt just carried; after that the last one received wins, whatever the device's clock. One without `route` forgets the held view: the member removed the page from their draft. Kept in memory only |
 | `assistant.cancel` | none | empty result; cancels the turn in flight; the next queued prompt then runs |
 | `assistant.queue.remove` | `{"entry_id":"..."}` | empty result; removes one of the caller's queued prompts before it runs, or dismisses one that failed or was interrupted. One running or done is `not found`. The assistant's tool socket and connectors cannot call it |
@@ -1901,9 +1954,9 @@ reviewed. The host is explicit, as in every other read, so a `GH_HOST` in
 the session's environment cannot send the merge elsewhere. With `expected_base`
 it first reads the pull request and refuses, without merging, when it now
 targets another base branch: a retarget leaves the head unchanged.
-Without `repository` and `number` it merges the pull request the session most
-recently opened through `run.pr.create`, and fails with `-32602` when there
-is none. A pull request an agent opened with native `gh` must be named.
+Without `repository` and `number` it merges the pull request recorded for the
+session (`run.get` `pull_requests`) that was opened last, and fails with
+`-32602` when there is none.
 It first reads the GitHub login `gh` uses (`identity`) and, like
 `run.pr.create`, refuses when it differs from `expected_login`.
 Afterwards the server reads the pull request from GitHub, also when the
@@ -2258,7 +2311,7 @@ the merge base of `HEAD` and the checkout's `refs/remotes/origin/<base
 branch>`, which `git fetch` or `git pull` inside the session updates. A session that
 merges or rebases onto newer upstream work is therefore charged only for its
 own changes, as in a GitHub pull request. The base never moves behind the
-fork point (the `aether.base` commit its identity record pins): when the
+fork point (the `cloudfield.base` commit its identity record pins): when the
 tracking ref is missing, unreadable, or not a descendant of the fork point,
 or the checkout predates the recorded base branch, the fork point is the base.
 The server reads the tracking ref as plain data and never runs Git against the
@@ -2316,6 +2369,23 @@ Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
 workspace repository does not already hold (evidence keeps its 64 MiB bound,
 counted the same way); in a VM session both bound every file. These limits do
 not evict history.
+A watch snapshot has 30 seconds on the server's disk. In a VM it has 4
+minutes, which include waiting for the server to record it, and the VM
+computes no file stats: the server computes them from the tree. The
+server's record of a VM's snapshot has no limit of its own: the copy of its
+objects ends after 2 minutes without a byte, and every other step has 30
+seconds: the setup with the wait for the workspace repository's
+maintenance, index-pack once the pack has arrived, each check of the
+received objects, the ancestry check, the file list, the publish, each ref
+update and each answer to the VM's question of which content the server
+already holds. Before these limits, one 30-second limit bounded the whole
+record, and on an Azure D4s_v4 40,000 changed files and a 100 MiB file were
+recorded, 80,000 were recorded in one of two runs, and 120,000 were staged
+in the VM but never recorded. A record that fails marks the diff not
+current (below). The 4 minutes are a margin of
+about twice the estimated 115 seconds of one attempt at 120,000 files (85
+seconds of staging and the 30 the server's record then had), not a measured fit; a polling
+watch can spend up to 30 more seconds reporting HEAD before the attempt.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
@@ -2353,10 +2423,31 @@ no longer shows the checkout. It publishes once when snapshots start failing
 and again only when the error text changes, keeping `since`, and retries on
 the watch's timer. The next snapshot that succeeds publishes the stats without
 `not_current`, even when the tree has not changed; a `not-current` file in the
-session's snapshot store carries that across a server restart. Only the server's watch of
-a checkout on its own disk sets the field: a session in a VM publishes none,
-and the server drops one a VM sends. Memory notes, session context and file
-overlaps read the newest `run.diff` without `not_current`.
+session's snapshot store carries that across a server restart. Only the
+server sets the field. For a session in a VM it does so when the VM reports
+a snapshot without a tree, when the server cannot record one, and when the
+changed files of a recorded tree are too many to list within 16 MiB of
+`git diff --raw --numstat` output. The server still records and
+acknowledges such a tree; only its list is not current, until a tree whose
+files are listed is acknowledged, and the same tree sent again publishes
+nothing. `since` is the server's time of the first such failure, kept until
+a tree whose files are listed is acknowledged, and `error`
+is one of the server's own sentences, such as `120000 files changed: too
+many to list.` with the count from the server's own git; the failure itself
+goes only to the server log, quoted with `%q`. The `not-current` file is
+written before the state is published and removed before a current list
+is, and a server that starts over one publishes it again. A VM's snapshot
+without a tree may carry `not_current.error`, its own error; the server
+takes only that text from it and publishes it as `not_current.reported`:
+valid UTF-8 with control and format characters (invisible, direction and
+joiner characters among them) removed, each run of white space one space,
+at most 1 KiB. The
+dashboard shows it as plain text after "Reported by the session:", the CLI
+quotes it, and the server log quotes it with `%q`; nothing on the server
+acts on it. An older VM that sends no error has its `snapshot_error` shown
+there instead. Memory notes, session context and file overlaps read the
+newest `run.diff` without `not_current`, so a VM session keeps its last
+verified file list while its diff is not current.
 
 ```json
 {"run_id":"run_01H...","base":"9f2c1e...","patch":"diff --git a/main.go b/main.go\n...","truncated":false,"fork_tree":"4b825d..."}
@@ -2378,8 +2469,10 @@ overlaps read the newest `run.diff` without `not_current`.
   when a requested tree has expired from retained snapshot history (possibly
   before checkout cleanup), or when rendering ran past the engine's 30s
   ceiling (`run.patch: rendering the diff took longer than 30s: ...`) - the
-  same bound a diff snapshot's git work gets, because staging re-hashes every
-  untracked file and a worktree holding a large un-ignored tree would
+  same bound a diff snapshot's git work gets on the server's disk, because
+  staging re-hashes every untracked file, and every tracked one once each
+  time the checkout's git index changes, and a worktree holding a large
+  un-ignored tree would
   otherwise be unbounded. Any other failure returns `run.patch:` followed by
   the engine's error, including the Git command and its output.
 
@@ -2594,7 +2687,7 @@ authority.
 | Verb | Request | Response |
 | --- | --- | --- |
 | `link.apply` | `{"addr":"host[:port]","invite":"...","name":"..."}` (`invite` and `name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."},"key_generated":"/home/u/.ssh/id_ed25519"}` (`key_generated` omitted when no key was created) |
-| `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
+| `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `addr` is its server id when it is an edge link with no address; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
 | `edge.servers` | `{"edge":"https://..."}` (optional) | `{"edge":"https://...","servers":[{"id":"...","name":"...","online":bool,"role":"admin","access_policy":"account"\|"approved-devices","kind":"self-hosted"\|"hosted"}]}` |
@@ -2676,7 +2769,8 @@ does, with the same files in the config directory:
   sends the code, inside SSH. `addr` is an SSH address tried before the
   edge; a claim never uses it.
 - `edge.join` takes an invitation's link, `https://<edge host>/join/<server
-  id>/<invitation id>#<secret>` or `aether://join?edge=...&server=...&invitation=...#<secret>`;
+  id>/<invitation id>#<secret>` or `cloudfield://join?edge=...&server=...&invitation=...#<secret>`
+  (also spelled `aether://`);
   the edge comes from the link, and a malformed one answers `-32602`. It
   checks the host key against the server id in the link before it sends
   the secret, inside SSH, then saves the link as `edge.link` does. While the
@@ -3064,8 +3158,9 @@ the server snapshot from loading.
   then runs the swap `cfd update` runs, on the `aether` binary this gateway
   is served from - and `cloudfield-server` beside it on a Linux server host, in
   which case `restart_command` carries the `sudo systemctl restart
-  aether-server` the command prints, because the running server keeps the
-  old code until its unit restarts. On a supervised gateway it answers
+  cloudfield-server` the command prints (`aether-server` where systemd does
+  not resolve that name), because the running server keeps the old code
+  until its unit restarts. On a supervised gateway it answers
   `restarting: true`; started from a terminal it answers
   `restarting: false` and a note telling the user to rerun `cloudfield gui`. It
   never updates a *remote* server: the dashboard has no authority there,
@@ -3183,7 +3278,7 @@ the temp directory so it never holds the app directory open), and exits
     and no dialog to install through - Linux, or a macOS gateway with no
     GUI session (started over SSH), which `update.check` already reported
     as `manual`: the same refusal the command prints, ending in ``re-run as
-    `sudo aether update` ``, before anything is downloaded. If osascript
+    `sudo cfd update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
     macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
     a terminal on this Mac`` (`aether update` where no `cloudfield` runs this binary). Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
@@ -3316,8 +3411,9 @@ These tell a client what to re-read; none carries the full state.
   ```
 
 - `run.pr`: a pull request recorded for the session was opened through
-  `run.pr.create`, or a `run.pr.status` or `run.pr.merge` read found its
-  state or `merged_at` changed. A read that changes nothing, and a pull
+  `run.pr.create` or found as one its agent opened with `gh`, or a
+  `run.pr.status`, `run.pr.merge` or that search found its state or
+  `merged_at` changed. A read that changes nothing, and a pull
   request the session has no record of, publish nothing. `merged_at` is present
   once GitHub reports the merge. Re-read `run.pr.feedback`.
 

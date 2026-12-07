@@ -149,7 +149,7 @@ test('administrator onboards a private read-only repository, then adds another i
   // private key stays in the server's data directory, out of the home.
   expect(existsSync(path.join(home, '.ssh/aether_signing'))).toBe(false)
   expect(existsSync(path.join(aether.server.dataDir, 'signing-keys', id))).toBe(true)
-  const publicKey = readFileSync(path.join(home, '.ssh/aether_signing.pub'), 'utf8')
+  const publicKey = readFileSync(path.join(home, '.ssh/cloudfield_signing.pub'), 'utf8')
   expect(readFileSync(path.join(home, 'gh-registered-key'), 'utf8')).toBe(publicKey)
   const config = readFileSync(path.join(home, '.gitconfig'), 'utf8')
   expect(config).toContain('helper = !gh auth git-credential')

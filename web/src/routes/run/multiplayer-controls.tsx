@@ -38,8 +38,8 @@ export function useTakeoverParty(agent: AgentTerminal): { asker?: string; asked?
 /** `asked` inside a sentence. */
 export const askedInline = (asked: string) => asked === otherTab ? 'your other tab' : asked
 
-/** The words a tight row keeps: `name` alone truncates, so a count or a verb beside it is never cut. */
-type ShortWords = { before?: string; name: string; after?: string }
+/** The words a tight row keeps: `name` alone truncates, so a verb beside it is never cut; `count` stays once the rest go. */
+type ShortWords = { before?: string; name: string; after?: string; count?: string }
 
 /** Who controls: `text` alone, `summary` as every surface says it, `title` in full, `short` for a tight header row; `yours` when this tab holds the lease, live or last known. */
 export function usePresenceSummary(run: RunRecord, agent: AgentTerminal, maySteer = true) {
@@ -68,7 +68,7 @@ export function usePresenceSummary(run: RunRecord, agent: AgentTerminal, mayStee
   }
   if (asked) {
     if (phase === 'holding') return words(`Asking ${askedInline(asked)} for control`, { before: 'Asking ', name: askedInline(asked) })
-    return seconds > 0 ? words(`${asked} has ${seconds}s to answer`, { name: asked, after: ` has ${seconds}s` })
+    return seconds > 0 ? words(`${asked} has ${seconds}s to answer`, { name: asked, count: `has ${seconds}s` })
       : words('Waiting for the server’s decision…', { name: 'Waiting…' })
   }
   const listed = agent.leaseHolder === status?.controller?.member_id ? status?.controller : undefined
@@ -183,7 +183,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
         </div>
         <div className="control-matrix-clear ml-auto flex min-w-0 items-center justify-end gap-2">
           {run.protected && <span className="inline-flex shrink-0 items-center gap-1 text-ui-sm text-muted"><Shield />Protected</span>}
-          <div role="group" aria-label="Session controller" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+          <div role="group" aria-label="Session controller" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums">
             {agent.steerable && controller && <Avatar name={controller.name} color={controller.color} />}
             <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>{agent.steerable ? controllerSummary : agent.starting ? 'Starting…' : 'Session finished · read-only'}</span>
           </div>
@@ -220,8 +220,9 @@ export function PresenceControls({ run, agent, onPeople }: { run: RunRecord; age
   const group = useRef<HTMLDivElement>(null)
   const [sentence, setSentence] = useState<HTMLSpanElement | null>(null)
   // A row too tight for the words folds in steps: the pile goes (and the action the connection word rules out), the words
-  // shorten to the name, then the avatar goes, or with the stream down the words. Each step notes the row's free width once
-  // taken and what the words still lacked, and is undone once the free width has grown by that much.
+  // shorten to the name, then they go and the avatar stays with any countdown, or beside the connection word or View only
+  // the avatar goes too; last the countdown goes. Each step notes the row's free width once taken and what the words still lacked, and is undone once the free width has
+  // grown by that much.
   const [folds, setFolds] = useState<{ text: string; over: number; free?: number }[]>([])
   const [measures, remeasure] = useReducer((n: number) => n + 1, 0)
   // The row's growing part takes whatever width the rest leaves.
@@ -239,14 +240,17 @@ export function PresenceControls({ run, agent, onPeople }: { run: RunRecord; age
     if (last && last.text !== summary.summary) setFolds([])
     else if (last && last.free === undefined) setFolds([...folds.slice(0, -1), { ...last, free }])
     else if (last && free >= last.free! + last.over) setFolds(folds.slice(0, -1))
-    else if (folds.length < 3 && sentence && sentence.scrollWidth > sentence.clientWidth) {
+    else if (folds.length < 4 && sentence && sentence.scrollWidth > sentence.clientWidth) {
       setFolds([...folds, { text: summary.summary, over: sentence.scrollWidth - sentence.clientWidth }])
     }
   }, [folds, sentence, summary.summary, measures])
   const level = folds.length
   const action = offline && level > 0 ? 'hidden' : undefined
-  const bare = offline && level === 3
+  const bare = (offline || !maySteer) && level >= 3
   const pile = watchers.length > 0 && !offline && (level === 0 || !agent.steerable)
+  const { before, name, after, count } = summary.short
+  const space = name.indexOf(' ')
+  const [first, rest] = space < 0 ? [name, ''] : [name.slice(0, space + 1), name.slice(space + 1)]
   if (!agent.steerable && !pile) return null
   return (
     <>
@@ -258,18 +262,19 @@ export function PresenceControls({ run, agent, onPeople }: { run: RunRecord; age
               role="group"
               aria-label="Session controller"
               title={summary.title}
-              className={bare ? 'sr-only' : cn('flex items-center gap-1.5', controller && level < 3 ? 'min-w-5' : 'min-w-0', agent.localControl && agent.takeover.asker && 'text-text')}
+              className={bare ? 'sr-only' : cn('flex items-center gap-1.5 tabular-nums', controller ? 'min-w-5' : 'min-w-0', agent.localControl && agent.takeover.asker && 'text-text')}
             >
-              {controller && level < 3 && <Avatar size="header" {...controller} className="ring-1 ring-accent ring-offset-1 ring-offset-canvas" />}
+              {controller && !bare && <Avatar size="header" {...controller} className="ring-1 ring-accent ring-offset-1 ring-offset-canvas" />}
               {/* The connection word beside the words already says they may be stale. */}
               {level < 2 ? <span ref={setSentence} className="truncate">{offline ? summary.text : summary.summary}</span> : (
                 <>
                   <span className="sr-only">{summary.summary}</span>
-                  {!bare && (
-                    <span aria-hidden className="flex min-w-0 overflow-hidden whitespace-pre">
-                      {summary.short.before}<span ref={setSentence} className="truncate">{summary.short.name}</span>{summary.short.after}
+                  {/* Only the name after its first word truncates; words that overflow without it fold away. */}
+                  {level === 2 ? (
+                    <span ref={setSentence} aria-hidden className="flex min-w-0 overflow-hidden whitespace-pre">
+                      {before}{first}<span className="truncate">{rest}</span>{after}{count && ` ${count}`}
                     </span>
-                  )}
+                  ) : !bare && level === 3 && count && <span ref={setSentence} aria-hidden className="min-w-0 overflow-hidden whitespace-pre">{count}</span>}
                 </>
               )}
             </span>

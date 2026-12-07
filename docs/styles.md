@@ -54,9 +54,13 @@ Other scripts and symbols outside those ranges still use platform fallbacks.
 The aliases use `font-display: swap` and load only when a matching character
 appears; xterm keeps its own full-font family and cell metrics.
 
-The header shows the Cloudfield mark alone, 28px square with no tile behind
-it: `web/public/cloudfield-mark.svg`, white, in the dark theme and
-`cloudfield-mark-for-light-backgrounds.svg`, black, in the light one. Both draw
+The header shows the Cloudfield mark at its right end, 24px square with no
+tile behind it, beside the server's release tag, `v0.9.0` (or `dev` for a
+build from no tag), cut to 112px, with the whole version on hover; the
+desktop app's window controls follow past a seam.
+The mark is `web/public/cloudfield-mark.svg`,
+white, in the dark theme and `cloudfield-mark-for-light-backgrounds.svg`,
+black, in the light one. Both draw
 the c with nine outer and seven inner segments, alternating solid and hollow,
 around a centre dot. The dot is the centre of the file, so centring the image
 in the header row puts it on the navigation buttons' centre line.
@@ -350,7 +354,7 @@ alone. Axis and legend text stays at `text-ui-xs` or `text-ui-sm` in
 with `preserveAspectRatio="none"` draws strokes with
 `vector-effect: non-scaling-stroke`.
 
-The Trace waterfall is the exception. Its bars are 14px high (10px stacked)
+The Trace waterfall is the exception. Its bars are 14px high
 with a 3px radius, segments inside them 2px. A finished tool call is
 `bg-accent-soft` with an accent border; running, failed, stopped and waiting
 bars take the `-soft` fill and border of `state-working`, `state-failed`,
@@ -489,7 +493,7 @@ the file's own viewBox, so both sit the same.
 Use compact workbench geometry rather than landing-page ornament:
 
 - A branded header with horizontal navigation; destinations that do not fit
-  move into **More navigation**, except Board. One sidebar, 260px
+  move into **More navigation**, except Home. One sidebar, 260px
   by default and resizable from 220px to 400px; under 768px it is a side
   sheet, opened from a second, 48px toolbar. The desktop window bar is 35px.
 - 44px view headers (`PaneHeader`), 32px terminal
@@ -497,8 +501,9 @@ Use compact workbench geometry rather than landing-page ornament:
 - A session tile is two 32px rows (44px coarse) over its view: the strip of
   session tabs, then the session's header row. A tile is at least 420 by
   400px. Under 560px of tile width the strip uses icons for words; the
-  header row measures itself and uses an icon view switch under 800px and
-  drops the reason under 560px.
+  header row measures itself, drops the reason under 560px, and folds its
+  words, then its pull request, then its panel switches, only while it
+  still overflows.
 - 28px fields and buttons, 24px small and toolbar icon buttons (44px on a
   coarse pointer), 12px form gaps, 4px label gaps, 16px content gutters and
   12px compact gutters. `Label` captions are block-level, so stacked
@@ -507,8 +512,8 @@ Use compact workbench geometry rather than landing-page ornament:
   keys, inline code and checkboxes; `--radius-control` 8px (`rounded-sm`,
   `rounded-control`) for buttons, fields, rows, menu items and tooltips;
   `--radius-panel` 12px (`rounded-md` and up, `rounded-panel`) for cards,
-  callouts, dialogs, menus, popovers, toasts and the palette (the asleep
-  notice sits in the bar stack above the composer and takes the bars' 8px);
+  callouts, dialogs, menus, popovers, toasts and the palette (the one-row
+  notices above the composer take the bars' 8px);
   and
   `--radius-composer` 14px (`rounded-composer`) for the session composer and
   Board's column wells. A radius nested
@@ -529,9 +534,10 @@ Use compact workbench geometry rather than landing-page ornament:
 - Scrollbars are 8px with an `--icon-faint` thumb.
 - The Trace view has a 66px stats strip with 1px seams between cells (a
   3×2 grid when stacked), a 29px axis header, a 256px span pane and 30px
-  rows (44px coarse). Below 561px of its own width the rows stack to 46px
-  (52px coarse): the name line, then the bar. Each level indents 14px, up to
-  the sixth. Span glyphs sit in 20px seam-bordered `bg-chrome` tiles in
+  rows (44px coarse). Below 561px of its own width the time column takes
+  28% of it (104px to 168px) and the span pane the rest, with each row's
+  duration right-aligned at the pane's end. Each level indents 14px (10px narrow),
+  up to the sixth. Span glyphs sit in 20px seam-bordered `bg-chrome` tiles in
   `text-muted`; the details use a 30px tile.
 - The template library: a 256px list pane (224px in the composer and palette
   pickers, stacked above the detail below a 544px container) of 32px rows
@@ -552,7 +558,7 @@ Use compact workbench geometry rather than landing-page ornament:
   slot and the action). A Needs you reason reads in the text colour, the
   others in `muted`, never with a second dot or a **New** pill. From 365px
   of card width (`@container`) the description and footer indent under the
-  title. See [Dashboard SPA: Board](dashboard-frontend.md#board).
+  title. See [Dashboard SPA: Home page](dashboard-frontend.md#home-page).
 - Board's **Map** draws its own compact cards (288×128 by default, larger
   for the larger text sizes, 20px taller on a coarse pointer) on a
   `bg-chrome` canvas: `bg-canvas` with `shadow-card`, a 22px `bg-chrome` agent
@@ -562,7 +568,7 @@ Use compact workbench geometry rather than landing-page ornament:
   with no fill; identity colour stays on the shared avatars. The **N needs
   you** and **N failed** chips are small buttons on their state's soft fill,
   a 20% mix of the state colour on hover and while open. The Sessions toolbar
-  wraps its counts, scope, Mine, archive and camera controls on phones. Live
+  wraps its counts, scope, archive and camera controls on phones. Live
   presentation updates do not move nodes or reset the camera.
 
 At 390px every operation remains available through compact navigation or
@@ -575,7 +581,10 @@ regions use `min-h-0` and vertical overflow.
 The session Browser view has one `bg-chrome` toolbar row over the page: ghost
 icon buttons for **Back**, **Forward** and **Reload**, the address field,
 **Ports** with its count, **Viewport** and
-**Browser actions**, then who is driving. A listening port is a `secondary`
+**Browser actions**, then who is driving; in a pane under 480px wide,
+**Forward**, **Viewport** and **Console and network** move into **Browser
+actions** so the row stays
+one line with **Ports** in it. A listening port is a `secondary`
 button, its address in `font-code` and its process name muted, with a ghost
 icon button beside it. A second page adds a row of small tab buttons. Messages are laid
 over the top of the page on a floating surface and never take a row. A page
@@ -586,20 +595,25 @@ behaviour.
 
 The terminal toolbar holds the terminal tabs, **Tools** (a menu; a bottom
 sheet under 768px) and, at its end, who controls the terminal beside **Take
-control** or **Release** ([terminal.md](terminal.md)). A session shell adds
+control**, **Request control**, **Cancel** or **Release**
+([terminal.md](terminal.md)). A session shell adds
 **Shell actions**. The Environment page puts **Save environment** and
 **Environment actions** in its header.
 
 ## Shell, palette and focus
 
 The shell has a branded navigation header above one sidebar and the content
-view, with no icon rail or status bar. The Cloudfield logo sits at its
-left; Board through Templates follow as horizontal `ListRow`s. Measure
+view, with no icon rail or status bar. Home through Activity start it as
+horizontal `ListRow`s; the Cloudfield logo and the server's version in
+`text-ui-xs` muted sit at its right end. Measure
 available width rather than assuming every label fits a breakpoint, and
-keep Board outside the overflow menu. The header and sidebar use
+keep Home outside the overflow menu. The header and sidebar use
 `bg-chrome` with seams against the content; navigation rows have muted icons
 and the open page in `bg-selection`. **New session** at the sidebar's top is the
-only filled button in the shell.
+only filled button in the shell. Under it one row holds **Search**, a button
+drawn with `field` so it reads as a search field, and the owner filter's
+`SelectTrigger`, the same height and border beside it; while a person is
+chosen it draws `border-accent` over `bg-accent-soft`.
 Session rows carry a shaped `StatusDot`, a 6×7px owner mark (a right-pointing
 triangle in the owner's colour, 4px from the dot and from the title), the
 agent's title, a compact age ("15m") in `text-ui-sm` muted tabular figures
@@ -664,17 +678,29 @@ A drag shows a 1px accent border over an `--accent-soft` fill where the drop
 lands, and a raised chip by the pointer that names the action in accent.
 
 The session header row leads with presence on an Enhanced session that
-someone else watches or controls, then the view switch (Chat, Trace on an
-Enhanced session, Terminal, Changes, Files, Browser), a segmented tab list,
-then the state and its reason, then one primary action for the session's
-state, a **Details**
-toggle and **More**; destructive verbs stay last in **More**, behind their
-existing gates and confirmations. Every `primary` button is filled only in the
+someone else watches or controls, then the view menu, a ghost button with a chevron that picks the main view (Chat and
+Trace, or a Standard session's Terminal and Chat), then the state and its
+reason, then one primary action for the session's state, the panel switches
+(Changes, Files, Browser and an Enhanced session's Terminal), ghost icon
+buttons drawn `secondary` while their panel is open, a 1px `--seam` divider,
+a **Details** toggle and **More**; destructive verbs stay last in **More**,
+behind their existing gates and confirmations. A row too narrow for all of
+it first folds the view menu to its icon and the state's label to its dot,
+then the pull request into **More**, and only then the switches into one
+ghost **Panels** icon button. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
 button. A session with a pull request shows
 its number as a muted link and its check state as a ghost
-button led by a `StatusDot`: failed, working, done or neutral. Details is a
-side panel, 320px to 560px wide, in a tile that is alone on screen and wide
+button led by a `StatusDot`: failed, working, done or neutral. Panels stack
+in a column right of the main view, 480px wide at first and never under
+320px unless it covers all of a narrower main view, or all the room left of
+a floating assistant, each under a 32px title row and parted by `--seam` lines. Docked, the
+column is `--canvas` with a `--seam` left edge; where the main view would
+keep under 560px it lies over it on `--raised` with a `--control-border`
+left edge and `shadow-overlay`, an edge a dark canvas shows where the
+shadow does not, and its panels but Terminal paint `--raised` for
+`--canvas`, so it reads as a sheet. Details is a
+side panel under the header row, 320px to 560px wide, in a tile that is alone on screen and wide
 enough, a side sheet otherwise and a bottom sheet on phones; it
 never overlays the terminal on wide screens. Standard sessions keep control in
 the terminal toolbar, or on a line under a terminal this tab does not
@@ -685,7 +711,7 @@ button of up to three overlapping avatars and **+N** (an eye and a count
 on a tight row, so the words keep their room), and a 1px `--seam`
 line before the view switch; on a phone it keeps a
 compact **Multiplayer** strip
-below the view switch. Names and member avatars identify the
+below the view tabs. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
 the controls fit beside a 6rem roster and otherwise wraps them to a second
 line. The roster scrolls horizontally, and below 34rem watchers show as avatars and
@@ -770,22 +796,27 @@ literal time or curve.
 - `web/src/lib/flip.ts` glides reordered items, translating only, for short
   lists the viewer reorders; never a virtualized list. The one store-driven
   use is Board moving at most eight cards between columns; see
-  [Board](dashboard-frontend.md#board).
+  [Home page](dashboard-frontend.md#home-page).
 - Session tiles glide their rectangle, position and size, on
   `--duration-glide` / `--ease-glide` when a split, close, move, maximize or
   restore changes the layout. A tile's body takes its final width at once and
   the gliding tile clips it, so nothing rewraps on the way, and a strip that
   grows does the same, so it picks its controls once; the body's height follows
-  the tile, unless a terminal or Browser is on show, which takes the final
-  height too and is sized once, not on every frame. A glide starts its clock two
+  the tile, unless the tile grows in or a terminal or Browser is on show: then
+  it takes the final height too, so a view is sized once, not on every frame. A glide starts its clock two
   frames after the change, past the frame that paints what the change
   mounted. A new tile grows from the
   edge it opens on, sharing one moving seam with the tile it split from, as
   an empty pane: a bare strip row over `--canvas`, so the edge it grows from
-  cuts no tab or button. Its tabs, controls and body fade in over 200ms on
+  cuts no tab or button. One opened by **Open `<view>` in its own tile**
+  for the last panel in a column grows instead from the rectangle its panel
+  had, raised by one strip row, so its session header lands on the panel's
+  title row and the view holds still before it travels. Its tabs, controls and
+  body fade in over 200ms on
   `--ease-enter` when it has landed, which is when a session that was not on
-  screen mounts; a session dragged out of another tile stays on show under
-  the bare strip. A
+  screen mounts; a session dragged out of another tile, or a panel detached
+  into it, stays on show under the bare strip, and an empty state in that
+  new tile does not fade in again. A
   parked or closed tile stays painted under the tile that takes its room
   until the glide ends, and a gliding tile is ringed by a 1px `--control-border` line,
   so its moving edge reads as a pane edge over that tile. A seam drag and a window
@@ -793,6 +824,35 @@ literal time or curve.
   on-screen bar move at once. A whole-tile drop preview and the tab line ease their position and size
   on the hover duration, and a split's preview moves at once with its scrims; the drag chip and the dashed slot a
   lifted view or tab leaves appear at once. The preview is `--color-accent-soft` over the tile, and a split's lays 80% `--canvas` under it so what lands reads over what leaves. The parked-tiles pill fades in.
+- A session's panel column slides in on the sheet role from the right edge
+  of the area it shares with the main view (the tile below the header, left
+  of a docked Details, Session tree or subagent inspector), and that area
+  clips it; beside a floating assistant it slides out from under the
+  assistant's left edge. It slides only when its first panel is one the viewer asked that tile
+  for: with its switch or the **Panels** menu, a button in the session such as **Review** or the
+  Session tree's **Review changes**, or a localhost link, which opens
+  Browser. A panel asked for the same way while
+  others are open fades in on a tile body's landing fade. Both start two
+  frames after the change. Every other panel appears at once: one restored
+  on load or by a session switch, or opened by a file path link, the
+  palette, the sidebar, a board button, Back or Forward. Panels leave, share
+  out their height and resize at once; a panel sent to **Open `<view>` in
+  its own tile** leaves the column at once. When its tile glides, the column
+  rides the glide: it takes its final width and height at once and moves
+  from where it sat in the tile, so a column that docked beside the main
+  view and now lies over it, or the reverse, travels there instead of
+  leaping. The ride moves the column's `right`, not a translate, so it runs
+  on the main thread with the tile glides and never drifts from them under
+  load. A tile that grows in from the right edge of a tile whose column
+  rides starts at the column's right edge, so the two share one moving edge
+  and no canvas opens between them: a panel sent to its own tile, or dragged
+  out, while another stays, and a split beside an open column. While an
+  [assistant](dashboard-frontend.md#assistant-panel) opened by hand slides
+  in over an open column, the column moves left with it on the same sheet
+  curve and clock, a translate at its final width, so its right edge stays
+  on the assistant's left edge and it never rewraps. When the assistant
+  closes, the column moves back at once. Under reduced motion it moves at
+  once both ways.
 - The Map repacks with motion: units and cards glide from their old layout
   coordinates on `--duration-glide` / `--ease-glide` (never DOM-measured,
   since the world is scaled), new cards rise 6px and fade in over 220ms after
@@ -909,8 +969,9 @@ source: acquisition pours it leftward across the bar and voluntary release
 drains it back to the right, each over 720ms and decelerating toward the
 endpoint. A control-lost takeover turns the dots red over 540ms and drains
 them to the right over 1440ms. The first three seconds of a request fill
-the holder's **Release** diagonally in red and spread red dots leftward from
-the right end of the holder's bar, blending into `--control-light` over 4rem;
+the holder's **Release**, disabled at half opacity, diagonally in red and
+spread red dots leftward from the right end of the holder's bar, blending
+into `--control-light` over 4rem;
 the requester's **Cancel** fills the same way in `--accent-mark` with
 `--on-accent` text, since its request is progress, not a loss. Text on either
 side of the fill edge keeps its own contrast. The fill decelerates

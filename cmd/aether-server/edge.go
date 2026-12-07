@@ -19,8 +19,10 @@ import (
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -29,7 +31,9 @@ import (
 
 const edgeUsage = "usage: cloudfield-server edge <status|claim-code [--admin <member id>]|trust|move <address>|leave> [--config <file>]"
 
-const serviceLogNext = "next\tsudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"
+func serviceLogNext() string {
+	return "next\tsudo systemctl status " + serverunit.RestartName() + "; sudo journalctl -u aether-server -n 50 --no-pager"
+}
 
 // edgeURLValue is the edge-url option: an edge URL, or empty for no edge.
 // Validating it as a flag makes `config set` and the config file refuse a
@@ -93,13 +97,13 @@ func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveO
 
 func edgeCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(edgeUsage)
+		return errors.New(named(edgeUsage))
 	}
 	sub, args := args[0], args[1:]
 	var target string
 	if sub == "move" {
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return errors.New(edgeUsage)
+			return errors.New(named(edgeUsage))
 		}
 		target, args = args[0], args[1:]
 	}
@@ -115,7 +119,7 @@ func edgeCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(edgeUsage)
+		return errors.New(named(edgeUsage))
 	}
 	edgeURL := string(*o.edgeURL)
 	if edgeURL == "" && sub == "move" {
@@ -125,8 +129,8 @@ func edgeCmd(args []string) error {
 		}
 	}
 	if edgeURL == "" {
-		return fmt.Errorf("the edge is off: edge-url is empty in %s; turn it on with:\n  %scloudfield-server config set edge-url %s%s",
-			configPath, sudoPrefix(), edgeagent.DefaultURL, configFlag(configPath))
+		return fmt.Errorf("the edge is off: edge-url is empty in %s; turn it on with:\n  %s%s config set edge-url %s%s",
+			configPath, sudoPrefix(), selfupdate.ServerCommand(), edgeagent.DefaultURL, configFlag(configPath))
 	}
 	switch sub {
 	case "status":
@@ -280,20 +284,20 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	case hasClaim && claim.Usable(now):
 		_, _ = fmt.Fprintf(tw, "owner\tnone; claim code %s, %d attempts left\n", validFor(claim.ExpiresAt, now), claim.AttemptsLeft)
 	default:
-		_, _ = fmt.Fprintln(tw, "owner\tnone; get a claim code with `cloudfield-server edge claim-code`")
+		_, _ = fmt.Fprintln(tw, "owner\tnone; get a claim code with `"+selfupdate.ServerCommand()+" edge claim-code`")
 	}
 	switch {
 	case !ran:
 		_, _ = fmt.Fprintf(tw, "connection\tnever connected: no server using %s has recorded an attempt to reach the edge\n", dataDir)
 		_, _ = fmt.Fprintln(tw, "why\tthe service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart")
-		_, _ = fmt.Fprintln(tw, serviceLogNext)
+		_, _ = fmt.Fprintln(tw, serviceLogNext())
 	case stale != nil:
 		_, _ = fmt.Fprintf(tw, "connection\tstale: reported connected since %s, but %v\n", status.Since.Local().Format(time.DateTime), stale)
-		_, _ = fmt.Fprintln(tw, serviceLogNext)
+		_, _ = fmt.Fprintln(tw, serviceLogNext())
 	case status.Connected && status.Heartbeat.IsZero():
 		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s, unchecked: the running server records no heartbeat, so it predates this version\n",
 			status.Since.Local().Format(time.DateTime))
-		_, _ = fmt.Fprintln(tw, "next\tsudo systemctl restart aether-server")
+		_, _ = fmt.Fprintln(tw, "next\tsudo systemctl restart "+serverunit.RestartName())
 	case status.Connected:
 		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s; the edge last answered %s ago\n",
 			status.Since.Local().Format(time.DateTime), now.Sub(status.Heartbeat).Round(time.Second))
@@ -395,9 +399,9 @@ func refuseClaimWithMembers(dataDir string) error {
 		return err
 	}
 	return fmt.Errorf("the server has members, so a claim without --admin would be refused; "+
-		"name the admin to connect: cloudfield-server edge claim-code --admin <member id>; the admins are: %s; "+
+		"name the admin to connect: %s edge claim-code --admin <member id>; the admins are: %s; "+
 		"an admin reaches the same result from the dashboard: Settings › Remote access › Connect my GitHub account, or cloudfield edge connect",
-		adminsOf(members))
+		selfupdate.ServerCommand(), adminsOf(members))
 }
 
 func adminsOf(members []*domain.Member) string {
@@ -505,7 +509,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 		return err
 	}
 	if owner == nil {
-		_, _ = fmt.Fprintln(w, "The server keeps its owner per edge key and has none for this one. If the edge records an owner, the server reports itself ownerless when it reconnects; `cloudfield-server edge claim-code` gives a code to claim it.")
+		_, _ = fmt.Fprintln(w, "The server keeps its owner per edge key and has none for this one. If the edge records an owner, the server reports itself ownerless when it reconnects; `"+selfupdate.ServerCommand()+" edge claim-code` gives a code to claim it.")
 	} else {
 		_, _ = fmt.Fprintf(w, "owner with this key: %s\n", describeAccount(*owner))
 	}
@@ -569,12 +573,14 @@ func configGives(configPath string, values map[string]string, edgeURL, dataDir s
 	return nil
 }
 
-// serverCommands spell cloudfield-server and the restart as an admin
+// serverCommands spell the server command and the restart as an admin
 // types them on this host, with the config file in use.
 func serverCommands(configPath string) edgeagent.Commands {
 	return edgeagent.Commands{
-		Server:  func(args string) string { return sudoPrefix() + "cloudfield-server " + args + configFlag(configPath) },
-		Restart: sudoPrefix() + serversetup.RestartCommand,
+		Server: func(args string) string {
+			return sudoPrefix() + selfupdate.ServerCommand() + " " + args + configFlag(configPath)
+		},
+		Restart: sudoPrefix() + serversetup.RestartCommand(),
 	}
 }
 
@@ -599,7 +605,7 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 		if err := serversetup.WriteConfig(configPath, now); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(&written, "%s: edge-url = %s (was %s)\napply it with:\n  %s%s\n", configPath, m.To, snapshot["edge-url"], sudoPrefix(), serversetup.RestartCommand)
+		_, _ = fmt.Fprintf(&written, "%s: edge-url = %s (was %s)\napply it with:\n  %s%s\n", configPath, m.To, snapshot["edge-url"], sudoPrefix(), serversetup.RestartCommand())
 		return nil
 	})
 	if err != nil {
@@ -617,7 +623,7 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 	_, _ = fmt.Fprintln(w, enrolled)
 	_, _ = written.WriteTo(w)
 	if !m.Retired && !m.Retiring {
-		_, _ = fmt.Fprintf(w, "to move back:\n  %scloudfield-server edge move %s%s\n", sudoPrefix(), shellquote.Quote(edgeURL), configFlag(configPath))
+		_, _ = fmt.Fprintf(w, "to move back:\n  %s%s edge move %s%s\n", sudoPrefix(), selfupdate.ServerCommand(), shellquote.Quote(edgeURL), configFlag(configPath))
 	}
 	return nil
 }
@@ -647,7 +653,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL string, policy edgeproto.AccessPoli
 		err = fmt.Errorf("%w\nedge-url is unchanged", err)
 	}
 	if err != nil {
-		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  cloudfield-server config set%s edge-url \"\"", err, configFlag(configPath))
+		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  %s config set%s edge-url \"\"", err, selfupdate.ServerCommand(), configFlag(configPath))
 	}
 	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
 	switch answer {
@@ -670,14 +676,14 @@ const deviceUsage = "usage: cloudfield-server device <approve <code> | review> [
 
 func deviceCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New(deviceUsage)
+		return errors.New(named(deviceUsage))
 	}
 	sub, args := args[0], args[1:]
 	var code string
 	switch sub {
 	case "approve":
 		if len(args) == 0 {
-			return errors.New(deviceUsage)
+			return errors.New(named(deviceUsage))
 		}
 		code, args = args[0], args[1:]
 	case "review":
@@ -689,7 +695,7 @@ func deviceCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(deviceUsage)
+		return errors.New(named(deviceUsage))
 	}
 	db, err := store.Open(server.StorePath(*o.dataDir))
 	if err != nil {
@@ -711,7 +717,7 @@ func deviceApprove(ctx context.Context, w io.Writer, in io.Reader, db deviceStor
 	case errors.Is(err, store.ErrNotFound):
 		return fmt.Errorf("no device is waiting for approval with code %q", code)
 	case errors.Is(err, store.ErrConflict):
-		return fmt.Errorf("%w; approve the right one with `sudo cloudfield-server device review`", err)
+		return fmt.Errorf("%w; approve the right one with `sudo %s device review`", err, selfupdate.ServerCommand())
 	case err != nil:
 		return err
 	}

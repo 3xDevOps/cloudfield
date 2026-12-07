@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
@@ -49,6 +50,8 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		{events.TimelinePayload{Kind: events.TimelineReport, Outcome: "waiting", WaitingFor: "ci", Summary: "CI on PR 12"}, "waiting for ci: CI on PR 12"},
 		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "git diff: exit status 128"}},
 			"diff not current since 2026-12-06 14:02:00: git diff: exit status 128"},
+		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "gitengine: the session's VM could not take a snapshot of its checkout", Reported: "git add: disk full"}},
+			`diff not current since 2026-12-06 14:02:00: gitengine: the session's VM could not take a snapshot of its checkout; reported by the session: "git add: disk full"`},
 	} {
 		raw, err := json.Marshal(tc.payload)
 		if err != nil {
@@ -57,6 +60,34 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		ev := protocol.Event{Type: string(tc.payload.EventType()), Payload: raw}
 		if got := timelineDetail(ev, func(id string) string { return id }); got != tc.want {
 			t.Fatalf("detail = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestTimelineActorShowsWhatAMessageCameVia(t *testing.T) {
+	for _, tc := range []struct {
+		actor   string
+		payload events.Payload
+		want    string
+	}{
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: domain.ViaAssistant}, "mem-ada's Assistant"},
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: "ChatGPT"}, "mem-ada (ChatGPT connector)"},
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: "the \u0410ssistant"}, "mem-ada (the \u0410ssistant connector)"},
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: "the\tAssistant"}, "mem-ada (the Assistant connector)"},
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: domain.ViaAgentMail}, "mem-ada"},
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada"}, "mem-ada"},
+		{"mem-ada", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: domain.ViaAssistant, Resolution: "done"}, "mem-ada"},
+		{"mem-bob", events.RoomMessagePayload{MessageID: "m1", ActorID: "mem-ada", Via: domain.ViaAssistant, Resolution: "deleted"}, "mem-bob"},
+		{"mem-ada", events.TimelinePayload{Kind: events.TimelineSteer, Message: "rebase", Via: domain.ViaAssistant}, "mem-ada's Assistant"},
+		{"mem-ada", events.TimelinePayload{Kind: events.TimelineSteer, Message: "rebase"}, "mem-ada"},
+	} {
+		raw, err := json.Marshal(tc.payload)
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		ev := protocol.Event{Type: string(tc.payload.EventType()), ActorID: tc.actor, Payload: raw}
+		if got := timelineActor(ev, func(id string) string { return id }); got != tc.want {
+			t.Errorf("%+v by %s: actor = %q, want %q", tc.payload, tc.actor, got, tc.want)
 		}
 	}
 }

@@ -20,8 +20,8 @@ private val LOOPBACK_V6 = Regex("^\\[::1]$|^\\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4
 private val EDGE_ORIGIN = Regex("^(https?)://(\\[[0-9a-f:]+]|[^:/?#\\[\\]@]+)(?::(\\d+))?$")
 
 // Every aether:// link below may also be spelled cloudfield://. A link handed
-// to the dashboard is spelled aether://, the only scheme its join and claim
-// parsers accept.
+// to the dashboard is spelled aether://, the only scheme the join and claim
+// parsers of dashboards before cloudfield:// accept.
 private val LINK_SCHEMES = listOf("aether", "cloudfield")
 
 /**

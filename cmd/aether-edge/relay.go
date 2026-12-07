@@ -56,7 +56,7 @@ var refusedSettings = []struct {
 		"AETHER_EDGE_SIGNIN_ORIGIN", "AETHER_EDGE_RELAY_ORIGIN", "AETHER_EDGE_ORIGIN_PAIRS",
 		"AETHER_EDGE_GITHUB_CLIENT_ID", "AETHER_EDGE_GITHUB_CLIENT_SECRET", "AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE",
 		"AETHER_EDGE_REVIEWER_ACCOUNT_FILE", "AETHER_EDGE_REGIONAL_RELAYS",
-	}, "it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets"},
+	}, "it configures the edge's sign-in service, " + commandName + " serve, and a regional relay holds none of its settings or secrets"},
 	{[]string{"AETHER_EDGE_PROXY_LISTEN", "AETHER_EDGE_TRUSTED_PROXIES"},
 		"a regional relay ends TLS itself with nothing in front of it, since it limits connections by client address"},
 	{[]string{"AETHER_EDGE_EGRESS_BUDGET"}, "a regional relay has no egress budget of its own"},
@@ -68,7 +68,7 @@ var refusedSettings = []struct {
 func parseRelayOptions(args []string, getenv func(string) string) (relayOptions, error) {
 	env := func(name string) string { return envname.Get(getenv, name) }
 	var o relayOptions
-	fs := flag.NewFlagSet("aether-edge relay", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" relay", flag.ContinueOnError)
 	fs.StringVar(&o.listen, "listen", cmp.Or(env("AETHER_EDGE_LISTEN"), ":443"),
 		"public TLS listener, with a certificate for the host of --regional-origin")
 	fs.StringVar(&o.devListen, "dev-listen", env("AETHER_EDGE_DEV_LISTEN"),
@@ -155,8 +155,8 @@ func relayCmd(args []string) error {
 	// as in a directory this user cannot enter, is checkDataDir's to report.
 	for _, name := range []string{"edge.db", keyFile} {
 		if _, err = os.Lstat(filepath.Join(o.dataDir, name)); err == nil {
-			return fmt.Errorf("data directory %s holds %s, a file of the edge's sign-in service, aether-edge serve; a regional relay "+
-				"holds no database or signing key: give it a data directory of its own (--data, CLOUDFIELD_EDGE_DATA)", o.dataDir, name)
+			return fmt.Errorf("data directory %s holds %s, a file of the edge's sign-in service, %s serve; a regional relay "+
+				"holds no database or signing key: give it a data directory of its own (--data, CLOUDFIELD_EDGE_DATA)", o.dataDir, name, commandName)
 		}
 	}
 	if err = checkDataDir(o.dataDir); err != nil {
@@ -193,7 +193,7 @@ func relayCmd(args []string) error {
 	for _, k := range o.edgeKeys {
 		fps = append(fps, edgeproto.EdgeKeyFingerprint(k))
 	}
-	slog.Info("aether-edge: serving", "regional", o.origin, "edge_key", strings.Join(fps, ","), "metrics", metricsLn.Addr())
+	slog.Info(commandName+": serving", "regional", o.origin, "edge_key", strings.Join(fps, ","), "metrics", metricsLn.Addr())
 	return waitAndDrain(ctx, stop, errc, func(drainCtx context.Context) error {
 		rl.Shutdown(drainCtx)
 		return nil

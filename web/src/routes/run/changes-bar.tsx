@@ -5,12 +5,14 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { ChangedFileRow } from '@/routes/diff/file-list'
 import { Counts } from '@/routes/diff/patch-view'
+import { SessionReported } from '@/routes/diff/session-reported'
+import type { RunNavigation } from '@/routes/run/header'
 import { sessionColumn } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine, readPersistedDiff } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
 
-export function ChangesBar({ run }: { run: RunRecord }) {
+export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
   const latest = useStore((s) => s.diffs[run.id]?.snapshots[0])
   const persisted = useStore((s) => s.diffs[run.id]?.persisted)
   const error = useStore((s) => s.diffs[run.id]?.persistedError)
@@ -38,11 +40,14 @@ export function ChangesBar({ run }: { run: RunRecord }) {
       </div>
     )
   }
-  const open = (params: Record<string, string>) => useStore.getState().navigate('run', { runId: run.id, view: 'changes', ...params })
+  const open = (params: Record<string, string>) => go('changes', undefined, params)
   if (snapshot?.notCurrent) {
     return (
       <div role="status" className={cn(sessionColumn, 'flex shrink-0 items-center gap-2 pb-2 text-ui-sm text-state-failed')}>
-        <span className="min-w-0 flex-1 break-words [text-wrap:pretty]">{notCurrentLine(snapshot.notCurrent)}</span>
+        <div className="min-w-0 flex-1 break-words [text-wrap:pretty]">
+          <span>{notCurrentLine(snapshot.notCurrent)}</span>
+          <SessionReported text={snapshot.notCurrent.reported} />
+        </div>
         <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
       </div>
     )

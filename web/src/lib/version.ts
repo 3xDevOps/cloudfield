@@ -45,6 +45,12 @@ function comparePre(a: string, b: string): number {
   return a === b ? 0 : a < b ? -1 : 1
 }
 
+/** The tag a build is or descends from: v0.9.0-beta.2 for v0.9.0-beta.2-45-g1a2b3c4; null when it names no release. */
+export function releaseOf(version: string): string | null {
+  const parsed = parse(version)
+  return parsed && `v${parsed.nums.join('.')}${parsed.pre.length ? `-${parsed.pre.join('.')}` : ''}`
+}
+
 /** Negative, zero or positive; null when either side is not a release
  * version (`dev`, `(devel)`, a bare commit). */
 export function compareVersions(a: string, b: string): number | null {

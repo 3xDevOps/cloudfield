@@ -10,6 +10,7 @@ import type { Locator, Page } from '@playwright/test'
 import { type Aether, expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 /** The seed repository's own script, from the run checkout mounted at /workspace. */
@@ -135,20 +136,16 @@ test('Escape closes a dialog on a run without leaving the run', async ({
   await page.keyboard.press('Escape')
 
   await expect(dialog).toHaveCount(0)
-  const tabs = page.getByRole('tablist', { name: 'Session views' })
-  await expect(tabs).toBeVisible()
-  await expect(tabs.getByRole('tab', { name: 'Terminal' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
+  const views = new SessionViews(page)
+  await views.expectShown('Terminal')
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
 
   await closeFirstRun(page)
 
   // Proves the shell shortcut registered at all.
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()
-  await expect(tabs).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
+  await expect(views.menu).toHaveCount(0)
 })
 
 test('Escape closes the footer menu without leaving the run', async ({
@@ -173,7 +170,7 @@ test('Escape closes the footer menu without leaving the run', async ({
 
   // Proves the shell shortcut registered at all.
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('heading', { name: 'Board', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
 })
 
 test('keyboard focus paints a visible outline on the shell controls', async ({
@@ -186,12 +183,12 @@ test('keyboard focus paints a visible outline on the shell controls', async ({
   // a scripted focus() does not match in Chromium. Every focus ends on a key press,
   // after a Tab: outlines also need one since the last pointer press.
   await page.keyboard.press('Tab')
-  const tabs = page.getByRole('tablist', { name: 'Session views' })
-  await tabs.getByRole('tab', { name: 'Terminal' }).focus()
-  await page.keyboard.press('ArrowLeft')
-  const events = tabs.getByRole('tab', { name: 'Chat' })
-  await expect(events).toBeFocused()
-  expectVisibleFocus('the session view tab', await indicator(events))
+  const view = new SessionViews(page).menu
+  await view.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(view).toBeFocused()
+  expectVisibleFocus('the session view menu', await indicator(view))
   const row = page
     .getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
     .getByRole('button', { name: new RegExp(task) })
@@ -202,25 +199,25 @@ test('keyboard focus paints a visible outline on the shell controls', async ({
   expectVisibleFocus('the sidebar session row', await indicator(row))
 
   const surfaces = page.getByRole('navigation', { name: 'Main navigation' })
-  const board = surfaces.getByRole('button', { name: 'Board', exact: true })
-  await board.focus()
+  const home = surfaces.getByRole('button', { name: 'Home', exact: true })
+  await home.focus()
   await page.keyboard.press('Tab')
-  const activity = surfaces.getByRole('button', { name: 'Activity', exact: true })
-  await expect(activity).toBeFocused()
-  expectVisibleFocus('the Activity navigation button', await indicator(activity))
+  const agents = surfaces.getByRole('button', { name: 'Agents', exact: true })
+  await expect(agents).toBeFocused()
+  expectVisibleFocus('the Agents navigation button', await indicator(agents))
 
   await closeFirstRun(page)
   await page.keyboard.press('Escape')
 
   // Mouse focus must not outline, or the checks above pass on an always-outlined control.
-  await board.click()
-  await expect(board).toBeFocused()
-  expect((await indicator(board)).outlineStyle).toBe('none')
+  await home.click()
+  await expect(home).toBeFocused()
+  expect((await indicator(home)).outlineStyle).toBe('none')
 
   // Nor may any other key followed by a scripted focus move, as when Enter sends.
   await page.keyboard.press('Shift')
-  await activity.focus()
-  expect((await indicator(activity)).outlineStyle).toBe('none')
+  await agents.focus()
+  expect((await indicator(agents)).outlineStyle).toBe('none')
 })
 
 test('resizing the sidebar follows the pointer delta and keeps minimum controls reachable', async ({
@@ -265,7 +262,7 @@ test('resizing the sidebar follows the pointer delta and keeps minimum controls 
   for (const control of [
     sidebar.getByRole('button', { name: 'Search', exact: true }),
     sidebar.getByRole('button', { name: 'New session', exact: true }),
-    sidebar.getByRole('button', { name: 'Mine', exact: true }),
+    sidebar.getByRole('combobox', { name: 'Session owner' }),
   ]) {
     const box = await control.boundingBox()
     if (!box) throw new Error('a minimum-width sidebar control did not render')

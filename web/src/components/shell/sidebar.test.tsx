@@ -4,6 +4,7 @@ import { onTestFinished } from 'vitest'
 import { AppShell } from '@/components/shell/app-shell'
 import { SidebarRuns } from '@/components/shell/sidebar-runs'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Toaster } from '@/components/ui/toast'
 import type * as agentGlyph from '@/components/ui/agent-glyph'
 import { api } from '@/lib/api'
 import { useAttention } from '@/routes/needs-you/attention'
@@ -11,7 +12,8 @@ import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { applyEvent, hydrate } from '@/store/sync'
 import type { Event, ServerUpdateStatus } from '@/lib/types'
-import { alice, bob, fakeApi, otherWorkspace, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
+import { openSelect, pickOption } from '@/test/select'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/ui/agent-glyph', async (importOriginal) => {
@@ -34,7 +36,8 @@ beforeEach(async () => {
     sidebarDrawerOpen: false,
     sidebarWidth: 260,
     activeWorkspace: '',
-    mineOnly: false,
+    ownerFilter: '',
+    paletteOpen: false,
     roomMessages: {},
     presence: [],
     route: { name: 'board', params: {} },
@@ -67,7 +70,7 @@ describe('shell landmarks', () => {
     await userEvent.tab()
     expect(document.activeElement?.textContent).toBe('Skip to content')
     fireEvent.click(document.activeElement!)
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Board' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Home' }))
 
     expect(screen.getAllByRole('main')).toHaveLength(1)
     expect(within(screen.getByRole('main')).getAllByRole('heading', { level: 1 })).toHaveLength(1)
@@ -279,7 +282,7 @@ describe('run rows', () => {
 
   // A lead that started hundreds of subsessions: the store holds the open ones, the server counts the rest.
   it('counts the finished subsessions the server holds, and reads them a page at a time when asked', async () => {
-    const history = [runHistory({ finished: 140, finished_mine: 140, next_before: '5.run_x' })]
+    const history = [runHistory({ finished: 140, next_before: '5.run_x' })]
     const lead = run({ id: 'run_lead', task: 'coordinate', subsessions: { finished: 298, failed: 2 } })
     const working = run({ id: 'run_working', task: 'still at it', parent_run_id: 'run_lead' })
     act(() => useStore.getState().setRuns([lead, working, run({ id: 'run_4', task: 'tidy the readme', status: 'merged' })], history))
@@ -307,10 +310,10 @@ describe('run rows', () => {
     expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
   })
 
-  it('keeps Finished, and the way to its older rows, when Mine hides every row it holds', () => {
-    const history = [runHistory({ finished: 9, finished_mine: 4, next_before: '5.run_x' })]
+  it('keeps Finished, and the way to its older rows, when the owner filter hides every row it holds', () => {
+    const history = [runHistory({ finished: 9, owners: [ownerCounts(alice, { finished: 4 }), ownerCounts(bob, { finished: 5 })], next_before: '5.run_x' })]
     act(() => useStore.getState().setRuns([run({ id: 'run_theirs', task: 'tidy the readme', status: 'merged', member_id: bob.id })], history))
-    act(() => useStore.setState({ mineOnly: true }))
+    act(() => useStore.setState({ ownerFilter: alice.id }))
     render(<AppShell />)
 
     expect(runList().getByRole('button', { name: /^Finished\s*4$/ })).toBeDefined()
@@ -594,7 +597,7 @@ describe('run rows', () => {
     const item = row.closest('[data-slot="list-row"]') as HTMLElement
     fireEvent.click(within(item).getByRole('button', { name: 'Review' }))
 
-    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_3', view: 'changes' } })
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_3', view: 'changes', main: 'session' } })
   })
 
   it("replies to an agent's question from its Session composer", () => {
@@ -644,11 +647,11 @@ describe('run rows', () => {
 
   it('reopens a disconnected session on the view the member chose', () => {
     useStore.getState().upsertRun(run({ id: 'run_5', task: 'lost its agent', status: 'needs-attention', state: 'disconnected' }))
-    act(() => useStore.getState().navigate('run', { runId: 'run_5', view: 'changes' }))
+    act(() => useStore.getState().navigate('run', { runId: 'run_5', view: 'session' }))
     render(<AppShell />)
     fireEvent.click(runList().getByRole('button', { name: /lost its agent/ }))
-    expect(useStore.getState().shownRunView).toEqual({ runId: 'run_5', view: 'changes' })
-    expect(useStore.getState().runViewMemory.run_5).toBe('changes')
+    expect(useStore.getState().shownRunView).toEqual({ runId: 'run_5', view: 'session' })
+    expect(useStore.getState().runViewMemory.run_5).toBe('session')
     useStore.setState({ runViewMemory: {} })
   })
 
@@ -676,39 +679,102 @@ describe('run rows', () => {
     expect(useStore.getState().route).toEqual(first)
   })
 
-  it('narrows Working and Finished to my runs, never Needs you', () => {
+  it('lists everyone, then the viewer, then teammates by name in the owner filter', async () => {
+    act(() => useStore.getState().setMembers([vera, bob, alice, { ...vera, id: 'mem_pat', display_name: 'Pat', pending: true }]))
     render(<AppShell />)
-    fireEvent.click(runList().getByRole('button', { name: 'Mine' }))
-    expect(useStore.getState().mineOnly).toBe(true)
+
+    const list = await openSelect(nav().getByRole('combobox', { name: 'Session owner' }))
+
+    const names = ['Everyone', 'Alice (you)', 'Bob', 'Vera']
+    expect(within(list).getAllByRole('option')).toEqual(names.map((name) => within(list).getByRole('option', { name })))
+    await userEvent.keyboard('{Escape}')
+  })
+
+  it('names no one in the owner filter until the chosen member is loaded', () => {
+    useStore.setState({ members: {}, hydrated: false, ownerFilter: bob.id })
+    render(<AppShell />)
+    const owner = nav().getByRole('combobox', { name: 'Session owner' })
+    expect(owner.textContent).not.toContain(bob.id)
+    expect(owner.textContent).not.toContain('Everyone')
+
+    act(() => useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } }))
+    expect(within(owner).getByText('Bob')).toBeDefined()
+  })
+
+  it("narrows Working and Finished to the chosen person's sessions, never Needs you", async () => {
+    useStore.getState().upsertRun(run({ id: 'run_bob', task: "bob's migration", member_id: bob.id }))
+    useStore.getState().upsertRun(run({ id: 'run_bob_done', task: "bob's cleanup", member_id: bob.id, status: 'merged' }))
+    render(<AppShell />)
+    const owner = nav().getByRole('combobox', { name: 'Session owner' })
+    expect(within(owner).getByText('Everyone')).toBeDefined()
+
+    await pickOption(owner, 'Bob')
+
+    expect(useStore.getState().ownerFilter).toBe(bob.id)
+    await waitFor(() => expect(within(owner).getByText('Bob')).toBeDefined())
+    expect(runList().getByText("bob's migration")).toBeDefined()
+    expect(runList().getByText("bob's cleanup")).toBeDefined()
+    expect(runList().queryByText('rewrite the checkout flow')).toBeNull()
+    expect(runList().queryByText('tidy the readme')).toBeNull()
     expect(runList().getByText('answer the schema question')).toBeDefined()
   })
 
-  it('keeps Mine available when the filter removes the Working group', () => {
-    useStore.setState({
-      mineOnly: true,
-      runs: { teammate: toRecord(run({ id: 'teammate', task: 'teammate session', member_id: bob.id, status: 'merged' })) },
-    })
-    render(<AppShell />)
-
-    expect(runList().queryByRole('heading', { name: /Working/ })).toBeNull()
-    fireEvent.click(runList().getByRole('button', { name: 'Mine' }))
-
-    expect(useStore.getState().mineOnly).toBe(false)
-    expect(runList().getByText('teammate session')).toBeDefined()
-  })
-
-  it('says when Mine hides every session and keeps it available', () => {
-    useStore.setState({ runs: {}, mineOnly: true })
+  it('says when the owner filter hides every session and offers everyone', () => {
+    useStore.setState({ runs: {}, ownerFilter: bob.id })
     render(<AppShell />)
     expect(runList().getByText('No sessions yet.')).toBeDefined()
 
+    act(() => useStore.setState({ runs: { mine: toRecord(run({ id: 'mine', task: 'my session', status: 'merged' })) } }))
+    expect(runList().getByText(/^No sessions of Bob here\./)).toBeDefined()
+    fireEvent.click(runList().getByRole('button', { name: 'Show everyone' }))
+
+    expect(useStore.getState().ownerFilter).toBe('')
+    expect(runList().getByText('my session')).toBeDefined()
+
     act(() => useStore.setState({
+      ownerFilter: alice.id,
       runs: { teammate: toRecord(run({ id: 'teammate', task: 'teammate session', member_id: bob.id, status: 'merged' })) },
     }))
-    expect(runList().getByText('No sessions of yours.')).toBeDefined()
-    fireEvent.click(runList().getByRole('button', { name: 'Mine' }))
+    expect(runList().getByText(/^No sessions of yours here\./)).toBeDefined()
+  })
 
-    expect(useStore.getState().mineOnly).toBe(false)
+  it('says so under Needs you when the owner filter hides every other group', () => {
+    useStore.setState({ ownerFilter: bob.id })
+    render(<AppShell />)
+    expect(runList().getByText('answer the schema question')).toBeDefined()
+    expect(runList().getByText(/^No sessions of Bob here\./)).toBeDefined()
+  })
+
+  it("says nothing of the sort while Needs you lists one of the chosen person's sessions", () => {
+    useStore.setState({
+      ownerFilter: alice.id,
+      runs: {
+        run_mine: toRecord(run({ id: 'run_mine', task: 'my stuck migration', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?' })),
+        run_theirs: toRecord(run({ id: 'run_theirs', task: 'teammate session', member_id: bob.id })),
+      },
+    })
+    render(<AppShell />)
+    expect(runList().getByText('my stuck migration')).toBeDefined()
+    expect(runList().queryByText(/^No sessions of yours here\./)).toBeNull()
+  })
+
+  it("still says so when the chosen person's only Needs you row is in another workspace", () => {
+    useStore.setState({
+      ownerFilter: alice.id,
+      runs: {
+        run_mine: toRecord(run({ id: 'run_mine', task: 'my stuck migration', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?', workspace_id: otherWorkspace.id })),
+        run_theirs: toRecord(run({ id: 'run_theirs', task: 'teammate session', member_id: bob.id })),
+      },
+    })
+    render(<AppShell />)
+    expect(runList().getByText('my stuck migration')).toBeDefined()
+    expect(runList().getByText(/^No sessions of yours here\./)).toBeDefined()
+  })
+
+  it('opens the palette from the search bar', () => {
+    render(<AppShell />)
+    fireEvent.click(nav().getByRole('button', { name: 'Search' }))
+    expect(useStore.getState().paletteOpen).toBe(true)
   })
 })
 
@@ -721,7 +787,7 @@ describe('navigation rows', () => {
     fireEvent.click(navigation.getByRole('button', { name: 'Environment' }))
     expect(useStore.getState().route.name).toBe('environment')
     expect(navigation.getByRole('button', { name: 'Environment' }).getAttribute('aria-current')).toBe('page')
-    expect(navigation.getByRole('button', { name: 'Board' }).getAttribute('aria-current')).toBeNull()
+    expect(navigation.getByRole('button', { name: 'Home' }).getAttribute('aria-current')).toBeNull()
     const foot = ['Manage workspaces', 'Members', 'Settings']
     expect(foot.map((name) => nav().getByRole('button', { name }).textContent)).toEqual(foot)
 
@@ -962,6 +1028,75 @@ describe('update notice and footer', () => {
     expect(useStore.getState().dismissedUpdates.cli).toBe('')
   })
 
+  describe('the footer menu on the local gateway', () => {
+    const reload = vi.fn()
+    beforeEach(() => {
+      reload.mockClear()
+      vi.stubGlobal('location', { ...window.location, reload })
+      useStore.setState({
+        capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: ['link.status', 'link.switch', 'edge.link'] },
+        linkStatus: {
+          server_configured: true,
+          linked: false,
+          addr: 'lab:2222',
+          user: 'alice',
+          repo: '',
+          default: { name: '', addr: 'lab:2222' },
+          links: [{ name: 'home', addr: 'home:2222' }, { name: 'lab', addr: 'lab:2222' }],
+        },
+      })
+    })
+    afterEach(() => vi.unstubAllGlobals())
+    const open = async () => {
+      fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }), { key: 'Enter' })
+      return within(await screen.findByRole('menu'))
+    }
+
+    it('lists each saved server once, checks the one in use, and switches to another', async () => {
+      const spy = vi.spyOn(api, 'localLinkSwitch').mockResolvedValue({ active: 'home' })
+      onTestFinished(() => spy.mockRestore())
+      render(<AppShell />)
+      const menu = await open()
+
+      const servers = menu.getAllByRole('menuitemradio')
+      expect(servers.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([['homehome:2222', 'false'], ['lablab:2222', 'true']])
+      fireEvent.click(servers[0])
+
+      await waitFor(() => expect(reload).toHaveBeenCalled())
+      expect(spy).toHaveBeenCalledWith('home')
+    })
+
+    it('stays put and says why when the other server cannot be reached', async () => {
+      const spy = vi.spyOn(api, 'localLinkSwitch').mockRejectedValue(new Error('server unreachable: dial home:2222: connection refused'))
+      onTestFinished(() => spy.mockRestore())
+      render(<><AppShell /><Toaster /></>)
+
+      fireEvent.click((await open()).getByRole('menuitemradio', { name: /^home/ }))
+
+      expect(await screen.findByText('server unreachable: dial home:2222: connection refused')).toBeDefined()
+      expect(reload).not.toHaveBeenCalled()
+    })
+
+    it('opens the Connect step from Link another server', async () => {
+      render(<AppShell />)
+
+      fireEvent.click((await open()).getByRole('menuitem', { name: 'Link another server' }))
+
+      expect(useStore.getState().route).toEqual({ name: 'onboarding', params: { link: 'another' } })
+    })
+  })
+
+  it('has no Server group on a dashboard the server serves itself', async () => {
+    useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: ['events'] } })
+    render(<AppShell />)
+
+    fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, Connecting' }), { key: 'Enter' })
+    await screen.findByRole('menuitem', { name: 'Keyboard shortcuts' })
+
+    expect(screen.queryByText('Server')).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: /:2222/ })).toBeNull()
+  })
+
   it('opens the shortcuts and switches the theme from the footer menu', async () => {
     render(<AppShell />)
     const footer = nav().getByRole('button', { name: 'Alice, Connecting' })
@@ -986,6 +1121,19 @@ describe('phone shell', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Settings' })))
+  })
+
+  it("narrows the Sessions page to one person's sessions from its header", async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.getState().upsertRun(run({ id: 'run_bob', task: "bob's migration", member_id: bob.id }))
+    act(() => useStore.getState().navigate('sessions'))
+    render(<AppShell />)
+
+    await pickOption(screen.getByRole('combobox', { name: 'Session owner' }), 'Bob')
+
+    const list = within(screen.getByRole('region', { name: 'Sessions' }))
+    await waitFor(() => expect(list.queryByText('rewrite the checkout flow')).toBeNull())
+    expect(list.getByText("bob's migration")).toBeDefined()
   })
 
   it('names the update line inside More on its tab, as the dot shows it', () => {

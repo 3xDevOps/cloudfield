@@ -176,9 +176,10 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	if run.Status == domain.RunFailed {
 		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
 	}
-	// Its words claim only what the server recorded: a commit on the branch
-	// that no merged pull request of the session's own repository holds. An
-	// open pull request of another repository says nothing of this branch.
+	// Its words claim only what the server knows: a commit on the branch
+	// that neither its base branch nor a merged pull request of the session's
+	// own repository holds. An open pull request of another repository says
+	// nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
 	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
@@ -193,12 +194,7 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	if err != nil {
 		return protocol.AttentionItem{}, err
 	}
-	// A merged pull request covers the branch only when it merged after the
-	// last recorded commit, as the close check on the session's page has it.
-	merged := slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
-		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
-	})
-	if !merged {
+	if !s.workMerged(ctx, run, prs, false) {
 		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
 	}
 	return item()
@@ -455,7 +451,7 @@ var attentionRows = []attentionRow{
 			if sender == "" {
 				sender = viewer.name(m.ActorID)
 			}
-			item.Reason, item.Since = sender+" sent a message, approve to deliver", since(&m.CreatedAt)
+			item.Reason, item.Since = domain.Sender(sender, m.Via)+" sent a message, approve to deliver", since(&m.CreatedAt)
 			if m.Via == domain.ViaAgentMail {
 				item.Reason = domain.AgentMailReason
 			}
@@ -477,8 +473,8 @@ var attentionRows = []attentionRow{
 			if asker == "" {
 				asker = viewer.name(q.ActorID)
 			}
-			item.Reason, item.Since = asker+" asked you: "+q.Body, since(&q.CreatedAt)
-			item.Message = &protocol.AttentionMessage{ID: q.ID, Body: q.Body, From: string(q.ActorID)}
+			item.Reason, item.Since = domain.Sender(asker, q.Via)+" asked you: "+q.Body, since(&q.CreatedAt)
+			item.Message = &protocol.AttentionMessage{ID: q.ID, Body: q.Body, From: string(q.ActorID), Via: q.Via}
 		},
 	},
 	{

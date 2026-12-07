@@ -181,10 +181,10 @@ echo "paths=$(find . -path ./.git -prune -o -printf '%P %y %m %l\n' | sort | sha
 echo "content=$(find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)"
 echo "converted=$(od -c src/*/f`+strconv.Itoa(size.files/2)+`.txt | sha256sum)"
 echo "refs=$(git for-each-ref --format='%(refname) %(objectname)' | grep -v -F -e /`+own+`' ' -e /`+made+`' ' | sha256sum)"
-echo "config=$(git config --local --list | grep -v '^aether.branch=' | sort | sha256sum)"
+echo "config=$(git config --local --list | grep -v '^cloudfield.branch=' | sort | sha256sum)"
 echo "git dir=$(ls -A .git | sort | tr '\n' ' ')"
 echo "hooks=$(ls -A .git/hooks | sort | sha256sum)"
-echo "fork point=$(git config aether.base)"`)
+echo "fork point=$(git config cloudfield.base)"`)
 				state := map[string]string{}
 				for line := range strings.SplitSeq(out, "\n") {
 					name, value, _ := strings.Cut(line, "=")

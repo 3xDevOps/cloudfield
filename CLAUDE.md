@@ -145,15 +145,16 @@ AI assistance, per [AI_POLICY.md](AI_POLICY.md):
 - Never list an AI tool as an author: no `Co-Authored-By:` trailer naming one
   and no "Generated with" line, in any commit or pull request description.
 
-One commit, one type. A summary that needs "and" is two commits. Never
-`wip`, `update`, `fix stuff`, `misc`, or emoji.
+One commit, one type. A feature or fix carries its own tests and docs under
+its type; a summary that needs "and" for two unrelated changes is two
+commits. Never `wip`, `update`, `fix stuff`, `misc`, or emoji.
 
 ```
-feat(cli): add aether gui build to package the desktop app
+feat(cli): add cfd gui build to package the desktop app
 fix(scheduler): reattach to surviving containers after a server restart
 docs(quickstart): explain how to get the desktop app
 refactor(store): collapse sessions into workspaces
-feat(cli)!: drop the aether dash command
+feat(cli)!: drop the cfd dash command
 ```
 
 ## Pull request descriptions
@@ -163,21 +164,27 @@ ignores it, so copy it and fill in the copy:
 `cp .github/pull_request_template.md /tmp/pr-body.md`.
 
 - The first line states the goal in one sentence. The change does not grow
-  past that goal. A diff over about 400 lines says, under the goal, why it
-  cannot be split.
+  past that goal. Keep pull requests small, and split a task where a part
+  ships and is reviewed on its own, such as a refactor or a migration the
+  change builds on. Never split one per file, per commit type or per review
+  finding. Most tasks are one or a few pull requests; more needs the
+  go-ahead of the person who gave the task, and a plan they approved is
+  that go-ahead for the cut it names. A brief that names two unrelated
+  changes is two tasks.
 - A change to what a person sees has `## What it looks like` as its first
   heading: dark-mode screenshots at desktop and phone width, before and
-  after where there was a before, shown inline; for a flow, one GIF of at
-  most 20 seconds recorded from the end-to-end spec that covers it; then two
-  lines of plain words on what a person can now do. A CLI change gets a
-  terminal transcript there instead. Test data only: no real names, hosts
-  or ids. The files live on a branch that holds nothing else, never on
-  `main`, and are linked by commit.
+  after where there was a before, shown inline; then two lines of plain
+  words on what a person can now do. A GIF of a flow, recorded from its
+  end-to-end spec, is optional. A CLI change gets a terminal transcript
+  there instead. Test data only: no real names, hosts or ids. The files
+  live on a branch that holds nothing else, never on `main`, and are linked
+  by commit.
   [docs/testing.md](docs/testing.md#pictures-for-a-pull-request) has the
   commands.
 - A fault outside the goal that is the same on `main` is not fixed in this
   pull request: open an issue (`gh issue create`) and list it under
-  `## Found on the way`.
+  `## Found on the way`. The session that found it does not build it; that
+  is a new task for the person who gave this one.
 - `## Reviews` is a table with one line per review round: round, reviewer
   and model, findings fixed, findings answered without a change. The answers
   and their reasons go under the table.
@@ -186,6 +193,10 @@ ignores it, so copy it and fill in the copy:
 
 Many sessions share the same CI runners.
 
+- A task that asks for research, a plan or a design ends when that is
+  delivered. Building it is a new task the person starts.
+- A plan cuts its build into as few pull requests as stay reviewable: one
+  per step that ships on its own, not one per row of a table.
 - Keep a pull request as a draft while you iterate. Pull request CI runs
   only `changes`, `audit`, `lint`, `script-tests`, `build-and-test`,
   `unit-tests`, `store-tests` and `dashboard`; the merge queue runs those,
@@ -200,38 +211,53 @@ Many sessions share the same CI runners.
   (`make vet-client`); the Windows client tests themselves run only on
   the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
-- Run the checks for what you changed locally first; see
-  [docs/testing.md](docs/testing.md). Where a failure in the queue would
+- Locally, run the check [docs/testing.md](docs/testing.md#which-suite-to-run)
+  maps to your change, narrowed to the tests you added or touched
+  (`go test -run`) where it can be. Skip a full suite that pull request CI
+  or the merge queue runs for you (Go unit tests, integration, dashboard
+  end-to-end, VM tests); run one locally only to reproduce a failure CI
+  reported. No job before `main` runs the Assistant eval, the Session
+  prompt eval, `make android` or the edge image, so run the one your change
+  touches. The Windows client tests need a Windows machine; without one,
+  `make vet-client` is the check. Where a failure in the queue would
   hold up the entries behind yours, as for a change to the integration
-  suites themselves, `gh workflow run ci-ready.yml --ref <branch>` runs
-  the integration and end-to-end jobs on your branch first.
+  suites themselves,
+  `gh workflow run ci-ready.yml --ref <branch>` runs the integration and
+  end-to-end jobs on your branch first.
 - Mark the pull request ready (`gh pr ready <n>`) only when it is done;
   then the merge gate applies.
 - The merge gate, with no review bot to wait for:
   - An adversarial review by an Opus reviewer with a fresh context that
     did not write the change (a subagent is enough; give it the pull
-    request, not the author's reasoning). Fix each real finding and answer
-    the rest with a reason in the pull request description.
+    request, not the author's reasoning). Fix each real finding in this
+    pull request, not in a new one, and answer the rest with a reason in
+    the pull request description.
+  - A second fresh reviewer from another model family, such as an `omp` or
+    `codex` subsession on an OpenAI model
+    ([docs/teams.md](docs/teams.md#subsessions)), joins round 1 only for a
+    change to concurrency, authorization, stored data, or message or wake
+    delivery, or a diff over about 400 lines. Where no such agent is
+    available, a second fresh Opus reviewer takes its place. Every other
+    pull request has one reviewer.
   - A finding is real only when it has all three: a failing scenario traced
     in the code or text the pull request changes (the inputs, then the
     wrong outcome); it is inside the pull request's stated goal, or is a
     regression the pull request causes; a person, or an agent using the
     product, would hit it. Style, hypotheticals and "could be stricter" are
     not findings.
-  - Round 1 reviews the whole diff. When its fixes change behavior, another
-    such reviewer checks the fixes and what they touched, and so on: rounds
-    continue while one finds something real and end at the first that does
-    not. There is no fixed number. A rebase or a wording-only fix needs no
-    new review.
-  - Before a fourth round, stop and ask the person or lead who gave the
-    task. Four rounds usually mean the change is too large or a fix keeps
-    breaking something else, and the answer is often to split it.
+  - Round 1 reviews the whole diff. When its fixes change behavior, round 2
+    checks only those fixes and what they touched. There is no round 3:
+    fix round 2's real findings, each with a test that fails without the
+    fix, and go on. If a fix is too risky to merge unreviewed, keep the
+    pull request a draft and ask the person or lead who gave the task.
+    Never split a pull request to get past the rounds. A rebase or a
+    wording-only fix needs no new review.
   - A change to authorization, to anything that answers for a person (such
     as always allow), to message or wake delivery, or to stored data also
     gets one security-minded pass by a fresh reviewer after the rounds end.
     It is not a numbered round: write `security` in the table's Round
-    column. Its real findings are fixed, and a fix that changes behavior
-    gets a round like any other.
+    column. Its real findings are fixed, each with a test; the pass is not
+    repeated.
   - The merge gate's reviewers do not review the pictures under
     `What it looks like`; the design review below is separate.
   - `CI gate` green on the current head.
@@ -239,10 +265,10 @@ Many sessions share the same CI runners.
   Then `gh pr merge <n> --squash` puts it in the merge queue, which runs
   the jobs above on the merge result before `main` moves. Never pass
   `--admin`.
-- A UI change also gets a design review loop: a fresh-context Opus
-  reviewer (a subagent is enough) reviews dark-mode screenshots at the
-  affected widths as a senior product designer would. Apply or rebut each
-  point and re-shoot until none blocks.
+- A UI change also gets one design review: a fresh-context Opus reviewer
+  (a subagent is enough) reviews dark-mode screenshots at the affected
+  widths as a senior product designer would. Apply or rebut each point,
+  then re-shoot the screenshots for the description.
   Cloudfield is dark-first, so every screenshot is dark mode; force
   `colorScheme: 'dark'` in headless browsers.
 

@@ -6,6 +6,7 @@ import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 const requestedAliceName = 'Alice'
@@ -182,8 +183,8 @@ test('two members share notes, moderated messages, and explicit control transfer
 
     // Bob does not control the run: his message waits 45 seconds unless
     // Alice, who does, delivers or denies it first.
-    await bobPage.getByRole('button', { name: /^View: / }).click()
-    await bobPage.getByRole('menuitemradio', { name: 'Chat' }).click()
+    const bobViews = new SessionViews(bobPage)
+    await bobViews.show('Chat')
     const bobComposer = bobPage.getByRole('textbox', { name: 'Message the agent' })
     await bobComposer.fill(deniedSteer)
     await bobPage.getByRole('button', { name: 'Send', exact: true }).hover()
@@ -205,8 +206,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     const approvedCard = needsAlice.locator('[data-slot=request-card]').filter({ hasText: approvedSteer })
     await approvedCard.getByRole('button', { name: 'Approve', exact: true }).click()
     await expect(bobLog.getByRole('article').filter({ hasText: approvedSteer })).toContainText('Sent')
-    await bobPage.getByRole('button', { name: /^View: / }).click()
-    await bobPage.getByRole('menuitemradio', { name: 'Terminal' }).click()
+    await bobViews.show('Terminal')
 
     // A click on an occupied session asks Alice; only the holder decides.
     const requestControl = bobPresence.getByRole('button', { name: 'Request control', exact: true })

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,4 +297,45 @@ func TestNoticeQueuedRecordsOncePerPrompt(t *testing.T) {
 	if got := ofKind(items(t, adopting), KindNotice); len(got) != 0 {
 		t.Fatalf("the adopting session recorded %d notices", len(got))
 	}
+}
+
+// A prompt that waited for a turn to end is built again by its sender as
+// it is sent: at a steer of it, and at the turn it starts in the session
+// that adopts it; each says once when the agent has it. A prompt that
+// started its turn at once is sent as given.
+func TestAQueuedPromptIsBuiltAgainWhenSent(t *testing.T) {
+	t.Parallel()
+	detachedAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	adoptingAgent := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	detached, _ := startMock(t, detachedAgent.mockAgent, Config{})
+	adopting, _ := startMock(t, adoptingAgent.mockAgent, Config{})
+	defer close(detachedAgent.release)
+	var done atomic.Int32
+	rebuild := WithRebuild(context.Background(), func(_ context.Context, blocks []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		return append(slices.Clip(blocks), acp.TextBlock(" as it stands")), func() { done.Add(1) }
+	})
+	if _, err := detached.Prompt(rebuild, textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	detachedAgent.await(t, "prompt first")
+	for _, text := range []string{"a", "b"} {
+		if r, err := detached.Prompt(WithTag(rebuild, text), textPrompt(text), false, nil); err != nil || r.Outcome != OutcomeQueued {
+			t.Fatalf("queue %s: %+v %v", text, r, err)
+		}
+	}
+	if r, err := detached.SteerQueued(context.Background(), "b"); err != nil || r.Outcome != OutcomeInjected {
+		t.Fatalf("SteerQueued = %+v, %v", r, err)
+	}
+	detachedAgent.await(t, "prompt first", "steer b as it stands")
+	queued := detached.Detach()
+	if _, err := adopting.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	adoptingAgent.await(t, "prompt first")
+	if !adopting.Requeue(queued) {
+		t.Fatal("the adopting session refused the prompts")
+	}
+	close(adoptingAgent.release)
+	adoptingAgent.await(t, "prompt first", "prompt a as it stands")
+	waitFor(t, "each rebuilt prompt's end", func() bool { return done.Load() == 2 })
 }

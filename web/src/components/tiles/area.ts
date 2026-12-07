@@ -11,6 +11,7 @@ import {
   splitTile,
   tileList,
   tilesAfter,
+  viewContext,
   visibleTiles,
   type TileLayout,
   type TileSide,
@@ -29,6 +30,8 @@ export function focusInTile(tileId: string, selector: string) {
   const tile = tileNode(tileId)
   ;(tile?.querySelector<HTMLElement>(selector) ?? tile)?.focus({ preventScroll: true })
 }
+
+export const focusHeading = (tileId: string) => focusInTile(tileId, 'h1[tabindex], h2[tabindex], input')
 
 /** What the tile area shares with its tiles, strips and pickers. */
 export interface TileAreaValue {
@@ -76,7 +79,7 @@ export function changeTiles(change: (layout: TileLayout, ctx: ViewContext) => Ti
   if (!tab) {
     // An empty tile holds the focus: the route keeps naming the session it was split from while a tile shows it.
     if (!tiles.some((tile) => activeTab(tile)?.runId === s.route.params.runId)) route = { name: 'board', params: {} }
-  } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || (routed !== view && !(isRunView(routed) && tab.panels?.includes(routed)))) {
+  } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || (routed !== view && !(isRunView(routed) && !viewContext(s).phone && tab.panels?.includes(routed)))) {
     route = { name: 'run', params: { runId: tab.runId, ...(view && { view }), ...(tab.repo && { repo: tab.repo }) } }
   }
   if (next.tiles === s.tiles && route === s.route) return
@@ -85,12 +88,23 @@ export function changeTiles(change: (layout: TileLayout, ctx: ViewContext) => Ti
   useStore.setState({ ...next, route })
 }
 
+let detachedFrom: DOMRect | null = null
+
+/** Where the panel `openToSide` just took its view from sat on screen, once: the tile that grows for the view grows from there. */
+export function takeDetachedFrom(): DOMRect | null {
+  const rect = detachedFrom
+  detachedFrom = null
+  return rect
+}
+
 /**
  * Opens a session, or one view of it, in a new tile right of the focused one,
- * or as a tab of it when the area, which fills `main`, has no room.
+ * or as a tab of it when the area, which fills `main`, has no room. `panel` is
+ * the panel the view leaves for it.
  */
-export function openToSide(runId: string, view?: RunView) {
+export function openToSide(runId: string, view?: RunView, panel?: Element) {
   const main = document.getElementById('main')?.getBoundingClientRect()
+  detachedFrom = panel?.getBoundingClientRect() ?? null
   changeTiles((layout, ctx) => {
     const focused = tileList(layout.root).find((tile) => tile.id === layout.focused)!
     const split = focused.tabs.length ? splitTile(layout, layout.focused, 'right') : layout
@@ -109,6 +123,6 @@ export function viewsElsewhere(layout: TileLayout, tileId: string, runId: string
     if (tile.id === tileId || tab?.runId !== runId) return []
     const side = sideOf(layout.root, tileId, tile.id)
     const where = !visible.includes(tile) ? 'In a parked tile' : `On screen in the tile ${side === 'left' || side === 'right' ? `at ${side}` : side}`
-    return [[resolveView(tab, run, ctx.cap, ctx.memory), { tile: tile.id, where }]]
+    return [resolveView(tab, run, ctx.cap, ctx.memory), ...(tab.panels ?? [])].map((view) => [view, { tile: tile.id, where }])
   }))
 }

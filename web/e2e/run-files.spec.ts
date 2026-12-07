@@ -8,6 +8,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 const task = 'read the files'
 // What a compiler prints: a path, a line and a message. seedRepo commits README.md.
@@ -45,22 +46,30 @@ test('a path in the terminal opens that file in the run at its line, and an edit
     (await alice.api.rpc<{ content: string }>('files.read', { workspace_id: workspaces[0].id, run_id: run.id, path: 'README.md' })).content
 
   await page.goto(`${alice.url}&run=${run.id}`)
-  const views = page.getByRole('tablist', { name: 'Session views' })
-  const tab = (name: string) => views.getByRole('tab', { name, exact: true })
+  const views = new SessionViews(page)
   const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
   await expect(rows).toContainText('missing.md:3: gone', { timeout: 3 * 60 * 1000 })
 
   await expect(async () => {
     await clickOutput(page, rows, 'README.md:1')
-    await expect(tab('Files')).toHaveAttribute('aria-selected', 'true', { timeout: 2000 })
+    await expect(views.toggle('Files')).toHaveAttribute('aria-pressed', 'true', { timeout: 2000 })
   }).toPass({ timeout: 60_000 })
-  expect(new URL(page.url()).search).toBe(`?run=${run.id}&view=files`)
+  await views.expectShown('Terminal', 'Files')
+  expect(new URL(page.url()).search).toBe(`?run=${run.id}&view=files&main=terminal`)
 
   const viewer = page.getByRole('article')
   await expect(viewer.locator('header')).toContainText('README.md')
   await expect(viewer.locator('.cm-marked-line')).toHaveText('# project')
-  const tree = page.getByRole('complementary', { name: 'Files' })
+  // The panel is too narrow for the tree beside the editor, so the tree opens as a sheet.
+  const tree = page.getByRole('dialog', { name: 'Files' })
+  const browse = async () => {
+    await viewer.getByRole('button', { name: 'Browse', exact: true }).click()
+    await expect(tree).toBeVisible()
+  }
+  await browse()
   await expect(tree.getByRole('button', { name: 'README.md', exact: true })).toHaveAttribute('aria-current', 'true')
+  await page.keyboard.press('Escape')
+  await expect(tree).toBeHidden()
 
   const editor = viewer.locator('.cm-editor')
   await editor.evaluate((node) => node.setAttribute('data-kept', 'yes'))
@@ -72,19 +81,22 @@ test('a path in the terminal opens that file in the run at its line, and an edit
 
   // The save changes the checkout, which drops what the dashboard had read of
   // it. The mark on the tree row says that happened; the editor is the same one.
+  await browse()
   await expect(tree.getByRole('img', { name: 'Changed in this session' })).toBeVisible({ timeout: 60_000 })
+  await page.keyboard.press('Escape')
+  await expect(tree).toBeHidden()
   await expect(editor).toHaveAttribute('data-kept', 'yes')
   await expect(editor).toContainText('edited in the session')
   await expect(viewer.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
 
-  await tab('Changes').click()
-  await page.getByRole('region', { name: 'README.md' }).getByRole('button', { name: 'README.md', exact: true }).click()
-  await expect(tab('Files')).toHaveAttribute('aria-selected', 'true')
+  await views.show('Changes')
+  await views.panel('Changes').getByRole('region', { name: 'README.md' }).getByRole('button', { name: 'README.md', exact: true }).click()
+  await views.expectShown('Terminal', 'Changes', 'Files')
   await expect(editor).toHaveAttribute('data-kept', 'yes')
 
-  // The checkout has no missing.md, so that path is text: clicking it leaves the terminal up.
-  await tab('Terminal').click()
+  // The checkout has no missing.md, so that path is text: clicking it opens no Files panel.
+  await views.hide('Files')
   await clickOutput(page, rows, 'missing.md:3')
   await clickOutput(page, rows, 'missing.md:3')
-  await expect(tab('Terminal')).toHaveAttribute('aria-selected', 'true')
+  await views.expectShown('Terminal', 'Changes')
 })

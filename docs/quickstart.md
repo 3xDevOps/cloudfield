@@ -52,8 +52,13 @@ first runs after an update to a release that carries it. On macOS the
 installer does not make `cfd`: the client makes it the first time a release
 that knows it runs.
 
+On the server the guides type `cfd-server`. Where `cfd-server` is not found
+or is another program, type `cloudfield-server`, the same command. The
+install script makes `cfd-server`, and an existing server gets it when it
+first starts on a release that carries it.
+
 It worked if `cfd version` (or the name above) prints the release on your
-computer, and `cloudfield-server version` (or `--version`) on the server.
+computer, and `cfd-server version` (or `--version`) on the server.
 
 [install.md](install.md) covers every platform, `--role none` (binaries only),
 upgrades and removal.
@@ -61,7 +66,7 @@ upgrades and removal.
 ## 2. Start the server
 
 Do this on the server. Answering `server` already ran setup. If you skipped it,
-run `sudo cloudfield-server setup`.
+run `sudo cfd-server setup`.
 
 Setup decides how your computer reaches the server. **Tailscale** is the
 simplest: on a host where Tailscale runs, Enter at the tailnet question picks
@@ -71,7 +76,7 @@ it, and people link by this host's tailnet name with their tailnet login
 The server and your computer both dial out to it, so neither needs an open port.
 SSH runs end to end through it: the edge cannot read your traffic, but sees
 host names, IP addresses and who signs in ([edge.md](edge.md));
-`cloudfield-server config set edge-url ""` turns it off.
+`cfd-server config set edge-url ""` turns it off.
 
 Setup asks these questions. Enter accepts the default shown in brackets:
 
@@ -100,10 +105,10 @@ next:
        curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
   3. on your computer: in the Cloudfield app's Connect step choose Cloudfield relay, sign in
      with GitHub and paste the claim link above; in a terminal:
-       aether login
-       aether link --claim <server id>-<secret>
+       cloudfield login
+       cloudfield link --claim <server id>-<secret>
   4. optional, to run agents from ChatGPT or Claude, on that computer:
-       aether mcp
+       cloudfield mcp
 ```
 
 On a tailnet, item 3 names this host instead, and the dashboard address when
@@ -114,13 +119,13 @@ first link makes its account the super admin:
 ```
   3. on your computer, on the same tailnet: in the Cloudfield app's Connect step choose
      Tailscale and enter my-server.tail1234.ts.net; in a terminal:
-       aether link my-server.tail1234.ts.net
+       cloudfield link my-server.tail1234.ts.net
      or, with nothing installed, open https://my-server.tail1234.ts.net/ in a browser there
 ```
 
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is
-> valid for 30 minutes and 5 attempts. `sudo cloudfield-server edge claim-code`
+> valid for 30 minutes and 5 attempts. `sudo cfd-server edge claim-code`
 > prints a new one until someone has joined.
 
 Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
@@ -130,10 +135,12 @@ so keep the claim link or host name. Item 4 is optional
 
 With neither, item 3 is `cloudfield link <this-host>:2222`. With the edge, linking
 by address before the claim works only on the server or through an SSH tunnel
-([networking.md](networking.md#the-first-admin)).
+([networking.md](networking.md#the-first-admin)). Setup from an older
+release, such as v0.10.0, says `aether` where these steps say `cloudfield`:
+the same CLI.
 
-It worked if `sudo cloudfield-server edge status` shows `connection  connected since
-<time>`, or without the edge, `systemctl status aether-server` shows `active`.
+It worked if `sudo cfd-server edge status` shows `connection  connected since
+<time>`, or without the edge, `systemctl status cloudfield-server` shows `active`.
 
 ### Set up over ssh, for agents and scripts
 
@@ -167,8 +174,8 @@ is linked, answer **How does this computer reach your server?**:
 | **Cloudfield relay** | Setup printed a claim link, or someone sent you an invitation. | Click **Sign in with GitHub**, open the address shown and confirm the code. Paste the claim link into **Claim or invite link** and click **Claim and link**. Or paste either link into **Have an invitation or claim link?** first. |
 | **SSH address** | This computer reaches the server's SSH port directly. | Enter `<server-host>:2222`, and an **Invite code** if an admin gave you one, then click **Link**. |
 
-Opening the `aether://claim` link on your computer opens the relay choice with
-the link filled in.
+Opening the claim link on your computer opens the relay choice with the link
+filled in.
 
 Or in a terminal:
 
@@ -219,7 +226,7 @@ Open the **dashboard**, the web app where you work with Cloudfield. The desktop
 app shows it, and so does `cfd gui`, which serves it in a browser tab from
 your computer. It shows **Onboarding** (**Connect**, **Repository**, **Agent**,
 **First session**, which match steps 3 to 6 here) until you finish. If you linked
-in a terminal, it opens at the **Board** instead; click **Add your repository**
+in a terminal, it opens at **Home** instead; click **Add your repository**
 there. **Settings → General → Setup guide → Open guide** reopens onboarding.
 
 ### GitHub repository
@@ -379,7 +386,7 @@ returns the same session instead of starting another. Ctrl-C while the
 command waits for room on a full server cancels the launch instead
 ([Launch the first session](agents.md#6-launch-the-first-session)).
 
-It worked if the session is under **Working** on the **Board**, the dashboard's
+It worked if the session is under **Working** on **Home**, the dashboard's
 page of sessions, and `cfd sessions` lists it.
 
 ### Working across repos
@@ -421,7 +428,7 @@ merge. A subsession inherits its parent's extra repos ([teams.md](teams.md#subse
 
 ## 7. Watch it
 
-The **Board** groups sessions into **Needs you**, **Working** and **Finished**.
+**Home** groups sessions into **Needs you**, **Working** and **Finished**.
 Open a session to see its views:
 
 | View | Shows |
@@ -548,8 +555,8 @@ the whole path without a vendor login. On the server, stop the service and run
 it in the foreground with the script (a session's checkout is at `/workspace`):
 
 ```sh
-sudo systemctl stop aether-server
-sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh" cloudfield-server serve
+sudo systemctl stop cloudfield-server
+sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh" cfd-server serve
 ```
 
 On your computer, create a throwaway repository. `cfd link --repo` adds an
@@ -569,19 +576,19 @@ cfd pull <session-id>
 ```
 
 It worked if the pulled branch has a commit that adds `result.txt`. Stop the
-foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
+foreground server with Ctrl-C, then `sudo systemctl start cloudfield-server`.
 
 ## Troubleshooting
 
 | Error | Fix |
 | --- | --- |
-| `writing the unit and the config file needs root; re-run with sudo` | Run `sudo cloudfield-server setup`. |
+| `writing the unit and the config file needs root; re-run with sudo` | Run `sudo cfd-server setup`. |
 | `Docker does not answer: ...`, then `Continue without Docker` | Install or start Docker on the server (`sudo systemctl start docker`), then run setup again. |
 | `cli: dial <host>:2222: dial tcp <ip>:2222: connect: connection refused` | The server is not running, or the port is blocked. On the server, run `sudo systemctl enable --now aether-server` and check `systemctl status aether-server`. Open TCP 2222, or use the edge. |
 | `not signed in to edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` | Run `cfd login`, then link again. |
 | `edgeproto: claim code must look like <26-character server id>-xxxxxxxxxxxxxxxx` | The code was cut short. Copy the whole `<server id>-<secret>`, or pass the claim link in single quotes: `cfd link --claim '<claim link>'`. |
-| `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cloudfield-server edge claim-code` prints a new link. |
-| `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cloudfield-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
+| `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cfd-server edge claim-code` prints a new link. |
+| `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cfd-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
 | `device "<label>", signed in as <account>, is waiting for approval` | The server admits approved devices only. An admin approves it from its **Needs you** card, or runs the command the message prints. |
 | `no Cloudfield member for this key` | No member has this SSH key: someone else linked first, or you joined through the edge. Ask an admin to invite you ([teams.md](teams.md)), or link through the edge. |
 | `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |

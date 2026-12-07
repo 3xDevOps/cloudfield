@@ -6,7 +6,14 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/serverunit"
 )
+
+func TestMain(m *testing.M) {
+	serverunit.AliasResolves = func() bool { return false }
+	os.Exit(m.Run())
+}
 
 func TestServeHelpNamesCloudfieldVariables(t *testing.T) {
 	if os.Getenv("CLOUDFIELD_TEST_SERVE_HELP") != "" {

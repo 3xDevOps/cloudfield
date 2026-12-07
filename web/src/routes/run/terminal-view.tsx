@@ -40,7 +40,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       {ended && <span className="shrink-0 text-ui-sm text-muted">{isRetainedRun(run) ? 'Sandbox stopped' : 'Sandbox removed'} · read-only</span>}
       {showConnection && <span className="shrink-0 text-ui-sm text-state-needs-you">{connectionLabel[state.connection]}</span>}
       {agent.steerable && (
-        <span className={cn('min-w-0 truncate text-ui-sm text-muted', watching && 'flex-1')} title={title}>
+        <span className={cn('min-w-0 truncate text-ui-sm text-muted tabular-nums', watching && 'flex-1')} title={title}>
           {narrow ? summary.replace(/^Nobody controls/, 'No one') : summary}
         </span>
       )}

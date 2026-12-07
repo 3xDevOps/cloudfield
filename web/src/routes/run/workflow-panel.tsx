@@ -57,8 +57,8 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
       onClick={(event) => onToggle(event.currentTarget)}
     >
       <StatusDot tone={toneOf(shown)} pulse={state === 'working'} />
-      <span>{label}</span>
-      {busy && <span className="hidden @min-[480px]/views:inline">· {busy}</span>}
+      <span data-fold="text">{label}</span>
+      {busy && <span data-fold="text" className="hidden @min-[480px]/views:inline">· {busy}</span>}
       <Network aria-hidden className="text-muted" />
     </Button>
   )
@@ -107,7 +107,7 @@ export function WorkflowPanel({ run, shown, agent, nav, onClose, onLeave, classN
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 [&>*]:shrink-0">
         <WorkflowTree root={tree} label="Session tree" onSelect={select} />
         <SubsessionsNotice run={run} className="px-1" />
-        {run.branch && !shown.includes('changes') && <GitFlow runId={run.id} compact />}
+        {run.branch && !shown.includes('changes') && <GitFlow runId={run.id} compact go={nav.go} />}
       </div>
     </div>
   )

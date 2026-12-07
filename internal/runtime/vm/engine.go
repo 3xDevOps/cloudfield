@@ -453,6 +453,11 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		return err
 	}
 	rec.Saved = false
+	for i, m := range rec.Mounts {
+		if m.Kind == "" && e.cfg.PinnedLogin != nil && e.cfg.PinnedLogin(m) {
+			rec.Mounts[i].Kind = runtime.MountPinned
+		}
+	}
 	// A root disk the setup script never finished on, as on every VM made
 	// before setup ran once per VM, starts over from the base.
 	if rec.Booted && rec.SetupScript != "" && !rec.SetupDone {

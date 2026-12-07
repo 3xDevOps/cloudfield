@@ -51,6 +51,7 @@ export function SummaryStrip({
   onJump,
   onCollapseAll,
   publishable,
+  asOf,
 }: {
   run: RunRecord
   files: PatchFile[]
@@ -65,6 +66,8 @@ export function SummaryStrip({
   onJump: (path: string) => void
   onCollapseAll: (collapsed: boolean) => void
   publishable: boolean
+  /** While the diff is not current: when the server recorded the list these files come from. */
+  asOf?: string
 }) {
   const caps = useCapability()
   const local = useCanReviewLocally(run)
@@ -82,6 +85,7 @@ export function SummaryStrip({
       <span className="@max-[640px]:sr-only">
         <Counts additions={additions} deletions={deletions} />
       </span>
+      {asOf && <span className="text-state-failed">as of {clockTime(asOf)}</span>}
     </>
   )
 
@@ -176,7 +180,8 @@ function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; comparison
       <MenuTrigger asChild>
         <Button variant="ghost" size="sm">
           <History />
-          <span className="@max-[640px]:sr-only">
+          {/* Only the full set folds to the icon: a narrower one must say so. */}
+          <span className={comparison.kind === 'all' ? '@max-[640px]:sr-only' : undefined}>
             {comparison.kind === 'all' && 'All changes'}
             {comparison.kind === 'start' && 'Since the session started'}
             {comparison.kind === 'since' && `Since ${clockTime(comparison.checkpoint.time)}`}

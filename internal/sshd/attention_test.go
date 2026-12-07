@@ -250,9 +250,10 @@ func TestAttentionListFindsRoomRequestsBeyondTheNewestPage(t *testing.T) {
 	if err := e.store.CreateRun(ctx, bobs); err != nil {
 		t.Fatal(err)
 	}
+	via := map[string]string{"q": domain.ViaAssistant, "s": "the \u0410ssistant"}
 	post := func(run domain.RunID, kind store.RoomMessageKind, state store.RoomMessageState, body, key string) *store.RoomMessage {
 		t.Helper()
-		m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: kind, State: state, Body: body, IdempotencyKey: key}
+		m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: kind, State: state, Body: body, IdempotencyKey: key, Via: via[key]}
 		if err := e.store.CreateRoomMessage(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -269,10 +270,11 @@ func TestAttentionListFindsRoomRequestsBeyondTheNewestPage(t *testing.T) {
 	}
 
 	got := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})
-	if q := got[bobs.ID]; q.Kind != protocol.AttentionKindRoomQuestion || q.Message == nil || q.Message.ID != question.ID {
+	if q := got[bobs.ID]; q.Kind != protocol.AttentionKindRoomQuestion || q.Message == nil || q.Message.ID != question.ID ||
+		q.Reason != "Ada's Assistant asked you: Is the migration safe?" || q.Message.Via != domain.ViaAssistant {
 		t.Errorf("room question = %+v, want %s", q, question.ID)
 	}
-	if q := got[e.run.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Reason != "Ada sent a message, approve to deliver" || q.Message == nil || q.Message.ID != steer.ID {
+	if q := got[e.run.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Reason != "Ada (the \u0410ssistant connector) sent a message, approve to deliver" || q.Message == nil || q.Message.ID != steer.ID {
 		t.Errorf("queued message = %+v, want %s", q, steer.ID)
 	}
 

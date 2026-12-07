@@ -82,7 +82,7 @@ cfd gui --port 8080 --url
 # terminal 2
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
   bun run dev -- --port 3000 --hostname 127.0.0.1
-# open http://127.0.0.1:3000/?token=<token-from-aether-gui>
+# open http://127.0.0.1:3000/?token=<token-from-cfd-gui>
 ```
 
 The client moves `?token=` into `sessionStorage` under `aether.token`, removes
@@ -116,7 +116,7 @@ cfd gui --port 8080 --url
 # terminal 2, with <lan-ip> that computer's address on the phone's network
 cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
   bun run dev -- --port 3000 --hostname <lan-ip>
-# on the phone: http://<lan-ip>:3000/?token=<token-from-aether-gui>
+# on the phone: http://<lan-ip>:3000/?token=<token-from-cfd-gui>
 ```
 
 - **Binding the LAN address gives up the loopback boundary for as long as
@@ -271,7 +271,7 @@ one file each (`server`, `agent-models`, `workspaces`, `runs`, `members`, `env-t
 may read another's data. Only view preferences and local progress (theme,
 text size, sidebar width and collapse state, dock height, Details open,
 terminal zoom, single-key shortcuts, diff wrap, `activeWorkspace`, the
-**Mine** toggle, each member's launch defaults and
+owner filter (`ownerFilter`), each member's launch defaults and
 [tile layout](#session-tiles) (how the session page is split into panes),
 dismissed update versions, onboarding
 progress) are persisted under the `aether.ui` key; `persistedUi` in
@@ -396,13 +396,13 @@ edge, and on a session page the first tile's strip does
 ([Session tiles](#session-tiles)). Hiding or showing it hands focus to the control that reverses it. From
 top to bottom:
 
-1. **Workspace switcher and search.** The switcher
+1. **Workspace switcher.** The switcher
    (`workspace-switcher.tsx`) shows the active workspace's name and base
    branch, and the total Needs you count across every workspace. Its menu
    lists each workspace with its own count, **All workspaces** (the
    `overview` route), **Manage workspaces** and **Workspace settings** (the
    workspace page). With one workspace and no `workspace.list` method it is a
-   plain label. The search button opens the command palette.
+   plain label.
 2. **New session**, the only filled button in the shell, for a member who may
    launch. A slanted cut splits it in two. The left half, **New session** (`n`),
    slides the launch panel out of the sidebar's right edge over the view, with
@@ -433,12 +433,36 @@ top to bottom:
    upstream. One call runs at a time, and after one fails the panel makes no
    more until the workspace changes or the panel is reopened. Nothing is
    shown; the launch reports a source that cannot be fetched.
-3. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
+   **Needs you** (`needs-you-button.tsx`) sits between **New session** and
+   the **Assistant** button, for every member whose gateway has
+   `attention.list`, so a member who cannot launch keeps the row for it. It
+   is a square bell icon button like the **Assistant** button. A corner
+   badge, drawn as the phone tab bar's, carries the count the Needs you group
+   below shows ("99+" past 99), and nothing at zero, so the row never changes
+   width; its name is "Needs you, N waiting". It opens the `needs-you` route
+   and is current there (`aria-current="page"`, selection fill), where
+   pressing it again does nothing. While the sidebar is hidden it sits in the
+   top bar's first row, before the **Assistant** button.
+3. **Search and the owner filter**, one row for every member. **Search**
+   is a button drawn as a field that opens the command palette and shows
+   its shortcut when the row has room. The **owner filter**
+   (`owner-filter.tsx`, a select named **Session owner**) lists
+   **Everyone**, you as "<name> (you)", then the other members by name, each
+   with their avatar; members awaiting admin approval are not listed. Until
+   the chosen member's record has loaded, the button shows the people icon
+   and no name. Choosing a person shows only their sessions under Working and
+   Finished, here, on [Home](#home-page) and on the phone's Sessions tab,
+   which carry the same control in their headers. Needs you still lists
+   everything that needs you. The choice is a member ID (`ownerFilter`,
+   persisted); a session whose owner merged into that member counts as
+   theirs (`ownedBy` in `src/store/selectors.ts`), and once `member.list`
+   has loaded, an ID that names no member reads as Everyone
+   (`ownerFilterOf` in `src/store/hooks.ts`).
+4. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
    **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
    quarter and the count in a `CountBadge`; the count stays in the button's
-   name. **Mine** matches the count badge's height on fine pointers and keeps a
-   44px touch target on coarse pointers. Every group starts expanded and lists all
+   name. Every group starts expanded and lists all
    of its sessions; a group
    closes only when its header is pressed, and the list fades back in when
    the viewer reopens it (rows never glide their height, and a group that
@@ -446,34 +470,50 @@ top to bottom:
    row-shaped skeletons stand in for them after ~200ms, announced as
    "Loading sessions". Needs you lists every workspace; a row outside the
    selected workspace leads with that workspace's name. Working and Finished
-   list the selected workspace, and only the viewer's own sessions while **Mine**
-   (`mineOnly`, persisted) in the Working header is pressed. When Mine is on and
-   no Working sessions are visible, the same toggle stays at the top of the
-   region so it can be turned off. When Mine hides a teammate's session and
-   leaves the list empty, it reads "No sessions of yours." The region
+   list the selected workspace, narrowed by the owner filter. When the filter
+   leaves nothing listed but Needs you, and none of its rows in this workspace
+   is the chosen person's, while the workspace holds someone else's session, it reads
+   "No sessions of Bob here." ("No sessions of yours here." for you) and
+   **Show everyone** clears the filter. The region
    scrolls on its own, and while more rows sit below the fold its bottom edge
    fades out. The sidebar never collapses on its own at narrow widths; the
    splitter and `⌘B` stay the reader's call.
-4. **Manage workspaces**, **Members** and **Settings**, for every member.
-   Board through Templates live in the header instead, leaving the sidebar's
+5. **Manage workspaces**, **Members** and **Settings**, for every member.
+   Home through Activity live in the header instead, leaving the sidebar's
    height for sessions. The current destination carries
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
    current. Gates come from `src/lib/surfaces.ts`, which also feeds the
    palette's Navigate group; its `palette` entry (Members › Devices) is
-   reached from the palette only, and its `link` entries
-   (the board's Needs you; Onboarding, opened from **Settings › General ›
-   Setup guide**) only from a link.
-5. **One update notice row** when a server, CLI or desktop update exists, for
+   reached from the palette only, and its `link` entry
+   (Onboarding, opened from **Settings › General › Setup guide**) only from
+   a link.
+6. **One update notice row** when a server, CLI or desktop update exists, for
    example "Server 0.5.3 is available · Update"; see
    [Update prompts](#update-prompts).
-6. **Footer**: the member's avatar (a neutral glyph before the computer is
+7. **Footer**: the member's avatar (a neutral glyph before the computer is
    linked) and name and a connection dot, whose word
    ("Live", "Reconnecting", "Offline") is in the button's name and tooltip.
    Its menu holds **Profile** (a dialog: display name, colour, git identity
    and agent account sharing; see [Members, devices and
    Profile](#members-devices-and-profile)), **Keyboard shortcuts**, **Theme**,
-   **Check for updates…**, and a **Team** line with who is online
-   and the spend against workspace budgets.
+   **Check for updates…**, on the local gateway a **Server** group, and a
+   **Team** line with who is online and the spend against workspace
+   budgets. The button's second line names the server the gateway is on.
+   **Server** lists every saved server once (`savedServers` in
+   `web/src/lib/saved-servers.ts`: a server saved both as the top-level
+   link and under a name is one row under the name, and an unnamed one is
+   labelled by its address), with the one the gateway is on checked.
+   Choosing another calls `link.switch` and reloads the dashboard; a
+   refusal is a toast with the gateway's words, and an unsaved file edit
+   refuses the switch before the gateway moves, since the leave warning
+   would stop the reload. **Link another server** opens onboarding's
+   Connect step where the gateway serves `edge.link`; that step is
+   titled **Link another server**, and its callout reads **Linked, but
+   not connected** in place of **Connected** while the linked server is
+   unreachable. A button with more than one saved server
+   carries the workspace picker's up-down mark. While the server is
+   unreachable the group stays in reach wherever the shell does (a saved
+   page is painted), because the gateway answers it, not the server.
 
 A session row is a 28px `ListRow` (44px on a coarse pointer). From the left: a
 static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
@@ -553,7 +593,7 @@ checkout flow · Agent working · 15 minutes ago · Bob's session · Vera contro
 you watching"). Its description is the exact time the age counts from.
 
 A Needs you row offers the condition's primary action on hover, focus and a
-coarse pointer, the same one its board card shows (see [Board](#board)):
+coarse pointer, the same one its board card shows (see [Home page](#home-page)):
 **Reply** opens the session's Chat view with the composer focused, and every
 other action goes to the view the condition names. Session rows share one tab stop (roving `tabindex`);
 Arrow keys, Home and End move within them. `j` and `k` move from anywhere (starting at the open
@@ -582,12 +622,13 @@ has not read, whatever their outcome. Opening the list reads 100 of them,
 the failed ones first and then the newest, and **Show older (n)** under it
 reads the next 100; a failed one moves up among the listed subsessions once
 read.
-Under **Finished**, whose badge counts every finished row of the workspace,
-**Show older (n)** reads the next 100 rows. The group stays while rows are
-left to read, even when Mine hides every row held.
+Under **Finished**, whose badge counts every finished row of the workspace
+(the chosen person's under the owner filter), **Show older (n)** reads the
+next 100 rows. The group stays while rows are left to read, even when the
+owner filter hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or
 needs you stays listed, and a finished one returns while it works again. The
-session stays open either way (`settled` in `src/store/selectors.ts`). **Mine** also filters
+session stays open either way (`settled` in `src/store/selectors.ts`). The owner filter also filters
 these subsessions under Working and Finished; Needs you keeps the whole tree
 visible. Selecting a session row opens that session, from anywhere on the row
 outside its buttons. The whole tree sits in
@@ -607,13 +648,18 @@ square left corners, so the bar meets the selected fill; the selected row
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
-Its first row shows the Cloudfield mark on the left
-([Styles](styles.md#type)), then **Board**,
-**Activity**, **Insights**, **Linear** (once the member saved a Linear key), **Memory**, **Files**, **Environment**, **Agents** and
-**Templates** in `nav` "Main navigation". These use the sidebar's `ListRow`
+Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
+**Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
+(once the member saved a Linear key) in `nav` "Main navigation", then,
+while the sidebar is hidden, the **Needs you** and **Assistant** buttons. The
+Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
+at its right end, before the desktop
+window controls. The tag is the release `server.info`'s `server_version` is
+or descends from (`v0.9.0-beta.2` for `v0.9.0-beta.2-45-g1a2b3c4`), or `dev`
+for a build from no tag; hovering it shows the whole version. These use the sidebar's `ListRow`
 styling and current-page selection. A `ResizeObserver` measures the row and
 its buttons, including font and text-size changes. Destinations that do not
-fit move into **More navigation**, a click-to-open menu; Board
+fit move into **More navigation**, a click-to-open menu; Home
 never moves into it. The current page's selection is one `SlidingIndicator`
 that glides between buttons; it sits beside the list, not in it, so the
 overflow measuring still counts only buttons, and it hides while the current
@@ -788,6 +834,39 @@ Below the cards, **Finished: review the result** lists the `ready` items as
 plain rows. They never count toward the badge and have no Mark complete;
 opening one opens the session.
 
+On a gateway with `question.history` the page has two tabs under its header:
+**Waiting**, everything above, and **Past questions** (`history.tsx`), which
+holds questions only, not command, device or merge approvals. **Waiting**
+carries no count, since the **Needs you** button counts sessions, not
+requests. The tab is the route's `tab` param
+(`/?page=needs-you&tab=history`), so Back and a reload keep it; a link with
+a question id opens **Waiting**. An empty **Waiting** offers **See past
+questions**. **Past questions** reads `question.history` when it opens and
+again on each `run.question` event while it shows: the closed questions of
+the viewer's sessions, newest closed first, under day headings (Today,
+Yesterday, then the date, with the year only outside the current one). Each entry has the agent's glyph; a muted line with the session's
+title, which opens the session, and when the question closed, relative
+under Today and the clock time under any other day; the question's text,
+clamped to three lines with **Show more**; and one line, led by a status
+dot, on what was decided: "You answered: <label>" (another member's name
+for theirs, the words for an answer in words, "through <name>" with the
+server's `answered_through`, a connector or the Assistant's grant); an
+answer after the default, with the default it took; "Went ahead on its
+default: <label>"; who dismissed it; "Not answered here: the session got a
+prompt or reported again" for a superseded one; any other state as the
+server names it. "Its pick: <label>" follows, muted, when the session
+picked otherwise. An answer has the done tone, a default the held tone,
+and a question closed without an answer the closed tone. There are no
+answer buttons. **Load more** reads the page after the last one's `next`,
+and a read on an event keeps the older pages already loaded, less any
+question the fresh page moved up. Two skeletons show while the first page
+loads; a failed read is a failed-tone callout, "Could not read past
+questions", with the server's error and **Retry**, and a server that
+answers `-32601` gets "This server does not keep past questions" with the
+server's error and "Update the server to see them." A read that answers
+after the member or server changed is dropped. A gateway without
+`question.history` shows the page as one list, without tabs.
+
 ### Phone session
 
 On a phone a session opens full screen: the `run` route renders no top bar
@@ -820,6 +899,9 @@ desktop.
 
 Without a `view` in the address a phone opens the session's last chosen view,
 or its default when none was chosen. A link that names a view still opens it.
+A phone shows none of the [panels](#panels) a tab keeps for a desktop: a
+tab or link that names a panel view replaces the tab's view in place, and a
+window that narrows to phone width rewrites the address to the view shown.
 A tab switch replaces the history entry instead of pushing one. Each history
 entry records its depth, and an entry of a session records the depth at which that session
 was opened, carried across the session's own entries, a subagent's included
@@ -893,7 +975,9 @@ cell where the Assistant tab was, so **New** stays on the centre line.
   is capped to what the window leaves after the sidebar and
   `minReadableWidth` (560px, `lib/breakpoints.ts`) of `main`.
 - **Desktop, floating:** below 320px of that room, the same `aside` floats
-  over the right edge of `main`, raised by a shadow. Its width is the saved
+  over the right edge of `main`, raised by a shadow. Over a session it starts
+  under the tile's strip and header rows, so the header's panel switches,
+  **Details** and **More** stay in reach. Its width is the saved
   width, capped so at least 240px of `main` (`uncoveredWidth`) stays
   uncovered on its left, but never below 320px. It has no backdrop, no focus
   trap and no resize handle, so the session keeps its full width, and the part
@@ -1246,12 +1330,13 @@ instead. `desktop/zoom.js` scales the window's 960×600 minimum size with
 the zoom, so the layout never narrows into the phone toolbar, which has no
 window controls or drag region. It refuses a zoom whose minimum would not fit
 the display, and on macOS moves the traffic lights to stay centred in the
-row, stopping at 91% where the logo would reach them.
+row, stopping at 91% where **Home** would reach them.
 
 On macOS, the shell keeps the native traffic lights, centers them in the
-44px navigation row and reserves 80px before the logo. The row uses
+40px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
-`no-drag`. The logo and unused row space remain draggable at narrow widths.
+`no-drag`, and so does the release tag, so hovering it shows the whole
+version. The logo and unused row space remain draggable at narrow widths.
 On an initial connection failure, `App.tsx` renders the same header without
 navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.
@@ -1315,23 +1400,26 @@ playing; the rest of the name appears at once and dissolves with it.
 `src/lib/url-state.ts` keeps the route in the query string. A session view is
 `?run=<id>`, with `&view=session|trace|terminal|changes|files|browser` (an old
 `&view=diff` reads as `changes`; `changes` also takes `&repo=<workspace id>|all` on a
-[multi-repo session](#multi-repo-sessions)); any other
+[multi-repo session](#multi-repo-sessions); on a desktop a view open as a
+[panel](#panels) also takes `&main=<view>`, the main view beside it); any other
 view is `?page=<name>`, plus `&id=<id>` for a workspace page, a
 Settings section or the selected template (`?page=templates&id=<name>`);
 the name is the route's, so Activity is `?page=timeline`, and Devices is
 `?page=devices`, a tab of the Members view (`pageOf` in
 `src/lib/surfaces.ts`). The board is the bare address. The store starts on
 the route the address names
-(`initialRoute()`), `bindRouteToUrl` pushes a history entry per navigation,
+(`initialRoute()`), `bindRouteToUrl` pushes a history entry per navigation
+(a [panel](#panels) of the session on screen replaces it instead),
 and back and forward navigate to the entry's route, so reload, back, `Esc`
 and a shared link agree. Other query parameters and the hash are kept; the
 token is removed on first load as before.
 
-Both shells deliver `aether://run/<id>` as `<dashboard>?run=<id>`. The
-desktop shell alone delivers `aether://join?…#<secret>` and
-`aether://claim?…#<secret>`, as `<dashboard>#join=<link>` and
-`#claim=<link>` with the whole link URL-encoded in the fragment, which
-never reaches the server ([local-gateway.md](local-gateway.md#running-it)).
+Both shells deliver `cloudfield://run/<id>`, or the same link spelled
+`aether://`, as `<dashboard>?run=<id>`. The desktop shell alone delivers
+`cloudfield://join?…#<secret>` and `cloudfield://claim?…#<secret>`, as
+`<dashboard>#join=<link>` and `#claim=<link>` with the whole link
+URL-encoded in the fragment, which never reaches the server
+([local-gateway.md](local-gateway.md#running-it)).
 `handedLink()` in `src/lib/url-state.ts` takes `join` and `claim` off the
 address on first load, `onHandedLink` does the same on `hashchange` for a
 page already open, and the link is held in memory for the Connect step.
@@ -1462,8 +1550,10 @@ What gives way first:
   split with no room for that adds a tab instead, and a stored layout that no
   longer fits shows the focused tile alone
   ([Session tiles](#session-tiles)).
-- **The session header** is one row sized from its own width: under 800px the
-  view switch is icons, under 560px the reason and what follows it leave.
+- **The session header** is one row sized from its own width: under 560px
+  the reason and what follows it leave. A row that still overflows folds the
+  view menu's name and the state's label, then its pull request into **More**,
+  then its panel switches into a **Panels** menu ([Header](#header)).
   Above that the mode, the permission badge, the **Always allow on** badge
   (while `auto_allow` is set; its title says who turned it on and when; a
   phone's subtitle puts "· Always allow on" after the state instead),
@@ -1472,7 +1562,7 @@ What gives way first:
   below 96px. A tile's strip never scrolls: tabs that do not fit fold into a
   menu ([Session tiles](#session-tiles)).
 - **The board** places its three columns side by side when its own width
-  fits them and otherwise stacks them into one list (see [Board](#board)).
+  fits them and otherwise stacks them into one list (see [Home page](#home-page)).
 
 ## Data flow
 
@@ -1495,7 +1585,8 @@ subsession is no row: a list shows it under its parent (`listedUnder` in
 `src/store/runs.ts`, which mirrors the server's rule), so the server counts
 it on that parent's row (`subsessions`) and leaves it off the page. The
 answer's `history` counts, per workspace, the finished and archived rows,
-and the sessions of any depth among each that ended failed or interrupted.
+and the sessions of any depth among each that ended failed or interrupted,
+in total and per owner (`owners`).
 
 The store keeps what is left to read: `runsLeft` per workspace, and
 `subsessionsLeft` on each session with finished subsessions it does not
@@ -1503,14 +1594,20 @@ hold. Both are the server's count less what the store holds, set again from
 every answer, so a count on screen is exact whatever is loaded: a Finished
 or Archived header, a parent's **N subsessions** and its working, failed and
 done counts, **n finished**, the Map's captions and its **N failed** chip.
+Under the owner filter a workspace's count is the chosen person's, summed
+over the members merged into them (`leftFor` in `src/store/runs.ts`). A
+server that predates `owners` counts only the viewer's own
+(`finished_mine` and the like), so there your count is exact and anyone
+else's is everyone's.
 `src/store/run-history.ts` reads further only for these:
 
 - A load, a list re-read or a workspace switch reads the active
-  workspace's own next page when one is left: one page, with Mine on too.
+  workspace's own next page when one is left: one page, whatever the owner
+  filter.
 - **Show older (n)** reads a workspace's next page; opening **Archived
-  (n)** reads the archived rows. A page holds every member's rows, so with
-  Mine on the read continues page by page until one brings a row of the
-  viewer's or none of theirs is left.
+  (n)** reads the archived rows. A page holds every member's rows, so under
+  the owner filter the read continues page by page until one brings a row
+  of the chosen person's or none of theirs is left.
 - Opening a parent's **n finished**, the Map, a session's Session tree or
   its Trace reads 100 finished subsessions (`parents`), the failed ones
   first and then the newest; **Show older (n)** beside them reads the next
@@ -1623,7 +1720,18 @@ Removal also repairs the selection and open route before any refresh awaits.
   through an edge and client-to-server on a direct SSH link.
 - **A total failure replaces the shell with one error page.** When nothing has
   hydrated and an error is recorded, `ConnectionError` takes the window
-  instead of an empty sidebar and an empty board behind a toast. Which hop
+  instead of an empty sidebar and an empty board behind a toast. On the
+  local gateway it is never a dead end: the header names the server that
+  failed, and **Use another server** lists the other saved servers with
+  **Switch** (`link.switch`, which dials the server it moves to, so the
+  stopped one is not asked) and, where the gateway serves `edge.link`,
+  **Link another server**. That opens onboarding's Connect step, which
+  `App` shows without a hydrated server; while nothing new is linked the
+  step offers **Back** to the error page in place of **Continue**. A
+  server the new link replaces stays saved (`linkConfig` in
+  `internal/cli/link.go`), so it is in the list once it answers again.
+  Neither is offered for an expired dashboard token or a stopped gateway,
+  which cannot answer them. Which hop
   failed picks the copy: `network` says this machine has no network at all
   and names wifi and a VPN, `server` says the server did not answer through
   the selected transport, `gateway` says the local `cfd gui` process
@@ -1636,7 +1744,8 @@ Removal also repairs the selection and open route before any refresh awaits.
   arrives as `data.refusal` on the gateway's `503`, and `refusalHop` in
   `src/store/sync.ts` maps its `kind` to a class, never its wording:
   `edge-server` (the edge holds no live registration for the server id;
-  `cloudfield-server edge status` on that host reports the server's side of the
+  `cfd-server edge status` (`cloudfield-server` where `cfd-server` is not
+  found) on that host reports the server's side of the
   same connection and can disagree), `edge-not-claimed` (the edge
   recorded the server's owner, and the server has not applied the claim to
   its live connection yet; says to retry), `edge-refused`
@@ -1933,10 +2042,10 @@ where a resend is deduped or refused and the eventual result still shows:
 | Login **Rename** **Save**, **Remove** (confirm dialog) | Saving… / Removing… | No: the form's **Cancel** stays locked while the call runs |
 | Invitation **Invite** | Inviting…, and the new row reads Creating… | No, and no **Retry**: the row stays until the server answers, and the answer carries the join link. The dialog's **Cancel** closes it while the request keeps going; the answer then shows as a toast. A refusal drops the row and shows the error; a failure with no answer re-reads `member.invitation.list` once and keeps the invitation if the server holds it, else drops the row |
 
-## Board
+## Home page
 
-`src/routes/board/` is the default center view and the triage surface,
-reached through **Board** in the app header; the sidebar owns the session
+`src/routes/board/` is **Home**, the default center view and the triage surface,
+reached through **Home** in the app header; the sidebar owns the session
 explorer and primary New session action. The **Board / List / Map / Lanes** tabs
 in the view header choose the layout, stored per workspace in `aether.ui`:
 triage columns, the same groups as one list, a session canvas, or a timeline of
@@ -1945,8 +2054,11 @@ sessions. **Board** shows three columns, **Needs you**, **Working** and
 scrolls on its own under that header. **List** stacks the same three groups
 full width in one scroll, with Finished collapsed until opened. `board()` in
 `src/routes/board/selectors.ts` reads `runGroups`, so the board has the
-sidebar's scoping, ordering and Mine filter: Needs you spans every workspace
-and sorts oldest wait first. The board measures its own width, so the
+sidebar's scoping, ordering and [owner filter](#sidebar): Needs you spans
+every workspace and sorts oldest wait first. The filter sits in the view
+header's actions for all four views, 160px wide so the view tabs beside it
+do not move as the name changes; under 768px it shows only the chosen
+person's avatar, or the Everyone icon. The board measures its own width, so the
 sidebar and the assistant panel count: under 648px, where three 200px
 columns do not fit, **Board** renders the list layout and the **List** tab
 is hidden. A group of more than 60 cards renders only the cards its scroll
@@ -2036,7 +2148,7 @@ server drops the reply.
 scope, read or not. **Show older (n)** reads the next 100 of the n rows the
 dashboard has not read, or of the archived ones while they are shown.
 **Archived (n)** swaps Finished for archived sessions in
-scope (Mine applies); **Back to Finished** returns. Archived sessions have no
+scope (the owner filter applies); **Back to Finished** returns. Archived sessions have no
 automatic deletion countdown. **More finished-session actions** (`…`, in the Finished
 heading, only when it has an item) holds **Archive finished sessions…** and, for
 admins, **Free retained sandboxes…**. Both open the
@@ -2097,13 +2209,20 @@ requirement, with one sentence and one button:
    other failure shows as an error instead. The check repeats when the window
    regains focus;
 3. `agent.list` reports nothing installed: **Set up an agent** (Agents);
-4. Mine hides every session in scope: **Show everyone's sessions**;
+4. the owner filter hides every session in scope: "No sessions of Bob"
+   ("No sessions of yours") and **Show everyone's sessions**, which clears
+   it. Map and Lanes say the same when the filter empties them and the
+   chosen person has no older or archived session left to read; otherwise
+   they say "No sessions in this view.";
 5. otherwise: "A session is one agent working on its own branch in its own
    sandbox, a container or virtual machine on the server." and **New session**, for members who may launch.
 
 Loading shows two delayed card-sized skeletons per group; a hydrated empty
-group says "Nothing here.". An unreachable server shows its error in place
-of the columns.
+group says "Nothing here.". When the owner filter hid every Working and
+Finished session of the workspace while Needs you holds a card, Working and
+Finished say "No sessions of Bob here." with **Show everyone**, as the
+sidebar does. An unreachable server shows its error in place of the
+columns.
 
 **Motion.** Switching between Board and List glides every card that is in
 both from its old place to its new one (`useCardGlide` in
@@ -2112,7 +2231,7 @@ update that moves one to eight cards to another column glides them and the
 cards they displace. Each Board column clips its own scroll, so a card that
 lands in another column glides only vertically there and fades in.
 Hydration, a reconnect's snapshot,
-a change of workspace, Mine or archive view, and reorders within a column
+a change of workspace, owner filter or archive view, and reorders within a column
 change at once, and virtualized groups never glide. Under reduced motion
 every change is instant. A polite live region reads "N need you" when the
 Needs you count changes.
@@ -2140,12 +2259,13 @@ width; when the row runs out of room, the rest is clipped from the
 
 The **Map workspace scope** picker selects the active workspace or **All
 workspaces**, without changing the sidebar's selected workspace or Board's
-triage scope. **Mine** filters individual Working and Finished sessions by their
-owner. As in Board, Needs you stays visible across workspaces and Mine.
+triage scope. The owner filter narrows individual Working and Finished
+sessions to the chosen person's. As in Board, Needs you stays visible
+across workspaces and owners.
 Cards from another workspace, and all cards in All workspaces, name their
 workspace. **Archived (n)** replaces Finished sessions with individual archived
 sessions while keeping Needs you and Working visible; **Back to Finished**
-returns. Archived sessions obey workspace and Mine, and an all-archived scope
+returns. Archived sessions obey workspace and owner filter, and an all-archived scope
 keeps the toggle available. **Show older (n)** reads the next page of the
 list shown, as in Board.
 
@@ -2179,7 +2299,7 @@ newest sit top left and older units fill the room under short neighbours.
 Subsessions keep spawn order. Sections stack the
 viewer's sessions, then other owners by their newest unit, then **Needs you
 elsewhere**: Needs you runs present only because Needs you ignores scope and
-Mine, last so their churn never reflows the rest: the band width and framing
+the owner filter, last so their churn never reflows the rest: the band width and framing
 come from owner sections alone. With two or more owner sections each is
 framed and headed by its owner and count; Needs you elsewhere is always
 framed. A teammate's subsession under your session shows its owner's avatar.
@@ -2214,7 +2334,7 @@ never moves cards on a state change. Folds persist in `aether.ui`
   view.
 
 `aether.ui` stores Board/List/Map/Lanes per active workspace and the map camera per
-workspace/all-workspaces, Mine and archive scope. These origin-local
+workspace/all-workspaces, owner filter and archive scope. These origin-local
 preferences survive view switches, navigation and reloads. A new camera
 fits all sessions once, unless that would zoom below 50%: then it opens at 100%
 on the top left, where the newest sessions are, panned just enough to show the
@@ -2228,8 +2348,8 @@ dropped once.
 
 **Lanes** (`src/routes/board/lanes/`) draws every session in scope as a lane on
 one time axis, so you can see what ran when and how the sessions relate. It shares
-Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
-**Archived (n)**, and Map's merge-proposal and device strips. The toolbar adds:
+Map's scope picker (labelled **Lanes workspace scope**), **Archived (n)**, and
+Map's merge-proposal and device strips, and follows the owner filter. The toolbar adds:
 
 - **Time window**: 1h, 6h, 24h or 7d. Without a choice it opens on 1h while
   any session is working, else 6h. Ctrl/Cmd-scroll zooms around the pointer and
@@ -2251,10 +2371,9 @@ column is 36% of the width, between 112px and 160px, and holds each session's
 title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
-popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
-button counts the filters changed from their defaults (this workspace, not
-only mine, finished shown, not archived, every relationship shown, by status) and turns
+popover: **Workspace** and **Group** selects, an **Archived (n)** switch, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
+button counts the filters changed from their defaults (this workspace,
+finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
 dropped. The track keeps the room the live mail arrow needs left of now.
 
@@ -2321,7 +2440,7 @@ sender's bar and a ring on the recipient's, at the send time, on the bar
 edge facing the other lane, and a thin line between them under the bars.
 The hairlines are fainter below 768px. Marks within 8px on one edge merge
 and show their message count. Mail into a folded family or a summary lane marks that lane. Mail with a session that
-has no lane in this view (another workspace, hidden by **Mine** or **Show finished**) keeps its
+has no lane in this view (another workspace, hidden by the owner filter or **Show finished**) keeps its
 drawn end, marked on the top edge. A mark's or link's tooltip names sender,
 recipient, time and how many messages are not yet acknowledged; a session
 folded into a family or Finished keeps its own name and counts.
@@ -2611,9 +2730,9 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
 | Question the session asked its owner (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asks you, and works on with its default meanwhile / Went ahead on its default: … / Asked you before it ended, with **Answer** |
-| Queued message from another member | terminal controller | Bob sent a message, approve to deliver |
+| Queued message from another member | terminal controller | Bob sent a message, approve to deliver; the sender reads Bob's Assistant or Bob (ChatGPT connector) when Bob's Assistant or a connector sent it |
 | Held [typed wake](harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
-| Teammate question to the owner | owner | Bob asked you: … |
+| Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
 | `state` `disconnected` (labelled Disconnected) | owner | the reason: Agent disconnected: … / Enhanced could not start: … |
 | `state` `needs-you` with a `blocked: <summary>` reason | owner | Blocked: … |
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
@@ -2636,7 +2755,7 @@ device as. It is read at hydration, on each `member.device` event (published
 under the workspace id `server`, so the event's unknown workspace does not
 drop it), and whenever the tab returns to the foreground or the browser
 comes back online, which catches a failed read and an approval made with
-`sudo cloudfield-server device approve`, which publishes no event:
+`sudo cfd-server device approve`, which publishes no event:
 
 | Device | Who it needs | Reason line | Actions |
 | --- | --- | --- | --- |
@@ -2738,47 +2857,72 @@ has three forms.
 or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
 changes, when a `run.pr` event arrives for it, when one of its direct
-subsessions ends or its cleanup state changes, and when the tab returns to the foreground. Its title is what
-that check says, most pressing first:
+subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
+It is one row: "Finished · *fact*" behind a disclosure arrow, then its
+buttons, which wrap to a second line on a narrow screen, lined up with
+"Finished". The fact is what
+the check says of the session's own work: "merged into *branch*" (in
+the done colour) when it reports `merged_pull_request` and no pull request
+of the session is still open, naming the base branch of the session's pull
+request when the header found it merged and the session's base branch
+otherwise, then one short phrase per warning, most
+pressing first, joined with " · "; unmerged commits take the warning
+colour (`text-state-needs-you`):
 
-| Check | Title | Lead button |
-| --- | --- | --- |
-| not answered yet | Finished · checking what closing affects… | **Checking…**, disabled |
-| `error` | Finished · could not check what closing affects, then the server's error and **Check again** | **Close anyway** |
-| an open pull request | Finished · pull request #412 open (with the checks summary the header already holds) | **Close anyway** |
-| `merged_pull_request` | Finished · pull request merged | **Close as merged**, or **Close anyway** when another warning remains |
-| `unmerged_work` | Finished · commits not in a merged pull request | **Close anyway** |
-| only `subsessions` | Finished · unfinished subsessions | **Close anyway** |
-| no warning | Finished · no open pull request or unmerged commits | **Mark complete** |
+| Warning | Phrase |
+| --- | --- |
+| one open pull request | PR #412 open, with the checks summary the header already holds |
+| several | 3 PRs open |
+| `unmerged_work` | commits not merged into main |
+| `messages` | 3 unread or recent messages from other sessions |
+| `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
+| `subsessions` | 2 unfinished subsessions |
+| `cleanup_pending` | the server's detail |
+| `protected` | protected |
 
-Under the title come the summary of the session's latest success report (one
-line, with **Show more** when it overflows; opened, it scrolls within 30% of
-the viewport), every warning of the check as `CloseWarningLines` writes it
-(scrolling within 10rem), "Asleep: closing tries to wake it to commit its
-files; its processes end either way." for a session saved to disk, and the
-line that describes the lead button to assistive technology: "Mark complete
-commits any uncommitted files to *branch* and closes the session. The branch
-stays; Relaunch can reopen it while its sandbox is kept." The warnings are
-in the box, so the click is the acknowledgement and no `CloseConfirmation`
-opens. The close is a merged one (`run.close` with outcome `merged`) when the
-check reports `merged_pull_request` and no pull request of the session is
-still open; the session's own `unmerged_work` is then no warning, a
-subsession's still is. Otherwise it is the `complete` command
-(`run.review {action: "complete"}`). **Close anyway** is whichever of the two
-applies, with warnings listed; a merged one made while the session's own
-`cleanup_pending` warning shows its `boot_error` sends that text as `acknowledged`. A lead button with nothing to warn of carries
-the suggested-button accent ([styles.md](styles.md#primitives)). On a
-`completed` session the button is always **Mark complete** and the line reads
-"The session has already ended; Mark complete records that its result is
-accepted."
+With none of these it reads "no unmerged commits"; without a base branch,
+"work merged" and "commits not merged". Before the check answers it reads
+"checking what closing affects…" and the lead button **Checking…**,
+disabled. A failed check reads "could not check what closing affects", with
+the server's error and **Check again** on a red line under the row.
+
+The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
+warning of the check as `CloseWarningLines` writes it, the line that
+describes the lead button ("Mark complete commits any uncommitted files to
+*branch* and closes the session. The branch stays; Relaunch can reopen it
+while its sandbox is kept."), for a session saved to disk "Asleep: closing
+tries to wake it to commit its files; its processes end either way." on
+its own line, and the summary of the session's latest success report. The
+two lines about the close are the lead button's `aria-describedby` and its
+tooltip. The panel starts closed and is not remembered.
+
+The lead button is **Mark complete**, or **Close as merged** when the work
+is merged; with a warning or a failed check it is **Close anyway**, the
+same close. The close is a merged one (`run.close` with outcome `merged`)
+when the check reports `merged_pull_request` and no pull request of the
+session is still open; the session's own `unmerged_work` is then no
+warning, a subsession's still is. Otherwise it is the `complete` command
+(`run.review {action: "complete"}`). A merged one made while the session's
+own `cleanup_pending` warning shows its `boot_error` sends that text as
+`acknowledged`. The row states the git facts, an open pull request and
+unmerged commits, so a click over those alone closes at once. Over any
+other warning of the session's own the button reads **Close anyway…** and
+the click opens `CloseConfirmation`, which describes the close with the
+panel's line and lists them, a boot error worded as a merged close
+acknowledges it. Cancel or Escape returns focus to the lead button. A
+lead button with nothing to warn of carries a 1px accent border at 60%
+over `bg-accent-soft`, in accent text. On a `completed` session the button is always **Mark complete**, never opens
+the dialog, and the line reads "The session has already ended; Mark
+complete records that its result is accepted."
 Every button is `secondary`: the header's **Review** stays the one filled
 action. No button takes focus on its own.
 
 A click first reads the check again. If the signed-in identity changed
 meanwhile nothing happens; if the session changed (`closeState`) or another
 verb on it is pending, nothing is sent and a toast says so; if the check now says
-something else the box shows the new facts with "This changed since it was
-shown. Read it again, then close." and waits for another click. A refusal puts
+something else the box shows the new facts and opens its panel with "This
+changed since it was shown. Read it again, then close." first, and waits for
+another click. A refusal puts
 the box back and toasts the server's error.
 
 **Not yet** (`not-yet`, a live session only) sends `action: "not-yet"` and
@@ -2790,17 +2934,17 @@ Not yet the session reads Answered, "Not finished yet" (`notFinishedYet` in
 finished yet" from the `run.review` event, and the box stays hidden until a
 new success report sets `ready` again. **Review later** (`review-later`)
 sends `action: "later"` and predicts `later`; the box then keeps one row,
-"Kept for later · Finished · pull request merged" with **Review now**, which
+"Kept for later · Finished · merged into main" with **Review now**, which
 opens it again. A session with no recorded `review` has no **Review later**.
 
 The box shows to whoever may close the session: the `complete` command of
 `runCommands` exists, which needs the gateway's `run.review` method and the
 kill permission (an admin, the owner, or a collaborator on an unprotected
 session where `steer_others` allows it). When the viewer is not the owner the
-title names the owner in place of "Finished" ("Bob's session · pull request
-merged") and the line ends "The close is recorded in your name." A viewer who
-may not close it sees one line and no button: "The agent reports this task is
-finished. Bob owns this session and is asked to mark it complete." An
+row names the owner in place of "Finished" ("Bob's session · merged into
+main") and the line ends "The close is recorded in your name." A viewer who
+may not close it sees one line and no button: "Finished · Bob owns this
+session and is asked to mark it complete." An
 attached subsession, which closes with its parent, shows "This subsession
 reported to its parent and closes with it:" and a link to the parent.
 
@@ -2811,15 +2955,19 @@ ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
 `internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it, pending cleanup) the strip says "The server refuses
-to archive it while:" with those warnings, the pull request linked, and
-**Check again**, in place of the button. A check that failed shows its error
+sessions waiting on it, pending cleanup) the strip adds " · archive blocked:"
+and the phrases above ("Marked complete 2 minutes ago · archive blocked: PR
+#412 open"), with **Check again** in place of the button; its arrow opens
+"The server refuses to archive it while:" and those warnings, the pull
+request linked. A check that failed shows its error
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
-outcome and lists the session's open pull requests and commits in no merged
-pull request below the line, as information, to any viewer, one who may not
-archive it included: the server refuses only a completed session's archive,
-so **Archive** stays. A check that failed shows its error with **Check
+outcome and names the session's open pull requests and unmerged commits on
+the strip ("Interrupted 5 minutes ago · … · PR #412 open · commits not
+merged into main"), its arrow opening their lines, as information, to any viewer, one
+who may not archive it included: the server refuses only a completed
+session's archive, so **Archive** stays. With nothing to name the strip has
+no arrow. A check that failed shows its error with **Check
 again**. While they include an unmerged-commits warning, or an open pull
 request on a branch whose last commit is not its base (a pull request
 warning names no repository), a local gateway with the `pull` verb puts
@@ -2950,7 +3098,7 @@ and the command is disabled until it ends. It is hidden in the Android app,
 whose WebView has no download handler. Pull branch fetches the session branch into the linked
 repository; unless you are already on that branch, its toast offers **Switch
 to it** (`pull.switch`, which refuses a dirty checkout with git's own
-reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open the board**, **Open
+reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommands`): **Open Home**, **Open
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
 serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
@@ -3076,10 +3224,12 @@ after a check that failed, sends `run.close` with that text as `acknowledged`
 and says closing does not capture the VM's work, which stays until a later
 try captures it or the session is deleted; that lets a session whose VM cannot boot close
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
+On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`), and closing the dialog returns focus to what had it when the dialog opened (`useReturnFocus`); the finish box hands over its lead button (`handOverFocus`), which loses focus while it is disabled for the second read. Closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
-actions menu or the palette, outcome `completed`; the finish box lists the
-warnings itself and runs the command without `closes`)
+actions menu or the palette, outcome `completed`; the finish box names the
+warnings on its row, runs the command without `closes`, and opens
+`CloseConfirmation` itself only for a warning other than an open pull
+request or unmerged commits, with outcome `merged` for a merged close)
 is checked by the runner itself before it runs, once at a time per session
 (`closeChecking`): with warnings, or a check that failed, the runner opens
 `CloseConfirmation` instead, and **Close anyway** runs the command. More locks
@@ -3098,13 +3248,21 @@ the sidebar or the phone top bar, `⌘K` on macOS or `Ctrl+K` elsewhere;
 verbs' destinations and the gated `src/lib/surfaces.ts` list), **Sessions**,
 **Workspaces**, **Focused session · <title>** on a session page, and **Board
 actions**. Navigation comes first, so opening the palette initially selects
-**Open the board**, not a mutation. With an empty query **Sessions** lists the
+**Open Home**, not a mutation. With an empty query **Sessions** lists the
 first 50 sessions in group order, Needs you first; a query searches every session:
 the ones the store holds, and after 200 ms the active workspace's sessions the
 server finds by the words typed (`run.list` with `query`), which stay rows of
 the palette until one is opened. A
 session matches on its label, branch, agent, workspace name and session ID, never the
 full task text. Opening a workspace also makes it the active scope.
+
+A query of two characters or more that a member's display name contains,
+in any case, adds a group per such member above **Sessions**: three at
+most, you first, members awaiting approval left out. The group is headed by
+the name ("<name> (you)" for you) and starts with **Show only <name>'s
+sessions** (**Show only your sessions**), marked with their avatar, which sets the
+[owner filter](#sidebar) and opens Home, followed by up to 8 of that
+member's sessions from the rows **Sessions** lists.
 
 Nothing important is reachable only by a shortcut: **New session** is in the
 sidebar and on an empty board, destinations are sidebar rows, and every session
@@ -3591,10 +3749,14 @@ as `changes`.
 Every way into a session navigates to `run`: board card, sidebar row, session list,
 palette, feed entry, approval, conflict chip, template, and the launch and
 onboarding forms. A view the address does not name is the one the member last
-chose for the session, else `defaultView`. Choosing a view means picking a tab
-(click, `[` or `]`) or following a link or command that names a
-view, such as Review changes or a file path; an opened `?view=` address shows
-its view without choosing it, since a reload reopens one too. Reply is not a
+chose for the session, else `defaultView`. On a desktop, choosing a view
+means picking a main view in the [view menu](#header) or with `[` or `]`, or
+following a link or command that names one; a panel switch, or a link or
+command that names a [panel](#panels) view, such as Review changes or a file
+path, opens the panel and changes no choice. On a phone, picking a tab and
+following any link or command that names a view are choices. An opened
+`?view=` address shows its view without choosing it, since a reload reopens
+one too. Reply is not a
 choice. Session rows, card titles and `u` open the last chosen view even when
 the session needs attention. On a desktop a session that already has a
 [tab](#session-tiles) opens on that tab's view. Explicit actions, such as Open terminal or Review,
@@ -3624,16 +3786,27 @@ shows. `CenterView` remounts the tile area only for another identity or
 event epoch, and the area keys each session by its id, so a phone's frame
 remounts for another session. A phone's frame is the same tile's, drawn
 without its strip, so crossing 768px keeps the session, its attach and what
-is open in it. Session, Terminal, Changes and Files mount on first visit and
-stay mounted, laid out but `invisible` and `inert`: xterm hidden with
-`display: none` measures zero and would resize the shared PTY, a Publish
-draft (commit message, an uncertain pull request) must survive a view switch,
-and an open file keeps its scroll position, caret and undo history. Browser
-and Trace mount only while shown, so a hidden Browser streams no screencast
-and a hidden Trace derives nothing and ticks no clock. A hidden view is
-dropped the moment another tab holds that view of the session, and the hidden
-Terminal lives only in the tile that mounts the session's one terminal: the
-tile showing Terminal, else the session's first.
+is open in it. A tile's main view mounts on its first visit, and Session,
+Changes and Files then stay mounted, laid out but `invisible` and `inert`, so
+a Publish draft (commit message, an uncertain pull request) survives a view
+switch and an open file keeps its scroll position, caret and undo history.
+Browser and Trace mount only while shown, so a hidden Browser streams no
+screencast and a hidden Trace derives nothing and ticks no clock. On a
+desktop, Changes and Files opened in the [panel column](#panels) stay
+mounted the same way once their panel closes, in the column, which stays
+mounted out of sight when no panel is open, so reopening one shows it at
+once with what it held. A Browser panel mounts only while it is open. A
+hidden view is dropped the moment another tab holds that view of the
+session, as a panel sent to **Open `<view>` in its own tile** is. The
+session's one Terminal is always mounted, in one tile: the tile showing
+Terminal, else the tile with the Terminal panel open, else the session's
+first. There it is shown, in its panel, or hidden with `invisible` and
+`inert`, never `display: none`, which measures zero and would resize the
+shared PTY. Moving it between a hidden view and a panel, or to another
+tile, remounts it on a fresh screen snapshot. Changes and Files remount too
+when one that was the tile's main view opens as its panel, and again when
+that panel closes, so a Publish draft, or an open file's caret and undo
+history, does not survive the move.
 
 `RunSession` (`session-host.tsx`) is mounted once per session on screen,
 keyed by identity, event epoch, session id and `created_at`, and its frames
@@ -3744,8 +3917,9 @@ with none left its own tile takes the focus. An empty tile shows the picker
 as its body under a strip that reads "New tile" with **Close tile**, and its
 foot adds "or drag a session or a view here".
 
-A session shows each view once. A view that is the active tab of another
-tile carries an arrow in the view switch and the picker, with the tooltip
+A session shows each view once. A view that another tile shows, as its
+active tab's main view or as a [panel](#panels) beside it, carries an arrow
+in the view menu, the panel switches and the picker, with the tooltip
 "On screen in the tile at right" (or left, above, below) or "In a parked
 tile". Hovering or focusing it draws a dashed sky outline on that tile, and
 choosing it focuses that tile. A view held by a background tab has no arrow;
@@ -3765,9 +3939,9 @@ reports its view to the assistant and marks its session seen. `focus` is
 served once and then dropped from the route, so a tile that takes the focus
 again leaves the keyboard where the press put it.
 
-**Tear-off** is dragging a view out of a tile's view switch into a tile of
-its own. With a mouse or a pen, a sidebar row, a tab and every view but the
-one its tile shows can be dragged (`drag.tsx`); a press becomes a drag after
+**Tear-off** is dragging a panel out of a tile into a tile of its own. With
+a mouse or a pen, a sidebar row, a tab, a panel switch and a panel's title
+can be dragged (`drag.tsx`); a press becomes a drag after
 4px. The outer fifth of a tile splits it on that side, its middle or strip
 adds a tab, and a tab over a strip moves to where the 2px line shows. A
 sky preview marks what the drop takes. A split's preview is the rectangle
@@ -3816,10 +3990,13 @@ maximizing docks nothing inside it.
 **Controls once per session.** When a session is in several tiles, its
 actions, presence and watch button sit in one of them: its
 focused tile, else its first in reading order. The others show the view
-switch and the state. Every tile draws the lines under the header (lineage,
+menu, the panel switches and the state. Every tile draws the lines under the header (lineage,
 retention, connection and presence failures), so moving the focus changes no
 pane's height; a screen reader is read the connection and presence lines from
-the tile that carries the controls alone.
+the tile that carries the controls alone. Every tile also keeps the room of
+**Show details** and **More**, hidden where it lacks the controls, so the
+press that moves the controls to a tile does not move its panel switches out
+from under the pointer.
 
 **Layout and route.** The layout is `tiles` in the store
 (`store/tiles.ts`): a tree of splits, the focused tile and whether it is
@@ -3858,11 +4035,12 @@ agent's last terminal or Enhanced session title,
 line, else the task's first line cut at 120 characters, with a lock for a
 protected session. The row holds, from the left:
 
-- Presence, on an Enhanced session, then a 1px seam
-  ([Multiplayer controls](#multiplayer-controls)).
-- The view switch. Below 800px of row width its views are icons; beside a
-  login or a per-use badge it then keeps its width, so no view leaves the
-  row. Otherwise it scrolls when the row is too narrow for it.
+- On an Enhanced session that someone else watches or controls, on the tile
+  that carries the session's controls, the
+  [multiplayer controls](#multiplayer-controls), then a 1px seam.
+- The view menu: the main view's icon and name, which open a menu of the
+  session's main views, Chat and Trace for Enhanced, Terminal and Chat for
+  Standard.
 - The state's dot and label. On the tile that carries the session's
   controls, from 560px of row width, they are the
   [Session tree panel](#session-tree-panel)'s chip. Beside a login or a
@@ -3896,20 +4074,48 @@ protected session. The row holds, from the left:
   billed per use (`account_login_per_use`) has a **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
   tooltip and accessible name say "Billed per use to Ada's account, login
-  console". Below 800px of row width, where the views are icons, the
+  console". Below 800px of row width the
   badge takes the account line's place and names the payer itself in
   short: "Per use · Ada's", or "Per use · yours".
 - From 560px, the **Root access** (needs-you tone) or **Isolated** badge and,
   on the tile that carries the session's controls, the watch button. Neither
   yields to a long reason.
-- The actions, on the tile that carries the session's controls.
+- The actions, listed below. The [panel switches](#panels) show on every
+  tile; the rest only on the tile that carries the session's controls.
 
-The row measures itself, so a docked Details or Session tree counts against it.
+When the row still overflows, it folds one part at a time: first its words,
+so the view menu shows only its icon and the state's label, alone or in the
+Session tree chip, only its dot, both still read out; then the pull request
+moves into **More**, as it does under 560px; and only then do the panel
+switches become one **Panels** menu button. The multiplayer controls keep
+their width. What is folded is always the first parts in that order, and a
+folded part comes back, the last folded first, once the reason's room holds
+what it took. A switch that folds with the keyboard on it hands the keyboard
+to **Panels**, and **Panels** or one of its items that unfolds hands it to the
+same view's switch, else the first.
+
+The header spans the whole tile, above the panels and any docked Details,
+Session tree or subagent inspector, so opening or closing one moves none of
+its buttons.
 A subsession adds a `nav "Session lineage"` row under the header: its
 root and parent as links, then "This subsession", and **Detached** once it
 no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
+
+An ended session with a branch Cloudfield has not published
+(`publish_refusals`) gets a **Branch not published** box per branch under
+the header (`components/unpublished-branches.tsx`). It names what happened:
+a failed commit, a failed publish of a named commit, the bound's refusal with
+the command that raises it, a member who moved or deleted the branch, or a
+checkout the server keeps. Git's error of a failed one, and the server's
+for a kept checkout, is plain text in a wrapped monospace block. A box whose
+entry has `retry` has **Publish again** for whoever may close the session
+(`allowed('kill', …)`); one without says the entry's `retry_reason`
+instead. **Publish again** calls `run.republish`: while it runs every box's button is disabled
+and the pressed one reads **Publishing…**; its answer replaces the boxes, and
+a refusal shows under the pressed button as `Publish again failed: <error>`.
+A timeline note that a branch's outcome changed re-reads the session.
 
 The actions, in order:
 
@@ -3922,10 +4128,11 @@ The actions, in order:
    lease, **Answer** focuses the docked request on Chat or reveals the
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. On the Terminal view there is no terminal action in
-   the header; the toolbar has **Take control**. Session rows and Details cards
+   the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
-2. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
-3. **More** (`components/run-actions.tsx`, an icon button): every
+2. The [panel switches](#panels), then a 1px seam.
+3. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
+4. **More** (`components/run-actions.tsx`, an icon button): every
    session verb from `lib/commands.ts` except **Send a message to the agent…**,
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
@@ -3977,18 +4184,14 @@ line, and `not_switchable` hides the item. Every error toast goes through
 package names (`run.mode.switch: scheduler: `) and keeps the server's
 sentence.
 
-The view switch is a segmented `tablist` named "Session views" with manual
-activation, at the left of the row. Under 800px of row width each view is
-its icon, named by its tooltip. When the
-row is too narrow for every tab
-the tabs scroll sideways (`ViewSwitch`): the shown view's tab is kept in
-sight as the view or the room changes, and the right edge fades while more
-tabs lie past it. A view opens on the click, not the press, so a press can
-become a [tear-off](#session-tiles). A phone has its own header and tabs; see
+The view menu (`MainViewMenu`) is a button named "View: Chat" (or the shown
+view) that drops a radio menu of the main views; `[` and `]` cycle them on a
+desktop tile. A phone has its own header and tabs; see
 [Phone session](#phone-session).
 
 A session with a pull request shows it before the primary action
-(`pull-request.tsx`), and under **More** in a row under 560px: `#412`, a link to the pull request on GitHub, then the
+(`pull-request.tsx`), and under **More** in a row under 560px or one that
+folded it: `#412`, a link to the pull request on GitHub, then the
 state of its checks as a button, **2 failing**, **Checks running**, **Checks
 passed** or **No checks**, and **Merged** or **Closed** once it is. Failing
 wins over running, and running over passed. An answer that failed part-way,
@@ -4012,6 +4215,89 @@ loaded after that shows neither. The board and sidebar show no pull request.
 See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
+
+### Panels
+
+Browser, Changes, Files and, on an Enhanced session, Terminal open as
+panels on the right of the main view instead of in its place
+(`routes/run/panels.tsx`). Each is a switch in the header's "Panels"
+group, an icon button that is pressed (`aria-pressed`) while its panel is
+open in this tile and carries an arrow while another tile shows it. In a
+tile whose main view is one of these, such as one opened by **Open `<view>`
+in its own tile**, that view's switch stays in place, pressed and
+`aria-disabled`, with the hint "Changes is this tile's main view". When the
+[header row](#header) has no room for the switches, they fold into one
+**Panels** menu button: a checkbox item per panel, with the same arrows and
+tooltips, and the tile's main view disabled with a "Main view" note.
+
+A link, a palette command or a board button that names one of these views
+opens it as a panel too: beside the main view of the session's tab where it
+has one, else in a new tab on Chat; opening a session from elsewhere so
+adds a history entry. Opening or closing a panel of the session the focused
+tile already shows replaces the current entry instead, whatever opens it:
+its switch, a button such as **Review**, Chat's changes bar, a file path
+link, the palette, or a localhost link that opens Browser. A switch between
+main views, or a subagent opened, adds an entry. An entry that names a panel
+also names the main view beside it (`&main=`), so Back and Forward return to
+that main view with that panel open, unless another tab of the session shows
+that main view: the panel's tab then keeps its own. A link's `file`, `line`, `column` and `diff` reach only the panel the
+address names; the other panels get the session alone. Changes keeps the
+repo its tab holds while other views and panels open, until a navigation to
+Changes names another repo, or none, which shows the primary repo.
+
+Each session's open panels are remembered per signed-in member in
+`runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
+`savedRunPanels` by identity key. Opening, closing or detaching a panel
+updates the entry, and so does opening the session's only tab, with the
+panels it shows; closing the session's tab does not. A new tab of the
+session opened with no view named, as from a sidebar row, a card title or
+the next or previous session, or by Back or Forward to a session switched
+away from, reopens the remembered panels the session still offers, never
+its main view. One opened by a control that names a main view, such as
+**Reply** or a Needs you button, shows that view alone, so the session then
+remembers no panels. Before the session list loads, only a tab opened on a
+panel reopens them, limited to Changes, Files and Browser. On a desktop, the first load of
+saved state from before panels (`aether.ui` version 14) turns a chosen
+Changes, Files or Browser view into a remembered panel, and a saved tab on
+one of them, when no other tab of that session is saved, into a tab on the
+session's main view with that panel open; a phone keeps its saved views.
+
+The panels stack in one column, Changes, Files, Browser, Terminal from the
+top. Each has a header with its name, which can be dragged into a tile;
+**Open `<view>` in its own tile**, or **Open `<view>` in a new tab** where
+the tile area has no room to split the tile, which moves the keyboard to
+the heading of the tile the view lands in; and **Close `<view>`**, which
+moves it to the view's switch, or to **Panels** while the switches are
+folded. A splitter between two panels shares their height, at least 120px
+each; until resized, Changes starts at 1.5 times the height of Files or
+Browser and a Terminal at half. "Resize panels", on the
+column's left edge, sets its width, 480px at first and never under 320px;
+the width and the heights are kept for every session. Where the tile has no
+room for 560px of main view beside a 320px column, the column lies over the
+main view, raised, with a shadow, leaving at least 240px of it uncovered on its left
+(`uncoveredWidth`, as the floating assistant does) but never under 320px
+wide. Where the tile has no room for those 240px beside 320px, the column
+covers the whole main view, however narrow, and has no "Resize panels",
+rather than leave a strip of it; the covered view is inert, the View menu
+checks no view, and **Reply**, **Answer**, `c` and a view picked in that
+menu to show in this tile close the column's panels to reach it. Details, the Session tree and a subagent's
+inspector dock only where room for 560px of main view beside a 320px column
+is left beside them. While the
+[assistant](#assistant-panel) floats over the tile, the column ends at
+the assistant's left edge, so both show. The room left of the assistant
+never holds 240px of main view beside a 320px column, so there the column
+covers all of that room. `TileArea` tells each frame how far its tile's
+right edge sits from the area's (`FrameTile.right`), so a tile the
+assistant does not reach keeps its column where it was.
+
+A view shows once per session, so a panel dragged or opened into a tile
+leaves the column. When that leaves the tile it came from too narrow for
+240px of main view beside the panels still in its column, those panels
+close too, so the tile shows the view its tab names; panels that already
+covered the main view stay. A phone has no column: each of these views is a tab of
+its own, and the panels a tab keeps for a desktop are not shown
+([Phone session](#phone-session)). How the column moves is in
+[styles.md](styles.md#session-state-and-motion).
 
 ### Multiplayer controls
 
@@ -4051,14 +4337,18 @@ folds in steps, each only while the words overflow:
 2. The words shorten to a form that keeps the name: **You**, **Bob**,
    **Nobody**, **Asking Bob**, **Bob has 6s**, **Bob asks**, or **Bob
    controls** beside the connection word or **View only**, so the name
-   never reads as the one reconnecting or the one who is view only.
-3. The avatar goes. With the stream down the name goes too, since beside
-   the connection word it would read as the one reconnecting.
+   never reads as the one reconnecting or the one who is view only. Only
+   the name after its first word truncates.
+3. The words go and the ringed avatar stays, its initials and color saying
+   who, with a countdown beside it (**has 6s**); with nobody in control,
+   the action says it alone. With the stream down, or beside **View only**,
+   the avatar goes too, since it would read as the one reconnecting or the
+   one who is view only.
+4. The countdown goes.
 
-After that only the name truncates, never a count. Each step notes the
-row's free width once it is taken and what the words still lacked, and is
-undone once that free width has grown by as much. The whole sentence stays
-in the title and for screen readers.
+Each step notes the row's free width once it is taken and what the words
+still lacked, and is undone once that free width has grown by as much. The
+whole sentence stays in the title and for screen readers.
 
 A session that cannot be steered and that nobody else watches draws neither
 the group nor its seam.
@@ -4083,7 +4373,9 @@ terminal toolbar. Its label is what a click does:
 - **Cancel** (named "Cancel request") withdraws the request in either phase,
   as Escape does from anywhere on the page. Switching tabs or apps does not
   cancel; leaving the session does.
-- **Release** gives control back.
+- **Release** gives control back. It is disabled while a teammate's request
+  is pending, since a release then fails the request for both people with
+  `session control generation is stale`; the dialog answers it.
 
 A press within 500 ms of the last one is ignored and a held Enter does not
 repeat, so one gesture never both requests and cancels. While a request is
@@ -4092,7 +4384,7 @@ three seconds and clears for the decision. The requester's sentence reads
 **Asking Bob for control**, then **Bob has 6s to answer**, then **Waiting for
 the server’s decision…** at the deadline; the session's
 polite live region says each phase once. The holder's sentence reads **Ana
-asks for control**, its **Release** fills red, and a 2px red line fills along
+asks for control**, its disabled **Release** fills red, and a 2px red line fills along
 the header row's bottom edge (`progressbar` named the same); under reduced
 motion the fills are full at once. When your own other tab asks, every name
 reads **Your other tab**. A denial is a muted status line, **Your request for
@@ -4102,7 +4394,7 @@ control was denied.**; any other refusal is the server's error after
 Control, stream and presence failures are lines under the row
 (`PresenceErrors`).
 
-A phone renders `MultiplayerControls`, a strip below the view switch on
+A phone renders `MultiplayerControls`, a strip below the view tabs on
 Chat, Trace and Changes. It shows the controller and every watcher
 with their member name and `Avatar`, protection, the desktop's sentence
 and `ControlButton`. A local lease acknowledgement takes precedence
@@ -4136,7 +4428,9 @@ returns. With reduced motion the strip keeps the static texture.
 
 ACP control uses the same server-timed request, seven-second holder dialog,
 cancellation and server acknowledgement as Standard sessions. Streaming updates
-do not cancel a request. Explicit control choices and revocations stop
+do not cancel a request; a dropped stream does, since the server cancels a
+pending request when either side's stream goes away, so the store forgets it
+on any state but live. Explicit control choices and revocations stop
 automatic acquisition for the open stream; release carries the current lease
 generation. Takeover denials belong to the requester, not the holder.
 
@@ -4239,7 +4533,7 @@ right gutter (`session-notes.tsx`), not as transcript rows: stacked oldest first
 236px wide, 20px from the top, right and bottom edges, each card rotated a degree
 off the last, and not scroll-linked to the rows above it; the rail scrolls its own
 contents instead of growing past the pane. A card still being sent shows "Sending…"
-in place of the time and "via ChatGPT" after the name when a connector posted it,
+in place of the time and an **Assistant** badge or "(ChatGPT connector)" after the name,
 the same as a thread row, and its Complete and Delete stay disabled until the
 saved copy, under its server id, replaces it. A check completes a
 note: red strokes scratch across its text, the text dims, then the card fades
@@ -4275,7 +4569,9 @@ workflow that reports rows. Running rows come first, oldest launch first,
 then failed, stopped and the rest, each newest first (`topAgents` in
 `store/subagents.ts`, which returns one string so the bar re-renders only
 when a row's state changes). A row opens the subagent inspector; the open
-one carries `aria-current`.
+one carries `aria-current`. Once every one is done the bar leaves a
+finished or ended session; the transcript's cards and the Session tree
+still list them.
 
 The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
 the composer when there is none: one line, "14 files changed +612 −140" and
@@ -4294,9 +4590,13 @@ the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
 A snapshot with `not_current` replaces the bar with one `state-failed` line,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
-until a snapshot succeeds; the phone header's Changes tab says "not current"
+until a snapshot succeeds; under it, `not_current.reported`, the error a
+session's VM gave for its failed snapshot, follows "Reported by the
+session:" as plain text in muted monospace in its own element (`SessionReported`). The phone
+header's Changes tab says "not current"
 in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
-abandoned, which removes its checkout; a
+abandoned, which removes its checkout, and while the Changes
+[panel](#panels) is open beside Chat in the same tile; a
 failed read shows the server's error with **Retry**. Conversation rows carry no file lists: each edit's diff stays in its edit step.
 
 For a session with `acp: true` (Enhanced, or Background over ACP) the rows come
@@ -4852,7 +5152,16 @@ Details sheet and focuses the card; on other views it lists the cards. `routes/r
 **Retry Enhanced** and **Open in Standard**, which starts a new Standard
 session when the switch is refused with `session_not_reported`, and a sign-in failure with the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,
-since signing in does not start it. **Open in Standard** that starts a replacement keeps,
+since signing in does not start it. Each is one row above the message box
+(`CalloutRow` in `components/ui/callout.tsx`): the title, the start of the
+real error cut at two lines, then the buttons. Below 576px the buttons come
+last, under the opened steps; wider, they sit beside the title and drop under
+it when they do not fit. An adapter
+failure's row quotes the error's first line that starts with an error name
+(`Error:`, `TypeError:`) when it has one. A sign-in failure's row quotes the
+first it has of: the error, a login problem that blocks launches, the
+`added_refused` reason, the auth status. The row's arrow opens the steps, the auth methods and the
+whole error. **Open in Standard** that starts a replacement keeps,
 when the viewer owns the run, its account, fallback and subsession setting,
 naming no login: a run does not say whether its login was named at launch or
 chosen by the server, so the replacement is chosen as a launch that names
@@ -4861,14 +5170,17 @@ their own account and settings. On a run on the viewer's own account it adds **S
 again** as its primary action (the terminal buttons turn secondary), where the
 gateway serves the terminal socket, which opens the
 sign-in dialog in place on the run's login (`account_login`: an added one,
-or else the default login). On the default login, when that agent's
+or else the default login). On the default login its hint names the next
+step (send the message again, or choose **Retry Enhanced** when the agent
+stopped), and when that agent's
 `agent.list` row has `login_problem` its title is the alert's ("Claude Code
 is signed out" or "Claude Code's sign-in was refused"); a login-file problem
-shows verbatim, while a refusal is already the failure quoted below. On an
+shows verbatim, while a refusal is already the failure the row quotes. On an
 added login the title is "Claude Code's sign-in to <name> was refused", the
 button reads **Sign in to <name> again**, and the text says the session keeps
 its old sign-in until it ends, so the fix is that sign-in and then a new
-session on the login, or a login from a terminal in this session. Where
+session on the login, or a login from a terminal in this session. That row
+starts open, since signing in alone does not fix the session. Where
 `agent.login.list` returns `added_refused` (the card reads it once), there is
 no such button: the text says to log in from a terminal in this session, with
 that reason verbatim under it. On a run on another member's default login it
@@ -5040,8 +5352,10 @@ its length ("2h idle"); history before the first held item is a hatched
 updated once a minute. While the session is live the axis keeps headroom and
 steps through a ladder of round lengths, as does a zoom to a running span; a
 line and dot mark now, moving each second on the server's clock
-(`serverOffset`), and the list follows new rows at its end until you
-scroll; **Jump to now** returns. Bars are placed through CSS variables on
+(`serverOffset`). While the list is scrolled to its end it stays there
+as rows arrive, also those that land inside a running subagent or above
+the subsessions, and as the stats or notices above it grow; scrolling up, or opening a row that pushes the end out
+of view, stops that, and **Jump to now** returns. Bars are placed through CSS variables on
 the list (`--trace-origin`, `--trace-scale`, `--trace-now`), so a zoom or a
 scale step glides; the first layout after opening does not. A tool call's bar is accent; running, failed, stopped and waiting bars
 take those state tones; a turn's or subagent's bar packs its model time and
@@ -5072,9 +5386,13 @@ the step; for a wait still open, focuses the docked request), **Open subsession*
 While earlier history is not held, the view reads up to 5 older pages
 (`run.acp.history`, 1,000 items each), then leaves **Load earlier**. Expired
 history reads "History before 14:02 expired on the server." and a failed
-page shows its error with **Retry**. Below 561px the rows stack: the name
-and duration, then the bar on its own line. The view is not offered for a
-Standard session, which has no turns or timed tool calls.
+page shows its error with **Retry**. Below 561px each row stays one line:
+the time column narrows to 28% of the view (104 to 168px) and each row's
+duration sits beside its name. That axis labels only ticks inside it, at
+least two across the whole session (a zoom may fit one), and leaves breaks
+as bands; a failed status history read shows its whole error above the
+list. The view is not offered for a Standard session,
+which has no turns or timed tool calls.
 
 ### Terminal view
 
@@ -5088,9 +5406,10 @@ does not control is drawn scaled: at the text size that fits its
 controller's grid into the pane's width, scrolling when it is taller. The
 size stops at 70% of the chosen one; a wider grid scrolls sideways. Its
 presence moves to a line under the terminal that names the controller beside
-**Take control**, and the toolbar keeps the dot matrix only while this tab
-controls. The attach still asks the server for the grid the pane holds at
-the chosen text size, so **Take control** and a lone watcher get a terminal
+the control button: **Request control** while someone controls, **Take
+control** once nobody does. The toolbar keeps the dot matrix only while this
+tab controls. The attach still asks the server for the grid the pane holds at
+the chosen text size, so taking control and a lone watcher get a terminal
 that fits. Tile focus changes nothing about a terminal: a focus click sends
 no resize and no reattach. A finished session reads "Container
 removed · read-only" in muted text there.
@@ -5591,7 +5910,9 @@ both what it renders and the overlap set the conflict chips read.
   list is one scroller: `Land`, the git card, the strip with the review bar,
   then the patches. Scrolling down moves the card out of view while the
   strip sticks to the top and each file's header sticks under it, so a long
-  list of checks never squeezes the diff. The strip's measured height is the
+  list of checks never squeezes the diff. A view under 520px tall, such as a
+  panel stacked with others, shows the `compact` card (next item), so the strip
+  and the first files show without scrolling. The strip's measured height is the
   `--diff-top` CSS variable the file headers stick to, and the virtual file
   list's `startMargin` is its measured offset in the scroller.
 - **The git card sits above the strip.** `components/workflow/git-flow.tsx`
@@ -5602,10 +5923,11 @@ both what it renders and the overlap set the conflict chips read.
   name before there is a pull request. Its commit list shows at most six
   rows (168px) and scrolls inside the card past that; the rest of the card
   takes the height it needs.
-  The Session tree panel shows it with `compact`: the header, the head row, one
-  line of check counts and the primary action, with **Show N commits**
-  unfolding the graph. The panel leaves it out while the Changes view shows
-  the full card.
+  With `compact` it is the header, the head row, one line of check counts
+  and the primary action, with **Show N commits** unfolding the graph. The
+  Session tree panel shows it so, and leaves it out while Changes is on
+  screen in its tile. A compact card in Changes offers no **Review
+  changes**, and its primary action stays the view's one filled button.
 - **The graph is `run.git.log`.** One 28px row per commit under one SVG of
   two lanes: the session branch's commits (`commits`) on the accent lane, the
   base's commits the branch does not have (`upstream`) muted on the second,
@@ -5650,8 +5972,8 @@ both what it renders and the overlap set the conflict chips read.
   answer is **Not checked yet** or "Incomplete answer from GitHub", though
   a failure or change request it saw still counts. The heading reads
   **Ready to merge** only when every item is grounded.
-- **One primary action, by state.** **Review changes** (outside the Changes
-  tab, with nothing to publish yet) opens the Changes tab; **Open pull
+- **One primary action, by state.** **Review changes** (outside Changes,
+  with nothing to publish yet) opens Changes, as a panel on a desktop; **Open pull
   request** opens the Publish dialog, which also appears when the branch is
   ahead of its base with an empty patch; **Ask agent to resolve conflicts**
   sends the session, through `useAgentSend`, one message naming the base, its
@@ -5695,8 +6017,11 @@ both what it renders and the overlap set the conflict chips read.
   server's error and "The changes below are from the last diff that
   loaded."; the next snapshot or **Refresh** asks again. While the newest
   `run.diff` carries `not_current`, a `failed` `Callout` above the patch
-  says "Diff not current since 14:02: " and the server's error; the next
-  snapshot that succeeds removes it. The view learns of one from before the
+  says "Diff not current since 14:02: " and the server's error, then the
+  session's own report as in the changes bar; the next snapshot that
+  succeeds removes it. Meanwhile the toolbar's file count ends in "as of
+  13:58", the server's time on the newest `run.diff` that was current.
+  The view learns of one from before the
   page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
@@ -5717,7 +6042,8 @@ both what it renders and the overlap set the conflict chips read.
   whose text is unchanged is the same object, so its memoised rows and placed
   review comments are not redone.
 - **Compare is a menu.** The Compare menu chooses what the patch is measured
-  against, and its trigger names the choice. **All changes** (the default)
+  against, and its trigger names the choice; in a strip under 640px wide, as
+  in a Changes panel, only **All changes** folds to the icon. **All changes** (the default)
   is the cumulative diff against the session's effective base, described as
   "Against main @ 1a2b3c4" with the base branch and the short sha the patch
   response names. **Since the session started** appears only when that base
@@ -5767,8 +6093,8 @@ both what it renders and the overlap set the conflict chips read.
 - **A link can name a file.** A navigation to the session route with
   `view: 'changes'` and `file: <path>` selects **All changes**, expands that
   file and scrolls to it once the diff has it; `diff: 'current'` selects
-  **All changes** alone. The Chat view's changes bar navigates these
-  ways. `file` is not written to the
+  **All changes** alone. The Chat view's changes bar opens these through
+  its tile, as the Changes switch does. `file` is not written to the
   address.
 - **Lines take comments.** A review comment is a note on one line or a range
   of lines of the diff, held in this browser until it is sent to the agent.
@@ -5988,9 +6314,10 @@ gateway lists the `run.repos` method.
 
 ### Browser view
 
-`src/routes/browser/` is the session's **Browser**: a tab among the session's views,
-which a [tile](#session-tiles) of its own puts beside the others, in the same bundle the
-local SSH gateway and the server-hosted tailnet gateway serve. It shows the
+`src/routes/browser/` is the session's **Browser**: on a desktop a
+[panel](#panels) beside the main view, which can also open in a
+[tile](#session-tiles) of its own, and on a phone a tab. The local SSH
+gateway and the server-hosted tailnet gateway serve it in the same bundle. It shows the
 session's own Chromium, which the server starts beside the session's container in the
 same network namespace, so `http://localhost:3000` is the app in the session, not
 the phone or laptop looking at it. It is not an iframe or a forwarded preview
@@ -6013,11 +6340,11 @@ dev.browser.status: scheduler: the session has no live environment: the session 
 
 - **Back**, **Forward** and **Reload**, icon buttons whose tooltips carry
   their shortcuts. Reload is a spinner while a navigation this tab started is
-  in flight.
+  in flight. In a pane narrower than 480px, Forward is the first item of
+  **Browser actions** after the Viewport choices, and keeps its shortcut.
 - The **Address** field (`address-bar.tsx`).
 - **Ports** (`ports.tsx`): how many ports the session is listening on, with their
-  list behind it. A pane narrower than 480px has no room for it; the address
-  field and the empty pane list the ports there.
+  list behind it.
 - **Keyboard**, on a coarse pointer only: it opens the phone's keyboard for
   the page, which a tap on the page deliberately does not.
 - **Annotate**, a toggle; see Annotate below. A phone's row has no room for
@@ -6161,14 +6488,18 @@ earlier correction is still being applied: a resize invalidates input aimed
 at the old viewport. The first page opens at
 the target. A preset is remembered for the
 session while the dashboard stays open (`browserPresets`). Presets change the
-real remote viewport, not the displayed image, and emulate no user agent,
-pixel ratio or hardware. A page someone else drives keeps their size here and
+real remote viewport, not the displayed image, and emulate no user agent or
+hardware. A page someone else drives keeps their size here and
 is shrunk to fit; a frame is never enlarged, so a preset smaller than the
 pane shows at its true size.
 
 **Stream.** The page arrives as frames on `/ws/dev/browser/{run_id}`
 (`surface.tsx`), one bounded binary frame per WebSocket message (16 KiB
-metadata and 2 MiB image maximum). The view keeps one pending compressed image
+metadata and 2 MiB image maximum). The page renders at pixel ratio 2, so an
+image has up to twice the page's width and height, at most 2560x1600 pixels;
+the canvas keeps every image pixel and shows the frame at the page size the
+metadata gives. An older companion's page-size images show the same way.
+The view keeps one pending compressed image
 and one decode, closes decoded bitmaps after painting, and never builds an
 image history. A stream that closes or is refused reconnects by itself after
 0.5, 1, 2, 4 and 8 seconds, with the last frame still on screen and the lease
@@ -6272,7 +6603,8 @@ way. A refused send leaves everything in place under the server's reason.
 Sending first uploads each annotated element's picture through
 `terminal.image`, which returns a path inside the session. The picture is cut in
 the dashboard from the frame that was on the canvas when the element was
-picked, with 12 pixels around it. A gateway without `terminal.image` sends the
+picked, with 12 page pixels around it, at the frame's own density, or at page size when that picture would pass the 8 MiB upload limit. A gateway
+without `terminal.image` sends the
 notes without pictures. The message (`feedbackMessage` in `feedback.ts`)
 gives the page URL and viewport, then for each note what the person wrote
 followed by what the page says:
@@ -6339,7 +6671,8 @@ device run.
 
 In a tile that is alone on screen, while the session's row holds 320px for it
 plus `minReadableWidth` (560px),
-Details is a `complementary "Session details"` beside the view, toggled by
+Details is a `complementary "Session details"` beside the view, under the
+header, toggled by
 the header button or `Mod+.` and remembered (`detailsOpen`, persisted). When
 the row narrows, for example when the assistant docks, the inline panel goes
 and comes back once there is room again. Narrower rows, and every tile
@@ -6438,7 +6771,7 @@ and applies again once there is room. Sections (`details.tsx`):
   its tile narrowed it) - there, the rail already shows open
   comments, so the thread here holds only questions.
   Each note is a row: the author's `Avatar` ringed in their member colour, the name
-  ("via ChatGPT" after it when a connector posted it, the name the message
+  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
   carried when the member is gone), a **question** badge, the time, and the
   body indented under the name, clamped to eight lines with **Show more**.
   A reply to a question nests under it behind an L connector. A teammate
@@ -6589,7 +6922,7 @@ left a line under the tree and above the trace reads "Older subsessions not
 loaded" with **Show older (n)**
 (`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
-name. Its chip sits after the view switch, on the tile that carries
+name. Its chip sits after the view menu, on the tile that carries
 the session's controls and in place of the state's dot and label, ends in a tree icon, and
 mirrors the session's state: `● Working · 2 agents running` (subagents and
 workflows running at any depth, a background one included) or
@@ -8800,8 +9133,8 @@ Categories:
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the
-  default link, then named ones) with **Switch**, which calls `link.switch`
-  and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
+  same list as the sidebar footer menu's **Server** group) with **Switch**,
+  which calls `link.switch` and reloads the dashboard, the **Sync daemon** (`daemon.status`), and
   **Mirror session files**, which starts and stops a live session's sync overlay
   (`sync.status`). Each row says in one sentence what it does and prefills
   its target read-only: the daemon the linked server and repository, the
@@ -8834,7 +9167,7 @@ Categories:
   history retain their existing lifecycle.
 - **Machines**, when the server answers `server.capacity`
   (`machines.tsx`): one section per machine, today the one the server runs
-  on, with figures in GiB as `cloudfield-server status` prints them.
+  on, with figures in GiB as `cfd-server status` prints them.
   - **Can a session launch now?** says when the figures were read and
     whether a launch would start or be refused, or `Not known` when a
     memory stall could not be read, and why: what could not be
@@ -8896,7 +9229,7 @@ Categories:
     and keeps the last figures, saying they are from the last good read.
 
   - **Hosts.** A host is a machine that joined the server with
-    `cloudfield-server host join` to run its session VMs. When the server
+    `cfd-server host join` to run its session VMs. When the server
     answers `host.list` (`hosts.tsx`), the page reads it on the same
     schedule as `server.capacity`. With no host, and no failed read of
     them, the page is exactly the one above; so is it when `host.list`
@@ -9364,9 +9697,9 @@ claim then pass that edge to the gateway, as `--edge` does on the command
 line. A server picked from the list opens a **Confirm server** panel with its
 id and the host key fingerprint `edge.hostkey` read, and links only on **Link
 and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
-starts on this picker with a server already linked; linking an edge server makes it the default and keeps the
-previous edge default as a saved server named by its server id. **Claim
-or invite link** takes the claim link or code `cloudfield-server setup` printed
+starts on this picker with a server already linked; linking a server makes it the default and keeps the
+previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
+or invite link** takes the claim link or code `cfd-server setup` printed
 and refuses a claim link naming another edge than the one signed in; a join
 link pasted there opens the Join panel below. It shows below the server
 list; **Other ways to link** holds **Server id from your admin**, which the
@@ -9447,7 +9780,7 @@ not on the step.
 ## Update prompts
 
 The dashboard tracks three update targets: the **server**, **this client**
-(the `aether` binary running `cfd gui`) and the **desktop shell**.
+(the CLI binary running `cfd gui`) and the **desktop shell**.
 `src/store/updates.ts` derives each target's state from the store:
 `up_to_date`, `checking`, `check_failed`, `available`, `required`,
 `scheduled`, `channel_wait`, `applying`, `restarting`, `ready_to_restart`,
@@ -9635,7 +9968,7 @@ that runs a newer release than a client refuses that client
      at once, unless the cancel says why (turning the setting off, a
      channel change, or a decline the server could not record), since
      those decline nothing. A server that updates itself, has its checks off
-     (`AETHER_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
+     (`CLOUDFIELD_NO_UPDATE_CHECK`) or cannot update itself sets no `prompt`
      and gets no line; the dialog and Settings still show its release.
      Members of a server with the setting get no line. Nothing prompts
      while `server.update_status` is unread, or its read failed. A server
@@ -9747,7 +10080,7 @@ that runs a newer release than a client refuses that client
   while it is out.
 - **The client row is for everyone.** It names the new version and the
   running one, says what updating costs, and offers **Update now**, the
-  release notes and a dismiss. Updating replaces the `aether` binary on
+  release notes and a dismiss. Updating replaces the CLI binary on
   this machine and restarts the dashboard, which stops attached terminals
   and any running sync session; the sessions keep going on the server.
 
@@ -9864,8 +10197,8 @@ that runs a newer release than a client refuses that client
   - **Copy details** copies the versions, the message, the manual command
     and the last error;
   - **Reload**;
-  - **Switch to <name>** for every other server saved with `cfd link
-    --name`, through `link.switch`.
+  - **Switch to <name>** for every other saved server, through
+    `link.switch`.
 
   A dashboard served by the server itself is never gated. It reloads
   instead when the server comes back on a different version, since its
@@ -9982,8 +10315,8 @@ bindings in overlapping scopes share keys, or one begins the other's sequence.
 | `n` | global | New session |
 | `u` | global | Open the next session that needs you |
 | `j` / `k` | global | Focus the next or previous session in the sidebar |
-| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to the board, all workspaces, activity, files, agents, environment, settings |
-| `[` / `]` | run | Show the previous or next session view in the focused tile, Trace included on an Enhanced session; views another tab holds are skipped |
+| `g` then `b`, `l`, `a`, `f`, `g`, `e`, `,` | global | Go to Home, all workspaces, activity, files, agents, environment, settings |
+| `[` / `]` | run | Show the previous or next session view in the focused tile: on a desktop its main views, Chat and Trace on an Enhanced session or Terminal and Chat on a Standard one; on a phone every view. Views another tab holds are skipped |
 | `⌘.` / `Ctrl+.` | run | Show or hide session details |
 | `c` | run | Message the agent: the session's Chat composer when Chat is on screen, else the focused tile's one-line field |
 | `Esc` | run | Close the subagent inspector, else restore the tiles from maximize, else leave for the board |
@@ -10108,9 +10441,10 @@ xterm, not the table, and accepts Ctrl and Meta alike. Terminal copy, paste and
 find are Ctrl on every platform, because that is what xterm binds; see
 [terminal.md](terminal.md).
 
-**Tab strips behave as tab lists.** The session view switch is a Radix `Tabs`
-(`TabsList look="segmented"`) whose panels are the session's views, so Radix wires
-`aria-controls` and the `tabpanel`s. The terminal strip in the session toolbar
+**Tab strips behave as tab lists.** A phone's session view tabs ("Session
+views" in `routes/run/phone-header.tsx`) are a Radix `Tabs` whose panels
+are the session's views, so Radix wires `aria-controls` and the
+`tabpanel`s. The terminal strip in the session toolbar
 (`TerminalTabs` in `routes/run/shells.tsx`, named "Terminals") and the
 Environment dock (`components/dock.tsx`) carry `role="tablist"`,
 `aria-selected`, a single tab stop that follows focus, and Left/Right/Home/End
@@ -10454,8 +10788,8 @@ and a real touch device are checked by hand. Give the server a dashboard port
 and restart it:
 
 ```sh
-sudo cloudfield-server config set web-port 443
-sudo systemctl restart aether-server
+sudo cfd-server config set web-port 443
+sudo systemctl restart cloudfield-server
 ```
 
 Then open `https://<the server's MagicDNS name>/` on a phone joined to the

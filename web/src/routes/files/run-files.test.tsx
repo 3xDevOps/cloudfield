@@ -257,7 +257,7 @@ describe('paths in a run’s Session', () => {
     expect(screen.getAllByRole('link')).toEqual([link])
 
     fireEvent.click(link)
-    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'files', file: 'src/app.ts', line: '3' } })
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', view: 'files', file: 'src/app.ts', line: '3', main: 'session' } })
   })
 
   it('opens a path that is tapped before any listing was read, and not one that is no file', async () => {

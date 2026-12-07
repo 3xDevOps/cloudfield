@@ -483,6 +483,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		entry.killRequested = true
 		entry.killActor = pending.killActor
 		entry.killBy = pending.killBy
+		entry.killAllowed = pending.killAllowed
 	}
 	err := s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
 	if err == nil {
@@ -626,7 +627,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		return s.failContainer(ctx, entry, cid, "start diff watch", derr)
 	}
 	s.mu.Lock()
-	if entry.killRequested {
+	if entry.killStandsLocked() {
 		err = errKillRequested
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
@@ -745,7 +746,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if coordErr != nil {
 		return nil, coordErr
 	}
-	argv, taskErr := s.taskPack(ctx, entry, owned, argv, packed)
+	argv, taskErr := s.taskPack(ctx, entry, owned, argv, packed, move == nil)
 	if taskErr != nil {
 		return nil, taskErr
 	}
@@ -810,8 +811,15 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
 	}
-	killed := entry.killRequested
+	killed, killActor := entry.killStandsLocked(), entry.killActor
+	unshown := killed && !entry.killShown
+	if killed {
+		entry.killShown = true
+	}
 	s.mu.Unlock()
+	if unshown {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
+	}
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
@@ -907,25 +915,27 @@ func (s *Scheduler) lockRunCaches(home, account domain.MemberID) func() {
 // a consistent state.
 func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cause error) {
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	s.mu.Lock()
 	entry := s.runs[run.ID]
-	killed := entry != nil && entry.killRequested
+	// A stop that already ended the launch is not asked again.
+	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
 	var killBy domain.RunID
+	unshown := false
 	if killed {
 		killActor, killBy = entry.killActor, entry.killBy
+		unshown = !entry.killShown
+		entry.killShown = true
 	}
 	s.mu.Unlock()
-	if killed && run.Worktree != "" {
-		if _, cerr := s.commitAll(ctx, run.ID, "wip: "+taskLine(run.Task)); cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", run.ID, "error", cerr)
-		}
-		if _, perr := s.cfg.Git.PublishRunBranch(ctx, run.ID); perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", run.ID, "error", perr)
-		}
+	if unshown {
+		s.publishTimeline(context.Background(), run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 	}
+	if killed && run.Worktree != "" {
+		s.finalCommitPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	s.mu.Lock()
 	var err error
 	if killed {
@@ -1023,16 +1033,28 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 // provision resolved in run's task, for a launch whose agent takes
 // them only there; otherwise argv as command built it, under packed,
 // the knowledge switch the launch read. One whose provision found the
-// switch off is built again as the switch off builds it.
-func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed bool) ([]string, error) {
+// switch off, or whose task-route pack standingLaunchPack takes out, is
+// built again as the switch off builds it now, and so is a launch's task
+// built with the switch off; a move's command is not.
+func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain.Run, argv []string, packed, launch bool) ([]string, error) {
 	s.mu.Lock()
 	pack, still := entry.launchPack, entry.packed
 	s.mu.Unlock()
-	if !run.ACP && run.Task != "" && packed && !still {
+	if run.ACP {
+		return argv, nil
+	}
+	if pack != nil && pack.channel == channelFirstMessage {
+		var err error
+		if still, pack, err = s.standingLaunchPack(ctx, run, pack); err != nil {
+			return nil, err
+		}
+		still = still && pack != nil
+	}
+	if run.Task != "" && (packed && !still || !packed && launch) {
 		off, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...)
 		return off, err
 	}
-	if run.ACP || pack == nil || pack.channel != channelFirstMessage {
+	if pack == nil || pack.channel != channelFirstMessage {
 		return argv, nil
 	}
 	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()), run, true, pack)

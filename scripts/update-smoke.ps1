@@ -842,7 +842,7 @@ exit 1
     while (-not (Get-LastError) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
     $recorded = Get-LastError
     Write-Host "Recorded build error: $recorded"
-    Assert ($recorded -match 'too old to update itself on Windows' -and $recorded -match 'aether gui build') 'the documented error names the old shell and the command to run'
+    Assert ($recorded -match 'too old to update itself on Windows' -and $recorded -match '(cfd|cloudfield|aether) gui build') 'the documented error names the old shell and the command to run'
     $app.Refresh()
     Assert (-not $app.HasExited) "the $OldShellTag app is still running"
     Assert (-not (Test-Path -LiteralPath (Join-Path $appDir 'new-release-marker.txt'))) 'the old app directory was left alone'

@@ -295,8 +295,9 @@ const (
 // Overflow counts the authority items over budget among Lines, and
 // CountedOnly those of them whose id the pack did not name. Lines
 // are the items and sessions the pack named that the caller may read, in
-// the pack's order; Unreadable counts the rest, which are no longer
-// stored or outside what the caller reaches.
+// the pack's order; Unreadable counts items outside what the caller
+// reaches and, for the member the pack was made for, items no longer
+// stored. Another member's own items are neither listed nor counted.
 type KnowledgeDelivery struct {
 	Seq          int                     `json:"seq"`
 	Event        string                  `json:"event"`

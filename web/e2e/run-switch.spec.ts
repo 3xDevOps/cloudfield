@@ -6,6 +6,7 @@
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 import { OnboardingWizard } from './pages/wizard'
 
 /** What the installed `claude` shim runs: the seed repository's own script,
@@ -324,7 +325,7 @@ done
   const sidebar = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
   const surfaces = page.getByRole('navigation', { name: 'Main navigation' })
   const open = (task: string) => sidebar.getByRole('button', { name: task }).click()
-  const board = () => surfaces.getByRole('button', { name: 'Board', exact: true }).click()
+  const board = () => surfaces.getByRole('button', { name: 'Home', exact: true }).click()
   await open(launched[0].task)
   const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
   await expect(rows).toContainText(launched[0].screen, { timeout: 30_000 })
@@ -453,10 +454,11 @@ test('reviewing a run leaves its control free until its terminal is shown', asyn
   url.searchParams.set('view', 'changes')
   await page.goto(url.toString())
   await expect(page.getByRole('heading', { name: 'reviewed session', exact: true })).toBeVisible()
-  await page.getByRole('tab', { name: 'Chat' }).click()
+  const views = new SessionViews(page)
+  await views.expectShown('Chat', 'Changes')
   await page.waitForTimeout(3000)
   expect(await controller()).toBeUndefined()
 
-  await page.getByRole('tab', { name: 'Terminal' }).click()
+  await views.show('Terminal')
   await expect.poll(controller, { timeout: 30_000 }).toMatchObject({ member_id: aliceID })
 })

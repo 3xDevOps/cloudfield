@@ -388,7 +388,8 @@ type RunDiffPayload struct {
 	// NotCurrent is set, by the server's watch alone, when a snapshot
 	// failed: the event carries no stats or trees, and the previous
 	// snapshot no longer shows the checkout. The next snapshot that
-	// succeeds publishes without it.
+	// succeeds publishes without it. A VM's failed snapshot sends its
+	// error here; the server takes nothing else from it.
 	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
 }
 
@@ -397,6 +398,9 @@ type RunDiffPayload struct {
 type DiffNotCurrent struct {
 	Since time.Time `json:"since"`
 	Error string    `json:"error"`
+	// Reported is the error a session's VM reported for its failed
+	// snapshot, as plain text, shown as the session's own words.
+	Reported string `json:"reported,omitempty"`
 }
 
 func (RunDiffPayload) EventType() Type { return TypeRunDiff }
@@ -477,6 +481,8 @@ type TimelinePayload struct {
 	Kind TimelineKind `json:"kind"`
 	// Message is the entry body, e.g. the injected instruction text.
 	Message string `json:"message,omitempty"`
+	// Via is a steer's room message's, such as domain.ViaAssistant.
+	Via string `json:"via,omitempty"`
 	// Report fields are populated only for TimelineReport. They are bounded
 	// projections; the durable report/evidence APIs remain authoritative.
 	ReportID     string   `json:"report_id,omitempty"`

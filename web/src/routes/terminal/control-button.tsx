@@ -19,15 +19,17 @@ const pressGuardMs = 500
 export function ControlButton({ ownsControl, unavailable, onTakeControl, onReleaseControl, takeover, className }: ControlButtonProps) {
   const lastPress = useRef(-Infinity)
   const requesting = !ownsControl && takeover?.phase !== undefined
+  // Releasing under a pending request would end it as stale for both people; the holder answers it in the dialog.
+  const asked = ownsControl && takeover?.phase !== undefined
   const { label, name = label, hint, act } = ownsControl
-    ? { label: 'Release', hint: 'Give up control so someone else can take it', act: onReleaseControl }
+    ? { label: 'Release', hint: asked ? 'Accept or Deny the request in the dialog that opens in a moment' : 'Give up control so someone else can take it', act: onReleaseControl }
     : requesting
       ? { label: 'Cancel', name: 'Cancel request', hint: 'Cancel your request (Esc)', act: takeover.cancel }
       : takeover?.canStart
         ? { label: 'Request control', hint: 'The person in control can deny within 10 seconds. With no answer, control moves to you.', act: takeover.begin }
         : { label: 'Take control', hint: 'Steer the agent from this tab', act: onTakeControl }
   // A request can be cancelled even when control could not be taken now.
-  const disabled = unavailable && !requesting
+  const disabled = asked || unavailable && !requesting
   // The requester's fill marks the three-second notice; the sentence counts down the decision.
   const progress = requesting && takeover.phase === 'review' ? undefined : takeover?.progress
   // A forward-slash leading edge; background and covered text clip separately.

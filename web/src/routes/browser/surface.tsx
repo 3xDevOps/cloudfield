@@ -212,9 +212,11 @@ export function BrowserSurface(props: BrowserSurfaceProps) {
             if (frame.metadata.sequence <= painted) continue
             parked = null
             painted = frame.metadata.sequence
-            element.width = frame.metadata.width
-            element.height = frame.metadata.height
-            context.drawImage(bitmap, 0, 0, element.width, element.height)
+            element.width = bitmap.width
+            element.height = bitmap.height
+            element.style.setProperty('--frame-width', `${frame.metadata.width}px`)
+            element.style.setProperty('--frame-height', `${frame.metadata.height}px`)
+            context.drawImage(bitmap, 0, 0)
             displayed.current = frame.metadata
             fresh.current = true
             current.current.pick?.current?.frame(frame.metadata)
@@ -461,9 +463,11 @@ export function BrowserSurface(props: BrowserSurfaceProps) {
     }
   }
 
-  return <div className="relative h-full min-h-0 min-w-0 overflow-hidden bg-chrome focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-accent">
+  return <div className="@container-size relative h-full min-h-0 min-w-0 overflow-hidden bg-chrome focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-accent">
+    {/* The canvas fills the pane so a press beside the frame reaches it; the
+        padding shows a denser frame at its CSS size, shrunk to fit. */}
     <canvas ref={canvas} aria-label="Shared browser page" aria-busy={!live} tabIndex={watching ? -1 : 0}
-      className={cn('h-full w-full touch-none object-scale-down outline-none', props.pick && 'cursor-crosshair')}
+      className={cn('h-full w-full touch-none object-scale-down p-[max(0px,50cqh_-_var(--frame-height)/2)_max(0px,50cqw_-_var(--frame-width)/2)] outline-none', props.pick && 'cursor-crosshair')}
       onPointerLeave={() => props.pick?.current?.hover(null)}
       onFocus={() => keyboard.current?.focus({ preventScroll: true })}
       onKeyDown={onKey} onContextMenu={(event) => event.preventDefault()}

@@ -37,7 +37,7 @@ import { applyAssistantNotice, noteServerTime } from '@/store/assistant-notice'
 import { batchNotifications } from '@/store/batch'
 import { diffSnapshot } from '@/store/diff'
 import { coalesce } from '@/store/coalesce'
-import { tileList } from '@/store/tiles'
+import { tileList, viewContext, withMain } from '@/store/tiles'
 import { keepsLaunches, launchUnsettled, loadWaitingLaunches, refreshWaitingLaunches } from '@/store/waiting-launches'
 import { isProvisional } from '@/store/collaboration'
 import { loadDevices } from '@/store/devices'
@@ -371,6 +371,11 @@ export async function hydrate(
       redirectRoute(store, { name: 'onboarding', params: {} })
     }
     else if (unknownLink) redirectRoute(store, { name: 'board', params: {} })
+    else if (linked) {
+      // A link that opened on a panel learns the main view beside it, so Back to its entry returns there.
+      const params = withMain(current.tiles, current.route.params, viewContext(current))
+      if (params.main !== current.route.params.main) store.setState({ route: { ...current.route, params } })
+    }
     s.setUnreachable(null)
     allowSnapshot(store)
     saveSnapshot(store)
@@ -771,7 +776,11 @@ export async function applyEvent(
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       // Nor does a change to which of an ended session's branches are unpublished, which the record's publish_refusals say.
-      const publishNote = kind === 'note' && (message?.startsWith('Cloudfield did not publish branch ') || message?.startsWith('Cloudfield published branch '))
+      const publishNote = kind === 'note' && [
+        'Cloudfield did not publish branch ', 'Cloudfield published branch ', 'Cloudfield no longer tries to publish branch ',
+        'Cloudfield could not commit the session\'s changes ', 'Cloudfield could not publish commit ', 'Cloudfield keeps this session\'s checkout ',
+        'Cloudfield removed the checkout it kept ',
+      ].some((start) => message?.startsWith(start))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever

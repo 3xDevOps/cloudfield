@@ -367,7 +367,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				grant := sshd.ConnectorGrant{Member: conns[0].Member, Provider: conns[0].Provider, Subject: conns[0].Subject}
 				_, perr := s2.ssh.ConnectorLocal(grant, conns[0].ID, "Test client", conns[0].Scopes).Call(t.Context(), protocol.MethodMemberInvite, json.RawMessage(`{}`))
 				if want := "member.invite: Test client connector " + conns[0].ID +
-					" cannot call this method; no connector can, so use the Cloudfield app or the aether CLI"; perr == nil || perr.Message != want {
+					" cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"; perr == nil || perr.Message != want {
 					t.Fatalf("member.invite through alice's connector = %v, want %q", perr, want)
 				}
 				bobID := s1.memberOf(t, bob).ID
@@ -387,7 +387,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 				s2.restart(edgeproto.PolicyApprovedDevices)
 				eventually(t, "server 2 to refuse the connector authorized without a code", func() error {
 					if r, b := bearer(alices.AccessToken); r.StatusCode != http.StatusUnauthorized ||
-						!strings.Contains(b, "which edge-access approved-devices does not admit; connect again with a code from aether mcp") {
+						!strings.Contains(b, "which edge-access approved-devices does not admit; connect again with a code from cloudfield mcp") {
 						return fmt.Errorf("%s %s", r.Status, b)
 					}
 					return nil

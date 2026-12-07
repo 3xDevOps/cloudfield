@@ -1,6 +1,7 @@
 import { expect, test, type Aether } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 // The run may still be provisioning, which includes up to 25 seconds of the
 // pre-launch harness update, so the report retries for as long as the test
@@ -50,7 +51,7 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   await page.goto(alice.url)
   const card = (column: string) =>
     page.getByRole('region', { name: column }).getByRole('article').filter({ hasText: task })
-  const board = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Board', exact: true }).click()
+  const board = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible({ timeout: 180_000 })
   await expect(card('Needs you')).toHaveCount(0)
   expect((await read()).review).toBe('ready')
@@ -77,7 +78,7 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   expect(before.finished_at).toBeNull()
   expect(before.container_retained_until).toBeUndefined()
   await card('Finished').click({ position: { x: 16, y: 12 } })
-  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+  await new SessionViews(page).show('Chat')
   await prompt.getByRole('button', { name: 'Review now' }).click()
   await prompt.getByRole('button', { name: 'Not yet' }).click()
   await expect(prompt).toHaveCount(0)
@@ -113,7 +114,7 @@ test('Mark complete closes a reported success as completed', async ({ page, aeth
     const done = await read()
     return [done.status, done.review]
   }, { timeout: 60_000 }).toEqual(['completed', 'accepted'])
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Board', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(card('Needs you')).toHaveCount(0)
   await expect(card('Finished').getByRole('img', { name: 'Completed' })).toBeVisible()
 })
@@ -134,7 +135,7 @@ test('a completed run inside its grace relaunches from the composer and its grac
   const closed = await read()
   expect(closed.container_retained_until).toBeTruthy()
 
-  await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+  await new SessionViews(page).show('Chat')
   await page.getByRole('button', { name: 'Relaunch', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Message the agent' })).toBeVisible({ timeout: 60_000 })
   await expect.poll(async () => (await read()).status).toBe('running')

@@ -156,7 +156,11 @@ export function subscribeSession(store: RootStore, runID: string, autoWrite: boo
           frame.ok === false ? frame.error ?? 'Takeover request refused' : requester && takeover?.phase === 'denied' ? takeoverDenied : undefined,
         )
       },
-      onState: (state, error) => store.getState().acpStream(runID, state, error),
+      onState: (state, error) => {
+        store.getState().acpStream(runID, state, error)
+        // The server cancels a pending takeover when either party's stream goes away; its notice dies with this one.
+        if (state !== 'live') store.getState().acpTakeover(runID, undefined)
+      },
     })
   }
   const held = entry

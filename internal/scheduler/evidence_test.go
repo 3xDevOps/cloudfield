@@ -695,6 +695,48 @@ func TestCheckoutOverEvidenceLimitIsRemovedOnlyOncePublished(t *testing.T) {
 	}
 }
 
+// TestTheCleanupSweepCommitsWithinTheFinalCommitBudget sweeps the
+// checkout of an ended session whose evidence is refused as over its
+// limit, or whose main checkout is gone: the commit the sweep makes first
+// runs within finalCommitTimeout.
+func TestTheCleanupSweepCommitsWithinTheFinalCommitBudget(t *testing.T) {
+	for _, refusal := range []error{gitengine.ErrEvidenceStorageLimit, gitengine.ErrCheckoutNotFound} {
+		t.Run(refusal.Error(), func(t *testing.T) {
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.RunContainerTTL = -time.Second
+				cfg.CheckoutTTL = time.Hour
+			})
+			capture := newSchedulerEvidenceCapture(e.ws.ID)
+			capture.refusal = fmt.Errorf("evidence: retain git state: %w", refusal)
+			e.sched.UseEvidence(capture)
+			run, _ := e.launchFake(t, "cleanup commit budget")
+			if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+				t.Fatal(err)
+			}
+			row, err := e.db.GetRun(t.Context(), run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().UTC().Add(-2 * time.Hour)
+			row.FinishedAt = &old
+			if err = e.db.UpdateRun(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+			commits := len(e.git.commitsFor(run.ID))
+			e.git.mu.Lock()
+			e.git.commitBudget = 0
+			e.git.mu.Unlock()
+			e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+			if len(e.git.commitsFor(run.ID)) == commits {
+				t.Fatal("the sweep made no commit before the cleanup")
+			}
+			if left := e.git.lastCommitBudget(); left <= 0 || left > finalCommitTimeout {
+				t.Fatalf("the sweep's commit had %s left, want a deadline within %s", left, finalCommitTimeout)
+			}
+		})
+	}
+}
+
 // movableClock is a Config.Now that only advance moves.
 func movableClock() (now func() time.Time, advance func(time.Duration)) {
 	var mu sync.Mutex

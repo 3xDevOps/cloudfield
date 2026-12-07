@@ -218,6 +218,10 @@ type Config struct {
 	// scheduler); coord.ask to owner is refused where it does not. Nil
 	// says every run's does.
 	MailWakes func(domain.RunID) bool
+	// CLI is the coordination command's name in run's container, for an
+	// error that tells run's agent to run it (the scheduler); nil says
+	// coordhooks.OldCLI, which every container has.
+	CLI func(ctx context.Context, run domain.RunID) string
 	// Events records each question as its owner's event; nil records none.
 	Events Events
 	// QuestionSweep overrides questionSweepInterval, for tests.

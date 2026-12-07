@@ -289,6 +289,8 @@ func callBound(method string) time.Duration {
 		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
 	case protocol.MethodAgentLoginCancel:
 		return protocol.AgentLoginCancelWait + callTimeout
+	case protocol.MethodRunRepublish:
+		return protocol.RunRepublishTimeout + callTimeout
 	}
 	return callTimeout
 }

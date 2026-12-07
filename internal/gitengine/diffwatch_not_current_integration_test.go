@@ -122,7 +122,7 @@ func TestRestartedDiffWatchClearsANotCurrentDiff(t *testing.T) {
 	e.registry["run1"] = runInfo{workspace: "ws1", branch: meta.Branch}
 	e.mu.Unlock()
 	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
-	w := &diffWatch{e: e, run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
+	w := &diffWatch{e: e, ctx: t.Context(), run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
 	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("A\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,14 @@ func TestRestartedDiffWatchClearsANotCurrentDiff(t *testing.T) {
 	if !ok || ev.Payload.(events.RunDiffPayload).NotCurrent != nil || ev.Payload.(events.RunDiffPayload).Tree != w.lastTree {
 		t.Fatalf("restarted watch published %+v, %t; want the unchanged tree %s as current", ev.Payload, ok, w.lastTree)
 	}
-	if _, err := os.Stat(checkout + snapshotStoreSuffix + "/" + notCurrentFile); !os.IsNotExist(err) {
-		t.Fatalf("not-current state still recorded: %v", err)
+	// The watch removes the record after it publishes.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, err := os.Stat(checkout + snapshotStoreSuffix + "/" + notCurrentFile)
+		if os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not-current state still recorded: %v", err)
+		}
 	}
 }

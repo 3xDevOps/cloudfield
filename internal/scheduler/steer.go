@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -22,8 +23,8 @@ func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.Mem
 // StopForParent stops a child run on its parent's say-so. The child ends
 // completed with a reason naming the parent, not as an abandoned failure.
 // The stop may wait for the child's other operations or its git work, so
-// attached is asked just before the child is stopped, and its error refuses
-// the stop.
+// attached is asked before the child's final commit and again just before
+// the child is stopped, and its error refuses the stop.
 func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	return s.kill(ctx, run, "", parent, attached)
 }
@@ -43,16 +44,19 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	entry := s.runs[run]
 	if entry == nil {
 		if pending := s.pending[run]; pending != nil {
-			pending.killRequested = true
-			pending.killActor = actor
-			pending.killBy = by
+			err := requestPendingKillLocked(pending, actor, by, allowed)
 			s.mu.Unlock()
-			return nil
+			return err
 		}
 		s.mu.Unlock()
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
 	if err := s.lockToEnd(ctx, entry, actor, ""); err != nil {
 		return err
 	}
@@ -87,6 +91,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		}
 		return s.dismissFinished(ctx, run, actor)
 	}
+	if !entry.killRequested || entry.killAllowed != nil {
+		entry.killAllowed, entry.killActor, entry.killBy = allowed, actor, by
+	}
 	entry.killRequested = true
 	entry.stopping = true
 	defer func() {
@@ -94,15 +101,24 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		entry.stopping = false
 		s.mu.Unlock()
 	}()
-	entry.killActor = actor
-	entry.killBy = by
 	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
+	// A move between containers fails on the stop without a launch step
+	// that shows it, so the stop shows now and stands.
+	moveShows := cid == "" && entry.moving && !entry.killShown
+	if moveShows {
+		entry.killAllowed = nil
+		entry.killShown = true
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
 	}
 	s.mu.Unlock()
+	if moveShows {
+		s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	}
 	// No container yet (still provisioning): the provisioning checkpoints
-	// see killRequested and abort. Not-found means the desired state is gone.
+	// see killRequested and abort, and the one that ends the launch shows
+	// the stop. Not-found means the desired state is gone.
 	if cid != "" {
 		// Nothing of a spare is kept, so its sandbox ends without a word
 		// from its guest, whose vCPUs are stopped while it waits.
@@ -120,10 +136,50 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		if err := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
+		// The stop has acted on the container; a later handoff cannot take it back.
+		s.mu.Lock()
+		entry.killAllowed = nil
+		shown := entry.killShown
+		entry.killShown = true
+		s.mu.Unlock()
+		if !shown {
+			s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+		}
 	}
 	s.finalizeAsleep(entry, 137)
-	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	return nil
+}
+
+// requestPendingKillLocked records a stop for a launch still being admitted,
+// unless allowed refuses it. The caller holds s.mu.
+func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
+	if !pending.killRequested || pending.killAllowed != nil {
+		pending.killAllowed, pending.killActor, pending.killBy = allowed, actor, by
+	}
+	pending.killRequested = true
+	return nil
+}
+
+// killStandsLocked reports whether the stop recorded on e still ends its
+// launch: a parent's stop is asked again, and one it now denies, as for a
+// detached child, is forgotten. Any other error, or a stop still acting on
+// the container, leaves the stop standing: the parent was told it stopped.
+// The caller holds Scheduler.mu.
+func (e *supervised) killStandsLocked() bool {
+	if !e.killRequested {
+		return false
+	}
+	var denied *protocol.Error
+	if e.killAllowed == nil || e.stopping || !errors.As(e.killAllowed(), &denied) || denied.Code != protocol.CodeDenied {
+		return true
+	}
+	e.killRequested, e.killActor, e.killBy, e.killAllowed = false, "", "", nil
+	return false
 }
 
 // reconcileActiveDestroyPending admits a durable destroy-pending sidecar for
@@ -195,7 +251,7 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 
 // killUnsupervised writes status under s.mu: every scheduler status write
 // holds the lock, so a concurrent terminal transition cannot be overwritten.
-func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) (err error) {
 	r, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
@@ -211,11 +267,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	s.mu.Unlock()
 
@@ -254,15 +308,20 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 
 	identity := "none"
 	if r.Worktree != "" && !r.Spare {
-		committed, cerr := s.commitAll(ctx, id, "wip: "+taskLine(r.Task))
-		if cerr != nil {
-			slog.Warn("scheduler: wip commit on kill", "run", id, "error", cerr)
+		if allowed != nil {
+			if err = allowed(); err != nil {
+				return err
+			}
 		}
-		published, perr := s.cfg.Git.PublishRunBranch(ctx, id)
-		if perr != nil {
-			slog.Warn("scheduler: publish branch on kill", "run", id, "error", perr)
-		}
-		identity = evidenceCommitIdentity(published, committed, 137)
+		res := s.commitAndPublish(ctx, id, "wip: "+taskLine(r.Task))
+		identity = evidenceCommitIdentity(res.published, res.committed, 137)
+		// The commit came before the stop, so a stop that fails leaves the
+		// agent running past it.
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, s.cfg.Git.ForgetFinalTrees(id))
+			}
+		}()
 	}
 
 	ctx, release, err := s.holdRun(ctx, id)
@@ -279,11 +338,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	r, err = s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
@@ -833,7 +890,8 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	// depend on the caller staying connected.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), steerRecordTimeout)
 	defer cancel()
-	s.publishTimeline(recordCtx, workspace, run, actor, events.TimelineSteer, prompt.Text)
+	s.publish(recordCtx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.TimelinePayload{Kind: events.TimelineSteer, Message: prompt.Text, Via: prompt.Via}})
 	s.RecordSteer(recordCtx, run, actor)
 	return outcome, nil
 }
@@ -887,12 +945,18 @@ func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec cl
 	return s.dismissFinished(ctx, run, spec.actor)
 }
 
-// reportedOnlyRefusalLocked refuses a reportedOnly close of a run that is
+// closeRefusalLocked refuses a close its spec's allowed refuses, and a
+// reportedOnly close of a run that is
 // neither live with its reported success awaiting review nor already
 // completed, as by a concurrent complete, whose acceptance setReview checks.
 // The caller holds s.mu, under which setReview moves the review, and the
 // run's lifecycle lock when it has an owner, under which Relaunch reopens it.
-func (s *Scheduler) reportedOnlyRefusalLocked(ctx context.Context, run domain.RunID, spec closeSpec) error {
+func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, spec closeSpec) error {
+	if spec.allowed != nil {
+		if err := spec.allowed(); err != nil {
+			return err
+		}
+	}
 	if !spec.reportedOnly {
 		return nil
 	}
@@ -977,7 +1041,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 				return nil
 			}
 			s.mu.Lock()
-			err = s.reportedOnlyRefusalLocked(heldCtx, run, spec)
+			err = s.closeRefusalLocked(heldCtx, run, spec)
 			if err == nil {
 				err = s.transitionOutcomeLocked(heldCtx, run, r.WorkspaceID, r.Status, outcome, "closed", actor, spec.cause())
 			}
@@ -985,6 +1049,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			if err != nil {
 				return err
 			}
+			spec.written()
 			identity := r.LastCommit
 			if sc.EvidenceIdentity != "" {
 				identity = sc.EvidenceIdentity
@@ -1002,6 +1067,11 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		release()
 	}
 
+	if spec.allowed != nil {
+		if err := spec.allowed(); err != nil {
+			return err
+		}
+	}
 	if err := s.lockToEnd(ctx, entry, actor, spec.acknowledged); err != nil {
 		return err
 	}
@@ -1012,7 +1082,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	}
 	defer release()
 	s.mu.Lock()
-	if err := s.reportedOnlyRefusalLocked(ctx, run, spec); err != nil {
+	if err := s.closeRefusalLocked(ctx, run, spec); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -1077,6 +1147,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		if err != nil {
 			return err
 		}
+		spec.written()
 		if identity == "" {
 			identity = "none"
 		}
@@ -1124,6 +1195,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
 		s.mu.Unlock()
+		if err == nil {
+			spec.written()
+		}
 		return err
 	}
 
@@ -1165,19 +1239,17 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			}
 		}
 		if paused {
+			if spec.allowed != nil {
+				if err := spec.allowed(); err != nil {
+					return errors.Join(err, s.restoreAfterCloseFailure(ctx, entry, alreadyPaused))
+				}
+			}
 			msg := "wip: "
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
 				msg = completedCommitPrefix
 			}
-			committed, cerr := s.commitAll(ctx, run, msg+taskLine(entry.task))
-			if cerr != nil {
-				slog.Warn("scheduler: commit closed TUI run", "run", run, "error", cerr)
-			}
-			published, perr := s.cfg.Git.PublishRunBranch(ctx, run)
-			if perr != nil {
-				slog.Warn("scheduler: publish closed TUI run", "run", run, "error", perr)
-			}
-			identity := finishCaptureIdentity(entry.evidenceIdentity, published, committed, 0)
+			res := s.commitAndPublish(ctx, run, msg+taskLine(entry.task))
+			identity := finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, 0)
 			s.mu.Lock()
 			if s.runs[run] == entry {
 				entry.evidenceIdentity = identity
@@ -1250,6 +1322,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 				}
 				return transitionErr
 			}
+			spec.written()
 			if spec.note != "" {
 				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
 			}
@@ -1285,8 +1358,14 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 	}
 	s.mu.Unlock()
 	if err != nil {
+		// A refused write after a failed pause puts back what the
+		// preparation above stopped; the container is still running.
+		if mode.Interactive() && !status.Terminal() && spec.allowed != nil && spec.allowed() != nil {
+			return errors.Join(err, s.reattachAfterClose(ctx, entry, false))
+		}
 		return err
 	}
+	spec.written()
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
 		logEvidenceFailure(run, captureErr)
 		if entry != nil {
@@ -1377,15 +1456,19 @@ func (s *Scheduler) restoreAfterCloseFailure(ctx context.Context, entry *supervi
 	// confirms that the container is running again.
 	s.setPaused(entry, true)
 
-	resumed := false
 	if !alreadyPaused {
 		if err := s.cfg.Runtime.Resume(ctx, entry.containerID); err != nil {
 			return fmt.Errorf("scheduler: restore closed session: resume: %w", err)
 		}
-		resumed = true
 		s.setPaused(entry, false)
 	}
+	return s.reattachAfterClose(ctx, entry, alreadyPaused)
+}
 
+// reattachAfterClose is restoreAfterCloseFailure once the container is back
+// in its pre-close state, running unless alreadyPaused.
+func (s *Scheduler) reattachAfterClose(ctx context.Context, entry *supervised, alreadyPaused bool) error {
+	resumed := !alreadyPaused
 	att, err := s.cfg.Runtime.Attach(ctx, entry.containerID)
 	if err != nil {
 		return s.closeRollbackFailure(ctx, entry, alreadyPaused, resumed,

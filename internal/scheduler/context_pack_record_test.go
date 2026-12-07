@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -217,6 +220,89 @@ func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *test
 				}
 			})
 		}
+	}
+}
+
+// A taskless session's first message that waits behind a turn which took
+// no instructions, as an agent's own turn does, carries them as they stand
+// when its turn starts: after a purge none of the removed note, after a
+// switch-off no pack, and after a handoff nothing of the previous owner's.
+func TestKnowledgeAQueuedFirstMessageCarriesTheInstructionsAsTheyStand(t *testing.T) {
+	const own = "Ada keeps her own marker here."
+	for _, name := range []string{"purge", "switch off", "handoff"} {
+		t.Run(name, func(t *testing.T) {
+			e := newHandoffEnv(t)
+			withCoordination(t, e.testEnv)
+			if _, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{WorkspaceID: string(e.ws.ID), Kind: "convention", Text: own, Scope: "member", Pin: true}); err != nil {
+				t.Fatal(err)
+			}
+			e.launch(t)
+			sess := e.sched.acp.session(e.run.ID)
+			if _, err := sess.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(acpmock.PromptWait)}, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the turn", func() bool { return sess.State().TurnInFlight })
+			if outcome, err := e.sched.Inject(t.Context(), e.run.ID, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil || outcome != acphost.OutcomeQueued {
+				t.Fatalf("the first message: %q %v; want it queued behind the turn", outcome, err)
+			}
+			switch name {
+			case "purge":
+				purgePin(t, e.testEnv, e.mem, e.seed)
+			case "switch off":
+				switchOff(t, e.testEnv)
+			case "handoff":
+				<-handOff(t, e.sched, e.testEnv, e.run.ID, e.to.ID, func() bool { return true })
+			}
+			if err := sess.Cancel(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the first message", func() bool { return len(e.prompts(t)) == 2 })
+			got := e.prompts(t)[1]
+			switch {
+			case !strings.HasPrefix(got, "hello\n\nYou are Cloudfield session"):
+				t.Fatalf("first message %q; want the message, then the instructions", got)
+			case name == "purge" && (strings.Contains(got, e.seed.pinTitle) || !strings.Contains(got, "<cloudfield-context")):
+				t.Fatalf("first message %q; want the pack resolved again, without the removed note", got)
+			case name == "switch off" && strings.Contains(got, "<cloudfield-context"):
+				t.Fatalf("first message %q; want no pack", got)
+			case name == "handoff":
+				if strings.Contains(got, own) {
+					t.Fatalf("first message %q; want none of the previous owner's own pins", got)
+				}
+				e.newOwners(t, got)
+			}
+		})
+	}
+}
+
+// A queued first message steered in while a handoff holds the session
+// goes without its instructions and gives them back. Should the agent
+// answer that the turn already ended, the turn the message then starts
+// sends it without them again: the next message carries them, once.
+// The in-process agent answers promptRequired only once its own turn has
+// ended, which the session sees at about the same moment, so the test
+// drives the message's two sends through the rebuild acphost calls.
+func TestKnowledgeAQueuedMessageThatGaveItsInstructionsBackSendsThemOnce(t *testing.T) {
+	e := newHandoffEnv(t)
+	withCoordination(t, e.testEnv)
+	e.launch(t)
+	sess := e.sched.acp.session(e.run.ID)
+	instructions, settle := e.sched.acp.claimInstructions(e.run.ID, sess, false)
+	member := []acp.ContentBlock{acp.TextBlock("hello")}
+	rebuild := e.sched.acp.rebuildInstructions(e.run.ID, member, instructions, settle)
+	release := e.hold(t)
+	steered, done := rebuild(t.Context(), member)
+	done()
+	release()
+	started, done := rebuild(t.Context(), member)
+	done()
+	if len(steered) != 1 || len(started) != 1 || !e.owed() {
+		t.Fatalf("steer sent %d blocks, the turn %d, instructions owed %v; want the message alone both times and the instructions given back", len(steered), len(started), e.owed())
+	}
+	e.prompt(t, e.sched, e.run.ID, "next")
+	waitFor(t, "the next message", func() bool { return len(e.prompts(t)) == 1 })
+	if got := e.prompts(t)[0]; strings.Count(got, "You are Cloudfield session") != 1 {
+		t.Fatalf("the next message %q; want the instructions once", got)
 	}
 }
 
