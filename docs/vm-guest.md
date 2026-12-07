@@ -415,8 +415,27 @@ mounted. It is package `internal/guest/home`, API
 
   A rewrite sent in several writes lets a reader outside the VM see a
   prefix of the new content, never an empty file. Not covered: readers
-  inside the writing VM, Docker servers, and a VM created before its
-  server had this change.
+  inside the writing VM, which see the file empty while the truncate is
+  held, and Docker servers. Sessions on another machine mount no home
+  files.
+
+  A reader outside the writing VM can still get the new bytes followed by
+  the old tail, or a short read, while the rewrite is in progress.
+  Measured on a KVM test machine with one VM rewriting a pinned file
+  about 40 times a second, alternating 182,160 and 120,000 bytes, and two
+  readers reading in a loop: no empty read in 3,385,404; on the host
+  2,439 mixed and 4,742 short reads in 3,042,678; in another VM 31 mixed
+  and 42 short in 342,726. Without the held truncate the same run found
+  the file empty in 2,435,397 of 2,997,929 host reads and 8,466 of 80,517
+  reads in another VM.
+- A VM created before its server marked pinned logins gets the mark at its
+  next cold start, when no handle of the file is alive in it: the start
+  marks, in the VM's stored record, each mount a plan made now would mark
+  (a file of a member's home, or an added login's credentials), and adds
+  or drops none. A wake, a restore and a reattach after a server restart
+  leave the VM as it booted; a VM saved before the update and restored
+  after it stays unmarked. A kept terminal's fingerprint ignores the mark,
+  so the terminal is not replaced for it.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
@@ -1606,7 +1625,7 @@ port
 | --- | --- |
 | `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. For the checkout of a [spare session](enhanced-sessions.md#spare-sessions) it also runs `git update-index --refresh` then: the disk's index holds the stat data of the server that made the disk, so git reads every file once to tell that none changed, and a spare does that before it waits and not in the `Switch` of its claim. Then it starts the checkout's diff watch. |
 | `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
-| `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. |
+| `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. A last snapshot, or its wait for the snapshot lock, still running when that bound ends is stopped, and the server may or may not have recorded it by then; the session's final commit still holds all its work. |
 | `Objects` | Streams a pack of what `wants` reach and no `haves` do: the objects of a published HEAD, of the final commit, and of the evidence tree a helper older than `Counted` stages. |
 | `Counted` | Runs a call that counts new content: a stage for evidence, a snapshot's objects, the live patch or a Files diff. Whatever the call counts, the guest asks about on the stream, at most 4,096 blob ids at a time, and the server answers which ones the workspace repository lacks; then the reply follows. A snapshot's pack holds of the blobs only those. |
 | `Patch` | Renders the live diff, counting every blob; between a helper and a server that both have `Counted`, the live patch goes through it. |

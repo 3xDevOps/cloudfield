@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -382,9 +383,15 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 // killed during a commit: nothing it started may outlive it, and the run
 // must be picked back up.
 func TestKVMGitServiceBesideAFullSession(t *testing.T) {
-	t.Skip("a VM's diff snapshot of this change set needs more than its 30 s limit; #2375 enables this test with its fix")
+	files := 40000
+	if v := os.Getenv("AETHER_VM_TEST_GIT_FILES"); v != "" {
+		if n, err := strconv.Atoi(v); err != nil || n < 1 {
+			t.Fatalf("AETHER_VM_TEST_GIT_FILES=%q is not a positive number of files", v)
+		} else {
+			files = n
+		}
+	}
 	h := newCheckoutHost(t)
-	const files = 40000
 	ws := domain.WorkspaceID("wscheckout" + strconv.Itoa(files))
 	base := h.workspace(t, ws, files)
 	key := fmt.Sprintf("run-vmgit-%x", time.Now().Unix())
@@ -407,11 +414,25 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	// Page cache is reclaimable, so only the git cgroup's anonymous memory
 	// competes with the helper's reserve: sample its peak while git works.
 	h.sh(t, key, `(peak=0; while [ ! -e /tmp/anon-stop ]; do while read -r k v; do [ "$k" = anon ] && [ "$v" -gt "$peak" ] && peak=$v && echo $peak > /tmp/anon-peak; done < /sys/fs/cgroup/git/memory.stat; sleep 0.05; done) >/dev/null 2>&1 &`)
+	sampled := h.sampleGitSteps(t, key)
+	copies := h.watchServerCopies(t, key)
 	h.sh(t, key, "for f in src/*/*.txt; do echo changed >> $f; done; head -c 100M /dev/urandom > big.bin")
 	start := time.Now()
-	// 31 seconds on the KVM test host; CI's nested VMs are slower.
-	waitDiff(t, h.diffs, "big.bin", 3*time.Minute)
-	snapshot := time.Since(start)
+	// 31 seconds on the KVM test host for 40,000 files; CI's nested VMs
+	// are slower.
+	arrived, previous := h.waitWholeChange(t, key, files, max(3*time.Minute, time.Duration(files)*3*time.Minute/40000))
+	snapshot := arrived.Sub(start)
+	if previous.IsZero() {
+		t.Logf("the whole change arrived %s after git step sampling began, with no run.diff with a tree before it", arrived.Sub(sampled))
+	} else {
+		t.Logf("the whole change arrived %s after git step sampling began, the run.diff with a tree before it at %s", arrived.Sub(sampled), previous.Sub(sampled))
+	}
+	if first, last, n := copies(previous, arrived); n == 0 {
+		t.Logf("the server recorded the snapshot of %d files with no object copy seen", files)
+	} else {
+		t.Logf("the server recorded the snapshot of %d files %s after the last of %d object copies seen since the previous tree began, %s after the first",
+			files, arrived.Sub(last), n, arrived.Sub(first))
+	}
 	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
 	start = time.Now()
 	commit, err := h.git.CommitAll(t.Context(), run, "aether: a task", member, nil)
@@ -541,6 +562,138 @@ func TestKVMHelperOutlivesConnectionsHungUpAtBirth(t *testing.T) {
 	if rebooted := h.e.rebooted(key); rebooted || err != nil || code != 0 {
 		t.Fatalf("after the hang-ups: rebooted %t, exec %d %v %s%s", rebooted, code, err, errOut, h.e.logTail(key))
 	}
+}
+
+// waitWholeChange waits for a run.diff of key whose tree, as the server
+// recorded it, holds all of big.bin's 100 MiB and the line "changed" added
+// to each of the files under src, as the tests' edit writes them. It
+// returns when that run.diff arrived, and when the run.diff of key with a
+// tree before it did, or the zero time.
+func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, within time.Duration) (arrived, previous time.Time) {
+	t.Helper()
+	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
+	git := func(args ...string) string {
+		out, _ := exec.Command("git", append([]string{"-C", store}, args...)...).Output()
+		return strings.TrimSpace(string(out))
+	}
+	timeout := time.After(within)
+	for {
+		select {
+		case ev := <-h.diffs:
+			at := time.Now()
+			tree := ev.Payload.(events.RunDiffPayload).Tree
+			if ev.RunID != domain.RunID(key) || tree == "" {
+				continue
+			}
+			last := fmt.Sprintf("src/%d/f%d.txt", (files-1)%200, files-1)
+			whole := git("cat-file", "-s", tree+":big.bin") == strconv.Itoa(100<<20) &&
+				git("cat-file", "-p", tree+":"+last) == fmt.Sprintf("file %d\nchanged", files-1)
+			if whole {
+				stats := strings.Split(git("diff", "--numstat", "--no-renames", "refs/aether/base", tree, "--", "src"), "\n")
+				whole = len(stats) == files && !slices.ContainsFunc(stats, func(line string) bool { return !strings.HasPrefix(line, "1\t0\t") })
+			}
+			if whole {
+				return at, previous
+			}
+			previous = at
+		case <-timeout:
+			t.Fatalf("no run.diff whose tree holds all of big.bin and the %d edited files", files)
+		}
+	}
+}
+
+// watchServerCopies notes, every 50 ms until the test ends, when each copy
+// of a VM's objects into key's snapshot store on the server begins: its
+// quarantine, objects/tmp_objdir-incoming-*, appears. copies returns the
+// first and last such begin after from and no later than to, and how many
+// there were.
+func (h *checkoutHost) watchServerCopies(t *testing.T, key string) (copies func(from, to time.Time) (first, last time.Time, n int)) {
+	t.Helper()
+	objects := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap", "objects")
+	var mu sync.Mutex
+	seen := map[string]time.Time{}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			entries, _ := os.ReadDir(objects)
+			now := time.Now()
+			mu.Lock()
+			for _, entry := range entries {
+				if _, ok := seen[entry.Name()]; !ok && strings.HasPrefix(entry.Name(), "tmp_objdir-incoming-") {
+					seen[entry.Name()] = now
+				}
+			}
+			mu.Unlock()
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(done)
+		<-stopped
+	})
+	return func(from, to time.Time) (first, last time.Time, n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, at := range seen {
+			if !at.After(from) || at.After(to) {
+				continue
+			}
+			n++
+			if first.IsZero() || at.Before(first) {
+				first = at
+			}
+			if at.After(last) {
+				last = at
+			}
+		}
+		return first, last, n
+	}
+}
+
+// gitStepsSampler samples the git commands of the git service in the VM
+// every 100 ms into /tmp/git-steps, until /tmp/steps-stop exists.
+const gitStepsSampler = `(while [ ! -e /tmp/steps-stop ]; do now=$(date +%s%N); ` +
+	`for p in $(cat /sys/fs/cgroup/git/cgroup.procs); do c=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null) && echo "$now $p $c"; done; ` +
+	`sleep 0.1; done) >> /tmp/git-steps 2>/dev/null &`
+
+// gitStepsSummary prints each run of one git command gitStepsSampler saw:
+// when it began after the sampling did, how long it lasted and how many
+// processes ran it.
+const gitStepsSummary = `awk '
+BEGIN { n = split("ls-files update-index add write-tree ls-tree diff hash-object rev-parse cat-file pack-objects for-each-ref update-ref index-pack read-tree commit-tree merge-base check-ignore", k, " "); for (i = 1; i <= n; i++) known[k[i]] = 1 }
+function flush() { if (cur != "") printf "%s at %.1fs for %.1fs, %d processes\n", cur, (begin - first) / 1000, (last - begin) / 1000, procs }
+{ if (first == "") first = $1 / 1e6
+  label = ""; for (i = 3; i <= NF; i++) if ($i in known) { label = $i; break }
+  if (label == "") next
+  now = $1 / 1e6
+  if (label != cur || now - last > 1000) { flush(); cur = label; begin = now; procs = 0; split("", seen) }
+  if (!($2 in seen)) { seen[$2] = 1; procs++ }
+  last = now }
+END { flush() }' /tmp/git-steps`
+
+// sampleGitSteps starts gitStepsSampler in the VM of key and logs its
+// summary once the test ends, failed or not. It returns when sampling began.
+func (h *checkoutHost) sampleGitSteps(t *testing.T, key string) time.Time {
+	t.Helper()
+	began := time.Now()
+	h.sh(t, key, gitStepsSampler)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		code, out, errOut, err := h.e.exec(ctx, key, []string{"/bin/sh", "-c", "touch /tmp/steps-stop; sleep 0.2; " + gitStepsSummary}, "/workspace")
+		if err != nil || code != 0 {
+			t.Logf("git steps in the VM: %d %v: %s", code, err, errOut)
+			return
+		}
+		t.Logf("git steps in the VM, from the start of sampling:\n%s", out)
+	})
+	return began
 }
 
 func waitDiff(t *testing.T, diffs <-chan events.Event, path string, within time.Duration) {

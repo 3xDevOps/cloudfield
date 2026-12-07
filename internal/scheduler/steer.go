@@ -43,11 +43,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	entry := s.runs[run]
 	if entry == nil {
 		if pending := s.pending[run]; pending != nil {
-			pending.killRequested = true
-			pending.killActor = actor
-			pending.killBy = by
+			err := requestPendingKillLocked(pending, actor, by, allowed)
 			s.mu.Unlock()
-			return nil
+			return err
 		}
 		s.mu.Unlock()
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
@@ -123,6 +121,20 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	s.finalizeAsleep(entry, 137)
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
+	return nil
+}
+
+// requestPendingKillLocked records a stop for a launch still being admitted,
+// unless allowed refuses it. The caller holds s.mu.
+func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+	if allowed != nil {
+		if err := allowed(); err != nil {
+			return err
+		}
+	}
+	pending.killRequested = true
+	pending.killActor = actor
+	pending.killBy = by
 	return nil
 }
 
@@ -211,11 +223,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	s.mu.Unlock()
 
@@ -277,11 +287,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		pending.killRequested = true
-		pending.killActor = actor
-		pending.killBy = by
+		err = requestPendingKillLocked(pending, actor, by, allowed)
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	r, err = s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
