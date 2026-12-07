@@ -3487,6 +3487,11 @@ SELECT run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, b
 DROP TABLE run_publish_refusals;
 ALTER TABLE run_publish_refusals_v151 RENAME TO run_publish_refusals;
 `,
+	// v152: the history of a member's questions reads the closed questions
+	// of their sessions, the last closed first.
+	`
+CREATE INDEX idx_questions_closed ON questions(owner_member_id, closed_at, id) WHERE state <> 'open';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

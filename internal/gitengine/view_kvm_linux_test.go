@@ -251,7 +251,9 @@ func TestKVMGitViewRefusesACommitWhoseIndexNamesAnObjectTheCheckoutLacks(t *test
 			if got := gitOutput(t, checkout, "rev-parse", "HEAD"); got != head {
 				t.Fatalf("HEAD moved from %s to %s", head, got)
 			}
-			if _, err = e.PublishRunBranch(ctx, "run-view"); err != nil {
+			// Other content under the id as a loose object fails the
+			// session's every read until the file goes.
+			if _, err = e.PublishRunBranch(ctx, "run-view"); err != nil && (c.name != "loose" || !strings.Contains(err.Error(), "holds object")) {
 				t.Fatalf("publish: %v", err)
 			}
 			if reached := gitOutput(t, repo, "rev-list", "--objects", "--all"); strings.Contains(reached, id) {
@@ -759,18 +761,7 @@ func TestKVMGitViewKeepsARemovedCheckoutsHistory(t *testing.T) {
 	})
 	for _, damaged := range []bool{false, true} {
 		t.Run(fmt.Sprint("damaged=", damaged), func(t *testing.T) {
-			c := viewHistory(t)
-			id, _ := heldOnlyByTheRepository(t, c.repo)
-			newListedPack(t, damaged).put(t, filepath.Join(c.checkout, ".git", "objects"), id)
-			c.name(t, id)
-			c.snapshot(t)
-			alternates, packs := c.alternates(t), c.packs(t)
-			if err := c.e.RemoveRunCheckout(t.Context(), c.run); err == nil {
-				t.Fatal("a removal of a checkout with an object git cannot read finished")
-			}
-			if _, statErr := os.Stat(c.checkout); statErr != nil || c.alternates(t) != alternates || c.pinned(t) || !slices.Equal(c.packs(t), packs) {
-				t.Fatalf("a failed removal changed the history: checkout %v, alternates %q, pinned %v, packs %v", statErr, c.alternates(t), c.pinned(t), c.packs(t))
-			}
+			viewHistory(t).removeWithListed(t, damaged)
 		})
 	}
 	t.Run("start", func(t *testing.T) {

@@ -3,6 +3,7 @@ import { AssistantButton } from '@/components/assistant/button'
 import { PanelLeft, Search } from '@/components/icons'
 import { focusView } from '@/components/shell/center-view'
 import { SplitNewRun } from '@/components/shell/new-run-button'
+import { NeedsYouButton } from '@/components/shell/needs-you-button'
 import { SidebarFooter, UpdateNotice } from '@/components/shell/sidebar-footer'
 import { runRowSelector, SidebarRuns } from '@/components/shell/sidebar-runs'
 import { WaitingLaunches } from '@/components/waiting-launch'
@@ -230,16 +231,17 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
           <PanelLeft />
         </Button>
       </div>
-      {canLaunch({ cap, role }) && (
-        <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1 empty:hidden">
+        {canLaunch({ cap, role }) && (
           <SplitNewRun
             blocked={blocked ?? null}
             shortcut={shortcutLabel('launch')}
             onOpen={() => openDialog('launch')}
           />
-          <AssistantButton variant="secondary" />
-        </div>
-      )}
+        )}
+        <NeedsYouButton variant="secondary" />
+        <AssistantButton variant="secondary" />
+      </div>
       <WaitingLaunches narrow />
       <SidebarRuns />
       {lower.length > 0 && (

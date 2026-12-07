@@ -323,9 +323,10 @@ lists what closing affects, and offers the close that fits:
 - **Mark complete** closes a live session as `completed`: it commits, publishes
   the branch and keeps the container like **Close**. The box offers it when
   the close affects nothing it would have to list.
-- **Close as merged** is offered instead when a merged pull request holds the
-  session's last commit and none of its pull requests is still open; it
-  records the session as `merged`.
+- **Close as merged** is offered instead when the session's work is merged
+  and none of its pull requests is still open; it records the session as
+  `merged`. The server reads that from its own copy of the repository, so a
+  pull request the agent opened and merged itself with `gh` counts.
 - **Close anyway** is whichever of those two closes applies, offered when the
   box lists something the close affects. The list is in the box, so no second
   question follows.
@@ -352,7 +353,7 @@ Closing a session that others still depend on asks first. **Close session…**,
 **Mark complete**, **Open in Standard** and `cfd close` read
 `run.close_check` ([local-gateway.md](local-gateway.md#independent-execution-and-input-state))
 and list what the close affects: protection, an open pull request, commits that
-may not be merged, mail from other sessions, sessions waiting for this one to
+are not merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
@@ -2610,39 +2611,69 @@ symlink, is removed together with its recorded history: that history is read
 through the checkout.
 
 While the checkout is there, git reads its objects from
-`checkouts/<run-id>.diffsnap/checkout-reader/objects/`, which the server
-brings up to date before each read with hard links to the checkout's object
-files. A file it cannot hard-link, as when the checkout is on another
-filesystem or the host's `fs.protected_hardlinks=1` refuses a link to a file
-the server's user does not own, it copies into `checkout-reader/copies/`,
-once per file however many names the file has; each copy needs what it
-still has to write plus 128 MiB free on that disk beyond other writes in
-progress. Otherwise snapshots, diffs and publishes of the session fail with
-`snapshot input exceeds storage limit: the disk of <folder> has <n> bytes
-free`; free space on that disk and the next one succeeds. Unused copies
-leave the reader before anything is copied. Files the checkout no longer
-holds leave after what it holds now is in place. A pack the update saw is
-kept even if the checkout dropped it since, and a loose object the
-checkout no longer holds is dropped only while the checkout's packs are
-still the ones the update linked, so a git reading the reader meanwhile
-finds every object the checkout's history needs; what is kept leaves on a
-later update. When the disk refuses a copy they leave at once and the
-operation fails, and a git reading the reader then may not find every
-object. One update, with
-its wait for another update of the same session, stops after 30 seconds,
-failing that operation, and the next goes on from there, inside a copy too.
+`checkouts/<run-id>.diffsnap/checked-objects/objects/`, which the server
+brings up to date before each read. No object reaches git before the server
+checks it. A loose object is copied once it hashes to its name, and the new
+ones are packed together and indexed. A pack with the same bytes as a pack
+of the workspace repository is linked from the repository with that pack's
+own index; any other is indexed again with `git index-pack`, never reading
+the checkout's `.idx`, `.rev` or `.bitmap`. The check is `git fsck
+--strict` of the new objects alone. With git 2.43 it refuses `nulInHeader`,
+`unterminatedHeader`, `badObjectSha1`, `badParentSha1`, `badTree`,
+`badTreeSha1`, `badType`, `duplicateEntries`, `missingAuthor`,
+`missingCommitter`, `missingObject`, `missingTag`, `missingTagEntry`,
+`missingTree`, `missingType`, `missingTypeEntry`, `multipleAuthors`,
+`treeNotSorted`, `unknownType`, `emptyName`, `fullPathname`, `hasDot`,
+`hasDotdot`, `hasDotgit`, `nullSha1` and `largePathname`, and an object git
+cannot read. It ignores the rest: the lookups of objects another names
+(`gitmodulesMissing`, `gitattributesMissing`), so packs from a shallow
+fetch, a partial clone or `git fetch --filter` are taken, and the checks of
+dates, time zones, names, emails, file modes, `.gitmodules` and
+`.gitattributes`, unless the workspace sets them ([teams.md](teams.md)); a
+git that lacks some, as 2.34 lacks the `.gitattributes` ones, skips them. A
+read that needs an object no store holds fails with git's error. A refused
+object fails that session's reads with `the server refused an object of the
+checkout: <git's error>` until its file changes or goes. Checks run apart
+from reads, one at a time per session and at most one per four CPUs on the
+server (at least one), each with one thread, in the order asked; a session
+asking again waits behind every session already waiting. A pack's check
+stops after 45 seconds plus a second per 25 KiB of the pack, at most 15
+minutes, which refuses the pack with `the check of the <n>-byte pack passed
+its <limit> limit` until it changes. A pack's check is not bound by a
+read's deadline and runs once; for 5 seconds from its start reads wait for
+it, then they fail with `the session's objects are being checked; try again
+when the check ends` until it ends. Evidence capture and checkout removal,
+which hold every session's operations, check nothing themselves and fail at
+once with that error on an object not yet checked. Cleanup that meets a
+refused object, or one not yet checked, keeps the checkout as for
+unpublished commits, with `keep the checkout of session <run-id>: <the
+error>` as its reason. Each copy, and each pack indexed, needs its size
+plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
+publishes fail with `snapshot input exceeds storage limit: the disk of
+<folder> has <n> bytes free`; free space on that disk and the next one
+succeeds. Files the checkout no longer holds leave after what it holds now
+is in place. A pack the update saw is kept even if the checkout dropped it
+since, and a loose object the checkout no longer holds is dropped only
+while the checkout's packs are still the ones the update took, so a git
+reading the reader meanwhile finds every object the checkout's history
+needs; what is kept leaves on a later update. When the disk refuses a copy
+they leave at once and the operation fails, and a git reading the reader
+then may not find every object. One update, with its wait for another
+update of the same session, stops after 30 seconds, failing that
+operation, and the next goes on from there. The reader of an earlier
+version, `checkout-reader/`, is removed on the session's next read.
 Removing a session's checkout or history waits for its reads and its
 reader update in progress only until the removal's own deadline, then fails
 with `wait for the reads of the index copies of session <run-id>: context
 deadline exceeded` or `wait for the checkout reader of session <run-id>:
-context deadline exceeded` and leaves what it had not yet removed; the next removal finishes it. A file
-with as many names as its filesystem allows (`too many links`) and an
-`objects/pack` of more than 65,536 files fail the operation with that
-error. An object file the server cannot open without waiting fails it with
-`gitengine: the session holds a file lease on <path in .git/objects>; it was
-left out of the server's copy for this pass`. At start the server points each
+context deadline exceeded` and leaves what it had not yet removed; the next
+removal finishes it. An `objects/pack` of more than 65,536 files fails the
+operation with that error. A loose object file the server cannot open
+without waiting fails it with `gitengine: the session holds a file lease on
+<path in .git/objects>; it was left out of the server's copy for this
+pass`. At start the server points each
 `.diffsnap/` whose `objects/info/alternates` names its checkout's
-`.git/objects`, as an earlier version wrote it, at `checkout-reader/`. An
+`.git/objects`, as an earlier version wrote it, at `checked-objects/`. An
 alternates file it cannot read is logged as `gitengine: cannot read the
 alternates of a diff history` and left as it is. When it cannot rewrite one
 that names the checkout it logs `gitengine: cannot point a diff history at
@@ -2703,13 +2734,15 @@ kept with that error until the VM reports another HEAD. The first time after a s
 checkout this way, whatever failed before it, the session's timeline notes `Cloudfield keeps this session's checkout and tries again
 later:` with the error. The server also keeps that error, cut to 2 KiB,
 with the session, one per repository whose checkout it keeps, until a
-removal succeeds or the session is deleted; the dashboard does not show it
-yet. Deleting the session frees such a disk.
+removal succeeds, noted `Cloudfield removed the checkout it kept for
+branch <branch>.`, or the session is deleted. The session's page shows it in
+a **Branch not published** box, and `cloudfield sessions <session-id>` on an
+`unpublished` line, without **Publish again**: only cleanup tries it
+again. Deleting the session frees such a disk.
 
 A kept disk whose VM is gone, so that no boot can publish it, holds the
 only copy of the work that never reached the server. Cleanup tries it again
-and keeps it until the session is deleted; showing it in the dashboard and
-retrying it from there follows in #2377. The disk is
+and keeps it until the session is deleted. The disk is
 `<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
 prepared disk, with the checkout in `checkout/`
 ([vm-guest.md](vm-guest.md#checkouts)). An admin copies its commits out

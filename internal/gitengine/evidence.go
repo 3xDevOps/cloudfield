@@ -152,6 +152,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	defer e.fileWriteMu.Unlock()
 	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
+	ctx = underEngineLocks(ctx)
 	if err = ctx.Err(); err != nil {
 		return EvidenceRevision{}, err
 	}

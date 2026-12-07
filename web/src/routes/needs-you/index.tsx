@@ -17,6 +17,7 @@ import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/re
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
 import { type Always, api } from '@/lib/api'
@@ -33,6 +34,7 @@ import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
+import { History } from '@/routes/needs-you/history'
 import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
@@ -43,7 +45,7 @@ import { choicePlan } from '@/routes/run/request-options'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { useStore } from '@/store'
 import { loadEdge } from '@/store/edge'
-import { useIsSuperAdmin, useStale } from '@/store/hooks'
+import { useCapability, useIsSuperAdmin, useStale } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
@@ -541,73 +543,101 @@ function NeedsYou() {
   // While saved data shows, the banner's own error already says the server is unreachable.
   const bannerError = useStore((s) => s.staleSince !== null && s.hydrationError !== null)
   const loading = useDelayed(items === null && !error && !stale)
+  const history = useCapability().hasMethod('question.history')
+  // A link to a question opens it where it waits.
+  const tab = useStore((s) => (s.route.name === 'needs-you' && s.route.params.tab === 'history' && !s.route.params.question ? 'history' : 'waiting'))
+  const identity = useStore((s) => s.identityKey)
+  const navigate = useStore((s) => s.navigate)
+  const list = (
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
+      <div className="mb-3 empty:hidden"><SysboxNudge /></div>
+      {stale && items === null && <SavedNeeds />}
+      {error && !bannerError && (
+        <Callout
+          tone="failed"
+          role="alert"
+          title="Could not read what needs you"
+          className="mb-3"
+          actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
+        >
+          {error}
+        </Callout>
+      )}
+      {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
+      {superAdmin && edgeError && !stale && (
+        <Callout
+          tone="failed"
+          role="alert"
+          title={edge ? "Showing the last answer: reading the server's edge again failed" : "Could not read the server's edge"}
+          className="mb-3"
+          actions={<Button size="sm" variant="secondary" onClick={() => void loadEdge(useStore, api).catch(() => undefined)}>Retry</Button>}
+        >
+          {edgeError}
+        </Callout>
+      )}
+      {edge && <div className="mb-3"><EdgeNoticeCard need={edge} /></div>}
+      {(merges.length > 0 || devices.length > 0) && (
+        <ul aria-label="Approvals" className="mb-3 flex flex-col gap-3">
+          {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
+          {devices.map((need) => <li key={need.device.id}><DeviceCard need={need} /></li>)}
+        </ul>
+      )}
+      {loading && (
+        <div aria-label="Loading" className="flex flex-col gap-3">
+          <Skeleton className="h-32 rounded-panel" />
+          <Skeleton className="h-32 rounded-panel" />
+        </div>
+      )}
+      {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && devices.length === 0 && !edge && !(superAdmin && edgeError) && (
+        <EmptyState
+          title="Nothing needs you"
+          className="py-10"
+          action={history && <Button variant="link" onClick={() => navigate('needs-you', { tab: 'history' })}>See past questions</Button>}
+        >
+          Requests from your sessions, devices and sign-in merges show up here.
+        </EmptyState>
+      )}
+      <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
+      {asks.length > 0 && (
+        <ul aria-label="Needs you" className="flex flex-col gap-3">
+          {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
+        </ul>
+      )}
+      {went.length > 0 && (
+        <section aria-labelledby="needs-you-went-ahead" className="mt-6">
+          <SectionLabel as="h2" id="needs-you-went-ahead" className="px-1 pb-1">
+            Went ahead on their default · {went.length}
+          </SectionLabel>
+          <ul className="flex flex-col gap-3">{went.map((item) => <AskCard key={item.question!.id} item={item} wentAhead focused={item.question!.id === focus} />)}</ul>
+        </section>
+      )}
+      {done.length > 0 && (
+        <section aria-labelledby="needs-you-finished" className="mt-6">
+          <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
+            Finished: review the result · {done.length}
+          </SectionLabel>
+          <ul>{done.map((item) => <FinishedRow key={item.run_id} item={item} />)}</ul>
+        </section>
+      )}
+    </div>
+  )
   return (
     <div className="flex h-full min-w-0 flex-col">
       {!mobile && <Feed />}
       <ViewHeader title="Needs you" />
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
-        <div className="mb-3 empty:hidden"><SysboxNudge /></div>
-        {stale && items === null && <SavedNeeds />}
-        {error && !bannerError && (
-          <Callout
-            tone="failed"
-            role="alert"
-            title="Could not read what needs you"
-            className="mb-3"
-            actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
-          >
-            {error}
-          </Callout>
-        )}
-        {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
-        {superAdmin && edgeError && !stale && (
-          <Callout
-            tone="failed"
-            role="alert"
-            title={edge ? "Showing the last answer: reading the server's edge again failed" : "Could not read the server's edge"}
-            className="mb-3"
-            actions={<Button size="sm" variant="secondary" onClick={() => void loadEdge(useStore, api).catch(() => undefined)}>Retry</Button>}
-          >
-            {edgeError}
-          </Callout>
-        )}
-        {edge && <div className="mb-3"><EdgeNoticeCard need={edge} /></div>}
-        {(merges.length > 0 || devices.length > 0) && (
-          <ul aria-label="Approvals" className="mb-3 flex flex-col gap-3">
-            {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
-            {devices.map((need) => <li key={need.device.id}><DeviceCard need={need} /></li>)}
-          </ul>
-        )}
-        {loading && (
-          <div aria-label="Loading" className="flex flex-col gap-3">
-            <Skeleton className="h-32 rounded-panel" />
-            <Skeleton className="h-32 rounded-panel" />
+      {history ? (
+        <Tabs value={tab} onValueChange={(value) => navigate('needs-you', value === 'history' ? { tab: 'history' } : {})} className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 border-b border-seam px-3">
+            <TabsList aria-label="Needs you view">
+              <TabsTrigger value="waiting">Waiting</TabsTrigger>
+              <TabsTrigger value="history">Past questions</TabsTrigger>
+            </TabsList>
           </div>
-        )}
-        {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && devices.length === 0 && !edge && !(superAdmin && edgeError) && <EmptyState title="Nothing needs you" className="py-10">Requests from your sessions, devices and sign-in merges show up here.</EmptyState>}
-        <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
-        {asks.length > 0 && (
-          <ul aria-label="Needs you" className="flex flex-col gap-3">
-            {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
-          </ul>
-        )}
-        {went.length > 0 && (
-          <section aria-labelledby="needs-you-went-ahead" className="mt-6">
-            <SectionLabel as="h2" id="needs-you-went-ahead" className="px-1 pb-1">
-              Went ahead on their default · {went.length}
-            </SectionLabel>
-            <ul className="flex flex-col gap-3">{went.map((item) => <AskCard key={item.question!.id} item={item} wentAhead focused={item.question!.id === focus} />)}</ul>
-          </section>
-        )}
-        {done.length > 0 && (
-          <section aria-labelledby="needs-you-finished" className="mt-6">
-            <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
-              Finished: review the result · {done.length}
-            </SectionLabel>
-            <ul>{done.map((item) => <FinishedRow key={item.run_id} item={item} />)}</ul>
-          </section>
-        )}
-      </div>
+          {/* Mounted under Past questions too, so an answer typed on a card survives a look at them. */}
+          <TabsContent value="waiting" forceMount className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">{list}</TabsContent>
+          <TabsContent value="history" className="flex min-h-0 flex-1 flex-col"><History key={identity} /></TabsContent>
+        </Tabs>
+      ) : list}
     </div>
   )
 }

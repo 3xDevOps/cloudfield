@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -289,30 +288,54 @@ func TestLateFilesBesideTheCheckoutsPackLeaveOperationsAlone(t *testing.T) {
 
 // refuseObjectLinks makes every object link fail, as when the server's user
 // may not hard-link a file it does not own, and lowers the cap on copies
-// that take no free disk to one byte, until the test ends. It counts the
-// refusals.
-func refuseObjectLinks(t *testing.T) *atomic.Int64 {
+// that take no free disk to one byte, until the test ends.
+func refuseObjectLinks(t *testing.T) {
 	t.Helper()
-	var refused atomic.Int64
-	linkObject = func(*os.File, string) error {
-		refused.Add(1)
-		return fs.ErrPermission
-	}
+	linkObject = func(*os.File, string) error { return fs.ErrPermission }
 	maxObjectCopyBytes = 1
 	t.Cleanup(func() { linkObject, maxObjectCopyBytes = linkOpenFile, MaxSnapshotInputBytes })
-	return &refused
 }
 
-func TestCheckoutReaderCopiesWhatItCannotLink(t *testing.T) {
+// TestCheckoutReaderSharesNoFileWithTheCheckout reads a checkout with a
+// pack and loose objects, and compares the reader's files with the
+// checkout's.
+func TestCheckoutReaderSharesNoFileWithTheCheckout(t *testing.T) {
 	e, checkout := writeCheckout(t, readerWS, readerRun)
 	runCheckoutGit(t, checkout, "repack", "-adq")
 	putFile(t, filepath.Join(checkout, "new.txt"), "new\n")
-	refused := refuseObjectLinks(t)
+	runCheckoutGit(t, checkout, "add", "new.txt")
 	if err := e.writeSnapshotTreeOnce(t, readerRun, checkout); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	if refused.Load() == 0 {
-		t.Fatal("no object link was refused")
+	store, err := e.snapshotStorePath(readerRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := func(dir string) []os.FileInfo {
+		var infos []os.FileInfo
+		walkErr := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			info, infoErr := d.Info()
+			infos = append(infos, info)
+			return infoErr
+		})
+		if walkErr != nil {
+			t.Fatal(walkErr)
+		}
+		return infos
+	}
+	reader := files(filepath.Join(store, checkoutReaderDir))
+	if len(reader) == 0 {
+		t.Fatal("the reader holds no file")
+	}
+	for _, own := range files(filepath.Join(checkout, ".git", "objects")) {
+		for _, read := range reader {
+			if os.SameFile(own, read) {
+				t.Fatalf("the reader's %s is the checkout's %s", read.Name(), own.Name())
+			}
+		}
 	}
 	patch, err := e.RunPatch(t.Context(), readerRun, PatchRequest{})
 	if err != nil || !strings.Contains(patch.Text, "+new") {

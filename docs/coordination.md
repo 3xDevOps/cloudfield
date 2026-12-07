@@ -1602,6 +1602,16 @@ answer**, which sends a late answer. A failed read moves nothing. A
 never its text, tells dashboards to read the list again; a needs-input
 question's answer is announced once its delivery settled.
 
+`question.history` lists the closed questions of the caller's own sessions,
+live, ended or archived, the last closed first, each with its state, the
+option or words it closed with, the member who answered or dismissed it,
+and the connector or Assistant grant it was answered through; **Needs you**
+shows it under **Past questions**. Like the ask items, it covers only
+workspaces the caller reaches that have the setting on now, and only
+sessions the caller reaches in every workspace; a handoff moves a session's
+closed questions to the new owner with its open ones. It reads one page on `idx_questions_closed` and
+that page's sessions in one more query.
+
 The board's **Answer** on a session with a question, the session's header and
 a tapped question push open Needs you at the question
 (`/?page=needs-you&id=<question-id>`).

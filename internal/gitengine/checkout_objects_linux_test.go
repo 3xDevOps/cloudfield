@@ -343,7 +343,7 @@ func TestACommitChecksObjectsPackedWhileAFolderIsListed(t *testing.T) {
 					t.Fatalf("git hash-object: %v", hashErr)
 				}
 				id = strings.TrimSpace(string(out))
-				putUnder(t, checkout, id, false)
+				putUnder(t, checkout, id, true)
 				runCheckoutGit(t, checkout, "update-index", "--add", "--info-only", "--cacheinfo", "100644,"+id+",held.txt")
 				runCheckoutGit(t, checkout, "update-index", "--skip-worktree", "held.txt")
 			}

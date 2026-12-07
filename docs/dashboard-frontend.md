@@ -433,6 +433,16 @@ top to bottom:
    upstream. One call runs at a time, and after one fails the panel makes no
    more until the workspace changes or the panel is reopened. Nothing is
    shown; the launch reports a source that cannot be fetched.
+   **Needs you** (`needs-you-button.tsx`) sits between **New session** and
+   the **Assistant** button, for every member whose gateway has
+   `attention.list`, so a member who cannot launch keeps the row for it. It
+   is a square bell icon button like the **Assistant** button. A corner
+   badge, drawn as the phone tab bar's, carries the count the Needs you group
+   below shows ("99+" past 99), and nothing at zero, so the row never changes
+   width; its name is "Needs you, N waiting". It opens the `needs-you` route
+   and is current there (`aria-current="page"`, selection fill), where
+   pressing it again does nothing. While the sidebar is hidden it sits in the
+   top bar's first row, before the **Assistant** button.
 3. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
    **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
@@ -460,9 +470,9 @@ top to bottom:
    `aria-current="page"`; a workspace's own page keeps **Manage workspaces**
    current. Gates come from `src/lib/surfaces.ts`, which also feeds the
    palette's Navigate group; its `palette` entry (Members › Devices) is
-   reached from the palette only, and its `link` entries
-   (the board's Needs you; Onboarding, opened from **Settings › General ›
-   Setup guide**) only from a link.
+   reached from the palette only, and its `link` entry
+   (Onboarding, opened from **Settings › General › Setup guide**) only from
+   a link.
 5. **One update notice row** when a server, CLI or desktop update exists, for
    example "Server 0.5.3 is available · Update"; see
    [Update prompts](#update-prompts).
@@ -625,7 +635,8 @@ square left corners, so the bar meets the selected fill; the selected row
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
 Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
 **Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
-(once the member saved a Linear key) in `nav` "Main navigation". The
+(once the member saved a Linear key) in `nav` "Main navigation", then,
+while the sidebar is hidden, the **Needs you** and **Assistant** buttons. The
 Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
 at its right end, before the desktop
 window controls. The tag is the release `server.info`'s `server_version` is
@@ -807,6 +818,39 @@ refuse with `-32003`. Any other refusal shows the server's error on the card.
 Below the cards, **Finished: review the result** lists the `ready` items as
 plain rows. They never count toward the badge and have no Mark complete;
 opening one opens the session.
+
+On a gateway with `question.history` the page has two tabs under its header:
+**Waiting**, everything above, and **Past questions** (`history.tsx`), which
+holds questions only, not command, device or merge approvals. **Waiting**
+carries no count, since the **Needs you** button counts sessions, not
+requests. The tab is the route's `tab` param
+(`/?page=needs-you&tab=history`), so Back and a reload keep it; a link with
+a question id opens **Waiting**. An empty **Waiting** offers **See past
+questions**. **Past questions** reads `question.history` when it opens and
+again on each `run.question` event while it shows: the closed questions of
+the viewer's sessions, newest closed first, under day headings (Today,
+Yesterday, then the date, with the year only outside the current one). Each entry has the agent's glyph; a muted line with the session's
+title, which opens the session, and when the question closed, relative
+under Today and the clock time under any other day; the question's text,
+clamped to three lines with **Show more**; and one line, led by a status
+dot, on what was decided: "You answered: <label>" (another member's name
+for theirs, the words for an answer in words, "through <name>" with the
+server's `answered_through`, a connector or the Assistant's grant); an
+answer after the default, with the default it took; "Went ahead on its
+default: <label>"; who dismissed it; "Not answered here: the session got a
+prompt or reported again" for a superseded one; any other state as the
+server names it. "Its pick: <label>" follows, muted, when the session
+picked otherwise. An answer has the done tone, a default the held tone,
+and a question closed without an answer the closed tone. There are no
+answer buttons. **Load more** reads the page after the last one's `next`,
+and a read on an event keeps the older pages already loaded, less any
+question the fresh page moved up. Two skeletons show while the first page
+loads; a failed read is a failed-tone callout, "Could not read past
+questions", with the server's error and **Retry**, and a server that
+answers `-32601` gets "This server does not keep past questions" with the
+server's error and "Update the server to see them." A read that answers
+after the member or server changed is dropped. A gateway without
+`question.history` shows the page as one list, without tabs.
 
 ### Phone session
 
@@ -3941,6 +3985,20 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
+An ended session with a branch Cloudfield has not published
+(`publish_refusals`) gets a **Branch not published** box per branch under
+the header (`components/unpublished-branches.tsx`). It names what happened:
+a failed commit, a failed publish of a named commit, the bound's refusal with
+the command that raises it, a member who moved or deleted the branch, or a
+checkout the server keeps. Git's error of a failed one, and the server's
+for a kept checkout, is plain text in a wrapped monospace block. A box whose
+entry has `retry` has **Publish again** for whoever may close the session
+(`allowed('kill', …)`); one without says the entry's `retry_reason`
+instead. **Publish again** calls `run.republish`: while it runs every box's button is disabled
+and the pressed one reads **Publishing…**; its answer replaces the boxes, and
+a refusal shows under the pressed button as `Publish again failed: <error>`.
+A timeline note that a branch's outcome changed re-reads the session.
+
 The actions, in order:
 
 1. The state's one primary action, filled in the focused tile and secondary
@@ -4257,7 +4315,10 @@ the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
 A snapshot with `not_current` replaces the bar with one `state-failed` line,
 "Diff not current since 14:02: " and the server's error, beside **Review**,
-until a snapshot succeeds; the phone header's Changes tab says "not current"
+until a snapshot succeeds; under it, `not_current.reported`, the error a
+session's VM gave for its failed snapshot, follows "Reported by the
+session:" as plain text in muted monospace in its own element (`SessionReported`). The phone
+header's Changes tab says "not current"
 in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout; a
 failed read shows the server's error with **Retry**. Conversation rows carry no file lists: each edit's diff stays in its edit step.
@@ -5003,8 +5064,10 @@ its length ("2h idle"); history before the first held item is a hatched
 updated once a minute. While the session is live the axis keeps headroom and
 steps through a ladder of round lengths, as does a zoom to a running span; a
 line and dot mark now, moving each second on the server's clock
-(`serverOffset`), and the list follows new rows at its end until you
-scroll; **Jump to now** returns. Bars are placed through CSS variables on
+(`serverOffset`). While the list is scrolled to its end it stays there
+as rows arrive, also those that land inside a running subagent or above
+the subsessions, and as the stats or notices above it grow; scrolling up, or opening a row that pushes the end out
+of view, stops that, and **Jump to now** returns. Bars are placed through CSS variables on
 the list (`--trace-origin`, `--trace-scale`, `--trace-now`), so a zoom or a
 scale step glides; the first layout after opening does not. A tool call's bar is accent; running, failed, stopped and waiting bars
 take those state tones; a turn's or subagent's bar packs its model time and
@@ -5035,9 +5098,13 @@ the step; for a wait still open, focuses the docked request), **Open subsession*
 While earlier history is not held, the view reads up to 5 older pages
 (`run.acp.history`, 1,000 items each), then leaves **Load earlier**. Expired
 history reads "History before 14:02 expired on the server." and a failed
-page shows its error with **Retry**. Below 561px the rows stack: the name
-and duration, then the bar on its own line. The view is not offered for a
-Standard session, which has no turns or timed tool calls.
+page shows its error with **Retry**. Below 561px each row stays one line:
+the time column narrows to 28% of the view (104 to 168px) and each row's
+duration sits beside its name. That axis labels only ticks inside it, at
+least two across the whole session (a zoom may fit one), and leaves breaks
+as bands; a failed status history read shows its whole error above the
+list. The view is not offered for a Standard session,
+which has no turns or timed tool calls.
 
 ### Terminal view
 
@@ -5658,8 +5725,11 @@ both what it renders and the overlap set the conflict chips read.
   server's error and "The changes below are from the last diff that
   loaded."; the next snapshot or **Refresh** asks again. While the newest
   `run.diff` carries `not_current`, a `failed` `Callout` above the patch
-  says "Diff not current since 14:02: " and the server's error; the next
-  snapshot that succeeds removes it. The view learns of one from before the
+  says "Diff not current since 14:02: " and the server's error, then the
+  session's own report as in the changes bar; the next snapshot that
+  succeeds removes it. Meanwhile the toolbar's file count ends in "as of
+  13:58", the server's time on the newest `run.diff` that was current.
+  The view learns of one from before the
   page loaded from the checkpoint read below. One fetch per
   session is in flight at a time, even across a remount of the view. A stored
   patch over 1 MiB is not re-fetched on a snapshot, so a reader is never
