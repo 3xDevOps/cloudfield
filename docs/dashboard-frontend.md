@@ -1734,7 +1734,8 @@ Removal also repairs the selection and open route before any refresh awaits.
   arrives as `data.refusal` on the gateway's `503`, and `refusalHop` in
   `src/store/sync.ts` maps its `kind` to a class, never its wording:
   `edge-server` (the edge holds no live registration for the server id;
-  `cloudfield-server edge status` on that host reports the server's side of the
+  `cfd-server edge status` (`cloudfield-server` where `cfd-server` is not
+  found) on that host reports the server's side of the
   same connection and can disagree), `edge-not-claimed` (the edge
   recorded the server's owner, and the server has not applied the claim to
   its live connection yet; says to retry), `edge-refused`
@@ -2744,7 +2745,7 @@ device as. It is read at hydration, on each `member.device` event (published
 under the workspace id `server`, so the event's unknown workspace does not
 drop it), and whenever the tab returns to the foreground or the browser
 comes back online, which catches a failed read and an approval made with
-`sudo cloudfield-server device approve`, which publishes no event:
+`sudo cfd-server device approve`, which publishes no event:
 
 | Device | Who it needs | Reason line | Actions |
 | --- | --- | --- | --- |
@@ -8912,7 +8913,7 @@ Categories:
   history retain their existing lifecycle.
 - **Machines**, when the server answers `server.capacity`
   (`machines.tsx`): one section per machine, today the one the server runs
-  on, with figures in GiB as `cloudfield-server status` prints them.
+  on, with figures in GiB as `cfd-server status` prints them.
   - **Can a session launch now?** says when the figures were read and
     whether a launch would start or be refused, or `Not known` when a
     memory stall could not be read, and why: what could not be
@@ -8974,7 +8975,7 @@ Categories:
     and keeps the last figures, saying they are from the last good read.
 
   - **Hosts.** A host is a machine that joined the server with
-    `cloudfield-server host join` to run its session VMs. When the server
+    `cfd-server host join` to run its session VMs. When the server
     answers `host.list` (`hosts.tsx`), the page reads it on the same
     schedule as `server.capacity`. With no host, and no failed read of
     them, the page is exactly the one above; so is it when `host.list`
@@ -9444,7 +9445,7 @@ id and the host key fingerprint `edge.hostkey` read, and links only on **Link
 and pin**, because that id comes from the edge. Opened from Settings > This computer > **Link another server**, the step
 starts on this picker with a server already linked; linking a server makes it the default and keeps the
 previous default as a saved server named by its server id, or by its address where it was linked by address. **Claim
-or invite link** takes the claim link or code `cloudfield-server setup` printed
+or invite link** takes the claim link or code `cfd-server setup` printed
 and refuses a claim link naming another edge than the one signed in; a join
 link pasted there opens the Join panel below. It shows below the server
 list; **Other ways to link** holds **Server id from your admin**, which the
@@ -10532,7 +10533,7 @@ and a real touch device are checked by hand. Give the server a dashboard port
 and restart it:
 
 ```sh
-sudo cloudfield-server config set web-port 443
+sudo cfd-server config set web-port 443
 sudo systemctl restart cloudfield-server
 ```
 

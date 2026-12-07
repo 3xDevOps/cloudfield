@@ -226,8 +226,10 @@ descends from (`ghcr.io/3xdevops/aether-standard:v0.7.1-beta.1` for
 Browser tab needs `aether/browser:test`, which the server never pulls, and
 fails with `runtime: image aether/browser:test is built locally and is
 missing from the daemon` until you run `make browser-image` on the target or
-`sudo cloudfield-server config set browser-image ghcr.io/3xdevops/aether-browser:<tag>`
-and restart.
+`sudo cfd-server config set browser-image ghcr.io/3xdevops/aether-browser:<tag>`
+and restart. The server links `cfd-server` beside its binary when systemd
+starts it; where `cfd-server` is not found, type `cloudfield-server`, the same
+command.
 
 ### On a server that runs a release
 
@@ -261,7 +263,7 @@ A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older
 release.
 
-Once a newer release exists, `sudo cloudfield-server update` and the dashboard's
+Once a newer release exists, `sudo cfd-server update` and the dashboard's
 server update prompt offer it, and installing it replaces your dev build and
 the `aether` beside it. Nothing installs on its own: the server only checks,
 about every six hours. Add `CLOUDFIELD_NO_UPDATE_CHECK=1` to
@@ -271,7 +273,7 @@ If the server has data you want to keep, copy its data directory while it is
 stopped, then deploy:
 
 ```sh
-sudo cloudfield-server config show              # the data-dir row
+sudo cfd-server config show              # the data-dir row
 sudo systemctl stop aether-server
 backup=/var/lib/aether.bak-$(date +%Y%m%d-%H%M%S)
 sudo cp -a /var/lib/aether "$backup"
@@ -289,8 +291,8 @@ CLI and desktop app follow their default linked server
 ([docs/install.md](docs/install.md#release-channel)):
 
 ```sh
-sudo cloudfield-server update --channel nightly --yes
-sudo cloudfield-server update
+sudo cfd-server update --channel nightly --yes
+sudo cfd-server update
 ```
 
 For a `main` commit that is not in a nightly yet, build it yourself:
@@ -317,7 +319,7 @@ gh run download <run-id> --name binaries-go --dir cloudfield-main
 On the server, if your branch added no migration:
 
 ```sh
-sudo cloudfield-server update --version <tag>
+sudo cfd-server update --version <tag>
 ```
 
 `<tag>` is the release your build descends from or a newer one. The update
@@ -917,7 +919,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
    `gh variable set NIGHTLY_ENABLED` ([Nightlies](#nightlies)). The first
    nightly is `v0.9.0-nightly.1`, build 2. Run the prune dry run, then set
    `NIGHTLY_PRUNE_ENABLED`. Turn them off with `gh variable delete`.
-10. **Point the project's own server at nightly:** `sudo cloudfield-server update
+10. **Point the project's own server at nightly:** `sudo cfd-server update
    --channel nightly --yes` on it.
 
 <details>

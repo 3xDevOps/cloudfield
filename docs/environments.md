@@ -93,8 +93,11 @@ reused tag such as `:latest` also needs `docker pull` on the host, except with
 it, so only a new tag or digest reaches VMs.
 
 ```sh
-sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server
+sudo cfd-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server
 ```
+
+Where `cfd-server` is not found, type `cloudfield-server`, the same command
+([Old names](install.md#old-names)).
 
 ## Install tools in your environment
 
@@ -358,12 +361,12 @@ needs no `--privileged` and no host Docker socket, so `docker run`,
 `docker build` and `docker compose up` work as on a laptop.
 
 An admin turns it on with the **Install** button under **Settings → Server**
-(admins only), by accepting the Docker-inside-sessions question in `cloudfield-server
+(admins only), by accepting the Docker-inside-sessions question in `cfd-server
 setup`, or on the server host:
 
 ```sh
-sudo cloudfield-server sysbox install
-cloudfield-server sysbox status     # prints on or off
+sudo cfd-server sysbox install
+cfd-server sysbox status     # prints on or off
 ```
 
 The host must be Ubuntu or Debian on amd64 or arm64, run Docker, and have Linux
@@ -376,7 +379,7 @@ nothing with `Docker inside sessions is unavailable on this host: <reason>`.
 Sysbox. Any other value names a runtime registered in Docker. To opt out:
 
 ```sh
-sudo cloudfield-server config set container-runtime runc
+sudo cfd-server config set container-runtime runc
 sudo systemctl restart cloudfield-server
 ```
 
@@ -408,7 +411,7 @@ How the boundary differs from the host is in
 ## Resource limits and launch admission
 
 Each new session and environment gets a ceiling on CPU, memory and
-processes. An admin changes the defaults with `cloudfield-server serve` flags:
+processes. An admin changes the defaults with `cfd-server serve` flags:
 
 | Flag | Default (`0`) | What it limits |
 | --- | --- | --- |
@@ -417,7 +420,7 @@ processes. An admin changes the defaults with `cloudfield-server serve` flags:
 | `--run-pids` | 4096 | Processes and threads |
 
 ```sh
-sudo cloudfield-server config set run-memory 12884901888   # 12 GiB
+sudo cfd-server config set run-memory 12884901888   # 12 GiB
 ```
 
 An admin can also set the limits from **Settings → Server → Session limits**,
@@ -500,15 +503,15 @@ This is work in progress; [the plan](plans/2026-11-13-microvm-sessions.md)
 lists what is still to come.
 
 ```sh
-sudo cloudfield-server config set session-runtime vm
-sudo cloudfield-server vm install
+sudo cfd-server config set session-runtime vm
+sudo cfd-server vm install
 sudo systemctl restart cloudfield-server
 ```
 
 The server must run as root: it starts each VM in a systemd unit and sets up
 its network, and it removes the files sessions leave behind itself rather than
 through a root container. The host needs `/dev/kvm` and systemd, besides
-Docker; `cloudfield-server vm install` checks for KVM and installs the rest: Cloud
+Docker; `cfd-server vm install` checks for KVM and installs the rest: Cloud
 Hypervisor, the tools VM disks and the VM firewall need, and the release's
 guest kernel at `/usr/local/lib/aether/vmlinux` (`--vm-kernel`, config key
 `vm-kernel`, names another path, which needs the options in

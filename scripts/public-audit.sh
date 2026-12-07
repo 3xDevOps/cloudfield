@@ -192,7 +192,6 @@ stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve 
 stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether ' # git: the remote is named aether in every linked checkout
 # A program's name before its version:
 stays '(internal/edge/relay/http\.go|docs/(connectors|edge)\.md)' 'runs aether-server (\%s|<version>), which (has no MCP endpoint|does not serve the connector)' # a person reading the edge's refusal: the version that server runs
-stays 'docs/edge-retire\.md' '`aether-server <version> \(<commit>\)`\. The last command' # an admin comparing status's version line
 
 # The name Aether stands alone when no letter, digit or underscore touches
 # it, when underscores that touch it lead to the line's edge or another

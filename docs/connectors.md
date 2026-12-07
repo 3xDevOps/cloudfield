@@ -79,8 +79,10 @@ code` line:
 ```
 
 The URL is the same for both apps and every server enrolled at the same
-address of the edge. On the server, `sudo cloudfield-server edge status` also
-prints it while the server is connected. Before edge protocol 3, and for a
+address of the edge. On the server, `sudo cfd-server edge status` also
+prints it while the server is connected; where `cfd-server` is not found,
+type `cloudfield-server`, the same command
+([Old names](install.md#old-names)). Before edge protocol 3, and for a
 member with no GitHub account linked, it is the server's own URL at that address,
 `<edge-url>/mcp/<server id>`. The code works once, within 10
 minutes. Running `cfd mcp` again replaces a code you have not used.
@@ -282,7 +284,7 @@ nobody. [edge.md](edge.md#mcp-connectors) has the details.
 The sign-in page lists a server only to the GitHub accounts bound to its
 members. So the app and `cfd mcp` show the universal URL only to a member with a
 GitHub account bound, and `<edge>/mcp/<server id>` to one with only a member
-SSH key or tailnet login. `sudo cloudfield-server edge status` prints the
+SSH key or tailnet login. `sudo cfd-server edge status` prints the
 server's own URL, and the universal URL while the server is connected at
 edge protocol 3 or later.
 
@@ -1188,15 +1190,15 @@ The server also keeps a durable audit history of:
 - account shares and revocations, member approvals, removals and role changes,
   device approvals and revocations, edge sign-in removals, member merge
   acceptances, and Slack link codes and unlinks, however they were made;
-  a device approved with `cloudfield-server device approve` or
-  `cloudfield-server device review` on the server is written to the
+  a device approved with `cfd-server device approve` or
+  `cfd-server device review` on the server is written to the
   database directly and is not recorded
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
 - changes to a [host](security.md#hosts): `host.set`, `host.remove`,
   `host.workspace.set` and `host.member.set`, however they were made;
-  `cloudfield-server host remove` on the server writes the database
+  `cfd-server host remove` on the server writes the database
   directly and is not recorded
 - [added logins](agents.md#several-logins): `agent.login.rename` and
   `agent.login.remove`, and `agent.login.added` when a sign-in adds its
@@ -1282,10 +1284,13 @@ with `cfd mcp revoke`.
 ## Troubleshooting
 
 `cfd mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
+A server names its own command and unit in them as its host has them:
+`cfd-server` where that link is installed, and `aether-server` from an
+older release, such as v0.10.0.
 
 | Message | Fix |
 | --- | --- |
-| `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart aether-server` | Turn the edge on |
+| `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart cloudfield-server` | Turn the edge on |
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
 | `connector.code needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device "<label>", which is registered` | An admin approves your device, or run `cfd mcp` from an approved one |
 | `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
@@ -1298,7 +1303,7 @@ A tool call can fail with:
 | `<method> needs the <scope> scope, which <client> connector <id> was not granted; ...` | Select **Reconnect** next to the connector and check the box the message names |
 | `<method>: <client> connector <id> cannot call this method; ...` | No connector can. Use the app or the CLI |
 | `503 this server already has 8 MCP connector requests in progress through the edge; retry shortly` | 8 calls to the server were in progress for the 15 seconds this one waited, or 16 others were already waiting. Call again after the `Retry-After` seconds; if it persists, the edge's log and `aether_edge_refusals_total{reason="MCP connection limit"}` show it ([edge.md](edge.md#monitoring)) |
-| `503 server is not connected to the edge` | The server is down or cannot reach the edge; an admin runs `sudo cloudfield-server edge status`. For 30 seconds after the edge sees the server's control channel end, it holds up to 16 calls and sends them to the server once it is back, so a quick restart does not fail them. A host that drops off the network without closing the channel is noticed only after 60 seconds of silence. If the client marks the connector failed, reconnect it (in Claude Code, `/mcp`) |
+| `503 server is not connected to the edge` | The server is down or cannot reach the edge; an admin runs `sudo cfd-server edge status`. For 30 seconds after the edge sees the server's control channel end, it holds up to 16 calls and sends them to the server once it is back, so a quick restart does not fail them. A host that drops off the network without closing the channel is noticed only after 60 seconds of silence. If the client marks the connector failed, reconnect it (in Claude Code, `/mcp`) |
 
 On the page that opens when you connect:
 

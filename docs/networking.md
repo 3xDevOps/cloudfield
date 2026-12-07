@@ -48,7 +48,8 @@ or invite code.
 
    Give your team the name it prints, such as `my-server.tailnet-name.ts.net`.
 
-2. Run `sudo cloudfield-server setup` ([install.md](install.md#first-boot)). It
+2. Run `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
+   `sudo cloudfield-server setup` where `cfd-server` is not found. It
    finds tailscaled, names its tailnet and asks `Use Tailscale to reach this
    server`. Enter answers yes; no turns tailnet sign-in off. Setup ends by
    printing the host name to link to.
@@ -111,7 +112,7 @@ while tailscaled is down.
 | Message on the client | What happened |
 | --- | --- |
 | `tailnet identity unavailable; key authentication required` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections |
-| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cloudfield-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cloudfield-server config set tailnet-require-key false`, then `sudo systemctl restart cloudfield-server` |
+| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cfd-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cfd-server config set tailnet-require-key false`, then `sudo systemctl restart cloudfield-server` |
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
@@ -136,13 +137,13 @@ tailscaled checks none of this, as for members.
 An edge is a relay on the public internet. The server and the client both dial
 out to it, so neither needs an open port, a tailnet or a copied SSH key, and
 people sign in with GitHub. The project runs one at
-`https://edge.cloudfield.ai`. `cloudfield-server setup` turns it on when the host has
+`https://edge.cloudfield.ai`. `cfd-server setup` turns it on when the host has
 no tailscaled or you answer no to its tailnet question. You can also
 [run your own](edge.md#running-your-own-edge).
 
 ```sh
 cfd login                        # sign in with GitHub; --json prints the address and code as JSON
-cfd link --claim '<claim link>'  # the owner, with the claim link or code cloudfield-server setup printed
+cfd link --claim '<claim link>'  # the owner, with the claim link or code cfd-server setup printed
 cfd link '<invite link>'         # anyone an admin invited, with the link the admin sent
 cfd status                       # what this computer is linked to, and the next step
 ```
@@ -271,15 +272,15 @@ console, DNS page), and root or the tailscaled operator to fetch the
 certificate. Plain HTTP is never offered. Turn it on:
 
 ```sh
-sudo cloudfield-server config set web-port 443
+sudo cfd-server config set web-port 443
 sudo systemctl restart cloudfield-server
 ```
 
 Any device on the tailnet then opens the server's MagicDNS name, already signed
 in, with no token or install: `https://my-server.tailnet-name.ts.net/` (other
 ports append `:<port>`). `web-port` defaults to `0`, SSH only.
-`cloudfield-server setup` offers `443` after you answer yes to its tailnet
-question, and `cloudfield-server install --web-port 443` sets it without questions.
+`cfd-server setup` offers `443` after you answer yes to its tailnet
+question, and `cfd-server install --web-port 443` sets it without questions.
 
 Requests are identified by the same tailnet lookup as SSH, on every request
 with no session or token. The joining, approval and role rules above apply, and
@@ -493,7 +494,7 @@ login and a tagged node has none` (tagged nodes use a key over SSH), or `503`
 not on the tailnet).
 
 `web-port` is off by default because it needs tailscaled, MagicDNS and HTTPS
-certificates that an existing install may lack. On a fresh config `cloudfield-server
+certificates that an existing install may lack. On a fresh config `cfd-server
 setup` checks that tailscaled answers, that HTTPS certificates are on, that the
 host holds its tailnet addresses (tailscaled with `--tun=userspace-networking`
 does not) and that nothing listens on port 443. If a check fails it offers `0`
