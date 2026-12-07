@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -124,6 +125,85 @@ func TestRefusedStopForParentAtAdmissionLetsTheLaunchFinish(t *testing.T) {
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 	if got := e.git.commitsFor(run.ID); len(got) != 0 {
+		t.Fatalf("commits = %v, want none", got)
+	}
+}
+
+// handoffAfterStop is a parent's stop of the one active run, which a
+// handoff then detaches from the parent.
+func handoffAfterStop(t *testing.T, e *testEnv) func() {
+	return func() {
+		active, err := e.db.ListActiveRuns(t.Context())
+		if err != nil || len(active) != 1 {
+			t.Errorf("active sessions = %v, %v; want the launching run", active, err)
+			return
+		}
+		handedOff := false
+		if err := e.sched.StopForParent(t.Context(), active[0].ID, "run-parent", func() error {
+			if handedOff {
+				return errors.New("handed off meanwhile")
+			}
+			return nil
+		}); err != nil {
+			t.Errorf("stop for parent: %v", err)
+		}
+		handedOff = true
+	}
+}
+
+// A parent's stop recorded while its child is admitted, or while its child
+// provisions, ends the launch only if the child is still the parent's when
+// the stop would end it; a handoff in between lets the launch go on.
+func TestStopForParentHandedOffBeforeItEndsTheLaunch(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"admission", "container create"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			var opts domain.LaunchOptions
+			if at == "admission" {
+				opts.Admitted = handoffAfterStop(t, e)
+			} else {
+				e.rt.createHook = handoffAfterStop(t, e)
+			}
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, opts)
+			if err != nil {
+				t.Fatalf("launch of a child handed off after its parent's stop: %v", err)
+			}
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			if got := e.git.commitsFor(run.ID); len(got) != 0 {
+				t.Fatalf("commits = %v, want none", got)
+			}
+		})
+	}
+}
+
+// A launch that fails after a parent's stop was recorded and the child was
+// handed off fails on its own: it is not recorded as stopped by the parent
+// and nothing is committed for that stop.
+func TestFailedLaunchHandedOffAfterStopForParentIsNotTheParentsStop(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.rt.createErr = errors.New("no room")
+	var id domain.RunID
+	stop := handoffAfterStop(t, e)
+	admitted := func() {
+		if active, err := e.db.ListActiveRuns(t.Context()); err == nil && len(active) == 1 {
+			id = active[0].ID
+		}
+		stop()
+	}
+	if _, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{Admitted: admitted}); err == nil {
+		t.Fatal("a launch whose container cannot be created succeeded")
+	}
+	r, err := e.db.GetRun(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Status != domain.RunFailed || !strings.Contains(r.Reason, "no room") {
+		t.Fatalf("session = %s (%q), want failed on its own error", r.Status, r.Reason)
+	}
+	if got := e.git.commitsFor(id); len(got) != 0 {
 		t.Fatalf("commits = %v, want none", got)
 	}
 }

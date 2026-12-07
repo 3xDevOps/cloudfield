@@ -94,6 +94,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}()
 	entry.killActor = actor
 	entry.killBy = by
+	entry.killAllowed = allowed
 	workspace, cid, spare := entry.workspaceID, entry.containerID, entry.spare != nil
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist kill flag", "run", run, "error", err)
@@ -135,7 +136,22 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 	pending.killRequested = true
 	pending.killActor = actor
 	pending.killBy = by
+	pending.killAllowed = allowed
 	return nil
+}
+
+// killStandsLocked reports whether the stop recorded on e still ends its
+// launch: a parent's stop is asked again, and one it refuses now is
+// forgotten. The caller holds Scheduler.mu.
+func (e *supervised) killStandsLocked() bool {
+	if !e.killRequested {
+		return false
+	}
+	if e.killAllowed == nil || e.killAllowed() == nil {
+		return true
+	}
+	e.killRequested, e.killActor, e.killBy, e.killAllowed = false, "", "", nil
+	return false
 }
 
 // reconcileActiveDestroyPending admits a durable destroy-pending sidecar for
@@ -894,12 +910,18 @@ func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec cl
 	return s.dismissFinished(ctx, run, spec.actor)
 }
 
-// reportedOnlyRefusalLocked refuses a reportedOnly close of a run that is
+// closeRefusalLocked refuses a close its spec's allowed refuses, and a
+// reportedOnly close of a run that is
 // neither live with its reported success awaiting review nor already
 // completed, as by a concurrent complete, whose acceptance setReview checks.
 // The caller holds s.mu, under which setReview moves the review, and the
 // run's lifecycle lock when it has an owner, under which Relaunch reopens it.
-func (s *Scheduler) reportedOnlyRefusalLocked(ctx context.Context, run domain.RunID, spec closeSpec) error {
+func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, spec closeSpec) error {
+	if spec.allowed != nil {
+		if err := spec.allowed(); err != nil {
+			return err
+		}
+	}
 	if !spec.reportedOnly {
 		return nil
 	}
@@ -984,7 +1006,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 				return nil
 			}
 			s.mu.Lock()
-			err = s.reportedOnlyRefusalLocked(heldCtx, run, spec)
+			err = s.closeRefusalLocked(heldCtx, run, spec)
 			if err == nil {
 				err = s.transitionOutcomeLocked(heldCtx, run, r.WorkspaceID, r.Status, outcome, "closed", actor, spec.cause())
 			}
@@ -1019,7 +1041,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	}
 	defer release()
 	s.mu.Lock()
-	if err := s.reportedOnlyRefusalLocked(ctx, run, spec); err != nil {
+	if err := s.closeRefusalLocked(ctx, run, spec); err != nil {
 		s.mu.Unlock()
 		return err
 	}

@@ -351,10 +351,22 @@ func (s *Service) attached(ctx context.Context, id domain.RunID) (*domain.ChildR
 	return c, nil
 }
 
+// stillAttached is attached's refusal, for the scheduler to ask where it
+// acts on the child.
+func (s *Service) stillAttached(ctx context.Context, id domain.RunID) func() error {
+	return func() error {
+		_, err := s.attached(ctx, id)
+		return err
+	}
+}
+
 // stop cancels a queued child or stops a started one on its parent's say-so.
 func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 	switch c.State {
 	case domain.ChildQueued:
+		if _, err := s.attached(ctx, c.RunID); err != nil {
+			return err
+		}
 		err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "cancelled before it started", domain.ChildQueued)
 		if err == nil {
 			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
@@ -380,10 +392,7 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 		if err != nil {
 			return err
 		}
-		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, func() error {
-			_, err := s.attached(ctx, c.RunID)
-			return err
-		})
+		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
 	}
 	return nil
 }
