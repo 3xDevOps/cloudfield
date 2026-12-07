@@ -12,7 +12,7 @@ import (
 
 // BrowserSharedMemoryBytes is private to each companion, never host IPC. Callers
 // reserve this capacity in addition to the companion's admitted memory budget.
-const BrowserSharedMemoryBytes int64 = 256 << 20
+const BrowserSharedMemoryBytes int64 = 512 << 20
 
 // BrowserRuntime creates the isolated companion; ordinary Runtime methods own
 // start, pause, resume, destruction, and creation-key recovery.

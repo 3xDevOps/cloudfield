@@ -412,7 +412,7 @@ it types one line that points at the inbox, never a message:
    stays in the message. Typed lines and hook-driven sessions get only the
    inbox instruction. Each set of new
    unread messages starts at most one such turn. Hooks stay silent in these sessions
-   (`AETHER_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
+   (`CLOUDFIELD_ENHANCED=1`); see [enhanced-sessions.md](enhanced-sessions.md#mail).
 6. **A Standard Copilot, Gemini or Cursor session gets one typed line.** These
    CLIs have no hook or API that starts a turn, so the server pastes the
    inbox instruction into the agent's terminal as one line and submits it.
@@ -815,15 +815,19 @@ the coordination part of `skill`.
 Inside the container, `skill`, the hooks and the MCP bridge derive the card
 from live `coord.status` and the session's environment: no report lines when the
 capabilities lack `coord.report`, else
-`background` when `AETHER_BACKGROUND=1` (set in every Background container),
-else `interactive`. `AETHER_BACKGROUND=1` also drops answered, needs-input
-and waiting. The waiting line needs `AETHER_ENHANCED=1` or
-`AETHER_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a
+`background` when `CLOUDFIELD_BACKGROUND=1` (set in every Background container),
+else `interactive`. `CLOUDFIELD_BACKGROUND=1` also drops answered, needs-input
+and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
+`CLOUDFIELD_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a
 native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
 `AETHER_ROLE_CARD=1` marks a launch that already carries the card in its
-system prompt, so hooks and the bridge do not repeat it.
+system prompt, so hooks and the bridge do not repeat it;
+`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment. Each of
+the others is also set under its old `AETHER_` name; in a session an older
+server started, only the `AETHER_` name has a value
+([install.md](install.md#old-names)).
 
 Where the instructions go:
 
@@ -890,7 +894,7 @@ available. Message, question, reply, and report bodies read from flags, files,
 or standard input are capped at 4 KiB before a request is sent.
 
 `skill` prints one line with the inbox hook state for this session's agent,
-named by `AETHER_HARNESS`. In an Enhanced session, which gets its mail as a
+named by `CLOUDFIELD_HARNESS`. In an Enhanced session, which gets its mail as a
 session prompt, both print only that hooks are not used. Elsewhere
 `skill --hooks` checks the standard hook
 configuration locations for every agent without changing them. It
@@ -1119,7 +1123,16 @@ current one.
 
 Browser observers receive the latest complete frame when joining an active
 stream, even when the page is static; slow viewers do not queue an image
-history. Resizing to the current width and height preserves the viewport
+history. The companion renders at device pixel ratio 2: a frame's JPEG has up
+to twice the page's width and height, scaled down to fit 2560x1600 pixels,
+while its metadata `width` and `height` stay CSS pixels. A frame that would
+pass the 2 MiB frame limit switches that page's stream to CSS-size images
+until its last viewer leaves. PNGs from `browser screenshot` stay at CSS size.
+Chromium encodes up to 20 frames a second: the companion acknowledges frames
+50 ms apart, never waiting on a slow viewer. Each viewer gets the newest frame
+at most once per 50 ms; frames large enough to pass 3 MiB a second at that
+rate come less often, down to one per 100 ms.
+Resizing to the current width and height preserves the viewport
 identity and cached frame. A changed viewport fences out old-geometry frames
 before Chromium renders its replacement, then restarts an active screencast so
 a static page still streams a frame at the new size. On controller release,
@@ -1601,6 +1614,16 @@ answer**, which sends a late answer. A failed read moves nothing. A
 `run.question` event, carrying the question id and state and
 never its text, tells dashboards to read the list again; a needs-input
 question's answer is announced once its delivery settled.
+
+`question.history` lists the closed questions of the caller's own sessions,
+live, ended or archived, the last closed first, each with its state, the
+option or words it closed with, the member who answered or dismissed it,
+and the connector or Assistant grant it was answered through; **Needs you**
+shows it under **Past questions**. Like the ask items, it covers only
+workspaces the caller reaches that have the setting on now, and only
+sessions the caller reaches in every workspace; a handoff moves a session's
+closed questions to the new owner with its open ones. It reads one page on `idx_questions_closed` and
+that page's sessions in one more query.
 
 The board's **Answer** on a session with a question, the session's header and
 a tapped question push open Needs you at the question
@@ -2121,7 +2144,7 @@ Background sessions, and Standard sessions of other agents, are not held.
 `run.report` carries the agent's last message in one case: the turn end of a
 Standard subsession, which the server forwards to its parent as the
 provisional report ([subsessions](#subsessions)). The server sets
-`AETHER_SUBSESSION=1` in the container of a session another session started.
+`CLOUDFIELD_SUBSESSION=1` in the container of a session another session started.
 Only there does a Claude Code `Stop` hook's `run.report` carry `last_message`,
 the first 4 KiB of the payload's `last_assistant_message`. For a stop that was
 held, the server forwards the held stop's message, not the one that follows

@@ -66,7 +66,7 @@ or invite code.
 
 > [!WARNING]
 > The server looks for the tailscaled socket once, at startup. Start
-> Tailscale before the server, and run `sudo systemctl restart aether-server`
+> Tailscale before the server, and run `sudo systemctl restart cloudfield-server`
 > if you add it later. Without it the server accepts SSH keys only.
 
 ### Who is let in
@@ -111,7 +111,7 @@ while tailscaled is down.
 | Message on the client | What happened |
 | --- | --- |
 | `tailnet identity unavailable; key authentication required` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections |
-| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cloudfield-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cloudfield-server config set tailnet-require-key false`, then `sudo systemctl restart aether-server` |
+| `tailnet login <x> must also present a registered SSH key` | `--tailnet-require-key` is on, as `cloudfield-server setup` leaves it when you answer no to its tailnet question. To undo: `sudo cloudfield-server config set tailnet-require-key false`, then `sudo systemctl restart cloudfield-server` |
 
 The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
 The shipped unit runs as root. For another user, run `sudo tailscale set
@@ -272,7 +272,7 @@ certificate. Plain HTTP is never offered. Turn it on:
 
 ```sh
 sudo cloudfield-server config set web-port 443
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 Any device on the tailnet then opens the server's MagicDNS name, already signed

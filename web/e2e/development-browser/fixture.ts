@@ -124,7 +124,7 @@ export async function chooseViewport(page: Page, name: 'Fit the pane' | 'Desktop
   const toolbar = page.getByRole('button', { name: 'Viewport', exact: true })
   await (await toolbar.count() ? toolbar : page.getByRole('button', { name: 'Browser actions', exact: true })).click()
   await page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click()
-  if (width) await expect(remotePage(page)).toHaveAttribute('width', String(width))
+  if (width) await expect(remotePage(page)).toHaveCSS('--frame-width', `${width}px`)
 }
 
 export async function browserAction(page: Page, name: string): Promise<void> {
@@ -137,7 +137,8 @@ export async function remotePoint(page: Page, x: number, y: number): Promise<{ x
   await expectLive(page)
   const geometry = await remotePage(page).evaluate((element) => {
     const rect = element.getBoundingClientRect()
-    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, frameWidth: (element as HTMLCanvasElement).width, frameHeight: (element as HTMLCanvasElement).height }
+    const style = getComputedStyle(element)
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, frameWidth: parseFloat(style.getPropertyValue('--frame-width')), frameHeight: parseFloat(style.getPropertyValue('--frame-height')) }
   })
   const scale = Math.min(1, geometry.width / geometry.frameWidth, geometry.height / geometry.frameHeight)
   return {

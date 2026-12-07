@@ -100,10 +100,10 @@ next:
        curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
   3. on your computer: in the Cloudfield app's Connect step choose Cloudfield relay, sign in
      with GitHub and paste the claim link above; in a terminal:
-       aether login
-       aether link --claim <server id>-<secret>
+       cloudfield login
+       cloudfield link --claim <server id>-<secret>
   4. optional, to run agents from ChatGPT or Claude, on that computer:
-       aether mcp
+       cloudfield mcp
 ```
 
 On a tailnet, item 3 names this host instead, and the dashboard address when
@@ -114,7 +114,7 @@ first link makes its account the super admin:
 ```
   3. on your computer, on the same tailnet: in the Cloudfield app's Connect step choose
      Tailscale and enter my-server.tail1234.ts.net; in a terminal:
-       aether link my-server.tail1234.ts.net
+       cloudfield link my-server.tail1234.ts.net
      or, with nothing installed, open https://my-server.tail1234.ts.net/ in a browser there
 ```
 
@@ -133,7 +133,7 @@ by address before the claim works only on the server or through an SSH tunnel
 ([networking.md](networking.md#the-first-admin)).
 
 It worked if `sudo cloudfield-server edge status` shows `connection  connected since
-<time>`, or without the edge, `systemctl status aether-server` shows `active`.
+<time>`, or without the edge, `systemctl status cloudfield-server` shows `active`.
 
 ### Set up over ssh, for agents and scripts
 
@@ -548,7 +548,7 @@ the whole path without a vendor login. On the server, stop the service and run
 it in the foreground with the script (a session's checkout is at `/workspace`):
 
 ```sh
-sudo systemctl stop aether-server
+sudo systemctl stop cloudfield-server
 sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh" cloudfield-server serve
 ```
 
@@ -569,7 +569,7 @@ cfd pull <session-id>
 ```
 
 It worked if the pulled branch has a commit that adds `result.txt`. Stop the
-foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
+foreground server with Ctrl-C, then `sudo systemctl start cloudfield-server`.
 
 ## Troubleshooting
 

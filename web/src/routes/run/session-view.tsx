@@ -543,7 +543,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         </VList>
         {notesWide && <NotesRail run={run} room={room} />}
       </div>
-      <div className={cn(sessionColumn, 'pb-2 empty:hidden')}>
+      <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-2 empty:hidden')}>
         {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
         {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
         <SleepCallout run={run} />

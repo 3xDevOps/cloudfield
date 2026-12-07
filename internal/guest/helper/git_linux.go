@@ -341,9 +341,9 @@ func prepareBranch(dir string, id guest.Checkout) error {
 		return nil
 	}
 	steps := [][]string{
-		{"config", "aether.base", id.Base},
-		{"config", "aether.branch", id.Branch},
-		{"config", "aether.workspace", id.Workspace},
+		{"config", "cloudfield.base", id.Base},
+		{"config", "cloudfield.branch", id.Branch},
+		{"config", "cloudfield.workspace", id.Workspace},
 	}
 	if id.Origin != "" {
 		steps = append(steps, []string{"remote", "set-url", "origin", id.Origin})

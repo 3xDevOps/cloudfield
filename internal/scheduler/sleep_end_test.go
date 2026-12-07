@@ -89,6 +89,31 @@ func TestACloseOfASleepingVMThatNeverWakesAnswersInTime(t *testing.T) {
 	}
 }
 
+// A parent's close or stop of a sleeping child a handoff detached from it
+// is refused without waking the child's VM.
+func TestARefusedParentEndOfASleepingChildDoesNotWakeIt(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"close", "stop"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			e, vr, run, cid, _ := sleepingVM(t, 2*time.Second)
+			refuse := func() error { return detachedMeanwhile }
+			var err error
+			if how == "close" {
+				err = e.sched.CloseForParent(t.Context(), run, e.member.ID, domain.RunAbandoned, refuse)
+			} else {
+				err = e.sched.StopForParent(t.Context(), run, "run-parent", refuse)
+			}
+			if !errors.Is(err, detachedMeanwhile) {
+				t.Fatalf("%s of a detached sleeping child = %v, want %v", how, err, detachedMeanwhile)
+			}
+			if n := vr.restoreCount(); n != 0 || !vr.isSaved(cid) {
+				t.Fatalf("%d restores, saved %v; want the child left asleep", n, vr.isSaved(cid))
+			}
+		})
+	}
+}
+
 // A wake refused for want of host capacity, again and again and across a
 // server restart, never discards the saved memory without an
 // acknowledgement: it is a boot error saying the memory could not be

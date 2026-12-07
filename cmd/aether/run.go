@@ -411,7 +411,7 @@ func launchError(err error, params protocol.RunLaunchParams, fromStdin bool) err
 // launchCommand must reproduce params exactly or a retry with the same key
 // conflicts.
 func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
-	args := []string{"aether", "session", "--agent", shellquote.Quote(params.Harness)}
+	args := []string{verbatimCommand(), "session", "--agent", shellquote.Quote(params.Harness)}
 	if params.Mode != "" {
 		args = append(args, "--mode", modeName(params.Mode))
 	}

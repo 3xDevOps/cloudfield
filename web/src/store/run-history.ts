@@ -5,7 +5,8 @@ import { api, type Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { Run, RunHistory } from '@/lib/types'
 import { useStore, type RootStore } from '@/store'
-import type { RunsLeft } from '@/store/runs'
+import { ownerFilterOf, useOwnerFilter } from '@/store/hooks'
+import { leftFor, type OwnerCounts } from '@/store/runs'
 import { tileList } from '@/store/tiles'
 
 /** The most session IDs one `run.list` takes; RunListPage in internal/protocol/wire.go. */
@@ -79,21 +80,25 @@ function readRunPage(store: RootStore, workspaceID: string, archived: boolean, c
 }
 
 /**
- * The read a control asks for: the next page, and with Mine on the pages
- * after it until one brings a row of the viewer's or none of theirs is
+ * The read a control asks for: the next page, and with an owner chosen the
+ * pages after it until one brings a row of theirs or none of theirs is
  * left, because a page holds every member's rows.
  */
 export async function readOlderRuns(store: RootStore, workspaceID: string, archived: boolean, client: Api = api): Promise<void> {
   const left = () => store.getState().runsLeft[workspaceID]
   const cursor = () => (archived ? left()?.archivedBefore : left()?.before)
-  const mine = () => (archived ? left()?.archivedMine : left()?.finishedMine) ?? 0
+  const theirs = () => {
+    const s = store.getState()
+    const l = left()
+    return l ? leftFor(l, ownerFilterOf(s), s)[archived ? 'archived' : 'finished'] : 0
+  }
   const same = current(store)
   for (;;) {
     const before = cursor()
-    const hidden = mine()
+    const hidden = theirs()
     await readRunPage(store, workspaceID, archived, client)
     const next = cursor()
-    if (!same() || !store.getState().mineOnly || !next || next === before || mine() === 0 || mine() < hidden) return
+    if (!same() || !ownerFilterOf(store.getState()) || !next || next === before || theirs() === 0 || theirs() < hidden) return
   }
 }
 
@@ -178,19 +183,20 @@ export function watchActiveHistory(store: RootStore, client: Api, signal: AbortS
 
 /**
  * The finished rows of `workspace` (every workspace when empty) that the
- * store has not read, counted under Mine when it is on, and a reader for
+ * store has not read, of the owner filter's member, and a reader for
  * their next page. `failed` are the sessions of any depth it has not read
  * that ended failed or interrupted. With `archived` both count archived
  * sessions, `more` reads those, and `shown` reads their first page.
  */
 export function useOlderRuns(workspace: string, archived: boolean, shown = false): { left: number; failed: number; reading: boolean; more: () => void } {
-  const mineOnly = useStore((s) => s.mineOnly)
+  const owner = useOwnerFilter()
+  const names = useStore(useShallow((s) => ({ members: s.members, mergedInto: s.mergedInto })))
   const runsLeft = useStore((s) => s.runsLeft)
   const [busy, setBusy] = useState(false)
   const scope = Object.entries(runsLeft).filter(([id]) => !workspace || id === workspace)
-  const sum = (count: (left: RunsLeft) => number) => scope.reduce((n, [, l]) => n + count(l), 0)
-  const left = sum((l) => (archived ? (mineOnly ? l.archivedMine : l.archived) : mineOnly ? l.finishedMine : l.finished))
-  const failed = sum((l) => (archived ? (mineOnly ? l.archivedFailedMine : l.archivedFailed) : mineOnly ? l.failedMine : l.failed))
+  const sum = (count: (left: OwnerCounts) => number) => scope.reduce((n, [, l]) => n + count(leftFor(l, owner, names)), 0)
+  const left = sum((l) => (archived ? l.archived : l.finished))
+  const failed = sum((l) => (archived ? l.archivedFailed : l.failed))
   const unread = archived && scope.some(([, l]) => !l.archivedRead && l.archived > 0)
   const more = useCallback(() => {
     const ids = Object.keys(useStore.getState().runsLeft).filter((id) => !workspace || id === workspace)

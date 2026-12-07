@@ -272,7 +272,7 @@ func TestAcceptRefusesAReopenedRun(t *testing.T) {
 	ctx := t.Context()
 	run, _ := e.launchFake(t, "reopened before acceptance")
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
-	if _, err := e.sched.setReview(ctx, run.ID, e.member.ID, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater); !errors.Is(err, ErrInvalidTransition) {
+	if _, err := e.sched.setReview(ctx, run.ID, e.member.ID, nil, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("accept on a running session = %v, want ErrInvalidTransition", err)
 	}
 	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Review != "" {
@@ -293,6 +293,35 @@ func TestAcceptRefusesAReopenedRun(t *testing.T) {
 	}
 	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunRunning {
 		t.Fatalf("reopened session after a refused complete = %s, %v; want still running", row.Status, err)
+	}
+}
+
+// A child its parent's close would close or accept is asked once more
+// where that commits: one handed off by then is left as it is.
+func TestCloseForParentRefusedWhereItCommits(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "child")
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	detached := errors.New("handed off meanwhile")
+	refuse := func() error { return detached }
+	for _, outcome := range []domain.RunStatus{domain.RunMerged, domain.RunCompleted} {
+		if err := e.sched.CloseForParent(ctx, run.ID, e.member.ID, outcome, refuse); !errors.Is(err, detached) {
+			t.Fatalf("%s close of a handed-off child = %v, want %v", outcome, err, detached)
+		}
+	}
+	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunRunning {
+		t.Fatalf("handed-off child = %s, %v; want still running", row.Status, err)
+	}
+	if err := e.sched.closeRun(ctx, run.ID, humanClose(domain.RunCompleted, e.member.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.CloseForParent(ctx, run.ID, e.member.ID, domain.RunCompleted, refuse); !errors.Is(err, detached) {
+		t.Fatalf("acceptance of a handed-off child = %v, want %v", err, detached)
+	}
+	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Review == domain.ReviewAccepted {
+		t.Fatalf("handed-off child review = %q, %v; want not accepted", row.Review, err)
 	}
 }
 

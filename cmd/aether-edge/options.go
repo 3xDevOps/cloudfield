@@ -67,7 +67,7 @@ const maxSecretFileSize = 4 << 10
 func parseOptions(args []string, environ func(string) string) (options, error) {
 	getenv := func(name string) string { return envname.Get(environ, name) }
 	var o options
-	fs := flag.NewFlagSet("aether-edge serve", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" serve", flag.ContinueOnError)
 	env := func(name, fallback string) string {
 		if v := getenv(name); v != "" {
 			return v
@@ -102,7 +102,7 @@ func parseOptions(args []string, environ func(string) string) (options, error) {
 	fs.StringVar(&o.openAIChallenge, "openai-challenge", env("AETHER_EDGE_OPENAI_CHALLENGE", ""),
 		"OpenAI's domain verification token for the relay host, served as text/plain at <relay origin>"+edgeproto.PathOpenAIChallenge+"; empty serves 404")
 	reviewerFile := fs.String("reviewer-account-file", env("AETHER_EDGE_REVIEWER_ACCOUNT_FILE", ""),
-		"reviewer account file, as aether-edge reviewer writes it: an app directory's reviewer signs in with its login and password at "+
+		"reviewer account file, as "+commandName+" reviewer writes it: an app directory's reviewer signs in with its login and password at "+
 			"<signin origin>"+edge.PathReviewerSignin+" and is offered its one server; empty serves 404 there")
 	githubID := fs.String("github-client-id", env("AETHER_EDGE_GITHUB_CLIENT_ID", ""), "GitHub OAuth app client id")
 	githubSecretFile := fs.String("github-client-secret-file", env("AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE", ""),
@@ -119,7 +119,7 @@ func parseOptions(args []string, environ func(string) string) (options, error) {
 			"neither origin is served any more, every request to their hosts but /healthz gets 410 Gone naming the replacement, "+
 			"and at start the edge deletes the device tokens and browser sessions issued there and those with no recorded origin")
 	regionalRelays := fs.String("regional-relays", env("AETHER_EDGE_REGIONAL_RELAYS", ""),
-		fmt.Sprintf("origins of the regional relays, aether-edge relay on hosts of their own, that servers may choose, comma-separated, at most %d", edgeproto.MaxRegionalRelays))
+		fmt.Sprintf("origins of the regional relays, %s relay on hosts of their own, that servers may choose, comma-separated, at most %d", commandName, edgeproto.MaxRegionalRelays))
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -545,7 +545,7 @@ func readSecretFile(path string) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("%w; put the secret there, or name the file that holds it", err)
 	case errors.Is(err, fs.ErrPermission):
-		return "", fmt.Errorf("%w; make it readable by uid %d, the user aether-edge runs as", err, os.Geteuid())
+		return "", fmt.Errorf("%w; make it readable by uid %d, the user %s runs as", err, os.Geteuid(), commandName)
 	case err != nil:
 		return "", err
 	}

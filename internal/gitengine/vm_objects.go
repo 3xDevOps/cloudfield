@@ -392,8 +392,8 @@ func (e *Engine) pinHeld(ctx context.Context, repo string, key domain.RunID, hel
 		return fmt.Errorf("gitengine: pin the held content of session %s: %w", key, err)
 	}
 	message := "held content of session " + string(key)
-	env := append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=aether@localhost",
-		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost")
+	env := append(e.gitEnv(), "GIT_AUTHOR_NAME="+committerName, "GIT_AUTHOR_EMAIL="+committerEmail,
+		"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail)
 	// Another server process may pin at once; update-ref takes the commit
 	// only from the parent it was built on.
 	for range 3 {

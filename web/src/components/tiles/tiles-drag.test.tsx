@@ -100,7 +100,7 @@ beforeEach(() => {
     members: { [alice.id]: alice, [bob.id]: bob },
     workspaces: { [workspace.id]: workspace },
     activeWorkspace: workspace.id,
-    mineOnly: false,
+    ownerFilter: '',
     runs: Object.fromEntries(seeds.map((seed) => [seed.id, toRecord(seed)])),
     runViewMemory: {},
     tiles: emptyTiles(),

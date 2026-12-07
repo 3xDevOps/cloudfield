@@ -22,10 +22,9 @@ func TestNameOf(t *testing.T) {
 	}
 }
 
-// TestServeKeepsTheOldPrefix runs serve as cloudfield-edge, as the image's
-// entrypoint does. Its log lines and its refusals still start aether-edge:,
-// which the retire guide and runbook tell operators to grep for.
-func TestServeKeepsTheOldPrefix(t *testing.T) {
+// TestServeNamesItself runs serve as cloudfield-edge, as the image's
+// entrypoint does: its log lines, hints and refusals say cloudfield-edge.
+func TestServeNamesItself(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "cloudfield-edge")
 	if err := os.Symlink(os.Args[0], link); err != nil {
 		t.Fatal(err)
@@ -38,22 +37,22 @@ func TestServeKeepsTheOldPrefix(t *testing.T) {
 
 	cmd := serveCommand(filepath.Join(t.TempDir(), "data"), empty, secretFile)
 	cmd.Path, cmd.Args[0] = link, link
-	if p := startEdgeCommand(t, cmd); strings.Contains(p.stderr.String(), "cloudfield-edge:") {
-		t.Errorf("cloudfield-edge serve logs under its new name:\n%s", p.stderr.String())
+	if p := startEdgeCommand(t, cmd); strings.Contains(p.stderr.String(), "aether-edge") {
+		t.Errorf("cloudfield-edge serve logs the old name:\n%s", p.stderr.String())
 	}
 
 	refused := edgeCommand(empty, nil, "serve")
 	refused.Path, refused.Args[0] = link, link
 	out, err := refused.CombinedOutput()
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if err == nil || !strings.HasPrefix(lines[len(lines)-1], "aether-edge: ") {
-		t.Errorf("cloudfield-edge serve with no settings: %v, want a refusal starting aether-edge:\n%s", err, out)
+	if err == nil || !strings.HasPrefix(lines[len(lines)-1], "cloudfield-edge: ") {
+		t.Errorf("cloudfield-edge serve with no settings: %v, want a refusal starting cloudfield-edge:\n%s", err, out)
 	}
 }
 
-// TestRelayKeepsTheOldPrefix: a regional relay logs aether-edge: serving, and
-// docs/edge.md shows its refusals under the same prefix.
-func TestRelayKeepsTheOldPrefix(t *testing.T) {
+// TestRelayNamesItself: a regional relay started as cloudfield-edge says
+// so in its refusals.
+func TestRelayNamesItself(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "cloudfield-edge")
 	if err := os.Symlink(os.Args[0], link); err != nil {
 		t.Fatal(err)
@@ -62,8 +61,8 @@ func TestRelayKeepsTheOldPrefix(t *testing.T) {
 	refused := edgeCommand(empty, nil, "relay")
 	refused.Path, refused.Args[0] = link, link
 	out, err := refused.CombinedOutput()
-	if err == nil || !strings.HasPrefix(string(out), "aether-edge: --regional-origin ") {
-		t.Errorf("cloudfield-edge relay with no settings: %v, want a refusal starting aether-edge: --regional-origin\n%s", err, out)
+	if err == nil || !strings.HasPrefix(string(out), "cloudfield-edge: --regional-origin ") {
+		t.Errorf("cloudfield-edge relay with no settings: %v, want a refusal starting cloudfield-edge: --regional-origin\n%s", err, out)
 	}
 }
 
@@ -86,6 +85,21 @@ func TestCommandNamesItself(t *testing.T) {
 			if !strings.Contains(string(out), want) {
 				t.Errorf("%s no-such-command prints no %q:\n%s", name, want, out)
 			}
+		}
+
+		cmd = exec.Command(link, "version")
+		cmd.Env = []string{"AETHER_EDGE_TEST_MAIN=1"}
+		out, _ = cmd.CombinedOutput()
+		if !strings.HasPrefix(string(out), name+" ") {
+			t.Errorf("%s version prints %q, want it to start %s", name, out, name)
+		}
+
+		cmd = exec.Command(link, "serve", "-h")
+		cmd.Env = []string{"AETHER_EDGE_TEST_MAIN=1"}
+		out, _ = cmd.CombinedOutput()
+		if !strings.HasPrefix(string(out), "Usage of "+name+" serve:") ||
+			!strings.Contains(string(out), "reviewer account file, as "+name+" reviewer writes it") {
+			t.Errorf("%s serve -h names another command:\n%s", name, out)
 		}
 
 		cmd = exec.Command(link, "release-check")

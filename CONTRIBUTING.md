@@ -81,8 +81,8 @@ EDGE_PLATFORMS= CLI_PLATFORMS=` for one server binary.
 
 ## Run a development build
 
-`./dist/aether` does not replace the `aether` on your `PATH`. Call it by its
-path; `aether` keeps meaning the installed release.
+`./dist/aether` does not replace the `cfd` on your `PATH`. Call it by its
+path; `cfd` keeps meaning the installed release.
 
 The two share everything a client stores: the link config
 (`~/.config/aether/config.json` on Linux,
@@ -250,7 +250,7 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
+rpc error -32005: this client is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
 
 A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
@@ -264,7 +264,7 @@ release.
 Once a newer release exists, `sudo cloudfield-server update` and the dashboard's
 server update prompt offer it, and installing it replaces your dev build and
 the `aether` beside it. Nothing installs on its own: the server only checks,
-about every six hours. Add `AETHER_NO_UPDATE_CHECK=1` to
+about every six hours. Add `CLOUDFIELD_NO_UPDATE_CHECK=1` to
 `/etc/aether/aether-server.env` to stop the check.
 
 If the server has data you want to keep, copy its data directory while it is
@@ -309,7 +309,7 @@ checksums, and nothing installs them for you:
 
 ```sh
 gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse origin/main)" --limit 1
-gh run download <run-id> --name binaries-go --dir aether-main
+gh run download <run-id> --name binaries-go --dir cloudfield-main
 ```
 
 ## Go back to a release
@@ -344,7 +344,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 sudo systemctl start aether-server
 ```
 
-On a client the installed `aether` was never replaced. If you ran
+On a client the installed CLI was never replaced. If you ran
 `./dist/aether gui build`, run `cfd gui build` to tie the desktop app to
 the release again. `make clean` deletes `dist/`.
 
@@ -377,10 +377,10 @@ The Docker image is electron-builder's Wine image. Run it as your own user
 with a writable cache, or it leaves root-owned files in `dist/`:
 
 ```sh
-mkdir -p ~/.cache/aether-desktop-build
+mkdir -p ~/.cache/cloudfield-desktop-build
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/home/builder \
   -v "$PWD:/project" \
-  -v "$HOME/.cache/aether-desktop-build:/home/builder" \
+  -v "$HOME/.cache/cloudfield-desktop-build:/home/builder" \
   electronuserland/builder:wine \
   npx electron-builder --win --publish never
 ```

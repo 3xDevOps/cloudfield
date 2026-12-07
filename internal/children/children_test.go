@@ -63,6 +63,8 @@ type fakeRuns struct {
 	// does.
 	payer  string
 	perUse bool
+	// beforeClose runs as a close on a parent's say-so starts.
+	beforeClose func(run domain.RunID)
 }
 
 var (
@@ -126,27 +128,26 @@ func (f *fakeRuns) WakeRefusal(agent string, mode domain.LaunchMode) error {
 	return agentharness.WakeRefusal(agent, mode)
 }
 
-func (f *fakeRuns) CloseRun(ctx context.Context, run domain.RunID, _ domain.MemberID, outcome domain.RunStatus) error {
+func (f *fakeRuns) CloseForParent(ctx context.Context, run domain.RunID, _ domain.MemberID, outcome domain.RunStatus, attached func() error) error {
+	if f.beforeClose != nil {
+		f.beforeClose(run)
+	}
+	if err := attached(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	f.closed = append(f.closed, run)
 	f.mu.Unlock()
-	now := time.Now()
-	_, err := f.db.UpdateRunStatus(ctx, run, outcome, "closed", "", nil, &now)
-	return err
-}
-
-func (f *fakeRuns) Review(ctx context.Context, run domain.RunID, _ domain.MemberID, _ string, _ bool) (*domain.Run, error) {
+	if outcome != domain.RunCompleted {
+		now := time.Now()
+		_, err := f.db.UpdateRunStatus(ctx, run, outcome, "closed", "", nil, &now)
+		return err
+	}
 	if r, err := f.db.GetRun(ctx, run); err == nil && r.Status.Terminal() && r.Status != domain.RunCompleted {
-		return nil, errors.New("a final run cannot be marked complete")
+		return errors.New("a final run cannot be marked complete")
 	}
-	f.mu.Lock()
-	f.closed = append(f.closed, run)
-	f.mu.Unlock()
 	_, _, err := f.db.SetRunReview(ctx, run, domain.ReviewAccepted, "")
-	if err != nil {
-		return nil, err
-	}
-	return f.db.GetRun(ctx, run)
+	return err
 }
 
 func (f *fakeRuns) DefaultMode(_ context.Context, _, _ domain.MemberID, agent string) (domain.LaunchMode, error) {
@@ -1026,6 +1027,145 @@ func TestClosedParentClosesItsChildren(t *testing.T) {
 		if r.Status != domain.RunMerged {
 			t.Fatalf("subsession %s = %s, want merged with its parent", id, r.Status)
 		}
+	}
+}
+
+// A subsession handed to another member after its closed parent's children
+// were listed, and before its close, is left as it is.
+func TestClosedParentLeavesASubsessionHandedOffBeforeItsClose(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parent accepted %v", accepted), func(t *testing.T) {
+			h := newHarness(t)
+			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+			parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+			child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+			h.settle()
+			now := time.Now()
+			if accepted {
+				if _, err := h.db.UpdateRunStatus(h.ctx, child, domain.RunCompleted, "agent reported success", "", nil, &now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.db.UpdateRunStatus(h.ctx, parent.ID, domain.RunCompleted, "agent reported success", "", nil, &now); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := h.db.SetRunReview(h.ctx, parent.ID, domain.ReviewAccepted, ""); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := h.db.UpdateRunStatus(h.ctx, parent.ID, domain.RunMerged, "closed", "", nil, &now); err != nil {
+				t.Fatal(err)
+			}
+			h.runs.beforeClose = func(run domain.RunID) {
+				if err := h.db.TransferRun(h.ctx, run, h.bob.ID); err != nil {
+					t.Error(err)
+				}
+			}
+			h.settle()
+			r, err := h.db.GetRun(h.ctx, child)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Status == domain.RunMerged || r.Review == domain.ReviewAccepted {
+				t.Fatalf("handed-off subsession = %s, review %q; want it left as it was", r.Status, r.Review)
+			}
+		})
+	}
+}
+
+// settleHookStore runs reported as settle reads whether a child reported,
+// after it listed the children to settle and before it acts on one.
+type settleHookStore struct {
+	Store
+	reported func(domain.RunID)
+}
+
+func (s settleHookStore) ChildReported(ctx context.Context, run domain.RunID) (bool, error) {
+	s.reported(run)
+	return s.Store.ChildReported(ctx, run)
+}
+
+// A queued subsession whose ended parent is handed to another member after
+// settle listed it, and before settle cancels it, stays queued.
+func TestEndedParentLeavesAQueuedSubsessionDetachedBeforeItsCancel(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(h.bob.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+	now := time.Now()
+	if _, err := h.db.UpdateRunStatus(h.ctx, parent.ID, domain.RunFailed, "agent failed", "", nil, &now); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.cfg.Store = settleHookStore{Store: h.db, reported: func(domain.RunID) {
+		if err := h.db.TransferRun(h.ctx, parent.ID, h.bob.ID); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := h.svc.settle(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.db.GetChild(h.ctx, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State != domain.ChildQueued || !c.Detached {
+		t.Fatalf("subsession detached=%v in state %s; want it detached and still queued", c.Detached, c.State)
+	}
+}
+
+// cancelHookStore runs before as a queued subsession's cancel is written.
+type cancelHookStore struct {
+	Store
+	before func()
+}
+
+func (s cancelHookStore) SetChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	s.before()
+	return s.Store.SetChildState(ctx, run, to, errText, from...)
+}
+
+func (s cancelHookStore) SetAttachedChildState(ctx context.Context, run domain.RunID, to domain.ChildState, errText string, from ...domain.ChildState) error {
+	s.before()
+	return s.Store.SetAttachedChildState(ctx, run, to, errText, from...)
+}
+
+// A queued subsession handed to another member after its parent's cancel
+// read the relation, and before the cancel is written, stays queued, and
+// the parent is refused.
+func TestCancelOfAQueuedSubsessionHandedOffBeforeItsWriteIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(h.bob.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+	h.svc.cfg.Store = cancelHookStore{Store: h.db, before: func() {
+		if err := h.db.TransferRun(h.ctx, parent.ID, h.bob.ID); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+child+`"}`))
+	if code(err) != protocol.CodeDenied {
+		t.Fatalf("cancel of a subsession handed off before its write = %v, want denied", err)
+	}
+	c, err := h.db.GetChild(h.ctx, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State != domain.ChildQueued || !c.Detached {
+		t.Fatalf("subsession detached=%v in state %s; want it detached and still queued", c.Detached, c.State)
+	}
+}
+
+// The check a parent's stop leaves for the scheduler to ask again reads
+// the relation after the parent's call has ended.
+func TestStillAttachedOutlivesTheCall(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
+	ended, cancel := context.WithCancel(h.ctx)
+	cancel()
+	if err := h.svc.stillAttached(ended, child)(); err != nil {
+		t.Fatalf("check of an attached subsession after its call ended = %v, want nil", err)
 	}
 }
 

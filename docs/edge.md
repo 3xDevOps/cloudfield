@@ -63,7 +63,7 @@ sign-in off, and prints what the edge can see. With tailnet sign-in on, it asks
 sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 sudo cloudfield-server config set edge-access approved-devices
 sudo cloudfield-server config set edge-url ""     # off
-sudo systemctl restart aether-server          # apply the change
+sudo systemctl restart cloudfield-server      # apply the change
 ```
 
 `edge-access` defaults to `approved-devices`. The server honours `HTTPS_PROXY`
@@ -78,7 +78,7 @@ To move to another edge:
 sudo cloudfield-server edge leave                 # unenroll at the old edge, forget its owner
 sudo cloudfield-server config set edge-url https://<edge-host>
 sudo cloudfield-server edge trust                 # compare the key with the one the edge's operator publishes, type yes
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 sudo cloudfield-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
 ```
 
@@ -488,7 +488,7 @@ which case you are in:
   member, it refuses without `--admin <member id>` and lists the admins.
 - `cfd link <server id>` is then refused with `server is connected to
   the edge but not claimed`: the edge and the server disagree about the owner.
-  Run `sudo systemctl restart aether-server`, which reconnects the server and
+  Run `sudo systemctl restart cloudfield-server`, which reconnects the server and
   leaves it without an owner on both sides, then claim with a code from `sudo
   cloudfield-server edge claim-code --admin <member id>`.
 
@@ -648,7 +648,7 @@ messages is applied: owner, ownerless, directory, claim or leave. The edge
 logs:
 
 ```
-relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>` (cloudfield-edge in the container image)
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>`
 ```
 
 and the server, in its log and after `disconnected since <time>:`, from a
@@ -873,7 +873,7 @@ Only on the server's host. No dashboard action or client command changes it.
 ```sh
 sudo cloudfield-server config set edge-access approved-devices
 sudo cloudfield-server device review     # before restarting: see what a switch affects
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 Switching changes no device's status. A device registered under `account` is
@@ -1435,6 +1435,13 @@ The edge refuses a data directory it cannot use, with the fix in the message:
 ```
 aether-edge: data directory /var/lib/aether-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user aether-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA
 ```
+
+The edge names itself after the command it was started as, except in
+`release-check`. A container whose image has the entrypoint
+`/usr/local/bin/cloudfield-edge` (`docker image inspect --format
+'{{json .Config.Entrypoint}}' <image>`) logs and refuses with
+`cloudfield-edge` where this guide shows `aether-edge`, as in
+`cloudfield-edge: serving`.
 
 #### Verifying an image
 
@@ -2678,7 +2685,7 @@ verify a nightly release: update it once on `beta` or `stable` first.
 
 Without cosign or jq `--check` fails with `cosign not found` or `jq not found`.
 An edge whose image predates `version --json`, `release-check`, `backup` and
-`schema` makes every run exit 1 with `<image>@<digest> predates aether-edge ...`.
+`schema` makes every run exit 1 with `<image>@<digest> predates ...`.
 Upgrade it by hand once ([First upgrade](#first-upgrade)). To be told about
 failures, add `OnFailure=` to the service.
 

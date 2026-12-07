@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -62,10 +63,18 @@ func probeHandler(ready func(ctx context.Context, wasReady bool) readyReport, wr
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		write(w)
+		var b strings.Builder
+		write(&b)
+		_, _ = io.WriteString(w, b.String()+oldMetricName.ReplaceAllString(b.String(), "${1}cloudfield_edge_"))
 	})
 	return mux
 }
+
+// oldMetricName is the aether_edge_ that starts a series name. /metrics
+// writes every series a second time under cloudfield_edge_, with the same
+// help, labels and value, so operators move their alerts before the old
+// names stop.
+var oldMetricName = regexp.MustCompile(`(?m)^(# (?:HELP|TYPE) )?aether_edge_`)
 
 // listenerState is the public listener's check: "ok" while it serves,
 // then why it stopped.
@@ -160,7 +169,7 @@ func readiness(ctx context.Context, ping func(context.Context) error, draining b
 // answers in every listen mode without a certificate, a host name or a
 // forwarded address.
 func healthcheck(args []string, getenv func(string) string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("aether-edge healthcheck", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" healthcheck", flag.ContinueOnError)
 	addr := fs.String("metrics-listen", metricsListenDefault(getenv), "the --metrics-listen of the edge to check")
 	ready := fs.Bool("ready", false, "check readiness (/readyz) instead of liveness (/healthz)")
 	asJSON := fs.Bool("json", false, "print the /readyz report; implies --ready")
@@ -229,7 +238,7 @@ func getMetrics(addr, path string) (int, []byte, error) {
 	return resp.StatusCode, body, nil
 }
 
-const relaysUsage = `usage: aether-edge relays list [--metrics-listen <addr>] [--json]
+const relaysUsage = `usage: %s relays list [--metrics-listen <addr>] [--json]
 
 Lists the regional relays of the edge on this machine, from its /readyz:
 each one's state as the edge last probed it, with the reason when it is
@@ -238,10 +247,10 @@ down, the servers that chose it and the connections it carries.
 
 func relays(args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) == 0 || args[0] != "list" {
-		_, _ = fmt.Fprint(os.Stderr, relaysUsage)
+		_, _ = fmt.Fprintf(os.Stderr, relaysUsage, commandName)
 		return errUsage
 	}
-	fs := flag.NewFlagSet("aether-edge relays list", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandName+" relays list", flag.ContinueOnError)
 	addr := fs.String("metrics-listen", metricsListenDefault(getenv), "the --metrics-listen of the edge")
 	asJSON := fs.Bool("json", false, "print the list as JSON")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -262,7 +271,7 @@ func relays(args []string, getenv func(string) string, stdout io.Writer) error {
 		return fmt.Errorf("relays: GET http://%s/readyz: %w", *addr, err)
 	}
 	if rep.Servers == nil {
-		return fmt.Errorf("relays: %s is the metrics listener of a regional relay; run aether-edge relays list on the edge's host", *addr)
+		return fmt.Errorf("relays: %s is the metrics listener of a regional relay; run %s relays list on the edge's host", *addr, commandName)
 	}
 	if *asJSON {
 		if rep.Relays == nil {

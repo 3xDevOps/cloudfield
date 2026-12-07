@@ -126,7 +126,9 @@ directory. Each step runs this:
    Expect `up exited 0` and `<time> running`. Note `<time>`: it is this
    start. `--wait` waits for the image's health check, which is liveness
    only. If `up` exits otherwise, `sudo docker logs --tail 20 aether-edge`
-   ends with the edge's reason, `aether-edge: <text>`.
+   ends with the edge's reason, `aether-edge: <text>`. An image whose
+   entrypoint is `cloudfield-edge` prints `cloudfield-edge:` wherever this
+   runbook expects `aether-edge:`; the `grep` commands match both.
 6. Run the command of 1 again until it prints a number. If it has printed
    none 3 minutes after `up` returned, undo.
 
@@ -468,7 +470,7 @@ line to add to the service's `environment:`:
 The `diff` shows that one added line. The step's own checks:
 
 ```sh
-sudo docker logs --since <time> aether-edge 2>&1 | grep -e 'aether-edge: retiring' -e '^aether-edge:'
+sudo docker logs --since <time> aether-edge 2>&1 | grep -E -e '(aether|cloudfield)-edge: retiring' -e '^(aether|cloudfield)-edge:'
 ```
 
 Expect `aether-edge: retiring relay=https://edge.onaether.dev
@@ -843,7 +845,7 @@ Only the paths swap. No secret file and no `secrets:` entry changes:
 changed lines, `SIGNIN_ORIGIN` to `ORIGIN_PAIRS`. The step's own checks:
 
 ```sh
-sudo docker logs --since <time> aether-edge 2>&1 | grep -e 'aether-edge: serving' -e 'aether-edge: retiring' -e '^aether-edge:'
+sudo docker logs --since <time> aether-edge 2>&1 | grep -E -e '(aether|cloudfield)-edge: (serving|retiring)' -e '^(aether|cloudfield)-edge:'
 ```
 
 Expect `aether-edge: serving signin=https://auth.cloudfield.ai
@@ -906,7 +908,7 @@ CLAIMED` later than `<time>` enrolled or were claimed since this start,
 which does not show that they are connected now. The step's own checks:
 
 ```sh
-sudo docker logs --since <time> aether-edge 2>&1 | grep -e 'edge: deleted the sign-ins' -e 'edge: keeping the sign-ins' -e 'aether-edge: retired' -e '^aether-edge:'
+sudo docker logs --since <time> aether-edge 2>&1 | grep -E -e 'edge: (deleted|keeping) the sign-ins' -e '(aether|cloudfield)-edge: retired' -e '^(aether|cloudfield)-edge:'
 ```
 
 Expect no `edge: keeping the sign-ins` line, and in this order:

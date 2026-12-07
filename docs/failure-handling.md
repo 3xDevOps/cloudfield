@@ -44,7 +44,7 @@ shown beside the status says why it is there.
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced is refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `aether-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cloudfield-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
 | `sudo cloudfield-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
@@ -315,32 +315,34 @@ woken, which is inexact for unread mail from another session.
 
 ### Review
 
-A reported success puts the session up for review. A box above the message
-box on the session page says what is true of its work, such as **Finished ·
-pull request merged** or **Finished · commits not in a merged pull request**,
-lists what closing affects, and offers the close that fits:
+A reported success puts the session up for review. A row above the message
+box on the session page says what is true of its work and names what closing
+affects, such as **Finished · merged into main** or **Finished · commits not
+merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
-  the branch and keeps the container like **Close**. The box offers it when
-  the close affects nothing it would have to list.
-- **Close as merged** is offered instead when a merged pull request holds the
-  session's last commit and none of its pull requests is still open; it
-  records the session as `merged`.
+  the branch and keeps the container like **Close**. The row offers it when
+  the close affects nothing it would have to name.
+- **Close as merged** is offered instead when the session's work is merged
+  and none of its pull requests is still open; it records the session as
+  `merged`. The server reads that from its own copy of the repository, so a
+  pull request the agent opened and merged itself with `gh` counts.
 - **Close anyway** is whichever of those two closes applies, offered when the
-  box lists something the close affects. The list is in the box, so no second
-  question follows.
+  row names something the close affects. It closes on the click when the row
+  names only an open pull request or unmerged commits; anything else asks in
+  a dialog that lists it.
 - **Not yet** says the work is not finished: the session leaves review and
   reads **Answered**, "Not finished yet". Once the server
   accepts it, the session's Chat view opens with the composer focused so you
   can say what is left.
 - **Review later** keeps the session open and in review without a new
-  notification; the box keeps one row, "Kept for later" with the same fact,
-  and **Review now** to open it again.
+  notification; the row reads "Kept for later" with the same fact, and
+  **Review now** to open it again.
 
-Anyone who may close the session sees the box: an admin, the owner, or a
+Anyone who may close the session sees the row: an admin, the owner, or a
 collaborator where the workspace lets members steer each other's unprotected
 sessions. On a teammate's session it names the owner and says the close is
-recorded in your name. After the close the box becomes a strip with
+recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
@@ -352,12 +354,13 @@ Closing a session that others still depend on asks first. **Close session…**,
 **Mark complete**, **Open in Standard** and `cfd close` read
 `run.close_check` ([local-gateway.md](local-gateway.md#independent-execution-and-input-state))
 and list what the close affects: protection, an open pull request, commits that
-may not be merged, mail from other sessions, sessions waiting for this one to
+are not merged, mail from other sessions, sessions waiting for this one to
 finish, subsessions that close with it and what closing each of those affects,
 and pending cleanup. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
-actions menu) and Cancel holds the focus. The box on the session page lists
-the same warnings itself. A check that fails shows its error and
+actions menu) and Cancel holds the focus. The row on the session page names
+the same warnings itself and asks only over those other than an open pull
+request or unmerged commits. A check that fails shows its error and
 still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
@@ -780,9 +783,9 @@ sudo sqlite3 -readonly /var/lib/aether/aether.db \
 To return them to the filesystem, rebuild the file with the server stopped:
 
 ```sh
-sudo systemctl stop aether-server
+sudo systemctl stop cloudfield-server
 sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
-sudo systemctl start aether-server
+sudo systemctl start cloudfield-server
 ```
 
 The server never runs `VACUUM` itself, because of what it costs:
@@ -1114,7 +1117,7 @@ and gives each Docker command five seconds:
 
 ```sh
 umask 077
-capture=$(mktemp /tmp/aether-capture.XXXXXX)
+capture=$(mktemp /tmp/cloudfield-capture.XXXXXX)
 {
   date -Is
   systemctl show aether-server docker -p Id -p MainPID -p TasksCurrent -p TasksMax \
@@ -1282,8 +1285,11 @@ When an accepted commit exists, the CLI prints a one-off retry from it:
 
 ```text
 retry from cached <commit> with:
-  aether session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
+  cfd session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
 ```
+
+On Windows the line starts with `aether`: `cfd.cmd` would pass your task
+through `cmd.exe`, which expands `%` and splits at `&`.
 
 `--cached-base` applies to that launch only, and is refused when the base has
 moved since. To repair the mirror itself (admins):
@@ -1787,7 +1793,7 @@ and the `base_guest_*` fields are the parts of `base_guest`:
 | `base_guest_forget` | VM | Stopping the VM's diff watch and deleting its snapshot store. |
 | `base_guest_checkout` | VM | `git checkout -B` at the launch's commit, which writes the files that differ. |
 | `base_guest_attributes` | VM | Checking every file out again. Only when a `.gitattributes` differs between the two commits. |
-| `base_guest_identity` | VM | Setting `origin/<base branch>` and `aether.base` and recording the checkout's new identity. |
+| `base_guest_identity` | VM | Setting `origin/<base branch>` and `cloudfield.base` and recording the checkout's new identity. |
 | `base_guest_watch` | VM | Starting the VM's diff watch. |
 | `base_history` | Server | Deleting the pins and the snapshot store of the old base. |
 | `base_ref` | Server | Moving the spare's hidden ref and rewriting its metadata. |
@@ -2026,7 +2032,7 @@ open files` means the instance limit, or the server's own file descriptors.
 
    ```sh
    printf 'fs.inotify.max_user_instances = 1024\nfs.inotify.max_user_watches = 1048576\n' |
-     sudo tee /etc/sysctl.d/90-aether-inotify.conf
+     sudo tee /etc/sysctl.d/90-cloudfield-inotify.conf
    sudo sysctl --system
    ```
 
@@ -2158,7 +2164,7 @@ session](#relaunching-a-closed-session)). `--run-container-ttl` and
 
 To keep every session awake, run
 `sudo cloudfield-server config set run-sleep-after 0`, then
-`sudo systemctl restart aether-server`. Any other duration, such as `2h`,
+`sudo systemctl restart cloudfield-server`. Any other duration, such as `2h`,
 changes the idle time the same way, for containers and VMs alike. There is
 no dashboard setting.
 
@@ -2999,7 +3005,7 @@ its flag name, then restart. For durations and ceilings, `0` means the default.
 
 ```sh
 sudo cloudfield-server config set stall-threshold 20m
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 | Flag | Default | What it changes | When to change it |
@@ -3060,8 +3066,10 @@ minutes without streaming a thought parks at the short limit and returns to
 `running` with its next update. A resume or a server restart starts the quiet
 time over.
 
-Cloudfield restarts nothing on its own. The session's Chat view shows the
-agent's last progress, the phase and the connection, and offers:
+Cloudfield restarts nothing on its own. The session's Chat view shows
+**Possibly stalled** and the reason on one row above the message box, with
+the agent's last progress, the phase and the connection behind the row's
+arrow. The row offers:
 
 - **Stop turn** cancels the turn. It costs nothing.
 - **Open trace** opens the turn's model calls and tool calls.

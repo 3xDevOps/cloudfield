@@ -333,9 +333,9 @@ func closeStatus(cause error) websocket.StatusCode {
 
 // refusedUnsigned logs the refusal of a server the edge recorded as
 // signing its control messages, for the edge's operator.
-func refusedUnsigned(u unsignedRefusal) {
+func refusedUnsigned(command string, u unsignedRefusal) {
 	slog.Warn(fmt.Sprintf("relay: refused server %s: it has signed its control messages since %s and sent them unsigned on this connection; "+
 		"if its operator rolled it back, it is accepted again once it is updated again, "+
-		"or after `aether-edge servers accept-unsigned %s` (cloudfield-edge in the container image)", u.serverID, u.since.UTC().Format(time.DateOnly), u.serverID),
+		"or after `%s servers accept-unsigned %s`", u.serverID, u.since.UTC().Format(time.DateOnly), command, u.serverID),
 		"server", u.serverID)
 }

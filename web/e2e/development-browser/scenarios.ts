@@ -22,7 +22,8 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   // The first page opens at the pane's size, so nothing is letterboxed.
   const fitted = await remotePage(page).evaluate((element) => {
     const pane = element.parentElement!.getBoundingClientRect()
-    return { frame: [(element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height], pane: [Math.floor(pane.width), Math.floor(pane.height)] }
+    const style = getComputedStyle(element)
+    return { frame: [parseFloat(style.getPropertyValue('--frame-width')), parseFloat(style.getPropertyValue('--frame-height'))], pane: [Math.floor(pane.width), Math.floor(pane.height)] }
   })
   expect(fitted.frame).toEqual(fitted.pane)
   await fixture.waitText(`Viewport ${fitted.pane[0]}`)
@@ -66,7 +67,9 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   await expect(driving(page)).toBeVisible()
   await fixture.waitText('Signed in as test@example.invalid')
   await expectLive(page)
-  await expect(remotePage(page)).toHaveAttribute('width', phone ? '390' : '1280')
+  await expect(remotePage(page)).toHaveCSS('--frame-width', phone ? '390px' : '1280px')
+  // A frame has up to twice the page's CSS pixels, shrunk to fit 2560x1600, so the page is sharp on a dense screen.
+  await expect(remotePage(page)).toHaveAttribute('width', phone ? '739' : '2560')
 }
 
 /** A person marks up the page the agent is driving. Nothing here presses the

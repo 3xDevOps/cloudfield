@@ -103,10 +103,11 @@ number, since prereleases of one version differ:
 cloudfield-server edge
 ```
 
-It prints `cloudfield-server: usage: cloudfield-server edge <status|claim-code
-[--admin <member id>]|trust|move <address>|leave> [--config <file>]`; a
-slightly older build prints `aether-server: usage: cloudfield-server edge
-...`. With
+It prints `cfd-server: usage: cfd-server edge <status|claim-code
+[--admin <member id>]|trust|move <address>|leave> [--config <file>]`, with
+`cloudfield-server` for both names on a host without the `cfd-server` link
+or a build before it; a slightly older build prints `aether-server: usage:
+cloudfield-server edge ...`. With
 `move <address>` in it, do steps 2 to 4. Without, as in v0.8.7's
 `aether-server: usage: aether-server edge <status|claim-code [--admin
 <member id>]|trust|leave> [--config <file>]`, or where the command is
@@ -779,7 +780,9 @@ You run `aether-edge` and serve a second pair (`--origin-pairs`,
 [edge.md](edge.md#more-than-one-address-pair)) that replaces the old one.
 Set each option in the environment file, never as a flag: an older image
 ignores an unknown variable and refuses an unknown flag. Every refusal below
-is printed as `aether-edge: <text>`, and the edge does not start.
+is printed as `aether-edge: <text>`, or `cloudfield-edge: <text>` by an edge
+started as `cloudfield-edge` ([edge.md](edge.md#in-a-container)), and the
+edge does not start.
 
 The two options name the same pair one after the other, never together.
 These are lines of the systemd environment file, not shell; in Compose

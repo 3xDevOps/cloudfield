@@ -149,7 +149,7 @@ Limits:
   workspace, repository and session names. After transcription, a run of one to
   four words is respelled as a hint only when its letters and digits,
   lowercased and joined, equal the hint's exactly: "sync d" becomes `syncd`,
-  "login mounts" becomes `loginMounts`, "aether core" becomes `aether-core`.
+  "login mounts" becomes `loginMounts`, "api server" becomes `api-server`.
   Nothing approximate is replaced.
 
 ## How live dictation works

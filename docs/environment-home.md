@@ -28,7 +28,7 @@ The home survives every stop, save, reset and server restart:
   rebuilds what you installed outside the home
   ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
-  `~/.ssh/aether_signing.pub`, and `~/.gitconfig` (git identity, gh's
+  `~/.ssh/cloudfield_signing.pub`, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the
   server, outside the home
   ([security.md](security.md#github-credentials-and-signing-keys)).
@@ -198,7 +198,7 @@ run `cfd github connect` again.
 This command, and the admin dashboard flow, confirm the `gh` login, write gh's
 credential helper and your identity into `~/.gitconfig`, create an ed25519
 signing key on the server if you have none, write its public half to
-`~/.ssh/aether_signing.pub`, turn on commit signing (`gpg.format=ssh`,
+`~/.ssh/cloudfield_signing.pub`, turn on commit signing (`gpg.format=ssh`,
 `commit.gpgsign=true`), and register the public key on your account. git in
 your sessions and environment signs through the server's signing agent at
 `SSH_AUTH_SOCK`. It is safe to run again. `cfd member git` keeps the

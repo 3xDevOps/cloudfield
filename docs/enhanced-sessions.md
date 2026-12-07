@@ -243,7 +243,7 @@ by its member, among the largest storage owners.
   on a history that diverged. The server sends the VM the commit's objects
   from the workspace's repository, with no fetch from a remote. The
   checkout then is the one a session started from that commit has: its
-  files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
+  files, index, `HEAD`, `origin/<base branch>` and `cloudfield.base`. The
   session's base branch, its fork point, its diff history and its diff
   watch are your launch's, so its changes and every diff in **Files** count
   from there, also after its VM is stopped and started. Two things make
@@ -259,7 +259,7 @@ by its member, among the largest storage owners.
 - **Subsessions.** When a lead session starts a subsession and one of your
   spares for subsessions waits, the subsession gets that spare's session
   ID, and its launch claims that spare alone. The spare's sandbox started
-  with `AETHER_SUBSESSION=1`, as every subsession's does, and names no
+  with `CLOUDFIELD_SUBSESSION=1`, as every subsession's does, and names no
   lead: the lead is recorded with the reservation, and the agent's
   instructions name it when the conversation opens. The server chooses the
   subsession's account and login when the lead asks for it, as it does
@@ -878,7 +878,7 @@ The keeper and that exec run as root, out of the agent's reach; the adapter
 runs as the session's user with the session's environment, `PATH` included, as
 before ([security](security.md#permission-tiers)).
 
-A server restart or update (`systemctl restart aether-server`,
+A server restart or update (`systemctl restart cloudfield-server`,
 `cfd server update`, a boot trial or a rollback) leaves the keeper and the
 agent running. Terminals started with `cloudfield-internal terminal` run under a
 keeper of their own and keep their output, input and exit status through it

@@ -135,6 +135,24 @@ export interface QuestionAnswerResult {
   state: string
 }
 
+/** A closed question of one of the caller's sessions, from `question.history`. */
+export interface QuestionHistoryItem {
+  run_id: string
+  workspace_id: string
+  title: string
+  harness: string
+  asked_at: string
+  closed_at: string
+  question: Omit<AttentionQuestion, 'state'> & { state: string }
+  /** The option the stored answer names; `answer_text` holds an answer in words instead. */
+  answer_option?: string
+  answer_text?: string
+  /** The member who answered or dismissed it. */
+  answered_by?: string
+  /** The connector that answered, or the grant an Assistant's answer passed under; absent for the app, the CLI and an Assistant answer a person approved. */
+  answered_through?: string
+}
+
 /** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
@@ -1496,13 +1514,24 @@ export interface RunHistory {
   /** Continues past the page answered; absent when nothing older is left. */
   next_before?: string
   finished: number
-  finished_mine: number
   archived: number
-  archived_mine: number
   failed: number
-  failed_mine: number
   archived_failed: number
+  /** The caller's share of each count: all that a server from before `owners` tells of any member. */
+  finished_mine: number
+  archived_mine: number
+  failed_mine: number
   archived_failed_mine: number
+  /** The same counts per member that owns any; absent from an older server. */
+  owners?: RunOwnerCounts[]
+}
+
+export interface RunOwnerCounts {
+  member_id: string
+  finished: number
+  archived: number
+  failed: number
+  archived_failed: number
 }
 
 /** `history` is absent from a server that answers every session. */

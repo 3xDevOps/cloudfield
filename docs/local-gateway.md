@@ -186,7 +186,7 @@ A shell says it understands 76 by setting `AETHER_SHELL_QUITS_ON_76=1` in
 the sidecar's environment. An older shell respawns on 76 and never quits, so
 without that variable a supervised Windows gateway starts no helper: it
 records "this desktop app is too old to update itself on Windows: quit it
-and run `aether gui build`, or reinstall the desktop app" as the build
+and run `cfd gui build`, or reinstall the desktop app" as the build
 error, exits **0**, and the older shell respawns on the new CLI.
 
 ## Design
@@ -425,8 +425,11 @@ and attachment headers; they do not return base64 in a control response.
 `page_revision`) and returns a JSON acknowledgement or refusal. Each following
 binary message is one complete frame: two big-endian 32-bit lengths, JSON
 metadata (at most 16 KiB), then image bytes (at most 2 MiB). Metadata carries
-session/page/revision/viewport identity and image dimensions; clients must
-honor these fences. Input goes through `dev.browser.action`, never this stream.
+session/page/revision/viewport identity and the page's CSS width and height;
+the image may have more pixels (from a current companion, up to twice each
+way and at most 2560x1600).
+Clients must honor these fences. Input goes through `dev.browser.action`,
+never this stream.
 Late subscribers receive the latest complete frame of the active stream;
 slow viewers skip obsolete frames rather than building an image backlog.
 
@@ -1048,15 +1051,17 @@ finished, unarchived sessions that changed status last, across every
 workspace, newest first. A row's `task` is at most the first 512 bytes of
 the task, and `task_bytes` is then its whole length; `run.get` returns the
 whole task. `history` has one entry per workspace with finished sessions:
-`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12}`.
-The counts are of every finished session the params keep, the `_mine` ones
-the caller's own: `finished` and `archived` count the rows of each list,
-`failed` and `archived_failed` the sessions of each that ended `failed` or
-`interrupted`, subsessions included even when `top_level` leaves them out of
-the rows. `next_before` names the last session on the page, absent when that
-workspace has nothing past it; pass it back unchanged as `before` with
-`workspace_id` for the workspace's next page. An answer that pages always
-has `history`, `[]` when no session has finished.
+`{"workspace_id":"...","next_before":"...","finished":412,"finished_mine":80,"archived":1023,"archived_mine":310,"failed":37,"failed_mine":9,"archived_failed":51,"archived_failed_mine":12,"owners":[{"member_id":"...","finished":80,"archived":310,"failed":9,"archived_failed":12}]}`.
+The counts are of every finished session the params keep: `finished` and
+`archived` count the rows of each list, `failed` and `archived_failed` the
+sessions of each that ended `failed` or `interrupted`, subsessions included
+even when `top_level` leaves them out of the rows. `owners` splits them by
+the member who owns each session, one entry per member who owns any,
+sorted by `member_id`; the `_mine` counts are the caller's entry, kept for
+clients that predate `owners`. `next_before` names the last session on the
+page, absent when that workspace has nothing past it; pass it back
+unchanged as `before` with `workspace_id` for the workspace's next page. An
+answer that pages always has `history`, `[]` when no session has finished.
 
 A session is listed under another when it is that session's subsession, not
 detached, both are archived or both are not, and the caller reaches the
@@ -1160,9 +1165,19 @@ when `status_seq` is above the one you hold.
 `run.close_check` takes `{"run_ids":["...", ...],"outcome":"merged"}`, 1 to 50
 sessions, and returns `{"runs":[{"run_id":"...","warnings":[...],"merged_pull_request":true,"idle_since":"..."}]}`, each
 distinct id once, in order: what closing each session would affect.
-`merged_pull_request` is true when a merged pull request recorded for the
-session's own repository holds its last commit, so a caller can close it as
-merged. `idle_since` is when the session's status, reason or activity last
+`merged_pull_request` is true when the session's work is merged, so a caller
+can close it as merged. The server reads that from its own repository: the
+session's base branch holds the last commit, or merging that commit into one
+of the branch's commits since the fork changes nothing, which is how a squash,
+a rebase or a merge queue lands it. It needs no pull request record, so it
+holds for a pull request the agent opened with `gh`. A base branch that does
+not hold the commit is fetched from the workspace's mirror first, at most
+every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
+mirror knows only what members pushed. One session's read of the repository
+takes at most 2 seconds and one call's reads 8 seconds; a read cut short, or
+one that fails, answers not merged, and the next call goes on from where it
+stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
+repository after its last commit counts too. `idle_since` is when the session's status, reason or activity last
 changed. `outcome`
 is optional: `merged`, `abandoned` or `completed` (Mark complete); `merged`
 skips `unmerged_work`. It reads like `run.get`, so any approved
@@ -1176,7 +1191,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
 | `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not ask GitHub. |
-| `unmerged_work` | Its branch has commits past its base and no open pull request, or merged one, recorded for its own repository after Cloudfield last recorded a commit. Recorded pull requests carry no commit, so the warning says the commits may not be merged. |
+| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
@@ -1497,6 +1512,7 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
+| `question.history` | `{"workspace_id":"...","before":"...","limit":50}`, each optional: `workspace_id` narrows to one workspace, `before` is the previous page's `next`, `limit` is 1 to 100 (50 when omitted). View | `{"items":[QuestionHistoryItem],"next":"..."}`: the closed questions of the caller's own sessions, the last closed first ([Where a person sees a question](coordination.md#where-a-person-sees-a-question)). `next` is set while older ones remain; a page may hold fewer than `limit` with it set |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
@@ -1514,8 +1530,8 @@ the last 7 days, that a server restart interrupted or that failed with no
 report from its agent, and that no member has opened, closed or archived
 since. Its reason is `Ended by a server restart with unmerged work on
 <branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch and no pull request of the session's own
-repository merged after that commit, and `Ended by a
+commit on the session's own branch that is not merged, by the rule of
+`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
 server restart before it finished · open it to see where it stopped`
 otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
 reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
@@ -1564,6 +1580,16 @@ posted as `run.inject` posts a prompt.
 An answer that lost to another answer, the default, supersession or dismissal
 is `-32003`, so the gateway replays neither `question.answer` nor
 `question.dismiss`.
+
+A `QuestionHistoryItem` is `{run_id, workspace_id, title, harness,
+asked_at, closed_at, question}`, `question` as an `ask` item's, with its
+closed `state`, plus how it closed: `answer_option`, the option answered or
+taken as the default, or `answer_text`, an answer in words; `answered_by`,
+the member who answered or dismissed it, absent for a default, a
+supersession or a dismissal by archiving; `answered_through`, the connector
+that answered (`<client> connector <id>`) or the grant an Assistant's answer
+passed under (`Assistant under grant <id> v<n>`), absent for the Cloudfield
+app and CLI and for an Assistant answer a person approved on its card.
 
 `run.launch` and `template.launch` take an optional `idempotency_key`
 (at most 256 bytes). A retry by the same member with the same key and
@@ -2280,7 +2306,7 @@ the merge base of `HEAD` and the checkout's `refs/remotes/origin/<base
 branch>`, which `git fetch` or `git pull` inside the session updates. A session that
 merges or rebases onto newer upstream work is therefore charged only for its
 own changes, as in a GitHub pull request. The base never moves behind the
-fork point (the `aether.base` commit its identity record pins): when the
+fork point (the `cloudfield.base` commit its identity record pins): when the
 tracking ref is missing, unreadable, or not a descendant of the fork point,
 or the checkout predates the recorded base branch, the fork point is the base.
 The server reads the tracking ref as plain data and never runs Git against the
@@ -3245,7 +3271,7 @@ the temp directory so it never holds the app directory open), and exits
     and no dialog to install through - Linux, or a macOS gateway with no
     GUI session (started over SSH), which `update.check` already reported
     as `manual`: the same refusal the command prints, ending in ``re-run as
-    `sudo aether update` ``, before anything is downloaded. If osascript
+    `sudo cfd update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
     macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
     a terminal on this Mac`` (`aether update` where no `cloudfield` runs this binary). Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`

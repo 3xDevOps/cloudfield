@@ -578,7 +578,7 @@ describe('the tiles in the store', () => {
     expect(tabs(store.getState())).toEqual(['run_1+changes run_2:session', 'run_2:files'])
     expect(tileList(store.getState().tiles.root)[0].tabs[0].repo).toBe('wsp_2')
 
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: before, version: 13 }))
+    window.localStorage.setItem('aether.ui', JSON.stringify({ state: before, version: 14 }))
     expect(createRootStore().getState().savedRunViews).toEqual(before.savedRunViews)
     atViewport(390, { pointer: 'coarse' })
     window.localStorage.setItem('aether.ui', JSON.stringify({ state: before, version: 12 }))

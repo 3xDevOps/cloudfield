@@ -483,6 +483,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		entry.killRequested = true
 		entry.killActor = pending.killActor
 		entry.killBy = pending.killBy
+		entry.killAllowed = pending.killAllowed
 	}
 	err := s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
 	if err == nil {
@@ -626,7 +627,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		return s.failContainer(ctx, entry, cid, "start diff watch", derr)
 	}
 	s.mu.Lock()
-	if entry.killRequested {
+	if entry.killStandsLocked() {
 		err = errKillRequested
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
@@ -810,7 +811,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
 	}
-	killed := entry.killRequested
+	killed := entry.killStandsLocked()
 	s.mu.Unlock()
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
@@ -909,7 +910,8 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
 	s.mu.Lock()
 	entry := s.runs[run.ID]
-	killed := entry != nil && entry.killRequested
+	// A stop that already ended the launch is not asked again.
+	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
 	var killBy domain.RunID
 	if killed {

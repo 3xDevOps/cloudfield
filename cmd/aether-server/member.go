@@ -18,7 +18,7 @@ const memberUsage = "usage: cloudfield-server member role <member-id> <viewer|co
 
 func memberCmd(args []string) error {
 	if len(args) < 3 || args[0] != "role" {
-		return errors.New(memberUsage)
+		return errors.New(named(memberUsage))
 	}
 	id, role := domain.MemberID(args[1]), domain.Role(args[2])
 	o, _, rest, err := loadOptions("member role", args[3:], nil)
@@ -26,7 +26,7 @@ func memberCmd(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(memberUsage)
+		return errors.New(named(memberUsage))
 	}
 	db, err := store.Open(server.StorePath(*o.dataDir))
 	if err != nil {

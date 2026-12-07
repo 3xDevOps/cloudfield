@@ -58,9 +58,9 @@ An admin does this once, on the server.
    `<data-dir>/slack/app-token` and `<data-dir>/slack/bot-token` (mode 0600,
    directory 0700; the data directory defaults to `/var/lib/aether`), and
    prints the bot name and Slack workspace. Apply it with
-   `sudo systemctl restart aether-server`. A server that runs as its own user
-   (`User=aether` in the unit) must be able to read the files, so run the
-   setup as that user: `sudo -u aether cloudfield-server slack setup`.
+   `sudo systemctl restart cloudfield-server`. A server that runs as its own
+   user (a `User=` line in the unit) must be able to read the files, so run
+   the setup as that user: `sudo -u <user> cloudfield-server slack setup`.
 
 The app asks for three scopes and nothing else:
 
@@ -181,7 +181,7 @@ to the bot, outside a thread, only links.
 
 - A member: `cfd slack unlink`, or **Unlink** in **Settings**.
 - An admin: `sudo cloudfield-server slack remove` deletes both token files, then
-  `sudo systemctl restart aether-server`.
+  `sudo systemctl restart cloudfield-server`.
 
 Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 

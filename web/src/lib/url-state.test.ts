@@ -21,6 +21,8 @@ describe('route in the query string', () => {
     [{ name: 'settings', params: { section: 'connectors' } }, 'page=settings&id=connectors'],
     [{ name: 'workspace', params: { workspaceId: 'wsp_1' } }, 'page=workspace&id=wsp_1'],
     [{ name: 'templates', params: { template: 'dep-audit' } }, 'page=templates&id=dep-audit'],
+    [{ name: 'needs-you', params: { question: 'q-a1b2c3d4e5' } }, 'page=needs-you&id=q-a1b2c3d4e5'],
+    [{ name: 'needs-you', params: { tab: 'history' } }, 'page=needs-you&tab=history'],
   ])('writes %o as "%s" and reads it back', (route, text) => {
     expect(query(route)).toBe(text)
     expect(routeFromQuery(new URLSearchParams(text))).toEqual(route)
@@ -42,6 +44,8 @@ describe('route in the query string', () => {
       .toBe('http://h/?keep=1&run=r#x')
     expect(hrefFor('http://h/?run=r&agent=old&keep=1', { name: 'run', params: { runId: 'r' } }))
       .toBe('http://h/?keep=1&run=r')
+    expect(hrefFor('http://h/?page=needs-you&tab=history', { name: 'needs-you', params: {} }))
+      .toBe('http://h/?page=needs-you')
   })
 })
 
