@@ -95,8 +95,11 @@ func (s *Service) Withdraw(ctx context.Context, from domain.RunID, p protocol.Co
 		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: workspace %s has the questions setting off", method, q.WorkspaceID)}
 	case errors.Is(err, store.ErrQuestionClosed):
-		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: question %s is already %s; read your inbox for what closed it", method, q.ID, q.State)}
+		msg := fmt.Sprintf("%s: question %s is already %s", method, q.ID, q.State)
+		if q.State != protocol.QuestionWithdrawn {
+			msg += "; read your inbox for what closed it"
+		}
+		return protocol.CoordWithdrawResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: msg}
 	case err != nil:
 		return protocol.CoordWithdrawResult{}, internalError(method, err)
 	}

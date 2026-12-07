@@ -419,7 +419,7 @@ func TestWithdrawClosesOwnOpenQuestion(t *testing.T) {
 		t.Fatalf("open questions after withdraw = %+v, %v; want none", open, err)
 	}
 	if _, err := h.svc.Withdraw(ctx, run, protocol.CoordWithdrawParams{QuestionID: asked.QuestionID}); err == nil ||
-		err.Code != protocol.CodeConflict || !strings.Contains(err.Message, "already withdrawn") {
+		err.Code != protocol.CodeConflict || !strings.HasSuffix(err.Message, "is already withdrawn") {
 		t.Fatalf("second withdraw = %v, want a conflict naming withdrawn", err)
 	}
 	if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, OptionID: "merge", By: h.runs[0].MemberID, ByName: "Ada"}); !errors.Is(err, store.ErrQuestionClosed) {
