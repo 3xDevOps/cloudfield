@@ -20,8 +20,9 @@ const sliceFile = "aether.slice"
 // ActivateCommand enables and starts a freshly installed unit.
 const ActivateCommand = "systemctl daemon-reload && systemctl enable --now " + ServiceName
 
-// RestartCommand applies a changed config file to a running service.
-const RestartCommand = "systemctl restart " + ServiceName
+// RestartCommand applies a changed config file to a running service, by
+// the unit name serverunit.RestartName prints.
+func RestartCommand() string { return "systemctl restart " + serverunit.RestartName() }
 
 // ServiceDefaults are the options the packaged unit used to hardcode in its
 // ExecStart before they moved into the config file. They are the posture of

@@ -132,7 +132,7 @@ func TestSetupEndsOnNextStepsWhenSysboxIsInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Docker inside sessions is not installed: context canceled\n") ||
-		!strings.HasSuffix(out.String(), "\n       aether link <this-host>:2222\n") {
+		!strings.HasSuffix(out.String(), "\n       cloudfield link <this-host>:2222\n") {
 		t.Errorf("want the cancelled install reported and the next steps last:\n%s", out.String())
 	}
 }

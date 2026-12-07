@@ -7,7 +7,7 @@ import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 
 const SYSBOX_POLL_MS = 2000
 
-const ROOT_COMMAND = /sudo (?:aether|cloudfield)-server sysbox install/
+const ROOT_COMMAND = /sudo (?:aether|cloudfield|cfd)-server sysbox install/
 
 /** The command to run on the server host when the server cannot install
  * itself because it does not run as root. */
