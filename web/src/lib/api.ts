@@ -15,6 +15,7 @@ import type {
   LinearTeam,
   AttentionItem,
   QuestionAnswerResult,
+  QuestionHistoryItem,
   BudgetReport,
   ChildLimits,
   ChildSettings,
@@ -789,6 +790,8 @@ export const api = {
   questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
   questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
+  /** `before` is the `next` of the page before. */
+  questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>

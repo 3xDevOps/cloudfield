@@ -1497,6 +1497,7 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
+| `question.history` | `{"workspace_id":"...","before":"...","limit":50}`, each optional: `workspace_id` narrows to one workspace, `before` is the previous page's `next`, `limit` is 1 to 100 (50 when omitted). View | `{"items":[QuestionHistoryItem],"next":"..."}`: the closed questions of the caller's own sessions, the last closed first ([Where a person sees a question](coordination.md#where-a-person-sees-a-question)). `next` is set while older ones remain; a page may hold fewer than `limit` with it set |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
@@ -1564,6 +1565,16 @@ posted as `run.inject` posts a prompt.
 An answer that lost to another answer, the default, supersession or dismissal
 is `-32003`, so the gateway replays neither `question.answer` nor
 `question.dismiss`.
+
+A `QuestionHistoryItem` is `{run_id, workspace_id, title, harness,
+asked_at, closed_at, question}`, `question` as an `ask` item's, with its
+closed `state`, plus how it closed: `answer_option`, the option answered or
+taken as the default, or `answer_text`, an answer in words; `answered_by`,
+the member who answered or dismissed it, absent for a default, a
+supersession or a dismissal by archiving; `answered_through`, the connector
+that answered (`<client> connector <id>`) or the grant an Assistant's answer
+passed under (`Assistant under grant <id> v<n>`), absent for the Cloudfield
+app and CLI and for an Assistant answer a person approved on its card.
 
 `run.launch` and `template.launch` take an optional `idempotency_key`
 (at most 256 bytes). A retry by the same member with the same key and

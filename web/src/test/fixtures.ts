@@ -632,6 +632,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     attentionList: vi.fn(async () => ({ items: [] })),
     questionAnswer: vi.fn(async () => needsOverride('questionAnswer')),
     questionDismiss: vi.fn(async () => needsOverride('questionDismiss')),
+    questionHistory: vi.fn(async () => ({ items: [] })),
     runACPCancel: vi.fn(async () => needsOverride('runACPCancel')),
     runACPSetOption: vi.fn(async () => needsOverride('runACPSetOption')),
     runACPHistory: vi.fn(async () => needsOverride('runACPHistory')),
