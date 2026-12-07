@@ -413,6 +413,9 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	// ended. One still kept may hold commits that publish refused, such as
 	// at the workspace's bound: those are published now, or the fetch fails
 	// saying why, rather than return the branch without them.
+	if _, err = s.attached(ctx, c.RunID); err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
+	}
 	if !r.Status.Terminal() {
 		if _, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))

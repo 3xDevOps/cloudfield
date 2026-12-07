@@ -2003,6 +2003,45 @@ func TestFetchOfASubsessionHandedOffMeanwhileIsRefused(t *testing.T) {
 	}
 }
 
+// getRunHookStore runs read as a fetch reads the subsession's run, after
+// its ownership check and before any Git call.
+type getRunHookStore struct {
+	Store
+	read func(domain.RunID)
+}
+
+func (s getRunHookStore) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	s.read(id)
+	return s.Store.GetRun(ctx, id)
+}
+
+// A subsession handed off before its parent's fetch reaches Git has
+// nothing published for the refused fetch.
+func TestFetchOfASubsessionHandedOffBeforeGitPublishesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	handedOff := false
+	h.svc.cfg.Store = getRunHookStore{Store: h.db, read: func(id domain.RunID) {
+		if id != domain.RunID(child.RunID) || handedOff {
+			return
+		}
+		handedOff = true
+		if err := h.db.TransferRun(h.ctx, id, h.bob.ID); err != nil {
+			t.Error(err)
+		}
+	}}
+	published := 0
+	h.git.published = func() { published++ }
+	_, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`))
+	var pe *protocol.Error
+	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || published != 0 {
+		t.Fatalf("fetch of a subsession handed off before Git = %v with %d publishes, want denied with none", err, published)
+	}
+}
+
 // Fetching an ended subsession whose kept checkout holds commits its
 // publish refused fails, saying why, rather than return its branch without
 // them.
