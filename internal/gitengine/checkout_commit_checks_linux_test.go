@@ -31,7 +31,7 @@ func TestTheSessionEndCommitReadsTheCheckedReader(t *testing.T) {
 		name           string
 		record, refuse bool
 	}{
-		{name: "a refused pack with its record", record: true, refuse: true},
+		{name: "a refused pack with its record, refused after git read it before", record: true, refuse: true},
 		{name: "a refused pack without its record", refuse: true},
 		{name: "a good pack with its record", record: true},
 		{name: "a good pack without its record"},
@@ -69,12 +69,12 @@ func TestTheSessionEndCommitReadsTheCheckedReader(t *testing.T) {
 	}
 }
 
-// releaseAfter runs release once checkWait and a second more have passed,
-// and returns a channel closed after it ran.
-func releaseAfter(release func()) <-chan struct{} {
+// releaseAfter runs release once d has passed, and returns a channel
+// closed after it ran.
+func releaseAfter(d time.Duration, release func()) <-chan struct{} {
 	released := make(chan struct{})
 	go func() {
-		time.Sleep(checkWait + time.Second)
+		time.Sleep(d)
 		release()
 		close(released)
 	}()
@@ -91,9 +91,9 @@ func TestASessionEndCommitWaitsForAPackCheckWithinItsBudget(t *testing.T) {
 	readerSnapshot(t, e, checkout)
 	packLoose(t, checkout, rawObject(t, checkout, "blob", "made-up content\n"))
 	putFile(t, filepath.Join(checkout, "new.txt"), "new content\n")
-	released := releaseAfter(holdCheckTurns(t, e))
+	released := releaseAfter(checkWait+time.Second, holdCheckTurns(t, e))
 	commit, err := e.CommitAll(t.Context(), readerRun, "server commit", domain.GitIdentity{}, nil)
-	<-released
+	requireReleased(t, released)
 	if err != nil {
 		t.Fatalf("CommitAll while the pack waits for its check = %v, final failures %v", err, FinalFailures(err))
 	}
@@ -160,9 +160,9 @@ func TestFetchRunBranchWaitsForAPackCheck(t *testing.T) {
 	readerSnapshot(t, e, checkout)
 	packLoose(t, checkout, rawObject(t, checkout, "blob", "made-up content\n"))
 	emptyFeature(t, e, readerWS)
-	released := releaseAfter(holdCheckTurns(t, e))
+	released := releaseAfter(checkWait+time.Second, holdCheckTurns(t, e))
 	commit, err := e.FetchRunBranch(t.Context(), readerWS, "feature", readerRun, "refs/remotes/children/c1")
-	<-released
+	requireReleased(t, released)
 	if err != nil {
 		t.Fatalf("FetchRunBranch while the pack waits for its check: %v", err)
 	}
@@ -215,5 +215,78 @@ func TestTheSessionEndCommitChecksEachExtraRepositoryOnItsOwn(t *testing.T) {
 	}
 	if got := runCheckoutGit(t, checkout, "show", commit+":new.txt"); got != "new content" {
 		t.Fatalf("new.txt in the session's commit = %q", got)
+	}
+}
+
+// requireReleased fails the test unless the checks held were released
+// before the read that waited for them returned, then waits for that.
+func requireReleased(t *testing.T, released <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-released:
+	default:
+		t.Error("the read returned before the check it needed could run")
+		<-released
+	}
+}
+
+// TestReadsWaitForACheckTurnAnotherSessionHolds gives a checkout, after a
+// snapshot, a loose object while other sessions hold every check turn for
+// longer than two waits for a turn: the fetch and the session-end commit
+// wait for a turn, check it and succeed, with no final failure.
+func TestReadsWaitForACheckTurnAnotherSessionHolds(t *testing.T) {
+	const held = 2*checkWait + 2*time.Second
+	t.Run("fetch", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		readerSnapshot(t, e, checkout)
+		rawObject(t, checkout, "blob", "made-up content\n")
+		emptyFeature(t, e, readerWS)
+		released := releaseAfter(held, holdCheckTurns(t, e))
+		commit, err := e.FetchRunBranch(t.Context(), readerWS, "feature", readerRun, "refs/remotes/children/c1")
+		requireReleased(t, released)
+		if err != nil {
+			t.Fatalf("FetchRunBranch while other sessions hold the turns: %v", err)
+		}
+		if got := runCheckoutGit(t, checkout, "rev-parse", "refs/remotes/children/c1"); got != commit {
+			t.Fatalf("refs/remotes/children/c1 = %s, want %s", got, commit)
+		}
+	})
+	t.Run("session-end commit", func(t *testing.T) {
+		e, checkout := checkedCheckout(t)
+		readerSnapshot(t, e, checkout)
+		rawObject(t, checkout, "blob", "made-up content\n")
+		putFile(t, filepath.Join(checkout, "new.txt"), "new content\n")
+		released := releaseAfter(held, holdCheckTurns(t, e))
+		budget, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		commit, err := e.CommitAll(budget, readerRun, "server commit", domain.GitIdentity{}, nil)
+		requireReleased(t, released)
+		if err != nil {
+			t.Fatalf("CommitAll while other sessions hold the turns = %v, final failures %v", err, FinalFailures(err))
+		}
+		if got := runCheckoutGit(t, checkout, "show", commit+":new.txt"); got != "new content" {
+			t.Fatalf("new.txt in the commit = %q", got)
+		}
+	})
+}
+
+// TestASessionEndCommitWaitingForATurnPastItsBudgetFails commits a
+// checkout, after a snapshot, holding a new loose object while other
+// sessions hold every check turn past the commit's budget: the commit fails
+// with ErrObjectsChecking as a commit-failed final failure.
+func TestASessionEndCommitWaitingForATurnPastItsBudgetFails(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	rawObject(t, checkout, "blob", "made-up content\n")
+	putFile(t, filepath.Join(checkout, "new.txt"), "new content\n")
+	holdCheckTurns(t, e)
+	budget, cancel := context.WithTimeout(t.Context(), checkWait+2*time.Second)
+	defer cancel()
+	_, err := e.CommitAll(budget, readerRun, "server commit", domain.GitIdentity{}, nil)
+	if !errors.Is(err, ErrObjectsChecking) {
+		t.Fatalf("CommitAll past its budget = %v, want %v", err, ErrObjectsChecking)
+	}
+	if failures := FinalFailures(err); len(failures) != 1 || failures[0].Outcome != domain.PublishCommitFailed {
+		t.Fatalf("CommitAll past its budget gave final failures %v, want one commit-failed", failures)
 	}
 }

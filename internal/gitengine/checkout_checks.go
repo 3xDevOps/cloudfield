@@ -192,12 +192,15 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 	}
 }
 
-// untilChecked runs read again each time it fails with ErrObjectsChecking
-// and run's pack check has since ended, until ctx ends; a check ends by
-// its own limit. Under the engine locks it waits for nothing.
+// untilChecked runs read again each time it fails with ErrObjectsChecking,
+// until ctx ends: once run's pack check ended, once a check turn came to
+// run, or, when neither is awaited, after a pause that doubles up to a
+// second. A check ends by its own limit. Under the engine locks it waits
+// for nothing.
 func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func() error) error {
 	c := e.objectCheckOf(run)
-	idle := false
+	pause := 50 * time.Millisecond
+	var seen chan struct{}
 	for {
 		err := read()
 		if !errors.Is(err, ErrObjectsChecking) || holdsEngineLocks(ctx) {
@@ -206,18 +209,27 @@ func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func()
 		c.mu.Lock()
 		done := c.done
 		c.mu.Unlock()
-		if done == nil {
-			// The check ended between read and here, or read waited for
-			// none: one more read, then its error.
-			if idle {
-				return err
+		e.checkTurns.mu.Lock()
+		place := c.place
+		e.checkTurns.mu.Unlock()
+		// A turn given and not yet taken stays closed until it passes on.
+		if place != nil && place == seen {
+			select {
+			case <-place:
+				place = nil
+			default:
 			}
-			idle = true
-			continue
 		}
-		idle = false
+		seen = place
+		var paused <-chan time.Time
+		if done == nil && place == nil {
+			paused = time.After(pause)
+			pause = min(2*pause, time.Second)
+		}
 		select {
 		case <-done:
+		case <-place:
+		case <-paused:
 		case <-ctx.Done():
 			return fmt.Errorf("%w: %w", err, ctx.Err())
 		}
