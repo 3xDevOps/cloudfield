@@ -524,11 +524,11 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 			// No copy can bring this HEAD: a publish of what is staged does
 			// not wait for it, and cleanup keeps the disk for it.
 			err = fmt.Errorf("gitengine: session %s: %w: its new commits are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, maxVMHistoryBytes, err)
-			if rmErr := os.Remove(filepath.Join(store, vmReportedFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return "", fmt.Errorf("gitengine: forget the HEAD session %s reported: %w", run, rmErr)
-			}
 			if markErr := os.WriteFile(filepath.Join(store, vmCopyRefusedFile), []byte(err.Error()), 0o600); markErr != nil {
 				return "", errors.Join(err, fmt.Errorf("gitengine: record the refused copy of session %s: %w", run, markErr))
+			}
+			if rmErr := os.Remove(filepath.Join(store, vmReportedFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return "", fmt.Errorf("gitengine: forget the HEAD session %s reported: %w", run, rmErr)
 			}
 			return "", err
 		}
