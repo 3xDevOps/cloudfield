@@ -259,6 +259,28 @@ func (s *gitService) WriteFile(stream grpc.ClientStreamingServer[guestpb.WriteFi
 	return stream.SendAndClose(&guestpb.WriteFileReply{})
 }
 
+func (s *gitService) RenamePath(ctx context.Context, req *guestpb.RenamePathRequest) (*guestpb.PathReply, error) {
+	ws, err := s.workspace(req.GetKey())
+	if err != nil {
+		return nil, err
+	}
+	if err = s.engine.FilesRename(ctx, ws, domain.RunID(req.GetKey()), req.GetFrom(), req.GetTo()); err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.PathReply{}, nil
+}
+
+func (s *gitService) RemovePath(ctx context.Context, req *guestpb.RemovePathRequest) (*guestpb.PathReply, error) {
+	ws, err := s.workspace(req.GetKey())
+	if err != nil {
+		return nil, err
+	}
+	if err = s.engine.FilesRemove(ctx, ws, domain.RunID(req.GetKey()), req.GetPath()); err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.PathReply{}, nil
+}
+
 // chunkReader reads the data of a stream's chunks in order.
 type chunkReader struct {
 	data []byte

@@ -39,6 +39,8 @@ const (
 	ReasonInvalidPath          GitReason = "invalid-path"
 	ReasonRevisionConflict     GitReason = "revision-conflict"
 	ReasonFileNotFound         GitReason = "file-not-found"
+	ReasonPathExists           GitReason = "path-exists"
+	ReasonPathNotFound         GitReason = "path-not-found"
 )
 
 // GitError is a git service call that failed for Reason.
@@ -509,6 +511,34 @@ func (g *Git) WriteFile(ctx context.Context, key, path string, content []byte, r
 		return gitErr("write", key, err)
 	}
 	return nil
+}
+
+// RenamePath moves from to to in the checkout, as the server's FilesRename
+// does for a checkout on its own disk.
+func (g *Git) RenamePath(ctx context.Context, key, from, to string) error {
+	_, err := g.api.RenamePath(ctx, &guestpb.RenamePathRequest{Key: key, From: from, To: to})
+	return pathErr("rename", key, err)
+}
+
+// RemovePath deletes path, with everything in it, from the checkout.
+func (g *Git) RemovePath(ctx context.Context, key, path string) error {
+	_, err := g.api.RemovePath(ctx, &guestpb.RemovePathRequest{Key: key, Path: path})
+	return pathErr("remove", key, err)
+}
+
+// ErrGuestPathsOutdated reports a VM whose guest predates RenamePath and
+// RemovePath.
+var ErrGuestPathsOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot rename or delete files in the checkout. " +
+	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
+
+func pathErr(op, key string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case status.Code(err) == codes.Unimplemented:
+		return fmt.Errorf("guest: %s %s: %w", op, key, ErrGuestPathsOutdated)
+	}
+	return gitErr(op, key, err)
 }
 
 // FileDiff renders path in the checkout against the checkout's base, within

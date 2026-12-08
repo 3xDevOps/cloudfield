@@ -9,8 +9,18 @@ const (
 	MethodFilesDiff = "files.diff"
 	// MethodFilesWrite writes one file to a run checkout or workspace base.
 	MethodFilesWrite = "files.write"
-	// MethodFilesUpload adds one file of any bytes to a run checkout.
+	// MethodFilesUpload adds or replaces one file of any bytes in a run
+	// checkout.
 	MethodFilesUpload = "files.upload"
+	// MethodFilesDownload returns one file's bytes from a workspace or
+	// run checkout.
+	MethodFilesDownload = "files.download"
+	// MethodFilesRename moves a file, directory or symlink within a run
+	// checkout.
+	MethodFilesRename = "files.rename"
+	// MethodFilesRemove deletes a file, symlink or directory from a run
+	// checkout.
+	MethodFilesRemove = "files.remove"
 )
 
 // FilesTreeParams addresses a workspace tree, or a run checkout when RunID is
@@ -69,14 +79,39 @@ type FilesWriteParams struct {
 	Revision    string `json:"revision"`
 }
 
-// FilesUploadParams writes one new file of arbitrary bytes into a run
-// checkout. An existing file is a conflict.
+// FilesUploadParams writes one file of arbitrary bytes into a run checkout.
+// An existing file is a conflict unless Overwrite replaces it.
 type FilesUploadParams struct {
 	Repo        string `json:"repo,omitempty"`
 	WorkspaceID string `json:"workspace_id"`
 	RunID       string `json:"run_id"`
 	Path        string `json:"path"`
 	Content     []byte `json:"content_base64"`
+	Overwrite   bool   `json:"overwrite,omitempty"`
+}
+
+// FilesDownloadResult is the reply to files.download, which takes
+// FilesReadParams: the file's bytes.
+type FilesDownloadResult struct {
+	Content []byte `json:"content_base64"`
+	Size    int64  `json:"size"`
+}
+
+// FilesRenameParams moves From to To in a run checkout. To must not exist.
+type FilesRenameParams struct {
+	Repo        string `json:"repo,omitempty"`
+	WorkspaceID string `json:"workspace_id"`
+	RunID       string `json:"run_id"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+}
+
+// FilesRemoveParams deletes Path, with everything in it, from a run checkout.
+type FilesRemoveParams struct {
+	Repo        string `json:"repo,omitempty"`
+	WorkspaceID string `json:"workspace_id"`
+	RunID       string `json:"run_id"`
+	Path        string `json:"path"`
 }
 
 // FilesDiffParams addresses one file in a run checkout.

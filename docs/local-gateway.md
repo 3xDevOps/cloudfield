@@ -233,8 +233,8 @@ in `internal/localgw/backend.go`. Their lost response may follow a committed wri
 so uncertainty surfaces immediately. A subsequent explicit request can
 reconnect. A call with no answer after 60 seconds fails with `-32004`
 `server did not answer <method> within 1m0s` and is not retried;
-`home.upload`, `home.download`, `files.upload` and `terminal.file`, which
-carry up to 64 MiB, and `workspace.import`, whose first fetch of a large repository is
+`home.upload`, `home.download`, `files.upload`, `files.download` and
+`terminal.file`, which carry up to 64 MiB, and `workspace.import`, whose first fetch of a large repository is
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
@@ -1282,7 +1282,7 @@ retention, so a closed interactive session is unavailable to `run.relaunch` imme
 ### `GET /api/v1/capabilities`
 
 ```json
-{"gateway":"local","methods":["*","run.repos"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"local","methods":["*","run.repos","files.ops"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
  "local":["daemon.install","daemon.status","edge.claim","edge.hostkey","edge.join","edge.link",
           "edge.login","edge.logout","edge.servers","edge.status","forward.start",
           "forward.status","forward.stop","git.identity","link.apply","link.repo",
@@ -1296,14 +1296,17 @@ The server gateway answers the same shape with no `local` field because it
 cannot run verbs on the browser's machine:
 
 ```json
-{"gateway":"server","methods":["*","run.repos"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"server","methods":["*","run.repos","files.ops"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
  "version":"v1.2.3","commit":"abc1234"}
 ```
 
-`methods` is `["*", "run.repos"]` because both transports dispatch every
-control-channel method; `run.repos` is not a method but marks a gateway whose
-sessions carry `repos` (`cfd session --repo`), which the SPA checks before showing a
-repo picker. `ws` lists the WebSocket surfaces served; `local` is the sorted
+`methods` starts with `"*"` because both transports dispatch every
+control-channel method. `run.repos` and `files.ops` are not methods. `run.repos`
+marks a gateway whose sessions carry `repos` (`cfd session --repo`), which the
+SPA checks before showing a repo picker. `files.ops` marks a server that serves
+`files.download`, `files.rename` and `files.remove` and takes `overwrite` on
+`files.upload` (the `file-ops` feature in `server.info`). Each is listed only
+when `server.info` lists its feature. `ws` lists the WebSocket surfaces served; `local` is the sorted
 `/local/v1` verb list, absent where there are none. A client probes this
 descriptor rather than hard-coding its transport. The SPA gates local linking,
 folder picking, Git operations and updates independently of shared server
@@ -1687,7 +1690,10 @@ The dashboard also calls these methods through the same route:
 | `files.tree` | `{"workspace_id":"...","run_id":"...","path":"src"}` (`run_id` optional; an empty, omitted or `"."` path is the root) | `{"entries":[{"name":"main.go","kind":"file","size":1234},...]}` |
 | `files.read` | `{"workspace_id":"...","run_id":"...","path":"README.md"}` (`run_id` optional) | `{"content":"...","truncated":false,"binary":false,"size":1234,"revision":"<sha256>","writable":true}` |
 | `files.write` | `{"workspace_id":"...","run_id":"...","path":"README.md","content":"...","revision":"<sha256>"}` (`run_id` optional; an empty `revision` creates a new file) | the same `FileRead` shape as `files.read`, for the saved bytes |
-| `files.upload` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png","content_base64":"..."}` | empty result |
+| `files.upload` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png","content_base64":"...","overwrite":false}` (`overwrite` optional) | empty result |
+| `files.download` | `{"workspace_id":"...","run_id":"...","path":"assets/logo.png"}` (`run_id` optional) | `{"content_base64":"...","size":1234}` |
+| `files.rename` | `{"workspace_id":"...","run_id":"...","from":"assets","to":"img/assets"}` | empty result |
+| `files.remove` | `{"workspace_id":"...","run_id":"...","path":"img/assets"}` | empty result |
 | `files.diff` | `{"run_id":"...","path":"README.md"}` | `{"patch":"...","truncated":false}` |
 | `config.roots` | `{}` | `{"roots":[{"harness":"claude","display_name":"Claude Code","path":"~/.claude","runtime_ignores":["projects/","shell-snapshots/","statsig/","todos/","file-history/","history.jsonl","daemon/","transcripts/",...],"credential_names":[".credentials.json",...]}]}` |
 | `config.tree` | `{"harness":"claude","path":"."}` (`path` may be omitted, empty, or `"."` for the root) | `{"entries":[{"name":"settings.json","kind":"file","size":1234},...]}` |
@@ -2074,11 +2080,39 @@ revision immediately before atomic rename under Cloudfield's root lock. Base
 commits compare-and-swap the branch head. Cloudfield's locks do not serialize
 arbitrary live-agent filesystem writers. `content` is text without NUL bytes.
 
-`files.upload` adds one new file of any bytes, up to the same 64 MiB, to a
+`files.upload` writes one file of any bytes, up to the same 64 MiB, to a
 session's checkout, the dashboard's **Upload files…**. It requires `run_id` and
-**Steer**, like a session-checkout `files.write`, and never replaces a file: a path
+**Steer**, like a session-checkout `files.write`. Without `overwrite`, a path
 the checkout already has answers `-32003` `files.upload: file changed; reload
-before saving`.
+before saving`. With `overwrite:true` an existing file is replaced, keeping its
+mode, at the revision the server read just before; a change between that read
+and the write answers the same `-32003`. A file over 64 MiB is not replaced
+(`-32602`).
+
+`files.download` returns one file's bytes as base64, with the
+same **View** access and addressing as `files.read`: a session checkout with
+`run_id`, the workspace base branch without it. A file over 64 MiB answers
+`-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
+For a VM session whose VM is not running, such as one asleep, it reads the
+last snapshot the server recorded, as `files.read` does, and wakes nothing:
+a text file there has had the line-ending and `working-tree-encoding` rules
+of `.gitattributes` applied, so it can differ from the file in the checkout;
+a binary file is exact.
+
+`files.rename` and `files.remove` change a session's checkout only: they
+require `run_id` and **Steer**, like a session-checkout `files.write`, and hold
+a sleeping VM session awake the same way. `files.rename` moves a file, a
+symlink (the link itself) or a folder with everything in it, and makes missing
+parents of `to`. It never replaces: an existing `to` answers `-32003`
+`files.rename: the destination already exists`, and moving a folder into
+itself or a name the filesystem refuses as too long is `-32602`. `files.remove` deletes a file, a symlink (not its target)
+or a folder with everything in it. A missing `from` or `path` answers `-32000`
+`<method>: the file or folder does not exist`. A checkout that is gone
+answers `-32004` `<method>: this session's checkout was removed; pull the
+branch to edit its files`, and any other failure `-32004` with the error
+itself. Neither follows a symlink in a path, and no path may name `.git`. A
+session whose VM runs a guest older than the server answers `-32004` with the
+reason and the remedy: close the session and relaunch it.
 
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent

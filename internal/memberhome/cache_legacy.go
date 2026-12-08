@@ -174,7 +174,7 @@ func (m *Manager) RemoveLegacyCaches(ctx context.Context, member domain.MemberID
 				return errors.Join(cleanupErr, err)
 			}
 		}
-		err = renameCacheEntry(parent, path.Base(rel), pool, stage)
+		err = rootfs.RenameNoReplace(parent, path.Base(rel), pool, stage)
 		if err == nil {
 			err = errors.Join(syncCacheDirectory(parent), syncCacheDirectory(pool))
 		}

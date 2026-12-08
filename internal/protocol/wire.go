@@ -503,6 +503,15 @@ const FeatureLaunchLimits = "launch-limits"
 // CapabilityRunRepos is listed in a gateway's capability methods but is not an RPC method.
 const CapabilityRunRepos = "run.repos"
 
+// FeatureFileOps marks a server that serves files.download, files.rename
+// and files.remove, and whose files.upload takes overwrite. An older server
+// refuses the three as unknown methods and ignores overwrite.
+const FeatureFileOps = "file-ops"
+
+// CapabilityFileOps is FeatureFileOps in a gateway's capability methods; it
+// is not an RPC method.
+const CapabilityFileOps = "files.ops"
+
 type WorkspaceListResult struct {
 	Workspaces []Workspace `json:"workspaces"`
 }

@@ -2596,7 +2596,12 @@ of the checkout, and one past a limit is refused with the old text followed
 by `this session's VM runs a guest older than the
 Cloudfield server, which counts every file of the checkout, not only the
 content the workspace repository lacks. The work is not lost: close the
-session and relaunch it, so its VM boots the current guest`. A guest newer
+session and relaunch it, so its VM boots the current guest`. Such a guest
+cannot rename or delete in the Files view either: `files.rename` and
+`files.remove` answer `-32004` `<method>: this session's VM runs a guest
+older than the Cloudfield server, which cannot rename or delete files in the
+checkout. The work is not lost: close the session and relaunch it, so its VM
+boots the current guest`. A guest newer
 than the server, as after the server was rolled back, also counts every
 file, and its refusals past a limit end with `the Cloudfield server is older
 than this session's guest and cannot say which content the workspace
