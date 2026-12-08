@@ -3,7 +3,7 @@ import type { EditorView } from '@codemirror/view'
 import { Button } from '@/components/ui/button'
 import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
-import { message } from '@/lib/format'
+import { formatBytes, message } from '@/lib/format'
 import { EditableDocument, Notice } from '@/routes/files/document'
 import { blobType, type FileKind } from '@/routes/files/kinds'
 import type { FileOps } from '@/routes/files/ops'
@@ -68,9 +68,11 @@ export function BytesView({ ops, path, kind, onEditor }: { ops: FileOps; path: s
   if (kind === 'image') return <ImageView path={path} url={url} size={loaded.size} onReload={onReload} onDownload={onDownload} onError={() => setUnplayable(true)} />
   return (
     <>
-      <ViewerBar onReload={onReload} onDownload={onDownload} />
+      <ViewerBar onReload={onReload} onDownload={onDownload}>
+        {kind === 'pdf' && <span className="min-w-0 truncate text-ui-xs text-muted">{formatBytes(loaded.size)}</span>}
+      </ViewerBar>
       {kind === 'pdf' ? (
-        <iframe title={baseName(path)} src={url} className="min-h-0 w-full flex-1 border-0" />
+        <iframe title={baseName(path)} src={`${url}#toolbar=0&navpanes=0`} className="min-h-0 w-full flex-1 border-0" />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
           {kind === 'video'

@@ -106,13 +106,13 @@ function Previewed({ path, kind, content, initial, reveal, editor, ops, onOpen, 
     </Tabs>
   )
   if (view === 'preview' && kind === 'svg') return <SvgImage path={path} content={content} lead={tabs} onDownload={onDownload} />
+  if (view === 'preview' && (kind === 'csv' || kind === 'tsv')) return <TableView text={content} delimiter={kind === 'tsv' ? '\t' : ','} lead={tabs} onDownload={onDownload} />
   return (
     <>
       <ViewerBar onDownload={onDownload}>{tabs}</ViewerBar>
       {view === 'source' ? editor
-        : kind === 'csv' || kind === 'tsv' ? <TableView text={content} delimiter={kind === 'tsv' ? '\t' : ','} />
-          : kind === 'notebook' ? <NotebookView text={content} />
-            : <MarkdownPreview path={path} text={content} ops={ops} onOpen={onOpen} />}
+        : kind === 'notebook' ? <NotebookView text={content} />
+          : <MarkdownPreview path={path} text={content} ops={ops} onOpen={onOpen} />}
     </>
   )
 }

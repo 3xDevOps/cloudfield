@@ -7883,11 +7883,11 @@ and the editor shows the server's refusal:
 
 | Kind | Extensions | Read with | Shows |
 | --- | --- | --- | --- |
-| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%**, pixel and file size |
-| PDF | pdf | download | the browser's PDF viewer in an `iframe` |
+| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (off when the picture fits at 100%), pixel and file size |
+| PDF | pdf | download | the browser's PDF viewer in an `iframe`, its own toolbar and side panel off (`#toolbar=0&navpanes=0`); the file size in the bar |
 | Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls |
 | SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
-| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, first 2,000 rows; **Source** |
+| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, first 2,000 rows, number columns right-aligned, rows and columns counted in the bar; **Source** |
 | Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |
 | Notebook | ipynb | read | **Preview** of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
 | Anything else | | read | the editor |
@@ -7909,7 +7909,10 @@ is the editor, with **Save** and **Commit to <branch>…** as for any file,
 and **Preview** shows the draft. Byte and binary files have no **Save**.
 The header's **Find** shows only while the editor is.
 
-In the Markdown preview, a relative link or image is read from the file's folder as GitHub reads it
+The Markdown preview sets its own type: larger headings, the first with a
+seam under it, 0.75rem between blocks, line height 1.6, table headers on
+`chrome`, and task lists without bullets (`.file-markdown` in `index.css`).
+A relative link or image is read from the file's folder as GitHub reads it
 (`linkedPath`): a link opens that file in Files from the same source, a
 `#anchor` scrolls the preview to the element with that id or the heading
 GitHub would give it, and an image is read with the source's download and

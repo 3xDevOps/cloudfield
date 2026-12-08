@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { ApiError, type Api } from '@/lib/api'
 import type { FileTreeEntry } from '@/lib/types'
@@ -130,6 +131,29 @@ describe('file viewers', () => {
     expect((await screen.findByRole('textbox', { name: 'Edit logo.png' })).textContent).toBe(pointer.trim())
   })
 
+  it('reloads with the tree’s refresh icon, and turns off Fit and 100% for a picture that fits', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 800, height: 600 } as DOMRect)
+    open('logo.png', fakeApi({ filesDownload: download() }))
+    const img = await screen.findByRole('img', { name: 'logo.png' })
+    expect(screen.getByRole('button', { name: 'Reload' }).querySelector('.lucide-refresh-cw')).not.toBeNull()
+    expect(img.style.background).toContain('color-mix(in srgb, var(--text) 18%, var(--canvas))')
+    expect(screen.getByRole('tab', { name: 'Fit' }).hasAttribute('disabled')).toBe(false)
+
+    Object.defineProperties(img, { naturalWidth: { value: 3 }, naturalHeight: { value: 2 } })
+    fireEvent.load(img)
+    expect(screen.getByRole('tab', { name: 'Fit' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('tab', { name: '100%' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('shows a PDF in the browser’s viewer without its toolbar, with the file size in the bar', async () => {
+    Object.defineProperty(navigator, 'pdfViewerEnabled', { value: true, configurable: true })
+    open('spec.pdf', fakeApi({ filesDownload: download(btoa('%PDF-1.7\n')) }))
+
+    expect(await screen.findByText('9 B')).toBeDefined()
+    expect(document.querySelector('iframe')?.getAttribute('src')).toBe('blob:viewer#toolbar=0&navpanes=0')
+    expect(blobs().map((blob) => blob.type)).toEqual(['application/pdf'])
+  })
+
   it('waits for the folder listing before reading a file of unknown size, then holds a large one', async () => {
     const listing = sourceKey(at('media/clip.mp4'), 'media')
     useStore.getState().setTree(listing, { entries: [], loading: true })
@@ -203,6 +227,34 @@ describe('file viewers', () => {
     fireEvent.click(screen.getByRole('link', { name: 'top' }))
     expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1)).toBe(screen.getByRole('heading', { name: 'Steps' }))
     expect(screen.getByRole('link', { name: 'site' }).getAttribute('target')).toBe('_blank')
+  })
+
+  it('styles the Markdown file preview apart from chat', async () => {
+    open('notes.md', fakeApi({ filesRead: text('# Notes\n\n- [x] done\n') }))
+    expect((await screen.findByRole('heading', { name: 'Notes' })).closest('.file-markdown')).not.toBeNull()
+    const css = readFileSync('src/index.css', 'utf8')
+    const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[.*+[\]]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? ''
+    expect(rule('.file-markdown .markdown h1')).toContain('font-size: 1.5rem')
+    expect(rule('.file-markdown .markdown h1')).toContain('border-bottom: 1px solid var(--seam)')
+    expect(rule('.file-markdown .markdown h2')).toContain('font-size: 1.25rem')
+    expect(rule('.file-markdown .markdown h3')).toContain('font-size: 1.0625rem')
+    expect(rule('.file-markdown .markdown > * + *')).toContain('margin-top: 0.75rem')
+    expect(rule('.file-markdown .markdown > *')).toContain('line-height: 1.6')
+    expect(rule('.file-markdown .markdown th')).toContain('background: var(--chrome)')
+    expect(rule('.file-markdown .markdown .contains-task-list')).toContain('list-style: none')
+    expect(rule(".file-markdown [data-slot='code']")).toContain('background-color: var(--hover)')
+  })
+
+  it('reads a CSV with a byte order mark, right-aligns number columns and counts rows in the bar', async () => {
+    open('files.csv', fakeApi({ filesRead: text('﻿"id","name","size"\n1,a,12\n2,b,\n') }))
+
+    const headers = await screen.findAllByRole('columnheader')
+    expect(headers.map((cell) => cell.textContent)).toEqual(['id', 'name', 'size'])
+    expect(headers.map((cell) => cell.className.includes('text-right'))).toEqual([true, false, true])
+    expect(headers[0].className).toContain('text-muted')
+    expect(headers[0].className).toContain('border-b-2')
+    expect(screen.getAllByRole('cell')[0].className).toContain('tabular-nums')
+    expect(screen.getByText('2 rows · 3 columns')).toBeDefined()
   })
 
   it('keeps the editor working after a viewer throws', async () => {

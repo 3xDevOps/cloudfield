@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Download, File, RotateCw } from '@/components/icons'
+import { Download, File, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { formatBytes } from '@/lib/format'
@@ -10,7 +10,7 @@ export function ViewerBar({ children, onReload, onDownload }: { children?: React
     <div className="flex min-h-9 min-w-0 shrink-0 items-center gap-2 border-b border-seam px-2 py-1 coarse:min-h-13">
       {children}
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
-        {onReload && <Button variant="ghost" size="icon-sm" label="Reload" onClick={onReload}><RotateCw /></Button>}
+        {onReload && <Button variant="ghost" size="icon-sm" label="Reload" onClick={onReload}><RefreshCw /></Button>}
         {onDownload && <Button variant="ghost" size="icon-sm" label="Download" onClick={onDownload}><Download /></Button>}
       </div>
     </div>

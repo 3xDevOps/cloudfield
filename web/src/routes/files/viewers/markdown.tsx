@@ -87,7 +87,7 @@ export function MarkdownPreview({ path, text, ops, onOpen }: { path: string; tex
   }), [path])
   return (
     <div ref={root} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-      <div className="mx-auto max-w-3xl"><Markdown text={text} overrides={overrides} /></div>
+      <div className="file-markdown mx-auto max-w-3xl"><Markdown text={text} overrides={overrides} /></div>
     </div>
   )
 }
