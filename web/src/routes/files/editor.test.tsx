@@ -96,7 +96,7 @@ describe('A file that changed on disk', () => {
   })
 
   it('compares side by side on a wide pane and in one column on a narrow one, editing the draft', async () => {
-    const width = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 900, height: 600 } as DOMRect)
+    const width = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 600))
     const client = await edited()
     changeOnDisk(client)
     fireEvent.click(await screen.findByRole('button', { name: 'Compare' }))
@@ -107,7 +107,7 @@ describe('A file that changed on disk', () => {
     expect(useStore.getState().drafts[key]?.content).toBe('xpackage main\nmine\n')
 
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
-    width.mockReturnValue({ width: 400, height: 600 } as DOMRect)
+    width.mockReturnValue(new DOMRect(0, 0, 400, 600))
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
     await screen.findByRole('textbox', { name: 'Your edits' })
     expect(document.querySelector('.cm-mergeView')).toBeNull()
