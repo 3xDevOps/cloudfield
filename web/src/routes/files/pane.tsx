@@ -128,7 +128,8 @@ export function FilesPane({
               </Tabs>
             </div>
           )}
-          <div hidden={searches && side === 'search'} className="flex min-h-0 flex-1 flex-col overflow-y-auto">{tree}</div>
+          {/* Scroll padding as tall as the toolbar stuck at its top, so a row scrolled into view is not left under it. */}
+          <div hidden={searches && side === 'search'} className="flex min-h-0 flex-1 scroll-pt-8 flex-col overflow-y-auto coarse:scroll-pt-12">{tree}</div>
           {searches && (
             <FileSearch ops={explorer.ops} hidden={side !== 'search'} input={query} onOpen={(target) => explorer.open(target.path, target, false)} />
           )}
