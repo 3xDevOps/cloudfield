@@ -1,12 +1,12 @@
-// The mobile file browser keeps its tree in a side sheet once a file is open,
-// so another file can be opened without losing the editor. Every control here
+// The mobile file browser swaps the tree and the editor in place, both kept
+// mounted, so another file can be opened without losing the editor. Every control here
 // is reached by tap: the phone has no mouse, and a control that only answers
 // mouse events would still pass a click-driven test.
 
 import { seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 
-test('mobile Files opens a second file from the tree sheet', async ({
+test('mobile Files opens a second file from the tree swapped in for the editor', async ({
   page,
   aether,
 }) => {
@@ -23,7 +23,7 @@ test('mobile Files opens a second file from the tree sheet', async ({
 
   await expect(page.getByRole('heading', { name: 'Files', exact: true })).toBeAttached()
   const tree = page.getByRole('complementary', { name: 'Files' })
-  const readme = tree.getByRole('button', { name: 'README.md', exact: true })
+  const readme = tree.getByRole('treeitem', { name: 'README.md', exact: true })
   await expect(readme).toBeVisible()
   expect((await readme.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40)
   await readme.tap()
@@ -36,11 +36,12 @@ test('mobile Files opens a second file from the tree sheet', async ({
   expect((await browse.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40)
   await browse.tap()
 
-  const sheet = page.getByRole('dialog', { name: 'Files' })
-  const agent = sheet.getByRole('button', { name: 'agent.sh', exact: true })
+  await expect(tree).toBeVisible()
+  await expect(viewer).toBeHidden()
+  const agent = tree.getByRole('treeitem', { name: 'agent.sh', exact: true })
   await expect(agent).toBeVisible()
   await agent.tap()
-  await expect(sheet).toBeHidden()
+  await expect(tree).toBeHidden()
   await expect(viewer.locator('header')).toContainText('agent.sh')
   await expect(viewer.locator('.cm-content')).toContainText('echo agent-ready')
 })

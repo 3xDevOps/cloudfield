@@ -4,12 +4,12 @@ import type { FileOps } from '@/routes/files/ops'
 import { baseName, childPath, parentPath } from '@/routes/files/sources'
 
 /** A zip is built in the browser's memory, so it holds at most this much. */
-export const zipLimit = 256 << 20
+const zipLimit = 256 << 20
 
 /** A selected entry and where it sits. */
 export type Item = FileTreeEntry & { path: string }
 
-export interface ZipProgress {
+interface ZipProgress {
   at: number
   of: number
   name: string
@@ -20,7 +20,7 @@ export interface ZipProgress {
 export const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
 
 /** The folder every path is in; names inside a zip start below it. */
-export function commonParent(paths: string[]): string {
+function commonParent(paths: string[]): string {
   const dirs = paths.map((path) => parentPath(path).split('/').filter(Boolean))
   const first = dirs[0] ?? []
   const prefix = (dir: string[], length: number) => dir.slice(0, length).join('/')

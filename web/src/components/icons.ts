@@ -144,7 +144,6 @@ import {
   FolderPlus as LucideFolderPlus,
   FolderOpen as LucideFolderOpen,
   ChevronsDownUp as LucideChevronsDownUp,
-  FolderInput as LucideFolderInput,
   type LucideIcon,
   type LucideProps,
 } from 'lucide-react'
@@ -220,7 +219,6 @@ export const FilePlus = icon(LucideFilePlus)
 export const FolderPlus = icon(LucideFolderPlus)
 export const FolderOpen = icon(LucideFolderOpen)
 export const ChevronsDownUp = icon(LucideChevronsDownUp)
-export const FolderInput = icon(LucideFolderInput)
 export const Keyboard = icon(LucideKeyboard)
 export const ListTodo = icon(LucideListTodo)
 export const LoaderCircle = icon(LucideLoaderCircle)

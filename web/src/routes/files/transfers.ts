@@ -40,7 +40,7 @@ export interface TransferState {
 export type Resolution = 'replace' | 'keep' | 'skip'
 
 /** `name (n).ext`, the copy Keep both makes beside a file that exists. */
-export function copyName(path: string, n: number): string {
+function copyName(path: string, n: number): string {
   const name = baseName(path)
   const dot = name.indexOf('.', 1)
   return childPath(parentPath(path), dot < 0 ? `${name} (${n})` : `${name.slice(0, dot)} (${n})${name.slice(dot)}`)

@@ -7518,39 +7518,68 @@ added a team memory note" for a session's write or outcome.
 
 ## Files
 
-`src/routes/files/` is the Files explorer and editor. It combines each visible
-workspace's base branch, live session checkouts, and **Home**, the authenticated
-member's whole persistent home ([Home](#home)). `files.tree`,
-`files.read`, `files.write`, `files.diff`, and the `home.*` methods are
+`src/routes/files/` is the Files explorer and editor. The location picker at
+the top of the route chooses what the explorer shows: **My files**, the
+authenticated member's whole persistent home ([My files](#my-files)), then
+each visible workspace's base branch and live session checkouts.
+`files.tree`, `files.read`, `files.write`, `files.diff`, `files.upload`,
+`files.download`, `files.rename`, `files.remove` and the `home.*` methods are
 available through both the local SSH-backed gateway and the server-hosted
-WhoIs gateway. Directory requests are lazy and cached in
-`src/store/files.ts`; file content comes from `files.read` or `home.read`.
-A live session's file can switch from **File** to **Changes vs base**. The same
-tree and editor are a view of each session, scoped to that session's checkout: see
+WhoIs gateway ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+Directory requests are lazy and cached in `src/store/files.ts`; file content
+comes from `files.read` or `home.read`. A live session's file can switch from
+**File** to **Changes vs base**. The same explorer and editor are a view of
+each session, scoped to that session's checkout: see
 [Files in a session](#files-in-a-session).
 
+| File | Holds |
+| --- | --- |
+| `index.tsx` | `FilesRoute`: the scopes, the picker and the route's tabs |
+| `explorer-scope.tsx` | `ScopePicker`, the location picker |
+| `ops.ts` | `useFileOps`: one `FileOps` per scope, its calls and what it allows |
+| `explorer-provider.tsx` | `ExplorerProvider` and `useExplorer`: selection, naming, pending folders, moves, the dialogs and the transfers |
+| `explorer.tsx` | `Explorer`: the tree, its rows and its keyboard |
+| `explorer-toolbar.tsx` | `ExplorerToolbar` |
+| `entry-menu.tsx` | `EntryMenu`, a row's actions |
+| `explorer-state.tsx` | `TreeExpansion`, `useListing` and `touchedPaths` |
+| `name-row.tsx` | `NameRow`, the field a name is typed into |
+| `dialogs.tsx` | The delete, move and replace dialogs |
+| `transfers.ts` | `useTransfers` and `droppedUploads` |
+| `zip.ts` | `zipItems`, a zip built in the browser |
+| `transfer-status.tsx` | `TransferStatus`, the line under the pane |
+| `file-icon.tsx` | `FileIcon`, an icon per file type |
+| `pane.tsx` | `FilesPane`, the tree beside the editor, and `closeTab` |
+
+`ScopePicker` is a searchable `Command` list in a `Popover`, labelled
+**Location**: **My files** first, then under each workspace's name
+`<branch> (base branch)` and each live session by its label, its branch
+beneath. The choice is `filesScope` in the store, kept across reloads; with
+none, or one that is gone, the active workspace's base branch shows. Opening
+a tab of another scope switches to it, and a link that asks for the home
+(`navigate('files', { home: 'open' })`, as the agent configuration prompt
+does) picks **My files**. With one scope there is no picker.
+
 Folder chevrons turn as a folder opens, and the empty editor pane is an
-`EmptyState` with a folder-tree icon. The tree lists each workspace's `base: <branch>` first, then its live sessions
-under **Session checkouts**, then one **Home** row; both start folded, so a
-session's tree or the home is read only when it is opened. Folder expansion is
-kept per view. The tree sits beside the
-editor from `md` up. On a phone it is the first view; once a file is open the
-editor fills the screen and **Browse** opens the tree as a side sheet.
-CodeMirror provides syntax highlighting for JSON/JSONC, JavaScript/TypeScript,
-Markdown, Python and TOML, plus find/replace. The editor renders complete
-UTF-8 text without NUL bytes up to 64 MiB; binary and oversized responses
-remain read-only.
+`EmptyState` with a folder-tree icon. Folder expansion is kept per scope
+(`TreeExpansion`). `FilesPane` measures itself: from 640px the tree is a
+280px column beside the editor; narrower, in a phone, a panel or a narrow
+tile, it shows one at a time in the same place, both kept mounted. The tree
+shows until a file is open, then the editor, whose **Browse** returns to the
+tree with **Back to <name>** at its top. CodeMirror provides syntax
+highlighting for JSON/JSONC, JavaScript/TypeScript, Markdown, Python and
+TOML, plus find/replace. The editor renders complete UTF-8 text without NUL
+bytes up to 64 MiB; binary and oversized responses remain read-only.
 
 The action label states the write target: base files show **Commit to
 <branch>…**, which opens a dialog saying the commit lands on that branch and
 is not pushed upstream, then creates one file commit (a failed commit keeps
 the dialog open with the error); live-run files show **Save**, changing the
-session's uncommitted checkout; Home files show **Save**, changing only
-the authenticated member's persistent home. Base writes need the push
-permission, run writes the steer permission, and Home reads and writes are
-always for the calling member and need the launch permission. A text file
-the member may read but not change shows **Read-only** in place of the
-action. The header names a Home file as `~/<path>`.
+session's uncommitted checkout; files in **My files** show **Save**,
+changing only the authenticated member's persistent home. Base writes need
+the push permission, run writes the steer permission, and home reads and
+writes are always for the calling member and need the launch permission. A
+text file the member may read but not change shows **Read-only** in place of
+the action. The header names a home file as `~/<path>`.
 
 Saves are explicit (**Save**, **Commit to <branch>…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
@@ -7573,33 +7602,176 @@ paths absent from the snapshot; rollback is not an exact-tree restore.
 A `run.diff` event drops every listing and document cached for that session,
 because its checkout changed; a save into a session's checkout causes one too.
 The tree and the editor keep what they last read until the reread lands
-(`TreeDirectory`, `FileEditor`), and `EditableDocument` then replaces only
+(`useListing`, `FileEditor`), and `EditableDocument` then replaces only
 the span that differs, so an open folder does not blink and the caret, the
 scroll position and the marked line stay where they were. A draft started
 during the reread is still based on the revision that was on screen.
 
+### The explorer
+
+`Explorer` is the same tree in every scope: **My files**, a base branch and
+a session checkout, on the Files route and in a session's Files view. It is
+written against `FileOps` (`ops.ts`): each scope supplies the same calls,
+`list`, `write` and `download`, plus `upload`, `mkdir`, `rename` and
+`remove` where it has them, and `can`, the flags every button and menu item
+reads. A scope shows only the controls it can ever use.
+
+| Scope | Can |
+| --- | --- |
+| **My files** | Everything below; **New folder** makes the folder on the server |
+| Live session, with steer | **New file**, **New folder** (pending, below), **Upload**, **Rename**, **Move to…**, **Delete** and **Replace** on a conflict, besides **Download** |
+| Base branch | **Download**, and **Commit to <branch>…** with push |
+
+Rename, move, delete, replace and download in a session, and download from a
+base branch, need a server that lists `file-ops` in `server.info` features
+and a gateway that lists `files.ops` in its capability methods; against an
+older server those controls do not show, and a conflicting upload offers
+only **Keep both** and **Skip**. The Android app saves no blob downloads, so
+it shows no **Download** and no zip (`androidShell`).
+
+`ExplorerProvider` wraps the tree and the editor: the narrow layout hides
+the tree, and an upload in progress or an open dialog must outlive that. It
+is keyed by the signed-in identity, and every answer is dropped when
+`sameIdentity()` says the member changed while it was pending.
+
+The toolbar, `role="toolbar"` and sticky at the top of the tree, names the
+root and holds **New file**, **New folder**, **Upload** (a menu of
+**Files…** and **Folder…**), **Download**, **Refresh** and **Collapse all**.
+New and Upload act in the selected folder, or the folder holding the
+selected file, or the root; their tooltips name it. **Download** acts on the
+selection and says **Select a file or folder** while there is none. A
+coarse pointer gets **Upload files** without the folder picker and no
+**Download** or **Collapse all** in the toolbar; the row menus still
+download.
+
+The tree is a `role="tree"` with `aria-multiselectable`, one tab stop on the
+selected or open row, or on the folded folder that hides it. A click selects
+and opens; Ctrl/Cmd-click adds or removes a row and Shift-click selects the
+visible rows from the last one picked. The arrow keys move and select
+(Shift extends), Right and Left open, close and climb, Home and End jump,
+F2 renames, Delete deletes, Escape clears the selection, and Shift+F10 or
+the menu key opens the row's menu. A folder lists 500 entries, then **Show
+500 more (of N)**. A listing being read shows **Loading files…**, a failed
+one its error and **Retry**, an empty folder **Empty**. An empty root says
+**No files yet.** with **New file** and **Upload**, or **This branch has no
+files.** on a base branch.
+
+`FileIcon` picks a row's icon from its name: code, image, video, audio,
+spreadsheet, JSON, archive or plain text. In a session a file it changed is
+tinted with the accent and a folder holding one shows an accent dot
+(`touchedPaths`, the session's changed paths).
+
+Each row has a **…** button in the `ListRow` `hoverAction`, which a coarse
+pointer always shows; a right click, or a long press in a browser that
+sends it as one, opens the same `Menu`. Items the scope cannot use are left
+out:
+
+| Row | Items |
+| --- | --- |
+| File | **Open**, **Download** · **Rename**, **Move to…**, **Copy path** · **Delete** |
+| Folder | **New file**, **New folder**, **Upload files…**, **Upload folder…** · **Download as zip** · **Rename**, **Move to…**, **Copy path** · **Delete** |
+| Pending folder | **New file**, **Upload files…** · **Rename** · **Discard** |
+| Symlink | **Rename**, **Move to…**, **Copy path** · **Delete** |
+| Credential file | **Copy path** · **Delete** |
+| Several selected | **Download as zip** · **Move to…**, **Copy paths** · **Delete N items** |
+
+**Copy path** copies the path as the scope shows it: `~/<path>` in **My
+files**, relative to the repository elsewhere. **Refresh** drops every
+listing of the scope from the store (`refreshTrees`, or `invalidateRun` for
+a session), so each open folder is reread; `useListing` keeps the last
+listing up meanwhile.
+
+A name is typed where the entry sits. **New file** and **New folder** open
+the folder and put `NameRow` first among its children, with the entry's
+icon; **Rename**, or F2 on a focused row, replaces the row's label with a
+field holding the name, its stem selected. Enter commits, and a new file
+then opens in the editor. Escape or leaving the field cancels. A name is one
+path segment: an empty one, one with `/`, `.` and `..` are refused before any
+request, and a server refusal such as `notes/drafts already exists` shows
+under the field, which stays open. When naming ends, focus returns to the
+row (`takeFocus`). A menu item that opens the field does so from the menu's
+`onCloseAutoFocus`: a closing menu returns focus to its button, which would
+otherwise blur the new field and cancel it.
+
+A session has no empty folders: git does not keep them. **New folder** there
+adds a pending folder, kept in the explorer and shown in italics, titled
+**Empty folder: saved when a file is added**. A file created or uploaded
+into it makes it real; until then **Rename** and **Discard** change only the
+explorer, and the folder is gone when the explorer unmounts.
+
+**Delete**, or the Delete key, opens an `AlertDialog` titled **Delete
+<name>?**, or **Delete N items?** listing them, that says a folder goes with
+everything in it and when open files under it have unsaved edits. Confirming
+calls `remove` once per topmost path. A refusal stays in the dialog. There
+is no trash.
+
+Dragging rows onto a folder, or onto the root, moves them at once with
+`rename`, then shows **Moved <name> to <folder>/** with **Undo** for 8
+seconds, which moves them back. A row cannot land on itself, inside itself,
+or in the folder it is already in. **Move to…** in the menu asks for the
+folder by path in a dialog, for keyboards and touch.
+
+Open tabs stay truthful in every scope. After a rename or a move,
+`movePath` rekeys the tabs, documents, drafts and listings of that path and
+of everything under it, so a renamed file keeps its tab and its unsaved
+draft, and `TreeExpansion` keeps a renamed folder as open as it was. After a
+delete, `dropPath` closes those tabs and drops their documents and drafts.
+A listing or read in flight under the moved path is dropped, so its reader
+asks again at the new one. A save in flight keeps its `saving` state and
+settles on the file wherever it is by then: the editor follows the
+`pathMoves` recorded since the save began (`followKey`), and drops the
+answer when the file was deleted.
+
+**Upload** opens the system picker for files or for a folder. Files and
+folders dragged from the desktop upload into the folder under the pointer:
+a folder row is that folder, a file row its parent, and the toolbar or the
+empty pane below the tree is the root. The folder that would receive them is
+outlined, and a folded one opens after 600ms. `droppedUploads` walks dropped
+folders with `webkitGetAsEntry`, so their structure is kept; empty folders
+are not created. `useTransfers` sends one upload call per file, in order,
+first without `overwrite`. A file over 64 MiB fails without being read.
+Files the scope already has are collected and asked about once at the end:
+**1 file already exists** or **N files already exist**, with **Replace**,
+**Keep both**, which saves each as `name (1).ext` or the next free number,
+and **Skip**. Each file that failed is listed with the server's error until
+dismissed. One transfer runs at a time: a drop is taken, and a second one
+refused, before its folders are walked. An upload or download started as
+one member stops when another signs in, before any byte is sent or saved.
+While the route is mounted, a file dropped anywhere else on the page is
+refused, so it cannot replace the dashboard.
+
+`TransferStatus`, pinned under the pane, shows **Uploading 3 of 12 · name ·
+1.2 MB of 9.8 MB** with a progress bar and **Cancel**, **Reading dropped
+files…** while a drop is walked, and **Reading folders…** then **Zipping**
+for a zip. **Cancel** stops after the file in flight and says **Upload
+cancelled. <name> may still have landed; the files after it were not
+sent.** A file downloads with `download` and saves through an object URL.
+Several rows or a folder download as one zip built in the browser
+(`zipItems`, fflate): it lists the folders first, leaves out symlinks and
+credential files, and refuses past 256 MiB with **These files are over the
+256 MiB a zip download holds. Download fewer at a time.** Nothing watches a
+checkout or the home: a file an agent writes shows after a **Refresh**, or
+in a session after its next `run.diff`.
+
+Inline and dialog errors show the server's sentence without its method
+prefix (`errorSentence`). A symlink shows a link icon and does not open.
+Drag and drop needs a mouse. On a phone every action is in the toolbar or
+the row's menu.
+
 ### Files in a session
 
 `RunFiles` (`run-files.tsx`) is the session page's Files view: that session's
-checkout under its branch name, with the tree, the editor, the tabs and the
-phone layout of the Files route (`FilesPane`, `closeTab` in `pane.tsx`). Its
-tabs are the open files of that session; they are the same tabs the Files route
-shows under **Session checkouts**. The base branch and Home stay
-on the Files route. The pane is measured: below 640px, in a narrow tile
-for instance, it shows the tree until a file is open and
-then the editor with **Browse**, as a phone does.
+checkout under its branch name, with the explorer, the editor, the tabs and
+the narrow layout of the Files route (`FilesPane`). Its tabs are the open
+files of that session; they are the same tabs the Files route shows when the
+picker is on that session. A session with more than one repository shows a
+tab per repository above the tree, and the explorer acts in the one picked;
+the Files route's picker shows the primary repository. The base branch and
+**My files** stay on the Files route.
 
-A live session's checkout root, here and under **Session checkouts** on the Files
-route, is a `RunCheckoutTree` (`tree.tsx`). When the gateway serves
-`files.upload`, its row has an **Upload files…** icon button, and files and
-folders dropped on its tree upload into the root of the repository it shows,
-folders kept (`droppedUploads`). `useUpload` sends one `files.upload` per
-file, so a path the checkout has
-fails as **README.md already exists in this session; open it to edit**; there is
-no **Replace**. `UploadStatus` under that tree shows progress and failures as
-on Home, and `invalidateRun` rereads the session's listings afterwards. The
-upload state lives in the tree: closing the phone sheet or folding **Run
-checkouts** hides an upload's progress, not the upload.
+Session operations need permission to steer the session. An upload, a
+rename, a move and a delete each change the session's uncommitted checkout,
+and `invalidateRun` rereads its listings afterwards.
 
 `openInFiles(runID, { path, line, column })` (`open.ts`) is the one way in
 from outside the tree. It navigates to the session route with `view: 'files'`,
@@ -7640,110 +7812,19 @@ with Tab; the tree is the keyboard's way to any file.
 There is no file finder: `files.tree` lists one directory, and nothing lists
 a whole checkout.
 
-### Home
+### My files
 
-**Home** is one root row with a trailing `~`, shown when the gateway serves
-`home.tree`. Under it is the member's whole persistent home, the directory
-that is `$HOME` in their Environment and sessions, read one folder at a time
-through `home.tree` with nothing filtered. Only this tree creates, renames,
-moves and deletes entries; base and run-checkout trees are read and edited,
-and a live session's takes uploads ([Files in a session](#files-in-a-session)). The
-methods and the server's rules are in
+**My files** is the member's whole persistent home, the directory that is
+`$HOME` in their Environment and sessions, read one folder at a time
+through `home.tree` with nothing filtered. It is offered when the gateway
+serves `home.tree`. The methods and the server's rules are in
 [local-gateway.md](local-gateway.md#files-and-member-configuration).
 
-| File | Holds |
-| --- | --- |
-| `home.tsx` | `HomeFiles`, the provider that owns naming, the dialogs, uploads and drag state, and `useHomeFiles` |
-| `home-tree.tsx` | `HomeTree`, its rows, and `HomeStatus`, the transfer line under the tree |
-| `home-menu.tsx` | `HomeMenu`, a row's actions |
-| `home-name.tsx` | `NameRow`, the field a name is typed into |
-| `home-dialogs.tsx` | The delete, move and replace confirmations |
-| `home-upload.ts` | `useUpload` and `droppedUploads`, shared with run checkouts |
-
-`HomeFiles` wraps the whole route, above `FilesPane`: a phone remounts the
-tree in its side sheet, and an upload in progress or an open dialog must
-outlive that. It is keyed by the signed-in identity, and every answer is
-dropped when `sameIdentity()` says the member changed while it was pending.
-
-Each row has a **…** button in the `ListRow` `hoverAction`, which a coarse
-pointer always shows, and a right click on the row opens the same `Menu`:
-
-| Row | Items |
-| --- | --- |
-| Folder | **New file**, **New folder**, **Upload files…**, **Rename**, **Copy path**, **Delete** |
-| **Home** | **New file**, **New folder**, **Upload files…**, **Refresh**, **Copy path**, beside a **Refresh Home** icon button |
-| File | **Download**, **Rename**, **Copy path**, **Delete** |
-| Credential file or symlink | **Rename**, **Copy path**, **Delete** |
-
-**Copy path** copies `~/<path>`. **Download** reads the file with
-`home.download` and saves it through an object URL; `HomeStatus` shows
-**Downloading name** meanwhile. **Refresh** drops every
-Home listing from the store (`refreshHome`), so each open folder is reread;
-`useListing` in `tree.tsx` keeps the last listing up meanwhile. Nothing
-watches the home: a file an agent writes shows after a refresh.
-
-A name is typed where the entry sits. **New file** and **New folder** open
-the folder and put `NameRow` first among its children, with the entry's
-icon; **Rename**, or F2 on a focused row, replaces the row's label with a
-field holding the name, its stem selected. Enter commits, and a new file
-then opens in the editor. Escape or leaving the field cancels. A name is one
-path segment: an empty one, one with `/`, `.` and `..` are refused before any
-request, and a server refusal such as `notes/drafts already exists` shows
-under the field, which stays open. When naming ends, focus returns to the
-row (`takeFocus`). A menu item that opens the field does so from the menu's
-`onCloseAutoFocus`: a closing menu returns focus to its button, which would
-otherwise blur the new field and cancel it.
-
-**Delete**, or the Delete key on a focused row, opens an `AlertDialog`
-titled **Delete <name>?** that names `~/<path>`, says a folder goes with
-everything in it, and says when open files under it have unsaved edits.
-Confirming calls `home.remove`. A refusal stays in the dialog.
-
-**Upload files…** opens the system file picker. Files and folders dragged
-from the desktop upload into the folder under the pointer: a folder row is
-that folder, a file row its parent, and the **Home** row or the empty pane
-below the tree is `~`. The folder that would receive them is outlined, and
-a folded one opens after 600ms. `droppedUploads` walks dropped folders with
-`webkitGetAsEntry`, so their structure is kept; empty folders are not
-created. `useUpload` sends one `home.upload` per file, in order, first
-without `overwrite`, while `HomeStatus` shows **Uploading 3 of 12 · name**
-pinned to the bottom of the tree pane. A file over 64 MiB fails without being
-read. Files the server already has are collected and asked about once at the
-end, **Replace 2 files?** with **Replace** and **Skip**; replacing sends
-them again with `overwrite: true`. Each file that failed is listed with the
-server's error until dismissed. One batch uploads at a time: a drop is
-taken, and a second one refused, before its folders are walked, while the
-status reads **Reading dropped files…**. An upload or download started as
-one member stops when another signs in, before any byte is sent or saved.
-While the
-route is mounted, a file dropped anywhere else on the page is refused, so
-it cannot replace the dashboard.
-
-Dragging a Home row onto a folder, or onto **Home**, asks **Move <name> to
-~/<folder>?** and calls `home.rename`. A row cannot land on itself, inside
-itself, or in the folder it is already in.
-
-Open tabs stay truthful. After a rename or a move, `moveHomePath` rekeys the
-tabs, documents, drafts and listings of that path and of everything under
-it, and `TreeExpansion` keeps a renamed folder as open as it was; after a
-delete, `dropHomePath` closes those tabs and drops their documents and
-drafts. A listing or
-read in flight under the moved path is dropped, so its reader asks again at
-the new one. A save in flight keeps its `saving` state and settles on the
-file wherever it is by then: the editor follows the `homeMoves` recorded
-since the save began (`followHomeKey`), and drops the answer when the file
-was deleted.
-
 A credential file, `locked` in `home.tree`, shows a lock at the end of its
-row, has no **Rename**, and cannot be dragged. It opens like any file, and
-the editor shows the server's refusal:
+row, cannot be renamed, moved, dragged or downloaded, and is left out of a
+zip. Its menu offers **Copy path** and **Delete**. It opens like any file,
+and the editor shows the server's refusal:
 `home.read: .claude/.credentials.json is a credential file; read it in the Environment terminal`.
-A symlink shows a link icon and does not open. Inline and dialog errors show
-the server's sentence without its method prefix (`errorSentence`).
-
-Drag and drop needs a mouse. On a phone every action is in the row's menu,
-and Escape in the name field cancels the name without closing the tree
-sheet (`FilesPane`).
 
 ## Templates
 
@@ -8368,7 +8449,7 @@ line breaks, wraps long lines and scrolls past 18rem. **Copy prompt** goes
 through `copyText` (`src/lib/clipboard.ts`): it toasts **Copied**, or, when
 the clipboard refuses, selects the whole prompt and toasts **Selected. Press
 Ctrl+C to copy.** **Open remote files** navigates to the `files` route with
-`home: 'open'`, which unfolds [Home](#home), where the uploads are. Agent
+`home: 'open'`, which picks [My files](#my-files), where the uploads are. Agent
 logins are separate. See
 [Agent configuration](harnesses.md#agent-configuration-import-and-files) for
 the user workflow and [the
@@ -10730,7 +10811,8 @@ checks that a toast comes to rest 8px clear of the bottom edge;
 `home-screen.mobile.spec.ts` checks the manifest, icons, favicons and that the top bar
 clears a phone status bar and the tab bar shows; `run-views.mobile.spec.ts`
 protects a session from More and reads its changes; and
-`files-browser.mobile.spec.ts` opens a second file from the tree sheet.
+`files-browser.mobile.spec.ts` goes back to the tree from an open file and
+opens a second one.
 `sidebar-drawer.spec.ts` stays on the desktop project because its keyboard
 contract - `Mod+B` closing the drawer and the palette coming back once it is
 gone - needs a narrow window with a keyboard rather than a phone.
@@ -10769,11 +10851,14 @@ toolbar and the address field, its polling, and opening a port on this
 computer or showing the command for it; and `src/routes/run/frame.test.tsx`
 covers when Browser and Files are offered and run-local
 terminal links.
-`src/routes/files/home.test.tsx` covers the Home tree: each row's menu,
-naming in place, delete, upload from the picker and from a drop, and moving
-a dragged row.
-`src/routes/files/run-files.test.tsx` covers the session's Files view, a drop
-uploaded into its checkout, and path
+`src/routes/files/explorer.test.tsx` covers the explorer on **My files**:
+each kind of row's menu, the keyboard and selection, naming in place, delete,
+download and zip with its limit, upload from the picker and from a drop with
+Replace, Keep both and Cancel, and moving by drag and by **Move to…** with
+Undo. `files.test.tsx` covers the location picker, saves and the narrow
+layout. `src/routes/files/run-files.test.tsx` covers the session's Files
+view, a drop uploaded into its checkout, pending folders, rename and delete
+in a session, and path
 links in the Chat view, `paths.test.ts` what reads as a path, and
 `src/routes/run/terminal-links.test.tsx` a path link in a terminal.
 `src/routes/settings/settings.test.tsx` covers Appearance without local RPCs.

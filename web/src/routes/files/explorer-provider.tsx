@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { toast } from 'sonner'
 import { useRefuseStrayFileDrops } from '@/lib/file-drag'
+import type { FileTreeEntry } from '@/lib/types'
 import { errorSentence } from '@/lib/format'
 import { DeleteDialog, MoveDialog, ReplaceDialog } from '@/routes/files/dialogs'
 import { useExpansion } from '@/routes/files/explorer-state'
@@ -47,6 +48,8 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
   const pickedFor = useRef('')
   const dragged = useRef<string[] | null>(null)
   const focus = useRef<string | null>(null)
+  // What each folder shows, which stays up while a changed checkout is reread.
+  const shown = useRef(new Map<string, FileTreeEntry[]>())
 
   const naming = namingState?.scope === scope ? namingState.naming : null
   const current = selection.scope === scope ? selection : { scope, paths: [], anchor: null }
@@ -64,7 +67,7 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
   const updatePending = (change: (paths: string[]) => string[]) => setPending((all) => ({ ...all, [scope]: change(all[scope] ?? []) }))
 
   const entry = (path: string): Entry | undefined => {
-    const listed = useStore.getState().trees[ops.key(parentPath(path))]?.entries.find((item) => item.name === baseName(path))
+    const listed = shown.current.get(ops.key(parentPath(path)))?.find((item) => item.name === baseName(path))
     if (listed) return { ...listed, path }
     return pendingHere.includes(path) ? { name: baseName(path), kind: 'dir', size: 0, path, pending: true } : undefined
   }
@@ -131,6 +134,7 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
     const same = sameIdentity()
     if (naming.kind === 'rename') {
       const to = childPath(parentPath(naming.path), name)
+      if (entry(naming.path)?.pending && entry(to)) throw new Error(`${name} already exists`)
       if (to !== naming.path) {
         await relocate(naming.path, to)
         if (!same()) return
@@ -140,6 +144,7 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
     }
     const path = childPath(naming.parent, name)
     if (naming.kind === 'dir' && ops.can.mkdir === 'pending') {
+      if (entry(path)) throw new Error(`${name} already exists`)
       updatePending((paths) => [...paths, path])
     } else if (naming.kind === 'dir') {
       await ops.mkdir!(path)
@@ -188,6 +193,7 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
     where,
     entry,
     open: onOpen,
+    show: (dir: string, entries: FileTreeEntry[]) => shown.current.set(ops.key(dir), entries),
     pendingIn: (dir: string) => pendingHere.filter((path) => parentPath(path) === dir).map(baseName),
     /** `range` selects every visible row from the anchor; `toggle` adds or removes one. */
     select: (path: string, how: 'only' | 'toggle' | 'range' = 'only') => {
@@ -299,7 +305,7 @@ function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
   return { api, dialogs }
 }
 
-export type ExplorerApi = ReturnType<typeof useExplorerState>['api']
+type ExplorerApi = ReturnType<typeof useExplorerState>['api']
 
 const ExplorerContext = createContext<ExplorerApi | null>(null)
 

@@ -37,8 +37,9 @@ export function Explorer({ openPath, touched = noPaths }: { openPath: string | n
   const expansion = useExpansion()
   const coarse = useMediaQuery(coarsePointer)
   const focusPath = explorer.anchor ?? openPath
+  const above = (path: string) => path.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/'))
   // The selected or open row, or the folded folder it is hidden in.
-  const tabStop = focusPath === null ? '' : (focusPath.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/')).find((dir) => !expansion.open(ops.key(dir), false)) ?? focusPath)
+  const tabStop = focusPath === null ? '' : (above(focusPath).find((dir) => !expansion.open(ops.key(dir), false)) ?? focusPath)
 
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const row = event.target as HTMLElement
@@ -71,13 +72,15 @@ export function Explorer({ openPath, touched = noPaths }: { openPath: string | n
         if (item && explorer.renamable(item)) explorer.rename(path)
         break
       case 'Delete':
-        if (ops.can.remove || item?.pending) explorer.remove(paths)
+        if (ops.can.remove || paths.every((each) => explorer.entry(each)?.pending)) explorer.remove(paths)
         break
       case 'Escape': explorer.clearSelection(); break
+      case 'F10':
+        if (!event.shiftKey) return
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+        break
       case 'ContextMenu': row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })); break
-      default:
-        if (event.key === 'F10' && event.shiftKey) row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-        return
+      default: return
     }
     event.preventDefault()
   }
@@ -110,6 +113,7 @@ function Directory({ path, depth, entry, first = false, view }: { path: string; 
   const listing = useListing(ops, path, expanded && !entry?.pending)
   const [limit, setLimit] = useState(pageSize)
   const listed = entry?.pending ? [] : listing?.entries ?? []
+  explorer.show(path, listed)
   const names = new Set(listed.map((item) => item.name))
   const pending = explorer.pendingIn(path).filter((name) => !names.has(name))
   const creating = naming !== null && naming.kind !== 'rename' && naming.parent === path ? naming.kind : null
@@ -208,7 +212,7 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       aria-selected={selected.has(path)}
       aria-expanded={dir ? expanded : undefined}
       aria-current={open || undefined}
-      aria-keyshortcuts={explorer.renamable(entry) ? 'F2 Delete' : 'Delete'}
+      aria-keyshortcuts={[explorer.renamable(entry) && 'F2', (ops.can.remove || entry.pending) && 'Delete'].filter(Boolean).join(' ') || undefined}
       tabIndex={path === view.tabStop || (view.tabStop === '' && first) ? 0 : -1}
       selected={selected.has(path) || (selected.size === 0 && open)}
       className="select-none [-webkit-touch-callout:none]"
