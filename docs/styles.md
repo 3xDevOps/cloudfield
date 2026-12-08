@@ -707,8 +707,11 @@ main view on `--canvas`, muted, the current one in text colour on a
 of a panel switch; hover gives a part that is not current the
 `bg-hover-chrome` fill of the header's ghost buttons. The tab has no left
 wall: the tile's edge is its side, and a focused tile's ring runs over it. A session with a pull request shows
-its number as a muted link and its check state as a ghost
-button led by a `StatusDot`: failed, working, done or neutral. Panels stack
+one as a muted link and its check state as a ghost
+button led by a `StatusDot`: failed, working, done or neutral, or a muted
+state word when its checks are not read; then **+N PRs**, a ghost button in
+`tabular-nums` led by a failed dot when another repo's pull request fails;
+the word keeps the count from reading as more failing checks. Panels stack
 in a column right of the main view, 480px wide at first and never under
 320px unless it covers all of a narrower main view, or all the room left of
 a floating assistant, each under a 32px title row and parted by `--seam` lines. Docked, the

@@ -8,6 +8,7 @@ import { RunAgentContext } from '@/routes/run/agent-context'
 import { useAgentTerminal } from '@/routes/run/agent-terminal'
 import { askedInline, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useRunRoom } from '@/routes/run/room'
+import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useRunShells } from '@/routes/run/shells'
 import { defaultView, type RunView } from '@/routes/run/views'
 import { TakeoverDialog } from '@/routes/terminal/takeover-dialog'
@@ -24,6 +25,7 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   useEffect(() => {
     if (run.task_bytes !== undefined) api.runGet(run.id).then(useStore.getState().upsertRun, (err: unknown) => toast.error(errorSentence(err)))
   }, [run.id, run.task_bytes])
+  useRecordedPullRequestReads(run)
   // Latched: a session that has shown its default view keeps asking for write control from any other view.
   const surfaceShown = useRef(false)
   surfaceShown.current ||= views.includes(defaultView(run))
