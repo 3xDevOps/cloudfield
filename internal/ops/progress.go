@@ -163,6 +163,8 @@ func unmerged(prs []mergedPR) (string, bool) {
 func recorded(prs []protocol.RecordedPullRequest) []mergedPR {
 	out := make([]mergedPR, 0, len(prs))
 	for _, pr := range prs {
+		// A title is text an agent or GitHub user wrote; evidence sits outside untrusted.
+		pr.Title = ""
 		out = append(out, mergedPR{RecordedPullRequest: pr, Source: sourceRecord})
 	}
 	return out

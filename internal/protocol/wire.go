@@ -897,6 +897,10 @@ type RecordedPullRequest struct {
 	Number     int        `json:"number"`
 	URL        string     `json:"url"`
 	State      string     `json:"state"`
+	Title      string     `json:"title,omitempty"`
+	HeadBranch string     `json:"head_branch,omitempty"`
+	BaseBranch string     `json:"base_branch,omitempty"`
+	Draft      bool       `json:"draft,omitempty"`
 	MergedAt   *time.Time `json:"merged_at,omitempty"`
 	CheckedAt  time.Time  `json:"checked_at"`
 }

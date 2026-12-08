@@ -59,7 +59,9 @@ func feedback(conclusions ...string) protocol.RunPRFeedbackResult {
 // conflict between a success report and failing checks.
 func TestRunEvidence(t *testing.T) {
 	f := newFake(t)
-	f.answers[protocol.MethodRunGet] = returns(runWith("completed", openPR(2)))
+	titled := openPR(2)
+	titled.Title = injection
+	f.answers[protocol.MethodRunGet] = returns(runWith("completed", titled))
 	f.answers[protocol.MethodRunPRStatus] = returns(shown(2, "open"))
 	f.answers[protocol.MethodRunPRFeedback] = returns(feedback("FAILURE"))
 	f.answers[protocol.MethodWorkspaceTimeline] = timeline(t, reportEvent("run-1", "success", "all green"))
