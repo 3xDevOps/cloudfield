@@ -476,6 +476,11 @@ func filesReadError(method, run string, err error) *protocol.Error {
 	case errors.Is(err, guest.ErrGuestSearchOutdated):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + guest.ErrGuestSearchOutdated.Error()}
 	}
+	gone := errors.Is(err, gitengine.ErrCheckoutNotFound) || errors.Is(err, gitengine.ErrRunMetadataNotFound)
+	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
+		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
+	}
 	if run != "" {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this session's checkout was removed; pull the branch to see its files"}
 	}

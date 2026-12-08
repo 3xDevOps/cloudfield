@@ -2148,7 +2148,11 @@ sequence: `\1` ``. A search that runs past 10 seconds answers `-32004`
 For a VM session whose VM is not running, both answer from the last snapshot
 the server recorded, as `files.read` does, and wake nothing. A session whose VM
 runs a guest older than the server answers `-32004` with the reason and the
-remedy: close the session and relaunch it.
+remedy: close the session and relaunch it. A session checkout or recorded
+snapshot that is gone answers `-32004` `<method>: this session's checkout was
+removed; pull the branch to see its files`, a workspace without a repository
+`<method>: workspace has no repository yet`, and any other failure `-32004`
+with the error itself.
 
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent
