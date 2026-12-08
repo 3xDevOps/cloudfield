@@ -23,7 +23,7 @@ export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; 
           {group.repo && (
             <div className="flex items-center justify-between gap-2">
               <h3 className="min-w-0 truncate text-ui font-medium">{group.repo.name}</h3>
-              <Button variant="quiet" size="sm" aria-label={`Open changes in ${group.repo.name}`} className="coarse:min-h-11" onClick={() => nav.go('changes', undefined, { repo: group.key })}>
+              <Button variant="quiet" size="sm" aria-label={`Open changes in ${group.repo.name}`} onClick={() => nav.go('changes', undefined, { repo: group.key })}>
                 Changes
               </Button>
             </div>
@@ -56,13 +56,13 @@ function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPul
         )}
       </dl>
       {group.pullRequests.length > 0 && (
-        <ul aria-label={group.repo ? `Pull requests in ${group.repo.name}` : 'Pull requests'} className="flex flex-col gap-1">
+        <ul aria-label={group.repo ? `Pull requests in ${group.repo.name}` : 'Pull requests'} className="flex flex-col gap-1 coarse:gap-3">
           {open.map((pr) => <OpenRow key={pr.url} pr={pr} base={group.base} openChecks={openChecks} />)}
           {shown.map((pr) => <FinishedRow key={pr.url} pr={pr} />)}
         </ul>
       )}
       {shown.length < finished.length && (
-        <Button variant="quiet" size="sm" className="self-start coarse:min-h-11" onClick={() => setAll(true)}>Show {finished.length - shown.length} earlier</Button>
+        <Button variant="quiet" size="sm" className="ml-4 self-start" onClick={() => setAll(true)}>Show {finished.length - shown.length} earlier</Button>
       )}
     </>
   )
@@ -77,9 +77,9 @@ function Title({ pr, tip, className }: { pr: SessionPullRequest; tip?: string; c
           target="_blank"
           rel="noreferrer"
           aria-label={`Pull request #${pr.number} on GitHub${pr.title ? `: ${pr.title}` : ''}`}
-          className={cn('min-w-0 truncate underline-offset-2 hover:underline coarse:min-h-11 coarse:content-center', className)}
+          className={cn('relative flex min-w-0 flex-1 underline-offset-2 hover:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2', className)}
         >
-          {pr.title || `#${pr.number}`}
+          <span className="truncate">{pr.title || `#${pr.number}`}</span>
         </a>
       </Tooltip>
       {pr.title && <span className="shrink-0 whitespace-nowrap text-muted tabular-nums">#{pr.number}</span>}
@@ -102,7 +102,7 @@ function OpenRow({ pr, base, openChecks }: { pr: SessionPullRequest; base: strin
           {(pr.head_branch || into) && ' · '}
         </span>
         {pr.checks
-          ? <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" className="coarse:min-h-11" onClick={openChecks}>{pr.checks.text}</Button>
+          ? <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>{pr.checks.text}</Button>
           : <span className="shrink-0 whitespace-nowrap">{pr.draft ? 'Draft' : 'Open'}{pr.checked_at && <> · checked <RelativeTime at={pr.checked_at} /></>}</span>}
       </span>
     </li>

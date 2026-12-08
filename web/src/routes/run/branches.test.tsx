@@ -177,11 +177,17 @@ it('asks GitHub again, once per repo and visit, about an ended session\'s open p
   expect(vi.mocked(api.runPRStatus).mock.calls).toEqual([[{ run_id: record.id }], [{ run_id: record.id, repo: docs.id }]])
 })
 
-it('refreshes an ended session you own or pay for, and leaves a teammate\'s on their account to them', async () => {
-  renderFor([recorded(5, { state: 'open' })], { status: 'completed', member_id: bob.id, account_member_id: bob.id })
-  await screen.findByRole('list', { name: 'Pull requests' })
+it('refreshes an ended session you launched or pay for, and leaves the others to their account', async () => {
+  const ended = { status: 'completed' as const }
+  for (const over of [{ member_id: bob.id, account_member_id: bob.id }, { launched_by: bob.id, account_member_id: bob.id }]) {
+    renderFor([recorded(5, { state: 'open' })], { ...ended, ...over })
+    await screen.findByRole('list', { name: 'Pull requests' })
+    cleanup()
+  }
   expect(api.runPRStatus).not.toHaveBeenCalled()
+  const launched = renderFor([recorded(5, { state: 'open' })], { ...ended, account_member_id: bob.id })
+  await waitFor(() => expect(api.runPRStatus).toHaveBeenCalledWith({ run_id: launched.id }))
   cleanup()
-  const yours = renderFor([recorded(5, { state: 'open' })], { status: 'completed', account_member_id: bob.id })
-  await waitFor(() => expect(api.runPRStatus).toHaveBeenCalledWith({ run_id: yours.id }))
+  const paid = renderFor([recorded(5, { state: 'open' })], { ...ended, member_id: bob.id })
+  await waitFor(() => expect(api.runPRStatus).toHaveBeenCalledWith({ run_id: paid.id }))
 })

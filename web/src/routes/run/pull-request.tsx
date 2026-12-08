@@ -152,7 +152,7 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
         {rows.length > 1 && (
           <Button variant="ghost" size="sm" hint={all} aria-label={all} onClick={reveal}>
             {rows.some((pr) => pr !== lead && pr.checks?.tone === 'failed') && <StatusDot tone="failed" />}
-            <span className="tabular-nums">+{rows.length - 1}</span>
+            <span className="tabular-nums">+{rows.length - 1} {rows.length === 2 ? 'PR' : 'PRs'}</span>
           </Button>
         )}
       </div>

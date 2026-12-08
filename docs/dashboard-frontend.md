@@ -879,8 +879,8 @@ the tabs **Chat**, **Terminal** and **Changes** fill a 44px row; a Standard
 session orders them **Terminal**, **Chat**, **Changes**. **Changes** carries
 the muted `+N −M` of the latest snapshot, unless it was truncated, and drops
 it below 400px while a fourth tab shows. The lead pull request, with its checks,
-**Watch PR** and **+N**, would crowd the tabs, so it sits in a 44px row of
-its own under them on the Changes tab only; **+N** opens the Details sheet
+**Watch PR** and **+N PRs**, would crowd the tabs, so it sits in a 44px row of
+its own under them on the Changes tab only; **+N PRs** opens the Details sheet
 at **Branch and pull requests**. A session on an added login, on
 a default login billed per use, or moved to another account by a fallback,
 has the account on a line of its own
@@ -4091,7 +4091,7 @@ order:
    shows only its dot, still read out.
 4. The multiplayer controls' words, in three steps: short words, then none,
    then no countdown ([Multiplayer controls](#multiplayer-controls)).
-5. The pull request and its **+N**, which move into **More**, as they do
+5. The pull request and its **+N PRs**, which move into **More**, as they do
    under 560px.
 6. The panel switches, which become one **Panels** menu button.
 7. The account line on another member's account or a login billed per
@@ -4250,8 +4250,8 @@ or **Closed**. Failing wins over running, and running over passed. An answer
 that failed part-way, or stopped at its limit of 100 checks, may be missing
 some: it still reports a failure it saw, and otherwise reads **Checks
 incomplete**, never passed. A row under 480px wide keeps the dot and the
-failing count. A session with more than one pull request adds **+N**, the
-number of the others, led by a failed dot when another repo's tracked one
+failing count. A session with more than one pull request adds **+N PRs**
+("+1 PR" for one), the number of the others, led by a failed dot when another repo's tracked one
 has failing checks; it and the **More** item "All pull requests (10)" open
 [Details](#details) at **Branch and pull requests**. **More** names the
 lead as "Pull request #412" with its checks or state. An ended session
@@ -6829,11 +6829,12 @@ and applies again once there is room. Sections (`details.tsx`):
   commit is the primary repo's only. The list is read with `run.get` when
   the session's page opens and again on each `run.pr` event for it, and a
   failed read shows its error in a toast. Only the tracked pull request's
-  checks are live. On an ended session you own or that runs on your
+  checks are live. On an ended session you launched or that runs on your
   account, a visit asks `run.pr.status` once per repo that has an open pull
   request last checked over 10 minutes ago; the server reads GitHub again
-  with the session's account and records what it finds. Other sessions keep
-  their "checked ... ago".
+  with the GitHub login of the member who launched it and records what it
+  finds. Other sessions, a handed-off one among them, keep their "checked
+  ... ago".
 - **Subsessions**, where the server offers `run.children` and the session has
   any: every descendant, nearest first and indented by depth, with its
   purpose, state, agent and model, "On `<name>`'s account" plus ", login
