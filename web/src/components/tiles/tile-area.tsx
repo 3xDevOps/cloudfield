@@ -176,10 +176,10 @@ interface SessionProps {
 const sameFrame = (before: FrameProps, now: FrameProps) =>
   before.tab === now.tab && before.view === now.view && before.slot === now.slot && before.moved === now.moved && JSON.stringify(before.tile) === JSON.stringify(now.tile)
 
-/** One session view inside its tile. The focused tile's frame reads the route; the others only their tab. */
+/** One session view inside its tile. The focused tile's frame reads the route, and its tab's repo where the route names none; the others only their tab. */
 const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view, slot, moved, tile }: Omit<SessionProps, 'frames'> & FrameProps & { slot: HTMLElement }) {
   const params = useMemo(
-    () => (tile.focused ? { ...route, runId: run.id, view } : { runId: run.id, view, ...(tab.repo && { repo: tab.repo }) }),
+    () => ({ ...(tab.repo && { repo: tab.repo }), ...(tile.focused && route), runId: run.id, view }),
     [tile.focused, route, run.id, view, tab.repo],
   )
   // The frame mounts a render after the route changed, when focus has already fallen to `main` for want of a heading.

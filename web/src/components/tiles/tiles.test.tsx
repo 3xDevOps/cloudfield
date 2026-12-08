@@ -8,12 +8,13 @@ import { changeTiles, openToSide } from '@/components/tiles/area'
 import { TileArea } from '@/components/tiles/tile-area'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
-import { bindRouteToUrl } from '@/lib/url-state'
+import { bindRouteToUrl, routeFromQuery, routeQuery } from '@/lib/url-state'
 import { lookupRoute } from '@/routes/registry'
 import { RunFrame, type FrameTile } from '@/routes/run'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
+import { diffSnapshot, initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
 import { closeTile, emptyTiles, openTab, pickTab, splitTile, tileList, type TileLayout, type ViewContext } from '@/store/tiles'
 import { ScriptedSession } from '@/test/acp-stream'
@@ -107,6 +108,7 @@ beforeEach(() => {
     activeWorkspace: workspace.id,
     ownerFilter: '',
     runs: Object.fromEntries(seeds.map((seed) => [seed.id, toRecord(seed)])),
+    diffs: {},
     runViewMemory: {},
     tiles: emptyTiles(),
     savedTiles: {},
@@ -366,6 +368,88 @@ describe('a session in two tiles', () => {
     expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
     expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
     expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it('keeps the repo a Changes view shows when a panel opens beside it', () => {
+    showOwn('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.click(panelSwitch(1, 'Files'))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs', panels: ['files'] })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    act(() => useStore.setState({ route: routeFromQuery(routeQuery(state().route)) }))
+    expect(state().route.params).toEqual({ runId: 'run_1', view: 'files', main: 'changes' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  it('keeps the repo a background tab\'s Changes shows when a panel switch brings it forward', () => {
+    show()
+    arrange((layout, ctx) => openTab(layout, layout.focused, 'run_1', ctx, 'changes'))
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+    fireEvent.mouseDown(strip(1).getAllByRole('tab')[0])
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 1`])
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    expect(names()).toEqual([`${first}, Changes, tile 1 of 1`])
+    expect(tileList(state().tiles.root)[0].tabs[1]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+  })
+
+  /** Chat at left with a git card for one file, and Changes at right on the docs repo. */
+  function changesOnDocs() {
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    show()
+    beside('run_1', 'changes')
+    act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
+  }
+  const gitCard = () => within(tile(1).getByRole('region', { name: 'Changes' }))
+
+  it('keeps the repo a Changes tile shows when the git card\'s or the header\'s Review opens it', () => {
+    act(() => state().upsertRun({ ...seeds[0], status: 'needs-attention', state: 'finished' }))
+    changesOnDocs()
+    for (const review of [() => within(tiles()[0].querySelector('header')!).getByRole('button', { name: 'Review' }), () => gitCard().getByRole('button', { name: 'Review' })]) {
+      fireEvent.pointerDown(tiles()[0])
+      fireEvent.click(review())
+      expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
+      expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+      expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+      expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
+    }
+  })
+
+  it('shows the primary repo for a file the git card opens, which is one of the primary repo\'s', () => {
+    changesOnDocs()
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.click(gitCard().getByRole('button', { name: /1 file changed/ }))
+    fireEvent.click(gitCard().getByRole('button', { name: /a\.go/ }))
+    expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+    expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', file: 'a.go' })
+    expect(frames.get('run_1:changes')?.params).not.toHaveProperty('repo')
+  })
+
+  it('shows the primary repo the Repos tabs pick, and on Back the repo each entry showed, from its tile or another', async () => {
+    const stop = bindRouteToUrl(useStore)
+    useStore.setState((s) => ({ workspaces: { ...s.workspaces, wsp_docs: { ...workspace, id: 'wsp_docs', name: 'docs-site' } } }))
+    act(() => state().upsertRun({ ...seeds[0], repos: [
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1', primary: true },
+      { workspace_id: 'wsp_docs', name: 'docs-site', path: '/repos/docs-site', branch: 'aether/run-1-docs', primary: false },
+    ] }))
+    show()
+    beside('run_1', 'changes')
+    await tile(2).findByRole('tablist', { name: 'Repos' })
+    const repo = (name: string) => within(tile(2).getByRole('tablist', { name: 'Repos' })).getByRole('tab', { name: new RegExp(`^${name}`) })
+    fireEvent.mouseDown(repo('docs-site'))
+    expect(repo('docs-site').getAttribute('aria-selected')).toBe('true')
+    fireEvent.mouseDown(repo('main-repo'))
+    expect(repo('main-repo').getAttribute('aria-selected')).toBe('true')
+    expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+
+    act(() => window.history.back())
+    await waitFor(() => expect(repo('docs-site').getAttribute('aria-selected')).toBe('true'))
+    fireEvent.pointerDown(tiles()[0])
+    act(() => window.history.back())
+    await waitFor(() => expect(repo('main-repo').getAttribute('aria-selected')).toBe('true'))
+    expect(tileList(state().tiles.root)[1].tabs[0]).not.toHaveProperty('repo')
+    stop()
   })
 
   it('names a panel switch and where its view is on screen in one hint', async () => {

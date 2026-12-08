@@ -288,12 +288,14 @@ function focusedTab(layout: TileLayout): TileTab | undefined {
 /**
  * `params` with `main` naming the view the focused tab shows beside the panel
  * `params.view` names, so an address keeps both halves; without it when the
- * route names no panel there, as on a phone.
+ * route names no panel there, as on a phone. It names the repo the tab keeps
+ * too, so Back to the address shows the repo it showed.
  */
 export function withMain(layout: TileLayout, { main: _, ...params }: Record<string, string>, ctx: ViewContext): Record<string, string> {
   const tab = focusedTab(layout)
-  const main = !ctx.phone && tab?.runId === params.runId && isRunView(params.view) && tab.panels?.includes(params.view) ? shownView(tab, ctx) : undefined
-  return main ? { ...params, main } : params
+  if (tab?.runId !== params.runId) return params
+  const main = !ctx.phone && isRunView(params.view) && tab.panels?.includes(params.view) ? shownView(tab, ctx) : undefined
+  return { ...params, ...(main && { main }), ...(tab.repo && { repo: tab.repo }) }
 }
 
 /** Whether the focused tile shows the same tab of `runId` on the same view in `before` and `after`: only its panels may differ. */
@@ -344,10 +346,12 @@ export function routeTiles(layout: TileLayout, params: Record<string, string>, c
   const mainNamed = isRunView(params.main) && params.main !== shown ? params.main : undefined
   // A phone draws no panels: the named view replaces the tab's view there, whatever it keeps for a desktop.
   const besideIn = (tab: TileTab) => !ctx.phone && Boolean(shown && tab.panels?.includes(shown))
+  const here = showsRoute(layout, params, ctx)
   const placed = (tab: TileTab): TileTab => {
     const { id, runId, view: own, panels = [] } = tab
-    // A repo picked in Changes stays with the tab until a navigation to Changes names its own.
-    const kept = params.repo ?? (shown === 'changes' ? undefined : tab.repo)
+    // Changes naming no repo is the primary repo for a pick in the focused Changes, for a file, which is the primary
+    // repo's, and on Back, whose address names any other; a jump to Changes from anywhere else keeps the tab's repo.
+    const kept = params.repo ?? (shown === 'changes' && (here || restoring || params.file) ? undefined : tab.repo)
     const repo = kept ? { repo: kept } : {}
     if (shown && (besideIn(tab) || (panel && shownView(tab, ctx) !== shown))) {
       // A main view another tab of the session shows stays there, so no view is drawn twice.

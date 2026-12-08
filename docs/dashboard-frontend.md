@@ -4265,8 +4265,9 @@ also names the main view beside it (`&main=`), so Back and Forward return to
 that main view with that panel open, unless another tab of the session shows
 that main view: the panel's tab then keeps its own. A link's `file`, `line`, `column` and `diff` reach only the panel the
 address names; the other panels get the session alone. Changes keeps the
-repo its tab holds while other views and panels open, until a navigation to
-Changes names another repo, or none, which shows the primary repo.
+repo its tab holds whatever opens it or brings it forward; only a pick in its
+**Repos** strip, a file link and Back change it, to the repo they name, or the
+primary repo when they name none.
 
 Each session's open panels are remembered per signed-in member in
 `runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
