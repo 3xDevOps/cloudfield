@@ -251,7 +251,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
   const panelsFill = area < minRunPanelWidth + uncoveredWidth
   const covered = measured && panelsFill && open.length > 0
-  useLayoutEffect(() => onCovered(covered), [covered])
+  // At phone width the frame reports to no tile, so it reports again once it has one back.
+  useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
     if (inline && open && agentID) closeAgent()

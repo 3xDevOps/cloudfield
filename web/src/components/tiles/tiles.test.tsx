@@ -850,6 +850,37 @@ describe('the composer', () => {
     expect(fields(2)).toEqual([])
   })
 
+  it('leaves the message to Chat once its panels stop covering it after a trip to phone width', async () => {
+    const resize = atViewport(1280)
+    let width = 500
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const across = this.closest('[data-tile]') ? width : 1000
+      return { width: across, height: 800, left: 0, top: 0, right: across, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    const rows: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.matches('.h-full.min-w-0.flex-col')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    show('run_1', 'changes')
+    beside('run_1', 'trace')
+    await settled()
+    await live('run_1', 1)
+    await waitFor(() => expect(fields(2)).toHaveLength(1))
+    fireEvent.pointerDown(tiles()[0])
+    resize(700)
+    act(() => rows.forEach((report) => report()))
+    width = 900
+    resize(1920)
+    act(() => rows.forEach((report) => report()))
+    await settled()
+    expect(fields(2)).toEqual([])
+  })
+
   it('focuses the composer for Reply when the session\'s Chat is in a parked tile', async () => {
     show('run_3', 'trace')
     beside('run_3', 'session')
