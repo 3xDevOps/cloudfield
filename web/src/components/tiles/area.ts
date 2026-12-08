@@ -114,7 +114,7 @@ export function openToSide(runId: string, view?: RunView, panel?: Element) {
 }
 
 /** The views of `runId` that another tile than `tileId` shows, with the tile and the words that say where it is. */
-export function viewsElsewhere(layout: TileLayout, tileId: string, runId: string, ctx: ViewContext): Partial<Record<RunView, { tile: string; where: string; repo?: string }>> {
+export function viewsElsewhere(layout: TileLayout, tileId: string, runId: string, ctx: ViewContext): Partial<Record<RunView, { tile: string; where: string }>> {
   const run = ctx.runs[runId]
   if (!run) return {}
   const visible = visibleTiles(layout)
@@ -123,6 +123,6 @@ export function viewsElsewhere(layout: TileLayout, tileId: string, runId: string
     if (tile.id === tileId || tab?.runId !== runId) return []
     const side = sideOf(layout.root, tileId, tile.id)
     const where = !visible.includes(tile) ? 'In a parked tile' : `On screen in the tile ${side === 'left' || side === 'right' ? `at ${side}` : side}`
-    return [resolveView(tab, run, ctx.cap, ctx.memory), ...(tab.panels ?? [])].map((view) => [view, { tile: tile.id, where, ...(tab.repo && { repo: tab.repo }) }])
+    return [resolveView(tab, run, ctx.cap, ctx.memory), ...(tab.panels ?? [])].map((view) => [view, { tile: tile.id, where }])
   }))
 }

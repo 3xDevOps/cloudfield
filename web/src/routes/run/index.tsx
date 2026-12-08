@@ -110,7 +110,7 @@ export interface FrameTile {
   /** The views of this session that other tabs hold. */
   elsewhere: RunView[]
   /** Of those, the ones on screen in another tile, with that tile and the words that say where it is. */
-  arrows: Partial<Record<RunView, { tile: string; where: string; repo?: string }>>
+  arrows: Partial<Record<RunView, { tile: string; where: string }>>
   /** Marks a tile while the arrow of the view it shows is pointed at. */
   onArrow: (tileId: string | null) => void
   /** The tile area has room to split this tile to its right, where `openToSide` opens a panel's view in its own tile. */
@@ -394,12 +394,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         view={view}
         views={views}
         shown={shown}
-        onPanel={(item) => {
-          if (open.includes(item)) return changeTiles((layout) => withoutPanel(layout, run.id, item))
-          // An address to Changes without a repo shows the primary one, so a jump to another tab's view names the repo it shows.
-          const repo = arrows[item]?.repo
-          go(item, undefined, repo ? { repo } : undefined)
-        }}
+        onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
         arrows={arrows}
         onArrow={onArrow}
         agent={agent}
