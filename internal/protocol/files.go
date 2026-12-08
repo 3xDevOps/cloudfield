@@ -12,7 +12,7 @@ const (
 	// MethodFilesUpload adds or replaces one file of any bytes in a run
 	// checkout.
 	MethodFilesUpload = "files.upload"
-	// MethodFilesDownload returns one file's exact bytes from a workspace or
+	// MethodFilesDownload returns one file's bytes from a workspace or
 	// run checkout.
 	MethodFilesDownload = "files.download"
 	// MethodFilesRename moves a file, directory or symlink within a run
@@ -91,7 +91,7 @@ type FilesUploadParams struct {
 }
 
 // FilesDownloadResult is the reply to files.download, which takes
-// FilesReadParams: the file's exact bytes.
+// FilesReadParams: the file's bytes.
 type FilesDownloadResult struct {
 	Content []byte `json:"content_base64"`
 	Size    int64  `json:"size"`

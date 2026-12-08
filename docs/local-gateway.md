@@ -2089,10 +2089,15 @@ mode, at the revision the server read just before; a change between that read
 and the write answers the same `-32003`. A file over 64 MiB is not replaced
 (`-32602`).
 
-`files.download` returns one file's exact bytes as base64, with the
+`files.download` returns one file's bytes as base64, with the
 same **View** access and addressing as `files.read`: a session checkout with
 `run_id`, the workspace base branch without it. A file over 64 MiB answers
 `-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
+For a VM session whose VM is not running, such as one asleep, it reads the
+last snapshot the server recorded, as `files.read` does, and wakes nothing:
+a text file there has had the line-ending and `working-tree-encoding` rules
+of `.gitattributes` applied, so it can differ from the file in the checkout;
+a binary file is exact.
 
 `files.rename` and `files.remove` change a session's checkout only: they
 require `run_id` and **Steer**, like a session-checkout `files.write`, and hold
@@ -2102,10 +2107,12 @@ parents of `to`. It never replaces: an existing `to` answers `-32003`
 `files.rename: the destination already exists`, and moving a folder into
 itself is `-32602`. `files.remove` deletes a file, a symlink (not its target)
 or a folder with everything in it. A missing `from` or `path` answers `-32000`
-`<method>: the file or folder does not exist`. Neither follows a symlink in a
-path, and no path may name `.git`. A session whose VM runs a guest older than
-the server answers `-32004` with the reason and the remedy: close the session
-and relaunch it.
+`<method>: the file or folder does not exist`. A checkout that is gone
+answers `-32004` `<method>: this session's checkout was removed; pull the
+branch to edit its files`, and any other failure `-32004` with the error
+itself. Neither follows a symlink in a path, and no path may name `.git`. A
+session whose VM runs a guest older than the server answers `-32004` with the
+reason and the remedy: close the session and relaunch it.
 
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent

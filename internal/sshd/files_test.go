@@ -197,6 +197,15 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRename, rename, nil)); pe.Code != protocol.CodeConflict || pe.Message != "files.rename: the destination already exists" {
 		t.Errorf("rename onto an existing path = %+v, want conflict", pe)
 	}
+	long := strings.Repeat("n", 300)
+	rename.To = long
+	renamed := wireErrOf(t, c.Call(protocol.MethodFilesRename, rename, nil))
+	written := wireErrOf(t, c.Call(protocol.MethodFilesWrite, protocol.FilesWriteParams{WorkspaceID: upload.WorkspaceID, RunID: upload.RunID, Path: long, Content: "x"}, nil))
+	for method, pe := range map[string]*protocol.Error{protocol.MethodFilesRename: renamed, protocol.MethodFilesWrite: written} {
+		if pe.Code != protocol.CodeInvalidParams || !strings.Contains(pe.Message, "file name too long") || strings.Contains(pe.Message, checkout) {
+			t.Errorf("%s to a 300-character name = %+v, want invalid params naming the cause", method, pe)
+		}
+	}
 	remove := protocol.FilesRemoveParams{WorkspaceID: upload.WorkspaceID, RunID: upload.RunID, Path: "img"}
 	if err = c.Call(protocol.MethodFilesRemove, remove, nil); err != nil {
 		t.Fatalf("remove a folder: %v", err)
@@ -216,6 +225,13 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 	text := protocol.FilesWriteParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "nul.txt", Content: "a\x00b"}
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesWrite, text, nil)); pe.Code != protocol.CodeInvalidParams {
 		t.Errorf("files.write with a NUL byte = %+v, want invalid params", pe)
+	}
+	if err = os.RemoveAll(checkout); err != nil {
+		t.Fatal(err)
+	}
+	rename.From, rename.To = "a.txt", "b.txt"
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRename, rename, nil)); pe.Code != protocol.CodeUnavailable || pe.Message != "files.rename: this session's checkout was removed; pull the branch to edit its files" {
+		t.Errorf("rename in a removed checkout = %+v, want checkout was removed", pe)
 	}
 }
 

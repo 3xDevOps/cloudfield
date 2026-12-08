@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFilesRenameAndRemoveStayInTheCheckout(t *testing.T) {
@@ -67,6 +69,7 @@ func TestFilesRenameAndRemoveStayInTheCheckout(t *testing.T) {
 		{"keep.txt", ".git/hooks/pre-commit", ErrInvalidPath},
 		{"moved-link/secret.txt", "stolen.txt", ErrInvalidPath},
 		{"keep.txt", "moved-link/keep.txt", ErrInvalidPath},
+		{"keep.txt", strings.Repeat("n", 300), ErrInvalidPath},
 	} {
 		if err = e.FilesRename(ctx, "ws1", "run1", c.from, c.to); !errors.Is(err, c.want) {
 			t.Errorf("rename %s to %s = %v, want %v", c.from, c.to, err, c.want)
@@ -87,7 +90,17 @@ func TestFilesRenameAndRemoveStayInTheCheckout(t *testing.T) {
 	if err = e.FilesRemove(ctx, "ws1", "run1", "moved-link"); err != nil || exists("moved-link") {
 		t.Fatalf("remove a link = %v", err)
 	}
-	if err = e.FilesRemove(ctx, "ws1", "run1", "lib"); err != nil || exists("lib") {
+	// Another session's save holds the engine-wide write lock.
+	e.fileWriteMu.Lock()
+	removed := make(chan error, 1)
+	go func() { removed <- e.FilesRemove(ctx, "ws1", "run1", "lib") }()
+	select {
+	case err = <-removed:
+	case <-time.After(10 * time.Second):
+		err = errors.New("the remove waited for another session's save")
+	}
+	e.fileWriteMu.Unlock()
+	if err != nil || exists("lib") {
 		t.Fatalf("remove a folder = %v", err)
 	}
 	if data, readErr := os.ReadFile(secret); readErr != nil || string(data) != "secret\n" {

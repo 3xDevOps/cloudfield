@@ -426,8 +426,12 @@ func filesWriteError(method, run string, err error) *protocol.Error {
 	case errors.Is(err, guest.ErrGuestPathsOutdated):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + guest.ErrGuestPathsOutdated.Error()}
 	}
-	if run != "" {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this session's checkout was removed; pull the branch to edit its files"}
+	if run == "" {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": workspace repository is unavailable"}
 	}
-	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": workspace repository is unavailable"}
+	removed := errors.Is(err, gitengine.ErrCheckoutNotFound) || errors.Is(err, gitengine.ErrRunMetadataNotFound)
+	if !removed && (method == protocol.MethodFilesRename || method == protocol.MethodFilesRemove) {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
+	}
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this session's checkout was removed; pull the branch to edit its files"}
 }

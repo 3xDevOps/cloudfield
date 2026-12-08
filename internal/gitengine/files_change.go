@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
@@ -40,8 +41,13 @@ func (e *Engine) FilesRename(ctx context.Context, workspace domain.WorkspaceID, 
 	if meta.VM {
 		return e.vmFilesRename(ctx, run, from, to)
 	}
-	defer e.lockCheckoutWrite(run)()
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	defer lock.Unlock()
 	root, err := e.openCheckoutRoot(checkout)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrCheckoutNotFound, run)
+	}
 	if err != nil {
 		return fmt.Errorf("gitengine: open checkout: %w", err)
 	}
@@ -59,6 +65,9 @@ func (e *Engine) FilesRename(ctx context.Context, workspace domain.WorkspaceID, 
 	err = rootfs.RenameNoReplace(source, path.Base(from), target, path.Base(to))
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%w: %s", ErrPathExists, to)
+	}
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return fmt.Errorf("%w: checkout path %s: %v", ErrInvalidPath, to, err)
 	}
 	if err != nil {
 		return fmt.Errorf("gitengine: rename %s to %s: %w", from, to, err)
@@ -80,8 +89,13 @@ func (e *Engine) FilesRemove(ctx context.Context, workspace domain.WorkspaceID, 
 	if meta.VM {
 		return e.vmFilesRemove(ctx, run, name)
 	}
-	defer e.lockCheckoutWrite(run)()
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	defer lock.Unlock()
 	root, err := e.openCheckoutRoot(checkout)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrCheckoutNotFound, run)
+	}
 	if err != nil {
 		return fmt.Errorf("gitengine: open checkout: %w", err)
 	}
