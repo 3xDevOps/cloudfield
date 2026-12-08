@@ -235,8 +235,8 @@ describe('file viewers', () => {
     expect(screen.getByRole('button', { name: 'Find and replace' })).toBeDefined()
   })
 
-  it('opens Markdown over 256 KiB in Source', async () => {
-    open('big.md', fakeApi({ filesRead: text('# Big\n', { size: (256 << 10) + 1 }) }))
+  it('opens Markdown over 32 KiB in Source', async () => {
+    open('big.md', fakeApi({ filesRead: text('# Big\n', { size: (32 << 10) + 1 }) }))
 
     expect(await screen.findByRole('textbox', { name: 'Edit big.md' })).toBeDefined()
     expect(screen.queryByRole('heading', { name: 'Big' })).toBeNull()
@@ -274,6 +274,22 @@ describe('file viewers', () => {
     expect(screen.getByRole('link', { name: 'site' }).getAttribute('target')).toBe('_blank')
   })
 
+  it('reads each picture a preview names once, only pictures, and stops at 16 MiB', async () => {
+    const mib = 1 << 20
+    useStore.getState().setTree(sourceKey(at('huge.png'), ''), { entries: [{ name: 'huge.png', kind: 'file', size: 20 * mib }] })
+    const filesDownload = vi.fn(async ({ path }: { path: string }) => ({ content_base64: pngBase64, size: path === 'shot.png' ? 1 : 10 * mib }))
+    const repeated = Array.from({ length: 400 }, (_, index) => `![shot ${index}](shot.png?${index})`).join(' ')
+    const markdown = `${repeated}\n\n![huge](huge.png)\n\n![notes](notes.txt)\n\n![one](one.png)\n\n![two](two.png)\n\n![three](three.png)\n`
+    open('guide.md', fakeApi({ filesRead: text(markdown), filesDownload: filesDownload as Api['filesDownload'] }))
+
+    expect(await screen.findByText('three')).toBeDefined()
+    expect(screen.getByText('huge')).toBeDefined()
+    expect(screen.getByText('notes')).toBeDefined()
+    expect(await screen.findAllByRole('img', { name: /^shot / })).toHaveLength(400)
+    expect(screen.getByRole('img', { name: 'two' })).toBeDefined()
+    expect(filesDownload.mock.calls.map(([params]) => params.path)).toEqual(['shot.png', 'one.png', 'two.png'])
+  })
+
   it('styles the Markdown file preview apart from chat', async () => {
     open('notes.md', fakeApi({ filesRead: text('# Notes\n\n- [x] done\n') }))
     expect((await screen.findByRole('heading', { name: 'Notes' })).closest('.file-markdown')).not.toBeNull()
@@ -302,6 +318,16 @@ describe('file viewers', () => {
     expect(screen.getByText('2 rows · 3 columns')).toBeDefined()
   })
 
+  it('shows at most 200 columns and 20,000 cells of a table', async () => {
+    const row = (index: number) => Array.from({ length: 250 }, (_, column) => `${index}.${column}`).join(',')
+    open('wide.csv', fakeApi({ filesRead: text(Array.from({ length: 151 }, (_, index) => row(index)).join('\n')) }))
+
+    expect(await screen.findByText('Showing the first 100 rows and 200 columns. Source has the whole file.')).toBeDefined()
+    expect(document.querySelectorAll('th')).toHaveLength(200)
+    expect(document.querySelectorAll('td')).toHaveLength(20_000)
+    expect(screen.getByText('150 rows · 250 columns')).toBeDefined()
+  })
+
   it('keeps the editor working after a viewer throws', async () => {
     const { reopen } = open('bad.csv', fakeApi({ filesRead: vi.fn(async ({ path }: { path: string }) => ({ content: path === 'bad.csv' ? 'boom' : 'a\n1\n', truncated: false, binary: false, size: 4, revision: 'r1', writable: true })) as Api['filesRead'] }))
 
@@ -320,6 +346,21 @@ describe('file viewers', () => {
   ])('says %s is not a notebook it reads', (notebook) => {
     render(<NotebookView text={notebook} />)
     expect(screen.getByRole('alert').textContent).toBe('This is not a notebook this viewer reads. Source has its text.')
+  })
+
+  it('shows a notebook Markdown cell over 32 KiB as plain text', () => {
+    const big = `# Big\n${'a'.repeat(32 << 10)}`
+    render(<NotebookView text={JSON.stringify({ cells: [{ cell_type: 'markdown', source: big }] })} />)
+
+    expect(screen.queryByRole('heading', { name: 'Big' })).toBeNull()
+    expect(document.querySelector('pre')?.textContent).toBe(big)
+  })
+
+  it('shows the first 500 cells of a notebook', () => {
+    render(<NotebookView text={JSON.stringify({ cells: Array.from({ length: 501 }, (_, index) => ({ cell_type: 'raw', source: `cell ${index}` })) })} />)
+
+    expect(document.querySelectorAll('code')).toHaveLength(500)
+    expect(screen.getByText('Showing the first 500 of 501 cells. Source has the whole file.')).toBeDefined()
   })
 
   it('names the format of an nbformat 3 notebook', () => {

@@ -5,8 +5,10 @@ import { decodeBase64 } from '@/lib/base64'
 import { cn, focusRing } from '@/lib/utils'
 import { blobType, fileKind } from '@/routes/files/kinds'
 import type { FileOps } from '@/routes/files/ops'
-import { parentPath } from '@/routes/files/sources'
+import { baseName, parentPath } from '@/routes/files/sources'
 import { useObjectURL } from '@/routes/files/viewers/image'
+import { askAbove } from '@/routes/files/viewers/registry'
+import { useStore } from '@/store'
 
 const here = 'https://checkout.invalid/'
 
@@ -46,12 +48,39 @@ function anchor(root: HTMLElement, id: string): Element | undefined {
   })
 }
 
+type Picture = Blob | string | null
+
+/** Reads the pictures one preview names: each path once, one at a time,
+ * until askAbove bytes were read or a folder listing sizes the next one past it. */
+function pictureReader(ops: () => FileOps) {
+  const pictures = new Map<string, Promise<Picture>>()
+  let queue: Promise<unknown> = Promise.resolve()
+  let spent = 0
+  return (file: string) => {
+    const known = pictures.get(file)
+    if (known) return known
+    const listed = useStore.getState().trees[ops().key(parentPath(file))]?.entries.find((entry) => entry.name === baseName(file))?.size ?? 0
+    const loaded = queue.then(async (): Promise<Picture> => {
+      if (spent + listed > askAbove) return null
+      const result = await ops().download(file)
+      spent += result.size
+      return fileKind(file) === 'svg'
+        ? `data:image/svg+xml;base64,${result.content_base64}`
+        : new Blob([decodeBase64(result.content_base64)], { type: blobType(file) })
+    }).catch(() => null)
+    queue = loaded
+    pictures.set(file, loaded)
+    return loaded
+  }
+}
+
 /** A Markdown file rendered. Relative links open the file they name in the
- * same source, and relative images are read with its download. */
+ * same source, and relative pictures are read with its download. */
 export function MarkdownPreview({ path, text, ops, onOpen }: { path: string; text: string; ops: FileOps; onOpen: (path: string) => void }) {
   const root = useRef<HTMLDivElement>(null)
   const latest = useRef({ ops, onOpen })
   latest.current = { ops, onOpen }
+  const [picture] = useState(() => pictureReader(() => latest.current.ops))
   const overrides = useMemo((): Components => ({
     a: ({ href, children }) => {
       if (href?.startsWith('#')) {
@@ -80,11 +109,11 @@ export function MarkdownPreview({ path, text, ops, onOpen }: { path: string; tex
     },
     img: ({ src, alt }) => {
       const target = typeof src === 'string' && src ? linkedPath(src, path) : null
-      if (target !== null) return <CheckoutImage path={target} alt={alt ?? ''} download={(file) => latest.current.ops.download(file)} />
-      if (typeof src !== 'string' || !src) return <>{alt}</>
-      return <img src={src} alt={alt} referrerPolicy="no-referrer" className="max-w-full" />
+      if (target === null) return typeof src === 'string' && src ? <img src={src} alt={alt} referrerPolicy="no-referrer" className="max-w-full" /> : alt
+      const kind = fileKind(target)
+      return kind === 'image' || kind === 'svg' ? <CheckoutImage path={target} alt={alt ?? ''} load={picture} /> : alt
     },
-  }), [path])
+  }), [path, picture])
   return (
     <div ref={root} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       <div className="file-markdown mx-auto max-w-3xl"><Markdown text={text} overrides={overrides} /></div>
@@ -94,16 +123,11 @@ export function MarkdownPreview({ path, text, ops, onOpen }: { path: string; tex
 
 /** An image in the checkout, from an object URL typed by its extension, or a
  * data URL for SVG, so opened as a page it never runs with the dashboard's origin. */
-function CheckoutImage({ path, alt, download }: { path: string; alt: string; download: FileOps['download'] }): ReactNode {
-  const [loaded, setLoaded] = useState<Blob | string | null>()
+function CheckoutImage({ path, alt, load }: { path: string; alt: string; load: (path: string) => Promise<Picture> }): ReactNode {
+  const [loaded, setLoaded] = useState<Picture>()
   useEffect(() => {
     let live = true
-    void download(path).then(
-      (result) => live && setLoaded(fileKind(path) === 'svg'
-        ? `data:image/svg+xml;base64,${result.content_base64}`
-        : new Blob([decodeBase64(result.content_base64)], { type: blobType(path) })),
-      () => live && setLoaded(null),
-    )
+    void load(path).then((picture) => live && setLoaded(picture))
     return () => {
       live = false
     }

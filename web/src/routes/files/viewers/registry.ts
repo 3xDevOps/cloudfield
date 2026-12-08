@@ -20,7 +20,7 @@ export function viewerFor(path: string): Viewer {
   return { kind, bytes: byteKinds.includes(kind), preview: previewKinds.includes(kind) }
 }
 
-export const previewAbove = 256 << 10
+export const previewAbove = 32 << 10
 export const plainAbove = 2 << 20
 export const askAbove = 16 << 20
 

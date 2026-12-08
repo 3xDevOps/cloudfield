@@ -4,6 +4,7 @@ import { Highlighted, Markdown } from '@/components/ui/markdown'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Notice } from '@/routes/files/document'
+import { previewAbove } from '@/routes/files/viewers/registry'
 
 type Text = string | string[]
 
@@ -21,6 +22,8 @@ interface Notebook {
 }
 
 const joined = (text: Text | undefined) => (Array.isArray(text) ? text.join('') : text ?? '')
+
+const shownCells = 500
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isText = (value: unknown) => typeof value === 'string' || (Array.isArray(value) && value.every((line) => typeof line === 'string'))
@@ -55,9 +58,11 @@ export function NotebookView({ text }: { text: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       <div className="mx-auto flex max-w-3xl flex-col gap-3">
-        {notebook.cells.map((cell, index) =>
+        {notebook.cells.slice(0, shownCells).map((cell, index) =>
           cell.cell_type === 'markdown' ? (
-            <Markdown key={index} text={joined(cell.source)} />
+            joined(cell.source).length > previewAbove
+              ? <pre key={index} className="overflow-x-auto font-code text-ui-sm whitespace-pre-wrap text-text">{joined(cell.source)}</pre>
+              : <Markdown key={index} text={joined(cell.source)} />
           ) : (
             <div key={index} className="flex min-w-0 flex-col gap-1">
               <CodeBlock>
@@ -67,6 +72,7 @@ export function NotebookView({ text }: { text: string }) {
             </div>
           ),
         )}
+        {notebook.cells.length > shownCells && <p className="text-ui-sm text-muted">Showing the first {shownCells} of {notebook.cells.length.toLocaleString()} cells. Source has the whole file.</p>}
       </div>
     </div>
   )

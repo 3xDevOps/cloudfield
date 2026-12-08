@@ -7887,9 +7887,9 @@ and the editor shows the server's refusal:
 | PDF | pdf | download | the browser's PDF viewer in an `iframe`, its own toolbar and side panel off (`#toolbar=0&navpanes=0`); the file size in the bar |
 | Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls |
 | SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
-| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, first 2,000 rows, number columns right-aligned, rows and columns counted in the bar; **Source** |
+| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar; **Source** |
 | Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |
-| Notebook | ipynb | read | **Preview** of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
+| Notebook | ipynb | read | **Preview** of the first 500 cells of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
 | Anything else | | read | the editor |
 
 Read is `files.read` or `home.read`, as before. Download is the source's
@@ -7903,8 +7903,11 @@ A slim bar above the content holds **Preview** and **Source**, **Reload**
 for byte files, and **Download** where `ops.can.download` allows it (not in
 the Android app, which saves no blob downloads). A preview kind opens in
 **Preview**, or in **Source** when a link opened it at a line, when it is
-empty, when it has unsaved edits, or when it is Markdown over 256 KiB
-(`previewAbove` in `registry.ts`), which takes seconds to render. **Source**
+empty, when it has unsaved edits, or when it is Markdown over 32 KiB
+(`previewAbove` in `registry.ts`): crafted emphasis takes the Markdown parser
+time that grows with the square of its length. A notebook Markdown cell over
+32 KiB shows as plain text. A cut table or notebook says how much it shows,
+and that **Source** has the whole file. **Source**
 is the editor, with **Save** and **Commit to <branch>…** as for any file,
 and **Preview** shows the draft. Byte and binary files have no **Save**.
 The header's **Find** shows only while the editor is.
@@ -7915,10 +7918,13 @@ seam under it, 0.75rem between blocks, line height 1.6, table headers on
 A relative link or image is read from the file's folder as GitHub reads it
 (`linkedPath`): a link opens that file in Files from the same source, a
 `#anchor` scrolls the preview to the element with that id or the heading
-GitHub would give it, and an image is read with the source's download and
-shows its alt text when that fails. A link to another site opens in a new
-tab, and an image from one is fetched with no referrer. Raw HTML shows as
-text, and `javascript:` and `data:` links are dropped.
+GitHub would give it, and an image of a picture kind (image or SVG) is read
+with the source's download. Each path is read once per preview, one at a
+time, and once the pictures read pass 16 MiB, or a folder listing already
+sizes the next one past it, the rest are not read. An image that is not a
+picture, is not read or fails to load shows its alt text. A link to another
+site opens in a new tab, and an image from one is fetched with no referrer.
+Raw HTML shows as text, and `javascript:` and `data:` links are dropped.
 
 A blob URL opened as a page, from **Open image in new tab** for instance,
 runs with the dashboard's origin. So every blob the viewers make is typed
