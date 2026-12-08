@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type * as React from 'react'
 import { CopyableCommand } from '@/components/copyable-command'
-import { ExternalLink } from '@/components/icons'
+import { SquareCode } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -56,7 +56,7 @@ export function useOpenInEditor(run: Steerable): { item: ExtraItem | null; dialo
   const item: ExtraItem = {
     id: 'open-in-editor',
     label: 'Open in editor…',
-    Icon: ExternalLink,
+    Icon: SquareCode,
     ...(paused ? { disabled: true, description: 'Resume the session first' } : {}),
     onSelect: (trigger) => {
       returnTo.current = trigger
@@ -102,6 +102,7 @@ export function OpenInEditorButton({ run }: { run: Steerable }) {
   if (!item) return null
   return (
     <>
+      <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-seam" />
       <Button
         variant="ghost"
         size="icon-sm"
