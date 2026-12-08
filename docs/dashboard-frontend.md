@@ -7900,31 +7900,37 @@ A server that lists `file-search` in `server.info` features, through a
 gateway that lists `files.search` in its capability methods, can list and
 search a whole session checkout or base branch: `files.find` and
 `files.search` ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
-There, above the tree, sit **Go to file**, a search-field-shaped button, and
-a **Files** | **Search** switch. **My files** has neither.
+There, above the tree, sit **Go to file**, a search-field-shaped button with
+the `FileSearch` icon, and a **Files** | **Search** switch. **My files** has
+neither. The header's **Find and replace** has the `TextSearch` icon, so the
+plain magnifier only means Search.
 
-**Go to file**, or Ctrl/Cmd-P while focus is anywhere in Files, opens a
-command palette over the page. It calls `files.find` once per location and
+**Go to file**, or Ctrl/Cmd-P anywhere on the Files page, or in a session
+while focus is in its Files, opens a command palette over the page; neither
+key answers inside a dialog. It calls `files.find` once per location and
 keeps the list in the store (`pathLists`); **Refresh** and a `run.diff` drop
 it, so the next open asks again. `rankPaths` keeps paths whose letters hold
 the query in order, scores letters in the file name over the folder, runs
 of letters and starts of words, and shows the best 50 with the matched
-letters in the accent. Enter opens the file as a kept tab; Escape closes and
-returns focus. A list the server cut says **Partial list: the server sent
-only the first N files.**; 50,000 paths rank in tens of milliseconds.
+letters in the accent. Enter opens the file as a kept tab and puts focus in
+its editor, or on the file's pane when a viewer shows it; Escape closes and
+returns focus to where it was. A list the server cut says **Partial list:
+the server sent only the first N files.**; 50,000 paths rank in tens of
+milliseconds.
 
-**Search**, or Ctrl/Cmd-Shift-F, puts a search field in place of the tree,
-with **Match case** and **Regex** toggles. A search runs on Enter and after a
-300ms pause in typing; a newer search aborts the one in flight and an older
-answer is dropped. Matches are grouped by file, under its name, its folder
-muted and a count, one row per line with its number and the match marked,
-cut around the match when the line is long. Up and Down move between the
-field and the rows; Enter or a click opens the file as a kept tab and selects
-the match, through Source for a preview kind. `byteRange` turns the server's
-UTF-8 byte offsets into string positions. The line under the field says
-**N results in M files**, **No results.** or the server's error as it is,
-such as an invalid regular expression; a cut answer adds **Showing the first
-N matches. Narrow the search to see the rest.**
+**Search**, or Ctrl/Cmd-Shift-F, puts a search field in place of the tree, a
+magnifier before **Search in files**, with **Match case** and **Regex**
+toggles. Another location drops the results and searches again. A search runs
+on Enter and after a 300ms pause in typing; a newer search aborts the one in
+flight and an older answer is dropped. Matches are grouped by file, under its
+name, its folder muted and a count, one row per line with its number and the
+match marked, cut around the match when the line is long. Up and Down move
+between the field and the rows; Enter or a click opens the file as a kept tab
+and selects the match, through Source for a preview kind. `byteRange` turns
+the server's UTF-8 byte offsets into string positions. The line under the
+field says **N results in M files**, **No results.** or the server's error as
+it is, such as an invalid regular expression; a cut answer adds **Showing the
+first N matches. Narrow the search to see the rest.**
 
 ### My files
 
@@ -10600,8 +10606,10 @@ sequence). The table drives the handlers, the tooltips (`shortcutLabel(id)`)
 and the shortcuts dialog (`?`, or **Keyboard shortcuts** in the sidebar footer
 menu), which groups it by scope and adds the keys a focused tab strip,
 splitter, Changes line, Files or terminal owns itself. Files answers
-Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) only while focus
-is inside it, so a session's other tiles keep those keys. `keybindings.test.ts` fails when two
+Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) anywhere on the
+Files page, and in a session only while focus is inside its Files, so the
+chat and a session's other tiles keep those keys; neither answers inside a
+dialog. `keybindings.test.ts` fails when two
 bindings in overlapping scopes share keys, or one begins the other's sequence.
 
 | Key | Scope | What it does |

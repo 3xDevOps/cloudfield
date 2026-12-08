@@ -81,6 +81,33 @@ describe('Go to file', () => {
     await waitFor(() => expect(client.filesFind).toHaveBeenCalledTimes(2))
   })
 
+  it('answers anywhere on the page, gives focus back on Escape, and keeps it in Files after opening a file', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async ({ path }) => ({ entries: path === 'docs' ? [{ name: 'guide.md', kind: 'file' as const, size: 1 }] : [{ name: 'docs', kind: 'dir' as const, size: 0 }, { name: 'README.md', kind: 'file' as const, size: 1 }] })),
+      filesFind: vi.fn(async () => ({ paths: ['docs/guide.md', 'README.md'], truncated: false })),
+      filesRead: vi.fn(async () => ({ content: '# Guide\n', truncated: false, binary: false, size: 8, revision: 'r1', writable: true })),
+    })
+    render(<FilesRoute params={{}} client={client} />)
+    const row = await screen.findByRole('treeitem', { name: 'README.md' })
+    fireEvent.keyDown(document.body, { key: 'p', ctrlKey: true })
+    await screen.findByRole('dialog', { name: 'Go to file' })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    act(() => row.focus())
+    fireEvent.keyDown(row, { key: 'p', ctrlKey: true })
+    await screen.findByRole('dialog', { name: 'Go to file' })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(row))
+
+    fireEvent.keyDown(row, { key: 'p', ctrlKey: true })
+    await userEvent.type(within(await screen.findByRole('dialog', { name: 'Go to file' })).getByRole('combobox'), 'guide')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByRole('article').parentElement!.contains(document.activeElement)).toBe(true))
+    expect((await screen.findByRole('treeitem', { name: 'guide.md' })).getAttribute('aria-selected')).toBe('true')
+    expect(row.getAttribute('aria-selected')).toBe('false')
+  })
+
   it('shows the server’s error, and is not offered in My files', async () => {
     const client = fakeApi({
       filesTree: vi.fn(async () => ({ entries: [] })),

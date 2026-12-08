@@ -1,6 +1,7 @@
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { message } from '@/lib/format'
+import { useReturnFocus } from '@/lib/hooks'
 import type { FilesFindResult } from '@/lib/types'
 import { FileIcon } from '@/routes/files/file-icon'
 import type { FileOps } from '@/routes/files/ops'
@@ -71,11 +72,13 @@ function marked(text: string, from: number, positions: Set<number>): ReactNode[]
 
 /** Go to file: the location's paths from one files.find, kept in the store
  * until its checkout changes, filtered as the member types. */
-export function QuickOpen({ open, onOpenChange, ops, onOpen }: {
+export function QuickOpen({ open, onOpenChange, ops, onOpen, onOpened }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   ops: FileOps
   onOpen: (path: string) => void
+  /** Places focus once the dialog has closed on a file it opened. */
+  onOpened: () => void
 }) {
   const key = ops.key('')
   const stored = useStore((s) => s.pathLists[key])
@@ -88,6 +91,8 @@ export function QuickOpen({ open, onOpenChange, ops, onOpen }: {
   if (stored) last.current = { key, list: stored }
   const list = stored ?? (last.current?.key === key ? last.current.list : undefined)
   const find = ops.find
+  const returnFocus = useReturnFocus()
+  const picked = useRef(false)
 
   useEffect(() => {
     if (!open || stored || !find) return
@@ -118,6 +123,15 @@ export function QuickOpen({ open, onOpenChange, ops, onOpen }: {
       }}
       shouldFilter={false}
       showCloseButton={false}
+      onOpenAutoFocus={() => {
+        picked.current = false
+        returnFocus.onOpenAutoFocus()
+      }}
+      onCloseAutoFocus={(event) => {
+        if (!picked.current) return returnFocus.onCloseAutoFocus(event)
+        event.preventDefault()
+        onOpened()
+      }}
       title="Go to file"
       description={`Open a file of ${ops.rootLabel} by its name`}
     >
@@ -139,6 +153,7 @@ export function QuickOpen({ open, onOpenChange, ops, onOpen }: {
                     key={path}
                     value={path}
                     onSelect={() => {
+                      picked.current = true
                       setQuery('')
                       onOpenChange(false)
                       onOpen(path)

@@ -1,6 +1,6 @@
-import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchKeybindingPress, parseKeybinding } from 'tinykeys'
-import { ChevronRight, FilePlus, FolderTree, Search, Upload } from '@/components/icons'
+import { ChevronRight, FilePlus, FileSearch as GoToFileIcon, FolderTree, Upload } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Kbd } from '@/components/ui/kbd'
@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useElementSize } from '@/lib/hooks'
 import { formatKeys } from '@/lib/keybindings'
+import { inModal } from '@/lib/keys'
 import { cn, field } from '@/lib/utils'
 import { dropTargetClass } from '@/routes/files/explorer'
 import { useExplorer } from '@/routes/files/explorer-provider'
@@ -23,7 +24,7 @@ const besideWidth = 640
 
 const goToFile = '$mod+P'
 const findInFiles = '$mod+Shift+F'
-const pressed = (event: KeyboardEvent, keys: string) => matchKeybindingPress(event.nativeEvent, parseKeybinding(keys)[0]!)
+const pressed = (event: KeyboardEvent, keys: string) => matchKeybindingPress(event, parseKeybinding(keys)[0]!)
 
 /** The tree beside the editor. A narrow pane, a panel or a phone, shows one
  * at a time in the same place, both kept mounted: the tree until a file is
@@ -36,6 +37,7 @@ export function FilesPane({
   open,
   browsing,
   onBrowsing,
+  page = false,
 }: {
   /** What picks the location, above both the tree and Search. */
   location?: ReactNode
@@ -45,6 +47,8 @@ export function FilesPane({
   open: Selection | null
   browsing: boolean
   onBrowsing: (browsing: boolean) => void
+  /** Its keys answer anywhere on the page, not only while focus is inside it. */
+  page?: boolean
 }) {
   const explorer = useExplorer()
   const mobile = useIsMobile()
@@ -52,6 +56,7 @@ export function FilesPane({
   const [side, setSide] = useState('tree')
   const [finding, setFinding] = useState(false)
   const query = useRef<HTMLInputElement>(null)
+  const editorBox = useRef<HTMLDivElement>(null)
   const narrow = mobile || (size.width > 0 && size.width < besideWidth)
   const editing = narrow && open !== null && !browsing
   const searches = Boolean(explorer.ops.find && explorer.ops.search)
@@ -64,15 +69,29 @@ export function FilesPane({
       query.current?.select()
     })
   }
-  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!searches || finding) return
+  const keys = (event: KeyboardEvent) => {
+    if (!searches || finding || event.defaultPrevented || inModal(event.target)) return
     if (pressed(event, goToFile)) setFinding(true)
     else if (pressed(event, findInFiles)) showSearch()
     else return
     event.preventDefault()
   }
+  // The editor takes focus itself once it shows the file; a viewer leaves it on the file's pane.
+  const focusOpened = () => {
+    if (!editorBox.current?.contains(document.activeElement)) editorBox.current?.focus()
+  }
+  const latestKeys = useRef(keys)
+  useLayoutEffect(() => {
+    latestKeys.current = keys
+  })
+  useEffect(() => {
+    if (!page) return
+    const listen = (event: KeyboardEvent) => latestKeys.current(event)
+    window.addEventListener('keydown', listen)
+    return () => window.removeEventListener('keydown', listen)
+  }, [page])
   return (
-    <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={keys}>
+    <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={page ? undefined : (event) => keys(event.nativeEvent)}>
       <div className="flex min-h-0 min-w-0 flex-1">
         <aside
           aria-label="Files"
@@ -94,7 +113,7 @@ export function FilesPane({
                 onClick={() => setFinding(true)}
                 className={cn(field, 'min-w-0 flex-1 justify-start font-normal')}
               >
-                <Search />
+                <GoToFileIcon />
                 <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1.5 overflow-hidden">
                   <span className="truncate">Go to file</span>
                   <Kbd aria-hidden className="coarse:hidden">{formatKeys(goToFile)}</Kbd>
@@ -115,7 +134,7 @@ export function FilesPane({
           {!narrow && <TransferStatus />}
         </aside>
         {open ? (
-          <div hidden={narrow && !editing} className="flex min-h-0 min-w-0 flex-1">
+          <div ref={editorBox} tabIndex={-1} hidden={narrow && !editing} className="flex min-h-0 min-w-0 flex-1 outline-none">
             {editor(narrow ? () => onBrowsing(true) : undefined)}
           </div>
         ) : (
@@ -123,7 +142,15 @@ export function FilesPane({
         )}
       </div>
       {narrow && <TransferStatus />}
-      {searches && <QuickOpen open={finding} onOpenChange={setFinding} ops={explorer.ops} onOpen={(path) => explorer.open(path, { path }, false)} />}
+      {searches && (
+        <QuickOpen
+          open={finding}
+          onOpenChange={setFinding}
+          ops={explorer.ops}
+          onOpen={(path) => explorer.open(path, { path }, false)}
+          onOpened={focusOpened}
+        />
+      )}
     </div>
   )
 }

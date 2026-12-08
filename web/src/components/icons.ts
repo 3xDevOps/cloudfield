@@ -140,6 +140,9 @@ import {
   FileSpreadsheet as LucideFileSpreadsheet,
   CaseSensitive as LucideCaseSensitive,
   Regex as LucideRegex,
+  FileSearch as LucideFileSearch,
+  TextSearch as LucideTextSearch,
+  SquareCode as LucideSquareCode,
   FileJson as LucideFileJson,
   FileArchive as LucideFileArchive,
   FilePlus as LucideFilePlus,
@@ -217,6 +220,9 @@ export const FileAudio = icon(LucideFileAudio)
 export const FileSpreadsheet = icon(LucideFileSpreadsheet)
 export const CaseSensitive = icon(LucideCaseSensitive)
 export const Regex = icon(LucideRegex)
+export const FileSearch = icon(LucideFileSearch)
+export const TextSearch = icon(LucideTextSearch)
+export const SquareCode = icon(LucideSquareCode)
 export const FileJson = icon(LucideFileJson)
 export const FileArchive = icon(LucideFileArchive)
 export const FilePlus = icon(LucideFilePlus)

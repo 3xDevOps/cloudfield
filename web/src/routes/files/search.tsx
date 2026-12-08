@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type Ref, useEffect, useRef, useState } from 'react'
-import { CaseSensitive, Regex } from '@/components/icons'
+import { CaseSensitive, Regex, Search } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Input } from '@/components/ui/input'
@@ -70,6 +70,7 @@ export function FileSearch({ ops, hidden, input, onOpen }: {
   }
 
   useEffect(() => {
+    setResults(null)
     if (asked.query) run(asked)
   }, [scope])
   useEffect(() => () => {
@@ -102,13 +103,14 @@ export function FileSearch({ ops, hidden, input, onOpen }: {
 
   return (
     <div hidden={hidden} className="flex min-h-0 flex-1 flex-col" onKeyDown={keys}>
-      <div role="search" aria-label="Find in files" className="flex shrink-0 items-center gap-1 px-2 pt-2 pb-1">
+      <div role="search" aria-label="Find in files" className="relative flex shrink-0 items-center gap-1 px-2 pt-2 pb-1">
+        <Search aria-hidden className="pointer-events-none absolute left-4 size-3.5 text-muted" />
         <Input
           ref={input}
           aria-label="Search in files"
-          placeholder="Search"
+          placeholder="Search in files"
           value={asked.query}
-          className="min-w-0 flex-1 font-code"
+          className="min-w-0 flex-1 pl-7 font-code"
           onChange={(event) => change({ ...asked, query: event.target.value }, true)}
           onKeyDown={(event) => event.key === 'Enter' && run(asked)}
         />

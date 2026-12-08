@@ -120,6 +120,21 @@ describe('Find in files', () => {
     expect(screen.getByRole('status').textContent).toBe('1 result in 1 file')
   })
 
+  it('drops the last location’s results when the location changes', async () => {
+    const client = searchApi(async ({ run_id }: { query: string; run_id?: string }) =>
+      run_id ? new Promise<FilesSearchResult>(() => {}) : { matches: [found('docs/guide.md', 3, 'See the TODO list.', 'TODO')], truncated: false })
+    render(<FilesRoute params={{}} client={client} />)
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Search' }))
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    await userEvent.type(field(), 'TODO{Enter}')
+    await screen.findByRole('group', { name: 'docs/guide.md' })
+
+    act(() => useStore.getState().setFilesScope('run:run_1'))
+    await waitFor(() => expect(client.filesSearch).toHaveBeenLastCalledWith(expect.objectContaining({ run_id: 'run_1', query: 'TODO' }), expect.any(AbortSignal)))
+    expect(screen.getByRole('status').textContent).toBe('Searching…')
+    expect(screen.queryByRole('group', { name: 'docs/guide.md' })).toBeNull()
+  })
+
   it('sends Match case and Regex, and shows the server’s refusal and an empty answer as they are', async () => {
     const client = searchApi(async ({ query }) => {
       if (query === '\\1') throw new Error('invalid search query: error parsing regexp: invalid escape sequence: `\\1`')

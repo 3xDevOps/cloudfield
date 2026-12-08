@@ -107,6 +107,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
         <div className="flex h-full min-h-0 min-w-0 flex-col">
           <ViewHeader title="Files" />
           <FilesPane
+            page
             location={scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />}
             tree={
               <Explorer

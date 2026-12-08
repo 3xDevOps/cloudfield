@@ -71,7 +71,7 @@ const localGroups = (assistant: boolean): { name: string; entries: [string, stri
     ],
   },
   {
-    name: 'Files (while focus is in Files)',
+    name: 'Files (anywhere on the Files page; in a session, while focus is in Files)',
     entries: [
       [formatKeys('$mod+P'), 'Go to a file by its name'],
       [formatKeys('$mod+Shift+F'), 'Find text in every file of the location'],
