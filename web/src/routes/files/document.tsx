@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
+import { Compartment, countColumn, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import {
   Decoration,
   drawSelection,
@@ -14,8 +14,11 @@ import {
   highlightSpecialChars,
   keymap,
   lineNumbers,
+  MatchDecorator,
   rectangularSelection,
   ViewPlugin,
+  type DecorationSet,
+  type ViewUpdate,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { Callout } from '@/components/ui/callout'
@@ -24,9 +27,10 @@ import { message } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { FilePatch } from '@/routes/diff/patch-view'
 import { parsePatch } from '@/routes/diff/parse'
+import { pressed, wordWrap } from '@/routes/files/pane'
 import type { FileTarget } from '@/routes/files/paths'
 import { baseName, sourceKey, type WorkspaceSource } from '@/routes/files/sources'
-import { TextMenu } from '@/routes/files/text-menu'
+import { TextMenu, textMenu } from '@/routes/files/text-menu'
 import { plainAbove } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 
@@ -52,7 +56,7 @@ export const editorTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12px', backgroundColor: 'var(--canvas)', color: 'var(--text)' },
   '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-code)' },
   '.cm-content': { padding: '8px 0', minHeight: '100%' },
-  '.cm-line': { padding: '0 12px', lineHeight: '20px' },
+  '.cm-line': { padding: '0 12px 0 calc(12px + var(--indent, 0ch))', textIndent: 'calc(-1 * var(--indent, 0ch))', lineHeight: '20px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-muted)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
@@ -89,18 +93,51 @@ const markedLine = StateField.define<number | null>({
 })
 
 const language = new Compartment()
+
+const indents = new MatchDecorator({
+  regexp: /^[ \t]+/g,
+  decorate: (add, from, _to, match, view) => add(from, from, Decoration.line({ attributes: { style: `--indent: ${countColumn(match[0], view.state.tabSize)}ch` } })),
+})
+
+/** A wrapped line's later rows start under its text, not at its indent. */
+const indentWrapped = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = indents.createDeco(view)
+    }
+    update(update: ViewUpdate) {
+      this.decorations = indents.updateDeco(update, this.decorations)
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
+
 const wrapping = new Compartment()
-const wrapped = (on: boolean) => (on ? EditorView.lineWrapping : [])
+const wrapped = (on: boolean) => (on ? [EditorView.lineWrapping, indentWrapped] : [])
 
 /** Long lines wrap while the member's word wrap is on; a change reconfigures
- * the editor in place, so its caret, scroll and history stay. */
+ * the editor in place, so its caret, scroll and history stay. Alt+Z answers
+ * only in the editor's text, so every other field keeps the character macOS
+ * types with it. */
 export const wrapLines = () => [
   wrapping.of(wrapped(useStore.getState().editorWrap)),
-  ViewPlugin.define((view) => ({
-    destroy: useStore.subscribe((state, previous) => {
-      if (state.editorWrap !== previous.editorWrap) view.dispatch({ effects: wrapping.reconfigure(wrapped(state.editorWrap)) })
+  ViewPlugin.define(
+    (view) => ({
+      destroy: useStore.subscribe((state, previous) => {
+        if (state.editorWrap !== previous.editorWrap) view.dispatch({ effects: wrapping.reconfigure(wrapped(state.editorWrap)) })
+      }),
     }),
-  })),
+    {
+      eventHandlers: {
+        keydown(event) {
+          if (!pressed(event, wordWrap)) return false
+          useStore.getState().toggleEditorWrap()
+          return true
+        },
+      },
+    },
+  ),
 ]
 
 /** Each language's parser is a chunk of its own, fetched when a file needs it. */
@@ -165,7 +202,10 @@ export function EditableDocument({
           highlightActiveLine(),
           markedLine,
           wrapLines(),
+          textMenu,
           EditorView.editable.of(canEdit),
+          // Without one a read-only editor takes no focus, and so none of its keys.
+          EditorView.contentAttributes.of(canEdit ? {} : { tabindex: '0' }),
           EditorState.readOnly.of(!canEdit),
           editorTheme,
           EditorView.updateListener.of((update) => {
@@ -239,7 +279,7 @@ export function EditableDocument({
   return (
     <>
       <div ref={host} className="min-h-0 flex-1 overflow-hidden" aria-label="File editor" />
-      <TextMenu view={mounted} />
+      <TextMenu view={mounted} find />
     </>
   )
 }

@@ -7,7 +7,7 @@ import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { useElementSize } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { editorHighlight, editorTheme, languageFor, wrapLines } from '@/routes/files/document'
-import { TextMenu } from '@/routes/files/text-menu'
+import { TextMenu, textMenu } from '@/routes/files/text-menu'
 import { plainAbove } from '@/routes/files/viewers/registry'
 
 /** Below this the two versions share one column. */
@@ -41,6 +41,7 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
     const shared = [lineNumbers(), syntaxHighlighting(editorHighlight), language.of([]), wrapLines(), editorTheme, compareTheme]
     const editable = [
       history(),
+      textMenu,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.contentAttributes.of({ 'aria-label': 'Your edits' }),
       EditorView.updateListener.of((update) => {

@@ -306,7 +306,7 @@ export function FileEditor({
             </Button>
           )}
           {editorView && (
-            <Button variant="ghost" size="icon-sm" label="Find and replace" hint="Find and replace (Ctrl/Cmd-F)" onClick={() => openSearchPanel(editorView)}>
+            <Button variant="ghost" size="icon-sm" label="Find and replace" hint={`Find and replace · ${formatKeys('$mod+F')}`} onClick={() => openSearchPanel(editorView)}>
               <TextSearch />
             </Button>
           )}

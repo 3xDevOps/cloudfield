@@ -24,9 +24,9 @@ const besideWidth = 640
 
 export const goToFile = '$mod+P'
 const findInFiles = '$mod+Shift+F'
-// The key's code: on macOS Alt+Z types Ω.
+// By its code, as in VS Code: on macOS Alt+Z types a character.
 export const wordWrap = 'Alt+KeyZ'
-const pressed = (event: KeyboardEvent, keys: string) => matchKeybindingPress(event, parseKeybinding(keys)[0]!)
+export const pressed = (event: KeyboardEvent, keys: string) => matchKeybindingPress(event, parseKeybinding(keys)[0]!)
 
 /** Opens Go to file, where the location can be searched. */
 export const GoToFile = createContext<(() => void) | undefined>(undefined)
@@ -75,10 +75,9 @@ export function FilesPane({
     })
   }
   const keys = (event: KeyboardEvent) => {
-    if (finding || event.defaultPrevented || inModal(event.target)) return
-    if (searches && pressed(event, goToFile)) setFinding(true)
-    else if (searches && pressed(event, findInFiles)) showSearch()
-    else if (pressed(event, wordWrap)) useStore.getState().toggleEditorWrap()
+    if (!searches || finding || event.defaultPrevented || inModal(event.target)) return
+    if (pressed(event, goToFile)) setFinding(true)
+    else if (pressed(event, findInFiles)) showSearch()
     else return
     event.preventDefault()
   }

@@ -9,7 +9,15 @@ import { useStore } from '@/store'
 import { filesKey } from '@/store/files'
 import { fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 
-const text = 'package main\n\nfunc main() {}\n'
+const platform = vi.hoisted(() => ({ mac: false }))
+vi.mock('@/lib/keybindings', async (original) => ({
+  ...(await original<typeof import('@/lib/keybindings')>()),
+  get mac() {
+    return platform.mac
+  },
+}))
+
+const text = 'package main\n\nfunc main() {\n\treturn\n}\n'
 const read = (writable = true): FileRead => ({ content: text, truncated: false, binary: false, size: text.length, revision: 'r1', writable })
 const content = () => document.querySelector<HTMLElement>('.cm-content')!
 const view = () => EditorView.findFromDOM(content())!
@@ -30,6 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'clipboard')
+  platform.mac = false
   vi.restoreAllMocks()
 })
 
@@ -66,9 +75,13 @@ describe('Word wrap', () => {
     expect(button.getAttribute('aria-pressed')).toBe('true')
     expect(JSON.parse(localStorage.getItem('aether.ui')!).state.editorWrap).toBe(true)
 
+    // Later rows of the indented line start under its text.
+    expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.getPropertyValue('--indent')).toBe('4ch')
+
     // The key's code, as macOS sends it: there Alt+Z types Ω.
     fireEvent.keyDown(content(), { key: 'Ω', code: 'KeyZ', altKey: true })
     expect(content().classList.contains('cm-lineWrapping')).toBe(false)
+    expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.getPropertyValue('--indent')).toBe('')
 
     await rightClick(3)
     expect(screen.getByRole('menuitemcheckbox', { name: /Word wrap/ }).getAttribute('aria-checked')).toBe('false')
@@ -77,6 +90,17 @@ describe('Word wrap', () => {
     expect(useStore.getState().editorWrap).toBe(true)
     expect(view()).toBe(editor)
     expect(editor.state.selection.main.head).toBe(3)
+  })
+
+  it('leaves Alt+Z to every field outside the editor text, where macOS types a character with it', async () => {
+    await open()
+    fireEvent.click(within(screen.getByRole('article').querySelector('header')!).getByRole('button', { name: 'Find and replace' }))
+    const composer = document.body.appendChild(document.createElement('textarea'))
+    for (const field of [screen.getByRole('textbox', { name: 'Find' }), composer]) {
+      expect(fireEvent.keyDown(field, { key: 'ż', code: 'KeyZ', altKey: true })).toBe(true)
+    }
+    expect(useStore.getState().editorWrap).toBe(false)
+    composer.remove()
   })
 })
 
@@ -105,6 +129,19 @@ describe('The right-click menu', () => {
     await rightClick(20)
     expect(view().state.selection.main).toMatchObject({ from: 20, to: 20 })
     expect(screen.getByRole('menuitem', { name: /^Copy/ }).hasAttribute('data-disabled')).toBe(true)
+  })
+
+  it('takes a Control and click on macOS as a right click, keeping the selection clicked inside', async () => {
+    platform.mac = true
+    await open()
+    select(0, 7)
+    vi.spyOn(EditorView.prototype, 'posAtCoords').mockReturnValue(3)
+    fireEvent.mouseDown(content(), { button: 0, ctrlKey: true, detail: 1 })
+    fireEvent.contextMenu(content(), { button: 0, ctrlKey: true })
+    fireEvent.mouseUp(content(), { button: 0, ctrlKey: true })
+    expect(view().state.selection.main).toMatchObject({ from: 0, to: 7 })
+    await choose(/^Copy/)
+    expect(clipboard.writeText).toHaveBeenCalledWith('package')
   })
 
   it('cuts, copies and pastes through the clipboard, then gives focus back with the selection', async () => {
@@ -147,6 +184,15 @@ describe('The right-click menu', () => {
     await rightClick(0)
     await choose(/^Paste/)
     await waitFor(() => expect(error).toHaveBeenLastCalledWith('Could not paste: the browser gives this page no clipboard access', { description: 'Press Ctrl+V to paste instead.' }))
+
+    select(0, 7)
+    await rightClick(3)
+    await choose(/^Copy/)
+    await waitFor(() => expect(error).toHaveBeenLastCalledWith('Could not copy: the browser gives this page no clipboard access', { description: 'Press Ctrl+C to copy instead.' }))
+    await rightClick(3)
+    await choose(/^Cut/)
+    await waitFor(() => expect(error).toHaveBeenLastCalledWith('Could not cut: the browser gives this page no clipboard access', { description: 'Press Ctrl+X to cut instead.' }))
+    expect(view().state.doc.toString()).toBe(text)
   })
 
   it('selects all, opens Find, and Go to file keeps the focus it moved', async () => {
@@ -166,15 +212,55 @@ describe('The right-click menu', () => {
     await waitFor(() => expect(document.activeElement).toBe(content()))
   })
 
-  it('leaves out what would change a read-only file', async () => {
+  it('leaves out what would change a read-only file, whose text still takes focus and keys', async () => {
     await open(false)
     await rightClick(0)
     expect(items()).toEqual(['CopyCtrl+C (off)', 'Select allCtrl+A', 'Find and replaceCtrl+F', 'Word wrapAlt+Z'])
+    await choose(/^Select all/)
+    await waitFor(() => expect(document.activeElement).toBe(content()))
+    expect(view().state.selection.main).toMatchObject({ from: 0, to: text.length })
+    // jsdom focuses any contenteditable element; a browser focuses contenteditable="false" only with a tabindex.
+    expect(content().getAttribute('tabindex')).toBe('0')
   })
 
   it('leaves Shift and a right click to the browser', async () => {
     await open()
     expect(await rightClick(0, { shiftKey: true })).toBe(true)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('Compare', () => {
+  async function compare(width: number) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, 600))
+    const client = fakeApi({
+      filesTree: vi.fn(async () => ({ entries: [{ name: 'main.go', kind: 'file' as const, size: 1 }] })),
+      filesRead: vi.fn(async () => read()),
+    })
+    render(<FilesRoute params={{}} client={client} />)
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'main.go' }))
+    await waitFor(() => expect(content()).not.toBeNull())
+    act(() => useStore.getState().updateDraft(filesKey(workspace.id, 'run_1', 'main.go'), 'package mine\n'))
+    vi.mocked(client.filesRead).mockResolvedValue({ ...read(), content: 'from disk only\n', revision: 'r2' })
+    act(() => useStore.getState().invalidateRun('run_1'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare' }))
+    return screen.findByRole('textbox', { name: 'Your edits' })
+  }
+
+  it('gives your edits the menu without Find, which Compare has no key or panel room for', async () => {
+    const mine = await compare(900)
+    vi.spyOn(EditorView.prototype, 'posAtCoords').mockReturnValue(0)
+    fireEvent.mouseDown(mine, { button: 2 })
+    fireEvent.contextMenu(mine, { button: 2 })
+    expect(items()).toEqual(['CutCtrl+X (off)', 'CopyCtrl+C (off)', 'PasteCtrl+V', 'Select allCtrl+A', 'UndoCtrl+Z (off)', 'RedoCtrl+Y (off)', 'Word wrapAlt+Z'])
+  })
+
+  it('leaves a right click on the on-disk lines shown inline to the browser, whose Copy works there', async () => {
+    await compare(400)
+    const disk = document.querySelector<HTMLElement>('.cm-deletedChunk')!
+    expect(disk.textContent).toContain('from disk only')
+    expect(fireEvent.mouseDown(disk, { button: 2 })).toBe(true)
+    expect(fireEvent.contextMenu(disk, { button: 2 })).toBe(true)
     expect(screen.queryByRole('menu')).toBeNull()
   })
 })
