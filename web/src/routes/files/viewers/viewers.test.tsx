@@ -356,6 +356,11 @@ describe('file viewers', () => {
     expect(document.querySelector('pre')?.textContent).toBe(big)
   })
 
+  it('sends no referrer for a remote image in a notebook Markdown cell', () => {
+    render(<NotebookView text={JSON.stringify({ cells: [{ cell_type: 'markdown', source: '![remote](https://example.com/a.png)' }] })} />)
+    expect(screen.getByRole('img', { name: 'remote' }).getAttribute('referrerpolicy')).toBe('no-referrer')
+  })
+
   it('shows the first 500 cells of a notebook', () => {
     render(<NotebookView text={JSON.stringify({ cells: Array.from({ length: 501 }, (_, index) => ({ cell_type: 'raw', source: `cell ${index}` })) })} />)
 

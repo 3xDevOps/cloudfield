@@ -7923,8 +7923,9 @@ with the source's download. Each path is read once per preview, one at a
 time, and once the pictures read pass 16 MiB, or a folder listing already
 sizes the next one past it, the rest are not read. An image that is not a
 picture, is not read or fails to load shows its alt text. A link to another
-site opens in a new tab, and an image from one is fetched with no referrer.
-Raw HTML shows as text, and `javascript:` and `data:` links are dropped.
+site opens in a new tab, and an image from one, in the preview or a notebook
+Markdown cell, is fetched with no referrer. Raw HTML shows as text, and
+`javascript:` and `data:` links are dropped.
 
 A blob URL opened as a page, from **Open image in new tab** for instance,
 runs with the dashboard's origin. So every blob the viewers make is typed

@@ -74,6 +74,11 @@ function pictureReader(ops: () => FileOps) {
   }
 }
 
+/** A remote image, fetched without telling its site the dashboard's address. */
+export function RemoteImage({ src, alt }: { src?: unknown; alt?: string }) {
+  return typeof src === 'string' && src ? <img src={src} alt={alt} referrerPolicy="no-referrer" className="max-w-full" /> : alt
+}
+
 /** A Markdown file rendered. Relative links open the file they name in the
  * same source, and relative pictures are read with its download. */
 export function MarkdownPreview({ path, text, ops, onOpen }: { path: string; text: string; ops: FileOps; onOpen: (path: string) => void }) {
@@ -109,7 +114,7 @@ export function MarkdownPreview({ path, text, ops, onOpen }: { path: string; tex
     },
     img: ({ src, alt }) => {
       const target = typeof src === 'string' && src ? linkedPath(src, path) : null
-      if (target === null) return typeof src === 'string' && src ? <img src={src} alt={alt} referrerPolicy="no-referrer" className="max-w-full" /> : alt
+      if (target === null) return <RemoteImage src={src} alt={alt} />
       const kind = fileKind(target)
       return kind === 'image' || kind === 'svg' ? <CheckoutImage path={target} alt={alt ?? ''} load={picture} /> : alt
     },

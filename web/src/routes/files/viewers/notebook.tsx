@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
+import type { Components } from 'react-markdown'
 import { CodeBlock } from '@/components/ui/code'
 import { Highlighted, Markdown } from '@/components/ui/markdown'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Notice } from '@/routes/files/document'
+import { RemoteImage } from '@/routes/files/viewers/markdown'
 import { previewAbove } from '@/routes/files/viewers/registry'
 
 type Text = string | string[]
@@ -24,6 +26,7 @@ interface Notebook {
 const joined = (text: Text | undefined) => (Array.isArray(text) ? text.join('') : text ?? '')
 
 const shownCells = 500
+const cellOverrides: Components = { img: RemoteImage }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isText = (value: unknown) => typeof value === 'string' || (Array.isArray(value) && value.every((line) => typeof line === 'string'))
@@ -62,7 +65,7 @@ export function NotebookView({ text }: { text: string }) {
           cell.cell_type === 'markdown' ? (
             joined(cell.source).length > previewAbove
               ? <pre key={index} className="overflow-x-auto font-code text-ui-sm whitespace-pre-wrap text-text">{joined(cell.source)}</pre>
-              : <Markdown key={index} text={joined(cell.source)} />
+              : <Markdown key={index} text={joined(cell.source)} overrides={cellOverrides} />
           ) : (
             <div key={index} className="flex min-w-0 flex-col gap-1">
               <CodeBlock>
