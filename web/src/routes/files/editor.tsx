@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { openSearchPanel } from '@codemirror/search'
 import type { EditorView } from '@codemirror/view'
-import { ArrowLeft, Search, X } from '@/components/icons'
+import { ArrowLeft, TextSearch, X } from '@/components/icons'
 import { ErrorBoundary } from '@/components/lazy-chunk'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Confirm } from '@/components/confirm'
 import { ApiError, type Api } from '@/lib/api'
@@ -19,12 +20,15 @@ import type { FileTarget } from '@/routes/files/paths'
 import { isBaseBranch, type SelectFile, type Selection, sourceKey, tildePath } from '@/routes/files/sources'
 import { FileView } from '@/routes/files/viewers/file-view'
 import { ViewerSlot } from '@/routes/files/viewers/parts'
-import { useHold, viewerFor } from '@/routes/files/viewers/registry'
+import { previewAbove, useHold, viewerFor } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 import { followKey, type FileDocumentState } from '@/store/files'
 import { useHeaderPrimary } from '@/store/hooks'
 
 export type ViewerMode = 'file' | 'diff'
+
+// Small enough for the path, Save, Preview | Source | Changes and Find to share one row in a 320px panel.
+const viewTab = 'text-ui-sm group-data-[look=segmented]/tabs:px-1.5'
 
 export function FileEditor({
   selection,
@@ -56,14 +60,22 @@ export function FileEditor({
   const identityEpoch = useStore((s) => s.identityEpoch)
   useHeaderPrimary(shown)
   const stored = useStore((s) => s.documents[key])
+  const draft = useStore((s) => s.drafts[key])
   // A file is reread whenever its run's checkout changes, a save included.
   // What was read before stays up meanwhile, so the editor is not rebuilt
   // under the reader.
   const read = useRef<{ key: string; document: FileDocumentState } | null>(null)
-  if (stored && !stored.loading && !stored.error) read.current = { key, document: stored }
+  const settled = stored?.loading ? undefined : stored
+  if (settled && !settled.error) read.current = { key, document: settled }
   const previous = read.current?.key === key ? read.current.document : undefined
-  const document = !stored || stored.loading ? previous ?? stored : stored
-  const draft = useStore((s) => s.drafts[key])
+  const latest = settled ?? previous ?? stored
+  // What the server holds now. A draft based on another revision would overwrite it.
+  const theirs = isText(settled) ? settled : undefined
+  // Unsaved edits stay in the editor whatever a reread finds: a file deleted,
+  // moved or no longer text leaves the draft its own base.
+  const document: FileDocumentState | undefined = draft && latest && !latest.loading && !isText(latest)
+    ? { content: draft.baseContent, truncated: false, binary: false, size: draft.baseContent.length, revision: draft.baseRevision, writable: true }
+    : latest
   const drafts = useStore((s) => s.drafts)
   const setDocument = useStore((s) => s.setDocument)
   const setDraft = useStore((s) => s.setDraft)
@@ -74,7 +86,9 @@ export function FileEditor({
   const handleDraftChange = useCallback((content: string) => updateDraft(key, content), [key, updateDraft])
   const [committing, setCommitting] = useState(false)
   const [comparing, setComparing] = useState<string | null>(null)
-  const [loadingTheirs, setLoadingTheirs] = useState(false)
+  const [discarding, setDiscarding] = useState<string | null>(null)
+  if (discarding !== null && discarding !== key) setDiscarding(null)
+  const [chosen, setChosen] = useState<{ key: string; view: string } | null>(null)
   const [editorView, setEditorView] = useState<EditorView | null>(null)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const tabList = useRef<HTMLDivElement>(null)
@@ -87,6 +101,7 @@ export function FileEditor({
   const selectedWorkspaceID = selection.kind === 'workspace' ? selection.workspaceID : undefined
   const selectedRunID = selection.kind === 'workspace' ? selection.runID : undefined
   const viewer = viewerFor(selection.path)
+  const runFile = selection.kind === 'workspace' && Boolean(selection.runID)
   const ops = useFileOps(selection, client)
   const hold = useHold(ops, selection.path, documentPresent)
   useEffect(() => {
@@ -118,11 +133,15 @@ export function FileEditor({
       })
   }, [client, documentLoading, documentPresent, epoch, hold.held, hold.waiting, identityEpoch, key, mode, selectedRunID, selectedWorkspaceID, selection.kind, selection.path, setDocument, viewer.bytes])
 
+  const base = isBaseBranch(selection)
+  const branch = base ? (selection.branch ?? 'branch') : ''
+  const text = isText(document)
+  const canEdit = text && document!.writable
+
   const save = async () => {
     const currentState = useStore.getState()
-    const currentDocument = currentState.documents[key]
     const currentDraft = currentState.drafts[key]
-    if (!currentDocument || currentDocument.loading || currentDocument.binary || currentDocument.truncated || !currentDocument.writable || !currentDraft || currentDraft.saving || currentDraft.content === currentDraft.baseContent) return false
+    if (!canEdit || !currentDraft || currentDraft.saving || currentDraft.content === currentDraft.baseContent) return false
     const captured = currentDraft.content
     const revision = currentDraft.baseRevision
     const epochAtStart = currentState.identityEpoch
@@ -144,40 +163,45 @@ export function FileEditor({
       const detail = message(err)
       const conflict = (err instanceof ApiError && err.status === 409) || /conflict|stale|revision/i.test(detail)
       markDraftError(failedAt, detail, conflict)
-      // The newer file is read again, beside the draft, for Compare and Load theirs.
+      // The newer file is read again, beside the draft, for Compare and Save mine.
       if (conflict) useStore.getState().invalidateDocument(failedAt)
       return false
     }
   }
 
-  const base = isBaseBranch(selection)
-  const branch = base ? (selection.branch ?? 'branch') : ''
-  const text = Boolean(document && !document.loading && !document.error && !document.binary && !document.truncated)
-  const canEdit = text && document!.writable
   const unsaved = Boolean(draft && draft.content !== draft.baseContent)
-  // What the server holds now. A draft based on another revision would overwrite it.
-  const theirs = stored && !stored.loading && !stored.error && !stored.binary && !stored.truncated ? stored : undefined
-  const changedOnDisk = Boolean(draft && unsaved && !draft.saving && (draft.conflict || (theirs && theirs.revision !== draft.baseRevision)))
+  const changedOnDisk = Boolean(draft && unsaved && !draft.saving && (draft.conflict || (settled && settled.revision !== draft.baseRevision)))
+  const onDisk = settled?.error ?? (settled && !theirs ? (settled.binary ? 'The file on disk is not text.' : 'The file on disk is too large to open here.') : undefined)
+  const notes = [draft?.conflict && draft.error, onDisk].filter((note) => typeof note === 'string')
+  // A file that could not be read is saved over as a new file: the server refuses that when one exists.
+  const overRevision = theirs ? theirs.revision : settled?.error ? '' : undefined
   const error = draft?.conflict ? document?.error : draft?.error ?? document?.error
   const canSave = canEdit && unsaved && !draft?.saving && !documentLoading && !changedOnDisk
   const primary = () => (base ? setCommitting(true) : void save())
   const keySave = () => {
     if (canSave) primary()
   }
-  const keepMine = () => {
+  const saveMine = () => {
     const mine = useStore.getState().drafts[key]
-    if (!theirs || !mine) return
+    if (overRevision === undefined || !mine) return
     setComparing(null)
-    setDraft(key, { content: mine.content, baseContent: theirs.content, baseRevision: theirs.revision, conflict: false, error: undefined })
+    setDraft(key, { content: mine.content, baseContent: theirs?.content ?? '', baseRevision: overRevision, conflict: false, error: undefined })
     primary()
   }
-  const runFile = selection.kind === 'workspace' && Boolean(selection.runID)
+  const previews = viewer.preview && !hold.held && (!document || document.loading || text)
+  const initial = reveal?.line || unsaved || (text && (!document!.content || (viewer.kind === 'markdown' && document!.size > previewAbove))) ? 'source' : 'preview'
+  if (previews && text && chosen?.key !== key) setChosen({ key, view: initial })
+  useEffect(() => {
+    if (reveal?.line) setChosen({ key, view: 'source' })
+  }, [reveal])
+  const preview = chosen?.key === key ? chosen.view : initial
+  const view = mode === 'diff' && runFile ? 'diff' : previews ? preview : 'file'
   const shownPath = (file: Selection) => (file.kind === 'home' ? tildePath(file.path) : file.path)
   const path = shownPath(selection)
   const folder = path.slice(0, path.lastIndexOf('/') + 1)
 
   return (
-    <article className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+    <article className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       <header className="shrink-0 border-b border-seam">
         <div className="flex min-w-0 items-center gap-2 px-3 coarse:px-2">
           {onBrowse && (
@@ -190,73 +214,89 @@ export function FileEditor({
             const tab = tabs.find((item) => sourceKey(item, item.path) === value)
             if (tab) onSelect(tab, tab.path)
           }} className="min-w-0 flex-1">
-            <TabsList ref={tabList} aria-label="Open files" className="overflow-x-auto [scrollbar-width:none]">
-              {tabs.map((tab) => {
-                const tabKey = sourceKey(tab, tab.path)
-                const tabDraft = drafts[tabKey]
-                const name = tab.path.split('/').at(-1) ?? tab.path
-                return (
-                  <TabsTrigger
-                    key={tabKey}
-                    value={tabKey}
-                    title={`${shownPath(tab)} · ${tab.label}${tab.preview ? ' · preview: the next file opened takes this tab; double-click to keep it' : ''}`}
-                    aria-keyshortcuts="Delete"
-                    className={cn(tab.preview && 'italic')}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Delete') onClose(tab)
-                    }}
-                    onAuxClick={(event) => {
-                      if (event.button === 1) onClose(tab)
-                    }}
-                    onDoubleClick={() => useStore.getState().pinFileTab(tabKey)}
-                  >
-                    {name}
-                    {tabDraft && (tabDraft.content !== tabDraft.baseContent || tabDraft.saving) && (
-                      <span role="img" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-text" />
-                    )}
-                    <span
-                      aria-hidden
-                      title={`Close ${shownPath(tab)}`}
-                      className="-mr-1 grid size-6 place-items-center rounded-control text-muted hover:bg-hover hover:text-text coarse:size-11"
-                      onMouseDown={(event) => {
-                        event.preventDefault()
-                        event.stopPropagation()
+            <FadeStrip>
+              <TabsList ref={tabList} aria-label="Open files" className="w-max">
+                {tabs.map((tab) => {
+                  const tabKey = sourceKey(tab, tab.path)
+                  const tabDraft = drafts[tabKey]
+                  const dirty = Boolean(tabDraft && (tabDraft.content !== tabDraft.baseContent || tabDraft.saving))
+                  const name = tab.path.split('/').at(-1) ?? tab.path
+                  return (
+                    <TabsTrigger
+                      key={tabKey}
+                      value={tabKey}
+                      title={`${shownPath(tab)} · ${tab.label}${tab.preview ? ' · preview: the next file opened takes this tab; double-click to keep it' : ''}`}
+                      aria-keyshortcuts="Delete"
+                      className={cn('group/tab', tab.preview && 'italic')}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Delete') onClose(tab)
                       }}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onClose(tab)
+                      onAuxClick={(event) => {
+                        if (event.button === 1) onClose(tab)
                       }}
+                      onDoubleClick={() => useStore.getState().pinFileTab(tabKey)}
                     >
-                      <X />
-                    </span>
-                  </TabsTrigger>
-                )
-              })}
-            </TabsList>
+                      {name}
+                      <span className="relative -mr-1 flex items-center gap-1.5">
+                        {dirty && <span role="img" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-text pointer-fine:absolute pointer-fine:inset-0 pointer-fine:m-auto pointer-fine:group-hover/tab:hidden pointer-fine:group-focus-visible/tab:hidden" />}
+                        <span
+                          aria-hidden
+                          title={`Close ${shownPath(tab)}`}
+                          className={cn('grid size-6 place-items-center rounded-control text-muted hover:bg-hover hover:text-text coarse:size-11', dirty && 'pointer-fine:opacity-0 pointer-fine:group-hover/tab:opacity-100 pointer-fine:group-focus-visible/tab:opacity-100')}
+                          onMouseDown={(event) => {
+                            event.preventDefault()
+                            event.stopPropagation()
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onClose(tab)
+                          }}
+                        >
+                          <X />
+                        </span>
+                      </span>
+                    </TabsTrigger>
+                  )
+                })}
+              </TabsList>
+            </FadeStrip>
           </Tabs>
         </div>
-        <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-x-1 gap-y-1 px-3 py-0.5 coarse:min-h-11 coarse:px-2">
-          <p title={path} className="mr-1 min-w-16 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
+        <div className="flex h-8 min-w-0 items-center justify-end gap-1 px-3 coarse:h-11 coarse:px-2">
+          <p title={path} className="mr-1 min-w-0 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
             <span dir="ltr">{folder}<span className="text-text">{path.slice(folder.length)}</span></span>
           </p>
-          <div ref={setSlot} className="contents" />
-          {runFile && (
-            <Tabs value={mode} onValueChange={(value) => onMode(value as ViewerMode)}>
-              <TabsList look="segmented" aria-label="File view">
-                <TabsTrigger value="file">File</TabsTrigger>
-                <TabsTrigger value="diff">Changes vs base</TabsTrigger>
+          {text && !canEdit && <Badge title="You can read this file but not change it.">Read-only</Badge>}
+          {canEdit && (unsaved || draft?.saving) && !changedOnDisk && (
+            <Button size="sm" disabled={!canSave} hint={base ? `Commit to ${branch}: one commit, not pushed` : undefined} onClick={primary}>
+              {draft?.saving ? (base ? 'Committing…' : 'Saving…') : base ? 'Commit…' : 'Save'}
+            </Button>
+          )}
+          {(runFile || previews) && (
+            <Tabs
+              value={view}
+              onValueChange={(next) => {
+                if (next === 'preview' || next === 'source') setChosen({ key, view: next })
+                onMode(next === 'diff' ? 'diff' : 'file')
+              }}
+            >
+              <TabsList look="segmented" aria-label="File view" className="h-6">
+                {previews ? (
+                  <>
+                    <TabsTrigger value="preview" className={viewTab}>Preview</TabsTrigger>
+                    <TabsTrigger value="source" className={viewTab}>Source</TabsTrigger>
+                  </>
+                ) : (
+                  <TabsTrigger value="file" className={viewTab}>File</TabsTrigger>
+                )}
+                {runFile && <TabsTrigger value="diff" title="Changes against the base branch" className={viewTab}>Changes</TabsTrigger>}
               </TabsList>
             </Tabs>
           )}
+          <div ref={setSlot} className="contents" />
           {editorView && (
             <Button variant="ghost" size="icon-sm" label="Find and replace" hint="Find and replace (Ctrl/Cmd-F)" onClick={() => openSearchPanel(editorView)}>
-              <Search />
-            </Button>
-          )}
-          {text && !canEdit && <Badge title="You can read this file but not change it.">Read-only</Badge>}
-          {canEdit && (unsaved || draft?.saving) && !changedOnDisk && (
-            <Button size="sm" disabled={!canSave} onClick={primary}>
-              {draft?.saving ? (base ? 'Committing…' : 'Saving…') : base ? `Commit to ${branch}…` : 'Save'}
+              <TextSearch />
             </Button>
           )}
         </div>
@@ -265,25 +305,41 @@ export function FileEditor({
         <Callout
           tone="needs-you"
           role="status"
-          className="m-2"
-          title="This file changed on disk."
+          className="m-1.5 px-2"
+          title="This file changed on disk since you started editing."
           actions={(
             <>
-              <Button size="sm" variant="secondary" disabled={!theirs} aria-pressed={comparing === key} onClick={() => setComparing(comparing === key ? null : key)}>Compare</Button>
-              <Button size="sm" variant="secondary" disabled={!theirs} onClick={keepMine}>Keep mine</Button>
-              <Button size="sm" variant="ghost" disabled={!theirs} onClick={() => setLoadingTheirs(true)}>Load theirs</Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                hint={theirs ? undefined : settled ? onDisk : 'Reading the file on disk…'}
+                aria-disabled={!theirs || undefined}
+                onClick={() => theirs && setComparing(comparing === key ? null : key)}
+              >
+                {comparing === key ? 'Close compare' : 'Compare'}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                hint={overRevision !== undefined ? undefined : settled ? onDisk : 'Reading the file on disk…'}
+                aria-disabled={overRevision === undefined || undefined}
+                onClick={saveMine}
+              >
+                {base ? 'Commit mine…' : 'Save mine'}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setDiscarding(key)}>Discard mine</Button>
             </>
           )}
         >
-          {draft?.conflict && <span className="text-ui-sm text-muted">{draft.error}</span>}
+          {notes.length > 0 && notes.map((note) => <p key={note} className="text-ui-sm text-muted">{note}</p>)}
         </Callout>
       )}
       {error && <Callout tone="failed" role="alert" className="m-2">{error}</Callout>}
       <ViewerSlot value={slot}>
-        {mode === 'diff' && runFile && selection.kind === 'workspace'
+        {view === 'diff' && selection.kind === 'workspace'
           ? <DiffDocument client={client} selection={selection} epoch={epoch} />
           : changedOnDisk && comparing === key && theirs
-            ? <Compare mine={draft!.content} theirs={theirs.content} onChange={handleDraftChange} />
+            ? <Compare path={selection.path} mine={draft!.content} theirs={theirs.content} onChange={handleDraftChange} />
             : !document?.error && (
               <ErrorBoundary key={key}>
                 <FileView
@@ -292,6 +348,7 @@ export function FileEditor({
                   document={document}
                   draft={draft}
                   canEdit={canEdit}
+                  view={preview}
                   reveal={reveal}
                   hold={hold}
                   onChange={handleDraftChange}
@@ -313,21 +370,24 @@ export function FileEditor({
           }}
         />
       )}
-      {loadingTheirs && (
+      {discarding === key && (
         <Confirm
-          title="Load the file on disk?"
-          description={<>Your unsaved edits to <span className="font-code text-text">{path}</span> are discarded.</>}
-          action="Load theirs"
+          title="Discard your edits?"
+          description={<>Your unsaved edits to <span className="font-code text-text">{path}</span> are discarded and the file on disk opens.</>}
+          action="Discard edits"
           onConfirm={async () => {
             setComparing(null)
-            clearDraft(key)
+            clearDraft(discarding)
           }}
-          onClose={() => setLoadingTheirs(false)}
+          onClose={() => setDiscarding(null)}
         />
       )}
     </article>
   )
 }
+
+const isText = (document?: FileDocumentState): document is FileDocumentState =>
+  Boolean(document && !document.loading && !document.error && !document.binary && !document.truncated)
 
 function CommitDialog({ branch, path, error, onClose, onCommit }: { branch: string; path: string; error?: string; onClose: () => void; onCommit: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)

@@ -89,7 +89,7 @@ const markedLine = StateField.define<number | null>({
 const language = new Compartment()
 
 /** Each language's parser is a chunk of its own, fetched when a file needs it. */
-function languageFor(path: string) {
+export function languageFor(path: string) {
   const name = baseName(path).replace(/\.jsonc$/i, '.json')
   return LanguageDescription.matchFilename(languages, name) ?? LanguageDescription.matchFilename(languages, name.toLowerCase())
 }

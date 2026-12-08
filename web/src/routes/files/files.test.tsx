@@ -189,7 +189,7 @@ describe('Files editor', () => {
     const client = readmeApi()
     await openAndEdit(client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Commit to main…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Commit to main' }))
     expect(dialog.getByText(/it does not push upstream/)).toBeDefined()
     expect(client.filesWrite).not.toHaveBeenCalled()
@@ -211,7 +211,7 @@ describe('Files editor', () => {
     vi.mocked(client.filesWrite).mockRejectedValue(new Error('files.write: stale revision'))
     await openAndEdit(client)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Commit to main…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Commit to main' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Commit' }))
     expect(await dialog.findByText('files.write: stale revision')).toBeDefined()
@@ -238,7 +238,7 @@ describe('Files editor', () => {
       expect(client.filesWrite).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'run_1', path: 'README.md' })),
     )
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Changes vs base' })).toBeDefined()
+    expect(screen.getByRole('tab', { name: 'Changes' })).toBeDefined()
   })
 })
 

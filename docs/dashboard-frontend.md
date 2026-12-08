@@ -7537,9 +7537,9 @@ each visible workspace's base branch and live session checkouts.
 available through both the local SSH-backed gateway and the server-hosted
 WhoIs gateway ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
 Directory requests are lazy and cached in `src/store/files.ts`; file content
-comes from `files.read` or `home.read`. A live session's file can switch from
-**File** to **Changes vs base**. The same explorer and editor are a view of
-each session, scoped to that session's checkout: see
+comes from `files.read` or `home.read`. A live session's file can switch to
+**Changes**, its diff against the base branch. The same explorer and editor
+are a view of each session, scoped to that session's checkout: see
 [Files in a session](#files-in-a-session).
 
 | File | Holds |
@@ -7590,10 +7590,11 @@ media, tables, Markdown, notebooks and binary files have viewers of their
 own ([Viewers](#viewers)). The editor renders complete UTF-8 text without
 NUL bytes up to 64 MiB; an oversized response stays read-only.
 
-The action label states the write target: base files show **Commit to
-<branch>…**, which opens a dialog saying the commit lands on that branch and
-is not pushed upstream, then creates one file commit (a failed commit keeps
-the dialog open with the error); live-run files show **Save**, changing the
+The save action says what it writes: base files show **Commit…**, its
+tooltip **Commit to <branch>: one commit, not pushed**, which opens a dialog
+saying the commit lands on that branch and is not pushed upstream, then
+creates one file commit (a failed commit keeps the dialog open with the
+error); live-run files show **Save**, changing the
 session's uncommitted checkout; files in **My files** show **Save**,
 changing only the authenticated member's persistent home. Base writes need
 the push permission, run writes the steer permission, and home reads and
@@ -7602,17 +7603,26 @@ text file the member may read but not change shows **Read-only** in place of
 the action. The header names a home file as `~/<path>`.
 
 The editor's header is two rows. The first holds the open files' tabs, after
-the narrow layout's **Files** button. The second holds the path, its folders
-muted and the name in the text colour, cut from the left when it does not
-fit, and on its right the open file's controls: the viewer's (below), **File**
-and **Changes vs base** for a session file, **Find and replace** while the
-text editor shows, **Read-only**, and the save action. The controls wrap
-under the path rather than overflow a narrow pane.
+the narrow layout's **Files** button, in a `FadeStrip` that fades the edge
+that hides tabs. The second is one 32px row (44px on a coarse pointer) that
+never wraps. It holds the path, its folders muted and the name in the text
+colour, cut from the left first when the row is full; right after it the save
+action or **Read-only**, so the save action appears without moving anything;
+then one view switch: **File** | **Changes** for a session file, **Preview**
+| **Source** for a kind with a rendered view ([Viewers](#viewers)), and
+**Preview** | **Source** | **Changes** for both, **Changes** with the
+tooltip **Changes against the base branch**; then the viewer's controls and
+**Find and replace** while the text editor shows. Under 400px of pane width
+(a container query on the editor) the header leaves out **Download**, which
+the tree's toolbar and row menu keep, and a table's row and column count; a
+picture's size moves to a muted caption under it.
 
-Saves are explicit (**Save**, **Commit to <branch>…**, or Ctrl/Cmd-S, which
+Saves are explicit (**Save**, **Commit…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
 force-save. The save action shows only while the file has unsaved edits,
-and the tab then carries a dot. A tab closes from its ×, a middle click, or
+and the tab then carries a dot: with a mouse in the place of the tab's ×,
+which shows while the tab is hovered or has keyboard focus, and on touch
+beside it. A tab closes from its ×, a middle click, or
 Delete while it has focus. A file opened with a single click in the tree is
 a preview tab, its name in italics: the next file opened with a single click
 takes its place. A double click on the row or the tab, or an edit, keeps it.
@@ -7633,13 +7643,24 @@ draft and shows its error.
 A file that changed on disk is read again (below). With no unsaved edits the
 editor shows the new content and says nothing. With unsaved edits, or after
 a save the server refused because the file moved past the draft's revision,
-the editor keeps the draft and shows **This file changed on disk.**, with
-the server's refusal under it, and the save action gives way to three
-buttons. **Compare** shows the file on disk, read-only, beside the draft,
-which stays editable (`@codemirror/merge`); below 640px the two share one
-column, the lines on disk shown inline above the draft's. **Keep mine**
-saves the draft over the newer revision. **Load theirs** asks first, then
-discards the draft and shows the file on disk.
+the editor keeps the draft and shows **This file changed on disk since you
+started editing.**, with the server's refusal and the reread's error under
+it, and the save action gives way to three buttons in one row. **Compare**
+(**Close compare** while it shows) shows the file on disk, read-only,
+beside the draft, which stays editable (`@codemirror/merge`), both
+highlighted for the file's language; each column's label is muted and
+marked by a 2px bar in its diff colour. Below 640px the two share one
+column, the lines on disk shown inline above the draft's, and the two labels
+share one row, each after a swatch of its colour. **Save mine** (**Commit
+mine…** on a base branch) saves the draft over the newer revision.
+**Discard mine** asks **Discard your edits?**, then discards the draft and
+shows the file on disk. A reread that fails, as for a file the agent deleted
+or renamed, or that finds a file no longer text, leaves the draft in the
+editor: **Compare** is off with a tooltip saying there is nothing to
+compare, **Save mine** writes the draft with an empty revision, which
+creates the file and is refused when one exists, and is off over a file
+that is not text, and **Discard mine** leaves the reread's error in place of
+the editor.
 
 All sessions the member launches and their Environment mount one shared
 read-write persistent HOME, so uploaded configuration and saves are
@@ -7675,7 +7696,7 @@ files or a session.**
 | --- | --- |
 | **My files** | Everything below; **New folder** makes the folder on the server |
 | Live session, with steer | **New file**, **New folder** (pending, below), **Upload**, **Rename**, **Move to…**, **Delete** and **Replace** on a conflict, besides **Download** |
-| Base branch | **Download**, and **Commit to <branch>…** with push |
+| Base branch | **Download**, and **Commit…** with push |
 
 Rename, move, delete, replace and download in a session, and download from a
 base branch, need a server that lists `file-ops` in `server.info` features
@@ -7953,11 +7974,11 @@ and the editor shows the server's refusal:
 
 | Kind | Extensions | Read with | Shows |
 | --- | --- | --- | --- |
-| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (hidden when the picture fits at 100%), pixel and file size |
+| Image | png, jpg, jpeg, gif, webp, avif, bmp, ico | download | `img` on a checkerboard, **Fit** or **100%** (hidden when the picture fits at 100%), pixel and file size (under the picture below 400px) |
 | PDF | pdf | download | the browser's PDF viewer in an `iframe`, its own toolbar and side panel off (`#toolbar=0&navpanes=0`); the file size in the bar |
 | Video, audio | mp4, m4v, webm, mov, ogv; mp3, wav, ogg, oga, opus, m4a, aac, flac | download | `video` or `audio` with controls; the file size in the bar |
 | SVG | svg | read | **Preview** in an `img` from a `data:` URL; **Source** |
-| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar; **Source** |
+| CSV, TSV | csv, tsv | read | **Preview** as a table with a sticky header, at most 2,000 rows, 200 columns and 20,000 cells, number columns right-aligned, rows and columns counted in the bar from 400px; **Source** |
 | Markdown | md, markdown | read | **Preview** (`MarkdownPreview` in `markdown.tsx`); **Source** |
 | Notebook | ipynb | read | **Preview** of the first 500 cells of an nbformat 4 notebook: Markdown cells, highlighted code cells, and text, PNG and JPEG outputs; **Source** |
 | Anything else | | read | the editor |
@@ -7969,19 +7990,19 @@ base branch, `home.download` for My files. A byte file is never sent through
 files skips it, and **Reload** reads it again. Its object URL is made in an
 effect and revoked when the file closes or its bytes change.
 
-The header's path row holds the viewer's controls: **Preview** and
-**Source**, a picture's **Fit** and **100%**, **Reload** for byte files, and
-**Download** where `ops.can.download` allows it (not in
-the Android app, which saves no blob downloads). A preview kind opens in
+The header's view switch holds **Preview** and **Source**, and its path
+row the viewer's controls: a picture's **Fit** and **100%**, **Reload** for
+byte files, and **Download** where `ops.can.download` allows it (not in the
+Android app, which saves no blob downloads). A preview kind opens in
 **Preview**, or in **Source** when a link opened it at a line, when it is
 empty, when it has unsaved edits, or when it is Markdown over 32 KiB
 (`previewAbove` in `registry.ts`): crafted emphasis takes the Markdown parser
 time that grows with the square of its length. A notebook Markdown cell over
 32 KiB shows as plain text. A cut table or notebook says how much it shows,
 and that **Source** has the whole file. **Source**
-is the editor, with **Save** and **Commit to <branch>…** as for any file,
+is the editor, with **Save** and **Commit…** as for any file,
 and **Preview** shows the draft. Byte and binary files have no **Save**.
-The header's **Find** shows only while the editor is.
+The header's **Find and replace** shows only while the editor is.
 
 The Markdown preview sets its own type: larger headings, the first with a
 seam under it, 0.75rem between blocks, line height 1.6, table headers on

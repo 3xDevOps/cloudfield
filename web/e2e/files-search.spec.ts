@@ -49,18 +49,18 @@ test('Files opens a file by name, finds text in every file, and asks before over
   await page.getByRole('group', { name: 'app.ts' }).getByTitle('app.ts:1').click()
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe('TODO')
 
-  // An agent's write under unsaved edits asks; Keep mine saves over it.
+  // An agent's write under unsaved edits asks; Save mine saves over it.
   await page.keyboard.press('End')
   await page.keyboard.type(' mine')
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
   const disk = await read('app.ts')
   await alice.api.rpc('files.write', { ...at, path: 'app.ts', content: 'export const answer = 43\n', revision: disk.revision })
-  await expect(page.getByText('This file changed on disk.')).toBeVisible()
+  await expect(page.getByText('This file changed on disk since you started editing.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeHidden()
   await page.getByRole('button', { name: 'Compare', exact: true }).click()
   await expect(page.getByText('On disk, read-only')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'On disk' })).toContainText('answer = 43')
-  await page.getByRole('button', { name: 'Keep mine', exact: true }).click()
-  await expect(page.getByText('This file changed on disk.')).toBeHidden()
+  await page.getByRole('button', { name: 'Save mine', exact: true }).click()
+  await expect(page.getByText('This file changed on disk since you started editing.')).toBeHidden()
   await expect.poll(async () => (await read('app.ts')).content).toBe('export const answer = 42 // TODO ship mine\n')
 })

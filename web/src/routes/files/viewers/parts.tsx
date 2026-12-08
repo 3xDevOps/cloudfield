@@ -16,7 +16,7 @@ export function ViewerBar({ children, onReload, onDownload }: { children?: React
     <>
       {children}
       {onReload && <Button variant="ghost" size="icon-sm" label="Reload" onClick={onReload}><RefreshCw /></Button>}
-      {onDownload && <Button variant="ghost" size="icon-sm" label="Download" onClick={onDownload}><Download /></Button>}
+      {onDownload && <Button variant="ghost" size="icon-sm" label="Download" className="@max-[25rem]:hidden" onClick={onDownload}><Download /></Button>}
     </>,
     slot,
   )

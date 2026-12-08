@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from 'react'
+import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { Notice } from '@/routes/files/document'
 import { parseDelimited } from '@/routes/files/viewers/csv'
@@ -11,7 +11,7 @@ const cell = 'max-w-96 truncate border-r border-b border-seam px-2 py-1 text-lef
 
 const isNumber = (value: string) => value.trim() !== '' && Number.isFinite(Number(value))
 
-export function TableView({ text, delimiter, lead, onDownload }: { text: string; delimiter: string; lead: ReactNode; onDownload?: () => void }) {
+export function TableView({ text, delimiter, onDownload }: { text: string; delimiter: string; onDownload?: () => void }) {
   const { header, body, more, width, columns, rows, numeric } = useMemo(() => {
     const { rows: [header = [], ...body], more } = parseDelimited(text, delimiter, maxRows + 1)
     const width = body.reduce((widest, row) => Math.max(widest, row.length), header.length)
@@ -24,8 +24,7 @@ export function TableView({ text, delimiter, lead, onDownload }: { text: string;
   return (
     <>
       <ViewerBar onDownload={onDownload}>
-        {lead}
-        {header.length > 0 && <span className="min-w-0 truncate text-ui-xs text-muted">{body.length.toLocaleString()}{more && '+'} {body.length === 1 ? 'row' : 'rows'} · {header.length} {header.length === 1 ? 'column' : 'columns'}</span>}
+        {header.length > 0 && <span className="min-w-0 truncate text-ui-xs text-muted @max-[25rem]:hidden">{body.length.toLocaleString()}{more && '+'} {body.length === 1 ? 'row' : 'rows'} · {header.length} {header.length === 1 ? 'column' : 'columns'}</span>}
       </ViewerBar>
       {header.length === 0 ? <Notice>No rows.</Notice> : (
         <div className="min-h-0 flex-1 overflow-auto px-3">
