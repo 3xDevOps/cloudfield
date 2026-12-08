@@ -351,7 +351,8 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.PullRequest, opened bool) {
 	s.recordRunPR(ctx, call.run, &store.RunPullRequest{
 		RunID: call.run.ID, RepoWorkspace: call.repoOwner(), Repository: strings.ToLower(pr.Target.Repository), Number: pr.Number,
-		URL: pr.URL, State: pr.State, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
+		URL: pr.URL, State: pr.State, Title: pr.Title, HeadBranch: pr.Target.HeadBranch, BaseBranch: pr.Target.BaseBranch, Draft: &pr.Draft,
+		MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
 	}, opened)
 }
 
@@ -377,15 +378,16 @@ func (s *Server) recordRunPR(ctx context.Context, run domain.Run, pr *store.RunP
 		slog.Warn("sshd: record run pull request", "run", run.ID, "error", err)
 		return
 	}
-	if opened && prior == nil || prior != nil && prChanged(prior, pr.State, pr.MergedAt) {
+	if opened && prior == nil || prior != nil && prChanged(prior, pr) {
 		s.publishRunPR(ctx, run, pr.RepoWorkspace, pr.Number, pr.URL, pr.State, pr.MergedAt)
 	}
 }
 
 // prChanged reports whether an observation changes a recorded pull request,
 // whose merged state is final.
-func prChanged(recorded *store.RunPullRequest, state string, mergedAt *time.Time) bool {
-	return recorded.State != "merged" && recorded.State != state || recorded.MergedAt == nil && mergedAt != nil
+func prChanged(recorded, observed *store.RunPullRequest) bool {
+	return recorded.State != "merged" && recorded.State != observed.State || recorded.MergedAt == nil && observed.MergedAt != nil ||
+		observed.Title != "" && observed.Title != recorded.Title || observed.Draft != nil && *observed.Draft != (recorded.Draft != nil && *recorded.Draft)
 }
 
 // publishRunPR tells clients to re-read a run's pull request. A failure is
@@ -403,10 +405,10 @@ func (s *Server) publishRunPR(ctx context.Context, run domain.Run, repo domain.W
 
 // recordedPRStatus answers run.pr.status for a finished run whose container
 // is gone from the pull requests it opened through run.pr.create. Each one
-// not yet seen merged is looked up again with the gh login in the home the run's container
-// mounted, the one gh used there, so a merge after the run finished is still
-// recorded. A run with none recorded keeps the error that it has no live
-// environment.
+// not yet seen merged, or recorded without a title, is looked up again with
+// the gh login in the home the run's container mounted, the one gh used
+// there, so a merge after the run finished is still recorded. A run with
+// none recorded keeps the error that it has no live environment.
 func (s *Server) recordedPRStatus(ctx context.Context, call runRepoCall, p protocol.RunPRStatusParams, liveErr error) (protocol.RunPRStatusResult, *protocol.Error) {
 	prs, err := s.cfg.Store.RunPullRequests(ctx, domain.RunID(p.RunID))
 	if err != nil {
@@ -421,7 +423,7 @@ func (s *Server) recordedPRStatus(ctx context.Context, call runRepoCall, p proto
 	}
 	result := protocol.RunPRStatusResult{Repo: p.Repo, AccountMemberID: string(call.account)}
 	for _, pr := range prs {
-		if pr.State == "merged" || s.cfg.Services.GitHub == nil {
+		if pr.State == "merged" && pr.Title != "" || s.cfg.Services.GitHub == nil {
 			continue
 		}
 		identity, observed, lookupErr := s.cfg.Services.GitHub.PullRequest(ctx, call.home, pr.Repository, pr.Number)
@@ -430,12 +432,13 @@ func (s *Server) recordedPRStatus(ctx context.Context, call runRepoCall, p proto
 			continue
 		}
 		result.Identity = identity.Login
-		changed := prChanged(pr, observed.State, observed.MergedAt)
+		recorded := *pr
 		pr.URL, pr.State, pr.MergedAt, pr.ObservedAt = observed.URL, observed.State, observed.MergedAt, time.Now().UTC()
+		pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft = observed.Title, observed.HeadRef, observed.BaseRef, &observed.Draft
 		if err := s.cfg.Store.ObserveRunPullRequest(ctx, pr); err != nil {
 			return protocol.RunPRStatusResult{}, rpcError(err)
 		}
-		if changed {
+		if prChanged(&recorded, pr) {
 			s.publishRunPR(ctx, call.run, pr.RepoWorkspace, pr.Number, pr.URL, pr.State, pr.MergedAt)
 		}
 	}
@@ -501,6 +504,9 @@ func (s *Server) runPRFeedback(ctx context.Context, member domain.MemberID, raw 
 	}
 	if err == nil {
 		feedback, err = call.native.PRFeedback(ctx, call.execution, runrepo.PRTarget(p.Target), p.Limit)
+	}
+	if feedback.PullRequest != nil {
+		s.recordPR(ctx, call, feedback.PullRequest, false)
 	}
 	return protocol.RunPRFeedbackResult{Repo: p.Repo, Identity: feedback.Identity, AccountMemberID: string(call.account), PullRequest: publicPR(feedback.PullRequest), Checks: feedback.Checks, Comments: feedback.Comments, Reviews: feedback.Reviews, ReviewComments: feedback.ReviewComments, Mergeable: feedback.Mergeable, MergeStateStatus: feedback.MergeStateStatus, Truncated: feedback.Truncated, Output: runrepo.FailureOutput(feedback.Output, err), Error: repoError(err), Actual: repoActual(err)}, nil
 }

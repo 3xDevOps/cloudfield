@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	githubservice "github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runrepo"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -57,6 +59,72 @@ func TestRunPRStatusDefaultsExpectedAndTarget(t *testing.T) {
 	}
 }
 
+// The pull request run.pr.feedback reads refreshes the session's record of
+// it, and publishes run.pr when its title or draft state changed; one the
+// session has not recorded stays unrecorded.
+func TestRunPRFeedbackRefreshesTheRecordedPullRequest(t *testing.T) {
+	fixture, expected := newNativeRepoFixture(t)
+	e := newTestEnv(t, func(cfg *Config) { cfg.Services.RunRepo = fixture })
+	if err := e.store.SetWorkspaceOrigin(t.Context(), e.ws.ID, "https://github.com/acme/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, fixture.dir, "remote", "add", "origin", "https://github.com/acme/app.git")
+	repoGit(t, fixture.dir, "checkout", "-q", "-b", "aether/run-x")
+	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
+		gh := slices.Index(argv, "gh")
+		switch {
+		case gh < 0:
+			return repoLocalExec(ctx, id, argv, dir)
+		case slices.Contains(argv, "user"):
+			return 0, "octo\n", "", nil
+		case slices.ContainsFunc(argv, func(arg string) bool { return strings.HasPrefix(arg, "repos/acme/app/pulls?") }):
+			return 0, `[{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Fix login","draft":true,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"aether/run-x","sha":"` + expected.Head + `","repo":{"full_name":"acme/app"}}}]`, "", nil
+		case slices.Contains(argv, "repos/acme/app/pulls/7"):
+			return 0, `{"head":"` + expected.Head + `","mergeable":"MERGEABLE","merge_state_status":"CLEAN"}`, "", nil
+		}
+		return 0, "[]", "", nil
+	})
+	feedback := func() {
+		t.Helper()
+		value, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunPRFeedback, repoParams(t, map[string]string{"run_id": string(e.run.ID)}))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var result protocol.RunPRFeedbackResult
+		if err := json.Unmarshal(value, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Error != "" || result.PullRequest == nil || result.PullRequest.Number != 7 {
+			t.Fatalf("run.pr.feedback = %+v", result)
+		}
+	}
+
+	feedback()
+	if prs, err := e.store.RunPullRequests(t.Context(), e.run.ID); err != nil || len(prs) != 0 {
+		t.Fatalf("recorded after reading a pull request the session has not recorded = %+v, %v; want none", prs, err)
+	}
+
+	checked := time.Now().Add(-time.Hour).UTC()
+	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", State: "open", ObservedAt: checked}); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: e.run.ID, Types: []events.Type{events.TypeRunPR}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	feedback()
+	waitForPayload(t, sub, "run.pr of the read title and draft state", func(p events.Payload) bool {
+		got, ok := p.(events.RunPRPayload)
+		return ok && got.Number == 7 && got.State == "open"
+	})
+	prs, err := e.store.RunPullRequests(t.Context(), e.run.ID)
+	if err != nil || len(prs) != 1 || prs[0].Title != "Fix login" || prs[0].HeadBranch != "aether/run-x" || prs[0].BaseBranch != "main" ||
+		!*prs[0].Draft || !prs[0].ObservedAt.After(checked) {
+		t.Fatalf("recorded pull request = %+v, %v; want the title, branches and draft state just read", prs, err)
+	}
+}
+
 type goneRepoFixture struct{ *nativeRepoFixture }
 
 func (goneRepoFixture) Execution(context.Context, domain.Run) (runrepo.Execution, error) {
@@ -83,6 +151,35 @@ func TestRunPRFeedbackReportsTheRecordedPRWhenTheEnvironmentIsGone(t *testing.T)
 	pr := feedback.PullRequest
 	if pr == nil || pr.Number != 7 || pr.URL != "https://github.com/acme/app/pull/7" || pr.State != "open" || !strings.Contains(feedback.Error, "environment") {
 		t.Fatalf("run.pr.feedback = %+v", feedback)
+	}
+}
+
+// A finished session's merged pull request recorded without a title is
+// read from GitHub once, for its title and branches, and not again.
+func TestRunPRStatusReadsAMergedPullRequestWithoutATitleOnce(t *testing.T) {
+	fixture, _ := newNativeRepoFixture(t)
+	merged := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	gh := newGitHubRepositoryFixture()
+	gh.pr = githubservice.PullRequest{URL: "https://github.com/acme/app/pull/7", State: "merged", Title: "Fix login", HeadRef: "fix-login", BaseRef: "main", MergedAt: &merged}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Services.RunRepo = goneRepoFixture{fixture}
+		cfg.Services.GitHub = gh
+	})
+	if _, err := e.store.UpdateRunStatus(t.Context(), e.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: e.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
+		State: "merged", MergedAt: &merged, ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunPRStatus, repoParams(t, map[string]string{"run_id": string(e.run.ID)})); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	prs, err := e.store.RunPullRequests(t.Context(), e.run.ID)
+	if err != nil || len(prs) != 1 || prs[0].Title != "Fix login" || prs[0].HeadBranch != "fix-login" || prs[0].BaseBranch != "main" || len(gh.searches()) != 1 {
+		t.Fatalf("recorded = %+v, %v after GitHub reads %q; want the title and branches from one read", prs, err, gh.searches())
 	}
 }
 

@@ -501,7 +501,8 @@ func (p *PRs) refreshRun(ctx context.Context, t prTarget, snap github.Snapshot) 
 		return fmt.Errorf("record session %s pull request: %w", t.run, err)
 	}
 	if err := p.store.ObserveRunPullRequest(ctx, &store.RunPullRequest{
-		RunID: t.run, Repository: t.repo, Number: t.number, URL: snap.URL, State: snap.State, MergedAt: snap.MergedAt, ObservedAt: p.now().UTC(),
+		RunID: t.run, Repository: t.repo, Number: t.number, URL: snap.URL, State: snap.State, Title: snap.Title, HeadBranch: snap.HeadRef, BaseBranch: snap.BaseRef,
+		Draft: &snap.Draft, MergedAt: snap.MergedAt, ObservedAt: p.now().UTC(),
 	}); err != nil {
 		return fmt.Errorf("record session %s pull request: %w", t.run, err)
 	}
@@ -523,5 +524,6 @@ func (p *PRs) refreshRun(ctx context.Context, t prTarget, snap github.Snapshot) 
 // prChanged is sshd's rule for recording a run's pull request: a merge is
 // final, and anything else that differs is news.
 func prChanged(recorded *store.RunPullRequest, snap github.Snapshot) bool {
-	return recorded.State != "merged" && recorded.State != snap.State || recorded.MergedAt == nil && snap.MergedAt != nil
+	return recorded.State != "merged" && recorded.State != snap.State || recorded.MergedAt == nil && snap.MergedAt != nil ||
+		snap.Title != "" && snap.Title != recorded.Title || snap.Draft != (recorded.Draft != nil && *recorded.Draft)
 }

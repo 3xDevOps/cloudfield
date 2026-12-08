@@ -819,7 +819,8 @@ that the session's pull request changed.
 `aether_get_session`'s `evidence` has:
 
 - `pull_requests`: the first 20 pull requests the session opened
-  (`pull_requests_total` when there are more), as Cloudfield recorded it
+  (`pull_requests_total` when there are more), with `title`, `head_branch`,
+  `base_branch` and `draft` once recorded, as Cloudfield recorded it
   (`source: "cloudfield record"`, `"aether record"` from a server before this
   release, with the `checked_at` of that record), or as GitHub just showed it
   (`source: "github"`). Only a lookup that reached
