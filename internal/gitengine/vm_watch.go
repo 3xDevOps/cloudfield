@@ -875,6 +875,8 @@ var vmReasons = []struct {
 	{guest.ReasonCheckoutNotFound, ErrCheckoutNotFound},
 	{guest.ReasonInvalidPath, ErrInvalidPath},
 	{guest.ReasonRevisionConflict, ErrRevisionConflict},
+	{guest.ReasonPathExists, ErrPathExists},
+	{guest.ReasonPathNotFound, ErrPathNotFound},
 	{guest.ReasonFileNotFound, fs.ErrNotExist},
 }
 

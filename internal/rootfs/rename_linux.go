@@ -1,6 +1,6 @@
 //go:build linux
 
-package memberhome
+package rootfs
 
 import (
 	"os"
@@ -8,9 +8,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// renameCacheEntry moves only the leaf between pinned parents. No component
-// of the member-controlled home path is re-resolved by a path-based remover.
-func renameCacheEntry(source *os.Root, name string, target *os.Root, destination string) error {
+// RenameNoReplace moves name in source to destination in target, unless
+// destination exists there. Only the leaves move between pinned parents, so
+// no path component is resolved again.
+func RenameNoReplace(source *os.Root, name string, target *os.Root, destination string) error {
 	from, err := source.Open(".")
 	if err != nil {
 		return err

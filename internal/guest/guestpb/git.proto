@@ -54,14 +54,16 @@ service Git {
   // not at from on its branch, or that holds a changed, untracked or
   // ignored file.
   rpc Switch(SwitchRequest) returns (SwitchReply);
-  // Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
-  // the checkout, as the server's engine answers them for a checkout on its
-  // own disk. A file travels in chunks, so neither end holds it in one
-  // message: ReadFile's first chunk carries the file's size, WriteFile's
-  // first chunk names the file.
+  // Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
+  // Files view's calls on the checkout, as the server's engine answers them
+  // for a checkout on its own disk. A file travels in chunks, so neither end
+  // holds it in one message: ReadFile's first chunk carries the file's size,
+  // WriteFile's first chunk names the file.
   rpc Tree(TreeRequest) returns (TreeReply);
   rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
   rpc WriteFile(stream WriteFileChunk) returns (WriteFileReply);
+  rpc RenamePath(RenamePathRequest) returns (PathReply);
+  rpc RemovePath(RemovePathRequest) returns (PathReply);
   rpc FileDiff(FileDiffRequest) returns (PatchReply);
   // Sync serves a live overlay's endpoint at the checkout; the first chunk
   // names the checkout and every chunk carries the overlay's stream.
@@ -282,6 +284,19 @@ message WriteFileChunk {
 }
 
 message WriteFileReply {}
+
+message RenamePathRequest {
+  string key = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message RemovePathRequest {
+  string key = 1;
+  string path = 2;
+}
+
+message PathReply {}
 
 message FileDiffRequest {
   string key = 1;

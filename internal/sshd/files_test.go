@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"golang.org/x/crypto/ssh"
 )
 
 type fakeFiles struct {
@@ -31,6 +32,14 @@ func (f *fakeFiles) FilesRead(context.Context, domain.WorkspaceID, domain.RunID,
 
 func (f *fakeFiles) FilesWrite(context.Context, domain.WorkspaceID, domain.RunID, string, string, []byte, string, domain.GitIdentity, []byte) (gitengine.FileRead, error) {
 	return gitengine.FileRead{}, f.writeErr
+}
+
+func (f *fakeFiles) FilesRename(context.Context, domain.WorkspaceID, domain.RunID, string, string) error {
+	return f.writeErr
+}
+
+func (f *fakeFiles) FilesRemove(context.Context, domain.WorkspaceID, domain.RunID, string) error {
+	return f.writeErr
 }
 
 func (f *fakeFiles) FileDiff(context.Context, domain.RunID, string) (gitengine.Patch, error) {
@@ -102,7 +111,33 @@ func TestFilesWriteRequiresRunOrWorkspaceWritePermission(t *testing.T) {
 	}
 }
 
-func TestFilesUploadWritesBytesIntoARunCheckout(t *testing.T) {
+func TestFileChangesRefuseWhoCannotSteerTheSession(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	viewer, _ := addMember(t, e, "Viewer", domain.RoleViewer, false)
+	collaborator, _ := addMember(t, e, "Cody", domain.RoleCollaborator, false)
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	ws, run := string(e.ws.ID), string(e.run.ID)
+	calls := map[string]any{
+		protocol.MethodFilesWrite:  protocol.FilesWriteParams{WorkspaceID: ws, RunID: run, Path: "file.txt", Content: "edit"},
+		protocol.MethodFilesUpload: protocol.FilesUploadParams{WorkspaceID: ws, RunID: run, Path: "file.txt", Content: []byte{0}, Overwrite: true},
+		protocol.MethodFilesRename: protocol.FilesRenameParams{WorkspaceID: ws, RunID: run, From: "file.txt", To: "moved.txt"},
+		protocol.MethodFilesRemove: protocol.FilesRemoveParams{WorkspaceID: ws, RunID: run, Path: "file.txt"},
+	}
+	for who, signer := range map[string]ssh.Signer{"viewer": viewer, "collaborator": collaborator} {
+		c := controlAs(t, e, signer)
+		for method, params := range calls {
+			pe := wireErrOf(t, c.Call(method, params, nil))
+			if pe.Code != protocol.CodeDenied || who == "collaborator" && !strings.Contains(pe.Message, "session is protected") {
+				t.Errorf("%s %s on a protected session = %+v, want denied", who, method, pe)
+			}
+		}
+	}
+}
+
+func TestFileOperationsInARunCheckout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	engine, err := gitengine.New(gitengine.Config{ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts")})
@@ -134,9 +169,45 @@ func TestFilesUploadWritesBytesIntoARunCheckout(t *testing.T) {
 		t.Fatalf("uploaded file = %q (%v), want %q", got, readErr, payload)
 	}
 
+	var download protocol.FilesDownloadResult
+	read := protocol.FilesReadParams{WorkspaceID: upload.WorkspaceID, RunID: upload.RunID, Path: upload.Path}
+	if err = c.Call(protocol.MethodFilesDownload, read, &download); err != nil || !bytes.Equal(download.Content, payload) || download.Size != int64(len(payload)) {
+		t.Fatalf("download = %q (%d bytes), %v; want %q", download.Content, download.Size, err, payload)
+	}
+
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesUpload, upload, nil)); pe.Code != protocol.CodeConflict {
 		t.Errorf("upload over an existing file = %+v, want conflict", pe)
 	}
+	replaced := []byte{0, 1, 2, 0xff, 'n', 'e', 'w'}
+	upload.Content, upload.Overwrite = replaced, true
+	if err = c.Call(protocol.MethodFilesUpload, upload, nil); err != nil {
+		t.Fatalf("upload replacing a binary file: %v", err)
+	}
+	if err = c.Call(protocol.MethodFilesDownload, read, &download); err != nil || !bytes.Equal(download.Content, replaced) {
+		t.Fatalf("download after the replace = %q, %v; want %q", download.Content, err, replaced)
+	}
+	rename := protocol.FilesRenameParams{WorkspaceID: upload.WorkspaceID, RunID: upload.RunID, From: "assets", To: "img"}
+	if err = c.Call(protocol.MethodFilesRename, rename, nil); err != nil {
+		t.Fatalf("rename a folder: %v", err)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(checkout, "img", "logo.png")); readErr != nil || !bytes.Equal(got, replaced) {
+		t.Fatalf("renamed file = %q (%v), want %q", got, readErr, replaced)
+	}
+	rename.From, rename.To = "img/logo.png", "img"
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRename, rename, nil)); pe.Code != protocol.CodeConflict || pe.Message != "files.rename: the destination already exists" {
+		t.Errorf("rename onto an existing path = %+v, want conflict", pe)
+	}
+	remove := protocol.FilesRemoveParams{WorkspaceID: upload.WorkspaceID, RunID: upload.RunID, Path: "img"}
+	if err = c.Call(protocol.MethodFilesRemove, remove, nil); err != nil {
+		t.Fatalf("remove a folder: %v", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(checkout, "img")); !os.IsNotExist(statErr) {
+		t.Fatalf("removed folder: %v", statErr)
+	}
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRemove, remove, nil)); pe.Code != protocol.CodeNotFound || pe.Message != "files.remove: the file or folder does not exist" {
+		t.Errorf("remove a missing path = %+v, want not found", pe)
+	}
+	upload.Overwrite = false
 	base := upload
 	base.RunID, base.Path = "", "base.bin"
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesUpload, base, nil)); pe.Code != protocol.CodeInvalidParams || pe.Message != "run_id is required" {
@@ -153,17 +224,23 @@ type vmFiles struct{ fakeFiles }
 
 func (*vmFiles) IsVMCheckout(domain.RunID) bool { return true }
 
-func TestFilesWriteToAVMCheckoutHoldsItsSessionAwake(t *testing.T) {
+func TestFileChangesToAVMCheckoutHoldItsSessionAwake(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) { c.Services.Files = &vmFiles{} })
-	if err := controlClient(t, e).Call(protocol.MethodFilesWrite, protocol.FilesWriteParams{
-		WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "file.txt", Content: "edit",
-	}, nil); err != nil {
-		t.Fatal(err)
+	ws, run := string(e.ws.ID), string(e.run.ID)
+	c := controlClient(t, e)
+	for method, params := range map[string]any{
+		protocol.MethodFilesWrite:  protocol.FilesWriteParams{WorkspaceID: ws, RunID: run, Path: "file.txt", Content: "edit"},
+		protocol.MethodFilesRename: protocol.FilesRenameParams{WorkspaceID: ws, RunID: run, From: "file.txt", To: "moved.txt"},
+		protocol.MethodFilesRemove: protocol.FilesRemoveParams{WorkspaceID: ws, RunID: run, Path: "moved.txt"},
+	} {
+		if err := c.Call(method, params, nil); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
 	}
 	e.runs.mu.Lock()
 	defer e.runs.mu.Unlock()
-	if len(e.runs.held) != 1 || e.runs.held[0] != e.run.ID {
-		t.Fatalf("held awake %v, want the written run", e.runs.held)
+	if len(e.runs.held) != 3 || e.runs.held[0] != e.run.ID || e.runs.held[1] != e.run.ID || e.runs.held[2] != e.run.ID {
+		t.Fatalf("held awake %v, want the changed run three times", e.runs.held)
 	}
 }

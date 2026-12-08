@@ -94,6 +94,22 @@ func (e *Engine) vmFilesWrite(ctx context.Context, run domain.RunID, name string
 	return fileRead(content, false, int64(len(content))), nil
 }
 
+func (e *Engine) vmFilesRename(ctx context.Context, run domain.RunID, from, to string) error {
+	g, err := e.vmGit(ctx, run)
+	if err != nil {
+		return err
+	}
+	return vmErr(g.RenamePath(ctx, string(run), from, to))
+}
+
+func (e *Engine) vmFilesRemove(ctx context.Context, run domain.RunID, name string) error {
+	g, err := e.vmGit(ctx, run)
+	if err != nil {
+		return err
+	}
+	return vmErr(g.RemovePath(ctx, string(run), name))
+}
+
 func (e *Engine) vmFileDiff(ctx context.Context, run domain.RunID, path string) (Patch, error) {
 	g, err := e.vmGit(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) {

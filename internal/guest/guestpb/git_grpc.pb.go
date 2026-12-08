@@ -23,21 +23,23 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Git_Setup_FullMethodName     = "/aether.guest.v1.Git/Setup"
-	Git_Watch_FullMethodName     = "/aether.guest.v1.Git/Watch"
-	Git_Flush_FullMethodName     = "/aether.guest.v1.Git/Flush"
-	Git_Objects_FullMethodName   = "/aether.guest.v1.Git/Objects"
-	Git_Counted_FullMethodName   = "/aether.guest.v1.Git/Counted"
-	Git_Patch_FullMethodName     = "/aether.guest.v1.Git/Patch"
-	Git_Head_FullMethodName      = "/aether.guest.v1.Git/Head"
-	Git_Stage_FullMethodName     = "/aether.guest.v1.Git/Stage"
-	Git_Install_FullMethodName   = "/aether.guest.v1.Git/Install"
-	Git_Switch_FullMethodName    = "/aether.guest.v1.Git/Switch"
-	Git_Tree_FullMethodName      = "/aether.guest.v1.Git/Tree"
-	Git_ReadFile_FullMethodName  = "/aether.guest.v1.Git/ReadFile"
-	Git_WriteFile_FullMethodName = "/aether.guest.v1.Git/WriteFile"
-	Git_FileDiff_FullMethodName  = "/aether.guest.v1.Git/FileDiff"
-	Git_Sync_FullMethodName      = "/aether.guest.v1.Git/Sync"
+	Git_Setup_FullMethodName      = "/aether.guest.v1.Git/Setup"
+	Git_Watch_FullMethodName      = "/aether.guest.v1.Git/Watch"
+	Git_Flush_FullMethodName      = "/aether.guest.v1.Git/Flush"
+	Git_Objects_FullMethodName    = "/aether.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName    = "/aether.guest.v1.Git/Counted"
+	Git_Patch_FullMethodName      = "/aether.guest.v1.Git/Patch"
+	Git_Head_FullMethodName       = "/aether.guest.v1.Git/Head"
+	Git_Stage_FullMethodName      = "/aether.guest.v1.Git/Stage"
+	Git_Install_FullMethodName    = "/aether.guest.v1.Git/Install"
+	Git_Switch_FullMethodName     = "/aether.guest.v1.Git/Switch"
+	Git_Tree_FullMethodName       = "/aether.guest.v1.Git/Tree"
+	Git_ReadFile_FullMethodName   = "/aether.guest.v1.Git/ReadFile"
+	Git_WriteFile_FullMethodName  = "/aether.guest.v1.Git/WriteFile"
+	Git_RenamePath_FullMethodName = "/aether.guest.v1.Git/RenamePath"
+	Git_RemovePath_FullMethodName = "/aether.guest.v1.Git/RemovePath"
+	Git_FileDiff_FullMethodName   = "/aether.guest.v1.Git/FileDiff"
+	Git_Sync_FullMethodName       = "/aether.guest.v1.Git/Sync"
 )
 
 // GitClient is the client API for Git service.
@@ -88,14 +90,16 @@ type GitClient interface {
 	// not at from on its branch, or that holds a changed, untracked or
 	// ignored file.
 	Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.CallOption) (*SwitchReply, error)
-	// Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
-	// the checkout, as the server's engine answers them for a checkout on its
-	// own disk. A file travels in chunks, so neither end holds it in one
-	// message: ReadFile's first chunk carries the file's size, WriteFile's
-	// first chunk names the file.
+	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
+	// Files view's calls on the checkout, as the server's engine answers them
+	// for a checkout on its own disk. A file travels in chunks, so neither end
+	// holds it in one message: ReadFile's first chunk carries the file's size,
+	// WriteFile's first chunk names the file.
 	Tree(ctx context.Context, in *TreeRequest, opts ...grpc.CallOption) (*TreeReply, error)
 	ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error)
 	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileChunk, WriteFileReply], error)
+	RenamePath(ctx context.Context, in *RenamePathRequest, opts ...grpc.CallOption) (*PathReply, error)
+	RemovePath(ctx context.Context, in *RemovePathRequest, opts ...grpc.CallOption) (*PathReply, error)
 	FileDiff(ctx context.Context, in *FileDiffRequest, opts ...grpc.CallOption) (*PatchReply, error)
 	// Sync serves a live overlay's endpoint at the checkout; the first chunk
 	// names the checkout and every chunk carries the overlay's stream.
@@ -270,6 +274,26 @@ func (c *gitClient) WriteFile(ctx context.Context, opts ...grpc.CallOption) (grp
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_WriteFileClient = grpc.ClientStreamingClient[WriteFileChunk, WriteFileReply]
 
+func (c *gitClient) RenamePath(ctx context.Context, in *RenamePathRequest, opts ...grpc.CallOption) (*PathReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PathReply)
+	err := c.cc.Invoke(ctx, Git_RenamePath_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) RemovePath(ctx context.Context, in *RemovePathRequest, opts ...grpc.CallOption) (*PathReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PathReply)
+	err := c.cc.Invoke(ctx, Git_RemovePath_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *gitClient) FileDiff(ctx context.Context, in *FileDiffRequest, opts ...grpc.CallOption) (*PatchReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PatchReply)
@@ -341,14 +365,16 @@ type GitServer interface {
 	// not at from on its branch, or that holds a changed, untracked or
 	// ignored file.
 	Switch(context.Context, *SwitchRequest) (*SwitchReply, error)
-	// Tree, ReadFile, WriteFile and FileDiff are the Files view's calls on
-	// the checkout, as the server's engine answers them for a checkout on its
-	// own disk. A file travels in chunks, so neither end holds it in one
-	// message: ReadFile's first chunk carries the file's size, WriteFile's
-	// first chunk names the file.
+	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
+	// Files view's calls on the checkout, as the server's engine answers them
+	// for a checkout on its own disk. A file travels in chunks, so neither end
+	// holds it in one message: ReadFile's first chunk carries the file's size,
+	// WriteFile's first chunk names the file.
 	Tree(context.Context, *TreeRequest) (*TreeReply, error)
 	ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[FileChunk]) error
 	WriteFile(grpc.ClientStreamingServer[WriteFileChunk, WriteFileReply]) error
+	RenamePath(context.Context, *RenamePathRequest) (*PathReply, error)
+	RemovePath(context.Context, *RemovePathRequest) (*PathReply, error)
 	FileDiff(context.Context, *FileDiffRequest) (*PatchReply, error)
 	// Sync serves a live overlay's endpoint at the checkout; the first chunk
 	// names the checkout and every chunk carries the overlay's stream.
@@ -401,6 +427,12 @@ func (UnimplementedGitServer) ReadFile(*ReadFileRequest, grpc.ServerStreamingSer
 }
 func (UnimplementedGitServer) WriteFile(grpc.ClientStreamingServer[WriteFileChunk, WriteFileReply]) error {
 	return status.Error(codes.Unimplemented, "method WriteFile not implemented")
+}
+func (UnimplementedGitServer) RenamePath(context.Context, *RenamePathRequest) (*PathReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenamePath not implemented")
+}
+func (UnimplementedGitServer) RemovePath(context.Context, *RemovePathRequest) (*PathReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemovePath not implemented")
 }
 func (UnimplementedGitServer) FileDiff(context.Context, *FileDiffRequest) (*PatchReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method FileDiff not implemented")
@@ -605,6 +637,42 @@ func _Git_WriteFile_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_WriteFileServer = grpc.ClientStreamingServer[WriteFileChunk, WriteFileReply]
 
+func _Git_RenamePath_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenamePathRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).RenamePath(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_RenamePath_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).RenamePath(ctx, req.(*RenamePathRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_RemovePath_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemovePathRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).RemovePath(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_RemovePath_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).RemovePath(ctx, req.(*RemovePathRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Git_FileDiff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(FileDiffRequest)
 	if err := dec(in); err != nil {
@@ -664,6 +732,14 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Tree",
 			Handler:    _Git_Tree_Handler,
+		},
+		{
+			MethodName: "RenamePath",
+			Handler:    _Git_RenamePath_Handler,
+		},
+		{
+			MethodName: "RemovePath",
+			Handler:    _Git_RemovePath_Handler,
 		},
 		{
 			MethodName: "FileDiff",
