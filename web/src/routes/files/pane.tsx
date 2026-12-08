@@ -47,7 +47,7 @@ export function FilesPane({
           {/* Beside the editor, the tree's column starts under the tab: its toolbar does not fit in 280px beside it. */}
           <div className={cn('tab-room-first flex min-h-0 flex-1 flex-col overflow-y-auto', !narrow && 'clear-of-tab')}>
             {narrow && open && (
-              <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem)] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
+              <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem-var(--main-tab-w,0px)*var(--tab-room,1))] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
                 <span className="truncate">{baseName(open.path)}</span>
                 <ChevronRight />
               </Button>

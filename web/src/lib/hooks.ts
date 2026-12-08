@@ -80,8 +80,9 @@ export function tabRoomWhileUp(bar: HTMLElement | null) {
     const tab = getComputedStyle(pane)
     const corner = pane.getBoundingClientRect()
     const at = bar.getBoundingClientRect()
-    const beside = at.top - corner.top < parseFloat(tab.getPropertyValue('--main-tab-h'))
-      && at.left - corner.left < parseFloat(tab.getPropertyValue('--main-tab-w'))
+    // Rounded: at a fractional zoom a bar laid right under the tab measures a hair less than the tab's height.
+    const beside = Math.round(at.top - corner.top) < parseFloat(tab.getPropertyValue('--main-tab-h'))
+      && Math.round(at.left - corner.left) < parseFloat(tab.getPropertyValue('--main-tab-w'))
     bar.style.setProperty('--tab-room', beside ? '1' : '0')
   }
   place()

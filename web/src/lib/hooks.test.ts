@@ -26,6 +26,11 @@ it('gives a bar room for the main view tab only while it sits beside the tab', (
   scroller.dispatchEvent(new Event('scroll'))
   expect(room()).toBe('0')
 
+  // Laid right under the tab at 110% zoom.
+  bar.getBoundingClientRect = at(132.994, 200)
+  scroller.dispatchEvent(new Event('scroll'))
+  expect(room()).toBe('0')
+
   cleanup?.()
   pane.remove()
 })
