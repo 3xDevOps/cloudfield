@@ -79,6 +79,12 @@ it('joins the tracked pull request into the recorded ones by repository and numb
   expect([recorded(3), recorded(9, { state: 'open' }), { ...live, number: 8 }].sort(byRank).map((pr) => pr.number)).toEqual([8, 9, 3])
 })
 
+it('names a base branch only when it is not the repo\'s, falling back to the workspace setting', async () => {
+  renderFor([recorded(9, { state: 'open', head_branch: 'fix/docs', base_branch: workspace.base_branch })], { base_branch: undefined })
+  const list = await screen.findByRole('list', { name: 'Pull requests' })
+  expect(within(list).getByRole('listitem').textContent).not.toContain(' into ')
+})
+
 it('lists the tracked pull request with its checks, then the other open ones, then the newest finished ones', async () => {
   vi.mocked(api.runPRFeedback).mockResolvedValue(tracked(7))
   renderFor([

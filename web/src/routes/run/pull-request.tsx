@@ -66,6 +66,7 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
   })
   const navigate = useStore((s) => s.navigate)
   const openWatchDialog = useStore((s) => s.openWatchDialog)
+  const workspaces = useStore((s) => s.workspaces)
   const repos = entries.map(({ repo, run: scoped }, index) => {
     const branch = watch ? tracked[index]!.asked?.expected.branch : undefined
     return {
@@ -73,7 +74,7 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
       repo,
       run: scoped,
       checkout: branch !== scoped.branch ? branch : undefined,
-      base: repo?.base_branch || scoped.base_branch || '',
+      base: repo?.base_branch || scoped.base_branch || workspaces[repoWorkspaceID(scoped)]?.base_branch || '',
       pullRequests: rows.filter((pr) => pr.repo === scoped.repo).sort(byRank),
     }
   })
