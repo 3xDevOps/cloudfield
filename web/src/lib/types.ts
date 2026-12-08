@@ -1566,6 +1566,26 @@ export interface FilesTreeResult {
   entries: FileTreeEntry[]
 }
 
+/** files.find: every file path of a checkout or base branch, sorted. */
+export interface FilesFindResult {
+  paths: string[]
+  truncated: boolean
+}
+
+/** One matching line; `text.slice` by UTF-8 bytes `match_start` to `match_end` is the line's first match. */
+export interface FilesSearchMatch {
+  path: string
+  line: number
+  text: string
+  match_start: number
+  match_end: number
+}
+
+export interface FilesSearchResult {
+  matches: FilesSearchMatch[]
+  truncated: boolean
+}
+
 export interface FileRead {
   content: string
   truncated: boolean

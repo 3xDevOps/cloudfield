@@ -690,6 +690,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       truncated: false,
     })),
     filesTree: vi.fn(async () => ({ entries: [] })),
+    filesFind: vi.fn(async () => ({ paths: [], truncated: false })),
+    filesSearch: vi.fn(async () => ({ matches: [], truncated: false })),
     filesRead: vi.fn(async () => ({
       content: '', truncated: false, binary: false, size: 0, revision: '', writable: true,
     })),

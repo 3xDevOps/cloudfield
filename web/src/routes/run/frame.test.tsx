@@ -280,10 +280,15 @@ describe('run frame', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
     })
-    open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    const view = open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
     const line = await within(screen.getByRole('banner')).findByText("Bob's login work")
     expect(line.title).toBe("On Bob's account, login work")
     expect(screen.getByRole('banner').textContent).not.toContain('Standard')
+    view.unmount()
+
+    open({ account_member_id: bob.id, requested_account_member_id: alice.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    const fallback = await within(screen.getByRole('banner')).findByText("Bob's login work (fallback)")
+    expect(fallback.title).toBe("On Bob's account, login work (fallback)")
   })
 
   it('names a removed login by its id, as the activity line does', async () => {

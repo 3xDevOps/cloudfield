@@ -12,7 +12,8 @@ import { createDevicesSlice, type DevicesSlice } from '@/store/devices'
 import { createWaitingLaunchesSlice, type WaitingLaunchesSlice } from '@/store/waiting-launches'
 import { createDiffSlice, type DiffSlice } from '@/store/diff'
 import { createEdgeSlice, type EdgeSlice, watchEdge } from '@/store/edge'
-import { createFilesSlice, type FilesSlice } from '@/store/files'
+import { isLiveRun } from '@/routes/files/sources'
+import { createFilesSlice, type FileTab, normalizeSavedFileTabs, type FilesSlice } from '@/store/files'
 import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-terminal'
 import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
 import { createLinearSlice, type LinearSlice } from '@/store/linear'
@@ -125,6 +126,7 @@ const persistedUi = (s: RootState) => ({
   diffWrap: s.diffWrap,
   activeWorkspace: s.activeWorkspace,
   filesScope: s.filesScope,
+  savedFileTabs: s.savedFileTabs,
   ownerFilter: s.ownerFilter,
   boardViews: s.boardViews,
   boardMapAllWorkspaces: s.boardMapAllWorkspaces,
@@ -272,6 +274,7 @@ export function createRootStore() {
             laneScopes: normalizeLaneScopes(stored.laneScopes),
             savedTiles: normalizeSavedTiles(stored.savedTiles),
             savedRunPanels: normalizeSavedRunPanels(stored.savedRunPanels),
+            savedFileTabs: normalizeSavedFileTabs(stored.savedFileTabs),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
             launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
             runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, Number(stored.runDetailsWidth) || current.runDetailsWidth)),
@@ -304,6 +307,24 @@ export function createRootStore() {
     for (const [key, { scope }] of Object.entries(state.messageLists)) {
       if (scope.kind === 'run' && !(scope.runID in state.runs) && !messageListViewed(key)) state.dropMessageList(key)
     }
+  })
+  // The signed-in member's tabs, minus those of sessions that ended, are kept for the next load.
+  store.subscribe((state, previous) => {
+    const who = state.identityKey
+    if (!who || who !== previous.identityKey || state.identityEpoch !== previous.identityEpoch) return
+    if (state.fileTabs === previous.fileTabs && state.activeFileKey === previous.activeFileKey && state.runs === previous.runs) return
+    // A list of the sessions, a reload's first included, closes the tabs of those it shows ended, except tabs holding unsaved edits.
+    const ended = (tab: FileTab) => tab.kind === 'workspace' && tab.runID in state.runs && !isLiveRun(state.runs[tab.runID]!) && !(tab.key in state.drafts)
+    if (state.runSnapshots !== previous.runSnapshots && state.fileTabs.some(ended)) {
+      const open = state.fileTabs.filter((tab) => !ended(tab))
+      store.setState({ fileTabs: open, activeFileKey: open.some((tab) => tab.key === state.activeFileKey) ? state.activeFileKey : open.at(-1)?.key ?? null })
+      return
+    }
+    const tabs = state.fileTabs.filter((tab) => tab.kind === 'home' || !tab.runID || (tab.runID in state.runs && isLiveRun(state.runs[tab.runID]!)))
+    const active = tabs.some((tab) => tab.key === state.activeFileKey) ? state.activeFileKey : null
+    const saved = state.savedFileTabs[who] ?? { tabs: [], active: null }
+    if (saved.active === active && shallow(saved.tabs, tabs)) return
+    store.setState({ savedFileTabs: { ...state.savedFileTabs, [who]: { tabs, active } } })
   })
   watchEdge(store)
   return store

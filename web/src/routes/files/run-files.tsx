@@ -15,6 +15,7 @@ import { closeTab, FilesPane } from '@/routes/files/pane'
 import type { FileTarget } from '@/routes/files/paths'
 import { fileTabFromSource, fileTabToSelection, sourceKey, type FileSource, type WorkspaceSource } from '@/routes/files/sources'
 import { useRunParams } from '@/routes/run/agent-context'
+import { OpenInEditorButton } from '@/routes/run/open-in-editor'
 import { useStore } from '@/store'
 
 /** Each run's open file, since activeFileKey is shared by every run's tabs. */
@@ -47,12 +48,12 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   const holds = (key: string | null | undefined) => tabs.find((tab) => sourceKey(tab, tab.path) === key)
   const selection = holds(activeFileKey) ?? holds(lastSelected.get(run.id)) ?? tabs.at(-1) ?? null
 
-  const open = (path: string, target: FileTarget | null, from: FileSource = source) => {
+  const open = (path: string, target?: FileTarget | null, preview?: boolean, from: FileSource = source) => {
     const key = sourceKey(from, path)
-    openFileTab(fileTabFromSource(from, path, key))
+    openFileTab(fileTabFromSource(from, path, key), preview)
     setMode('file')
     setBrowsing(false)
-    setReveal(target && { key, target })
+    setReveal(target ? { key, target } : null)
   }
 
   // A link names its file, and its line, in the route. Opening the same link
@@ -66,26 +67,9 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   const selectTab = (tab: FileSource, path: string) => {
     if (tab.kind !== 'workspace') return
     setRepoID(tab.repo ?? '')
-    open(path, null, tab)
+    open(path, null, undefined, tab)
   }
 
-  const tree = (
-    <>
-      {repos.length > 0 && (
-        <Tabs value={chosen?.workspace_id ?? ''} onValueChange={setRepoID} className="shrink-0 pt-2 pr-2 pl-tab-2">
-          <TabsList look="segmented" aria-label="Repos" className="overflow-x-auto [scrollbar-width:none]">
-            {repos.map(({ repo }) => (
-              <TabsTrigger key={repo.workspace_id} value={repo.primary ? '' : repo.workspace_id}>{repo.name}</TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      )}
-      <Explorer
-        openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
-        touched={chosen ? repoTouched : touchedPaths(run.id)}
-      />
-    </>
-  )
   const key = selection && sourceKey(selection, selection.path)
   useEffect(() => {
     if (!key) return
@@ -95,10 +79,25 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   }, [key, run.id, setActiveFileKey])
   return (
     <TreeExpansion reveal={selection}>
-      <ExplorerProvider ops={ops} onOpen={(path) => open(path, null)}>
+      <ExplorerProvider ops={ops} onOpen={open}>
         <div className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
           <FilesPane
-            tree={tree}
+            location={repos.length > 0 && (
+              <Tabs value={chosen?.workspace_id ?? ''} onValueChange={setRepoID} className="shrink-0 pt-2 pr-2 pl-tab-2">
+                <TabsList look="segmented" aria-label="Repos" className="overflow-x-auto [scrollbar-width:none]">
+                  {repos.map(({ repo }) => (
+                    <TabsTrigger key={repo.workspace_id} value={repo.primary ? '' : repo.workspace_id}>{repo.name}</TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            )}
+            tree={
+              <Explorer
+                openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
+                touched={chosen ? repoTouched : touchedPaths(run.id)}
+                actions={<OpenInEditorButton run={run} />}
+              />
+            }
             open={selection}
             browsing={browsing}
             onBrowsing={setBrowsing}

@@ -293,7 +293,10 @@ The other primitives with motion or a fixed size:
   without one it only draws, for a parent that carries the role. With no
   `value` the fill is a third of the track sweeping across it
   (`animate-progress-sweep`, 1.4s), for work with no known progress; under
-  reduced motion it fills the track at `--opacity-muted`.
+  reduced motion it fills the track at `--opacity-muted`. A caller that
+  sets a new value every frame passes `transition-none` in
+  `fillClassName`: each new value restarts the glide, so the fill stays
+  near empty.
 - `DropZone` is a dashed `rounded-panel` button that opens a chooser through
   `onBrowse` and takes dragged files through `onFiles`; its border turns
   `border-control` on hover and `border-accent` over `bg-accent-soft` while a
@@ -728,7 +731,8 @@ compact **Multiplayer** strip
 below the view tabs. Names and member avatars identify the
 controller and watchers directly in that strip, which stays one row while
 the controls fit beside a 6rem roster and otherwise wraps them to a second
-line. The roster scrolls horizontally, and below 34rem watchers show as avatars and
+line. The roster scrolls horizontally in a `FadeStrip`, which fades the edge that
+cuts a watcher, and below 34rem watchers show as avatars and
 below 30rem **Multiplayer** as its icon.
 Takeover progress uses `state-failed` with `on-failed` text in both themes.
 One session-owned holder decision dialog sits above every sheet and dialog.

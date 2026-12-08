@@ -140,6 +140,20 @@ it('supports touch drag and cancellation', () => {
   view.unmount()
 })
 
+it('fades the watcher row’s right edge while a watcher is scrolled out of it', () => {
+  useStore.setState({
+    roomStatus: {
+      [run.id]: { workspace_id: run.workspace_id, run_id: run.id, protected: false, watchers: ['mem_2', 'mem_3', 'mem_4'], queued_steers: 0 },
+    },
+  })
+  vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(72)
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(63)
+  render(<MultiplayerControls run={run} agent={agent(vi.fn())} onPeople={vi.fn()} />)
+  const row = screen.getByRole('group', { name: 'Session watchers' })
+  expect(row.tabIndex).toBe(0)
+  expect(row.style.maskImage).toMatch(/, transparent\)$/)
+})
+
 it('keeps the static dots with reduced motion', () => {
   const matchMedia = window.matchMedia
   vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query.includes('prefers-reduced-motion') }))
