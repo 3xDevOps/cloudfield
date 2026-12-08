@@ -168,7 +168,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const accountOwner = useStore((s) => memberName(s, accountID))
   // Whose account pays stays in sight at every width; the viewer's own subscription login leaves first, and on a narrow row.
   const pinned = account !== null && squeeze && (payer !== null || owner !== null || !narrow && !accountFolded)
-  const shortAccount = compact && owner !== null && login ? `${owner}'s login ${login}` : account
+  const shortAccount = compact && owner !== null && login ? `${owner}'s login ${login}${run.requested_account_member_id ? ' (fallback)' : ''}` : account
   const mode = modeLabel[run.mode] ?? run.mode
   const watch = useStore((s) => runWatch(s, run.id))
   const navigate = useStore((s) => s.navigate)

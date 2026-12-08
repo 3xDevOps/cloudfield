@@ -4065,8 +4065,9 @@ protected session. The row holds, from the left:
   pays, on another member's account or on a login billed per use, it
   truncates past half the row, and below that only once every other part
   has folded (the last step below), and stays under 560px; below 800px a
-  teammate's reads "`<name>`'s login `<login>`". A session on a login
-  billed per use (`account_login_per_use`) has a **Billed per use** badge,
+  teammate's reads "`<name>`'s login `<login>`", keeping " (fallback)". A
+  session on a login billed per use (`account_login_per_use`) has a
+  **Billed per use** badge,
   led by a coins icon (`PerUseBadge`, the same on every surface), whose
   tooltip and accessible name say "Billed per use to Ada's account, login
   console". Below 800px of row width the
