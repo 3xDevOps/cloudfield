@@ -531,9 +531,11 @@ func (g *Git) RemovePath(ctx context.Context, key, path string) error {
 // SearchMatch is one line Search found, untrusted as everything the VM
 // sends.
 type SearchMatch struct {
-	Path string
-	Line int64
-	Text string
+	Path       string
+	Line       int64
+	Text       string
+	MatchStart int64
+	MatchEnd   int64
 }
 
 // Find lists every file of the checkout, as the server's FilesFind does for
@@ -556,7 +558,7 @@ func (g *Git) Search(ctx context.Context, key, query string, regex, caseSensitiv
 	}
 	out := make([]SearchMatch, len(reply.GetMatches()))
 	for i, m := range reply.GetMatches() {
-		out[i] = SearchMatch{Path: m.GetPath(), Line: m.GetLine(), Text: m.GetText()}
+		out[i] = SearchMatch{Path: m.GetPath(), Line: m.GetLine(), Text: m.GetText(), MatchStart: m.GetMatchStart(), MatchEnd: m.GetMatchEnd()}
 	}
 	return out, reply.GetTruncated(), nil
 }

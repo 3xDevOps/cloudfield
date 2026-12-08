@@ -940,7 +940,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 			t.Fatalf("find = %q, %v, %v", paths, truncated, err)
 		}
 		matches, truncated, err := p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "WORK"})
-		if err != nil || truncated || len(matches) != 1 || matches[0] != (gitengine.SearchMatch{Path: "work.txt", Line: 1, Text: "work"}) {
+		if err != nil || truncated || len(matches) != 1 || matches[0] != (gitengine.SearchMatch{Path: "work.txt", Line: 1, Text: "work", MatchEnd: 4}) {
 			t.Fatalf("search = %+v, %v, %v", matches, truncated, err)
 		}
 		if _, _, err = p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "a(", Regex: true}); !errors.Is(err, gitengine.ErrInvalidQuery) {
@@ -1125,7 +1125,7 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 		t.Fatalf("find in a stopped VM = %q, %v", paths, err)
 	}
 	matches, _, err := p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "chang"})
-	if err != nil || len(matches) != 1 || matches[0] != (gitengine.SearchMatch{Path: "README", Line: 1, Text: "changed"}) {
+	if err != nil || len(matches) != 1 || matches[0] != (gitengine.SearchMatch{Path: "README", Line: 1, Text: "changed", MatchEnd: 5}) {
 		t.Fatalf("search in a stopped VM = %+v, %v", matches, err)
 	}
 	diff, err := p.host.FileDiff(ctx, testRun, "README")

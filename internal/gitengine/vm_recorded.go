@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -79,15 +80,16 @@ func (e *Engine) recordedFilesFind(ctx context.Context, run domain.RunID) ([]str
 	if err != nil {
 		return nil, false, err
 	}
-	return e.findTree(ctx, store, tree, true)
+	paths, _, truncated, err := e.treeFiles(ctx, store, tree, true)
+	return paths, truncated, err
 }
 
-func (e *Engine) recordedFilesSearch(ctx context.Context, run domain.RunID, q SearchQuery) ([]SearchMatch, bool, error) {
+func (e *Engine) recordedFilesSearch(ctx context.Context, run domain.RunID, re *regexp.Regexp) ([]SearchMatch, bool, error) {
 	store, tree, _, err := e.recordedTrees(ctx, run)
 	if err != nil {
 		return nil, false, err
 	}
-	return e.grepTree(ctx, store, tree, q)
+	return e.searchTree(ctx, store, tree, re)
 }
 
 func (e *Engine) recordedFileDiff(ctx context.Context, run domain.RunID, path string) (Patch, error) {

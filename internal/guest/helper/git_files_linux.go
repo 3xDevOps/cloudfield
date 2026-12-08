@@ -305,7 +305,7 @@ func (s *gitService) Search(ctx context.Context, req *guestpb.SearchRequest) (*g
 	}
 	out := &guestpb.SearchReply{Matches: make([]*guestpb.SearchMatch, len(matches)), Truncated: truncated}
 	for i, m := range matches {
-		out.Matches[i] = &guestpb.SearchMatch{Path: m.Path, Line: int64(m.Line), Text: m.Text}
+		out.Matches[i] = &guestpb.SearchMatch{Path: m.Path, Line: int64(m.Line), Text: m.Text, MatchStart: int64(m.MatchStart), MatchEnd: int64(m.MatchEnd)}
 	}
 	return out, nil
 }

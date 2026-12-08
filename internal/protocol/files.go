@@ -135,7 +135,7 @@ type FilesFindResult struct {
 }
 
 // FilesSearchParams searches the files files.find lists for Query, a fixed
-// string unless Regex makes it an extended regular expression.
+// string unless Regex makes it an RE2 regular expression.
 type FilesSearchParams struct {
 	Repo          string `json:"repo,omitempty"`
 	WorkspaceID   string `json:"workspace_id"`
@@ -145,11 +145,14 @@ type FilesSearchParams struct {
 	CaseSensitive bool   `json:"case_sensitive,omitempty"`
 }
 
-// FilesSearchMatch is one matching line; Line counts from 1.
+// FilesSearchMatch is one matching line; Line counts from 1, and
+// Text[MatchStart:MatchEnd], in bytes, is the line's first match.
 type FilesSearchMatch struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Text string `json:"text"`
+	Path       string `json:"path"`
+	Line       int    `json:"line"`
+	Text       string `json:"text"`
+	MatchStart int    `json:"match_start"`
+	MatchEnd   int    `json:"match_end"`
 }
 
 // FilesSearchResult is the reply to files.search, Truncated when there

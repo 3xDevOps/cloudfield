@@ -2346,11 +2346,14 @@ func (x *SearchRequest) GetCaseSensitive() bool {
 	return false
 }
 
+// text[match_start:match_end], in bytes, is the line's first match.
 type SearchMatch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Line          int64                  `protobuf:"varint,2,opt,name=line,proto3" json:"line,omitempty"`
 	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	MatchStart    int64                  `protobuf:"varint,4,opt,name=match_start,json=matchStart,proto3" json:"match_start,omitempty"`
+	MatchEnd      int64                  `protobuf:"varint,5,opt,name=match_end,json=matchEnd,proto3" json:"match_end,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2404,6 +2407,20 @@ func (x *SearchMatch) GetText() string {
 		return x.Text
 	}
 	return ""
+}
+
+func (x *SearchMatch) GetMatchStart() int64 {
+	if x != nil {
+		return x.MatchStart
+	}
+	return 0
+}
+
+func (x *SearchMatch) GetMatchEnd() int64 {
+	if x != nil {
+		return x.MatchEnd
+	}
+	return 0
 }
 
 type SearchReply struct {
@@ -2785,11 +2802,14 @@ const file_git_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x14\n" +
 	"\x05regex\x18\x03 \x01(\bR\x05regex\x12%\n" +
-	"\x0ecase_sensitive\x18\x04 \x01(\bR\rcaseSensitive\"I\n" +
+	"\x0ecase_sensitive\x18\x04 \x01(\bR\rcaseSensitive\"\x87\x01\n" +
 	"\vSearchMatch\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x03R\x04line\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"c\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1f\n" +
+	"\vmatch_start\x18\x04 \x01(\x03R\n" +
+	"matchStart\x12\x1b\n" +
+	"\tmatch_end\x18\x05 \x01(\x03R\bmatchEnd\"c\n" +
 	"\vSearchReply\x126\n" +
 	"\amatches\x18\x01 \x03(\v2\x1c.aether.guest.v1.SearchMatchR\amatches\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"1\n" +

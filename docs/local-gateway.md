@@ -1696,7 +1696,7 @@ The dashboard also calls these methods through the same route:
 | `files.rename` | `{"workspace_id":"...","run_id":"...","from":"assets","to":"img/assets"}` | empty result |
 | `files.remove` | `{"workspace_id":"...","run_id":"...","path":"img/assets"}` | empty result |
 | `files.find` | `{"workspace_id":"...","run_id":"..."}` (`run_id` optional) | `{"paths":["README.md","src/main.go",...],"truncated":false}` |
-| `files.search` | `{"workspace_id":"...","run_id":"...","query":"TODO","regex":false,"case_sensitive":false}` (`run_id`, `regex` and `case_sensitive` optional) | `{"matches":[{"path":"src/main.go","line":12,"text":"// TODO: retry"},...],"truncated":false}` |
+| `files.search` | `{"workspace_id":"...","run_id":"...","query":"TODO","regex":false,"case_sensitive":false}` (`run_id`, `regex` and `case_sensitive` optional) | `{"matches":[{"path":"src/main.go","line":12,"text":"// TODO: retry","match_start":3,"match_end":7},...],"truncated":false}` |
 | `files.diff` | `{"run_id":"...","path":"README.md"}` | `{"patch":"...","truncated":false}` |
 | `config.roots` | `{}` | `{"roots":[{"harness":"claude","display_name":"Claude Code","path":"~/.claude","runtime_ignores":["projects/","shell-snapshots/","statsig/","todos/","file-history/","history.jsonl","daemon/","transcripts/",...],"credential_names":[".credentials.json",...]}]}` |
 | `config.tree` | `{"harness":"claude","path":"."}` (`path` may be omitted, empty, or `"."` for the root) | `{"entries":[{"name":"settings.json","kind":"file","size":1234},...]}` |
@@ -2125,19 +2125,30 @@ a whole, a symlink or a deleted file; for the base branch every file of the
 branch. Past 50,000 paths or 8 MiB of them it returns the first that fit and
 `truncated:true`.
 
-`files.search` runs `git grep` over the same files and returns each matching
-line with its path and 1-based line number. `query` is a fixed string, or an
-extended regular expression with `regex:true`; it matches regardless of case
-unless `case_sensitive:true`. Binary files are skipped. At most 1,000 lines
-come back, each cut to 400 bytes; more sets `truncated:true`. A query that is
-empty, over 1,000 bytes, or holds a newline or NUL byte answers `-32602`
-`invalid search query: ...`, as does a regular expression git refuses, with
-git's own message. A search that runs past 10 seconds answers `-32004`
-`files.search: the search took longer than 10 s; narrow the query`. For a VM
-session whose VM is not running, both answer from the last snapshot the server
-recorded, as `files.read` does, and wake nothing. A session whose VM runs a
-guest older than the server answers `-32004` with the reason and the remedy:
-close the session and relaunch it.
+`files.search` reads the files `files.find` returns: a session checkout as it
+is on disk, untracked and modified files included, and the base branch as
+committed. It returns each matching line with its path, its 1-based `line`, and
+`text`: the line without its line ending, cut to at most 400 bytes around the
+line's first match, with bytes that are not UTF-8 shown as U+FFFD.
+`text[match_start:match_end]`, counted in UTF-8 bytes, is that match. `query` is
+a fixed string, or with `regex:true` a regular expression in
+[RE2 syntax](https://github.com/google/re2/wiki/Syntax): `\d`, `\w` and `\b`
+work, backreferences and lookaround do not. It matches regardless of case,
+Unicode letters included, unless `case_sensitive:true`. A symlink, a file over
+8 MiB and a binary file (a NUL byte in its first 8,000 bytes, as git decides)
+are skipped, and a line is searched in its first 1 MiB only. Results are sorted
+by path, then line. At most 1,000 lines come back; more matching lines, or more
+files than `files.find` returns, set `truncated:true`. A query that is empty,
+over 1,000 bytes, or holds a newline or NUL byte answers `-32602`
+`invalid search query: ...`, as does a regular expression RE2 refuses, with its
+message, such as ``invalid search query: error parsing regexp: invalid escape
+sequence: `\1` ``. A search that runs past 10 seconds answers `-32004`
+`files.search: the search took longer than 10 s; narrow the query`.
+
+For a VM session whose VM is not running, both answer from the last snapshot
+the server recorded, as `files.read` does, and wake nothing. A session whose VM
+runs a guest older than the server answers `-32004` with the reason and the
+remedy: close the session and relaunch it.
 
 `config.roots`, `config.tree`, `config.read`, `config.stat`, `config.write`,
 and `config.import` always address the authenticated member's own persistent

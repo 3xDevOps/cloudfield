@@ -175,7 +175,7 @@ func (s *Server) filesSearch(ctx context.Context, member domain.MemberID, params
 	}
 	out := protocol.FilesSearchResult{Matches: make([]protocol.FilesSearchMatch, len(matches)), Truncated: truncated}
 	for i, m := range matches {
-		out.Matches[i] = protocol.FilesSearchMatch{Path: m.Path, Line: m.Line, Text: m.Text}
+		out.Matches[i] = protocol.FilesSearchMatch{Path: m.Path, Line: m.Line, Text: m.Text, MatchStart: m.MatchStart, MatchEnd: m.MatchEnd}
 	}
 	return out, nil
 }

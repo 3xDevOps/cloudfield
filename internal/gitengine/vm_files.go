@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -101,10 +102,10 @@ func (e *Engine) vmFilesFind(ctx context.Context, run domain.RunID) ([]string, b
 	return slices.Compact(paths), truncated, nil
 }
 
-func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQuery) ([]SearchMatch, bool, error) {
+func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQuery, re *regexp.Regexp) ([]SearchMatch, bool, error) {
 	g, err := e.vmGit(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) {
-		return e.recordedFilesSearch(ctx, run, q)
+		return e.recordedFilesSearch(ctx, run, re)
 	}
 	if err != nil {
 		return nil, false, err
@@ -118,10 +119,11 @@ func (e *Engine) vmFilesSearch(ctx context.Context, run domain.RunID, q SearchQu
 	}
 	matches := make([]SearchMatch, len(found))
 	for i, m := range found {
-		if !listablePath(m.Path) || len(m.Path) > maxGrepPathBytes || m.Line < 1 || len(m.Text) > maxMatchTextBytes || strings.ContainsRune(m.Text, '\n') {
+		if !listablePath(m.Path) || m.Line < 1 || len(m.Text) > maxMatchTextBytes || !utf8.ValidString(m.Text) || strings.ContainsRune(m.Text, '\n') ||
+			m.MatchStart < 0 || m.MatchStart > m.MatchEnd || m.MatchEnd > int64(len(m.Text)) {
 			return nil, false, fmt.Errorf("gitengine: session %s sent an invalid match in %q", run, m.Path)
 		}
-		matches[i] = SearchMatch{Path: m.Path, Line: int(m.Line), Text: m.Text}
+		matches[i] = SearchMatch{Path: m.Path, Line: int(m.Line), Text: m.Text, MatchStart: int(m.MatchStart), MatchEnd: int(m.MatchEnd)}
 	}
 	return matches, truncated, nil
 }

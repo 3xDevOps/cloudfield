@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -85,5 +86,28 @@ func TestAnOlderGuestSaysItCannotFindOrSearch(t *testing.T) {
 	}
 	if _, _, err := p.host.FilesSearch(ctx, testWorkspace, testRun, "", gitengine.SearchQuery{Text: "x"}); !errors.Is(err, guest.ErrGuestSearchOutdated) {
 		t.Fatalf("search on an older guest = %v, want ErrGuestSearchOutdated", err)
+	}
+}
+
+// guestWithMatch answers every Search with match.
+type guestWithMatch struct {
+	*gitService
+	match *guestpb.SearchMatch
+}
+
+func (g guestWithMatch) Search(context.Context, *guestpb.SearchRequest) (*guestpb.SearchReply, error) {
+	return &guestpb.SearchReply{Matches: []*guestpb.SearchMatch{g.match}}, nil
+}
+
+func TestTheServerRefusesAMatchOutsideItsText(t *testing.T) {
+	for _, m := range []*guestpb.SearchMatch{
+		{Path: "a.txt", Line: 1, Text: "abc", MatchStart: 1, MatchEnd: 4},
+		{Path: "a.txt", Line: 1, Text: "abc", MatchStart: 2, MatchEnd: 1},
+		{Path: "a.txt", Line: 1, Text: "abc", MatchStart: -1, MatchEnd: 1},
+	} {
+		p := newGitPair(t, func(s *gitService) guestpb.GitServer { return guestWithMatch{s, m} })
+		if _, _, err := p.host.FilesSearch(testContext(t), testWorkspace, testRun, "", gitengine.SearchQuery{Text: "b"}); err == nil || !strings.Contains(err.Error(), "sent an invalid match") {
+			t.Errorf("match %d:%d of %q = %v, want it refused", m.MatchStart, m.MatchEnd, m.Text, err)
+		}
 	}
 }

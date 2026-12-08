@@ -324,10 +324,13 @@ message SearchRequest {
   bool case_sensitive = 4;
 }
 
+// text[match_start:match_end], in bytes, is the line's first match.
 message SearchMatch {
   string path = 1;
   int64 line = 2;
   string text = 3;
+  int64 match_start = 4;
+  int64 match_end = 5;
 }
 
 message SearchReply {
