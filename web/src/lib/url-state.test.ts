@@ -16,6 +16,8 @@ describe('route in the query string', () => {
     [{ name: 'run', params: { runId: 'run_1' } }, 'run=run_1'],
     [{ name: 'run', params: { runId: 'run_1', view: 'changes' } }, 'run=run_1&view=changes'],
     [{ name: 'run', params: { runId: 'run_1', view: 'changes', main: 'trace' } }, 'run=run_1&view=changes&main=trace'],
+    [{ name: 'run', params: { runId: 'run_1', view: 'changes', repo: 'wsp_docs' } }, 'run=run_1&view=changes&repo=wsp_docs'],
+    [{ name: 'run', params: { runId: 'run_1', view: 'files', main: 'changes', repo: 'wsp_docs' } }, 'run=run_1&view=files&main=changes&repo=wsp_docs'],
     [{ name: 'run', params: { runId: 'run_1', view: 'session', agent: 'toolu_1' } }, 'run=run_1&view=session&agent=toolu_1'],
     [{ name: 'settings', params: {} }, 'page=settings'],
     [{ name: 'settings', params: { section: 'connectors' } }, 'page=settings&id=connectors'],
@@ -37,6 +39,7 @@ describe('route in the query string', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=events'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
     expect(routeFromQuery(new URLSearchParams('run=run_9&main=trace'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=files&main=board'))).toEqual({ name: 'run', params: { runId: 'run_9', view: 'files' } })
+    expect(routeFromQuery(new URLSearchParams('run=run_9&view=files&repo=wsp_docs'))).toEqual({ name: 'run', params: { runId: 'run_9', view: 'files' } })
   })
 
   it('keeps every other query parameter and the hash', () => {
