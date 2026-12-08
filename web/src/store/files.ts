@@ -52,7 +52,14 @@ export interface HomeFileTab {
   label: string
 }
 
-export type FileTab = WorkspaceFileTab | HomeFileTab
+/** `preview`: a single click in the tree opened it, and the next one takes its place until it is pinned. */
+export type FileTab = (WorkspaceFileTab | HomeFileTab) & { preview?: boolean }
+
+/** The open tabs a member left on this browser; drafts are never kept. */
+export interface SavedFileTabs {
+  tabs: FileTab[]
+  active: string | null
+}
 
 export interface FilesSlice {
   trees: Record<string, FileTreeState>
@@ -62,6 +69,8 @@ export interface FilesSlice {
   /** files.find answers, by the cache key of their location's root. */
   pathLists: Record<string, FilesFindResult>
   fileTabs: FileTab[]
+  /** Each member's tabs on this browser, by identity key. */
+  savedFileTabs: Record<string, SavedFileTabs>
   activeFileKey: string | null
   /** Every move and delete of a path since the last identity change. */
   pathMoves: PathMove[]
@@ -86,11 +95,16 @@ export interface FilesSlice {
    * their documents, drafts and listings. */
   dropPath: (key: string) => void
   setDocument: (key: string, patch: FileDocumentState) => void
+  /** Drops one cached document, so its editor reads it again. */
+  invalidateDocument: (key: string) => void
   setPathList: (key: string, list: FilesFindResult) => void
   setDraft: (key: string, patch: Partial<FileDraftState> & { content: string }) => void
   updateDraft: (key: string, content: string) => void
   clearDraft: (key: string) => void
-  openFileTab: (tab: FileTab) => void
+  /** A new `preview` tab takes the place of its location's previous preview;
+   * `preview` false pins the tab, and left out keeps an open tab as it is. */
+  openFileTab: (tab: FileTab, preview?: boolean) => void
+  pinFileTab: (key: string) => void
   closeFileTab: (key: string) => void
   setActiveFileKey: (key: string | null) => void
   markDraftSaved: (
@@ -127,6 +141,22 @@ function keyAt(source: string, path: string): string {
   const [workspaceID = '', runID = '', repo] = source.split('\u0000')
   return filesKey(workspaceID, runID, path, repo)
 }
+
+/** Tabs the store can show: an entry of `value` with no usable tab list is dropped. */
+export function normalizeSavedFileTabs(value: unknown): Record<string, SavedFileTabs> {
+  if (!value || typeof value !== 'object') return {}
+  const text = (field: unknown) => typeof field === 'string'
+  const usable = (tab: Partial<WorkspaceFileTab> | Partial<HomeFileTab> | null) =>
+    !!tab && text(tab.key) && text(tab.path) && text(tab.label) && (tab.kind === 'home' || (tab.kind === 'workspace' && text(tab.workspaceID) && text(tab.runID)))
+  return Object.fromEntries(Object.entries(value).flatMap(([who, saved]: [string, Partial<SavedFileTabs> | null]) => {
+    if (!Array.isArray(saved?.tabs)) return []
+    const tabs = saved.tabs.filter(usable)
+    return [[who, { tabs, active: tabs.some((tab) => tab.key === saved.active) ? saved.active! : null }]]
+  }))
+}
+
+const unpinned = (tabs: FileTab[], key: string) =>
+  tabs.some((tab) => tab.key === key && tab.preview) ? tabs.map((tab) => (tab.key === key ? { ...tab, preview: undefined } : tab)) : tabs
 
 function belongsToRun(key: string, runID: string): boolean {
   return !key.startsWith(homePrefix) && key.split('\u0000', 3)[1] === runID
@@ -207,6 +237,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
   fileDiffs: {},
   pathLists: {},
   fileTabs: [],
+  savedFileTabs: {},
   activeFileKey: null,
   pathMoves: [],
   filesEpoch: 0,
@@ -246,6 +277,13 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
         },
       },
     })),
+  invalidateDocument: (key) =>
+    set((s) => {
+      if (!s.documents[key]) return s
+      const documents = { ...s.documents }
+      delete documents[key]
+      return { documents }
+    }),
   setPathList: (key, list) => set((s) => ({ pathLists: { ...s.pathLists, [key]: list } })),
   setDraft: (key, patch) =>
     set((s) => {
@@ -262,7 +300,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
             baseRevision,
             saving: patch.saving ?? previous?.saving,
             conflict: patch.conflict ?? previous?.conflict,
-            error: patch.error ?? previous?.error,
+            error: 'error' in patch ? patch.error : previous?.error,
           },
         },
       }
@@ -288,6 +326,8 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
         return { drafts }
       }
       return {
+        // Editing pins a preview tab.
+        fileTabs: unpinned(s.fileTabs, key),
         drafts: {
           ...s.drafts,
           [key]: {
@@ -308,13 +348,15 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
       delete drafts[key]
       return { drafts }
     }),
-  openFileTab: (tab) =>
-    set((s) => ({
-      fileTabs: s.fileTabs.some((current) => current.key === tab.key)
-        ? s.fileTabs.map((current) => (current.key === tab.key ? tab : current))
-        : [...s.fileTabs, tab],
-      activeFileKey: tab.key,
-    })),
+  openFileTab: (tab, preview) =>
+    set((s) => {
+      const open = s.fileTabs.find((current) => current.key === tab.key)
+      const replaced = !open && preview ? s.fileTabs.find((current) => current.preview && locate(current.key).source === locate(tab.key).source) : undefined
+      const next: FileTab = { ...tab, preview: (open && preview !== false ? open.preview : preview) || undefined }
+      const at = open ?? replaced
+      return { fileTabs: at ? s.fileTabs.map((current) => (current === at ? next : current)) : [...s.fileTabs, next], activeFileKey: tab.key }
+    }),
+  pinFileTab: (key) => set((s) => ({ fileTabs: unpinned(s.fileTabs, key) })),
   closeFileTab: (key) =>
     set((s) => {
       const fileTabs = s.fileTabs.filter((tab) => tab.key !== key)

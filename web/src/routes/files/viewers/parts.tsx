@@ -1,19 +1,24 @@
-import type { ReactNode } from 'react'
+import { createContext, type ReactNode, useContext } from 'react'
+import { createPortal } from 'react-dom'
 import { Download, File, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { formatBytes } from '@/lib/format'
 import { baseName } from '@/routes/files/sources'
 
+/** Where the editor header keeps the open viewer's controls. */
+export const ViewerSlot = createContext<HTMLElement | null>(null)
+
+/** The viewer's own controls, drawn in the editor header's path row. */
 export function ViewerBar({ children, onReload, onDownload }: { children?: ReactNode; onReload?: () => void; onDownload?: () => void }) {
-  return (
-    <div className="flex min-h-9 min-w-0 shrink-0 items-center gap-2 border-b border-seam px-2 py-1 coarse:min-h-13">
+  const slot = useContext(ViewerSlot)
+  return slot && createPortal(
+    <>
       {children}
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">
-        {onReload && <Button variant="ghost" size="icon-sm" label="Reload" onClick={onReload}><RefreshCw /></Button>}
-        {onDownload && <Button variant="ghost" size="icon-sm" label="Download" onClick={onDownload}><Download /></Button>}
-      </div>
-    </div>
+      {onReload && <Button variant="ghost" size="icon-sm" label="Reload" onClick={onReload}><RefreshCw /></Button>}
+      {onDownload && <Button variant="ghost" size="icon-sm" label="Download" onClick={onDownload}><Download /></Button>}
+    </>,
+    slot,
   )
 }
 

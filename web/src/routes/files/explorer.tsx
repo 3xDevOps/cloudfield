@@ -232,8 +232,9 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
         if (event.shiftKey) return explorer.select(path, 'range')
         explorer.select(path)
         if (dir) expansion.set(ops.key(path), !expanded)
-        else if (!link) explorer.open(path)
+        else if (!link) explorer.open(path, null, true)
       }}
+      onDoubleClick={() => !dir && !link && explorer.open(path, null, false)}
       onContextMenu={(event) => {
         event.preventDefault()
         if (!selected.has(path)) explorer.select(path)

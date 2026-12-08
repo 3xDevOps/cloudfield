@@ -7561,6 +7561,7 @@ each session, scoped to that session's checkout: see
 | `pane.tsx` | `FilesPane`, the tree or Search beside the editor or the empty pane, its keys, and `closeTab` |
 | `quick-open.tsx` | `QuickOpen`, **Go to file**, and `rankPaths` |
 | `search.tsx` | `FileSearch`, find in files, and `byteRange` |
+| `compare.tsx` | `Compare`, the file on disk beside unsaved edits |
 
 `ScopePicker` is a searchable `Command` list in a `Popover`, labelled
 **Location**: **My files** under **Personal**, described as **Private to
@@ -7600,16 +7601,41 @@ writes are always for the calling member and need the launch permission. A
 text file the member may read but not change shows **Read-only** in place of
 the action. The header names a home file as `~/<path>`.
 
+The editor's header is two rows. The first holds the open files' tabs, after
+the narrow layout's **Files** button. The second holds the path, its folders
+muted and the name in the text colour, cut from the left when it does not
+fit, and on its right the open file's controls: the viewer's (below), **File**
+and **Changes vs base** for a session file, **Find and replace** while the
+text editor shows, **Read-only**, and the save action. The controls wrap
+under the path rather than overflow a narrow pane.
+
 Saves are explicit (**Save**, **Commit to <branch>…**, or Ctrl/Cmd-S, which
 opens the same commit dialog for a base file); there is no autosave or
-force-save. A tab closes from its ×, a middle click, or Delete
-while it has focus. Open tabs and dirty drafts live in memory and survive
-route changes and reconnects to the same identity. A different authenticated
-member or server clears them. The browser warns before unloading dirty buffers.
-The revision is the SHA-256 of the complete bytes read. A failed or stale save
-keeps the draft and its error. On a conflict, **Reload from server** replaces
-the document and discards that draft. **Discard edits** restores the last
-successfully loaded or saved content without fetching.
+force-save. The save action shows only while the file has unsaved edits,
+and the tab then carries a dot. A tab closes from its ×, a middle click, or
+Delete while it has focus. A file opened with a single click in the tree is
+a preview tab, its name in italics: the next file opened with a single click
+takes its place. A double click on the row or the tab, or an edit, keeps it.
+A file opened from **Go to file**, Search, a link or a row's **Open** opens
+kept. Open tabs and the active one are kept in the browser per member
+(`savedFileTabs`), without the tabs of sessions that have ended, and come
+back after a reload. Drafts live in memory only and survive route changes
+and reconnects to the same identity. A different authenticated member or
+server clears them. The browser warns before unloading dirty buffers. The
+revision is the SHA-256 of the complete bytes read. A failed save keeps the
+draft and shows its error.
+
+A file that changed on disk is read again (below). With no unsaved edits the
+editor shows the new content and says nothing. With unsaved edits, or after
+a save the server refused because the file moved past the draft's revision,
+the editor keeps the draft and shows **This file changed on disk.**, with
+the server's refusal under it, and the save action gives way to three
+buttons. **Compare** shows the file on disk, read-only, beside the draft,
+which stays editable (`@codemirror/merge`); below 640px the two share one
+column, the lines on disk shown inline above the draft's. **Keep mine**
+saves the draft over the newer revision. **Load theirs** asks first, then
+discards the draft and shows the file on disk.
+
 All sessions the member launches and their Environment mount one shared
 read-write persistent HOME, so uploaded configuration and saves are
 visible to active and future sessions; a tool may need to reload. Files edits
@@ -7876,7 +7902,7 @@ keeps the list in the store (`pathLists`); **Refresh** and a `run.diff` drop
 it, so the next open asks again. `rankPaths` keeps paths whose letters hold
 the query in order, scores letters in the file name over the folder, runs
 of letters and starts of words, and shows the best 50 with the matched
-letters in the accent. Enter opens the file; Escape closes and
+letters in the accent. Enter opens the file as a kept tab; Escape closes and
 returns focus. A list the server cut says **Partial list: the server sent
 only the first N files.**; 50,000 paths rank in tens of milliseconds.
 
@@ -7886,7 +7912,7 @@ with **Match case** and **Regex** toggles. A search runs on Enter and after a
 answer is dropped. Matches are grouped by file, under its name, its folder
 muted and a count, one row per line with its number and the match marked,
 cut around the match when the line is long. Up and Down move between the
-field and the rows; Enter or a click opens the file and selects
+field and the rows; Enter or a click opens the file as a kept tab and selects
 the match, through Source for a preview kind. `byteRange` turns the server's
 UTF-8 byte offsets into string positions. The line under the field says
 **N results in M files**, **No results.** or the server's error as it is,
@@ -7930,8 +7956,9 @@ base branch, `home.download` for My files. A byte file is never sent through
 files skips it, and **Reload** reads it again. Its object URL is made in an
 effect and revoked when the file closes or its bytes change.
 
-A slim bar above the content holds **Preview** and **Source**, **Reload**
-for byte files, and **Download** where `ops.can.download` allows it (not in
+The header's path row holds the viewer's controls: **Preview** and
+**Source**, a picture's **Fit** and **100%**, **Reload** for byte files, and
+**Download** where `ops.can.download` allows it (not in
 the Android app, which saves no blob downloads). A preview kind opens in
 **Preview**, or in **Source** when a link opened it at a line, when it is
 empty, when it has unsaved edits, or when it is Markdown over 32 KiB

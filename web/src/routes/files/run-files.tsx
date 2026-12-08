@@ -47,9 +47,9 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   const holds = (key: string | null | undefined) => tabs.find((tab) => sourceKey(tab, tab.path) === key)
   const selection = holds(activeFileKey) ?? holds(lastSelected.get(run.id)) ?? tabs.at(-1) ?? null
 
-  const open = (path: string, target?: FileTarget | null, from: FileSource = source) => {
+  const open = (path: string, target?: FileTarget | null, preview?: boolean, from: FileSource = source) => {
     const key = sourceKey(from, path)
-    openFileTab(fileTabFromSource(from, path, key))
+    openFileTab(fileTabFromSource(from, path, key), preview)
     setMode('file')
     setBrowsing(false)
     setReveal(target ? { key, target } : null)
@@ -66,7 +66,7 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   const selectTab = (tab: FileSource, path: string) => {
     if (tab.kind !== 'workspace') return
     setRepoID(tab.repo ?? '')
-    open(path, null, tab)
+    open(path, null, undefined, tab)
   }
 
   const key = selection && sourceKey(selection, selection.path)

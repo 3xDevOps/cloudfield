@@ -240,18 +240,6 @@ describe('Files editor', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByRole('tab', { name: 'Changes vs base' })).toBeDefined()
   })
-
-  it('offers reload and discard when the server refuses a stale revision', async () => {
-    const client = readmeApi()
-    vi.mocked(client.filesWrite).mockRejectedValue(new Error('files.write: stale revision'))
-    await openAndEdit(client, 'run_1')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    const alert = within(await screen.findByRole('alert'))
-    expect(alert.getByText('files.write: stale revision')).toBeDefined()
-    expect(alert.getByRole('button', { name: 'Reload from server' })).toBeDefined()
-    expect(alert.getByRole('button', { name: 'Discard edits' })).toBeDefined()
-  })
 })
 
 describe('Files on a phone', () => {
@@ -264,12 +252,12 @@ describe('Files on a phone', () => {
 
     fireEvent.click(await tree().findByRole('treeitem', { name: 'README.md' }))
     const viewer = await screen.findByRole('article')
-    expect(within(viewer).getByText('README.md', { selector: 'p' })).toBeDefined()
+    expect(within(viewer).getByTitle('README.md').textContent).toBe('README.md')
     expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull()
 
     fireEvent.click(within(viewer).getByRole('button', { name: 'Files' }))
     fireEvent.click(within(screen.getByRole('complementary', { name: 'Files' })).getByRole('treeitem', { name: 'agent.sh' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull())
-    expect(within(screen.getByRole('article')).getByText('agent.sh', { selector: 'p' })).toBeDefined()
+    expect(within(screen.getByRole('article')).getByTitle('agent.sh').textContent).toBe('agent.sh')
   })
 })

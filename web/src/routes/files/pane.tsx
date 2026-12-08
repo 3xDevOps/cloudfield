@@ -110,7 +110,7 @@ export function FilesPane({
           )}
           <div hidden={searches && side === 'search'} className="flex min-h-0 flex-1 flex-col overflow-y-auto">{tree}</div>
           {searches && (
-            <FileSearch ops={explorer.ops} hidden={side !== 'search'} input={query} onOpen={(target) => explorer.open(target.path, target)} />
+            <FileSearch ops={explorer.ops} hidden={side !== 'search'} input={query} onOpen={(target) => explorer.open(target.path, target, false)} />
           )}
           {!narrow && <TransferStatus />}
         </aside>
@@ -123,7 +123,7 @@ export function FilesPane({
         )}
       </div>
       {narrow && <TransferStatus />}
-      {searches && <QuickOpen open={finding} onOpenChange={setFinding} ops={explorer.ops} onOpen={(path) => explorer.open(path, { path })} />}
+      {searches && <QuickOpen open={finding} onOpenChange={setFinding} ops={explorer.ops} onOpen={(path) => explorer.open(path, { path }, false)} />}
     </div>
   )
 }

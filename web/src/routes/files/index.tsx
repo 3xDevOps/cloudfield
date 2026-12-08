@@ -89,10 +89,10 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
     if (params.home) useStore.getState().navigate('files')
   }
 
-  const select = (source: FileSource, path: string, target?: FileTarget | null) => {
+  const select = (source: FileSource, path: string, target?: FileTarget | null, preview?: boolean) => {
     const key = sourceKey(source, path)
     pick(scopeID(source))
-    openFileTab(fileTabFromSource(source, path, key))
+    openFileTab(fileTabFromSource(source, path, key), preview)
     setMode('file')
     setBrowsing(false)
     setReveal(target ? { key, target } : null)
@@ -102,7 +102,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
 
   return (
     <TreeExpansion reveal={selection}>
-      <ExplorerProvider key={identityKey} ops={ops} onOpen={(path, target) => select(scope.source, path, target)}>
+      <ExplorerProvider key={identityKey} ops={ops} onOpen={(path, target, preview) => select(scope.source, path, target, preview)}>
         <div className="flex h-full min-h-0 min-w-0 flex-col">
           <ViewHeader title="Files" />
           <FilesPane

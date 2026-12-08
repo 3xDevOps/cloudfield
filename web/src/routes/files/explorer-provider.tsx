@@ -17,8 +17,8 @@ import type { FileTreeState } from '@/store/files'
 /** What the tree's inline field is naming: a new entry in `parent`, or `path`. */
 type Naming = { kind: 'file' | 'dir'; parent: string } | { kind: 'rename'; path: string }
 
-/** Opens a file of the scope, at `target` when given. */
-export type OpenFile = (path: string, target?: FileTarget | null) => void
+/** Opens a file of the scope, at `target` when given; `preview` as in `openFileTab`. */
+export type OpenFile = (path: string, target?: FileTarget | null, preview?: boolean) => void
 
 /** A row's entry; `pending` marks a session folder no file has been written into yet. */
 export type Entry = Item & { pending?: boolean }

@@ -289,7 +289,7 @@ describe('Naming', () => {
     await userEvent.clear(field)
     await userEvent.type(field, 'ideas.md{Enter}')
     await waitFor(() => expect(client.homeWrite).toHaveBeenCalledWith({ path: 'notes/ideas.md', content: '', revision: '' }))
-    expect(within(await screen.findByRole('article')).getByText('~/notes/ideas.md', { selector: 'p' })).toBeDefined()
+    expect(within(await screen.findByRole('article')).getByTitle('~/notes/ideas.md').textContent).toBe('~/notes/ideas.md')
     expect(tree().queryByRole('textbox')).toBeNull()
   })
 
