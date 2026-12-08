@@ -4092,8 +4092,8 @@ order:
 6. The panel switches, which become one **Panels** menu button.
 7. The account line on another member's account or a login billed per
    use, which then truncates to what the row has left; under 800px, where
-   the **Billed per use** badge names who pays instead, the badge keeps
-   only its coins, with the same tooltip and accessible name.
+   the per-use badge ("Per use · yours") names who pays instead, the badge
+   keeps only its coins, with the same tooltip and accessible name.
 
 What is folded is always the first parts in that order. A part's room is how
 much the row's content, all but the reason, narrowed when it folded; a folded
