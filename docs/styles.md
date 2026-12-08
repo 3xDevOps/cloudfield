@@ -293,7 +293,10 @@ The other primitives with motion or a fixed size:
   without one it only draws, for a parent that carries the role. With no
   `value` the fill is a third of the track sweeping across it
   (`animate-progress-sweep`, 1.4s), for work with no known progress; under
-  reduced motion it fills the track at `--opacity-muted`.
+  reduced motion it fills the track at `--opacity-muted`. A caller that
+  sets a new value every frame passes `transition-none` in
+  `fillClassName`: each new value restarts the glide, so the fill stays
+  near empty.
 - `DropZone` is a dashed `rounded-panel` button that opens a chooser through
   `onBrowse` and takes dragged files through `onFiles`; its border turns
   `border-control` on hover and `border-accent` over `bg-accent-soft` while a

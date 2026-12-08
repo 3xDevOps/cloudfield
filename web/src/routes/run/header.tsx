@@ -591,7 +591,7 @@ export function RunHeader({
             value={reducedMotion ? 1 : agent.takeover.holderProgress}
             max={1}
             className="absolute inset-x-0 bottom-0 h-0.5 rounded-none bg-transparent"
-            fillClassName="rounded-none bg-state-failed"
+            fillClassName="rounded-none bg-state-failed transition-none"
           />
         )}
       </header>
