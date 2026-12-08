@@ -138,6 +138,8 @@ import {
   FileVideoCamera as LucideFileVideoCamera,
   FileAudio as LucideFileAudio,
   FileSpreadsheet as LucideFileSpreadsheet,
+  CaseSensitive as LucideCaseSensitive,
+  Regex as LucideRegex,
   FileJson as LucideFileJson,
   FileArchive as LucideFileArchive,
   FilePlus as LucideFilePlus,
@@ -213,6 +215,8 @@ export const FileImage = icon(LucideFileImage)
 export const FileVideo = icon(LucideFileVideoCamera)
 export const FileAudio = icon(LucideFileAudio)
 export const FileSpreadsheet = icon(LucideFileSpreadsheet)
+export const CaseSensitive = icon(LucideCaseSensitive)
+export const Regex = icon(LucideRegex)
 export const FileJson = icon(LucideFileJson)
 export const FileArchive = icon(LucideFileArchive)
 export const FilePlus = icon(LucideFilePlus)

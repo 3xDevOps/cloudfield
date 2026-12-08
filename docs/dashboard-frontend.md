@@ -7529,7 +7529,7 @@ added a team memory note" for a session's write or outcome.
 ## Files
 
 `src/routes/files/` is the Files explorer and editor. The location picker at
-the top of the route chooses what the explorer shows: **My files**, the
+the top of the tree column chooses what the explorer shows: **My files**, the
 authenticated member's whole persistent home ([My files](#my-files)), then
 each visible workspace's base branch and live session checkouts.
 `files.tree`, `files.read`, `files.write`, `files.diff`, `files.upload`,
@@ -7558,7 +7558,9 @@ each session, scoped to that session's checkout: see
 | `zip.ts` | `zipItems`, a zip built in the browser |
 | `transfer-status.tsx` | `TransferStatus`, the line under the pane |
 | `file-icon.tsx` | `FileIcon`, an icon per file type |
-| `pane.tsx` | `FilesPane`, the tree beside the editor or the empty pane, and `closeTab` |
+| `pane.tsx` | `FilesPane`, the tree or Search beside the editor or the empty pane, its keys, and `closeTab` |
+| `quick-open.tsx` | `QuickOpen`, **Go to file**, and `rankPaths` |
+| `search.tsx` | `FileSearch`, find in files, and `byteRange` |
 
 `ScopePicker` is a searchable `Command` list in a `Popover`, labelled
 **Location**: **My files** under **Personal**, described as **Private to
@@ -7859,8 +7861,37 @@ that is not a file is never styled and does nothing when clicked. Until a
 path's directory has been listed it has no link style and cannot be reached
 with Tab; the tree is the keyboard's way to any file.
 
-There is no file finder: `files.tree` lists one directory. The dashboard does
-not yet use `files.find`, which lists a whole checkout, or `files.search`.
+### Go to file and Search
+
+A server that lists `file-search` in `server.info` features, through a
+gateway that lists `files.search` in its capability methods, can list and
+search a whole session checkout or base branch: `files.find` and
+`files.search` ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+There, above the tree, sit **Go to file**, a search-field-shaped button, and
+a **Files** | **Search** switch. **My files** has neither.
+
+**Go to file**, or Ctrl/Cmd-P while focus is anywhere in Files, opens a
+command palette over the page. It calls `files.find` once per location and
+keeps the list in the store (`pathLists`); **Refresh** and a `run.diff` drop
+it, so the next open asks again. `rankPaths` keeps paths whose letters hold
+the query in order, scores letters in the file name over the folder, runs
+of letters and starts of words, and shows the best 50 with the matched
+letters in the accent. Enter opens the file; Escape closes and
+returns focus. A list the server cut says **Partial list: the server sent
+only the first N files.**; 50,000 paths rank in tens of milliseconds.
+
+**Search**, or Ctrl/Cmd-Shift-F, puts a search field in place of the tree,
+with **Match case** and **Regex** toggles. A search runs on Enter and after a
+300ms pause in typing; a newer search aborts the one in flight and an older
+answer is dropped. Matches are grouped by file, under its name, its folder
+muted and a count, one row per line with its number and the match marked,
+cut around the match when the line is long. Up and Down move between the
+field and the rows; Enter or a click opens the file and selects
+the match, through Source for a preview kind. `byteRange` turns the server's
+UTF-8 byte offsets into string positions. The line under the field says
+**N results in M files**, **No results.** or the server's error as it is,
+such as an invalid regular expression; a cut answer adds **Showing the first
+N matches. Narrow the search to see the rest.**
 
 ### My files
 
@@ -10534,7 +10565,9 @@ Apple platforms and Ctrl elsewhere; a space separates the two presses of a
 sequence). The table drives the handlers, the tooltips (`shortcutLabel(id)`)
 and the shortcuts dialog (`?`, or **Keyboard shortcuts** in the sidebar footer
 menu), which groups it by scope and adds the keys a focused tab strip,
-splitter, Changes line or terminal owns itself. `keybindings.test.ts` fails when two
+splitter, Changes line, Files or terminal owns itself. Files answers
+Ctrl/Cmd-P (**Go to file**) and Ctrl/Cmd-Shift-F (**Search**) only while focus
+is inside it, so a session's other tiles keep those keys. `keybindings.test.ts` fails when two
 bindings in overlapping scopes share keys, or one begins the other's sequence.
 
 | Key | Scope | What it does |

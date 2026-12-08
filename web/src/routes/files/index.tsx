@@ -7,6 +7,7 @@ import type { ViewerMode } from '@/routes/files/editor'
 import { Explorer } from '@/routes/files/explorer'
 import { ExplorerProvider } from '@/routes/files/explorer-provider'
 import { type Scope, scopeID, ScopePicker } from '@/routes/files/explorer-scope'
+import type { FileTarget } from '@/routes/files/paths'
 import { touchedPaths, TreeExpansion } from '@/routes/files/explorer-state'
 import { FileEditor } from '@/routes/files/lazy-editor'
 import { useFileOps } from '@/routes/files/ops'
@@ -33,6 +34,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
   const capabilities = useCapability()
   const [mode, setMode] = useState<ViewerMode>('file')
   const [browsing, setBrowsing] = useState(false)
+  const [reveal, setReveal] = useState<{ key: string; target: FileTarget } | null>(null)
 
   useEffect(() => {
     setBrowsing(false)
@@ -87,32 +89,30 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
     if (params.home) useStore.getState().navigate('files')
   }
 
-  const select = (source: FileSource, path: string) => {
+  const select = (source: FileSource, path: string, target?: FileTarget | null) => {
+    const key = sourceKey(source, path)
     pick(scopeID(source))
-    openFileTab(fileTabFromSource(source, path, sourceKey(source, path)))
+    openFileTab(fileTabFromSource(source, path, key))
     setMode('file')
     setBrowsing(false)
+    setReveal(target ? { key, target } : null)
   }
 
   if (!scope) return null
 
-  const tree = (
-    <>
-      {scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />}
-      <Explorer
-        openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
-        touched={scope.source.kind === 'workspace' && scope.source.runID ? touchedPaths(scope.source.runID) : undefined}
-      />
-    </>
-  )
-
   return (
     <TreeExpansion reveal={selection}>
-      <ExplorerProvider key={identityKey} ops={ops} onOpen={(path) => select(scope.source, path)}>
+      <ExplorerProvider key={identityKey} ops={ops} onOpen={(path, target) => select(scope.source, path, target)}>
         <div className="flex h-full min-h-0 min-w-0 flex-col">
           <ViewHeader title="Files" />
           <FilesPane
-            tree={tree}
+            location={scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />}
+            tree={
+              <Explorer
+                openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
+                touched={scope.source.kind === 'workspace' && scope.source.runID ? touchedPaths(scope.source.runID) : undefined}
+              />
+            }
             open={selection}
             browsing={browsing}
             onBrowsing={setBrowsing}
@@ -127,6 +127,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
                   if (closeTab(tab, tabs)) setMode('file')
                 }}
                 onBrowse={browse}
+                reveal={reveal?.key === sourceKey(selection, selection.path) ? reveal.target : null}
                 client={client}
                 epoch={filesEpoch}
               />

@@ -46,7 +46,7 @@ export const editorHighlight = HighlightStyle.define([
   { tag: tags.strikethrough, textDecoration: 'line-through' },
 ])
 
-const editorTheme = EditorView.theme({
+export const editorTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12px', backgroundColor: 'var(--canvas)', color: 'var(--text)' },
   '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-code)' },
   '.cm-content': { padding: '8px 0', minHeight: '100%' },
@@ -54,7 +54,9 @@ const editorTheme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-muted)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
-  '.cm-activeLine': { backgroundColor: 'var(--hover)' },
+  // Line backgrounds paint over the selection layer, so they let it show through.
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
+  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   '.cm-line.cm-marked-line': { backgroundColor: 'var(--selection)' },
   '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)', borderColor: 'var(--seam)' },
   '@media (pointer: coarse)': {
@@ -70,7 +72,7 @@ const editorTheme = EditorView.theme({
   },
 })
 
-const markAt = StateEffect.define<number>()
+const markAt = StateEffect.define<number | null>()
 const lineMark = Decoration.line({ class: 'cm-marked-line' })
 
 /** The start of the line a link opened the file at. It follows edits. */
@@ -201,14 +203,19 @@ export function EditableDocument({
   }, [mounted, path])
 
   useEffect(() => {
-    if (!mounted || !reveal?.line) return
-    const { doc } = mounted.state
-    const line = doc.line(Math.min(reveal.line, doc.lines))
-    const anchor = Math.min(line.from + Math.max(reveal.column ?? 1, 1) - 1, line.to)
-    mounted.dispatch({
-      selection: { anchor },
-      effects: [markAt.of(line.from), EditorView.scrollIntoView(anchor, { y: 'center' })],
-    })
+    if (!mounted || !reveal) return
+    if (reveal.line) {
+      const { doc } = mounted.state
+      const line = doc.line(Math.min(reveal.line, doc.lines))
+      // The server cuts a long line around its match, so the match is found through the cut.
+      const cut = reveal.match ? line.text.indexOf(reveal.match.text) : -1
+      const anchor = cut >= 0 ? line.from + cut + reveal.match!.start : Math.min(line.from + Math.max(reveal.column ?? 1, 1) - 1, line.to)
+      mounted.dispatch({
+        selection: { anchor, head: cut >= 0 ? line.from + cut + reveal.match!.end : anchor },
+        effects: [markAt.of(cut >= 0 ? null : line.from), EditorView.scrollIntoView(anchor, { y: 'center' })],
+      })
+    }
+    mounted.focus()
   }, [mounted, reveal])
 
   if (!document || document.loading) return <Notice>Loading file…</Notice>

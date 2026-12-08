@@ -1,4 +1,4 @@
-import type { FileRead, FileTreeEntry } from '@/lib/types'
+import type { FileRead, FilesFindResult, FileTreeEntry } from '@/lib/types'
 import type { SliceCreator } from '@/store/slice'
 
 export interface FileTreeState {
@@ -59,6 +59,8 @@ export interface FilesSlice {
   documents: Record<string, FileDocumentState>
   drafts: Record<string, FileDraftState>
   fileDiffs: Record<string, FileDiffState>
+  /** files.find answers, by the cache key of their location's root. */
+  pathLists: Record<string, FilesFindResult>
   fileTabs: FileTab[]
   activeFileKey: string | null
   /** Every move and delete of a path since the last identity change. */
@@ -84,6 +86,7 @@ export interface FilesSlice {
    * their documents, drafts and listings. */
   dropPath: (key: string) => void
   setDocument: (key: string, patch: FileDocumentState) => void
+  setPathList: (key: string, list: FilesFindResult) => void
   setDraft: (key: string, patch: Partial<FileDraftState> & { content: string }) => void
   updateDraft: (key: string, content: string) => void
   clearDraft: (key: string) => void
@@ -202,6 +205,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
   documents: {},
   drafts: {},
   fileDiffs: {},
+  pathLists: {},
   fileTabs: [],
   activeFileKey: null,
   pathMoves: [],
@@ -219,7 +223,10 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
       return { trees }
     }),
   refreshTrees: (prefix) =>
-    set((s) => ({ trees: Object.fromEntries(Object.entries(s.trees).filter(([key]) => !key.startsWith(prefix))) })),
+    set((s) => ({
+      trees: Object.fromEntries(Object.entries(s.trees).filter(([key]) => !key.startsWith(prefix))),
+      pathLists: Object.fromEntries(Object.entries(s.pathLists).filter(([key]) => !key.startsWith(prefix))),
+    })),
   movePath: (from, to) => set((s) => relocatePath(s, from, to)),
   dropPath: (key) => set((s) => relocatePath(s, key)),
   setDocument: (key, patch) =>
@@ -239,6 +246,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
         },
       },
     })),
+  setPathList: (key, list) => set((s) => ({ pathLists: { ...s.pathLists, [key]: list } })),
   setDraft: (key, patch) =>
     set((s) => {
       const document = s.documents[key]
@@ -364,6 +372,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
       trees: withoutRun(s.trees, runID),
       documents: withoutRun(s.documents, runID),
       fileDiffs: withoutRun(s.fileDiffs, runID),
+      pathLists: withoutRun(s.pathLists, runID),
       filesEpoch: s.filesEpoch + 1,
     })),
   resetFiles: () =>
@@ -372,6 +381,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
       documents: {},
       drafts: {},
       fileDiffs: {},
+      pathLists: {},
       fileTabs: [],
       activeFileKey: null,
       pathMoves: [],

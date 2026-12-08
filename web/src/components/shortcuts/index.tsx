@@ -71,6 +71,14 @@ const localGroups = (assistant: boolean): { name: string; entries: [string, stri
     ],
   },
   {
+    name: 'Files (while focus is in Files)',
+    entries: [
+      [formatKeys('$mod+P'), 'Go to a file by its name'],
+      [formatKeys('$mod+Shift+F'), 'Find text in every file of the location'],
+      [formatKeys('$mod+S'), 'Save the open file'],
+    ],
+  },
+  {
     name: 'Terminal (in the terminal that has focus)',
     entries: [
       ['Copy', 'Ctrl+Shift+C - a plain Ctrl+C copies too when text is selected'],

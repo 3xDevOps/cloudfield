@@ -7,6 +7,7 @@ import { errorSentence } from '@/lib/format'
 import { DeleteDialog, MoveDialog, ReplaceDialog } from '@/routes/files/dialogs'
 import { useExpansion } from '@/routes/files/explorer-state'
 import type { FileOps } from '@/routes/files/ops'
+import type { FileTarget } from '@/routes/files/paths'
 import { baseName, childPath, parentPath } from '@/routes/files/sources'
 import { droppedUploads, useTransfers } from '@/routes/files/transfers'
 import type { Item } from '@/routes/files/zip'
@@ -15,6 +16,9 @@ import type { FileTreeState } from '@/store/files'
 
 /** What the tree's inline field is naming: a new entry in `parent`, or `path`. */
 type Naming = { kind: 'file' | 'dir'; parent: string } | { kind: 'rename'; path: string }
+
+/** Opens a file of the scope, at `target` when given. */
+export type OpenFile = (path: string, target?: FileTarget | null) => void
 
 /** A row's entry; `pending` marks a session folder no file has been written into yet. */
 export type Entry = Item & { pending?: boolean }
@@ -37,7 +41,7 @@ const topmost = (paths: string[]) => paths.filter((path) => !paths.some((other) 
 
 const named = (paths: string[]) => (paths.length === 1 ? baseName(paths[0]!) : `${paths.length} items`)
 
-function useExplorerState(ops: FileOps, onOpen: (path: string) => void) {
+function useExplorerState(ops: FileOps, onOpen: OpenFile) {
   const scope = ops.key('')
   const expansion = useExpansion()
   const transfers = useTransfers()
@@ -375,7 +379,7 @@ export function useExplorer(): ExplorerApi {
 
 /** Owns every change the explorer makes, above the tree and the editor: the
  * narrow layout hides the tree, and an upload or a dialog must outlive that. */
-export function ExplorerProvider({ ops, onOpen, children }: { ops: FileOps; onOpen: (path: string) => void; children: ReactNode }) {
+export function ExplorerProvider({ ops, onOpen, children }: { ops: FileOps; onOpen: OpenFile; children: ReactNode }) {
   const { api, dialogs } = useExplorerState(ops, onOpen)
   return (
     <ExplorerContext.Provider value={api}>
